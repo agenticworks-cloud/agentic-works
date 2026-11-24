@@ -10,7 +10,8 @@ editor that is one download instead (note 101, *Intent*). The installer closes t
 it, and VS Code opens with Roost in place**, looking the way Roost is meant to look. *(Sean)*
 
 It is public and generic. A company that wants more (its own LLM gateway, MCP servers, sign-ins) layers its own
-installer on top; Acme's installer is rebuilt that way, as a layer that runs this one first. *(Sean)*
+installer on top; a company's installer (kept outside this repo) is rebuilt that way, as a layer that runs this one
+first. *(Sean)*
 
 ### Goals
 
@@ -153,7 +154,7 @@ Each GitHub release of `seanahn/roost` carries two assets: `roost-install.sh` an
    no `workbench.activity.pinnedViewlets2` entry yet (the `code` CLI may create the file without one). Then write
    `workbench.activity.pinnedViewlets2` so the bar shows Explorer, Search, Extensions, Perch, Teams, Jira &
    Confluence, and hides Source Control, Run and Debug, Testing, and the Claude Code and Codex containers (hidden,
-   not removed), and record `roost.installer.layoutWritten` in the same transaction, as the Acme helper does. An existing
+   not removed), and record `roost.installer.layoutWritten` in the same transaction, as the company installer's helper does. An existing
    VS Code keeps its own layout, and the checklist says how to hide icons by hand. VS Code running during the run:
    the icons step is skipped with "quit VS Code and rerun" (VS Code would overwrite the file on exit); the other
    steps go through the `code` CLI and are fine. *(my calls: never undo someone's own layout)*
@@ -194,13 +195,13 @@ account counts as not an administrator when the up-front `sudo -v` fails.)
 
 ## How it is built
 
-The company installer (security-tools, `agent_k/scripts/perch-install` + `perch-install-helper`, tested on Ubuntu
+A company's installer (kept outside this repo: a script and its helper, tested on Ubuntu
 22.04/24.04 and Rocky 8/9 in containers) already does steps 1, 2, 5, 6 and parts of 4, with the checklist, rerun
 safety, bash 3.2 compatibility for macOS and stub-based tests. *(Sean: build on it)*
 
 - Its **generic half moves into the Roost repo** as `installer/roost-install.sh` and `installer/roost-install-helper`
   (Python, stdlib only, for the settings merge and `state.vscdb`), with their tests in `installer/test/`, rewritten
-  without anything Acme-specific.
+  without anything company-specific.
 - `roost-install.sh` is **one file** when downloaded: the release step inlines the helper (as a here-document the
   script writes to a temp file and runs with the system `python3`). *(my call: one download, nothing else fetched
   except the `.vsix`)* The inlined copy is used before a `roost-install-helper` beside the script: run as
@@ -284,7 +285,7 @@ Built: branch feat/installer; the plan's last commit: 8985c57.
 
 ## Left to the builder (settled)
 
-- The generic half was copied out of `perch-install` and trimmed; nothing is shared between the two repos.
+- The generic half was copied out of the company installer and trimmed; nothing is shared between the two repos.
 - The release step: `make release`, `installer/build-release.sh`, the assets `roost-install.sh` and
   `roost-<version>.vsix`.
 - The repository setup commands are the company installer's, except gh on RHEL (no `--repo gh-cli`) and gh on Fedora

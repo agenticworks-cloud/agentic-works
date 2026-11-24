@@ -2304,12 +2304,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   // ---- a gateway that lists its models: one entry per model, grouped, the effort sent as part of the model's name
   {
     const fs = require('fs'), os = require('os'), path = require('path');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-gw-')); const file = path.join(dir, 'env');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-gw-')); const file = path.join(dir, 'env'), company = path.join(dir, 'company.json');
     fs.writeFileSync(file, 'export ANTHROPIC_BASE_URL=https://gw.example/llm-api\nexport ANTHROPIC_AUTH_TOKEN=t\nexport ANTHROPIC_MODEL=example-router-bargain[1m]\n');
+    // the company file names the gateway's routers: they get a group of their own
+    fs.writeFileSync(company, JSON.stringify({ name: 'Example Co', gateway: { name: 'Example Gateway', baseUrls: ['https://gateway.example.com'], keyPage: 'https://gateway.example.com/keys', routerPrefixes: ['example-router'] } }));
     const ids = ['opus', 'opus-high', 'opus-max', 'fable', 'fable-high', 'gpt-sol', 'gpt-sol-low', 'example-router', 'anthropic/opus', 'anthropic/opus-high'];
     const asked = []; const realFetch = globalThis.fetch;
     globalThis.fetch = async (url) => { asked.push(url); return { ok: true, json: async () => ({ data: ids.map((id) => ({ id })) }) }; };
-    const m = install(undefined, { config: { 'claude.gatewayEnv': file } }); await flush();
+    const m = install(undefined, { config: { 'claude.gatewayEnv': file }, company }); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     v.fire({ type: 'new', kind: 'claude' }); const x = v.lastTabs().active;
     v.fire({ type: 'setBackend', sid: x, value: 'gateway' }); await flush(); await flush();

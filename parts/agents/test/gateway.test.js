@@ -92,7 +92,7 @@ try {
     assert.deepStrictEqual(G.gatewayModels(undefined).models, []);
   }
 
-  // the gateway's own list (GET /v1/models), as gateway.example.com gave it on 2026-11-10: 100 names, 13 models
+  // the gateway's own list (GET /v1/models), shaped as one company's gateway gave it on 2026-11-10: 100 names, 13 models
   {
     const E = ['low', 'medium', 'high', 'xhigh', 'max'];
     const bare = [];
@@ -102,9 +102,13 @@ try {
     for (const r of ['example-router', 'example-router-bargain', 'example-router-fixed', 'example-router-quality', 'example-router-unlimited']) add(r, []);
     const ids = [...bare, ...bare.map((n) => 'anthropic/' + n)];
     assert.strictEqual(ids.length, 100);
-    const c = G.gatewayCatalog(ids, { ANTHROPIC_MODEL: 'example-router-bargain[1m]' });
+    const c = G.gatewayCatalog(ids, { ANTHROPIC_MODEL: 'example-router-bargain[1m]' }, { routerPrefixes: ['example-router'] });
     assert.deepStrictEqual(c.models.map((m) => m.label), ['opus', 'fable', 'sonnet', 'haiku', 'gpt-astra', 'gpt-luna', 'gpt-sol', 'gpt-terra', 'example-router', 'example-router-bargain', 'example-router-fixed', 'example-router-quality', 'example-router-unlimited'], 'one entry per model, Claude first, routers last');
     assert.deepStrictEqual([...new Set(c.models.map((m) => m.group))], ['Claude', 'OpenAI', 'Routers']);
+    // the company file names no router prefixes (the default): no Routers group, the routers are other models
+    const plain = G.gatewayCatalog(ids, {});
+    assert.deepStrictEqual([...new Set(plain.models.map((m) => m.group))], ['Claude', 'OpenAI', 'Other']);
+    assert.deepStrictEqual(plain.models.find((m) => m.label === 'example-router').group, 'Other');
     const by = (l) => c.models.find((m) => m.label === l);
     assert.deepStrictEqual([by('opus').value, by('opus').efforts, by('opus').effortInName], ['anthropic/opus[1m]', E, true], 'sent with the prefix Claude Code passes through, and the 1M window');
     assert.deepStrictEqual(by('sonnet').efforts, ['medium', 'high', 'xhigh', 'max'], 'only the levels the gateway names');
