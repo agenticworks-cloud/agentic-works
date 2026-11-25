@@ -83,6 +83,10 @@ const S = vscode.TreeItemCollapsibleState;
     const coe = await ownerNode('co-e');
     assert.deepStrictEqual(await labels((await tree.getChildren(coe)).at(-1)), ['hub', 'zeta']);
 
+    // Hide owner: an organization or another owner is left out (any case); an account's own login is not
+    const th = make({ hiddenOwners: () => ['CO-E', 'seanahn'] });
+    assert.deepStrictEqual(await labels(undefined, th), ['co-sahn', 'co-tara', 'seanahn', 'zz']);
+
     // a new window (another tree on the same folder): owners found only in the kept list show, with no fetch
     const t2 = make();
     assert.deepStrictEqual(await labels(undefined, t2), ['co-e', 'co-sahn', 'co-tara', 'seanahn', 'zz']);
