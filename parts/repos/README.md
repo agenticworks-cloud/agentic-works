@@ -16,7 +16,7 @@ GANNET                               [+ account] [⟳]
   + Add folder…
  ───────────────────────────────────────────────
  ▾ (org) co-e                via co-sahn
-   ▸ (cat) atlas           private · ~
+   ▸ (cat) atlas           ~
    ▸ All repos               312
  ▸ (person) co-sahn
  ▾ (person) seanahn
