@@ -22,7 +22,7 @@ async function makeTreeFixture(vscode) {
   fs.writeFileSync(path.join(perch, 'a.txt'), 'a');
   const lists = {
     'co-sahn': { orgs: ['co-e'], pushed: [R('co-e/hub'), R('co-sahn/notes')], all: [R('co-e/hub'), R('co-sahn/notes')] },
-    seanahn: { orgs: [], pushed: [R('seanahn/perch'), R('seanahn/roost')], all: [R('seanahn/perch'), R('seanahn/roost')] },
+    seanahn: { orgs: [], pushed: [R('seanahn/perch'), R('seanahn/rookery')], all: [R('seanahn/perch'), R('seanahn/rookery')] },
   };
   const clientFor = (login) => ({
     listOrgs: async () => lists[login].orgs,

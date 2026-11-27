@@ -29,7 +29,7 @@ const S = vscode.TreeItemCollapsibleState;
     const listings = new Map();   // "login fullName path" -> { entries, truncated } | GitHubError
     const repoLists = {
       'co-sahn': { orgs: ['co-e'], pushed: [R('co-e/hub'), R('co-sahn/notes')], all: [R('co-e/hub'), R('co-e/zeta'), R('co-sahn/notes'), R('co-tara/tool')] },
-      seanahn: { orgs: [], pushed: [R('seanahn/perch', { private: true }), R('seanahn/roost', { archived: true })], all: [R('zz/last'), R('seanahn/perch', { private: true }), R('seanahn/roost', { archived: true })] },
+      seanahn: { orgs: [], pushed: [R('seanahn/perch', { private: true }), R('seanahn/rookery', { archived: true })], all: [R('zz/last'), R('seanahn/perch', { private: true }), R('seanahn/rookery', { archived: true })] },
     };
     const calls = [];
     const clientFor = (login) => ({
@@ -63,13 +63,13 @@ const S = vscode.TreeItemCollapsibleState;
 
     // an owner: its recent repos, by name alone, then All repos
     const sean = roots[2];
-    await recent.touch('seanahn', 'seanahn/roost');
-    assert.deepStrictEqual(await labels(sean), ['roost', 'perch', 'All repos']);
+    await recent.touch('seanahn', 'seanahn/rookery');
+    assert.deepStrictEqual(await labels(sean), ['rookery', 'perch', 'All repos']);
     assert.strictEqual(item((await tree.getChildren(sean)).at(-1)).iconPath.id, 'repos', 'All repos: the two-cat icon the page draws');
     assert.deepStrictEqual(await labels(roots[0]), ['hub', 'All repos'], "co-e's own, not co-sahn's");
-    const [roostNode, perchNode, allNode] = await tree.getChildren(sean);
+    const [rookeryNode, perchNode, allNode] = await tree.getChildren(sean);
     assert.ok(!item(perchNode).description, 'no "private" after the name (Sean: "remove the private")');
-    assert.strictEqual(item(roostNode).description, 'archived');
+    assert.strictEqual(item(rookeryNode).description, 'archived');
     assert.strictEqual(item(perchNode).contextValue, 'repo-remote');
     assert.strictEqual(item(perchNode).iconPath.id, 'github-alt', 'the Octocat without the circle');
     assert.strictEqual(item(perchNode).iconPath.color, undefined, 'not checked out: not green');
@@ -77,7 +77,7 @@ const S = vscode.TreeItemCollapsibleState;
     assert.strictEqual(item(allNode).collapsibleState, S.Collapsed);
 
     // All repos: the account's full list, this owner's part, sorted; read once, then kept on disk
-    assert.deepStrictEqual(await labels(allNode), ['perch', 'roost']);
+    assert.deepStrictEqual(await labels(allNode), ['perch', 'rookery']);
     await tree.getChildren(allNode);
     assert.strictEqual(fullCalls('seanahn'), 1);
     assert.ok(fs.existsSync(path.join(cacheDir, 'repos-seanahn.json')));
@@ -113,7 +113,7 @@ const S = vscode.TreeItemCollapsibleState;
     repoLists.seanahn.all = [...repoLists.seanahn.all, R('seanahn/new')];
     t2.refresh();
     const seanAll2 = (await t2.getChildren(await ownerNode('seanahn', t2))).at(-1);
-    assert.deepStrictEqual(await labels(seanAll2, t2), ['new', 'perch', 'roost']);
+    assert.deepStrictEqual(await labels(seanAll2, t2), ['new', 'perch', 'rookery']);
     assert.strictEqual(fullCalls('seanahn'), 2);
     assert.ok(createRepoCache(cacheDir).get('seanahn').repos.some((r) => r.fullName === 'seanahn/new'));
     await t2.getChildren(seanAll2);
@@ -132,7 +132,7 @@ const S = vscode.TreeItemCollapsibleState;
     listings.set('seanahn seanahn/perch src', { entries: [E('x.js', 'file', { path: 'src/x.js' })], truncated: true });
     const top = await tree.getChildren(perchNode);
     assert.deepStrictEqual(top.map((n) => item(n).label), ['src', 'big.bin', 'a.js', 'lib', 'link']);
-    assert.deepStrictEqual(await labels(sean), ['perch', 'roost', 'All repos']);
+    assert.deepStrictEqual(await labels(sean), ['perch', 'rookery', 'All repos']);
     const [srcNode, bigNode, aNode, libNode, linkNode] = top;
     assert.strictEqual(item(srcNode).collapsibleState, S.Collapsed);
     assert.strictEqual(item(aNode).collapsibleState, S.None);
@@ -279,7 +279,7 @@ const S = vscode.TreeItemCollapsibleState;
     assert.deepStrictEqual(await labels(goneNode), ['No longer on GitHub']);
     repoLists.seanahn.pushed = [R('seanahn/perch')];
     tree.refresh();
-    assert.deepStrictEqual(await labels(await ownerNode('seanahn')), ['perch', 'roost', 'All repos'], "gone is dropped; roost, used before, is still in the kept list");
+    assert.deepStrictEqual(await labels(await ownerNode('seanahn')), ['perch', 'rookery', 'All repos'], "gone is dropped; rookery, used before, is still in the kept list");
 
     // a refused token is dropped, so after gh auth login and refresh the account works again
     {

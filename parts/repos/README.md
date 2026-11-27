@@ -107,8 +107,8 @@ Under Remote-SSH, Gannet runs on the remote machine: checkouts land there, with 
 
 | Setting | Default | |
 |---|---|---|
-| `gannet.hiddenAccounts` | `[]` | Logins not shown. |
-| `gannet.hiddenOwners` | `[]` | Organizations and other owners not shown. |
+| `repos.hiddenAccounts` | `[]` | Logins not shown. |
+| `repos.hiddenOwners` | `[]` | Organizations and other owners not shown. |
 
 ## Development
 

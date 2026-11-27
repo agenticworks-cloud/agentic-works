@@ -53,7 +53,7 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
   }
   // listDir: path segments encoded, dirs first then by name, truncated at 1000
   {
-    assert.strictEqual(encodePath('a b/#c/?%/é'), 'a%20b/%23c/%3F%25/%Acme%A9');
+    assert.strictEqual(encodePath('a b/#c/?%/€'), 'a%20b/%23c/%3F%25/%E2%82%AC');
     const entry = (name, type, size = 1) => ({ name, path: 'x/' + name, type, size, html_url: 'https://github.com/o/r/blob/main/x/' + name });
     const fetch = fakeFetch(() => response(200, [entry('b.js', 'file', 10), entry('z', 'dir', 0), entry('a.js', 'file', 5), entry('lib', 'submodule', 0), entry('a', 'dir', 0)]));
     const gh = createClient({ fetch, token: async () => TOKEN });

@@ -13,7 +13,7 @@ before any of them are downloaded. You browse a repo's files without having it l
 you check it out. *(Sean)*
 
 The why, as guessed and not corrected: Sean works across several GitHub accounts and orgs (seanahn, co-sahn and
-Acme's orgs), and finding a repo, then cloning it into the right place with the right account, takes too many
+the company's orgs), and finding a repo, then cloning it into the right place with the right account, takes too many
 steps today. *(guess)*
 
 ### Goals
@@ -65,7 +65,7 @@ GANNET                                   [+ account] [⟳]
 ▾ seanahn                               (gh)
   ▾ Recent
     ▸ seanahn/perch            ● local
-    ▸ seanahn/roost
+    ▸ seanahn/rookery
     ▸ co-e/seclab-hub
   ▸ All repos  (143)
 ▾ co-sahn                               (VS Code)
@@ -81,7 +81,7 @@ GANNET                                   [+ account] [⟳]
 - **From VS Code:** `vscode.authentication` with the `github` provider and the `repo` scope; VS Code keeps the
   sign-in. The **+ account** button runs VS Code's GitHub sign-in, letting the user pick another account.
 - The same login from both sources shows once; gh's token is preferred. *(builder's call)*
-- **Configure:** a setting `gannet.hiddenAccounts` (logins not to show), with a **Hide account** action on an
+- **Configure:** a setting `repos.hiddenAccounts` (logins not to show), with a **Hide account** action on an
   account node that adds to it. Hiding never touches gh, nor VS Code's sign-in. An extension cannot sign out of
   VS Code's built-in GitHub session, and doing so would sign the account out of every extension using it
   (Copilot too), so for a VS Code account Hide is the whole of "remove"; the node's tooltip says to use VS Code's
@@ -398,7 +398,7 @@ GITHUB                               [+ account] [⟳]
   icon should show up to checkout as a different folder"; 0.4.0 first had it only on repos not checked out)*
 - **Hide Owner** (a closed-eye button on hover, *Sean: "can we have an eye icon instead?"*, or right-click; on an
   organization or another owner, the rows shown `via <account>`) leaves that owner
-  out under every account, matched without case, and adds it to the `gannet.hiddenOwners` setting; the
+  out under every account, matched without case, and adds it to the `repos.hiddenOwners` setting; the
   **Hidden** row brings it back: a last top-level row, shown only when something is hidden, listing the hidden
   owners and then the hidden accounts as the settings name them, each with an open-eye button (and right-click
   Show Owner / Show Account) that takes it out of the setting. *(Sean: "once i hide, there's no way to show it?";
@@ -626,7 +626,7 @@ Calls made while building it *(builder's calls)*:
 - An org that enforces SAML SSO and has not authorized the token: GitHub answers 403 with an `X-GitHub-SSO`
   header. The node says the org needs authorizing, with **Authorize** opening the URL from that header. In All
   repos, such orgs' repos are simply missing (GitHub leaves them out); a 403 with the SSO header on any call is
-  reported this way, never as a rate limit. *(builder's call — Acme's orgs may enforce SSO)*
+  reported this way, never as a rate limit. *(builder's call — the company's orgs may enforce SSO)*
 - The `gannet:` provider asks Accounts for the token itself, so a read-only editor restored after a restart
   works; if the token is gone it shows the signed-out error in place of the file.
 - A repo the account cannot see any more (404): removed from Recent.
