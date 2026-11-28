@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const stub = require('./vscodeStub');
-const { fakeSpawn, CODE_TEXT } = require('./fakeGh');
+const { fakeSpawn, CODE_TEXT, UNREAD_TEXT } = require('./fakeGh');
 const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
 
 const src = path.join(__dirname, '..', 'src');
@@ -257,7 +257,7 @@ test('no company file: Agentic Works\' words and order', async () => {
   assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'agents', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts']);
   assert.strictEqual(st.steps[0].name, 'Connect Claude');
   assert.deepStrictEqual(st.steps.slice(1).map((x) => x.name), ['Talk to Claude or Codex', 'Sign in to Teams', 'Connect Jira and Confluence', 'Sign in to GitHub', 'Check messages for secrets', 'Search your code by meaning', 'Choose your parts']);
-  assert.deepStrictEqual([st.claude, st.github, st.teams, st.jira], [{ companyGateway: '', keyCommand: false, keyRunning: false, refused: null }, { logins: [], running: false, code: null, note: '' }, { rowId: '', note: '', code: null }, { rowId: '', site: '', email: '', form: true }]);
+  assert.deepStrictEqual([st.claude, st.github, st.teams, st.jira], [{ companyGateway: '', keyCommand: false, keyRunning: false, refused: null }, { logins: [], running: false, phase: '', code: null, note: '' }, { rowId: '', note: '', code: null }, { rowId: '', site: '', email: '', form: true }]);
   await s.extension.deactivate();
 });
 
@@ -1000,6 +1000,67 @@ test('github: a failed sign-in leaves its reason on the step; Cancel stops gh an
   assert.deepStrictEqual([st.github.note, st.github.code, st.github.running, st.steps.find((x) => x.id === 'github').waiting], ['', null, false, '']);
   await s.page.receive({ type: 'githubCopyCode' });
   assert.deepStrictEqual(s.ui.clipboard, [], 'no code: nothing copied');
+  await s.extension.deactivate();
+});
+
+// To 1.1.13 a sign-in that stayed on "Starting…" could only be waited out, 16 minutes (2026-11-28, gh 2.106.0 on a Mac)
+test('github: Cancel while gh is still starting stops it, and the step is as before', async () => {
+  const gh = fakeSpawn();
+  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
+  assert.strictEqual((await s.stateOf()).github.phase, '', 'no sign-in: no phase');
+  await s.page.receive({ type: 'github' });
+  assert.strictEqual((await s.stateOf()).github.phase, 'starting');
+  await s.page.receive({ type: 'githubCancel' });
+  assert.strictEqual(gh.calls[0].child.killed, true);
+  for (let i = 0; i < 5; i++) await tick();
+  const st = await s.stateOf();
+  assert.deepStrictEqual([st.github.running, st.github.phase, st.github.note, st.steps.find((x) => x.id === 'github').waiting], [false, '', '', '']);
+  await s.extension.deactivate();
+});
+
+// gh words the code's line in a way not known here (as 2.101's was to 1.1.13): gh waits on a code the page can't show
+test('github: gh shows GitHub\'s page but no code the page can read: the step says what to do; Open GitHub opens GitHub\'s page and leaves the clipboard to gh', async () => {
+  const gh = fakeSpawn();
+  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
+  await s.page.receive({ type: 'githubOpenPage' });
+  await s.page.receive({ type: 'github' });
+  await s.page.receive({ type: 'githubOpenPage' });
+  assert.deepStrictEqual(s.ui.opened, [], 'no sign-in, or one still starting: nothing to open');
+  gh.calls[0].child.err(UNREAD_TEXT);
+  gh.calls[0].child.err('still waiting\n');
+  let st = await s.stateOf();
+  assert.deepStrictEqual([st.github.running, st.github.phase, st.github.code], [true, 'nocode', null]);
+  assert.strictEqual(st.steps.find((x) => x.id === 'github').waiting,
+    "This page couldn't read the code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal.");
+  await s.page.receive({ type: 'githubOpenPage' });
+  assert.deepStrictEqual(s.ui.opened, ['https://github.com/login/device'], "GitHub's own page");
+  await s.page.receive({ type: 'githubCopyCode' });
+  assert.deepStrictEqual(s.ui.clipboard, [], 'the clipboard is left alone: gh may have put the code there');
+  assert.strictEqual(s.ui.out.filter((l) => l.includes('no code that could be read')).length, 1, 'in the log, once');
+  // the person pastes the code gh copied: gh ends and git is set up, as ever
+  gh.calls[0].child.exit(0);
+  await tick();
+  assert.deepStrictEqual(gh.calls[1].args, SETUP_GIT_ARGS);
+  await s.page.receive({ type: 'githubOpenPage' });
+  assert.strictEqual(s.ui.opened.length, 1, 'git being set up: nothing to open any more');
+  gh.calls[1].child.exit(0);
+  for (let i = 0; i < 5; i++) await tick();
+  st = await s.stateOf();
+  assert.deepStrictEqual([st.github.running, st.github.phase, st.github.note], [false, '', '']);
+  assert.ok(!s.ui.out.join('\n').includes('AB12-CD34') && !JSON.stringify(s.page.posted).includes('AB12-CD34'), 'the code is in neither the log nor the page');
+  await s.extension.deactivate();
+});
+
+test('github: a sign-in that fails after a code the page couldn\'t read leaves a reason with none of gh\'s lines', async () => {
+  const gh = fakeSpawn();
+  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
+  await s.page.receive({ type: 'github' });
+  gh.calls[0].child.err(UNREAD_TEXT);
+  gh.calls[0].child.exit(1);
+  for (let i = 0; i < 5; i++) await tick();
+  const st = await s.stateOf();
+  assert.deepStrictEqual([st.github.running, st.github.note], [false, "GitHub's sign-in didn't finish (gh exited with 1)."]);
+  assert.ok(!s.ui.out.join('\n').includes('AB12-CD34'), 'nor is the code in the log');
   await s.extension.deactivate();
 });
 

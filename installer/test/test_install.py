@@ -129,6 +129,21 @@ esac
 exit 0
 """
 
+# brew, as Homebrew's cask for VS Code goes: `install --cask visual-studio-code` puts VS Code in Applications
+# ($MAC_APP_CODE is its own `code`) and links `code` into Homebrew's bin folder (here the stub's own). A `code` already
+# there stops it, as Homebrew stops ("It seems there is already a Binary", and VS Code is taken out again);
+# --no-binaries links none.
+CASK = r"""case " $* " in *" install "*" visual-studio-code "*)
+  link=1; case " $* " in *" --no-binaries "*) link="" ;; esac
+  if [ -n "$link" ] && [ -e "${0%/*}/code" ]; then
+    echo "Error: visual-studio-code: It seems there is already a Binary at '${0%/*}/code'." >&2
+    exit 1
+  fi
+  mkdir -p "${MAC_APP_CODE%/*}"; cat "$VSCODE_CLI" > "$MAC_APP_CODE"; chmod 755 "$MAC_APP_CODE"
+  [ -z "$link" ] || { cat "$VSCODE_CLI" > "${0%/*}/code"; chmod 755 "${0%/*}/code"; } ;;
+esac
+"""
+
 MARK_LINE = re.compile(r"^  [✓–✗] ")
 ANSI = re.compile(r"\x1b\[")
 
@@ -260,6 +275,29 @@ class _Installer(unittest.TestCase):
         (Path(env["PATH"].split(":")[0]) / "xcode-select").write_text(
             '#!/bin/sh\nprintf \'%s\\n\' "xcode-select $*" >> "$STUB_LOG"\n'
             'case "$1" in --install) [ -n "${CLT_NEVER:-}" ] || : > "$CLT_FILE" ;; -p) [ -f "$CLT_FILE" ]; exit $? ;; esac\n')
+
+    # Cursor can put its own `code` command on the PATH, so `code .` opens Cursor. That isn't VS Code: Agentic Works would go
+    # into Cursor and its settings into a file Cursor doesn't read (Sean, 2026-11-27). A `code` under a Cursor folder is passed over.
+    def cursors_code(self) -> Path:
+        """Cursor's own `code`, in Cursor's folder; run, it logs "cursor-code ..."."""
+        code = self.tmp / "Cursor" / "resources" / "app" / "bin" / "code"
+        code.parent.mkdir(parents=True, exist_ok=True)
+        code.write_text(STUB.format(name="cursor-code", extra=CODE))
+        code.chmod(0o755)
+        return code
+
+    def cursor_first(self, env: dict[str, str]) -> dict[str, str]:
+        """Cursor's folder first on the PATH: `code` opens Cursor."""
+        return {**env, "PATH": f"{self.cursors_code().parent}:{env['PATH']}"}
+
+    def cask_brew(self, env: dict[str, str]) -> Path:
+        """brew is Homebrew's cask for VS Code (CASK); returns where it puts VS Code's own `code`, for MAC_CODE."""
+        app = self.tmp / "Applications" / "Visual Studio Code.app" / "Contents" / "Resources" / "app" / "bin" / "code"
+        cli = self.tmp / "vscode-cli"
+        cli.write_text(STUB.format(name="code", extra=CODE))
+        (self.tmp / "stubs" / "brew").write_text(STUB.format(name="brew", extra=CASK))
+        env.update(MAC_APP_CODE=str(app), VSCODE_CLI=str(cli))
+        return app
 
 
 class TestVSCode(_Installer):
@@ -547,14 +585,52 @@ class TestVSCode(_Installer):
         rc, out = self.run_pipe(self.env("ubuntu", ("sudo", "apt-get")))
         self.assertEqual(self.disclosed(out), ["curl and ca-certificates", "VS Code", "git", gh_repo, "gh"], out)
 
-    # Cursor can put its own `code` command on the PATH, so `code .` opens Cursor. That isn't VS Code: Agentic Works would go
-    # into Cursor and its settings into a file Cursor doesn't read (Sean, 2026-11-27). A `code` under a Cursor folder is passed over.
-    def cursor_first(self, env: dict[str, str]) -> dict[str, str]:
-        cursor = self.tmp / "Cursor" / "resources" / "app" / "bin"
-        cursor.mkdir(parents=True, exist_ok=True)
-        (cursor / "code").write_text(STUB.format(name="cursor-code", extra=CODE))
-        (cursor / "code").chmod(0o755)
-        return {**env, "PATH": f"{cursor}:{env['PATH']}"}
+    # A Mac with Homebrew and everything but VS Code; the run goes to the end without a download.
+    MAC = tuple(name for name in ALL_PRESENT if name != "code")
+    MAIN = "MAC_CODE=$1; main --no-open --skip extension --skip companions"
+
+    def test_mac_with_cursors_code_gets_vscode_without_homebrews_code_link(self) -> None:
+        """`code` opens Cursor: Homebrew's cask would link VS Code's `code` into its own folder, which can come first on
+        the PATH. VS Code is installed without that link, and is found in Applications."""
+        env = self.cursor_first(self.env("macos", self.MAC))
+        app = self.cask_brew(env)
+        rc, out = self.run_sourced(env, self.MAIN, str(app))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.logged("brew install"), ["brew install --cask --no-binaries visual-studio-code"], out)
+        self.assertIn("  ✓ VS Code (installed)\n", out)
+        self.assertFalse((self.tmp / "stubs" / "code").exists(), "no code link in Homebrew's folder")
+        self.assertEqual([l for l in self.stub_log() if l.startswith("cursor-code")], [], "Cursor is never run")
+        self.assertTrue(any(l.startswith("code --list-extensions") for l in self.stub_log()), "VS Code's own is asked")
+
+    def test_mac_with_cursors_code_in_homebrews_folder_gets_vscode(self) -> None:
+        """An Intel Mac: Cursor's `code` link and Homebrew share /usr/local/bin. Homebrew's cask stops at a `code` already
+        there and takes VS Code out again (seen on the test Mac, 2026-11-28: "✗ VS Code: the install didn't give a 'code'
+        command"), so the cask is installed without its link."""
+        env = self.env("macos", self.MAC, real=("readlink",))
+        link = self.tmp / "stubs" / "code"
+        link.symlink_to(self.cursors_code())
+        app = self.cask_brew(env)
+        rc, out = self.run_sourced(env, self.MAIN, str(app))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.logged("brew install"), ["brew install --cask --no-binaries visual-studio-code"], out)
+        self.assertIn("  ✓ VS Code (installed)\n", out)
+        self.assertEqual(os.readlink(link), str(self.cursors_code()), "Cursor's link is as it was")
+        self.assertEqual([l for l in self.stub_log() if l.startswith("cursor-code")], [], "Cursor is never run")
+
+    def test_mac_without_cursor_gets_homebrews_code_link_as_before(self) -> None:
+        env = self.env("macos", self.MAC)
+        app = self.cask_brew(env)
+        rc, out = self.run_sourced(env, self.MAIN, str(app))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.logged("brew install"), ["brew install --cask visual-studio-code"], out)
+        self.assertIn("  ✓ VS Code (installed)\n", out)
+        self.assertTrue((self.tmp / "stubs" / "code").exists(), "Homebrew's code link")
+
+    def test_mac_dry_run_with_cursors_code_shows_the_cask_without_its_link(self) -> None:
+        rc, out = self.run_pipe(self.cursor_first(self.env("macos", ("curl", "brew"))), "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("brew install --cask --no-binaries visual-studio-code", out)
+        self.assertIn("  – code on the PATH: your code command opens Cursor; left as it is\n", out)
 
     def test_cursors_code_is_passed_over_for_vscodes(self) -> None:
         rc, out = self.run_pipe(self.cursor_first(self.env("ubuntu", ALL_PRESENT)))
@@ -724,6 +800,40 @@ class TestPath(_Installer):
         self.assertIn("  ✓ code on the PATH (already)", out)
         self.assertFalse((self.home / ".profile").exists())
         self.assertFalse((self.home / ".bash_profile").exists())
+
+    CURSOR_LINE = "  – code on the PATH: your code command opens Cursor; left as it is\n"
+
+    def test_a_code_that_opens_cursor_stays_the_code_on_the_path(self) -> None:
+        """`code` opens Cursor (Sean, 2026-11-28: "most ppl use cursor"): VS Code's folder goes on the PATH neither for
+        the run nor for new terminals, where it would come before Cursor's. VS Code's own is run by its full path."""
+        code = self.mac_app()
+        env = self.cursor_first(self.env("macos", ("brew",), SHELL="/bin/zsh"))
+        rc, out = self.run_sourced(env, self.PROBE + "; type -p code", str(code))
+        self.assertEqual(rc, 0, out)
+        self.assertIn(self.CURSOR_LINE, out)
+        self.assertEqual(out.splitlines()[-1], str(self.cursors_code()), "the run's own PATH is as it was")
+        self.assertFalse((self.home / ".zprofile").exists(), "no block for new terminals")
+        self.assertRegex(out, r"\nDone: \d+ ✓  \d+ –  0 ✗\n")
+
+    def test_a_code_that_opens_cursor_is_said_on_every_run(self) -> None:
+        """Agentic Works' block is in the profile from the Claude step (~/.local/bin): the line isn't "already" for that."""
+        code = self.mac_app()
+        block = '# added by agentic-works-install\nexport PATH="$HOME/.local/bin:$PATH"\n# end agentic-works-install\n'
+        (self.home / ".zprofile").write_text(block)
+        env = self.cursor_first(self.env("macos", ("brew",), SHELL="/bin/zsh"))
+        rc, out = self.run_sourced(env, self.PROBE, str(code))
+        self.assertEqual(rc, 0, out)
+        self.assertIn(self.CURSOR_LINE, out)
+        self.assertEqual((self.home / ".zprofile").read_text(), block)
+
+    def test_cursors_code_after_vscodes_changes_nothing(self) -> None:
+        """`code` opens VS Code, with a Cursor `code` further down the PATH: as without Cursor."""
+        env = self.env("ubuntu", ALL_PRESENT)
+        env["PATH"] = f"{env['PATH']}:{self.cursors_code().parent}"
+        rc, out = self.run_pipe(env)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ code on the PATH (already)", out)
+        self.assertNotIn("Cursor", out)
 
     def test_bash_profile_when_there(self) -> None:
         code = self.mac_app()

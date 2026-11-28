@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const stub = require('./vscodeStub');
-const { fakeSpawn, CODE_TEXT } = require('./fakeGh');
+const { fakeSpawn, CODE_TEXT, UNREAD_TEXT } = require('./fakeGh');
 const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
 
 const src = path.join(__dirname, '..', 'src');
@@ -774,6 +774,58 @@ test('Agentic Works: Get Started opens the Get started page; Agentic Works: Sign
   await within(cancelled);
   assert.strictEqual(gh.calls[3].child.killed, true);
   assert.deepStrictEqual([ui.errors.length, ui.infos.length], [errors, infos + 1], 'only the code\'s notification');
+  await extension.deactivate();
+});
+
+// gh words the code's line in a way not known here (as 2.101's was to 1.1.13): to 1.1.13 the command then said nothing
+// at all, for the code's 15 minutes
+test('Agentic Works: Sign In to GitHub, gh\'s code not readable: the notification says so and offers GitHub\'s page, the clipboard left to gh', async () => {
+  const { ui, extension, base } = setup({});
+  const gh = fakeSpawn();
+  await (await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn })).firstStarted;
+  ui.infos = [];
+  ui.infoChoice = (m, items) => (items.includes('Open GitHub') ? 'Open GitHub' : undefined);
+  const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
+  await tick();
+  gh.calls[0].child.err(UNREAD_TEXT);
+  await tick();
+  assert.deepStrictEqual(ui.infos, ["Agentic Works couldn't read the sign-in code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal."]);
+  assert.deepStrictEqual([ui.clipboard, ui.opened], [[], ['https://github.com/login/device']], 'Open GitHub: its page, nothing copied');
+  gh.calls[0].child.exit(0);
+  await tick();
+  assert.deepStrictEqual(gh.calls[1].args, SETUP_GIT_ARGS);
+  gh.calls[1].child.exit(0);
+  await within(command);
+  assert.ok(ui.infos.includes('Signed in to GitHub.'));
+  // Cancel in that notification stops gh, and nothing more is said
+  ui.infoChoice = (m, items) => (items.includes('Cancel') ? 'Cancel' : undefined);
+  const errors = ui.errors.length, infos = ui.infos.length;
+  const cancelled = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
+  await tick();
+  gh.calls[2].child.err(UNREAD_TEXT);
+  await within(cancelled);
+  assert.strictEqual(gh.calls[2].child.killed, true);
+  assert.deepStrictEqual([ui.errors.length, ui.infos.length], [errors, infos + 1], 'only that notification');
+  assert.ok(!ui.infos.concat(ui.out).join('\n').includes('AB12-CD34'), 'the code is in no notification and not in the log');
+  await extension.deactivate();
+});
+
+test('Agentic Works: Sign In to GitHub: the code comes after that notification is up: Open GitHub still opens GitHub\'s page', async () => {
+  const { ui, extension, base } = setup({});
+  const gh = fakeSpawn();
+  await (await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn })).firstStarted;
+  let pick;
+  ui.infoChoice = () => new Promise((resolve) => { pick = resolve; });
+  const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
+  await tick();
+  gh.calls[0].child.err('Open this URL to continue in your web browser: https://github.com/login/device\n');
+  await tick();
+  gh.calls[0].child.err('! First copy your one-time code: AB12-CD34\n');
+  pick('Open GitHub');
+  await tick();
+  assert.deepStrictEqual([ui.clipboard, ui.opened], [[], ['https://github.com/login/device']]);
+  gh.calls[0].child.exit(1);
+  await within(command);
   await extension.deactivate();
 });
 

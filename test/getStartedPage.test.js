@@ -87,13 +87,28 @@ assert.strictEqual(waiting.textContent, 'Waiting for the sign-in in the terminal
 assert.ok(shown(waiting));
 host({ type: 'state', state: st({ steps: [S('github', 'Sign in to GitHub')] }) });
 assert.ok(!shown(step('github').querySelector('.waiting')));
-// GitHub's sign-in on the page: while it starts, no buttons; its code in place with Copy code & open and Cancel
-const ghStep = (github, waitingText = '') => host({ type: 'state', state: st({ github: { logins: [], running: false, code: null, note: '', ...github }, steps: [S('github', 'Sign in to GitHub', false, waitingText)] }) });
-ghStep({ running: true }, "Starting GitHub's sign-in…");
-assert.ok(!button(step('github'), 'Sign In to GitHub'), 'running: no Sign In');
-assert.ok(!button(step('github'), 'Cancel'), 'no code yet: nothing to cancel on the page');
+// GitHub's sign-in on the page: while it starts, Cancel alone (to 1.1.13 nothing: a sign-in that stayed there could
+// only be waited out); its code in place with Copy code & open and Cancel
+const ghStep = (github, waitingText = '') => host({ type: 'state', state: st({ github: { logins: [], running: false, phase: '', code: null, note: '', ...github }, steps: [S('github', 'Sign in to GitHub', false, waitingText)] }) });
+const ghButtons = () => [...step('github').querySelectorAll('button')].filter(shown).map((b) => b.textContent);
+ghStep({ running: true, phase: 'starting' }, "Starting GitHub's sign-in…");
+assert.deepStrictEqual(ghButtons(), ['Cancel'], 'starting: no Sign In, and it can be cancelled');
 assert.ok(!shown(step('github').querySelector('.signInCode')));
-ghStep({ running: true, code: { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device' } }, 'Copy the code, then enter it on GitHub in your browser.');
+button(step('github'), 'Cancel').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubCancel' });
+// gh waits on a code the page couldn't read: GitHub's page to paste it on (gh may have copied it), and Cancel
+ghStep({ running: true, phase: 'nocode' }, "This page couldn't read the code gh printed.");
+assert.deepStrictEqual(ghButtons(), ['Open GitHub', 'Cancel']);
+assert.ok(!shown(step('github').querySelector('.signInCode')), 'no code to show');
+button(step('github'), 'Open GitHub').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubOpenPage' });
+button(step('github'), 'Cancel').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubCancel' });
+// git being set up: gh is signed in by now, and stopping here would leave git not set up; nothing to press
+ghStep({ running: true, phase: 'finishing' }, 'Setting up git to use your sign-in…');
+assert.deepStrictEqual(ghButtons(), []);
+ghStep({ running: true, phase: 'code', code: { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device' } }, 'Copy the code, then enter it on GitHub in your browser.');
+assert.deepStrictEqual(ghButtons(), ['Copy code & open', 'Cancel'], 'the code\'s own two');
 const ghCode = step('github').querySelector('.signInCode');
 assert.ok(shown(ghCode));
 assert.strictEqual(ghCode.querySelector('.userCode').textContent, 'AB12-CD34');

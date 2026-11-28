@@ -497,7 +497,14 @@ ensure_vscode() {
         return 0
       fi
       HOMEBREW_USED=1
-      run "$(brew_bin)" install --cask visual-studio-code ;;
+      # Homebrew's cask links VS Code's `code` into Homebrew's bin folder. Not where `code` opens Cursor (1.1.14): the
+      # link could come before Cursor's on the PATH, and where Cursor's is in that folder already (an Intel Mac has
+      # /usr/local/bin for both) Homebrew stops at it, "It seems there is already a Binary", and takes VS Code out again
+      if [ -n "$CURSOR_CODE" ]; then
+        run "$(brew_bin)" install --cask --no-binaries visual-studio-code
+      else
+        run "$(brew_bin)" install --cask visual-studio-code
+      fi ;;
     ubuntu|debian) install_vscode_apt ;;
     rhel|fedora) install_vscode_dnf ;;
   esac
@@ -535,6 +542,13 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
   local label="code on the PATH" profile short dir brew lines
   skipped path "$label" && return 0
   step_begin "$label"
+  # `code` opens Cursor, as the PATH stands (1.1.14): it is left to, for this run and for new terminals, and the line
+  # says so on every run. Nothing here needs VS Code's on the PATH: it is run by its full path ($CODE)
+  find_code
+  if [ -n "$CURSOR_CODE" ]; then
+    step_end skipped "your code command opens Cursor; left as it is"
+    return 0
+  fi
   profile=$(shell_profile)
   short=${profile#"$HOME"/}
   if [ -f "$profile" ] && grep -qxF "$PATH_MARK" "$profile"; then

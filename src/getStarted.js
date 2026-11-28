@@ -52,6 +52,9 @@ const NEW_TAB = { claude: 'agenticWorks.newClaudeTab', codex: 'agenticWorks.newC
 const GREETING = { fill: 'Hello' };   // typed in the talk step's new tab, whose box takes the focus: Enter sends it
 // GitHub's sign-in, by its phase (src/githubSignIn.js)
 const WAIT_GITHUB = { starting: "Starting GitHub's sign-in…", code: 'Copy the code, then enter it on GitHub in your browser.',
+  // gh waits on a code this page has none of to show (a wording of gh's not known here): gh from 2.101 copies the
+  // code itself where it can, so pasting it on GitHub's page may well work; the step offers that page and Cancel
+  nocode: "This page couldn't read the code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal.",
   finishing: 'Setting up git to use your sign-in…' };
 const GIT_NOT_SET_UP = "Signed in, but git isn't set up to use it: run gh auth setup-git in a terminal.";
 const WAIT_BROWSER = 'Finish signing in in your browser.';
@@ -315,7 +318,7 @@ class GetStarted {
       email: c && c.email ? { domain: c.email.domain, example: c.email.example, value: saved } : null,
       claude: { companyGateway: gwName, keyCommand: !!(c && c.gateway && c.gateway.keyCommand), keyRunning: this.waiting.key > 0, refused: this.refusal() },
       agents: { autoTab, openTab: autoTab && this.offerTab() },
-      github: { logins: [...this.logins], running: !!gh, code: gh && gh.code ? { ...gh.code } : null, note: this.notes.github },
+      github: { logins: [...this.logins], running: !!gh, phase: gh ? gh.phase : '', code: gh && gh.code ? { ...gh.code } : null, note: this.notes.github },
       teams: { rowId: this.rowFor('teams'), note: teamsSigned ? '' : this.notes.teams, code: teamsCode ? { ...teamsCode } : null },
       secretCheck: this.secretCheck(),
       jira: { rowId: this.rowFor('jira'), site: jiraSite, email: saved || str(c && c.jira && c.jira.email), form: !(typeof jiraFile === 'string' && jiraFile) },
@@ -400,6 +403,7 @@ class GetStarted {
         }
         case 'github': this.githubSignIn(); break;
         case 'githubCopyCode': await this.agenticWorks.copyGithubCode(); break;
+        case 'githubOpenPage': await this.agenticWorks.openGithubPage(); break;
         case 'githubCancel': this.agenticWorks.cancelGithubSignIn(); break;
         case 'newTab': if (NEW_TAB[m.kind]) await run(NEW_TAB[m.kind], GREETING); break;
         case 'openTab': if (this.autoTabOn() && this.running('agents')) await this.openTabNow(); break;

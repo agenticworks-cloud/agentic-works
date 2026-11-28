@@ -1047,6 +1047,37 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   page and **Agentic Works: Sign In to GitHub** (which shows the code in a notification). Not VS Code's own GitHub sign-in:
   its token belongs to VS Code's app, which can revoke it on sign-out and which a company's GitHub organization would
   have to approve on its own.
+- **GitHub's sign-in reads gh's newer line, and says when it can't read one — Built (1.1.14).** *(Sean, 2026-11-28,
+  at Get started on a Mac: "starting github signin .... it hangs with the message")* The step stayed on "Starting
+  GitHub's sign-in…" for as long as the code lived, with nothing to press.
+  - **Why.** gh from 2.101 copies the code to the clipboard itself, where it can, and words its line "One-time code
+    (XXXX-XXXX) copied to clipboard" (when the copy fails: "Failed to copy one-time code to clipboard", the reason,
+    then the older "First copy your one-time code: XXXX-XXXX"). 1.1.13 read the older wording only: it never had a code
+    to show, while gh waited on one. Homebrew's gh on a Mac is new enough; the 2.45 this was built with isn't.
+  - **Now** the code is the first one on a line that says "one-time code", however the line goes on, with or without
+    colour escapes around it. Only a code of GitHub's own shape counts, four and four with no more of it before or
+    after: a longer one is never cut down to that *(my call: **Copy code & open** would put a wrong code over the
+    right one gh copied)*.
+  - **The next rewording** *(Sean, 2026-11-28: "yes to all", to the step saying so)*. gh prints the code's line before
+    GitHub's page. Once the page is in its output with no code read, the sign-in is in a phase of its own, `nocode`,
+    and the step says "This page couldn't read the code gh printed. gh may have copied it for you: open GitHub and
+    paste it there. If that doesn't work, cancel and run gh auth login in a terminal.", with **Open GitHub** (GitHub's
+    device page alone; the clipboard is left to gh) and **Cancel**. **Agentic Works: Sign In to GitHub** says the same
+    in a notification. The log gets one line that it happened, never gh's output. A code that comes after all is shown
+    as usual. A failure in that phase gives none of gh's lines as its reason *(my call: which line holds the code
+    isn't known)*.
+  - **Cancel while it starts** *(my call; the step above needs it too)*: to 1.1.13 a sign-in that had shown no code
+    could only be waited out, 16 minutes.
+  - **Checked.** Each test watched failing first. The class against gh itself on Linux, 2.106.0 with a clipboard tool
+    on the PATH (the wording a Mac gets), with none, and with colour forced on, and 2.45.0: the code read within a
+    quarter of a second each time, never by way of `nocode`. Not tried: the sign-in to its end on a Mac, which needs
+    the code approved on GitHub; gh's failure lines and `gh auth status` with colour forced on; in the command's
+    notification, a code that comes after "couldn't read" gets no second notification (Open GitHub there still opens
+    GitHub's page).
+  - **A test file that stopped early.** `test/githubSignIn.test.js` ended at its expiry test, two tests short, with
+    exit 0: node ends once nothing is left to wait on, and the code's own timer doesn't hold it up. That test now holds
+    node up itself, and the file fails a run that ends before its last test *(my call)*. The parts' own test folders
+    weren't looked at for the same.
 - **The pinned prompt looks like the prompt — Built (1.0.2)** *(Sean, 2026-11-27, on the strip over an answer: "the
   following user prompt is still not quite obvious"; "check how claude code cli in vscode or cursor do")*. Claude Code
   (2.1.332) pins the turn's own prompt bubble, unchanged, at the top while its answer scrolls, over a band that fades
@@ -1364,9 +1395,29 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     shellenv` line in the login profile, which the Homebrew step adds too), or the "code on the PATH" block (VS Code
     from the download: seen). With Homebrew's folder last on the PATH, `code` stayed Cursor's. `cursor` opens Cursor
     either way.
-  - **Not changed** *(waiting for Sean)*. One change would cover both *(my suggestion)*: with a Cursor `code` on the
-    PATH, install the cask with `--no-binaries` and leave the PATH alone; the installer finds VS Code's CLI inside the
-    app anyway.
+  - **Both changed — Built (1.1.14)** *(Sean, 2026-11-28: "yes to all")*, where `code` opens Cursor as the PATH
+    stands: a Cursor `code` comes before any of VS Code's, which is what `find_code` notes. On macOS the cask is then
+    installed with `--no-binaries`: Homebrew links no `code` into its bin folder, so it has nothing to stop at and
+    nothing of VS Code's comes before Cursor's; the installer finds VS Code's CLI inside the app. And on any system
+    the "code on the PATH" step adds nothing, for the run or for new terminals: "– code on the PATH: your code command
+    opens Cursor; left as it is", on every run, also once the profile has Agentic Works' block from the Claude step.
+    The installer runs VS Code's CLI by its full path throughout. With VS Code's `code` first and Cursor's further
+    down the PATH, nothing changes.
+    - Checked for real, 2026-11-28, before the release: the installer and the .vsix as built for 1.1.14, run by a
+      company's setup over ssh on the same Mac (Cursor installed and running, no VS Code, Homebrew 7.0.17), twice,
+      each from a reset. With the link to Cursor's CLI at `/opt/homebrew/bin/code`, where 1.1.13 failed: "✓ VS Code
+      (installed)", and the link is still Cursor's. With that link in a folder of its own, first on the PATH: no
+      `code` in Homebrew's bin folder afterwards. In both: "– code on the PATH: your code command opens Cursor; left
+      as it is", Agentic Works 1.1.14 in the profile, none of the installer's blocks in `~/.zprofile`, exit code 0,
+      one VS Code window on the folder, the request for Get started taken; a new login shell's `code` is Cursor's
+      where Cursor's is on its PATH and none otherwise, so VS Code is opened from the Dock or by the company's own
+      command, not by `code`; Cursor's main process, the listing of its extensions folder and its settings files as
+      before the runs.
+    - Not covered: a Mac set up by 1.1.13 or before keeps the block that put VS Code's folder first (to give `code`
+      back to Cursor, take the lines from `# added by agentic-works-install` to `# end agentic-works-install` out of
+      `~/.zprofile`); a later `brew reinstall --cask visual-studio-code` or `brew upgrade --greedy` links `code`
+      again, or on an Intel Mac stops at Cursor's; a `code` in Homebrew's bin folder that isn't on the PATH of the
+      shell the installer runs in still stops the cask.
   - Not tried: the command typed into Cursor's own terminal (not reachable over ssh; the installer reads neither
     `TERM_PROGRAM` nor the `VSCODE_GIT_*` variables an editor's terminal sets); an Intel Mac itself; macOS before
     12.3, which has no `readlink -f`, so a `code` that is a link into Cursor would be told only by the link's own

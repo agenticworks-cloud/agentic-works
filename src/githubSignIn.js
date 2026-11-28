@@ -6,14 +6,22 @@
 // credentials?" question, answered yes). gh keeps the token; it is never read, logged or shown here.
 //
 // run() resolves to { ok: true, gitSetUp }, { ok: false, error } or { ok: false, cancelled: true }; state.phase is
-// starting → code → finishing → done (or failed, cancelled), and onUpdate hears each change.
+// starting → code → finishing → done (or failed, cancelled), and onUpdate hears each change. In place of code,
+// nocode (1.1.14): gh has shown GitHub's page but no code that could be read here (a wording of gh's not known yet),
+// so gh waits on a code the person wasn't shown. The page then says so, and offers GitHub's page and Cancel.
 
 const DEVICE_URL = 'https://github.com/login/device';
 const LOGIN_ARGS = ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web'];
 const SETUP_GIT_ARGS = ['auth', 'setup-git', '--hostname', 'github.com'];
 const LIMIT_MS = 16 * 60 * 1000;   // GitHub's device codes last 15 minutes
 const OUTPUT_MAX = 64 * 1024;
-const CODE = /one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/;
+// The code is the first one on a line that says "one-time code", however the line goes on. gh words it more than one
+// way: "First copy your one-time code: XXXX-XXXX" when the person is to copy it, "One-time code (XXXX-XXXX) copied to
+// clipboard" when gh has (its default from 2.101, so what a Mac prints), and with color forced on the code sits
+// inside escapes. 1.1.13 knew the first wording only: with the second the page stayed on "Starting…" (1.1.14).
+// Only a code of GitHub's own shape is one: four and four, with no more of it before or after. A longer one is never
+// cut down to that (Copy code & open would put the wrong code on the clipboard): it counts as a code not read.
+const CODE = /[Oo]ne-time code[^\n]*?(?<![A-Z0-9-])([A-Z0-9]{4}-[A-Z0-9]{4})(?![A-Z0-9-])/;
 const PAGE = /https:\/\/github\.com\/login\/device\b[^\s]*/;
 const NO_GH = "gh isn't installed. Install it from https://cli.github.com, or let the Agentic Works installer install it.";
 
@@ -78,10 +86,11 @@ class GithubSignIn {
       let error = null;
       const read = (b) => {
         if (output.length < OUTPUT_MAX) output += String(b);
-        if (args === LOGIN_ARGS && this.state.phase === 'starting') {
-          const code = parseDevice(output);
-          if (code) this.set('code', code);
-        }
+        if (args !== LOGIN_ARGS || !['starting', 'nocode'].includes(this.state.phase)) return;
+        const code = parseDevice(output);
+        if (code) this.set('code', code);
+        // GitHub's page with no code read: gh waits on a code nobody was shown (said once; a code may still come)
+        else if (this.state.phase === 'starting' && PAGE.test(output)) this.set('nocode');
       };
       if (child.stdout) child.stdout.on('data', read);
       if (child.stderr) child.stderr.on('data', read);
@@ -106,7 +115,8 @@ class GithubSignIn {
       else if (r.error && r.error.code === 'ENOENT') error = NO_GH;
       else if (r.error && r.code === null && !r.output) error = `GitHub's sign-in couldn't start: ${r.error.message}`;
       else {
-        const why = lastLine(r.output);
+        // after a code that wasn't read, none of gh's lines: which one holds the code isn't known
+        const why = this.state.phase === 'nocode' ? '' : lastLine(r.output);
         error = why ? `GitHub's sign-in didn't finish: ${why}` : `GitHub's sign-in didn't finish (gh exited with ${r.code}).`;
       }
       this.set('failed');
