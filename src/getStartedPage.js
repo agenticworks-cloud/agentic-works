@@ -52,7 +52,7 @@ function GetStarted(vscode, ToolsList, JIRA_TOKEN_PAGE) {
 
   // ---- the steps' controls
   const BUILD = {
-    // GitHub's own device sign-in, with no terminal: while it runs no buttons but its code, in place, with Copy code &
+    // GitHub's own device sign-in, with no terminal: while it runs no Sign In but its code, in place, with Copy code &
     // open and Cancel (as Teams'); a sign-in that didn't finish leaves its reason
     github(v) {
       v.signedIn = el('p', '');
@@ -64,8 +64,12 @@ function GetStarted(vscode, ToolsList, JIRA_TOKEN_PAGE) {
       v.codeUrl = el('p', 'muted');
       v.code.append(v.codeText, v.codeUrl,
         row(button('Copy code & open', '', () => post({ type: 'githubCopyCode' })), button('Cancel', 'secondary', () => post({ type: 'githubCancel' }))));
+      // no code on the page: Cancel while gh starts (1.1.14), and once gh waits on a code the page couldn't read
+      // (phase nocode) GitHub's page too, to paste the code on if gh copied it
+      v.openPage = button('Open GitHub', '', () => post({ type: 'githubOpenPage' }));
+      v.wait = row(v.openPage, button('Cancel', 'secondary', () => post({ type: 'githubCancel' }))); v.wait.hidden = true;
       v.note = el('p', 'muted note'); v.note.hidden = true;
-      v.body.append(v.signedIn, v.buttons, v.code, v.note);
+      v.body.append(v.signedIn, v.buttons, v.code, v.wait, v.note);
       v.update = (s) => {
         const g = s.github || {};
         const logins = Array.isArray(g.logins) ? g.logins : [];
@@ -75,6 +79,8 @@ function GetStarted(vscode, ToolsList, JIRA_TOKEN_PAGE) {
         v.another.hidden = !logins.length;
         v.buttons.hidden = !!g.running;
         const c = g.code && typeof g.code.userCode === 'string' && g.code.userCode ? g.code : null;
+        v.wait.hidden = !(g.running && !c && (g.phase === 'starting' || g.phase === 'nocode'));
+        v.openPage.hidden = g.phase !== 'nocode';
         v.code.hidden = !c;
         v.codeText.textContent = c ? c.userCode : '';
         v.codeUrl.textContent = c && typeof c.verificationUri === 'string' ? 'Enter it at ' + c.verificationUri : '';

@@ -68,6 +68,15 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    repository; a repository already listed by any apt source (as VS Code's own package adds one) is not added
    again. Then make sure `code` is on the PATH for this run and for new terminals (one marked block in the
    login profile, as the company installer does). An existing VS Code is used as it is.
+
+   *(1.1.4, 1.1.14)* A `code` that opens Cursor is never taken for VS Code: `find_code` passes over one that lives, or
+   links, under a Cursor folder, and the step says "The code command on your PATH opens Cursor; Agentic Works uses VS
+   Code's own." Where such a one comes before any of VS Code's on the PATH, `code` is left to it. On macOS the cask
+   goes in with `--no-binaries`: no `code` link in Homebrew's bin folder, where it could come before Cursor's, and
+   where on an Intel Mac Cursor's own would stop Homebrew ("It seems there is already a Binary"); VS Code's CLI is
+   found inside the app. And nothing goes on the PATH, for the run or for new terminals: `– code on the PATH: your
+   code command opens Cursor; left as it is`, on every run. What isn't covered: note 101, *A Cursor `code` command is
+   never taken for VS Code*.
 2a. **The profile** *(1.1.9–1.1.12)*, only with `--profile <name>` (step name `profile`). Agentic Works, its
    companions, the look and the icons then go into a VS Code profile of that name, and the user's own profile is left
    as it is. The step runs before any extension goes in, and a failure stops the run there, with exit status 1, so

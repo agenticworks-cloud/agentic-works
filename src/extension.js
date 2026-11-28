@@ -22,6 +22,8 @@ const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
 const FIRST_START_KEY = 'agenticWorks.firstStart.done';
+// Agentic Works: Sign In to GitHub, when gh waits on a code that couldn't be read (the Get started page has its own words)
+const GITHUB_NO_CODE = "Agentic Works couldn't read the sign-in code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal.";
 // A company's installer asks for Get started once, whatever the steps' state, by leaving this file (its first run on a
 // laptop opens a new window for it). The first window to start claims it by renaming it away, so only one shows the page.
 function getStartedRequestFile(env = process.env, home = os.homedir()) {
@@ -69,7 +71,7 @@ class AgenticWorks {
     this.spawnGh = spawnGh || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
       ? () => { throw new Error('Agentic Works: tests must stub spawnGh (activate(base, { spawnGh }))'); }
       : require('node:child_process').spawn);
-    this.github = null;                // GitHub's sign-in while it runs: { flow, done, codeShown } (startGithubSignIn)
+    this.github = null;                // GitHub's sign-in while it runs: { flow, done, asked } (startGithubSignIn)
     this.getStarted = null;            // the Get started page's host (src/getStarted.js), made once startAll has begun
     this.tools = null;                 // made the first time Connect Your Tools (or a sign-in that uses it) needs it
     this.toolsPanel = null;
@@ -405,15 +407,22 @@ class AgenticWorks {
   startGithubSignIn() {
     if (this.github) return this.github;
     let shown;
-    const codeShown = new Promise((resolve) => { shown = resolve; });
+    // what the person is asked for first: { code } with gh's code, or with none when gh waits on a code that couldn't
+    // be read (phase nocode); null when the sign-in ends before either
+    const asked = new Promise((resolve) => { shown = resolve; });
     const flow = new GithubSignIn({
       spawn: this.spawnGh,
       onUpdate: (st) => {
-        if (st.phase === 'code') shown(st.code);
+        if (st.phase === 'code') shown({ code: st.code });
+        else if (st.phase === 'nocode') {
+          // gh's own lines are never logged (one of them holds the code): only that this happened
+          this.log("GitHub sign-in: gh showed GitHub's page but no code that could be read; has gh changed its wording?");
+          shown({ code: null });
+        }
         if (this.getStarted) this.getStarted.refresh();
       },
     });
-    const g = { flow, codeShown };
+    const g = { flow, asked };
     this.github = g;
     g.done = flow.run().then((r) => {
       shown(null);
@@ -435,6 +444,14 @@ class AgenticWorks {
     await vscode.env.clipboard.writeText(c.userCode);
     const url = c.verificationUri.startsWith(DEVICE_URL) ? c.verificationUri : DEVICE_URL;
     await vscode.env.openExternal(vscode.Uri.parse(url));
+  }
+
+  // GitHub's device page alone, while gh waits on a code that couldn't be read here: the clipboard is left as it is,
+  // since gh may have put the code there (it does from 2.101, where it can). Only once gh has shown that page (a
+  // code read after all, while the notification was up, changes nothing: the page still opens).
+  async openGithubPage() {
+    if (!this.github || !['nocode', 'code'].includes(this.github.flow.state.phase)) return;
+    await vscode.env.openExternal(vscode.Uri.parse(DEVICE_URL));
   }
 
   cancelGithubSignIn() { if (this.github) this.github.flow.cancel(); }
@@ -601,11 +618,18 @@ function activate(context, options = {}) {
       }
     }
     const g = r.startGithubSignIn();
-    const code = await g.codeShown;
-    if (code) {
-      const COPY = 'Copy Code & Open GitHub', CANCEL = 'Cancel';
-      const pick = await vscode.window.showInformationMessage(`Your GitHub sign-in code is ${code.userCode}. Enter it on GitHub in your browser.`, COPY, CANCEL);
+    const asked = await g.asked;
+    const CANCEL = 'Cancel';
+    if (asked && asked.code) {
+      const COPY = 'Copy Code & Open GitHub';
+      const pick = await vscode.window.showInformationMessage(`Your GitHub sign-in code is ${asked.code.userCode}. Enter it on GitHub in your browser.`, COPY, CANCEL);
       if (pick === COPY) await r.copyGithubCode();
+      else if (pick === CANCEL) r.cancelGithubSignIn();
+    } else if (asked) {
+      // gh waits on a code that couldn't be read here (to 1.1.13 nothing was said, for the code's 15 minutes)
+      const OPEN = 'Open GitHub';
+      const pick = await vscode.window.showInformationMessage(GITHUB_NO_CODE, OPEN, CANCEL);
+      if (pick === OPEN) await r.openGithubPage();
       else if (pick === CANCEL) r.cancelGithubSignIn();
     }
     const result = await g.done;
