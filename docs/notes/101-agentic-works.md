@@ -1150,12 +1150,25 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     Code's answers forgotten (`tccutil reset All com.microsoft.VSCode`) and the part's state put back to "never
     listed", the installed 1.1.12 with only `workspaces.js` swapped: 1.1.12's own file, the Desktop prompt 2 s after
     the start, the extension host unresponsive, its main thread in `uv_fs_scandir`; the new file, the list made, the
-    checkouts found, and not one privacy request for VS Code in macOS's log.
-  - **How to see it without the screen** (over ssh): `log show --start "<date time>" --style compact --predicate
-    'subsystem == "com.apple.TCC"'`. `AUTHREQ_CTX` names the service asked (`kTCCServiceSystemPolicyDesktopFolder`,
-    `…MediaLibrary`), `AUTHREQ_PROMPTING` says a prompt is up, `AUTHREQ_RESULT` has the answer; only the
-    `AUTHREQ_ATTRIBUTION` line names the app and the process that read, so look a request up by its `msgID`. `sample
-    <extension host pid> 2` shows the main thread in `uv_fs_scandir`. A prompt outlives the process that asked.
+    checkouts found, and not one privacy request for VS Code in macOS's log. Then with the release itself, installed
+    by a company's setup on the Mac reset to no VS Code, VS Code's answers forgotten, nobody at its screen: Get
+    started's request taken 20 s after VS Code started, first start recorded as done, and in macOS's log, read at
+    every level, no request for any of the six folders and no prompt. *(The check before the release read the log's
+    upper level after the flood of requests above, so it rested on less than it seemed; see the next point. The one
+    with the release shows the same.)*
+  - **How to see it without the screen** (over ssh), within a few minutes of the start: `log show --start "<date
+    time>" --info --debug --style compact --predicate 'subsystem == "com.apple.TCC"'`. Two lines per request stay for
+    some minutes, at the log's lower level: the asking process's `SEND: … function=TCCAccessRequest,
+    service=kTCCService…` (for a file read the asker is `sandboxd`), and the privacy service's `REQUEST_MSG`, which
+    names the service and, in its audit token, the pid of the process the request is about (`ps` says which that is).
+    A guarded read by an extension shows as `SystemPolicyAllFiles` and, 40 ms on, the folder's own service
+    (`SystemPolicyDesktopFolder`, `…MediaLibrary`), both for the pid of VS Code's extension host. The service's own
+    lines say more (`AUTHREQ_CTX` the service asked, `AUTHREQ_PROMPTING` a prompt up, `AUTHREQ_RESULT` the answer,
+    and only `AUTHREQ_ATTRIBUTION` the app, so they are joined by `msgID`), but after the flood above they were gone
+    from the log within a minute or two on the test Mac *(why wasn't found)*: read without `--info --debug`, or late,
+    the log shows nothing, whatever happened. At any start of VS Code macOS's own Dock and `siriknowledged` ask too;
+    those requests are about them, not VS Code. `sample <extension host pid> 2` shows the main thread in
+    `uv_fs_scandir`. A prompt outlives the process that asked.
   - **Left.** The listing is still synchronous: a folder that answers slowly holds every extension for that long, once
     per machine (on the test Mac 6 s: a `stat` under an automount point nothing answers for). Not changed.
 - **The side bar follows Get started — Built (1.1.1)** *(Sean, 2026-11-27: "show the relevant explorer … as we move
@@ -1332,6 +1345,32 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   is never run. A folder of one's own named `cursor…` holding a `code` would be passed over too; judged unlikely.
   `works` does the same: it runs the installer with `--no-open` and opens VS Code itself only when Agentic Works
   wasn't installed before.
+  - **Checked for real, 2026-11-28** *(Sean: "most ppl use cursor, so cursor is installed mostly. will the … show
+    the walk through properly?")*, with 1.1.13 on a Mac (Apple silicon, macOS 26.4) that has Cursor installed and
+    running and no VS Code, through a company's setup, over ssh. With no `code` command, and with a `code` first on
+    the PATH that links to Cursor's own CLI: the line above is said, VS Code is installed beside Cursor, one VS Code
+    window opens with Get started. No process of Cursor's started during the run (its processes listed about four
+    times a second), the listing of its extensions folder and its settings files unchanged.
+  - **Found: Homebrew won't install VS Code over a `code` in its own bin folder.** `brew install --cask
+    visual-studio-code` moves the app in, stops at "It seems there is already a Binary at '<prefix>/bin/code'" and
+    removes the app again; the VS Code step fails with its advice to download VS Code, and no extension goes in.
+    Homebrew's bin folder is `/usr/local/bin` on an Intel Mac, which is where Cursor puts its `code`: so an Intel Mac
+    with Cursor's `code` command and no VS Code. On Apple silicon it is `/opt/homebrew/bin`, and Cursor's `code` is no
+    obstacle. Reproduced on the Apple-silicon Mac with a link to Cursor's CLI put at `/opt/homebrew/bin/code`
+    (Homebrew 7.0.17); no Intel Mac was at hand. The way out the step's message gives was tried and works: VS Code
+    from the download put into Applications, the setup run again, "VS Code (already)", Get started shown.
+  - **Found: `code` can change hands.** After the install, a new terminal's `code` opens VS Code where it opened
+    Cursor, whenever VS Code's comes first on the PATH: Homebrew's folder ahead of `/usr/local/bin` (its `brew
+    shellenv` line in the login profile, which the Homebrew step adds too), or the "code on the PATH" block (VS Code
+    from the download: seen). With Homebrew's folder last on the PATH, `code` stayed Cursor's. `cursor` opens Cursor
+    either way.
+  - **Not changed** *(waiting for Sean)*. One change would cover both *(my suggestion)*: with a Cursor `code` on the
+    PATH, install the cask with `--no-binaries` and leave the PATH alone; the installer finds VS Code's CLI inside the
+    app anyway.
+  - Not tried: the command typed into Cursor's own terminal (not reachable over ssh; the installer reads neither
+    `TERM_PROGRAM` nor the `VSCODE_GIT_*` variables an editor's terminal sets); an Intel Mac itself; macOS before
+    12.3, which has no `readlink -f`, so a `code` that is a link into Cursor would be told only by the link's own
+    path.
 
 ## Left to the builder
 
