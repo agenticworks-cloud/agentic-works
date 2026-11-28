@@ -25,7 +25,7 @@ const { createRowStore, childIds, nodeKey } = require('../src/rows.js');
     const kids = await store.children(e.id);
     assert.ok(kids.every((r) => r.id.startsWith(e.id + '/')));
     assert.strictEqual(kids.at(-1).id, e.id + '/all');
-    assert.strictEqual(kids.at(-1).label, 'All repos');
+    assert.strictEqual(kids.at(-1).label, '...', 'All repos, as the row reads');
     // a checked-out repo: green Octocat; its folders no icon, files the generic icon
     const perch = (await store.children('o:seanahn:seanahn')).find((r) => r.label === 'perch');
     assert.strictEqual(perch.id, 'o:seanahn:seanahn/r:seanahn/perch');

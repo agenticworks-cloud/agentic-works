@@ -117,8 +117,8 @@ assert.strictEqual(P.canDrop(null, ownerE), false);
 // 0.5.7: a repo moves between Recent and All repos, by drag or by its pin button
 const allR = { id: 'o:co-sahn:co-e/all/r:co-e/zeta', label: 'zeta', hasChildren: true, contextValue: 'repo-remote' };
 const recR = { id: 'o:co-sahn:co-e/r:co-e/hub', label: 'hub', hasChildren: true, contextValue: 'repo-local' };
-const allG = { id: 'o:co-sahn:co-e/all', label: 'All repos', hasChildren: true, contextValue: 'group-all' };
-const allS = { id: 'o:seanahn:seanahn/all', label: 'All repos', hasChildren: true, contextValue: 'group-all' };
+const allG = { id: 'o:co-sahn:co-e/all', label: '...', hasChildren: true, contextValue: 'group-all' };
+const allS = { id: 'o:seanahn:seanahn/all', label: '...', hasChildren: true, contextValue: 'group-all' };
 assert.strictEqual(P.placeOf(allR.id), 'all');
 assert.strictEqual(P.placeOf(recR.id), 'recent');
 assert.strictEqual(P.placeOf('o:co-sahn:co-e/r:co-e/hub#2'), 'recent');

@@ -276,12 +276,14 @@ class GannetTree {
         return it;
       }
       case 'group': {
-        const it = new vs.TreeItem('All repos', S.Collapsed);
+        // All repos, a row that reads "..." (Sean, 2026-11-28); the row no longer says what it is, so its tooltip does
+        const it = new vs.TreeItem('...', S.Collapsed);
         const login = node.account.login;
         const all = this.full.get(login) || (this.cache && this.cache.get(login) ? this.cache.get(login).repos : null);
         if (all) it.description = String(all.filter((r) => same(r.owner, node.owner)).length);
         const kept = this.cache && this.cache.get(login);
-        it.tooltip = kept ? `Fetched ${new Date(kept.fetchedAt).toLocaleString()} — ⟳ fetches again` : 'Every repo of this owner the account can reach';
+        const what = 'All repos: every repo of this owner the account can reach';
+        it.tooltip = kept ? `${what}\nFetched ${new Date(kept.fetchedAt).toLocaleString()} — ⟳ fetches again` : what;
         it.contextValue = 'group-all';
         it.iconPath = new vs.ThemeIcon('repos');   // not a codicon: the sidebar page draws it, two cats
         return it;

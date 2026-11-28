@@ -18,7 +18,7 @@ REPOS                                [+ account] [⟳]
  GITHUB
  ▾ (org) co-e                via co-sahn
    ▸ (cat) atlas           ~
-   ▸ All repos               312
+   ▸ ...                     312           (all of co-e's repos)
  ▸ (person) co-sahn
  ▾ (person) seanahn
    ▾ (green cat) perch       /git · ~/github       (checked out twice: one row each)
@@ -26,7 +26,7 @@ REPOS                                [+ account] [⟳]
        ▸ src
          (file) README.md
      ▸ ~/github/perch
-   ▸ All repos               143
+   ▸ ...                     143
 ```
 
 - **Owners.** Each account you are signed in to, each organization it belongs to, and every other owner it can
@@ -37,11 +37,12 @@ REPOS                                [+ account] [⟳]
   hidden); the open eye on one shows it again.
 - **Recent repos.** Under an owner come up to 10 repos: the ones you opened or checked out in Gannet first, then
   the ones checked out on this machine, most recently worked on first (the last commit, checkout, pull or staging
-  in that checkout), then GitHub's recently pushed. To put a repo in Recent, drag it from All repos onto its owner,
-  or use its pin; to take one out, drag it onto All repos, or use its crossed-out pin. A repo taken out stays out
-  until you open or check it out in Gannet again. Then **All repos**: every repo of that owner the account can reach. The account's full
-  list is fetched once and kept on disk, so later starts and other windows show it at once; its tooltip says when
-  it was fetched. **⟳** marks every list stale, and the next opening fetches it again.
+  in that checkout), then GitHub's recently pushed. Then **...**, the row with two cats: all the repos of that
+  owner the account can reach. The account's full list is fetched once and kept on disk, so later starts and other
+  windows show it at once; the row's tooltip says when it was fetched. **⟳** marks every list stale, and the next
+  opening fetches it again. To put a repo in Recent, drag it from under **...** onto its owner, or use its pin; to
+  take one out, drag it onto **...**, or use its crossed-out pin. A repo taken out stays out until you open or
+  check it out in Gannet again.
 - **Checked out.** A repo checked out on this machine has a green Octocat, and lists where its checkouts are. One
   checkout expands to its files on disk; several expand to one row per checkout. Hovering shows each checkout's
   path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
