@@ -601,7 +601,10 @@ small tag, the file's name and the lines if any, not the attachment itself. The 
 write the message, so a queued message keeps the file that was open then.
 A Perch tab in the editor area takes the focus while you type, so the
 file attached is the one last focused, as long as it is still open on
-screen; the tag on your message says which.
+screen; the tag on your message says which. A file shown some other way
+than as text (a Markdown file opened rendered, an image) is attached by
+its path alone while its tab is the one its group shows: it has no
+cursor or selection to send.
 
 **Earlier messages.** The arrow keys walk the tab's earlier messages,
 as a shell does: Up from the first line of the box goes back, Down from

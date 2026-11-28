@@ -455,6 +455,21 @@ const b = 2;
 - A selection over 12000 characters is cut, and says so.
 - The code fence is made longer than any run of backticks inside.
 - Unsaved and non-file editors attach nothing.
+- A file a custom editor shows is no text editor: a Markdown file opened
+  rendered (VS Code's Markdown preview as the tab's editor, by **Open as
+  Preview** or as the default editor for `*.md`), an image. Its tab names
+  the file (a `uri` and a `viewType` on the tab's input), so the message
+  carries the path alone, `Active file: docs/notes/a.md`, with no language,
+  cursor or selection, and the tag is the file's name. It is the active
+  file from the time its tab is in front, for as long as its group shows
+  that tab. A text file focused after it takes over, and so does a chirp
+  or jay tab in front after it; in front again, it wins again (the focus
+  moving between groups is VS Code's `onDidChangeTabGroups`, with no tab
+  change). Only a file on disk counts (the `file` scheme), as with text
+  editors. As Perch starts, the tab in front is read once, as the text
+  editor in front is: no event tells of a tab already there. Added
+  2026-11-28; before that a rendered Markdown file attached nothing, or
+  the text file focused before it.
 - A [chirp](https://github.com/seanahn/chirp) conversation tab and a jay
   Jira ticket tab are webviews, not editors. When one became active more
   recently than any file, the message carries that extension's file for it

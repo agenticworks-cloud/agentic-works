@@ -11,6 +11,7 @@ was asked, what was built and why, what was measured, and what is still open. Ga
 | [A "no" to a card stops the session's work](#no) | "answering questions, it still spins forever when i cancel it" | `_ask`, `_stop` in `src/claudeAgent.js` |
 | [A prompt that waits is docked above the message box](#dock) | "the question just flows up away" | `dockIt`, `undock`, `settleDock` in `src/webview.js` |
 | [A link to an image or a PDF opens](#links) | "clicking preview link does not work" | `openTarget` in `src/extension.js` |
+| [A file shown rendered is the active file](#rendered) | Not for itself: it follows from "i want it to show up as mark up by default" | `watchEditors`, `ideContext` in `src/extension.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
@@ -128,6 +129,48 @@ how VS Code opens one.
 **Tests.** `test/host.test.js`: a `.png` link goes to `vscode.open` in the column beside the sessions, and not to
 the text editor.
 
+<a id="rendered"></a>
+
+## A file shown rendered is the active file
+
+**Asked.** Not for itself *(builder's call)*. It follows from "i want it to show up as mark up by default when
+clicked on vscode explorer or from gannet explorer" *(Sean)*, and from how he tells an agent what he means: "look at
+the notes/102 in the middle window". With IDE context on, a message names the file in front, so the agent knows which
+file "this" is.
+
+**What was wrong.** A Markdown file shown rendered is in a custom editor, which is no text editor, and IDE context
+read text editors only. With a note rendered in front, a message carried no file, or the text file focused before it
+when that one was still on screen. This was already so for VS Code's own **Open as Preview** and for an image.
+
+**What was built.** A tab says which file a custom editor shows (its input has the file's `uri` and the editor's
+`viewType`). `watchEditors` in `src/extension.js` keeps that file as `shownFile`, and `ideContext` attaches it:
+
+- The message carries the path alone, `Active file: docs/notes/102-agentic-works-installer.md`: no language, cursor
+  or selection, since a rendered page has none. The tag on the message is the file's name.
+- It is the active file from the time its tab is in front, for as long as its group shows that tab. Writing in a
+  Perch tab beside it changes nothing.
+- The most recently active wins between it, a text file, and a page of chirp's or jay's.
+- Only a file on disk counts. A repo file read from GitHub attaches nothing, as an unsaved editor attaches nothing.
+- As Perch starts, the tab in front is read once, as the text editor in front is. Switched off, Perch forgets it.
+
+**Seen in a window.** What an extension can read as the tabs change, recorded in VS Code 1.129.1 on a throwaway
+profile and a virtual display, 2026-11-28:
+
+| Step | The tab in front | Active text editor |
+| --- | --- | --- |
+| A Markdown file opened rendered | A custom editor, `vscode.markdown.preview.editor`, with the file's `uri` | None |
+| A webview panel opened beside it, and focused | The panel; the note is still the tab its own group shows | None |
+| A click back into the note's group | The note again. VS Code reported a change of tab groups only, no change of tabs | None |
+| **Reopen as source file** | The same tab, now a text editor | The file |
+| **Open as Preview** | A custom editor again | None |
+| Another file opened over it in the same group | That file; no group shows the note | That file |
+| An image opened | A custom editor, `imagePreview.previewEditor`, with the file's `uri` | Not read |
+
+**Tests.** `test/host.test.js`, against a stand-in that reports tabs as the window above did: the block that begins
+"a file shown by a custom editor", and in the switch-off block the one that begins "a file a custom editor shows".
+With the listener for tab groups taken out of `watchEditors`, the click back into the note's group fails its
+assertion.
+
 <a id="stop"></a>
 
 ## What Stop stops
@@ -152,14 +195,15 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
 | **A "no" also stops background sub-agents** | The builder's call above; Sean has not ruled. Keeping them running and only quieting the indicator is a different change, to what counts as idle |
 | **A card Claude Code has taken back stays live on the page** | After Stop, or a "no" to another card, a card left unanswered keeps its buttons though Claude Code no longer waits for its answer. Until it is answered the tab cannot change kind, and a tab marked as waiting for the user stays marked. The request's `signal` says when a card is taken back, and could settle it |
 | **Stop, and a "no", leave a message queued in Claude Code to run** | Claude Code's design. To drop it, each queued message would be taken back (`cancelAsyncMessage`) before the stop is asked |
-| **None of it has run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code. The dock and the link are tested against jsdom and a stand-in for VS Code, and Sean was shown the dock as a picture drawn outside VS Code |
+| **The "no", the dock and the link have not run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code. The dock and the link are tested against jsdom and a stand-in for VS Code, and Sean was shown the dock as a picture drawn outside VS Code |
+| **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
 | **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
 | **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
 
 ## Verification
 
 - `npm run -s check` and `npm run -s test:offline` in `parts/agents` pass (2026-11-28).
-- The runs under [Measured](#no) and [What Stop stops](#stop).
+- The runs under [Measured](#no) and [What Stop stops](#stop), and the record under [Seen in a window](#rendered).
 
 ## Where the rest is
 
@@ -167,7 +211,8 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
   [107](../../parts/agents/docs/notes/104-architecture.md#n107) and
   [108](../../parts/agents/docs/notes/104-architecture.md#n108). Perch's own notes were changed only where they
   would otherwise be wrong, each place with a link here: there, the `stop` and `permission` rows, a new `open` row,
-  a sentence on the dock and the Claude agent's Stop; the tab's sketch in
+  a sentence on the dock and the Claude agent's Stop, and a bullet under *IDE context*; the tab's sketch in
   [note 401](../../parts/agents/docs/notes/401-perch-tab-ui.md); and a row of open work in
   [note 116](../../parts/agents/docs/notes/114-quality-and-open-work.md#n116).
-- How to use it: [parts/agents/README.md](../../parts/agents/README.md), *Permissions* and *Queueing*.
+- How to use it: [parts/agents/README.md](../../parts/agents/README.md), *Permissions*, *Queueing* and
+  *IDE context*.
