@@ -56,6 +56,16 @@
     {
       "command": "agenticWorks.newClaudeGatewayTab",
       "title": "Agentic Works: Claude Tab on the Gateway Beside"
+    },
+    {
+      "command": "agenticWorks.markdownEdit",
+      "title": "Edit",
+      "category": "Agentic Works"
+    },
+    {
+      "command": "agenticWorks.markdownPreview",
+      "title": "Preview",
+      "category": "Agentic Works"
     }
   ],
   "menus": {
@@ -64,6 +74,18 @@
         "command": "agenticWorks.openSettings",
         "when": "view == perch.main",
         "group": "navigation@99"
+      }
+    ],
+    "editor/title": [
+      {
+        "command": "agenticWorks.markdownEdit",
+        "when": "activeCustomEditorId == 'vscode.markdown.preview.editor' && !activeCustomEditorTextDiff",
+        "group": "navigation@90000"
+      },
+      {
+        "command": "agenticWorks.markdownPreview",
+        "when": "activeEditor == workbench.editors.files.textFileEditor && resourceExtname =~ /^\\.md$/i",
+        "group": "navigation@90000"
       }
     ],
     "commandPalette": [
@@ -101,6 +123,14 @@
       },
       {
         "command": "agenticWorks.newClaudeGatewayTab",
+        "when": "false"
+      },
+      {
+        "command": "agenticWorks.markdownEdit",
+        "when": "false"
+      },
+      {
+        "command": "agenticWorks.markdownPreview",
         "when": "false"
       }
     ]

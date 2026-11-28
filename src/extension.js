@@ -543,6 +543,20 @@ function activate(context, options = {}) {
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => r.onConfigChange(e)));
   // Agentic Works' own, whatever parts are on: the Settings page filtered to this extension's switches and the parts' settings
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:agenticworks.agentic-works')));
+  // the words Edit and Preview in a Markdown file's tab row (docs/notes/105-markdown.md): VS Code's own switch of the
+  // same tab between the rendered page and the text. It came with 1.119; a VS Code without it gets the older command
+  // nearest to it: the text editor in the same tab, and the preview in a tab of its own. Only that command missing
+  // means an older VS Code; any other failure is the command's own to report.
+  const orOlder = (id, older) => async () => {
+    try {
+      await vscode.commands.executeCommand(id);
+    } catch (err) {
+      if (!err || err.message !== `command '${id}' not found`) throw err;
+      await vscode.commands.executeCommand(older);
+    }
+  };
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownEdit', orOlder('markdown.reopenAsSource', 'workbench.action.reopenTextEditor')));
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')));
   // the Get started page (the walkthrough stays on VS Code's Welcome page)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', () => { r.getStarted.open(); }));
   // the walkthrough's codebase-search step: on (never off, unlike Agents: Toggle Codebase Search), or left off
