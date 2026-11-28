@@ -3332,6 +3332,19 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a file opened from an answer goes beside the sessions too
     m.ui.group = null; m.perch.openTarget('src/extension.js'); await flush(); await flush();
     assert.deepStrictEqual(m.ui.columns, [-2], 'with no other group, a new one beside');
+    // an image is not text: it opens in VS Code's own preview, beside the sessions too (Sean, 2026-11-28: "clicking
+    // preview link does not work"; openTextDocument refused a .png with "cannot open file")
+    {
+      const fs = require('fs'), path = require('path'), os = require('os');
+      const png = path.join(os.tmpdir(), `perch-open-${process.pid}.png`);
+      fs.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const shown = m.ui.opened.length;
+      m.perch.openTarget(png); await flush(); await flush();
+      const last = m.ui.executedWith.at(-1);
+      assert.deepStrictEqual([last[0], last[1].fsPath, last[2]], ['vscode.open', png, { viewColumn: -2 }], 'VS Code opens it as it would from the Explorer');
+      assert.strictEqual(m.ui.opened.length, shown, 'not as a text document');
+      fs.unlinkSync(png);
+    }
     m.perch.dispose();
   }
 

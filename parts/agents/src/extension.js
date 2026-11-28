@@ -1,4 +1,6 @@
 'use strict';
+// files a link opens in VS Code's own viewer rather than as text (an SVG stays text, as VS Code opens it)
+const BINARY_VIEW = /\.(png|jpe?g|gif|webp|bmp|ico|pdf)$/i;
 const vscode = require('vscode');
 const { randomBytes, randomUUID } = require('crypto');
 const { ClaudeAgent } = require('./claudeAgent');
@@ -3080,10 +3082,13 @@ class PerchView {
     const hit = (path.isAbsolute(file) ? [file] : roots.map((r) => path.join(r, file))).find((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } });
     if (!hit) { vscode.window.showWarningMessage(`Perch: ${file} is not a file in this workspace.`); return; }
     try {
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(hit));
       // beside the sessions, not among them: in the first group that is not theirs
       const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isPerchTab));
-      await vscode.window.showTextDocument(doc, Object.assign({ viewColumn: other ? other.viewColumn : vscode.ViewColumn.Beside }, from ? { selection: new vscode.Range(from - 1, 0, to - 1, 0) } : {}));
+      const viewColumn = other ? other.viewColumn : vscode.ViewColumn.Beside;
+      // an image or a PDF is not text, which openTextDocument refuses: VS Code opens it as the Explorer would
+      if (BINARY_VIEW.test(hit)) { await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(hit), { viewColumn }); return; }
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(hit));
+      await vscode.window.showTextDocument(doc, Object.assign({ viewColumn }, from ? { selection: new vscode.Range(from - 1, 0, to - 1, 0) } : {}));
     } catch (e) { vscode.window.showWarningMessage(`Perch: ${file} could not be opened. ${e.message}`); }
   }
 

@@ -88,7 +88,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const newFolders = createNewFolders({ memento: machine });
   const tree = new GannetTree({ vscode, accounts, clientFor, recent, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []) });
   const gfs = new GannetFs({ vscode, clientFor, accounts });
-  const sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), canReveal: (p) => canReveal(p), checkName: (dir, name) => nameCheck(dir, name) });
+  const sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name) });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
   state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar };
 
@@ -112,7 +112,6 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
 
   // shown in VS Code's Explorer when inside the window's folders; else the OS file manager, which a remote window lacks
   const inWindow = (p) => windowFolders().some((d) => within(p, d));
-  const canReveal = (p) => inWindow(p) || !vscode.env.remoteName;
   const reveal = async (p) => {
     if (inWindow(p)) return vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(p));
     if (!vscode.env.remoteName) return vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p));

@@ -4,8 +4,13 @@
 const CSS = `
   body { margin: 0; padding: 0; color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); user-select: none; }
   svg { width: 16px; height: 16px; display: block; }
-  #ws { padding: 2px 0; }
-  hr { border: 0; border-top: 1px solid var(--vscode-widget-border, transparent); margin: 2px 0; }
+  #ws { padding: 0 0 4px; }
+  /* a section header, as VS Code draws a view's: small, bold, upper case, a line above all but the first */
+  .sec { height: 22px; line-height: 22px; padding-left: 12px; font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-descriptionForeground));
+    background: var(--vscode-sideBarSectionHeader-background, transparent); }
+  #ws + .sec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
+  .ws.missing .lic { opacity: 0.6; }
   .ws, .row { display: flex; align-items: center; height: 22px; line-height: 22px; white-space: nowrap; overflow: hidden; cursor: pointer; padding-right: 4px; }
   .ws { padding-left: 12px; }
   .ws:hover, .row:hover { background: var(--vscode-list-hoverBackground); }
@@ -41,6 +46,12 @@ const CSS = `
   .hint.error { background: var(--vscode-inputValidation-errorBackground); border-color: var(--vscode-inputValidation-errorBorder); }
   .hint.info { background: var(--vscode-inputValidation-infoBackground); border-color: var(--vscode-inputValidation-infoBorder); }
   #tree { outline: none; }
+  /* sticky scroll, as Explorer's: the parents of the row at the top, pinned over it; a strip of no height, so the tree
+     under it does not move, whose rows hang down over the tree */
+  #sticky { position: sticky; top: 0; height: 0; z-index: 2; }
+  #sticky .rows { background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+    box-shadow: 0 6px 6px -6px var(--vscode-scrollbar-shadow, rgba(0, 0, 0, 0.4)); }
+  #sticky .acts { display: none !important; }
   #tree:focus .row.focused { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px;
     background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
 `;
@@ -51,7 +62,7 @@ function pageHtml({ cspSource, scriptUri, nonce }) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>${CSS}</style></head>
-<body><div id="ws"></div><hr><div id="tree" role="tree" tabindex="0"></div>
+<body><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub</div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" tabindex="0"></div>
 <script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
 }
 

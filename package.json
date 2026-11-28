@@ -428,7 +428,7 @@
       },
       {
         "command": "gannet.newFolder",
-        "title": "New Folder…",
+        "title": "Create New Local Repo Folder…",
         "category": "Repos"
       },
       {
