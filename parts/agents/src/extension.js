@@ -2718,9 +2718,18 @@ class PerchView {
     if (webviewView.onDidChangeVisibility) webviewView.onDidChangeVisibility(() => { if (webviewView.visible !== false) { this.sendPast(); this.refreshTicketProjects(); } });
   }
 
-  /** The column new editor tabs open in: beside the other Perch tabs if there are any, otherwise beside the editor. */
+  /**
+   * The column new editor tabs open in: beside the other Perch tabs if there are any; else the right-most editor group
+   * when it is empty and not the only one; otherwise beside the editor. With workbench.editor.closeEmptyGroups off the
+   * group the last Perch tab left stays, empty and still locked, and VS Code puts a tab opened beside past a locked group
+   * into a new one: a third column (VS Code 1.148). A column given by its number is taken, locked or not.
+   */
   column() {
     for (const { panel } of this.panels.values()) if (panel.viewColumn !== undefined) return panel.viewColumn;
+    const all = (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
+    let last = null;
+    for (const g of all) if (g && typeof g.viewColumn === 'number' && (!last || g.viewColumn > last.viewColumn)) last = g;
+    if (all.length > 1 && last && !(last.tabs || []).length) return last.viewColumn;
     return vscode.ViewColumn.Beside;
   }
   panelTitle(s) { return (s.attention ? '● ' : '') + s.title + (s.busy ? ' …' : ''); }
