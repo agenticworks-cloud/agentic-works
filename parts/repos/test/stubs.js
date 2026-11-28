@@ -77,7 +77,27 @@ function fakeVscode(opts = {}) {
   const configChanged = new EventEmitter();
   const foldersChanged = new EventEmitter();
   const config = Object.assign({ 'gannet.checkoutFolder': '~/github' }, opts.config || {});   // unset keys read as their defaults
-  const rec = { quickPicks: [], inputBoxes: [], messages: [], opened: [], commands: new Map(), executed: [], providers: [], trees: [], webviews: [], folderUpdates: [], sessionCalls: [], configWrites: [], progress: [] };
+  const rec = { quickPicks: [], inputBoxes: [], messages: [], opened: [], commands: new Map(), executed: [], providers: [], trees: [], webviews: [], folderUpdates: [], sessionCalls: [], configWrites: [], progress: [], panels: [], serializers: {} };
+  /** A webview panel, as the PRs part's stub makes them: what is posted to it is kept; _send hands the host a message
+   *  from the page and resolves when the host's handlers have. */
+  function makePanel(viewType, title, showOptions, o = {}) {
+    const disposed = new EventEmitter(), viewState = new EventEmitter();
+    const handlers = [];
+    const webview = {
+      html: '', options: {}, cspSource: 'vscode-res:', posted: [],
+      asWebviewUri: (u) => u,
+      postMessage(m) { this.posted.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(true); },
+      onDidReceiveMessage: (fn) => { handlers.push(fn); return { dispose() { const i = handlers.indexOf(fn); if (i >= 0) handlers.splice(i, 1); } }; },
+      _send: (m) => Promise.all(handlers.map((fn) => fn(m))),
+    };
+    return {
+      viewType, title, showOptions, options: o, webview, iconPath: undefined, visible: true, active: true, disposed: false, revealed: 0,
+      reveal() { this.revealed++; this.visible = true; this.active = true; viewState.fire({ webviewPanel: this }); },
+      dispose() { if (this.disposed) return; this.disposed = true; disposed.fire(); },
+      onDidDispose: disposed.event, onDidChangeViewState: viewState.event,
+    };
+  }
+  const tabsChanged = new EventEmitter();
   const vs = {
     _rec: rec, _config: config, _sessionsChanged: sessionsChanged,
     accounts: opts.accounts || [], tokens: opts.tokens || {},
@@ -86,6 +106,7 @@ function fakeVscode(opts = {}) {
     FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
     ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+    ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 },
     authentication: {
       getAccounts: async (provider) => (provider === 'github' ? vs.accounts.slice() : []),
       getSession: async (provider, scopes, o = {}) => {
@@ -133,6 +154,10 @@ function fakeVscode(opts = {}) {
       registerTreeDataProvider: (id, provider) => { rec.trees.push({ id, provider }); return { dispose() {} }; },
       createTreeView: (id, o) => { rec.trees.push({ id, provider: o.treeDataProvider }); return { dispose() {} }; },
       registerWebviewViewProvider: (id, provider) => { rec.webviews.push({ id, provider }); return { dispose() {} }; },
+      // editor tabs with a page (a repo's tab): made ones are recorded; a test puts the open groups in tabGroups.all
+      createWebviewPanel: (viewType, title, showOptions, o) => { const p = makePanel(viewType, title, showOptions, o); rec.panels.push(p); return p; },
+      registerWebviewPanelSerializer: (id, s) => { rec.serializers[id] = s; return { dispose() { if (rec.serializers[id] === s) delete rec.serializers[id]; } }; },
+      tabGroups: { all: [], onDidChangeTabs: tabsChanged.event },
     },
     commands: {
       registerCommand: (id, fn) => { rec.commands.set(id, fn); return { dispose() {} }; },
@@ -140,6 +165,9 @@ function fakeVscode(opts = {}) {
     },
     env: { openExternal: async (uri) => { rec.opened.push(String(uri)); return true; }, get remoteName() { return opts.remoteName; } },
   };
+  /** A panel VS Code brings back after a reload, to hand to a serializer: not among rec.panels, which the host made. */
+  vs._makePanel = (viewType, title) => makePanel(viewType, title);
+  vs._closeTabs = (tabs) => tabsChanged.fire({ opened: [], closed: tabs, changed: [] });   // tabs the user closed
   /** Shows a registered webview view: the provider resolves a fake view; _send hands it a message and waits. */
   vs._resolveView = (id) => {
     const entry = rec.webviews.filter((w) => w.id === id).at(-1);
