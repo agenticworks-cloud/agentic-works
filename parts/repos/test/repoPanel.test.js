@@ -1,0 +1,434 @@
+'use strict';
+// The repo tab's host (note 106, "The buttons and the panel"): one tab per repo, where it opens, what it reads from the
+// PRs part and draws, what the page's messages may make it do, and what it takes back after a reload.
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { fakeVscode, installVscode, makeMemento, Uri } = require('./stubs');
+
+const vs = fakeVscode();
+installVscode(vs);
+const rec = vs._rec;
+const { createRepoPanels, pickColumn } = require('../src/repoPanel.js');
+const { createLocalRepos } = require('../src/localRepos.js');
+
+// acme/widgets has two copies, the first in a folder named as the design's /git/widgets
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-panel-'));
+function copyAt(dir, branch) {
+  fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`);
+  return dir;
+}
+const WIDGETS = copyAt(path.join(root, 'git', 'widgets'), 'main');
+const WIDGETS2 = copyAt(path.join(root, 'git', 'widgets-2'), 'token-cache');
+const local = createLocalRepos({ memento: makeMemento() });
+local.remember('acme/widgets', { path: WIDGETS, login: 'lee' });
+local.remember('acme/widgets', { path: WIDGETS2, login: 'lee' });
+const HEADER = { repo: 'acme/widgets', place: `${WIDGETS} · main`, copies: [WIDGETS, WIDGETS2], copy: 0 };
+const extensionUri = Uri.file('/ext/repos');
+const CHAT = 'mainThreadWebview-perch.session';
+const NOT_RUNNING = { kind: 'notRunning', message: 'The PRs part is not running.' };
+
+// the PRs part's commands, faked: each answer comes from `answers`, and every call is kept in `calls`
+const calls = [];
+const answers = {};
+function prsPart(on) {
+  for (const name of ['repoPulls', 'pullPage', 'pullAct', 'openPullChat']) {
+    if (on) vs.commands.registerCommand(`kestrel.${name}`, (spec) => { calls.push([name, spec]); return answers[name](spec); });
+    else rec.commands.delete(`kestrel.${name}`);
+  }
+}
+// as VS Code does, a command nobody registered is refused
+const tries = [];
+const execute = vs.commands.executeCommand;
+vs.commands.executeCommand = async (id, ...args) => {
+  if (id.startsWith('kestrel.') && !rec.commands.has(id)) { tries.push(id); throw new Error(`command '${id}' not found`); }
+  return execute(id, ...args);
+};
+
+const NOW = Date.now();
+const iso = (agoMs) => new Date(NOW - agoMs).toISOString();
+const PULLS = {
+  ok: true, total: 2,
+  pulls: [
+    { number: 48, title: 'Read the gears once', author: 'mina', updatedAt: iso(7.2e6), url: 'https://github.com/acme/widgets/pull/48', state: { text: 'checks 3/5', dot: 'running' } },
+    { number: 45, title: 'Cache the token per account', author: 'lee', updatedAt: iso(1.08e7), url: 'https://github.com/acme/widgets/pull/45', state: { text: 'changes requested', dot: 'red' } },
+  ],
+};
+let actionKind = 'merge';
+const pageOf = (spec) => ({
+  ok: true,
+  page: {
+    number: spec.number, title: 'Cache the token per account', url: `https://github.com/acme/widgets/pull/${spec.number}`,
+    state: 'OPEN', isDraft: false, author: 'lee', mergedBy: null, createdAt: iso(1.08e8), updatedAt: iso(1.08e7),
+    base: 'main', head: 'token-cache', additions: 84, deletions: 12, changedFiles: 5, commits: { headlines: ['Cache it', 'Test it'], total: 2 },
+    bodyHtml: '<p>Caches the token.</p><script>alert(1)</script>',
+    timeline: [{
+      kind: 'review', login: 'mina', at: iso(1.08e7), state: 'CHANGES_REQUESTED', bodyHtml: '<p>One thing.</p><script>alert(2)</script>',
+      lines: [{ path: 'src/token.js', line: 42, bodyHtml: '<p>Here.</p><script>alert(3)</script>' }],
+    }],
+    earlier: 0, checks: { total: 6, passed: 6, failed: 0, running: 0 }, reviewers: [{ login: 'mina', state: 'CHANGES_REQUESTED' }],
+    line: { text: 'changes requested', dot: 'red' },
+    tracked: { text: 'changes requested', dot: 'red', actionKind, extraText: '2 unresolved comments', busy: false, busyText: null, error: null },
+    chat: true,
+  },
+});
+const reset = () => {
+  answers.repoPulls = async () => PULLS;
+  answers.pullPage = async (spec) => pageOf(spec);
+  answers.pullAct = async () => true;
+  answers.openPullChat = async () => 'tab';
+};
+
+const posts = (p) => p.webview.posted;
+const lastView = (p) => posts(p)[posts(p).length - 1].view;
+const body = (p) => lastView(p).body;
+const send = (p, m) => p.webview._send(m);
+const tick = () => new Promise((r) => setTimeout(r, 5));
+async function until(what, ok) {
+  for (let i = 0; i < 500; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 2)); }
+  assert.fail(`waited in vain for ${what}`);
+}
+
+(async () => {
+  reset();
+  prsPart(true);
+
+  // pickColumn: where a file would open, never among the chats
+  assert.strictEqual(pickColumn([{ viewColumn: 2, isActive: true, viewTypes: [''] }, { viewColumn: 1, isActive: false, viewTypes: [''] }]), 2);
+  assert.strictEqual(pickColumn([{ viewColumn: 1, isActive: false, viewTypes: [''] }, { viewColumn: 2, isActive: true, viewTypes: [CHAT, CHAT] }]), 1);
+  assert.strictEqual(pickColumn([{ viewColumn: 1, isActive: false, viewTypes: [CHAT] }, { viewColumn: 3, isActive: true, viewTypes: [CHAT] }, { viewColumn: 2, isActive: false, viewTypes: [] }]), 2, 'an empty group is not for chats');
+  assert.strictEqual(pickColumn([{ viewColumn: 2, isActive: true, viewTypes: [CHAT] }, { viewColumn: 1, isActive: false, viewTypes: [CHAT, ''] }]), 1, 'a group with a file in it is not for chats');
+  assert.strictEqual(pickColumn([{ viewColumn: 1, isActive: true, viewTypes: [CHAT] }, { viewColumn: 2, isActive: false, viewTypes: [CHAT] }]), 'beside');
+
+  // a repo's tab: one panel, beside the files, with the repo's name and cat
+  const state = makeMemento();
+  const panels = createRepoPanels({ vscode: vs, extensionUri, workspaceState: state, local });
+  assert.ok(rec.serializers['gannet.repo'], 'a tab comes back after a reload');
+  vs.window.tabGroups.all = [
+    { viewColumn: 1, isActive: false, tabs: [{ input: { uri: Uri.file(path.join(WIDGETS, 'README.md')) } }] },
+    { viewColumn: 2, isActive: true, tabs: [{ input: { viewType: CHAT } }] },
+  ];
+  assert.strictEqual(await panels.open({ repo: 'acme/widgets', account: 'lee' }), 'shown');
+  assert.strictEqual(rec.panels.length, 1);
+  const p = rec.panels[0];
+  assert.strictEqual(p.viewType, 'gannet.repo');
+  assert.strictEqual(p.title, 'acme/widgets');
+  assert.strictEqual(p.showOptions, 1, 'beside the files, not among the chats');
+  assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], ['/ext/repos/media/cat-light.svg', '/ext/repos/media/cat-dark.svg']);
+  assert.strictEqual(p.options.enableScripts, true);
+  assert.strictEqual(p.options.retainContextWhenHidden, true);
+  assert.deepStrictEqual(p.options.localResourceRoots.map((u) => u.path), ['/ext/repos/media']);
+
+  // the page's policy: no inline script, its one script by nonce
+  const html = p.webview.html;
+  const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
+  const script = /<script nonce="([A-Za-z0-9]+)" src="([^"]+)"><\/script>/.exec(html);
+  assert.ok(csp && script, html);
+  assert.strictEqual(csp[1], `default-src 'none'; style-src vscode-res:; img-src vscode-res: https://github.com https://*.githubusercontent.com; script-src 'nonce-${script[1]}'`);
+  assert.ok(script[2].endsWith('/ext/repos/media/repo.js'), script[2]);
+  assert.strictEqual(html.match(/<script/g).length, 1);
+
+  // reading…, then the list, read with the row's account; the header shows the first copy as the tree does
+  await until('the list', () => posts(p).length >= 2);
+  assert.ok(HEADER.place.endsWith('/git/widgets · main'), HEADER.place);
+  assert.deepStrictEqual(posts(p)[0], { type: 'draw', view: { header: HEADER, body: { kind: 'reading' } } });
+  assert.deepStrictEqual(posts(p)[1], { type: 'draw', view: { header: HEADER, body: { kind: 'list', pulls: PULLS.pulls, total: 2, login: 'lee' } } });
+  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+  assert.deepStrictEqual(state.get('gannet.repoTabs.v1'), { 'acme/widgets': 'lee' });
+
+  // a page that loads again is drawn what it showed
+  let n = posts(p).length;
+  await send(p, { type: 'ready' });
+  assert.deepStrictEqual(posts(p).slice(n), [posts(p)[n - 1]]);
+  assert.deepStrictEqual(calls, []);
+
+  // one tab per repo: opening it again shows it; another account reads with that one
+  assert.strictEqual(await panels.open({ repo: 'Acme/Widgets', account: 'lee' }), 'shown');
+  assert.strictEqual(rec.panels.length, 1);
+  assert.strictEqual(p.revealed, 1);
+  await tick();
+  assert.deepStrictEqual(calls, []);
+  assert.strictEqual(await panels.open({ repo: 'acme/widgets', account: 'mina' }), 'shown');
+  await until('the list with mina', () => body(p).login === 'mina');
+  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'mina' }]]);
+  assert.strictEqual(rec.panels.length, 1);
+  assert.deepStrictEqual(state.get('gannet.repoTabs.v1'), { 'acme/widgets': 'mina' });
+
+  // a repo with no copy and no line still gets its tab
+  assert.strictEqual(await panels.open({ repo: 'acme/gears', account: 'lee' }), 'shown');
+  const g = rec.panels[1];
+  await until('the gears list', () => posts(g).length >= 2);
+  assert.deepStrictEqual(posts(g)[0].view.header, { repo: 'acme/gears', place: 'only on GitHub', copies: [], copy: 0 });
+  assert.strictEqual(body(g).kind, 'list');
+  calls.length = 0;
+
+  // a spec that cannot name a repo, an account or a PR opens nothing
+  for (const bad of [undefined, null, 'acme/widgets', {}, { repo: 'acme/widgets' }, { repo: '../x', account: 'lee' },
+    { repo: 'acme/widgets/x', account: 'lee' }, { repo: 'a<b>/c', account: 'lee' }, { repo: 'acme/widgets', account: '-lee' },
+    { repo: 'acme/widgets', account: 'lee', number: '45' }, { repo: 'acme/widgets', account: 'lee', number: 0 },
+    { repo: 'acme/widgets', account: 'lee', number: 1.5 }]) {
+    assert.strictEqual(await panels.open(bad), undefined, JSON.stringify(bad));
+  }
+  assert.strictEqual(rec.panels.length, 2);
+  assert.strictEqual(p.revealed, 2);
+  await tick();
+  assert.deepStrictEqual(calls, []);
+
+  // a PR's page, read with the account, with every piece of PR text cleaned
+  await panels.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+  await until('PR 45', () => body(p).kind === 'pull');
+  assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]]);
+  assert.deepStrictEqual(posts(p)[posts(p).length - 2].view.body, { kind: 'reading' });
+  assert.strictEqual(body(p).login, 'lee');
+  assert.strictEqual(body(p).busy, null);
+  const drawn = JSON.stringify(posts(p).at(-1));
+  assert.ok(!/<script|alert/i.test(drawn), drawn);
+  for (const kept of ['<p>Caches the token.</p>', '<p>One thing.</p>', '<p>Here.</p>', 'src/token.js']) assert.ok(drawn.includes(kept), kept);
+
+  // a link opens in the browser only when it is https
+  rec.opened.length = 0;
+  await send(p, { type: 'link', url: 'https://github.com/acme/widgets/pull/45' });
+  for (const url of ['javascript:x', 'JaVaScRiPt:x', ' javascript:x', 'command:workbench.action.reloadWindow', 'vscode://x',
+    'file:///etc/passwd', 'http://github.com/acme/widgets', 'not a link', 42, null]) await send(p, { type: 'link', url });
+  assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/pull/45']);
+
+  // the reason link acts on the PR drawn last, whatever the message names; busy words while it runs, then read again
+  let finish;
+  answers.pullAct = () => new Promise((r) => { finish = r; });
+  const acting = send(p, { type: 'act', which: 'action', url: 'https://evil.example/x', number: 99, repo: 'acme/gears' });
+  await until('the act', () => calls.length === 1);
+  assert.deepStrictEqual(calls[0], ['pullAct', { repo: 'acme/widgets', number: 45, which: 'action' }]);
+  assert.strictEqual(body(p).busy, 'merging…');
+  assert.strictEqual(body(p).page.number, 45);
+  finish(true);
+  await acting;
+  assert.deepStrictEqual(calls.splice(0).slice(1), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]]);
+  assert.strictEqual(body(p).kind, 'pull');
+  assert.strictEqual(body(p).busy, null);
+  async function busyWhile(kind, which) {
+    actionKind = kind;
+    await send(p, { type: 'refresh' });
+    let done;
+    answers.pullAct = () => new Promise((r) => { done = r; });
+    calls.length = 0;
+    const running = send(p, { type: 'act', which });
+    await until('the act', () => calls.length === 1);
+    const busy = body(p).busy;
+    done(true);
+    await running;
+    calls.length = 0;
+    return busy;
+  }
+  assert.strictEqual(await busyWhile('update', 'action'), 'updating…');
+  assert.strictEqual(await busyWhile('prompt', 'action'), null);
+  assert.strictEqual(await busyWhile('merge', 'extra'), null);
+  answers.pullAct = async () => true;
+  await send(p, { type: 'act', which: 'merge' });
+  assert.deepStrictEqual(calls, []);
+
+  // its chat, for the PR drawn
+  await send(p, { type: 'chat', number: 99, url: 'https://evil.example/x' });
+  assert.deepStrictEqual(calls.splice(0), [['openPullChat', { repo: 'acme/widgets', number: 45 }]]);
+
+  // a PR's number, as a whole number only
+  for (const number of ['45', -1, 1.5, 0, 2147483648, null, undefined]) await send(p, { type: 'pull', number });
+  assert.deepStrictEqual(calls, []);
+  await send(p, { type: 'pull', number: 45 });
+  assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]]);
+
+  // GitHub: the repo, the PR on screen, the repo's PRs; nothing else
+  rec.opened.length = 0;
+  for (const what of ['repo', 'pull', 'pulls', 'issues', undefined]) await send(p, { type: 'github', what });
+  assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets', 'https://github.com/acme/widgets/pull/45', 'https://github.com/acme/widgets/pulls']);
+
+  // ← PRs reads the list again only when the last reading is over a minute old
+  await send(p, { type: 'list' });
+  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+  const listView = lastView(p);
+  await send(p, { type: 'pull', number: 45 });
+  calls.length = 0;
+  await send(p, { type: 'list' });
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(lastView(p), listView);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61000;
+  try {
+    await send(p, { type: 'pull', number: 45 });
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+  } finally { Date.now = realNow; }
+
+  // on the list there is no PR to open, act on or chat about
+  rec.opened.length = 0;
+  for (const m of [{ type: 'github', what: 'pull' }, { type: 'act', which: 'action' }, { type: 'chat' }]) await send(p, m);
+  assert.deepStrictEqual(rec.opened, []);
+  assert.deepStrictEqual(calls, []);
+
+  // the refresh button reads now
+  await send(p, { type: 'refresh' });
+  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+
+  // the copy chooser: another copy's place, over what the tab shows
+  n = posts(p).length;
+  for (const index of [5, '1', -1]) await send(p, { type: 'copy', index });
+  assert.strictEqual(posts(p).length, n);
+  await send(p, { type: 'copy', index: 1 });
+  assert.deepStrictEqual(lastView(p).header, { repo: 'acme/widgets', place: `${WIDGETS2} · token-cache`, copies: [WIDGETS, WIDGETS2], copy: 1 });
+  assert.strictEqual(body(p).kind, 'list');
+  assert.deepStrictEqual(calls, []);
+  await send(p, { type: 'refresh' });
+  assert.strictEqual(lastView(p).header.copy, 1);
+  calls.length = 0;
+
+  // a PR whose reading fails says so, under the PR's own row
+  answers.pullPage = async () => ({ ok: false, error: { kind: 'other', message: 'acme/widgets has no PR #45.' } });
+  await send(p, { type: 'pull', number: 45 });
+  assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'other', message: 'acme/widgets has no PR #45.' }, number: 45 });
+  rec.opened.length = 0;
+  await send(p, { type: 'github', what: 'pull' });
+  assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/pull/45']);
+  reset();
+  calls.length = 0;
+
+  // only the latest request is drawn: a list reading held open, then a PR answered
+  await send(p, { type: 'list' });
+  let release;
+  answers.repoPulls = () => new Promise((r) => { release = r; });
+  const held = send(p, { type: 'refresh' });
+  await until('the held reading', () => typeof release === 'function');
+  await send(p, { type: 'pull', number: 45 });
+  assert.strictEqual(body(p).kind, 'pull');
+  n = posts(p).length;
+  release(PULLS);
+  await held;
+  assert.strictEqual(posts(p).length, n);
+  reset();
+  calls.length = 0;
+
+  // the PRs part not running, then running
+  await send(p, { type: 'list' });
+  prsPart(false);
+  await send(p, { type: 'refresh' });
+  assert.deepStrictEqual(body(p), { kind: 'error', error: NOT_RUNNING });
+  vs.commands.registerCommand('kestrel.repoPulls', () => undefined);   // an answer the tab cannot read
+  await send(p, { type: 'refresh' });
+  assert.deepStrictEqual(body(p), { kind: 'error', error: NOT_RUNNING });
+  prsPart(true);
+  await send(p, { type: 'refresh' });
+  assert.strictEqual(body(p).kind, 'list');
+  calls.length = 0;
+
+  // a closed tab is forgotten, and opening its repo makes a new tab: beside, when every group holds chats
+  g.dispose();
+  assert.deepStrictEqual(state.get('gannet.repoTabs.v1'), { 'acme/widgets': 'lee' });
+  vs.window.tabGroups.all = [{ viewColumn: 1, isActive: true, tabs: [{ input: { viewType: CHAT } }] }];
+  assert.strictEqual(await panels.open({ repo: 'acme/gears', account: 'lee' }), 'shown');
+  assert.strictEqual(rec.panels.length, 3);
+  const g2 = rec.panels[2];
+  assert.strictEqual(g2.showOptions, vs.ViewColumn.Beside);
+  await until('the new gears list', () => posts(g2).length >= 2);
+  calls.length = 0;
+
+  // the part stopping leaves its tabs to VS Code and keeps them: they come back after a reload
+  panels.dispose();
+  assert.strictEqual(rec.serializers['gannet.repo'], undefined);
+  await send(g2, { type: 'refresh' });
+  assert.strictEqual(await panels.open({ repo: 'acme/widgets', account: 'lee' }), undefined);
+  p.dispose();
+  g2.dispose();
+  await tick();
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(state.get('gannet.repoTabs.v1'), { 'acme/widgets': 'lee', 'acme/gears': 'lee' });
+
+  // after a reload: the repo's name and the PR's number, checked, and the account kept for the repo; nothing else
+  async function restore(saved, o = {}) {
+    const workspaceState = makeMemento({ 'gannet.repoTabs.v1': o.kept === undefined ? { 'acme/widgets': 'mina' } : o.kept });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, restoreWaitMs: o.restoreWaitMs });
+    if (o.open) { await inst.open(o.open); await until('the open tab', () => calls.length > 0); }
+    const panel = vs._makePanel('gannet.repo', 'acme/widgets');
+    calls.length = 0;
+    await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, saved);
+    return { inst, panel };
+  }
+  for (const saved of [{ repo: 'acme/widgets', number: 45 }, { repo: 'acme/widgets', number: 45, url: 'https://evil.example/x', account: 'lee' }]) {
+    const { inst, panel } = await restore(saved);
+    await until('the restored PR', () => posts(panel).length > 0 && body(panel).kind === 'pull');
+    assert.deepStrictEqual(posts(panel)[0].view, { header: HEADER, body: { kind: 'reading' } });
+    assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'mina' }]]);
+    assert.ok(/<script nonce="[A-Za-z0-9]+" src="[^"]+\/media\/repo\.js"><\/script>/.test(panel.webview.html));
+    rec.opened.length = 0;
+    await send(panel, { type: 'github', what: 'pull' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/pull/45']);
+    inst.dispose();
+  }
+  for (const saved of [undefined, null, 'acme/widgets', {}, { repo: '../x' }, { repo: 'acme/widgets/x' }, { repo: 'a<b>/c' },
+    { repo: 'acme/widgets', number: '45' }, { repo: 'acme/widgets', number: null }, { repo: 'acme/widgets', number: -1 }]) {
+    const { inst, panel } = await restore(saved);
+    await tick();
+    assert.ok(panel.disposed, JSON.stringify(saved));
+    assert.deepStrictEqual([posts(panel), calls], [[], []], JSON.stringify(saved));
+    inst.dispose();
+  }
+  {
+    const { inst, panel } = await restore({ repo: 'Acme/Widgets' }, { open: { repo: 'acme/widgets', account: 'mina' } });
+    await tick();
+    assert.ok(panel.disposed, 'a second tab for a repo whose tab is open');
+    assert.deepStrictEqual([posts(panel), calls], [[], []]);
+    inst.dispose();
+  }
+  {
+    const { inst, panel } = await restore({ repo: 'acme/widgets', number: 45 }, { kept: {} });
+    await tick();
+    assert.deepStrictEqual(body(panel), { kind: 'error', error: { kind: 'other', message: "Open this repo's panel again from Repos or the PRs panel." } });
+    assert.deepStrictEqual(calls, []);
+    inst.dispose();
+  }
+
+  // a tab VS Code brings back after a reload but has not shown has no page, so no dispose tells of its closing: the tab
+  // groups do, and its account goes. A second tab's closing, or one after the part stops, keeps the account.
+  {
+    const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina', 'acme/gears': 'lee' } });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const kept = () => workspaceState.get('gannet.repoTabs.v1');
+    const tab = (label, viewType = 'mainThreadWebview-gannet.repo') => ({ label, input: { viewType } });
+    vs._closeTabs([tab('acme/gears', CHAT), tab('Acme/Widgets'), tab('acme/elsewhere'), { label: 'acme/gears' }]);
+    await tick();
+    assert.deepStrictEqual(kept(), { 'acme/gears': 'lee' });
+    assert.strictEqual(await inst.open({ repo: 'acme/gears', account: 'lee' }), 'shown');
+    vs._closeTabs([tab('acme/gears')]);
+    await tick();
+    assert.deepStrictEqual(kept(), { 'acme/gears': 'lee' }, 'a second tab for a repo whose tab is open');
+    inst.dispose();
+    vs._closeTabs([tab('acme/gears')]);
+    await tick();
+    assert.deepStrictEqual(kept(), { 'acme/gears': 'lee' }, 'after the part stops');
+  }
+
+  // the PRs part late: reading… while it tries again, then the not-running line; or the PR, once the part is there
+  prsPart(false);
+  tries.length = 0;
+  {
+    const { inst, panel } = await restore({ repo: 'acme/widgets', number: 45 }, { restoreWaitMs: 50 });
+    assert.deepStrictEqual(posts(panel)[0].view.body, { kind: 'reading' });
+    await until('the not-running line', () => body(panel).kind === 'error');
+    assert.deepStrictEqual(body(panel), { kind: 'error', error: NOT_RUNNING, number: 45 });
+    assert.ok(tries.length >= 2, `tried ${tries.length} times`);
+    assert.strictEqual(posts(panel).length, 2);
+    inst.dispose();
+  }
+  tries.length = 0;
+  {
+    const { inst, panel } = await restore({ repo: 'acme/widgets', number: 45 }, { restoreWaitMs: 50 });
+    await until('a first try', () => tries.length >= 1);
+    prsPart(true);
+    await until('the PR', () => body(panel).kind === 'pull');
+    assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'mina' }]]);
+    inst.dispose();
+  }
+
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log('REPO PANEL OK');
+})().catch((e) => { console.error(e); process.exit(1); });
