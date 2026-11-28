@@ -46,8 +46,8 @@ class PanelProvider {
     if (!row) return;
     if (m.type === 'open') {
       this.open(row.pr.url);
-    } else if (m.type === 'chat') {
-      this.openChat(row.pr);
+    } else if (m.type === 'pull') {
+      this.showPull(row.pr);
     } else if (m.type === 'seen') {
       this.tracker.markSeen(row.pr.url);
     }
@@ -96,6 +96,19 @@ class PanelProvider {
       ? `This PR was made on ${pr.origin.host} (Claude session ${String(pr.origin.session).slice(0, 8)}); its chat isn't on this machine. `
       : 'No Claude chat for this PR was found on this machine. ';
     return this.handoff.send(note + prompt);
+  }
+
+  /**
+   * A click on a line: the PR's page in its repo's tab (note 106, "The PRs panel at the bottom"). The Repos part is
+   * asked at the click, since it may start late or be switched off; anything but 'shown', a failure included, does
+   * what the click did before.
+   */
+  async showPull(pr) {
+    let r;
+    try {
+      r = await this.vscode.commands.executeCommand('gannet.openRepoPanel', { repo: pr.repo, number: pr.number, account: pr.account });
+    } catch (_) { r = null; }
+    if (r !== 'shown') await this.openChat(pr);
   }
 
   /** The chat that made the PR (its own record first, else this machine's search), else the PR on GitHub. */
