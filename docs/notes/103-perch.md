@@ -126,6 +126,9 @@ Explorer does. It opens where other linked files do: beside the sessions, in the
 theirs. Every other file opens as text, as before, at its line if the link names one. An SVG stays text, which is
 how VS Code opens one.
 
+A linked `.md` file is one of those: it opens as text at its line, also now that a `.md` file opened from the
+Explorer is shown rendered (note [105](105-markdown.md)). Perch opens a linked file in the text editor itself.
+
 **Tests.** `test/host.test.js`: a `.png` link goes to `vscode.open` in the column beside the sessions, and not to
 the text editor.
 
@@ -140,7 +143,9 @@ file "this" is.
 
 **What was wrong.** A Markdown file shown rendered is in a custom editor, which is no text editor, and IDE context
 read text editors only. With a note rendered in front, a message carried no file, or the text file focused before it
-when that one was still on screen. This was already so for VS Code's own **Open as Preview** and for an image.
+when that one was still on screen. This was already so for VS Code's own **Open as Preview** and for an image; with
+the rendered page as the default for a `.md` file (note [105](105-markdown.md)) it would have been so for every
+note opened.
 
 **What was built.** A tab says which file a custom editor shows (its input has the file's `uri` and the editor's
 `viewType`). `watchEditors` in `src/extension.js` keeps that file as `shownFile`, and `ideContext` attaches it:

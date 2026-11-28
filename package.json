@@ -1221,6 +1221,12 @@
     "configurationDefaults": {
       "workbench.editor.autoLockGroups": {
         "mainThreadWebview-perch.session": true
+      },
+      "workbench.editorAssociations": {
+        "*.md": "vscode.markdown.preview.editor"
+      },
+      "workbench.diffEditorAssociations": {
+        "*.md": "default"
       }
     },
     "keybindings": [

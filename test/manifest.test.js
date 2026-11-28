@@ -281,6 +281,38 @@ test('agentic-works.contributes.json merges without a part switch and may not cl
   assert.throws(() => buildManifest(odd), /agentic-works\.contributes\.json.*grammars/);
 });
 
+// A default for a setting of VS Code's (or of another extension) is Agentic Works' own to give, as a part may give one:
+// it holds whatever parts are on.
+test('agentic-works.contributes.json may give a setting a default: merged with the parts\' defaults, a clash throws', () => {
+  const dir = fixture((t) => {
+    pkg(t, 'a').contributes.configurationDefaults = { 'x.map': { one: 'a' }, 'x.flag': true };
+    t['agentic-works.contributes.json'] = { configurationDefaults: { 'x.map': { two: 'b' }, 'y.map': { '*.md': 'viewer' } } };
+  });
+  assert.deepStrictEqual(buildManifest(dir).contributes.configurationDefaults, { 'x.map': { one: 'a', two: 'b' }, 'x.flag': true, 'y.map': { '*.md': 'viewer' } });
+  const clash = fixture((t) => {
+    pkg(t, 'a').contributes.configurationDefaults = { 'x.flag': true };
+    t['agentic-works.contributes.json'] = { configurationDefaults: { 'x.flag': false } };
+  });
+  assert.throws(() => buildManifest(clash), /conflicting values for agentic-works\.contributes\.json.*configurationDefaults\.x\.flag/);
+});
+
+// Its own settings are not declared there: the settings are generated (the switches, then a section per part), and a
+// `configuration` in that file would be dropped without a word.
+test('agentic-works.contributes.json may not declare settings', () => {
+  const dir = fixture((t) => (t['agentic-works.contributes.json'] = { configuration: { title: 'x', properties: { 'x.y': { type: 'string' } } } }));
+  assert.throws(() => buildManifest(dir), /agentic-works\.contributes\.json contributes configuration,/);
+});
+
+// Markdown files open rendered wherever VS Code chooses the editor (the Explorer, the Repos tree, Quick Open): VS Code's
+// own Markdown preview as the tab's editor, which its Reopen as source file button turns back into the text editor.
+// Diffs stay text. The key is the plain "*.md", so a user's own choice for "*.md" replaces it. docs/notes/105-markdown.md
+test('Markdown files open rendered by default, and their diffs stay text', () => {
+  const d = buildManifest(root).contributes.configurationDefaults;
+  assert.deepStrictEqual(d['workbench.editorAssociations'], { '*.md': 'vscode.markdown.preview.editor' });
+  assert.deepStrictEqual(d['workbench.diffEditorAssociations'], { '*.md': 'default' });
+  assert.deepStrictEqual(d['workbench.editor.autoLockGroups'], { 'mainThreadWebview-perch.session': true }, "Perch's own default is still there");
+});
+
 test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown only while it is on, every page and button real', () => {
   const m = buildManifest(root);
   const [w] = m.contributes.walkthroughs;

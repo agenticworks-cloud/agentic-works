@@ -135,3 +135,6 @@ drawn again only when the chain changes: on scroll, once a frame; on resize; and
   with a link here.
 - How to use it: [parts/repos/README.md](../../parts/repos/README.md), which describes the panel as these changes
   left it. Its sketch also has the panel's title as it is now, **Repos**; it still said GitHub.
+- A `.md` file clicked in the tree opens rendered, as one clicked in the Explorer does: note
+  [105](105-markdown.md). That is a default Agentic Works gives to a setting of VS Code's, and no change under
+  `parts/repos`: gannet opens a file with `vscode.open`, as before.
