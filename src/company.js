@@ -2,7 +2,7 @@
 // The company file: ~/.config/agentic-works/company.json, written by a company's installer (AGENTIC_WORKS_COMPANY_FILE overrides the
 // path). It names an LLM gateway and the MCP servers the company offers. readCompany validates it whole: any error
 // makes the file invalid, and the error starts with the path of the offending value (mcpServers[1].connect.kind: ...).
-// The exceptions are the optional jira and email sections and a server's connect.button: a bad value there is dropped with a note
+// The exceptions are the optional jira, email and teams sections and a server's connect.button: a bad value there is dropped with a note
 // (readCompany's notes), and the rest of the file still loads.
 // This file is copied byte for byte to parts/agents/src/company.js (a part never requires Agentic Works' src/); an Agentic Works test
 // checks the copies match.
@@ -274,6 +274,23 @@ function email(e, notes) {
   return { domain, env, example };
 }
 
+// teams: codeCommand, the company's program that opens Microsoft's page for Teams' sign-in code, in a browser its other
+// sign-ins share (so Microsoft knows the person already). The Get started page's Copy code & open runs it with the page's
+// URL as its last argument and the code in AGENTIC_WORKS_DEVICE_CODE (src/codeCommand.js). A bad value is dropped with a note.
+function teams(t, home, notes) {
+  if (t === undefined || t === null) return null;
+  if (!isObject(t)) { notes.push('teams: must be an object; it is ignored'); return null; }
+  if (t.codeCommand === undefined || t.codeCommand === null) return null;
+  const c = t.codeCommand;
+  if (!Array.isArray(c) || c.length === 0 || !c.every((s) => isString(s) && s)) {
+    notes.push('teams.codeCommand: must be a non-empty array of non-empty strings; it is ignored');
+    return null;
+  }
+  const argv = [expand(c[0], home), ...c.slice(1)];
+  if (!path.isAbsolute(argv[0])) { notes.push('teams.codeCommand[0]: must be an absolute path or start with ~/; it is ignored'); return null; }
+  return { codeCommand: argv };
+}
+
 // notes: the company's own text at the top of a step's details (the GitHub step's, say: how its people get access),
 // keyed as steps is (gateway, talk) or by step id; markdown, rendered by the page's details renderer (escaped, https
 // links only). A bad one is dropped with a note; the rest stay.
@@ -324,7 +341,7 @@ function icons(v, home, dir, notes) {
 function validate(data, home, notes = [], dir = home) {
   if (!isObject(data)) throw new Invalid('', 'the file must hold a JSON object');
   if (!isString(data.name) || !data.name) throw new Invalid('name', 'must be a non-empty string');
-  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], notes: {}, icons: {} };
+  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], notes: {}, icons: {}, teams: null };
   // optional wording for the Get started page: its title, and the names of its email, gateway, tools and talk steps
   if (data.title !== undefined) {
     if (!isString(data.title) || !data.title) throw new Invalid('title', 'must be a non-empty string');
@@ -343,6 +360,7 @@ function validate(data, home, notes = [], dir = home) {
   company.email = email(data.email, notes);
   company.notes = stepNotes(data.notes, notes);
   company.icons = icons(data.icons, home, dir, notes);
+  company.teams = teams(data.teams, home, notes);
   if (data.gateway !== undefined && data.gateway !== null) company.gateway = gateway(data.gateway, home);
   if (data.mcpServers !== undefined) {
     if (!Array.isArray(data.mcpServers)) throw new Invalid('mcpServers', 'must be an array');
