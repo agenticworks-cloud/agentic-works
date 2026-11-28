@@ -1851,7 +1851,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // opens one tab and writes false: set for the user, nothing open, the left group stays
     {
       const m = fresh({ config: { [KEY]: true } }); const seen = watchOpen(m);
-      m.ui.groups = [{ viewColumn: 1, tabs: [] }, { viewColumn: 2, tabs: [] }];
+      // one group until the tab opens beside it; then two, the left one kept
+      const left = { viewColumn: 1, tabs: [] }, right = { viewColumn: 2, tabs: [] };
+      Object.defineProperty(m.ui, 'groups', { configurable: true, get: () => (m.ui.panels.length ? [left, right] : [left]) });
       assert.strictEqual(m.perch.sessions.length, 0, 'nothing opens before the wait for restored tabs is over');
       await settle();
       assert.deepStrictEqual(m.perch.sessions.map((s) => [s.kind, s.location]), [['claude', 'editor']], 'one Claude tab, in an editor');
@@ -3333,6 +3335,27 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.ui.group = null; m.perch.openTarget('src/extension.js'); await flush(); await flush();
     assert.deepStrictEqual(m.ui.columns, [-2], 'with no other group, a new one beside');
     m.perch.dispose();
+  }
+
+  // ---- no Perch tab open: a new one goes into the right-most group when that is empty. With
+  // workbench.editor.closeEmptyGroups off, the group the last tab left stays, empty and still locked, and VS Code puts a
+  // tab opened beside past a locked group into a new one: a third column (VS Code 1.148)
+  {
+    const file = { label: 'a.js', input: { uri: {} } };
+    for (const [groups, want, why] of [
+      [[{ viewColumn: 1, tabs: [file] }, { viewColumn: 2, tabs: [] }], 2, 'the right-most group empty: into it'],
+      [[{ viewColumn: 1, tabs: [] }, { viewColumn: 2, tabs: [] }, { viewColumn: 3, tabs: [] }], 3, 'all empty: the right-most'],
+      [[{ viewColumn: 1, tabs: [] }], -2, 'the only group, empty: a new one beside it'],
+      [[{ viewColumn: 1, tabs: [] }, { viewColumn: 2, tabs: [file] }], -2, 'the right-most group holds a file: beside'],
+    ]) {
+      const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
+      const asked = [], open = m.vscode.window.createWebviewPanel;
+      m.vscode.window.createWebviewPanel = (...a) => { asked.push(a[2] && a[2].viewColumn); return open(...a); };
+      m.ui.groups = groups;
+      await m.commands['perch.newClaude'](); await flush();
+      assert.deepStrictEqual(asked, [want], why);
+      m.perch.dispose();
+    }
   }
 
   // ---- the lock comes off a group once its last Perch tab has gone and other tabs are left

@@ -1098,6 +1098,28 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     program isn't there. A company's program (a Playwright browser in its own profile) run headless on Microsoft's
     real page, with a code made for it and left unused: the code filled in and Next pressed. Microsoft now gives
     `https://login.microsoft.com/device` as the page. Not tried before the release: the sign-in to its end.
+- **Files open in tabs of their own, and the editor area keeps its place when its last file closes — Built
+  (1.1.16).** *(Sean, 2026-11-28, in the profile on a Mac: "when i open a file, the middle window show only the file,
+  replacing the old file with it"; "is it possible to keep the layout with explorer, the middle editor window and the
+  right chat window? when the last file in the middle is closed, the right chat window expands to the middle
+  section"; then "yes to both")* The first is VS Code's preview tab: a file opened with one click takes the place of
+  the one opened before it, unless that one was edited. The second is VS Code closing a group once its last tab
+  closes, so the Claude tab's group took the whole editor area.
+  - **Now** the installer writes `"workbench.editor.enablePreview": false` and `"workbench.editor.closeEmptyGroups":
+    false` into the profile's settings, each only when it isn't set (note 102), so a rerun brings them to a profile
+    made before. VS Code reads them without a restart.
+  - **A new Claude tab with none open** goes into the right-most group when that group is empty and isn't the only one
+    (Agents' `column()`); otherwise beside, as before. With empty groups kept, the group the last Claude tab left
+    stays, empty and still locked (`workbench.editor.autoLockGroups`), and VS Code puts a tab opened beside past a
+    locked group into a new one: a third column, then a fourth.
+  - **Not possible:** a Get started tab that can't be closed. VS Code has no way for an extension to keep a tab open.
+  - **Not covered:** a group closed on purpose (Close Group) goes, as before, and the next Claude tab opens beside, like
+    the first one.
+  - **Checked.** Each test watched failing first: the two settings written, and a value the user set kept; the new
+    tab's column with the right-most group empty, all groups empty, one group, and a file in the right-most group. In
+    a throwaway VS Code (1.129; the Mac has 1.148) with empty groups kept, a file open, the Claude tab closed and a
+    new one opened: 1.1.15 put it in a third column, and in a fourth once everything was closed; 1.1.16 put it back on
+    the right both times.
 - **The pinned prompt looks like the prompt — Built (1.0.2)** *(Sean, 2026-11-27, on the strip over an answer: "the
   following user prompt is still not quite obvious"; "check how claude code cli in vscode or cursor do")*. Claude Code
   (2.1.332) pins the turn's own prompt bubble, unchanged, at the top while its answer scrolls, over a band that fades

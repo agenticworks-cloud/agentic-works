@@ -82,8 +82,22 @@ class SettingsTests(_Case):
                 "workbench.startupEditor": "none",
                 "workbench.secondarySideBar.defaultVisibility": "hidden",
                 "workbench.activityBar.location": "top",
+                "workbench.editor.enablePreview": False,
+                "workbench.editor.closeEmptyGroups": False,
             },
         )
+
+    def test_files_open_in_tabs_of_their_own_and_an_emptied_group_stays(self) -> None:
+        # Sean, in the profile (2026-11-28): a file opened from the Explorer replaced the one before it (VS Code's preview
+        # tab), and closing the last file closed its group, so the Claude tab's group spread over the editor area
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        data = json.loads((self.user / "settings.json").read_text())
+        self.assertIs(data["workbench.editor.enablePreview"], False)
+        self.assertIs(data["workbench.editor.closeEmptyGroups"], False)
+        (self.user / "settings.json").write_text(json.dumps({"workbench.editor.enablePreview": True}))
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.editor.enablePreview"], True,
+                      "a value the user set is kept")
 
     def test_codebase_search_added_only_when_asked_and_absent(self) -> None:
         code, out = self.run_cli("vscode-settings", "--codebase-search")
@@ -169,6 +183,7 @@ class SettingsTests(_Case):
         raw = (
             b'{"chat.disableAIFeatures":true,"workbench.startupEditor":"none",'
             b'"workbench.secondarySideBar.defaultVisibility":"hidden","workbench.activityBar.location":"top",'
+            b'"workbench.editor.enablePreview":false,"workbench.editor.closeEmptyGroups":false,'
             b'"agents.firstStart.openClaudeTab":false}'  # false: the Agents part already opened its tab
         )
         (self.user / "settings.json").write_bytes(raw)
@@ -690,6 +705,8 @@ class ProfileTests(_Case):
         "workbench.startupEditor": "none",
         "workbench.secondarySideBar.defaultVisibility": "hidden",
         "workbench.activityBar.location": "top",
+        "workbench.editor.enablePreview": False,
+        "workbench.editor.closeEmptyGroups": False,
     }
 
     def _list(self, location: str = "-3919205c", name: str = "Acme Works") -> None:

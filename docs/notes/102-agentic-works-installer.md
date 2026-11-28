@@ -185,6 +185,11 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    - `"workbench.secondarySideBar.defaultVisibility": "hidden"` — Claude Code's and ChatGPT's own chat views stay
      closed;
    - `"workbench.activityBar.location": "top"`;
+   - `"workbench.editor.enablePreview": false` — a file opened from the Explorer gets a tab of its own, rather than
+     taking the place of the one before it (1.1.16);
+   - `"workbench.editor.closeEmptyGroups": false` — the group whose last file closes stays, empty, so the Claude tab
+     keeps its place on the right rather than spreading over the editor area; a new Claude tab goes back into the
+     group the last one left (1.1.16; note 101);
    - (0.3.2–0.3.9 also set `"agents.firstStart.openClaudeTab": true`, one Claude tab on first start. No longer: the
      walkthrough's first step opens a Claude or Codex tab when the user clicks it *(Sean, 2026-11-24)*. A company's
      installer may still set it.)

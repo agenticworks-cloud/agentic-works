@@ -28,6 +28,10 @@ WANTED_SETTINGS = {
     "workbench.startupEditor": "none",
     "workbench.secondarySideBar.defaultVisibility": "hidden",
     "workbench.activityBar.location": "top",
+    # a file opened from the Explorer gets a tab of its own, and the group whose last file closes stays where it is,
+    # so the Claude tab's group keeps its place on the right (note 102)
+    "workbench.editor.enablePreview": False,
+    "workbench.editor.closeEmptyGroups": False,
 }
 # --codebase-search: the installer's question answered yes (default); added only when absent, like the rest
 CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
