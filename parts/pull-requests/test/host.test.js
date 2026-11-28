@@ -264,3 +264,30 @@ test('a PR merged on GitHub leaves the list and perch is told; a closed one is n
     ext.deactivate();
   }
 });
+
+test('activate registers the four commands, and kestrel.repoPulls answers from the client', async () => {
+  const { w } = await boot();
+  for (const id of ['kestrel.repoPulls', 'kestrel.pullPage', 'kestrel.pullAct', 'kestrel.openPullChat']) assert.strictEqual(typeof ui.commands[id], 'function', id);
+  const asked = [];
+  w.client.repoPulls = async (token, spec) => { asked.push([token, spec]); return { prs: [{ ...pr(1, 'acme/widgets'), state: 'OPEN', author: 'octo-dev' }], total: 1 }; };
+  const a = await ui.commands['kestrel.repoPulls']({ repo: 'acme/widgets', account: 'octo-dev' });
+  assert.deepStrictEqual(asked, [['tok-octo-dev', { owner: 'acme', name: 'widgets' }]]);
+  assert.strictEqual(a.ok, true);
+  assert.deepStrictEqual(a.pulls.map((p) => [p.number, p.state.text]), [[1, 'can merge']]);
+  ext.deactivate();
+});
+
+test('kestrel.pullAct on a tracked PR that can merge asks the merge dialog first', async () => {
+  const { w } = await boot();
+  const asked = [], mergedIds = [];
+  w.client.merge = async (token, spec) => { mergedIds.push(spec.id); };
+  ui.answer = (msg, opts) => { asked.push([msg, opts]); return undefined; };
+  try {
+    assert.strictEqual(await ui.commands['kestrel.pullAct']({ repo: 'acme/widgets', number: 1, which: 'action' }), true);
+    assert.deepStrictEqual(asked, [['Merge acme/widgets#1 "Change 1"?', { modal: true }]]);
+    assert.deepStrictEqual(mergedIds, [], 'dismissed: nothing merged');
+  } finally {
+    ui.answer = () => undefined;
+    ext.deactivate();
+  }
+});

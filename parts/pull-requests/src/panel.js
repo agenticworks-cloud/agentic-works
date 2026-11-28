@@ -41,28 +41,41 @@ class PanelProvider {
       if (typeof m.url === 'string') this.tracker[m.type](m.url);
       return;
     }
+    if (m.type === 'action' || m.type === 'extra') { this.act(m.url, m.type); return; }
     const row = this.tracker.rows().find((r) => r.pr.url === m.url);
     if (!row) return;
-    const { state } = row;
-    if (m.type === 'action') {
-      const a = state.action;
-      if (!a) return;
-      if (a.kind === 'prompt') this.toChat(row.pr, a.prompt);
-      else if (a.kind === 'merge') this.merger.merge(row.pr.url);
-      else if (a.kind === 'update') {
-        if (this.merger.updateFailed(row.pr.url)) this.toChat(row.pr, a.prompt);
-        else this.merger.update(row.pr.url);
-      }
-      else if (a.kind === 'open') this.open(row.pr.url);
-    } else if (m.type === 'extra') {
-      if (state.extra) this.toChat(row.pr, state.extra.prompt);
-    } else if (m.type === 'open') {
+    if (m.type === 'open') {
       this.open(row.pr.url);
     } else if (m.type === 'chat') {
       this.openChat(row.pr);
     } else if (m.type === 'seen') {
       this.tracker.markSeen(row.pr.url);
     }
+  }
+
+  /**
+   * A click on a row's link, from this page or a repo's tab (note 106, "The PR page"): `action` is the reason link,
+   * `extra` the second one. Resolves once what it started is over: true when there was something to do.
+   */
+  async act(url, which) {
+    const row = this.tracker.rows().find((r) => r.pr.url === url);
+    if (!row) return false;
+    const { state } = row;
+    if (which === 'extra') {
+      if (!state.extra) return false;
+      await this.toChat(row.pr, state.extra.prompt);
+      return true;
+    }
+    const a = which === 'action' ? state.action : null;
+    if (!a) return false;
+    if (a.kind === 'prompt') await this.toChat(row.pr, a.prompt);
+    else if (a.kind === 'merge') await this.merger.merge(row.pr.url);
+    else if (a.kind === 'update') {
+      if (this.merger.updateFailed(row.pr.url)) await this.toChat(row.pr, a.prompt);
+      else await this.merger.update(row.pr.url);
+    } else if (a.kind === 'open') this.open(row.pr.url);
+    else return false;
+    return true;
   }
 
   open(url) { this.vscode.env.openExternal(this.vscode.Uri.parse(url)); }
