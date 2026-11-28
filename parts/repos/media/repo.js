@@ -1,0 +1,236 @@
+// The repo tab's page (note 106, "The buttons and the panel", "The PR list", "The PR page"): a header, then the repo's
+// open PRs or one PR's page. The host sends what to draw; the page says what was clicked, never which PR to act on.
+// Everything from GitHub is escaped here except PR text, which the host has cleaned (src/clean.js) and which is drawn
+// as given. Under Node (tests) it only exports its pure parts.
+(function () {
+  'use strict';
+
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+  // a login as the page says it: "you" for the account the tab reads with (GitHub's logins have no case); escaped
+  const who = (login, me) => (same(login, me) ? 'you' : esc(login || 'ghost'));
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const count = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+  const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+  const text = (h) => (typeof h === 'string' && h.trim() ? h : '');   // PR text, cleaned by the host
+  const button = (attrs, label) => `<button type="button" class="link" ${attrs}>${label}</button>`;
+
+  /** When, as GitHub says it: "3 hours ago", "yesterday", "last week", then the date, with the year when not this one. */
+  function ago(iso, now) {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return '';
+    const s = Math.max(0, (now - t) / 1000);
+    if (s < 60) return 'just now';
+    const m = Math.floor(s / 60);
+    if (m < 60) return m === 1 ? 'a minute ago' : `${m} minutes ago`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return h === 1 ? 'an hour ago' : `${h} hours ago`;
+    const d = Math.floor(h / 24);
+    if (d < 7) return d === 1 ? 'yesterday' : `${d} days ago`;
+    if (d < 30) { const w = Math.floor(d / 7); return w === 1 ? 'last week' : `${w} weeks ago`; }
+    const date = new Date(t);
+    const shape = { month: 'short', day: 'numeric' };
+    if (date.getFullYear() !== new Date(now).getFullYear()) shape.year = 'numeric';
+    return date.toLocaleDateString('en-US', shape);
+  }
+  // after a verb: "commented 3 hours ago", "commented on Oct 19"
+  const when = (iso, now) => { const a = ago(iso, now); return /^[A-Z]/.test(a) ? `on ${a}` : a; };
+
+  /** The repo, where it is checked out, and at the right the refresh button and the repo on GitHub (not on a PR). */
+  function headerHtml(header, onPr) {
+    const h = header || {};
+    const copies = Array.isArray(h.copies) ? h.copies : [];
+    const place = String(h.place == null ? '' : h.place);
+    let where = `<span class="place">${esc(place)}</span>`;
+    if (copies.length >= 2) {   // the chooser stands where the chosen copy's path was
+      const chosen = copies[h.copy];
+      const select = `<select class="copy" data-act="copy" title="Which copy" aria-label="Which copy">${copies.map((c, i) =>
+        `<option value="${i}"${i === h.copy ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+      where = typeof chosen === 'string' && chosen && place.startsWith(chosen)
+        ? `<span class="place">${select}${esc(place.slice(chosen.length))}</span>` : where + select;
+    }
+    return `<header class="head"><span class="repo">${esc(h.repo)}</span>${where}<span class="fill"></span>`
+      + `<button type="button" class="link icon" data-act="refresh" title="Read again" aria-label="Read again">⟳</button>`
+      + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</header>';
+  }
+
+  /** The repo's open PRs, a line each; a click anywhere on a line opens the PR. */
+  function listHtml(body, now) {
+    const b = body || {};
+    const pulls = (Array.isArray(b.pulls) ? b.pulls : []).filter(Boolean);
+    if (!pulls.length) return '<div class="empty">No open PRs.</div>';
+    const lines = pulls.map((p) => {
+      const s = p.state || {};
+      return `<div class="line" data-act="pull" data-number="${esc(p.number)}" role="button" tabindex="0">`
+        + `<span class="state"><span class="dot ${esc(s.dot)}"></span>${esc(s.text)}</span>`
+        + `<span class="num">#${esc(p.number)}</span><span class="title">${esc(p.title)}</span>`
+        + `<span class="who">${who(p.author, b.login)} · ${esc(ago(p.updatedAt, now))}</span></div>`;
+    });
+    const more = count(b.total) - pulls.length;
+    if (more > 0) {
+      lines.push(`<div class="line more" data-act="github" data-what="pulls" role="button" tabindex="0">`
+        + `${more} more open ${more === 1 ? 'PR' : 'PRs'} on GitHub ↗</div>`);
+    }
+    return `<div class="list">${lines.join('')}</div>`;
+  }
+
+  // a PR's top row: back to the list, its chat when Perch found it here, the PR on GitHub
+  const topRow = (chat) => '<div class="top">' + button('data-act="list"', '← PRs') + '<span class="fill"></span>'
+    + (chat ? button('data-act="chat"', 'Open its chat') + '<span class="sep">·</span>' : '')
+    + button('data-act="github" data-what="pull"', 'Open on GitHub ↗') + '</div>';
+
+  /**
+   * Reviews and checks in one line. A PR the PRs panel tracks begins with what its line in the panel says, its links
+   * included; one it does not track, with the same words as plain text; a merged or closed PR, with its checks.
+   */
+  function reviewLine(page, me, busy) {
+    const p = page || {};
+    const t = p.tracked || null;
+    const state = t || p.line || null;
+    const reviewers = (Array.isArray(p.reviewers) ? p.reviewers : []).filter(Boolean);
+    const by = (s) => reviewers.filter((r) => r.state === s).map((r) => who(r.login, me));
+    const asked = by('CHANGES_REQUESTED');
+    const approved = by('APPROVED');
+    const running = busy || (t && t.busy ? t.busyText || 'merging…' : null);   // what a click started, where the links were
+    const dot = state && state.dot ? `<span class="dot ${esc(state.dot)}"></span>` : '';
+    const parts = [];
+    let askedSaid = false;
+    if (running) parts.push(`${dot}<span class="busy">${esc(running)}</span>`);
+    else if (state) {
+      askedSaid = state.text === 'changes requested' && asked.length > 0;
+      const words = t && t.actionKind ? button('data-act="act" data-which="action"', esc(state.text)) : esc(state.text);
+      parts.push(`${dot}${words}${askedSaid ? ` by ${names(asked)}` : ''}`);
+      if (t && t.extraText) parts.push(button('data-act="act" data-which="extra"', esc(t.extraText)));
+    }
+    const c = p.checks || {};
+    const saysChecks = !running && state && /^checks\b/.test(state.text);   // "checks 3/5" is the checks already
+    if (count(c.total) && !saysChecks) {
+      let s = `checks: ${count(c.passed)} of ${count(c.total)} passed`;
+      if (count(c.failed)) s += `, ${count(c.failed)} failed`;
+      if (count(c.running)) s += `, ${count(c.running)} running`;
+      parts.push(s);
+    }
+    if (asked.length && !askedSaid) parts.push(`changes requested by ${names(asked)}`);
+    if (approved.length) parts.push(`${names(approved)} approved`);
+    return (parts.length ? `<div class="reviews">${parts.join(' · ')}</div>` : '')
+      + (t && t.error ? `<div class="error">${esc(t.error)}</div>` : '');
+  }
+
+  const BADGE = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' };
+  const DID = { APPROVED: 'approved', CHANGES_REQUESTED: 'requested changes', COMMENTED: 'reviewed', DISMISSED: 'reviewed' };
+
+  /** A comment or a review: who and when, over its text, then its comments on lines of code. */
+  function itemHtml(it, me, now) {
+    const did = it.kind === 'comment' ? 'commented' : DID[it.state] || 'reviewed';
+    const lines = (Array.isArray(it.lines) ? it.lines : []).filter(Boolean).map((l) => '<div class="code">'
+      + `<div class="where">${esc(l.path)}${l.line != null ? ` line ${esc(l.line)}` : ''}</div>`
+      + (text(l.bodyHtml) ? `<div class="md">${l.bodyHtml}</div>` : '') + '</div>').join('');
+    return `<section class="item"><div class="by">${who(it.login, me)} ${did} ${esc(when(it.at, now))}</div>`
+      + (text(it.bodyHtml) ? `<div class="md">${it.bodyHtml}</div>` : '') + lines + '</section>';
+  }
+
+  /** One PR, GitHub's page of it simplified: for reading, with the reason link, its chat and GitHub to click. */
+  function pullHtml(body, now) {
+    const b = body || {};
+    const p = b.page || {};
+    const me = b.login;
+    const kind = p.state === 'MERGED' ? 'merged' : p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open';
+    const commits = count(p.commits && p.commits.total);
+    const verb = p.mergedBy ? `${who(p.mergedBy, me)} merged` : `${who(p.author, me)} ${same(p.author, me) ? 'want' : 'wants'} to merge`;
+    const meta = `${verb} ${plural(commits, 'commit', 'commits')} into ${esc(p.base)} from ${esc(p.head)} · ${esc(ago(p.updatedAt, now))}`
+      + ` · +${count(p.additions)} −${count(p.deletions)} in ${plural(count(p.changedFiles), 'file', 'files')}`;
+    const heads = (Array.isArray(p.commits && p.commits.headlines) ? p.commits.headlines : []).slice(0, 3);
+    const rest = commits - heads.length;
+    const commitLine = !commits ? '' : `<div class="commits">○ ${plural(commits, 'commit', 'commits')}`
+      + (heads.length ? `: ${heads.map((h) => esc(h)).join(' · ')}${rest > 0 ? ` · and ${rest} more` : ''}` : '') + '</div>';
+    const description = text(p.bodyHtml) ? `<div class="md">${p.bodyHtml}</div>` : '<div class="md none">No description.</div>';
+    const earlier = count(p.earlier)
+      ? `<div class="earlier">${plural(count(p.earlier), 'earlier comment', 'earlier comments')} on GitHub</div>` : '';
+    const timeline = (Array.isArray(p.timeline) ? p.timeline : []).filter(Boolean).map((it) => itemHtml(it, me, now)).join('');
+    return topRow(p.chat === true)
+      + `<h1 class="ptitle">${esc(p.title)} <span class="num">#${esc(p.number)}</span></h1>`
+      + `<div class="meta"><span class="badge ${kind}">${BADGE[kind]}</span> ${meta}</div>`
+      + reviewLine(p, me, b.busy) + '<hr>'
+      + `<section class="item"><div class="by">${who(p.author, me)} opened this ${esc(when(p.createdAt, now))}</div>${description}</section>`
+      + commitLine + earlier + timeline;
+  }
+
+  /** What could not be read, in the list's place, with Try again; on a PR's page, under the PR's top row. */
+  function errorHtml(error, number) {
+    const e = error || {};
+    const message = esc(e.message || 'Something went wrong.').replace(/`([^`]+)`/g, '<code>$1</code>');
+    const github = e.kind === 'sso' && typeof e.url === 'string' && /^https:\/\//i.test(e.url)
+      ? ` <a class="link" href="${esc(e.url)}">Open on GitHub ↗</a>` : '';
+    return (Number.isInteger(number) ? topRow(false) : '')
+      + `<div class="problem"><span>${message}</span> ${button('data-act="refresh"', 'Try again')}${github}</div>`;
+  }
+
+  const WHICH = ['action', 'extra'];
+  const WHAT = ['repo', 'pull', 'pulls'];
+  const PLAIN = ['refresh', 'list', 'chat'];
+  const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
+
+  /** What a click on an element with these data- attributes means to the host; a link inside PR text has an href. */
+  function clickMessage(dataset, href) {
+    const d = dataset || {};
+    const act = d.act;
+    if (act === 'pull') { const n = whole(d.number); return n >= 1 ? { type: 'pull', number: n } : null; }
+    if (act === 'copy') { const i = whole(d.index); return i >= 0 ? { type: 'copy', index: i } : null; }
+    if (act === 'act') return WHICH.includes(d.which) ? { type: 'act', which: d.which } : null;
+    if (act === 'github') return WHAT.includes(d.what) ? { type: 'github', what: d.what } : null;
+    if (PLAIN.includes(act)) return { type: act };
+    if (act === undefined && typeof href === 'string' && href) return { type: 'link', url: href };
+    return null;
+  }
+
+  function viewHtml(view, now) {
+    const b = view.body || {};
+    const onPr = b.kind === 'pull' || (b.kind === 'error' && Number.isInteger(b.number));
+    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now)
+      : b.kind === 'error' ? errorHtml(b.error, b.number) : '<div class="empty">reading…</div>';
+    return headerHtml(view.header, onPr) + `<main>${main}</main>`;
+  }
+
+  const api = { esc, ago, headerHtml, listHtml, pullHtml, reviewLine, errorHtml, clickMessage, viewHtml };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
+
+  // ---- in the webview ----
+  const vscode = acquireVsCodeApi();
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  const post = (m) => { if (m) vscode.postMessage(m); };
+
+  // Each draw keeps the repo, and on a PR's page or its error the PR's number: all a tab back after a reload needs.
+  function draw(view) {
+    if (!view || !view.header || !view.body) return;
+    const b = view.body;
+    const number = b.kind === 'pull' ? b.page && b.page.number : b.kind === 'error' ? b.number : null;
+    root.innerHTML = viewHtml(view, Date.now());
+    vscode.setState(Number.isInteger(number) ? { repo: view.header.repo, number } : { repo: view.header.repo });
+  }
+
+  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); });
+  root.addEventListener('click', (e) => {
+    const t = e.target && e.target.closest && e.target.closest('[data-act], a[href]');
+    if (!t || !root.contains(t)) return;
+    const link = t.tagName === 'A';
+    if (link) e.preventDefault();   // the host opens it, in the browser, when it is https
+    if (t.tagName === 'SELECT') return;   // the chooser speaks on change
+    post(clickMessage(t.dataset, link ? t.getAttribute('href') : null));
+  });
+  root.addEventListener('change', (e) => {
+    const s = e.target && e.target.closest && e.target.closest('select[data-act="copy"]');
+    if (s) post(clickMessage({ act: 'copy', index: s.value }));
+  });
+  // a line is a button to the keyboard too
+  root.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = e.target;
+    if (!t || !t.matches || !t.matches('[role="button"][data-act]')) return;
+    e.preventDefault();
+    t.click();
+  });
+  post({ type: 'ready' });
+})();
