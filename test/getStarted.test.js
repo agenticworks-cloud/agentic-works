@@ -650,6 +650,62 @@ test('a code waiting for a sign-in the page did not start is not shown in it', a
   await s.extension.deactivate();
 });
 
+// teams.codeCommand: Copy code & open runs the company's program for Microsoft's code page (a browser the company's other
+// sign-ins share): the page's URL its last argument, the code in AGENTIC_WORKS_DEVICE_CODE and never in argv
+function codeHelper() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-codecmd-'));
+  temps.push(dir);
+  const h = { out: path.join(dir, 'out.json'), stopped: path.join(dir, 'stopped'), script: path.join(dir, 'helper.js') };
+  fs.writeFileSync(h.script, `const fs = require('fs');
+fs.writeFileSync(${JSON.stringify(h.out)}, JSON.stringify({ argv: process.argv.slice(2), code: process.env.AGENTIC_WORKS_DEVICE_CODE || '', email: process.env.EXAMPLE_EMAIL || '' }));
+process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(h.stopped)}, 'yes'); process.exit(0); });
+setInterval(() => {}, 1000);\n`);
+  return h;
+}
+async function codeWaiting(s, calls) {
+  let finish;
+  s.ui.commands['chirp.signIn'] = () => new Promise((r) => { finish = r; });
+  s.ui.commands['chirp.signInCode'] = async () => ({ userCode: 'WXYZ-9876', verificationUri: 'https://microsoft.com/devicelogin' });
+  s.ui.commands['chirp.copyCode'] = async () => { calls.push('copyCode'); };
+  const pending = s.page.receive({ type: 'teamsSignIn' });
+  await s.run('setContext', 'chirp.signInCodeWaiting', true);
+  await tick();
+  return async () => { finish(); await pending; };
+}
+
+test('teams.codeCommand: Copy code & open runs it with the code in its environment and copies the code; it is stopped once the code stops waiting', async () => {
+  const h = codeHelper();
+  const company = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL' }, teams: { codeCommand: [process.execPath, h.script, '--device-code'] } };
+  const s = await pageSetup(company, {}, { 'agenticWorks.email': 'you@example.com' });
+  const calls = [];
+  const done = await codeWaiting(s, calls);
+  await s.page.receive({ type: 'teamsCopyCode' });
+  await until(() => fs.existsSync(h.out));
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(h.out, 'utf8')),
+    { argv: ['--device-code', 'https://microsoft.com/devicelogin'], code: 'WXYZ-9876', email: 'you@example.com' });
+  assert.deepStrictEqual([calls, s.ui.clipboard, s.ui.opened], [[], ['WXYZ-9876'], []], "the code copied too; not Teams' own Copy code & open, nor the browser");
+  // signed in (or cancelled): the code stops waiting, and the program and its window go
+  await s.run('setContext', 'chirp.signInCodeWaiting', false);
+  await until(() => fs.existsSync(h.stopped));
+  assert.ok(fs.existsSync(h.stopped), 'stopped');
+  await done();
+  assert.ok(!s.ui.out.some((l) => l.includes('WXYZ-9876')), 'the code is never logged');
+  await s.extension.deactivate();
+});
+
+test("teams.codeCommand that can't be started: Microsoft's page opens in the browser, the code on the clipboard", async () => {
+  const s = await pageSetup({ ...EXAMPLE, teams: { codeCommand: [path.join(os.tmpdir(), 'agentic-works-no-such-helper')] } });
+  const calls = [];
+  const done = await codeWaiting(s, calls);
+  await s.page.receive({ type: 'teamsCopyCode' });
+  await until(() => s.ui.opened.length > 0);
+  assert.deepStrictEqual([calls, s.ui.clipboard, s.ui.opened], [[], ['WXYZ-9876'], ['https://microsoft.com/devicelogin']]);
+  assert.ok(s.ui.out.some((l) => /Teams/.test(l) && /ENOENT/.test(l)), s.ui.out.join('\n'));
+  assert.ok(!s.ui.out.some((l) => l.includes('WXYZ-9876')), 'the code is never logged');
+  await done();
+  await s.extension.deactivate();
+});
+
 // ---- gateway.openTabOnTalk: the talk step's Claude tab opens by itself
 const AUTO = { ...EXAMPLE, gateway: { ...EXAMPLE.gateway, openTabOnTalk: true } };
 // perch.sessionCount and perch.openGatewayTab, faked: `count` and `answer` are what they say, each call recorded

@@ -54,8 +54,31 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
-assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], notes: {}, icons: {} });
+assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], notes: {}, icons: {}, teams: null });
 assert.deepStrictEqual(min.notes, []);
+// teams.codeCommand: the company's program that opens Microsoft's page for Teams' sign-in code (in a browser its other
+// sign-ins share), ~ expanded, its first word an absolute path. A bad one is dropped with a note.
+{
+  const t = read({ name: 'T', teams: { codeCommand: ['~/.local/bin/example-browser', '--device-code'] } });
+  assert.strictEqual(t.ok, true, t.error);
+  assert.deepStrictEqual(t.company.teams, { codeCommand: ['/h/.local/bin/example-browser', '--device-code'] });
+  assert.deepStrictEqual(t.notes, []);
+  assert.deepStrictEqual([read({ name: 'T', teams: {} }).company.teams, read({ name: 'T', teams: {} }).notes], [null, []]);
+  for (const [teams, note] of [
+    ['x', 'teams:'],
+    [{ codeCommand: [] }, 'teams.codeCommand:'],
+    [{ codeCommand: 'example-browser' }, 'teams.codeCommand:'],
+    [{ codeCommand: ['/bin/x', 7] }, 'teams.codeCommand:'],
+    [{ codeCommand: [''] }, 'teams.codeCommand:'],
+    [{ codeCommand: ['relative/x'] }, 'teams.codeCommand[0]:'],
+  ]) {
+    const r = read({ ...EXAMPLE, teams });
+    assert.strictEqual(r.ok, true, r.error);
+    assert.strictEqual(r.company.teams, null, JSON.stringify(teams));
+    assert.strictEqual(r.notes.length, 1, JSON.stringify(r.notes));
+    assert.ok(r.notes[0].startsWith(note), r.notes[0]);
+  }
+}
 // email: the Get started page asks for the user's address on the company's domain; tools get it in the env named
 {
   const em = read({ name: 'E', email: { domain: 'Example.com', env: 'EXAMPLE_EMAIL' }, steps: { email: 'Your work email' } });

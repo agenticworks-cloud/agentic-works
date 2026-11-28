@@ -1078,6 +1078,26 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     exit 0: node ends once nothing is left to wait on, and the code's own timer doesn't hold it up. That test now holds
     node up itself, and the file fails a run that ends before its last test *(my call)*. The parts' own test folders
     weren't looked at for the same.
+- **Teams' sign-in code opens where the company's other sign-ins are — Built (1.1.15).** *(Sean, 2026-11-28, at Get
+  started on a Mac, of the gateway and Teams steps: "…repeat code pasting flow twice?"; then "let's do the fix you
+  suggest first, and test again")* The gateway step signs in to Microsoft in the company's key helper's browser, which
+  stays signed in. The Teams step's code went to the default browser, where Microsoft asked for the sign-in again.
+  - **Now** a company file can name `teams.codeCommand`, a program that opens Microsoft's code page in a browser the
+    company's other sign-ins share. **Copy code & open** copies the code and runs the program (`src/codeCommand.js`):
+    the page's URL is its last argument, and the code is in `AGENTIC_WORKS_DEVICE_CODE`, never on its command line, with
+    the email step's `env`. It runs with no shell and no input or output, in a process group of its own. It is stopped
+    once the code stops waiting (signed in, cancelled or run out), and after 20 minutes at most. One at a time: another
+    click while it runs for that code copies the code only.
+  - **When it can't** (no program, or an exit other than 0 or 2, 2 being the window closed): Microsoft's page opens in
+    the browser as before, with the code on the clipboard, and the log says why, never the code. The step shows the
+    code and Copy code & open as before, so pasting still works if the program can't fill the code in *(my call)*.
+  - **Not covered:** Teams' own sign-in outside the page (its view and its notification) still opens the default
+    browser.
+  - **Checked.** Each test watched failing first: the section's values and its notes; Copy code & open running a real
+    program (its arguments, its environment, stopped once the code stops waiting), and opening the browser when the
+    program isn't there. A company's program (a Playwright browser in its own profile) run headless on Microsoft's
+    real page, with a code made for it and left unused: the code filled in and Next pressed. Microsoft now gives
+    `https://login.microsoft.com/device` as the page. Not tried before the release: the sign-in to its end.
 - **The pinned prompt looks like the prompt — Built (1.0.2)** *(Sean, 2026-11-27, on the strip over an answer: "the
   following user prompt is still not quite obvious"; "check how claude code cli in vscode or cursor do")*. Claude Code
   (2.1.332) pins the turn's own prompt bubble, unchanged, at the top while its answer scrolls, over a band that fades

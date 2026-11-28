@@ -116,8 +116,9 @@ files. Required keys are marked **required**.
   name, not one the system uses) and `example` (the name part shown in grey before `@<domain>`, such as `first.last`;
   `your.name` without one). The Get started page then has an email step after GitHub's: a box showing
   `<example>@<domain>` in grey, **Save** (only an address on that domain; a bare name gets `@<domain>`) and **Not Now**. The address stays in Agentic Works' own storage,
-  is never logged, starts the Jira step's email, and goes in `env` to the gateway's `keyCommand` and to the
-  `command` sign-ins of `mcpServers` (their terminal's environment, never their command line), so they can fill it in.
+  is never logged, starts the Jira step's email, and goes in `env` to the gateway's `keyCommand`, to
+  `teams.codeCommand` and to the `command` sign-ins of `mcpServers` (their environment, never their command line), so
+  they can fill it in.
   A bad section is dropped with a note, as `jira`'s is.
 - `icons` (optional): the company's own mark in place of a vendor's, keyed `claude` or `codex`: an `.svg` or `.png`
   file beside the company file (or a `~/` path), or `{ "light": …, "dark": … }` for light and dark themes. The Agents
@@ -139,6 +140,14 @@ files. Required keys are marked **required**.
   optional, filled in on the Connect Jira and Confluence step so only an API token is left to type. A user-level
   `jira.site` setting wins over the file's site. Never a token: any other key is ignored. Unlike the rest of the
   file, a bad value here is dropped with a note in the Agentic Works output channel, and the rest of the file still loads.
+- `teams` (optional): `codeCommand`, a non-empty array of strings, the program and its arguments, its first word an
+  absolute path or starting with `~/`. It names a program that opens Microsoft's page for the Teams sign-in code in a
+  browser the company's other sign-ins share, so Microsoft doesn't ask the person to sign in again. The Get started
+  page's **Copy code & open** copies the code and runs the program (no shell, no input or output, at most 20 minutes).
+  The page's URL is its last argument, and the code is in `AGENTIC_WORKS_DEVICE_CODE`, never on its command line, so
+  the program can fill it in. It is stopped once the code stops waiting (signed in, cancelled or run out). Exit 0, or
+  2 when the window was closed, ends quietly. If the program can't be started or fails, Microsoft's page opens in the
+  browser instead. A bad value is dropped with a note, as `jira`'s is.
 - `mcpServers` (optional): a list of servers with distinct ids, each `{ id, name, about, register, connect }`.
   - `id` (**required**): letters, digits, `_` or `-`. `name` and `about` (**required**): strings.
   - `register` (**required**) is what Claude Code is given: `{ "type": "http", "url", "headers" }` or

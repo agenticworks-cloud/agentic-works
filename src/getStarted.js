@@ -25,7 +25,8 @@
 const { randomBytes } = require('node:crypto');
 const { getStartedHtml } = require('./getStartedPage');
 const { stepDetails, httpsUrl } = require('./stepDetails');
-const { companyEmail, EMAIL_KEY } = require('./company');
+const { companyEmail, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { startCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
 
 const VIEW_TYPE = 'agenticWorks.getStarted';
 const DONE_KEY = 'agenticWorks.getStarted.done';
@@ -95,6 +96,8 @@ class GetStarted {
     // Teams' device code while the page's sign-in waits on it (chirp.signInCode); gen drops an answer that is stale
     this.teamsCode = null;
     this.teamsCodeGen = 0;
+    // the company's program showing Microsoft's code page (teams.codeCommand), while it runs: { userCode, stop }
+    this.teamsHelper = null;
     this.subs = [];
     if (agenticWorks.contexts) this.subs.push(agenticWorks.contexts.onChange((key) => {
       if (key === 'chirp.signInCodeWaiting') this.readTeamsCode();
@@ -407,10 +410,15 @@ class GetStarted {
         case 'githubCancel': this.agenticWorks.cancelGithubSignIn(); break;
         case 'newTab': if (NEW_TAB[m.kind]) await run(NEW_TAB[m.kind], GREETING); break;
         case 'openTab': if (this.autoTabOn() && this.running('agents')) await this.openTabNow(); break;
-        case 'teamsCopyCode':
-          // chirp.copyCode copies the code and opens the page itself: only while a code with an https page waits
-          if (this.teamsCode && httpsUrl(this.teamsCode.verificationUri) && this.running('teams')) await run('chirp.copyCode');
+        case 'teamsCopyCode': {
+          // chirp.copyCode copies the code and opens the page itself: only while a code with an https page waits. With
+          // the company's teams.codeCommand, its program shows the page instead
+          if (!(this.teamsCode && httpsUrl(this.teamsCode.verificationUri) && this.running('teams'))) break;
+          const c = this.company();
+          if (c && c.teams && c.teams.codeCommand) await this.openTeamsCodePage(c);
+          else await run('chirp.copyCode');
           break;
+        }
         case 'teamsCancel': if (this.running('teams')) await run('chirp.cancelSignIn'); break;
         case 'emailSave': {
           const c = this.company();
@@ -600,17 +608,53 @@ class GetStarted {
 
   readTeamsCode() {
     const gen = ++this.teamsCodeGen;
-    if (!this.ctx('chirp.signInCodeWaiting') || !this.running('teams')) { this.teamsCode = null; return; }
+    if (!this.ctx('chirp.signInCodeWaiting') || !this.running('teams')) { this.teamsCode = null; this.stopTeamsHelper(); return; }
     Promise.resolve().then(() => this.vscode.commands.executeCommand('chirp.signInCode')).then((c) => {
       if (gen !== this.teamsCodeGen) return;
       const ok = c && typeof c.userCode === 'string' && c.userCode && typeof c.verificationUri === 'string';
       this.teamsCode = ok ? { userCode: c.userCode, verificationUri: c.verificationUri } : null;
+      if (this.teamsHelper && (!this.teamsCode || this.teamsCode.userCode !== this.teamsHelper.userCode)) this.stopTeamsHelper();
       this.refresh();
     }, (err) => { if (gen === this.teamsCodeGen) { this.teamsCode = null; this.log(`Get started: the Teams code could not be read: ${errorMessage(err)}`); } });
   }
 
+  /**
+   * Copy code & open with the company's teams.codeCommand: the code is copied (to paste if the page asks for it), and
+   * the program shows Microsoft's page, the page's URL its last argument and the code in its environment only. One at
+   * a time: its window is open already for this code. If it can't be started or fails, the page opens in the browser,
+   * as Teams' own Copy code & open does. Never the code in a log.
+   */
+  async openTeamsCodePage(c) {
+    const { userCode, verificationUri } = this.teamsCode;
+    await this.vscode.env.clipboard.writeText(userCode);
+    if (this.teamsHelper && this.teamsHelper.userCode === userCode) return;
+    this.stopTeamsHelper();
+    const env = { ...process.env, ...companyEmailEnv(c, this.store.get(EMAIL_KEY)), [DEVICE_CODE_ENV]: userCode };
+    const run = startCodeCommand([...c.teams.codeCommand, verificationUri], { env });
+    const h = { userCode, stop: run.stop };
+    this.teamsHelper = h;
+    this.log("Get started: Teams: the company's program opens Microsoft's sign-in code page");
+    // not awaited: the program runs while the person signs in
+    run.done.then((r) => this.teamsHelperEnded(h, r, verificationUri)).catch(() => { /* logged or nothing to do */ });
+  }
+
+  async teamsHelperEnded(h, r, verificationUri) {
+    if (this.teamsHelper === h) this.teamsHelper = null;
+    if (r.stopped || r.code === 0 || r.code === 2) return;
+    this.log(`Get started: Teams: the company's program for the code page ${r.error ? `could not be started (${r.error})` : `ended with ${r.signal || `code ${r.code}`}`}; Microsoft's page opens in the browser`);
+    if (this.disposed || !this.teamsCode || this.teamsCode.userCode !== h.userCode) return;
+    try { await this.vscode.env.openExternal(this.vscode.Uri.parse(verificationUri)); } catch (_) { /* no browser: the code is on the clipboard */ }
+  }
+
+  stopTeamsHelper() {
+    const h = this.teamsHelper;
+    this.teamsHelper = null;
+    if (h) h.stop();
+  }
+
   dispose() {
     this.disposed = true;
+    this.stopTeamsHelper();
     this.stopAutoTabRetry();
     clearTimeout(this.keyPollTimer); this.keyPollTimer = null;
     for (const d of this.subs.splice(0)) d.dispose();
