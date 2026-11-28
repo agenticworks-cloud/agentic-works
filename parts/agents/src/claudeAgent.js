@@ -89,13 +89,7 @@ class ClaudeAgent {
         : this.opts.offGateway ? { settings: offGatewaySettings(this.opts.offGateway.bedrock, process.env, this.opts.offGateway.aws) }
         : this.opts.backend ? { settings: ownBackendSettings(this.opts.backend.bedrock, process.env, this.opts.backend.aws) } : {}),
       stderr: (d) => this.emit({ kind: 'stderr', text: String(d) }),
-      canUseTool: async (toolName, input, { suggestions }) => {
-        const id = randomUUID();
-        // A question for the user is a tool call: the answers go back as part of its input
-        if (toolName === 'AskUserQuestion' && input && Array.isArray(input.questions)) this.emit({ kind: 'question', id, questions: input.questions });
-        else this.emit({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) });
-        return permissionResult(toolName, input, await this.opts.askPermission({ id, tool: toolName, input }), suggestions);
-      },
+      canUseTool: (toolName, input, o) => this._ask(toolName, input, o || {}),
     };
     // codebase search (codeindex/server.py, docs/notes/201): a tool the agent calls, never retrieval into the prompt.
     // Always loaded, so it is in the first request's tool list and stays there: the prefix the cache keeps does not move.
@@ -122,6 +116,40 @@ class ClaudeAgent {
       if (this.relay) { this.relay.stop(); this.relay = null; }
       this.emit({ kind: 'busy', busy: false });
     }
+  }
+
+  /**
+   * Claude Code asks whether a tool may run (canUseTool), and the user's card decides. A question for the user is such a
+   * call too: its answers go back as part of the tool's input.
+   *
+   * A "no" from the user (Deny, or Skip on a question) stops the session's work, as Stop does. The refusal by itself ends
+   * only the turn that asked: sub-agents working in the background go on, Claude Code says running for as long as they do,
+   * and the tab showed working long after the "no" (seen 2026-11-28). So Claude Code is asked to stop first, and given the
+   * refusal once it has: what stops is the turn that asked and the background work, never the turn of a message queued
+   * behind the card, which runs next. A card Claude Code has taken back (`signal`: its turn was stopped while the card was
+   * open) stays on the page; a "no" on it stops nothing, since whatever runs by then is not what it asked about.
+   */
+  async _ask(toolName, input, { suggestions, signal }) {
+    const id = randomUUID();
+    if (toolName === 'AskUserQuestion' && input && Array.isArray(input.questions)) this.emit({ kind: 'question', id, questions: input.questions });
+    else this.emit({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) });
+    const res = permissionResult(toolName, input, await this.opts.askPermission({ id, tool: toolName, input }), suggestions);
+    if (res.interrupt && !(signal && signal.aborted)) await this._stop();
+    return res;
+  }
+
+  /**
+   * Asks Claude Code to stop the turn and the background work, whether or not a turn is running (a sub-agent's card can
+   * be open after the turn that started it has ended). Waits for its answer, but not past `wait` ms: one that cannot be
+   * asked, refuses or never answers must not hold a refusal back.
+   */
+  async _stop(wait = 2000) {
+    const q = this.query;
+    if (!q || typeof q.interrupt !== 'function') return;
+    let timer;
+    const asked = (async () => q.interrupt())().catch(() => { /* older CLI */ });
+    await Promise.race([asked, new Promise((r) => { timer = setTimeout(r, wait); })]);
+    clearTimeout(timer);
   }
 
   /**
@@ -335,7 +363,10 @@ class ClaudeAgent {
     return ok ? { ok } : { ok, why };
   }
 
-  /** Stops the current turn. Messages already queued are dropped with it, so nothing runs that the user did not see start. */
+  /**
+   * Stops the current turn, and the tasks running in the background with it. A message queued in Claude Code is not
+   * dropped: it runs next (the answer to the stop lists it, `still_queued`).
+   */
   async interrupt() { if (this.query && this.running) { try { await this.query.interrupt(); } catch (_) { /* older CLI */ } } }
   // The selectors in the panel already show mode, effort, and model, so a successful change is silent.
   async setPermissionMode(mode) { if (this.query) { try { await this.query.setPermissionMode(mode); } catch (err) { this.emit({ kind: 'error', text: 'could not set mode: ' + String(err.message || err) }); } } }
@@ -364,8 +395,9 @@ class ClaudeAgent {
 /**
  * What canUseTool answers Claude Code for the user's choice. A question's answers go back in the tool's input. A "no"
  * from the user (Deny, or Skip on a question) ends the turn, as Claude Code's own terminal does: without `interrupt` the
- * model goes on working after the refusal, and the tab spins until Stop (seen 2026-11-12). A refusal Perch makes itself
- * (`message`: the tab restarted or closed) only says why.
+ * model goes on working after the refusal, and the tab spins until Stop (seen 2026-11-12). It ends that turn only: what
+ * else is stopped, and when, is `_ask`'s. A refusal Perch makes itself (`message`: the tab restarted or closed) only
+ * says why.
  * @param {{ decision: string, answers?: Record<string,string>, message?: string }} ans
  */
 function permissionResult(toolName, input, ans, suggestions) {

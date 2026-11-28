@@ -219,7 +219,8 @@ Without a glyph it uses the marketplace image, and without the extension
 a letter, C or X.
 
 Answers are drawn as Markdown: headings, lists, tables, code, links. A
-link to a file opens it in the editor, at its line if it names one. Each
+link to a file opens it in the editor, at its line if it names one; an
+image or a PDF opens as it does from the Explorer. Each
 code block, and each tool call's command, shows a copy button when the
 pointer is over it. The
 transcript keeps to its end as more arrives, until you scroll away to
@@ -492,8 +493,11 @@ Claude: the SDK calls back on every tool use and perch shows Allow /
 Always / Deny. The request reads as what it is: for an edit, the file
 and the change as a diff, removed lines then added; for a new file, the
 file and what goes in it; for a command, the command and what it is for.
-Deny, like Skip on a question Claude asks, ends the turn and hands it
-back to you, as No does in Claude Code's terminal; answering a question,
+A prompt that waits for you stays above the message box, whatever the
+transcript goes on to show.
+Deny, like Skip on a question Claude asks, stops what the session is
+doing, sub-agents working in the background included, and hands the turn
+back to you, as Stop does; answering a question,
 with No or anything else, lets Claude carry on.
 The default mode for new tabs is a setting
 (`agents.claude.permissionMode`) and each tab can switch live.
@@ -610,7 +614,9 @@ itself; Codex takes one turn at a time, so perch holds the queue and feeds
 it as each turn ends. The × on a queued message takes it back until its
 turn starts (its words stay in the box's history: press the up arrow to
 get them back); once a turn has taken it up, the tab says it was too
-late. Stop ends the turn and drops what is queued.
+late. Stop ends the turn. On a Codex tab it also drops what is queued; on
+a Claude tab a queued message runs next, so take it back first if it
+should not.
 
 **Secret check.** Before a message goes, Send looks in it, in the page
 and on the text alone, for something that looks like a password or key:

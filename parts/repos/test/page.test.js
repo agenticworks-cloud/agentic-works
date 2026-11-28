@@ -26,7 +26,8 @@ assert.ok(P.rowHtml({ id: 'r', label: 'x', icon: { id: 'no-such-icon' }, hasChil
 // Reveal only where the extension says it can show the directory (a remote one outside the window cannot)
 const ws = P.workspacesHtml([{ path: '/git', label: '/git', missing: false, reveal: true }, { path: '/far', label: '~/far', missing: false, reveal: false },
   { path: '/old', label: '~/old', missing: true, reveal: false }]);
-assert.strictEqual((ws.match(/data-act="reveal"/g) || []).length, 1);
+// no Reveal on a workspace row (Sean, 2026-11-28: "remove the reveal icons from gannet workspace lines")
+assert.ok(!ws.includes('data-act="reveal"') && !ws.includes('title="Reveal"'), 'no Reveal button');
 assert.strictEqual((ws.match(/data-act="remove"/g) || []).length, 3);
 assert.ok(ws.includes('Missing') && ws.includes('<span class="label">Add Workspace…</span>'), 'adds a directory to the list, not a folder (Sean)');
 assert.ok(!ws.includes('Add folder'));
@@ -64,8 +65,9 @@ assert.strictEqual((P.ICONS.repos.match(/M21\.035 5\.257/g) || []).length, 2, 't
 // 0.5.0: New Folder on each live workspace; new-folder rows drag, owner rows take the drop; the dim cat
 const ws2 = P.workspacesHtml([{ path: '/git', label: '/git', missing: false, reveal: true }, { path: '/old', label: '~/old', missing: true, reveal: false }]);
 assert.strictEqual((ws2.match(/data-act="newFolder"/g) || []).length, 1);
-assert.ok(ws2.includes('title="New Folder…"'));
-assert.ok(ws2.indexOf('data-act="newFolder"') < ws2.indexOf('data-act="reveal"'), 'before Reveal');
+// the tooltip says what the folder is for (Sean, 2026-11-28: "Create New Local Repo Folder?")
+assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
+assert.ok(ws2.indexOf('data-act="newFolder"') < ws2.indexOf('data-act="remove"'), 'before Remove');
 // the name is typed in place: an input under its workspace row, the check's message under it
 const two = [{ path: '/git', label: '/git', missing: false, reveal: true }, { path: '/w', label: '~/w', missing: false, reveal: true }];
 const nm = P.workspacesHtml(two, { path: '/git', name: 'a"b', message: null });
@@ -137,3 +139,48 @@ assert.strictEqual(P.canDrop(recR, ownerE), false);
 assert.strictEqual(P.canDrop(allR, allG), false);
 assert.strictEqual(P.canDrop(nfRow, allS), false, 'a new folder only onto an owner');
 console.log('PAGE OK');
+
+// Workspaces and GitHub are two sections, each with its own header (Sean, 2026-11-28: "the workspace part of the
+// gannet window is not obvious as a different section")
+{
+  const h = require('../src/page.js').pageHtml({ cspSource: 'vscode-res:', scriptUri: 'vscode-res:/p.js', nonce: 'N1' });
+  const iWs = h.indexOf('>Workspaces<'), iDiv = h.indexOf('id="ws"'), iGh = h.indexOf('>GitHub<'), iTree = h.indexOf('id="tree"');
+  assert.ok(iWs > 0 && iWs < iDiv && iDiv < iGh && iGh < iTree, 'a Workspaces header, its rows, a GitHub header, the tree');
+  assert.strictEqual((h.match(/class="sec"/g) || []).length, 2);
+  assert.ok(!h.includes('<hr>'), 'the headers replace the rule');
+  // each workspace row leads with a folder icon, so it reads as a folder rather than a tree row
+  const rows = P.workspacesHtml([{ path: '/git', label: '/git', missing: false }, { path: '/old', label: '~/old', missing: true }]);
+  assert.strictEqual(rows.split(P.ICONS.folder).length - 1, 2, 'one folder icon a row');
+  // New Folder is VS Code's own new-folder codicon (Sean: "fix the new folder icon, it looks ugly")
+  assert.ok(P.ICONS['new-folder'].includes('M14.5 2H7.71') && P.ICONS['new-folder'].includes('fill="currentColor"'));
+}
+
+// the activity-bar cat is drawn a little smaller than its box (Sean, 2026-11-28: "can we make it a little smaller?")
+{
+  const cat = require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'cat.svg'), 'utf8');
+  assert.ok(cat.includes('viewBox="-2 -2 28 28"'), 'padded: the 24-unit cat at about 86% of the icon');
+  assert.ok(cat.includes('M21.035 5.257'), 'still codicon github-alt');
+}
+
+// ---- sticky scroll, as VS Code's Explorer: the parents of the row at the top stay pinned while their children scroll
+// (Sean, 2026-11-28: "when scrolling, can we make the parent tree structure follow like what vscode file explorer does?")
+{
+  const R = (id, depth) => ({ row: { id, label: id, hasChildren: true }, depth });
+  // org > repo > dir > file, then a second repo, then a second org
+  const list = [R('org', 0), R('a', 1), R('a/src', 2), R('a/src/1', 3), R('a/src/2', 3), R('a/src/3', 3), R('a/x', 2), R('b', 1), R('b/1', 2), R('org2', 0), R('z', 1)];
+  const ids = (c) => c.map((i) => list[i].row.id);
+  const H = 22;
+  assert.deepStrictEqual(ids(P.stickyChain(list, 0, H)), [], 'not scrolled: nothing pinned');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 5, H)), ['org', 'a', 'a/src'], 'a few pixels: each open parent slides under the pinned ones, so the chain pins at once');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 2 * H, H)), ['org', 'a', 'a/src'], 'deep in a/src: the whole chain');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 4 * H, H)), ['org', 'a'], 'a/src scrolled past, its sibling next: a/src is let go');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 7 * H, H)), ['org', 'b'], 'into b: org and b');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 8 * H, H)), ['org'], 'b\'s last row at the top, org2 next: b is let go');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 9 * H, H)), [], 'org2 comes to the top: org is let go, and org2 is itself in view');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 2 * H, H, 2)), ['org', 'a'], 'at most max rows, the outermost kept');
+  assert.deepStrictEqual(ids(P.stickyChain(list, 99 * H, H)), [], 'past the end: nothing');
+  // the page has a place for them, pinned at the top of the tree
+  const h = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'x', nonce: 'n' });
+  assert.ok(h.indexOf('id="sticky"') > h.indexOf('>GitHub<') && h.indexOf('id="sticky"') < h.indexOf('id="tree"'), 'the sticky rows sit just above the tree');
+  assert.ok(/#sticky \{[^}]*position: sticky/.test(h) && /#sticky \{[^}]*top: 0/.test(h), 'pinned to the top as the page scrolls');
+}

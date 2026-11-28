@@ -64,6 +64,10 @@ ${glyphCss}
   .pane { position: absolute; inset: 0; display: flex; flex-direction: column; }
   .log { flex: 1; overflow-y: auto; padding: 8px 10px 8px; }
   /* what the agent is doing, said where the eye is: under the last thing in the transcript, above the message */
+  /* prompts waiting on the user, between the transcript and the message box: output that follows cannot carry them off */
+  .dock { flex: none; max-height: 55%; overflow-y: auto; padding: 6px 10px 0; border-top: 1px solid var(--vscode-panel-border); }
+  .dock > .msg:last-child { margin-bottom: 4px; }
+  .msg.waiting { font-style: italic; }
   .work { flex: none; display: flex; align-items: center; gap: 7px; padding: 2px 12px 6px; font-size: 12px; color: var(--vscode-descriptionForeground); }
   .work .sp { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--vscode-charts-orange); border-right-color: transparent; animation: spin .8s linear infinite; }
   .work .what { color: var(--vscode-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -636,9 +640,10 @@ ${glyphCss}
     const mx = el('div', 'subs mx'); mx.hidden = true;    // the whole session's usage, thread by thread, opened from the footer
     const ix = el('div', 'subs mx ix'); ix.hidden = true;  // the codebase search index, folder by folder, opened from the footer
     const pu = el('div', 'subs mx pu'); pu.hidden = true;  // the vendor's usage: the plan's windows or the cost, opened from the footer
-    root.append(pinned, log, work, subs, mx, ix, pu); $panes.append(root);
+    const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
+    root.append(pinned, log, dock, work, subs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, pinned, pinnedTo: null, pinRaf: 0, work, what, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, what, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40; repin(p); });
@@ -651,6 +656,8 @@ ${glyphCss}
   function syncWork(sid) {
     const p = panes.get(sid), t = tabs.find((x) => x.id === sid); if (!p) return;
     const busy = !!(t && t.busy), was = p.work.hidden;
+    if (p.wasBusy && !busy) settleDock(p);
+    p.wasBusy = busy;
     const bg = (t && Array.isArray(t.background)) ? t.background : [];
     p.work.hidden = !busy && !bg.length;
     p.work.title = bg.length ? bg.map((x) => x.description + (x.since ? ' · ' + span(Date.now() - x.since) : '')).join('\\n') : '';
@@ -927,6 +934,20 @@ ${glyphCss}
     });
   }
   function add(p, cls, text) { const d = el('div', 'msg ' + cls, text); p.log.append(d); pin(p); return d; }
+  // A prompt waiting on the user goes to the pane's dock, above the message box, so the output that follows (a sub-agent
+  // still running, say) cannot carry it off; its place in the transcript says it waits. It never takes the keyboard.
+  // Answered, or left when its turn ends, it goes back to that place (Sean, 2026-11-28: "the question just flows up away").
+  function dockIt(p, d) {
+    const held = el('div', 'msg status waiting', 'Waiting for your answer, below');
+    d.replaceWith(held); d.held = held; p.dock.append(d); p.dock.hidden = false; pin(p);
+  }
+  function undock(p, d) {
+    if (!d.held) return;
+    d.held.replaceWith(d); d.held = null;
+    p.dock.hidden = !p.dock.children.length; pin(p);
+  }
+  // a turn is over: what waits for it can no longer be answered into it, so back to the transcript as it is
+  function settleDock(p) { for (const d of [...p.dock.children]) if (!d.keepDocked) undock(p, d); }
   /** A line of plain text whose web addresses are links; the webview opens them in the browser. */
   function linkified(text) {
     const f = document.createDocumentFragment(); const re = /https?:\\/\\/[^\\s<>()]+[^\\s<>().,;:!?'"]/g; let at = 0, m; const t = String(text || '');
@@ -1424,11 +1445,11 @@ ${glyphCss}
         for (const [dec, label, cls] of [['allow', 'Allow', 'primary'], ['always', 'Always', ''], ['deny', 'Deny', '']]) {
           if (dec === 'always' && !m.hasSuggestions) continue;
           const b = el('button', cls, label);
-          b.addEventListener('click', () => { vscode.postMessage({ type: 'permission', sid, id: m.id, decision: dec }); d.className = 'msg status'; d.textContent = m.tool + ': ' + dec; p.asking = Math.max(0, p.asking - 1); syncWork(sid); });
+          b.addEventListener('click', () => { vscode.postMessage({ type: 'permission', sid, id: m.id, decision: dec }); d.className = 'msg status'; d.textContent = m.tool + ': ' + dec; undock(p, d); p.asking = Math.max(0, p.asking - 1); syncWork(sid); });
           btns.append(b);
         }
-        d.append(head, ...pv.body, btns); p.stick = true; break; }
-      case 'question': { endLive(p); asking(add(p, 'ask', ''), m, sid, p); p.stick = true; break; }
+        d.append(head, ...pv.body, btns); dockIt(p, d); p.stick = true; break; }
+      case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.keepDocked = !!m.async; dockIt(p, d); p.stick = true; break; }
       case 'answered': { endLive(p); answered(add(p, 'ask done', ''), m.questions, m.answers === null ? null : m.answers || {}); break; }   // null: asked in an earlier session, answered or not by what followed
       case 'subagent': {
         const say = { started: 'started', tasked: 'given a follow-up task', reported: 'reported', finished: 'finished its task', interrupted: 'interrupted' }[m.state];
@@ -1488,7 +1509,7 @@ ${glyphCss}
         break;
       case 'session': p.work.title = 'session ' + m.id; break;
       case 'error': endLive(p); addLinked(p, 'error', m.text); break;
-      case 'clear': p.log.textContent = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.stick = true; p.sent.length = 0; p.hist = null; break;
+      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.log.textContent = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.stick = true; p.sent.length = 0; p.hist = null; break;
       case 'fill': if (sid === active) { $input.value = m.text; grow(); $input.focus(); } else p.draft = m.text; break;
       case 'insert': if (sid === active) insert(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'append': if (sid === active) append(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
@@ -1532,6 +1553,7 @@ ${glyphCss}
       vscode.postMessage(decision === 'answer' ? { type: 'permission', sid, id: m.id, decision, answers: answers() } : { type: 'permission', sid, id: m.id, decision });
       d.textContent = '';
       if (decision === 'answer') { d.className = 'msg ask done'; answered(d, qs, answers()); } else { d.className = 'msg status'; d.textContent = m.async ? 'question dismissed' : 'question skipped'; }
+      undock(p, d);
       if (!m.async) p.asking = Math.max(0, p.asking - 1);
       syncWork(sid);
     };

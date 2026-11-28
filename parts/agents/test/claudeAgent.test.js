@@ -84,8 +84,61 @@ assert.deepStrictEqual(permissionResult('Bash', cmd, { decision: 'always' }, [{ 
   assert.deepStrictEqual(out.filter((e) => e.kind === 'tool_use').map((e) => [e.id, e.sub]), [['m1', false], ['s1', true]]);
 }
 
+// ---- A "no" from the user stops the session's work, as Stop does. The refusal by itself ends only the turn that asked:
+// sub-agents working in the background go on, Claude Code says running for as long as they do, and the tab showed working
+// long after the user had said no (seen live 2026-11-28 on Claude Code 2.1.332: a question skipped while a sub-agent worked
+// left the tab working until the agent had finished; with the stop, it was idle 25 ms after the skip). Claude Code is asked
+// to stop, and has said it did, before it is given the refusal: what stops is the turn that asked and the background work,
+// never the turn of a message queued behind the card, which runs next as before.
+const refusals = (async () => {
+  const { ClaudeAgent } = require('../src/claudeAgent.js');
+  const P = ClaudeAgent.prototype;
+  const stops = (log) => ({ interrupt: async () => { log.push('stop asked'); await new Promise((r) => setTimeout(r, 5)); log.push('stop answered'); return { still_queued: [] }; } });
+  // a tab with a card for the user: `answer` is their choice (or a refusal of Perch's own); `log` is what happened, in order
+  const card = (answer, query, meanwhile) => {
+    const log = [];
+    const a = { emit: (e) => log.push(e.kind), opts: { askPermission: async () => { if (meanwhile) meanwhile(); return answer; } }, _stop: P._stop };
+    a.query = query === undefined ? stops(log) : query;
+    return { log, ask: (tool, input, o) => P._ask.call(a, tool, input, o || {}).then((r) => { log.push('refusal given'); return r; }) };
+  };
+
+  let c = card({ decision: 'deny' });
+  assert.deepStrictEqual(await c.ask('AskUserQuestion', ask), { behavior: 'deny', message: 'The user did not answer.', interrupt: true });
+  assert.deepStrictEqual(c.log, ['question', 'stop asked', 'stop answered', 'refusal given'], 'Skip: Claude Code is asked to stop, and has answered, before it is given the refusal');
+  c = card({ decision: 'deny' });
+  assert.deepStrictEqual(await c.ask('Bash', cmd), { behavior: 'deny', message: 'Denied by user in perch', interrupt: true });
+  assert.deepStrictEqual(c.log, ['permission', 'stop asked', 'stop answered', 'refusal given'], 'Deny: the same');
+
+  // anything but the user's no leaves the work alone: an answer, an allow, and a refusal of Perch's own (the tab restarted or closed)
+  for (const [tool, input, answer] of [['AskUserQuestion', ask, { decision: 'answer', answers: { 'Proceed?': 'No' } }], ['Bash', cmd, { decision: 'allow' }], ['Bash', cmd, { decision: 'always' }], ['Bash', cmd, { decision: 'deny', message: 'session closed' }]]) {
+    c = card(answer); await c.ask(tool, input);
+    assert.ok(!c.log.includes('stop asked'), JSON.stringify(answer) + ' stops nothing');
+  }
+
+  // a card Claude Code has taken back (its turn was stopped while the card was open: `signal` says so) stays on the page,
+  // and a "no" on it later must not stop whatever is running by then
+  const taken = new AbortController();
+  c = card({ decision: 'deny' }, undefined, () => taken.abort());
+  await c.ask('AskUserQuestion', ask, { signal: taken.signal });
+  assert.deepStrictEqual(c.log, ['question', 'refusal given'], 'a "no" on a card Claude Code took back stops nothing');
+
+  // a Claude Code that cannot be asked to stop, or says no: the refusal goes back all the same, and ends the turn as before
+  c = card({ decision: 'deny' }, { interrupt: async () => { throw new Error('unsupported'); } });
+  assert.strictEqual((await c.ask('Bash', cmd)).interrupt, true, 'a stop that fails does not hold the refusal back');
+  c = card({ decision: 'deny' }, null);
+  assert.strictEqual((await c.ask('Bash', cmd)).interrupt, true, 'no session to stop');
+
+  // one that never answers the stop: the wait has an end, so the refusal still goes back
+  const guard = setTimeout(() => { console.error('a stop that is never answered held the refusal back'); process.exit(1); }, 3000);
+  const t0 = Date.now();
+  await P._stop.call({ query: { interrupt: () => new Promise(() => {}) } }, 40);
+  clearTimeout(guard);
+  assert.ok(Date.now() - t0 >= 30, 'the stop is waited for');
+})();
+
 // ---- The gateway's address, re-checked at each tab start: the first of the company's addresses that answers, else the file's
 (async () => {
+  await refusals;
   const { resolveGatewayTarget } = require('../src/claudeAgent.js');
   const A = 'https://a.example.com', B = 'https://b.example.com', FILE = 'https://file.example.com';
   const asked = [];

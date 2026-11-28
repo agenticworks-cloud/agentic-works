@@ -4,6 +4,7 @@ Built, 2026-11-25 (0.1.0); Workspaces built, 2026-11-25 (0.2.0); 0.3.0 (owners, 
 Built on `main` with no PR (the first commits of a new repo); the build plan was last present at `0569daa`.
 Workspaces were also built on `main` with no PR; their plan was last present at `701cd3b`.
 0.3.0 was also built on `main` with no PR; its plan was last present at `6022bdf`.
+The changes of 2026-11-28 are in Agentic Works' [note 104](../../../../docs/notes/104-gannet.md).
 
 ## Intent
 
@@ -355,12 +356,19 @@ GITHUB                               [+ account] [⟳]
   obvious" and "the add a new folder that's shown is to add another workspace, right?")* A thin line separates it from the owners. *(Sean: "a little configuration panel on top")* The
   rules are 0.3.0's: a git repo is refused, removing deletes nothing, the list is per machine. *(builder's calls on
   the layout)*
+  *(2026-11-28: the rows have no Reveal button; the button always shown reads **Create New Local Repo Folder…**;
+  and two section headers, **Workspaces** and **GitHub**, stand in place of the thin line: Agentic Works'
+  [note 104](../../../../docs/notes/104-gannet.md))*
 - **Reveal** shows the directory in VS Code's Explorer when it is one of the window's folders or inside one (seclab's
   `~`); otherwise in the system's file manager. A remote window (Remote-SSH) has no file manager to open, so there a
   directory outside the window's folders has no Reveal button, and the panel redraws its buttons when the window's
   folders change. *(Sean: "reveal in file manager does not do anything" on seclab; he chose "Explorer, else hide")*
+  *(2026-11-28: the button is gone from the workspace rows, so nothing in the panel asks for this:
+  [note 104](../../../../docs/notes/104-gannet.md#reveal))*
 - **Below, the owners are the top-level rows,** with everything under them as 0.3.0's tree: an owner's
   recent repos, then All repos; under a repo its checkouts, folders and files; the same labels, descriptions, tooltips and expanded-at-start rules. *(Sean)*
+- **Sticky scroll** *(2026-11-28)*: while the tree is scrolled, the parents of the row at the top stay pinned over
+  it, as in VS Code's Explorer: [note 104](../../../../docs/notes/104-gannet.md#sticky-scroll).
 - **Icons:**
   - folders have none, only the expand arrow; *(Sean, as in 0.3.0)*
   - every file has the same generic file icon, in the arrow's column, so files line up under the folders'

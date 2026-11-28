@@ -6,15 +6,16 @@ account it came from.
 
 ## What you see
 
-A **GitHub** cat icon in the activity bar opens one sidebar: the directories you keep checkouts in on top, and your
-repos, grouped by owner, below.
+A cat icon in the activity bar, **Repos**, opens one sidebar with two sections: **Workspaces**, the directories you
+keep checkouts in, on top, and **GitHub**, your repos grouped by owner, below.
 
 ```
-GITHUB                               [+ account] [⟳]
-  /git                                  [📂] [✕]     (buttons show on hover)
-  ~/github                              [📂] [✕]
+REPOS                                [+ account] [⟳]
+ WORKSPACES
+  (folder) /git                         [📁+] [✕]    (✕ shows on hover)
+  (folder) ~/github                     [📁+] [✕]
   + Add Workspace…
- ───────────────────────────────────────────────
+ GITHUB
  ▾ (org) co-e                via co-sahn
    ▸ (cat) atlas           ~
    ▸ All repos               312
@@ -49,14 +50,15 @@ GITHUB                               [+ account] [⟳]
 - **Using it.** Clicking a row opens or toggles it; what is expanded is remembered across reloads. Right-click a
   row for its menu (Check Out, Check Out to…, Reveal, Add to Window, Push as This Account, Open on GitHub, Hide
   Account, Hide Owner). With the list focused, Up/Down move, Right/Left expand and collapse, Enter or Space clicks.
+  While you scroll, the rows a row sits under (its owner, repo and folders, five at most) stay pinned at the top, as
+  in VS Code's Explorer; clicking a pinned row scrolls to it.
 
 ## Workspaces
 
-The panel on top lists the directories you keep checkouts in on this machine, such as `/git` and `~/github`
-locally or `~/` on a remote machine. **Add Workspace…** adds a directory to the list (not a repo itself). Each
-directory always shows **New Folder…**; hovering it also shows **Reveal** and **Remove from List**, which forgets it and deletes nothing. Reveal shows the directory in the
-Explorer when it is in this window, else in your file manager; in a remote window, where there is no file manager,
-a directory outside the window has no Reveal. A directory that
+The **Workspaces** section on top lists the directories you keep checkouts in on this machine, such as `/git` and
+`~/github` locally or `~/` on a remote machine. **Add Workspace…** adds a directory to the list (not a repo itself).
+Each directory always shows **Create New Local Repo Folder…** (the folder with a plus); hovering it also shows
+**Remove from List**, which forgets it and deletes nothing. A directory that
 is gone shows **Missing**. Each machine has its own list, and every listed directory is scanned on start for
 clones. Upgrading from 0.2.0 carries its list over once, with each workspace file replaced by its repo folder,
 plus `~/github` if it exists. A machine with no directories yet starts, once, with the ones that hold repos: `/git` on
@@ -66,8 +68,8 @@ and your home folder itself when none do or it holds a repo directly. The design
 
 ## New folders
 
-For a repo that is not on GitHub yet (often a work repo that only the git admins can create), hover a workspace
-directory and click **New Folder…**. Type a name in the box that opens under it (Enter to take it, Escape to
+For a repo that is not on GitHub yet (often a work repo that only the git admins can create), click **Create New
+Local Repo Folder…** (the folder with a plus) on a workspace directory. Type a name in the box that opens under it (Enter to take it, Escape to
 cancel), then pick the owner it is meant for from the list that opens in the same place; Gannet creates the folder,
 adds it to the window, and shows it as a dim row first under that owner, "not on GitHub yet". A name that is
 already a plain folder there is adopted, not created. Gannet never runs git in it; it only records which owner the

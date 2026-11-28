@@ -7,8 +7,8 @@ const { createRowStore } = require('./rows.js');
 const { pageHtml } = require('./page.js');
 
 class GannetSidebar {
-  constructor({ vscode, tree, workspaces, home, extensionUri, canReveal = () => true, checkName = null }) {
-    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, canReveal, checkName });
+  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null }) {
+    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName });
     this.store = createRowStore(tree);
     this.view = null;
     tree.onDidChangeTreeData(() => { this.store.clear(); this.post({ type: 'reset' }); });
@@ -33,7 +33,7 @@ class GannetSidebar {
   workspaceItems() {
     return this.workspaces.list().map((p) => {
       const missing = !W.exists(p);
-      return { path: p, label: W.tilde(p, this.home), missing, reveal: !missing && !!this.canReveal(p) };
+      return { path: p, label: W.tilde(p, this.home), missing };
     });
   }
 
@@ -80,7 +80,6 @@ class GannetSidebar {
       case 'ws':
         if (m.act === 'add') await cmd('gannet.addWorkspace');
         else if (m.act === 'remove' && m.path) await cmd('gannet.removeWorkspace', { path: m.path });
-        else if (m.act === 'reveal' && m.path) await cmd('gannet.revealWorkspace', { path: m.path });
         else if (m.act === 'create' && m.path && typeof m.name === 'string') {
           const to = typeof m.owner === 'string' && typeof m.account === 'string' ? { owner: m.owner, account: m.account } : {};
           await cmd('gannet.newFolder', { path: m.path, name: m.name, ...to });
