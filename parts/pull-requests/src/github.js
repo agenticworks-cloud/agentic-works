@@ -1,7 +1,7 @@
 'use strict';
 // GitHub GraphQL client (design 101, "The query" and "Polling"): the list query, the detail query, merge, branch update, and
-// error mapping (a primary rate limit is kind 'rate', which the poller waits out). Every HTTP call goes through one
-// injectable request(token, body).
+// error mapping (a primary rate limit is kind 'rate', which the poller waits out). Also the two readings of a repo's tab
+// (note 106): its open PRs and one PR's page. Every HTTP call goes through one injectable request(token, body).
 const https = require('node:https');
 const { parseOrigin } = require('./origin');
 
@@ -50,6 +50,31 @@ const URL_QUERY = `query($url: URI!) {
   ${RATE}
 }`;
 
+// A repo's tab (note 106): its open PRs, the one updated last first, and one PR's page.
+const REPO_PULLS_QUERY = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      totalCount
+      nodes {${DETAIL_FIELDS} }
+    }
+  }
+  ${RATE}
+}`;
+
+const PAGE_FIELDS = `
+  bodyHTML createdAt mergedBy { login } baseRefName headRefName additions deletions changedFiles
+  firstCommits: commits(first: 3) { totalCount nodes { commit { messageHeadline } } }
+  comments(last: 30) { totalCount nodes { author { login } createdAt bodyHTML } }
+  pageReviews: reviews(last: 30) { totalCount nodes { author { login } state submittedAt bodyHTML
+    comments(first: 20) { nodes { path line originalLine bodyHTML } } } }`;
+
+const PULL_PAGE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {${DETAIL_FIELDS}${PAGE_FIELDS} }
+  }
+  ${RATE}
+}`;
+
 const MERGE_QUERY = `mutation($input: MergePullRequestInput!) {
   mergePullRequest(input: $input) { pullRequest { id } }
 }`;
@@ -65,6 +90,7 @@ class GitHubError extends Error {
     this.kind = kind;
     if (extra && extra.status !== undefined) this.status = extra.status;
     if (extra && extra.retryAfterMs !== undefined) this.retryAfterMs = extra.retryAfterMs;
+    if (extra && extra.ssoUrl !== undefined) this.ssoUrl = extra.ssoUrl;
   }
 }
 
@@ -144,6 +170,46 @@ function toPr(n) {
   };
 }
 
+const PAGE_KEEP = 30;
+const REVIEW_STATES = ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'];   // a PENDING review is its author's draft
+const loginOf = (a) => (a && a.login) || 'ghost';   // GitHub's name for a deleted account
+const byTime = (a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0);
+
+/**
+ * One PR's page (note 106, "The PR page"): toPr plus its text, branches, size, the first commits, and the latest 30
+ * comments and reviews together, oldest first. A review with no text and no line comments is left out of the timeline
+ * but kept in reviewStates, which says who approved or asked for changes.
+ */
+function toPage(n) {
+  const read = nodesOf(n.pageReviews).filter(Boolean);
+  const reviews = read.filter((r) => REVIEW_STATES.includes(r.state));
+  const commentItems = nodesOf(n.comments).filter(Boolean).map((c) => ({
+    kind: 'comment', login: loginOf(c.author), at: c.createdAt, state: null, bodyHtml: c.bodyHTML || '', lines: [],
+  }));
+  const reviewItems = reviews.map((r) => ({
+    kind: 'review', login: loginOf(r.author), at: r.submittedAt, state: r.state, bodyHtml: r.bodyHTML || '',
+    lines: nodesOf(r.comments).filter(Boolean).map((l) => ({
+      path: l.path, line: l.line != null ? l.line : l.originalLine, bodyHtml: l.bodyHTML || '',
+    })),
+  })).filter((r) => r.bodyHtml.trim() || r.lines.length);
+  const timeline = [...commentItems, ...reviewItems].sort(byTime).slice(-PAGE_KEEP);
+  // Reviews read and left out (drafts, and those with nothing to show) are not earlier comments on GitHub.
+  const leftOut = read.length - reviewItems.length;
+  const total = ((n.comments && n.comments.totalCount) || 0) + ((n.pageReviews && n.pageReviews.totalCount) || 0);
+  return {
+    ...toPr(n),
+    bodyHtml: n.bodyHTML || '', createdAt: n.createdAt, mergedBy: (n.mergedBy && n.mergedBy.login) || null,
+    base: n.baseRefName, head: n.headRefName, additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles,
+    commits: {
+      headlines: nodesOf(n.firstCommits).map((c) => c && c.commit && c.commit.messageHeadline).filter(Boolean),
+      total: (n.firstCommits && n.firstCommits.totalCount) || 0,
+    },
+    timeline,
+    earlier: Math.max(0, total - leftOut - timeline.length),
+    reviewStates: reviews.map((r) => ({ login: loginOf(r.author), state: r.state, at: r.submittedAt })).sort(byTime),
+  };
+}
+
 const header = (headers, name) => {
   for (const k of Object.keys(headers || {})) if (k.toLowerCase() === name) return headers[k];
   return undefined;
@@ -152,6 +218,12 @@ const header = (headers, name) => {
 function retryAfterMs(headers) {
   const v = Number(header(headers, 'retry-after'));
   return Number.isFinite(v) && v >= 0 && header(headers, 'retry-after') !== undefined ? v * 1000 : undefined;
+}
+
+/** The https address x-github-sso gives for authorizing the token for an organization, or undefined. */
+function ssoUrlOf(headers) {
+  const m = /(?:^|;)\s*url=([^;\s]+)/i.exec(String(header(headers, 'x-github-sso') || ''));
+  return m && /^https:\/\//i.test(m[1]) ? m[1] : undefined;
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -168,8 +240,12 @@ function rateLimited(headers, now, status) {
 }
 
 function createClient({ request = defaultRequest, now = Date.now } = {}) {
-  /** Sends one body and returns its `data`, or throws a GitHubError. errorKind is the kind for a 200 with errors. */
-  async function send(token, body, errorKind) {
+  /**
+   * Sends one body and returns its `data`, or throws a GitHubError. errorKind is the kind for a 200 with errors. The
+   * repo tab's readings pass `sso` (errors with an x-github-sso address are kind 'sso', with ssoUrl) and `notFound`
+   * (a path whose NOT_FOUND errors are only GitHub's way of saying null). The PRs panel's own readings pass neither.
+   */
+  async function send(token, body, errorKind, { sso = false, notFound = null } = {}) {
     let res;
     try {
       res = await request(token, body);
@@ -189,7 +265,12 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
       throw rateLimited(headers, now, status);
     }
     if (json && Array.isArray(json.errors) && json.errors.length) {
-      throw new GitHubError(errorKind, String(json.errors[0].message || 'GitHub returned an error'), { status });
+      const message = String(json.errors[0].message || 'GitHub returned an error');
+      const ssoUrl = sso ? ssoUrlOf(headers) : undefined;
+      if (ssoUrl) throw new GitHubError('sso', message, { status, ssoUrl });
+      const onlyNull = notFound && json.data && typeof json.data === 'object'
+        && json.errors.every((e) => e && e.type === 'NOT_FOUND' && Array.isArray(e.path) && e.path.join('.') === notFound);
+      if (!onlyNull) throw new GitHubError(errorKind, message, { status });
     }
     if (!json || typeof json.data !== 'object' || json.data === null) {
       throw new GitHubError('http', 'GitHub returned an unreadable response', { status });
@@ -234,6 +315,21 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
       const data = await send(token, { query: URL_QUERY, variables: { url } }, 'partial');
       const n = data.resource;
       return n && n.id && n.number !== undefined ? toPr(n) : null;
+    },
+
+    /** A repo's open PRs for its tab: the one updated last first, 30 at most, and how many are open. */
+    async repoPulls(token, { owner, name }) {
+      const data = await send(token, { query: REPO_PULLS_QUERY, variables: { owner, name } }, 'partial', { sso: true });
+      const open = (data.repository && data.repository.pullRequests) || {};
+      return { prs: nodesOf(open).filter((n) => n && n.id).map((n) => toPr(n)), total: open.totalCount || 0 };
+    },
+
+    /** One PR's page for the repo's tab, or null when the repo has no PR of that number. */
+    async pullPage(token, { owner, name, number }) {
+      const data = await send(token, { query: PULL_PAGE_QUERY, variables: { owner, name, number } }, 'partial',
+        { sso: true, notFound: 'repository.pullRequest' });
+      const n = data.repository && data.repository.pullRequest;
+      return n && n.id ? toPage(n) : null;
     },
 
     async merge(token, { id, method, expectedHeadOid }) {

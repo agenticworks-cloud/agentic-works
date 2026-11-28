@@ -866,7 +866,8 @@ change what a section says, and they are marked there.
 30. **When it cannot be read:** a token GitHub refuses counts as no gh login, and GitHub's limit on bursts as its
     limit: "GitHub's limit is used up; it resets at 4:05 PM.", or "…; try again later." when GitHub gives no time.
     With no network: "GitHub could not be reached (…)." For a PR GitHub does not have: "acme/widgets has no PR
-    #99." When GitHub wants the account authorized, **Open on GitHub ↗** opens the address GitHub gives for that.
+    #99." When GitHub wants the account authorized, **Open on GitHub ↗** opens the address GitHub gives for that;
+    when it gives none, GitHub's words stand alone, as for anything else.
 31. **The line under a PR's title** reads as GitHub's does: `mina wants to merge 2 commits into main from
     token-cache`, or `lee merged 2 commits …` once lee merged it, then when it last changed and the size of the
     change.
