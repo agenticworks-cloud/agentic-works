@@ -179,6 +179,8 @@ GANNET
   account can reach. *(Sean: "per owner")* Recent per owner works as before (repos used in Gannet first, then
   this machine's checkouts by local activity, then GitHub's recently pushed list), filtered to that owner, at most
   10.
+  *(2026-11-28: the row reads **...**, and its tooltip says All repos; this note still calls it All repos:
+  [note 104](../../../../docs/notes/104-gannet.md#dots))*
 - **This machine's checkouts rank ahead of GitHub's pushed order (0.5.6).** *(Sean: "i have been mostly working on
   security-tools repo. why doesn't it show up as recent?" — in an organization, other people's pushes filled
   the 10.)* After the repos used in Gannet come the repos checked out on this machine that GitHub lists, most

@@ -13,8 +13,9 @@ what was asked, what was built and why, and what is still open. Perch's are in n
 | [Workspaces and GitHub are two sections](#sections) | "is not obvious as a different section" | `src/page.js`, `media/page.js` |
 | [A smaller cat in the activity bar](#cat) | "can we make it a little smaller?" | `media/cat.svg` |
 | [Sticky scroll](#sticky-scroll) | "can we make the parent tree structure follow like what vscode file explorer does?" | `stickyChain` in `media/page.js`, `#sticky` in `src/page.js` |
+| [**...** in place of All repos](#dots) | "can we do "..." instead of All repos" | `getTreeItem` in `src/tree.js` |
 
-The panel after the first three:
+The panel after the first three and the last:
 
 ```
 REPOS                                [+ account] [⟳]
@@ -25,7 +26,7 @@ REPOS                                [+ account] [⟳]
  GITHUB
  ▾ (org) co-e                via co-sahn
    ▸ (cat) atlas           ~
-   ▸ All repos               312
+   ▸ ...                     312           (all of co-e's repos)
  ▸ (person) seanahn
 ```
 
@@ -111,6 +112,24 @@ drawn again only when the chain changes: on scroll, once a frame; on resize; and
 
 *(builder's calls: five rows at most, no hover buttons on a pinned row, a click scrolls)*
 
+<a id="dots"></a>
+
+## **...** in place of All repos
+
+**Asked.** "gannet, can we do "..." instead of All repos" *(Sean)*.
+
+**What was built.** The last row under an owner, the one that opens every repo of that owner the account can reach,
+reads **...** where it read **All repos**. It is the label alone that changed: the row keeps its two cats, its
+count and its place, and a click on it and a drag onto it do what they did.
+
+- **Three full stops, as Sean typed them**, and not the one-character ellipsis that **Add Workspace…** ends with.
+  *(builder's call; the label is one string in `getTreeItem`)*
+- **The tooltip names the row**, since the row no longer does: "All repos: every repo of this owner the account can
+  reach", and under it, once the list is kept, "Fetched (when) — ⟳ fetches again", which was the whole tooltip
+  before. *(builder's call)*
+- **"All repos" is still the row's name** in gannet's note and in the code's comments. The page goes by the row's id
+  (`…/all`) and context value (`group-all`), not by its label, so nothing else had to change.
+
 <a id="open"></a>
 
 ## Still open
@@ -118,13 +137,15 @@ drawn again only when the chain changes: on scroll, once a frame; on resize; and
 | | |
 | --- | --- |
 | **None of it has run in a VS Code window** | The tests are on the page's functions and its HTML. Sticky scroll was also tried by running the page's own script in a browser and scrolling it. The pictures Sean was offered, of the panel and of the cat, were drawn outside VS Code |
+| **A row that reads only "..."** | The row's text is now three full stops and the count; "All repos" is in its tooltip, which a screen reader may or may not read. Not tried with one. Whether Sean wants the count kept beside the dots was not asked |
 | **`gannet.revealWorkspace` has nothing that calls it** | The command is registered and kept off the palette; with the button gone, the panel never runs it. Remove it, or keep it for a menu |
 
 ## Verification
 
 - `npm run -s check` and `npm run -s test:offline` in `parts/repos` pass (2026-11-28). `test/page.test.js` holds the
   cases for the rows, the headers, the icons, the cat and `stickyChain`; `test/sidebar.test.js` and
-  `test/host.test.js` those for a panel that no longer reveals.
+  `test/host.test.js` those for a panel that no longer reveals; `test/tree.test.js` and `test/rows.test.js` those
+  for the row that reads **...** and its tooltip, watched to fail on the old label first.
 - `node scripts/build-manifest.js --check` passes: the root `package.json` was built again for the command's new
   title.
 
