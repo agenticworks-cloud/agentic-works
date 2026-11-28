@@ -255,6 +255,12 @@ class _Installer(unittest.TestCase):
         """Downloaded .vsix files or their temp dirs still in TMPDIR."""
         return [p.name for p in self.tmp.iterdir() if "vsix" in p.name]
 
+    def clt_stub(self, env: dict[str, str]) -> None:
+        """xcode-select: --install creates $CLT_FILE (unless the CLT_NEVER env is set); -p succeeds once it exists."""
+        (Path(env["PATH"].split(":")[0]) / "xcode-select").write_text(
+            '#!/bin/sh\nprintf \'%s\\n\' "xcode-select $*" >> "$STUB_LOG"\n'
+            'case "$1" in --install) [ -n "${CLT_NEVER:-}" ] || : > "$CLT_FILE" ;; -p) [ -f "$CLT_FILE" ]; exit $? ;; esac\n')
+
 
 class TestVSCode(_Installer):
     def test_dry_run_ubuntu_installs_vscode(self) -> None:
@@ -1072,7 +1078,8 @@ class TestProfile(_Served):
     def test_a_vscode_that_may_not_be_running_gets_none_of_the_windows_flags(self) -> None:
         # code.lock outlives a VS Code that crashed, and the `code` of an update on disk doesn't find the VS Code still
         # running: `code` then starts a VS Code, though the helper said one runs. Options given to a VS Code being
-        # started hold for all of its windows until it quits, and one of them turns Restricted Mode off
+        # started hold for its own window and every window opened from inside it until it quits, and one of them turns
+        # Restricted Mode off
         folder = self.tmp / "works"
         folder.mkdir()
         rc, out = self.run_pipe(self.window_env(PY_RUNNING_RC="2"), "--profile", self.NAME, "--no-open",
@@ -1083,7 +1090,8 @@ class TestProfile(_Served):
         self.assertIn(f"  ✓ Profile Acme Works (made in a window VS Code opened on it, with your settings; on {folder})", out)
 
     def test_vscode_closed_gets_none_of_the_windows_flags(self) -> None:
-        # given to a VS Code that isn't running they would hold for all of its windows, until it quits
+        # given to a VS Code that isn't running they would hold for its own window and every window opened from inside
+        # it, until it quits
         folder = self.tmp / "works"
         folder.mkdir()
         rc, out = self.run_pipe(self.profile_env(PY_PROFILE_OUT="made"), "--profile", self.NAME, "--folder", str(folder),
@@ -1754,10 +1762,7 @@ class TestGit(_Installer):
     NO_GIT = tuple(name for name in ALL_PRESENT if name != "git")
 
     def git_stubs(self, env: dict[str, str], clt: bool = True) -> None:
-        """xcode-select: --install creates $CLT_FILE (unless the CLT_NEVER env is set); -p succeeds once it exists."""
-        (Path(env["PATH"].split(":")[0]) / "xcode-select").write_text(
-            '#!/bin/sh\nprintf \'%s\\n\' "xcode-select $*" >> "$STUB_LOG"\n'
-            'case "$1" in --install) [ -n "${CLT_NEVER:-}" ] || : > "$CLT_FILE" ;; -p) [ -f "$CLT_FILE" ]; exit $? ;; esac\n')
+        self.clt_stub(env)
 
     def test_git_present_already(self) -> None:
         rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT))
@@ -1899,6 +1904,134 @@ class TestGit(_Installer):
         self.assertEqual(rc, 1, out)
         self.assertNotIn("git", "\n".join(self.marks(out)))
         self.assertEqual(self.logged("install -y git"), [])
+
+
+class TestApplePython(_Installer):
+    """A Mac's own python3 is a placeholder until Apple's Command Line Tools are there: run, it opens Apple's install
+    dialog and does nothing. --profile's step needs python3 and comes before git's, the one that asks Apple for the
+    tools: on a Mac with VS Code and neither Homebrew nor the tools, the run stopped there (2026-11-28). The Profile
+    step brings the tools itself: with Homebrew, which has nothing to answer, when this run installs Homebrew anyway
+    (for gh); else from Apple's own installer window, waited for."""
+
+    NAME = "Acme Works"
+    MAC = ("code", "sudo", "curl", "claude", "python3", "xcode-select")  # VS Code is there; no Homebrew, no gh
+    NEVER_RAN = "Apple's placeholder was run: it opens Apple's install dialog"
+
+    def mac(self, stubs: tuple[str, ...] = MAC, **extra: str) -> dict[str, str]:
+        """A Mac without the tools: the python3 on the PATH is taken for Apple's placeholder, and git is Apple's too."""
+        seams = {"CLT_FILE": str(self.tmp / "clt"), "AGENTIC_WORKS_INSTALL_CLT_WAIT": "3",
+                 "AGENTIC_WORKS_INSTALL_GIT": "/usr/bin/git"}
+        env = self.env("macos", stubs, **{**seams, **extra})
+        env["AGENTIC_WORKS_INSTALL_APPLE_PYTHON3"] = str(Path(env["PATH"].split(":")[0]) / "python3")
+        self.clt_stub(env)
+        return env
+
+    def homebrew(self, env: dict[str, str]) -> dict[str, str]:
+        """Homebrew's installer, as curl downloads it: brew on the PATH and, as the real one does on a Mac without
+        them, Apple's Command Line Tools."""
+        stubs, made = env["PATH"].split(":")[0], self.tmp / "homebrew"
+        _write_stubs(made, ("brew",))
+        env["CURL_BODY"] = f'cat "{made}/brew" > "{stubs}/brew"; chmod 755 "{stubs}/brew"; : > "$CLT_FILE"'
+        return env
+
+    def python3_calls(self) -> list[str]:
+        return [line for line in self.stub_log() if line.startswith("python3 ")]
+
+    def first_python3(self) -> int:
+        """Where in the stub log python3 first ran."""
+        return next(i for i, line in enumerate(self.stub_log()) if line.startswith("python3 "))
+
+    def test_the_tools_come_with_homebrew_when_this_run_installs_it_anyway(self) -> None:
+        rc, out = self.run_pipe(self.homebrew(self.mac()), "--profile", self.NAME)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("      python3 needs Apple's Command Line Tools, which come with Homebrew\n", out)
+        self.assertIn("  ✓ Profile Acme Works (made)\n", out)
+        self.assertEqual(len(self.logged("Homebrew/install")), 1, self.stub_log())
+        self.assertEqual(self.logged("xcode-select --install"), [], "no window of Apple's to answer")
+        self.assertLess(_index(self.stub_log(), "Homebrew/install"), self.first_python3(), self.NEVER_RAN)
+        self.assertEqual(self.python3_calls()[0], f"python3 {HELPER} vscode-profile Acme Works")
+        # the steps after find them there: git is Apple's, and gh comes through the Homebrew just installed
+        self.assertIn("  ✓ git (already)\n", out)
+        self.assertEqual(self.logged("brew install"), ["brew install gh"])
+        self.assertEqual([mark for mark in self.marks(out) if mark.startswith("✗")], [], out)
+
+    def test_apples_installer_when_homebrew_isnt_coming(self) -> None:
+        cases = (("gh is there", self.MAC + ("gh",), ()),
+                 ("the GitHub step is skipped", self.MAC, ("--skip", "github")),
+                 ("Homebrew is there", self.MAC + ("brew",), ()))
+        for name, stubs, args in cases:
+            with self.subTest(name):
+                self.log.write_text("")
+                (self.tmp / "clt").unlink(missing_ok=True)
+                rc, out = self.run_pipe(self.mac(stubs), "--profile", self.NAME, *args)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("      python3 needs Apple's Command Line Tools; Apple's installer window opens next\n", out)
+                self.assertEqual(self.logged("xcode-select --install"), ["xcode-select --install"])
+                self.assertEqual(self.logged("Homebrew/install"), [], "Homebrew isn't installed for the tools alone")
+                self.assertLess(_index(self.stub_log(), "xcode-select --install"), self.first_python3(), self.NEVER_RAN)
+                self.assertIn("  ✓ Profile Acme Works (made)\n", out)
+                self.assertIn("  ✓ git (already)\n", out)
+
+    def test_apples_install_not_finished_stops_the_run(self) -> None:
+        env = self.mac(self.MAC + ("gh",), CLT_NEVER="1", AGENTIC_WORKS_INSTALL_CLT_WAIT="2")
+        started = time.time()
+        rc, out = self.run_pipe(env, "--profile", self.NAME)
+        self.assertEqual(rc, 1, out)
+        self.assertLess(time.time() - started, 20)
+        why = "finish the Command Line Tools install Apple opened, then run the installer again"
+        self.assertIn(f"  ✗ Profile Acme Works: {why}\n", out)
+        self.assertIn(f"  ✗ Agentic Works: there is no VS Code profile Acme Works to install into ({why})\n", out)
+        self.assertEqual(self.python3_calls(), [], self.NEVER_RAN)
+        self.assertEqual(self.logged("--install-extension"), [], "nothing goes into the user's own profile")
+
+    def test_apples_installer_that_doesnt_start_stops_the_run(self) -> None:
+        env = self.mac(self.MAC + ("gh",))
+        (Path(env["PATH"].split(":")[0]) / "xcode-select").write_text(
+            '#!/bin/sh\nprintf \'%s\\n\' "xcode-select $*" >> "$STUB_LOG"\nexit 1\n')
+        started = time.time()
+        rc, out = self.run_pipe(env, "--profile", self.NAME)
+        self.assertEqual(rc, 1, out)
+        self.assertLess(time.time() - started, 3, "nothing to wait for")
+        self.assertRegex(out, r"  ✗ Profile Acme Works: python3 needs Apple's Command Line Tools, and their install "
+                              r"couldn't be started; see \S+agentic-works-install-log")
+        self.assertEqual(self.python3_calls(), [], self.NEVER_RAN)
+
+    def test_homebrew_that_cant_be_installed_stops_the_run(self) -> None:
+        # an account that isn't an administrator: no window of Apple's after it, which would ask for one too
+        env = self.mac(CURL_BODY="exit 1")
+        (Path(env["PATH"].split(":")[0]) / "sudo").write_text('#!/bin/sh\n[ "$1" = -v ] && exit 1\nexit 0\n')
+        rc, out = self.run_pipe(env, "--profile", self.NAME)
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(out, r"  ✗ Profile Acme Works: python3 needs Apple's Command Line Tools, which come with "
+                              r"Homebrew, which needs an administrator account; see \S+agentic-works-install-log")
+        self.assertEqual(self.logged("xcode-select --install"), [])
+        self.assertEqual(self.python3_calls(), [], self.NEVER_RAN)
+        self.assertRegex(out, r"  ✗ Agentic Works: there is no VS Code profile Acme Works to install into \(python3 needs")
+
+    def test_dry_run_prints_how_the_tools_come(self) -> None:
+        for name, stubs, shown in (("with Homebrew", self.MAC, "Homebrew/install/HEAD/install.sh"),
+                                   ("from Apple", self.MAC + ("gh",), "$ xcode-select --install")):
+            with self.subTest(name):
+                self.log.write_text("")
+                rc, out = self.run_pipe(self.mac(stubs), "--profile", self.NAME, "--dry-run")
+                self.assertEqual(rc, 0, out)
+                lines = out.splitlines()
+                begun, ended = _index(lines, "… Profile Acme Works"), _index(lines, "  ✓ Profile Acme Works (dry run)")
+                self.assertTrue(0 <= begun < _index(lines, shown) < ended, out)
+                self.assertTrue(begun < _index(lines, f"$ python3 {HELPER} vscode-profile 'Acme Works'") < ended, out)
+                self.assertEqual([line for line in self.stub_log() if not line.startswith(("xcode-select -p", "code "))],
+                                 [], "a dry run changes nothing")
+
+    def test_a_python3_that_isnt_apples_placeholder_brings_nothing(self) -> None:
+        # none at all (not on a Mac as Apple ships it, nor on Linux): as before, the step says to install one
+        for os_name, how in (("macos", "install it (Homebrew: brew install python)"), ("ubuntu", "install it")):
+            with self.subTest(os=os_name):
+                self.log.write_text("")
+                stubs = tuple(name for name in self.MAC if name != "python3") + ("gh", "git", "apt-get")
+                rc, out = self.run_pipe(self.env(os_name, stubs), "--profile", self.NAME)
+                self.assertEqual(rc, 1, out)
+                self.assertIn(f"  ✗ Profile Acme Works: python3 is not installed; {how}, then run the installer again\n", out)
+                self.assertEqual(self.logged("xcode-select --install") + self.logged("Homebrew/install"), [])
 
 
 class TestLook(_Installer):

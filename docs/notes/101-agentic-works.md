@@ -1123,6 +1123,41 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   built in on Linux rather than in the company file, since Sean's rule is for Linux generally; the first-checkout
   question, asked only when the list is empty, still offers `~/github`.)* `defaultDirectories` in
   `parts/repos/src/workspaces.js`.
+- **On macOS, Repos doesn't look into the folders macOS guards — Built (1.1.13)** *(Sean, 2026-11-28: "yes fix and do
+  all", after a first run on a Mac that showed no terminal and no Get started)*. The listing above reads each folder
+  under home with `fs.readdirSync`, on the extension host's main thread, and macOS holds a read of some of them.
+  - **Desktop, Documents, Downloads.** macOS asks the person before an app may read them ("... would like to access
+    files in your Desktop folder"), and the read waits for the answer. On a Mac that had never been asked, the first
+    start stopped there: every extension frozen ("Extension host is unresponsive"), no terminal, no Get started, until
+    three prompts were answered, and they came with no word of why. In 1.1.1–1.1.12.
+  - **Movies, Music.** Found while checking the fix on the Mac before the release: with those three passed over, the
+    listing went on to `~/Movies`, which macOS guards with its media library service (`~/Music` the same). In one
+    start both reads were answered at once. In the next two the listing of Movies never returned: the open failed as
+    "interrupted" (`ls ~/Movies` over ssh said "Interrupted system call" just then), Node retries that without end,
+    and each retry asked macOS again, about a hundred times a second, with no prompt on screen, until macOS restarted
+    its own sandbox daemon. What decides between the two wasn't found.
+  - **Now**, on macOS, the six folders it makes for a person's own files are passed over, not even listed: Desktop,
+    Documents, Downloads, Movies, Music, Pictures *(my call for Pictures: it wasn't seen to hold a read; it holds the
+    Photos library and is the same kind of folder)*. Someone who keeps repos in one (`~/Documents/GitHub`) adds it
+    with **Add Workspace** (the +), and macOS asks then, of a person who has just asked for it. Elsewhere they are
+    folders like any other.
+  - **What still reads there.** The scan of a listed directory reads `<child>/.git/config` for each child; for the six
+    that is a file that isn't there, which macOS doesn't guard (seen: "not there" at once, no request); a `stat`
+    inside one isn't held either. One of them that is itself a git checkout would be read, and macOS would ask at that
+    start *(left: rare)*.
+  - **Checked.** The unit test wraps `fs.readdirSync`: on `darwin` none of the six is listed or returned, on `linux`
+    all are; watched failing first, for the three and again for the other three. On the Mac (macOS 26.4), with VS
+    Code's answers forgotten (`tccutil reset All com.microsoft.VSCode`) and the part's state put back to "never
+    listed", the installed 1.1.12 with only `workspaces.js` swapped: 1.1.12's own file, the Desktop prompt 2 s after
+    the start, the extension host unresponsive, its main thread in `uv_fs_scandir`; the new file, the list made, the
+    checkouts found, and not one privacy request for VS Code in macOS's log.
+  - **How to see it without the screen** (over ssh): `log show --start "<date time>" --style compact --predicate
+    'subsystem == "com.apple.TCC"'`. `AUTHREQ_CTX` names the service asked (`kTCCServiceSystemPolicyDesktopFolder`,
+    `…MediaLibrary`), `AUTHREQ_PROMPTING` says a prompt is up, `AUTHREQ_RESULT` has the answer; only the
+    `AUTHREQ_ATTRIBUTION` line names the app and the process that read, so look a request up by its `msgID`. `sample
+    <extension host pid> 2` shows the main thread in `uv_fs_scandir`. A prompt outlives the process that asked.
+  - **Left.** The listing is still synchronous: a folder that answers slowly holds every extension for that long, once
+    per machine (on the test Mac 6 s: a `stat` under an automount point nothing answers for). Not changed.
 - **The side bar follows Get started — Built (1.1.1)** *(Sean, 2026-11-27: "show the relevant explorer … as we move
   through walkthrough … when github connection is done switch … to gannet, when everything's done, switch back to
   gannet"; "i meant when the walkthrough finishes")*. While the page is open, a step that becomes done shows its part's
@@ -1166,6 +1201,18 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     where the profile's own are blank (`--fill`).
   - A name is letters, digits, spaces, dots, dashes and underscores, up to 40.
   - Each profile has its own state, so it starts with a fresh walkthrough.
+- **The installer's Profile step brings Apple's Command Line Tools — Built (1.1.13)** *(Sean, 2026-11-28: "yes fix and
+  do all")*. A Mac with VS Code installed, no Homebrew and no Command Line Tools: its python3 is Apple's placeholder
+  (run, it opens Apple's install dialog and does nothing), `--profile` needs python3, and the Profile step comes
+  before the git step, the one that asked for the tools. The run stopped at "✗ Profile …: python3 is not installed",
+  and every later step with it. Now the Profile step brings the tools, then goes on:
+  - with Homebrew, whose installer brings them with nothing to answer, when this run installs Homebrew anyway (no
+    `brew`, no `gh`, the GitHub step not skipped);
+  - else with Apple's own installer window, waited for as the git step does;
+  - when Homebrew can't be installed the step fails with Homebrew's reason, and no Apple window follows.
+  *(my calls: those three; without `--profile` the git step still asks Apple and the GitHub step installs Homebrew
+  after; Settings and Icons still skip when python3 doesn't run.)* Checked with stand-ins only: taking the tools off
+  a real Mac needs its password. Note 102, step 2a.
 - **The window that makes the profile opens trusted, with Get started — Built (1.1.12)** *(Sean, 2026-11-28: "still
   2 new vscode instances", the new one in Restricted Mode showing VS Code's own walkthrough)*. With VS Code open, the
   window opened on `--folder` came up in Restricted Mode: a running VS Code reads its trusted folders only when it
@@ -1175,7 +1222,10 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     not in Restricted Mode. For a setup that made the folder itself, and trusts it for VS Code's later starts.
   - That window also gets `--skip-welcome`: none of VS Code's own walkthroughs.
   - Both only when the `code` call will be taken by a VS Code already running. That one takes a second call's options
-    for the window it opens and no other; one being started would take them for every window until it quits.
+    for the window it opens and no other; one being started would take them for its own window and every window opened
+    from inside it until it quits. *(Corrected 2026-11-28, after the release, which said "for every window until it
+    quits": a window that a later `code` call opens gets that call's options, whatever VS Code was started with. Note
+    102, *Which options a window gets*. The installer's and the tests' comments say it right from 1.1.13.)*
   - VS Code's own test for that is a socket. Its main process listens on one named after the user data folder and the
     first four characters of its version: `$XDG_RUNTIME_DIR/vscode-<sha256 of the folder, 8 hex>-1.12-main.sock` on
     Linux for 1.129, `<folder>/1.12-main.sock` on macOS or with no `XDG_RUNTIME_DIR`. `code` connects to it, and starts
@@ -1186,7 +1236,9 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   - Not `code.lock`, which a first version of this read (a live process called `code` named in it) *(review,
     2026-11-28)*. The lock outlives a crash, and says nothing of which `code` reaches the VS Code alive: with a newer
     `code` on disk (1.129 running, 1.130 installed) or another `XDG_RUNTIME_DIR`, `code` starts a second VS Code
-    beside the first (seen), and that one would have taken the options for all its windows.
+    beside the first, and that one would have taken the options for its own window and those opened from inside it.
+    *(Seen with another `XDG_RUNTIME_DIR`. The newer `code` follows from the socket's name and is in the helper's
+    tests; there is no such version to try yet. Corrected 2026-11-28: this said "(seen)" of both.)*
   - The profile's settings in time: the window reads its settings.json about half a second after `code` is called and
     watches the file from about a second in; one written in between isn't applied until it is written again (VS Code
     1.129). So `code` runs behind while the helper (`vscode-profile <name> --fill --look --wait <seconds>`) puts the
@@ -1204,7 +1256,8 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     (another `XDG_RUNTIME_DIR`): neither option in any process.
   - Left: workspace trust stays off in that window until VS Code restarts or the window opens another folder, so a
     folder added to its workspace meanwhile isn't asked about either (checked: `code --add`). Should VS Code quit in
-    the moment between the check and the launch, the options would hold for the VS Code that starts.
+    the moment between the check and the launch, the options would hold for the VS Code that starts: its own window
+    and those opened from inside it.
   - Left: a VS Code out of `code`'s reach. `code` starts a second one on the same data, as before this release; in the
     run above that ended with the extension missing from the profile. The installer can't tell it from a lock a crash
     left (where all goes well), so it says nothing.
@@ -1213,6 +1266,9 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     than the installer writes to. macOS: the socket's place is from VS Code's code, not tried on a Mac.
   - Left: the Icons step is still skipped while VS Code runs. The user's snippets aren't copied where VS Code made the
     profile's snippets folder first.
+  - How VS Code's instances, windows, profiles and trusted folders work, with sequence diagrams, and what each
+    release from 1.1.9 changed: note 102, *A profile of its own, and how VS Code's instances work* *(added
+    2026-11-28)*.
 - **No VS Code welcome in the window that makes the profile — Built (1.1.11)** *(Sean, 2026-11-28: two "Welcome to
   VS Code" Copilot sign-ins; "we already turned offf the copilot. check how it came back")*. With VS Code open, the
   window that makes the profile starts before the profile has its settings (`chat.disableAIFeatures` among them); on

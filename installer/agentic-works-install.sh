@@ -24,6 +24,7 @@
 #   AGENTIC_WORKS_INSTALL_APT_DIR    test seam only: instead of /etc/apt, where existing apt sources are looked for
 #   AGENTIC_WORKS_INSTALL_HELPER     agentic-works-install-helper's path, instead of the one beside this script
 #   AGENTIC_WORKS_INSTALL_PYTHON3    test seam only: the python3 path taken as found, instead of `command -v python3`
+#   AGENTIC_WORKS_INSTALL_APPLE_PYTHON3  test seam only: the path taken for a Mac's own python3, instead of /usr/bin/python3
 #   AGENTIC_WORKS_INSTALL_PLATFORM_PYTHON  test seam only: instead of /usr/libexec/platform-python (RHEL 8's system python)
 #   AGENTIC_WORKS_INSTALL_GIT        test seam only: the git path taken as found, instead of `command -v git`
 #   AGENTIC_WORKS_INSTALL_CLT_WAIT   seconds to wait for Apple's Command Line Tools after `xcode-select --install` (600)
@@ -586,7 +587,9 @@ ensure_profile() {  # --profile's VS Code profile, before any extension goes in:
   [ -n "$PROFILE" ] || return 0
   skipped profile "$label" && return 0
   step_begin "$label"
-  if ! python_ok; then
+  # A Mac's own python3 is a placeholder until Apple's Command Line Tools are there, and this step comes before git's,
+  # which asks for them: on a Mac with VS Code and neither Homebrew nor the tools the run stopped here (2026-11-28)
+  if ! python_ok && ! python_with_apples_tools; then
     CLASH="there is no VS Code profile $PROFILE to install into ($PYTHON_WHY)"
     step_end failed "$PYTHON_WHY"
     return 0
@@ -607,10 +610,11 @@ ensure_profile() {  # --profile's VS Code profile, before any extension goes in:
   # Two options for this window: --skip-welcome, none of VS Code's own walkthroughs; and --disable-workspace-trust, no
   # Restricted Mode on the folder, where Agentic Works is off and Get started can't show (VS Code, running, reads no
   # trust written beside it, and the setup vouches for the folder). A VS Code that runs takes them for this window
-  # alone; one being started would take them for every window until it quits. The helper said "running" above from
-  # code.lock, which outlives a VS Code that crashed, and says nothing of which `code` reaches the one alive (the `code`
-  # of an update on disk starts a second). So they are given only when vscode-running, asked last, finds a VS Code
-  # answering where this `code`, of this version, will look for one: VS Code's own test for handing the call over
+  # alone; one being started would take them for its own window and every window opened from inside it, until it quits
+  # (a window a later `code` call opens gets that call's). The helper said "running" above from code.lock, which
+  # outlives a VS Code that crashed, and says nothing of which `code` reaches the one alive (the `code` of an update on
+  # disk starts a second). So they are given only when vscode-running, asked last, finds a VS Code answering where this
+  # `code`, of this version, will look for one: VS Code's own test for handing the call over
   if code_version && run_helper vscode-running --code-version "$CODE_VERSION"; then
     window=(--skip-welcome)
     [ -z "$FOLDER" ] || [ "$TRUST_FOLDER" != 1 ] || window+=(--disable-workspace-trust)
@@ -1058,6 +1062,15 @@ wait_for_clt() {  # up to AGENTIC_WORKS_INSTALL_CLT_WAIT seconds for Apple's Com
   done
 }
 
+apple_installs_clt() {  # $1 = what needs them: Apple's own installer window for its Command Line Tools, waited for.
+  # 0: they are there (a dry run: the install was printed); 1: the install couldn't be started; 2: not finished in time
+  step_say "$1 needs Apple's Command Line Tools; Apple's installer window opens next"
+  run xcode-select --install || return 1
+  [ "$DRY_RUN" != 1 ] || return 0
+  step_wait "waiting for Apple's install to finish"
+  wait_for_clt || return 2
+}
+
 ensure_git() {
   local rc=0
   [ -n "$CLASH" ] && return 0  # the run stopped at the standalone five
@@ -1073,13 +1086,13 @@ ensure_git() {
         HOMEBREW_USED=1
         run "$(brew_bin)" install git || rc=1
       else
-        step_say "git needs Apple's Command Line Tools; Apple's installer window opens next"
-        run xcode-select --install || rc=1
-        [ "$rc" = 0 ] && [ "$DRY_RUN" != 1 ] && step_wait "waiting for Apple's install to finish"
-        if [ "$rc" = 0 ] && [ "$DRY_RUN" != 1 ] && ! wait_for_clt; then
-          step_end failed "finish the Command Line Tools install Apple opened, then run git --version"
-          return 0
-        fi
+        apple_installs_clt git
+        case $? in
+          0) ;;
+          2) step_end failed "finish the Command Line Tools install Apple opened, then run git --version"
+             return 0 ;;
+          *) rc=1 ;;
+        esac
       fi ;;
     ubuntu|debian)  # a fresh machine's package lists may be stale or missing: updated first, as the other apt installs are
       # shellcheck disable=SC2086
@@ -1223,6 +1236,7 @@ ensure_homebrew_path() {  # macOS: Homebrew's shellenv in the login profile, whe
 HELPER_OUT=""
 PYTHON=""  # the python3 the helper runs with; python_ok finds it
 PYTHON_WHY=""  # why there is none, when python_ok is false
+PYTHON_PLACEHOLDER=0  # 1 when python_ok found only a Mac's own python3 with Apple's Command Line Tools missing
 
 write_inlined_helper() {  # a released script carries the helper as a here-document (make release fills this in)
   # @INLINED_HELPER@
@@ -1247,8 +1261,10 @@ helper_path() {  # prints agentic-works-install-helper's path: $AGENTIC_WORKS_IN
 
 python_ok() {  # true when there is a python3 to run the helper with (in PYTHON); else PYTHON_WHY says why not
   local platform_python=${AGENTIC_WORKS_INSTALL_PLATFORM_PYTHON:-/usr/libexec/platform-python}
+  local apple=${AGENTIC_WORKS_INSTALL_APPLE_PYTHON3:-/usr/bin/python3}
   PYTHON=${AGENTIC_WORKS_INSTALL_PYTHON3:-$(command -v python3 2> /dev/null)}
   PYTHON_WHY=""
+  PYTHON_PLACEHOLDER=0
   # RHEL 8 has no python3 command until `dnf install python3`, but always has dnf's own Python 3.6, which the
   # helper runs on.
   if [ -z "$PYTHON" ] && [ "$OS" = rhel ] && [ -x "$platform_python" ]; then
@@ -1264,12 +1280,38 @@ python_ok() {  # true when there is a python3 to run the helper with (in PYTHON)
   fi
   # macOS's /usr/bin/python3 is a shim that opens Apple's Command Line Tools install dialog when they're missing;
   # any other python3 (Homebrew's) is a real one.
-  if [ "$OS" = macos ] && [ "$PYTHON" = /usr/bin/python3 ] && ! xcode-select -p > /dev/null 2>&1; then
+  if [ "$OS" = macos ] && [ "$PYTHON" = "$apple" ] && ! xcode-select -p > /dev/null 2>&1; then
     PYTHON_WHY="python3 is not installed; run \`xcode-select --install\` (or brew install python), then run the"
     PYTHON_WHY="$PYTHON_WHY installer again"
     PYTHON=""
+    PYTHON_PLACEHOLDER=1
     return 1
   fi
+}
+
+python_with_apples_tools() {  # after a python_ok that found only a Mac's placeholder: Apple's Command Line Tools, which
+  # make it a python3 that runs. They come with Homebrew, whose installer has nothing to answer, when this run installs
+  # Homebrew anyway (for gh; VS Code, its other reason, is there by the step that asks); else from Apple's own installer
+  # window, waited for. True when python3 runs after (a dry run: when the install was printed); else PYTHON_WHY says why
+  local why="python3 needs Apple's Command Line Tools"
+  [ "$PYTHON_PLACEHOLDER" = 1 ] || return 1
+  if [ "$HOMEBREW_STATE" = planned ] || { ! find_brew && ! skip_named github && ! have gh; }; then
+    step_say "$why, which come with Homebrew"
+    if ! ensure_homebrew; then
+      PYTHON_WHY="$why, which come with Homebrew, which $(homebrew_failure); see $LOG"
+      return 1
+    fi
+  else
+    apple_installs_clt python3
+    case $? in
+      0) ;;
+      2) PYTHON_WHY="finish the Command Line Tools install Apple opened, then run the installer again"
+         return 1 ;;
+      *) PYTHON_WHY="$why, and their install couldn't be started; see $LOG"
+         return 1 ;;
+    esac
+  fi
+  [ "$DRY_RUN" = 1 ] || python_ok
 }
 
 shell_words() {  # $* = words: as one line, a word with a space in single quotes ('Acme Works'), for a command shown
