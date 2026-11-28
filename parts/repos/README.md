@@ -47,8 +47,8 @@ REPOS                                [+ account] [⟳]
   path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
 - **Files.** Folders have only an arrow; files have a file icon. Expanding a folder of a repo that is only on
   GitHub fetches just that folder. Files open read-only. A `.md` file opens as its rendered page, as it does from
-  the Explorer; **Reopen as source file** at the right of its tab row, or Ctrl+Shift+V (Cmd+Shift+V on a Mac),
-  shows its text. Files over 10 MB offer **Open on GitHub** instead.
+  the Explorer; **Edit** in its tab row, or Ctrl+Shift+V (Cmd+Shift+V on a Mac), shows its text, and **Preview**
+  turns it back. Files over 10 MB offer **Open on GitHub** instead.
 - **Using it.** Clicking a row opens or toggles it; what is expanded is remembered across reloads. Right-click a
   row for its menu (Check Out, Check Out to…, Reveal, Add to Window, Push as This Account, Open on GitHub, Hide
   Account, Hide Owner). With the list focused, Up/Down move, Right/Left expand and collapse, Enter or Space clicks.
