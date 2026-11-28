@@ -1,0 +1,283 @@
+'use strict';
+// The PRs part's answers for a repo's tab (note 106, "The list", "The PR page"): what the Repos part draws, read with
+// the account it names, checked before anything is read, and never a throw.
+const test = require('node:test'); const assert = require('node:assert');
+const { install } = require('./vscodeStub');
+const { createTracker } = require('../src/tracker');
+const { GitHubError } = require('../src/github');
+
+const NOW = Date.parse('2026-11-28T08:00:00Z');
+const U = (n) => `https://github.com/acme/widgets/pull/${n}`;
+const pr = (n, o = {}) => ({
+  id: `PR_${n}`, url: U(n), number: n, title: `Change ${n}`, repo: 'acme/widgets', account: '', state: 'OPEN', author: 'lee',
+  origin: null, canUpdateBranch: false, isDraft: false, updatedAt: '2026-11-28T05:00:00Z', headOid: `head${n}`,
+  mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: null, checks: [{ name: 'test', state: 'success' }],
+  reviews: [], unresolvedThreads: 0, mergeMethods: { squash: true, merge: true, rebase: true }, ...o,
+});
+const page = (n, o = {}) => ({
+  ...pr(n), bodyHtml: '<p>Keeps one token per account.</p>', createdAt: '2026-11-27T05:00:00Z', mergedBy: null,
+  base: 'main', head: 'token-cache', additions: 84, deletions: 12, changedFiles: 5,
+  commits: { headlines: ['Cache the token per account'], total: 1 }, timeline: [], earlier: 0, reviewStates: [], ...o,
+});
+const RECORD = { host: 'desktop', session: 'sess-rec-1', cwd: '/git/widgets', transcript: '/t/rec.jsonl', at: null };
+const CR = (url, ref = 'acme/widgets#45') => `check only the blocking review comments ([severe] or critical) on PR ${ref} (${url}) and fix those; leave the minor ones`;
+
+/**
+ * A repo view over a real tracker and the real panel, with GitHub, gh and Perch faked. `tracked` rows are applied under
+ * lee; `pages` answers pullPage by number; `found` answers Perch's search by url.
+ */
+function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, found = {}, local = {}, tokenFails = false } = {}) {
+  const { vscode, ui } = install();
+  delete require.cache[require.resolve('../src/panel')];
+  delete require.cache[require.resolve('../src/repoView')];
+  const { PanelProvider } = require('../src/panel');
+  const { createRepoView } = require('../src/repoView');
+  const tracker = createTracker({ now: () => NOW });
+  tracker.apply('lee', tracked.map((p) => ({ ...p, account: 'lee' })));
+  const calls = { tokens: [], list: [], page: [], find: [], open: [], sent: [], merged: [], act: [] };
+  const client = {
+    repoPulls: async (token, spec) => { calls.list.push([token, spec]); if (list instanceof Error) throw list; return list; },
+    pullPage: async (token, spec) => {
+      calls.page.push([token, spec]);
+      const p = pages[spec.number];
+      if (p instanceof Error) throw p;
+      return p === undefined ? null : p;
+    },
+  };
+  const tokenFor = async (login) => { calls.tokens.push(login); if (tokenFails) throw new Error('no oauth token found for github.com'); return `tok-${login}`; };
+  const handoff = {
+    send: async (p) => { calls.sent.push(p); return 'perch'; },
+    findSession: async (url) => { calls.find.push(url); return found[url] || null; },
+    openSession: async (spec) => { calls.open.push(spec); return found[spec.url] && found[spec.url].answer ? found[spec.url].answer : 'tab'; },
+    canOpenSessions: async () => false,
+  };
+  const merger = {
+    merge: async (u) => { calls.merged.push(u); return 'merged'; }, update: async () => 'updated',
+    busy: () => false, busyKind: () => null, updateFailed: () => false,
+  };
+  const origins = { want: () => Promise.resolve(), get: (u) => local[u] || null };
+  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins });
+  const realAct = panel.act.bind(panel);
+  panel.act = async (url, which) => { calls.act.push([url, which]); return realAct(url, which); };
+  const view = createRepoView({ client, tokenFor, tracker, panel, handoff, origins, now: () => NOW });
+  return { view, calls, ui, tracker };
+}
+
+test('the state words are the panel\'s, and merge reads can merge', async () => {
+  const { view } = setup({
+    list: { prs: [pr(48), pr(45, { reviewDecision: 'CHANGES_REQUESTED', author: 'mina', updatedAt: '2026-11-28T04:00:00Z' })], total: 2 },
+    pages: { 48: page(48) },
+  });
+  const a = await view.repoPulls({ repo: 'acme/widgets', account: 'lee' });
+  assert.strictEqual(a.ok, true);
+  assert.strictEqual(a.total, 2);
+  assert.deepStrictEqual(a.pulls[0], {
+    number: 48, title: 'Change 48', author: 'lee', updatedAt: '2026-11-28T05:00:00Z', url: U(48), state: { text: 'can merge', dot: 'green' },
+  });
+  assert.deepStrictEqual(a.pulls[1].state, { text: 'changes requested', dot: 'red' });
+  const p = await view.pullPage({ repo: 'acme/widgets', number: 48, account: 'lee' });
+  assert.deepStrictEqual(p.page.line, { text: 'can merge', dot: 'green' });
+});
+
+test('reads with the account it is given, also one pullRequests.accounts leaves out', async () => {
+  const { view, calls } = setup({ pages: { 45: page(45) } });
+  await view.repoPulls({ repo: 'acme/widgets', account: 'lee' });
+  await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'mina' });
+  assert.deepStrictEqual(calls.tokens, ['lee', 'mina']);
+  assert.deepStrictEqual(calls.list, [['tok-lee', { owner: 'acme', name: 'widgets' }]]);
+  assert.deepStrictEqual(calls.page, [['tok-mina', { owner: 'acme', name: 'widgets', number: 45 }]]);
+});
+
+test('no gh login, or a token GitHub refuses', async () => {
+  const noLogin = { ok: false, error: { kind: 'noLogin', message: 'PRs are read with gh. Sign in with `gh auth login` as lee.' } };
+  const a = setup({ tokenFails: true });
+  assert.deepStrictEqual(await a.view.repoPulls({ repo: 'acme/widgets', account: 'lee' }), noLogin);
+  assert.deepStrictEqual(await a.view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' }), noLogin);
+  assert.deepStrictEqual(a.calls.list, [], 'nothing is read without a token');
+  const b = setup({ list: new GitHubError('auth', 'Bad credentials', { status: 401 }), pages: { 45: new GitHubError('auth', 'Bad credentials', { status: 401 }) } });
+  assert.deepStrictEqual(await b.view.repoPulls({ repo: 'acme/widgets', account: 'lee' }), noLogin);
+  assert.deepStrictEqual(await b.view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' }), noLogin);
+});
+
+test('sso, a used-up limit, the network, anything else', async () => {
+  const at = (ms) => new Date(NOW + ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const ssoUrl = 'https://github.com/orgs/acme/sso?authorization_request=1';
+  const cases = [
+    [new GitHubError('sso', 'Resource protected by organization SAML enforcement.', { status: 200, ssoUrl }),
+      { kind: 'sso', message: 'Resource protected by organization SAML enforcement.', url: ssoUrl }],
+    [new GitHubError('rate', 'GitHub rate limit', { retryAfterMs: 30 * 60000 }),
+      { kind: 'rate', message: `GitHub's limit is used up; it resets at ${at(30 * 60000)}.` }],
+    [new GitHubError('throttle', 'You have exceeded a secondary rate limit', { status: 403, retryAfterMs: 60000 }),
+      { kind: 'rate', message: `GitHub's limit is used up; it resets at ${at(60000)}.` }],
+    [new GitHubError('rate', 'API rate limit exceeded'), { kind: 'rate', message: 'GitHub\'s limit is used up; try again later.' }],
+    [new GitHubError('offline', 'getaddrinfo ENOTFOUND api.github.com'),
+      { kind: 'other', message: 'GitHub could not be reached (getaddrinfo ENOTFOUND api.github.com).' }],
+    [new GitHubError('partial', 'Something went wrong while executing your query.'),
+      { kind: 'other', message: 'Something went wrong while executing your query.' }],
+    [new GitHubError('http', 'Server Error', { status: 502 }), { kind: 'other', message: 'Server Error' }],
+    [new Error('boom'), { kind: 'other', message: 'boom' }],
+  ];
+  for (const [e, error] of cases) {
+    const { view } = setup({ list: e, pages: { 45: e } });
+    assert.deepStrictEqual(await view.repoPulls({ repo: 'acme/widgets', account: 'lee' }), { ok: false, error }, e.kind || e.message);
+    assert.deepStrictEqual(await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' }), { ok: false, error }, e.kind || e.message);
+  }
+});
+
+test('a PR GitHub does not have', async () => {
+  const { view } = setup();
+  assert.deepStrictEqual(await view.pullPage({ repo: 'acme/widgets', number: 99, account: 'lee' }),
+    { ok: false, error: { kind: 'other', message: 'acme/widgets has no PR #99.' } });
+});
+
+test('a spec that is not a repo, a number and an account reads nothing', async () => {
+  const { view, calls } = setup({ tracked: [pr(45)], pages: { 45: page(45) } });
+  const badLists = [
+    { repo: 'acme/widgets/x', account: 'lee' }, { repo: 'acme', account: 'lee' }, { repo: '../x', account: 'lee' },
+    { repo: 'a<b>/c', account: 'lee' }, { repo: 'acme/widgets', account: 'lee lee' }, { repo: 'acme/widgets', account: '-lee' },
+    { repo: 'acme/widgets' }, null, undefined, 'acme/widgets',
+  ];
+  for (const spec of badLists) {
+    const a = await view.repoPulls(spec);
+    assert.strictEqual(a.ok, false, JSON.stringify(spec));
+    assert.strictEqual(a.error.kind, 'other');
+    assert.strictEqual(typeof a.error.message, 'string');
+  }
+  for (const number of ['45', 0, -1, 1.5, 2147483648, NaN, null]) {
+    const a = await view.pullPage({ repo: 'acme/widgets', number, account: 'lee' });
+    assert.strictEqual(a.ok, false, String(number));
+    assert.strictEqual(a.error.kind, 'other');
+  }
+  assert.strictEqual((await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee lee' })).ok, false);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: '45', which: 'action' }), false);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'open' }), false);
+  assert.strictEqual(await view.pullAct(null), false);
+  assert.strictEqual(await view.openPullChat({ repo: 'acme/widgets/x', number: 45 }), 'none');
+  assert.strictEqual(await view.openPullChat(undefined), 'none');
+  assert.deepStrictEqual(calls.tokens, []);
+  assert.deepStrictEqual(calls.list, []);
+  assert.deepStrictEqual(calls.page, []);
+  assert.deepStrictEqual(calls.act, []);
+  assert.deepStrictEqual(calls.find, []);
+  assert.deepStrictEqual(calls.open, []);
+});
+
+test('a tracked PR\'s page carries the panel\'s line', async () => {
+  const cr = { reviewDecision: 'CHANGES_REQUESTED' };
+  const { view } = setup({ tracked: [pr(45, cr)], pages: { 45: page(45, cr), 46: page(46) } });
+  const a = await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' });
+  assert.deepStrictEqual(a.page.tracked, {
+    text: 'changes requested', dot: 'red', actionKind: 'prompt', extraText: null, busy: false, busyText: null, error: null,
+  });
+  assert.deepStrictEqual(a.page.line, { text: 'changes requested', dot: 'red' });
+  const b = await view.pullPage({ repo: 'acme/widgets', number: 46, account: 'lee' });
+  assert.strictEqual(b.page.tracked, null);
+  assert.deepStrictEqual(b.page.line, { text: 'can merge', dot: 'green' });
+});
+
+test('the page counts the checks and names each reviewer\'s latest approval or request for changes', async () => {
+  const at = (min) => new Date(NOW + min * 60000).toISOString();
+  const raw = page(45, {
+    checks: [{ name: 'a', state: 'success' }, { name: 'b', state: 'success' }, { name: 'c', state: 'failure' }, { name: 'd', state: 'pending' }],
+    reviewStates: [
+      { login: 'mina', state: 'APPROVED', at: at(1) }, { login: 'review-bot', state: 'COMMENTED', at: at(2) },
+      { login: 'mina', state: 'CHANGES_REQUESTED', at: at(3) }, { login: 'lee', state: 'DISMISSED', at: at(4) },
+      { login: 'review-bot', state: 'APPROVED', at: at(5) }, { login: 'review-bot', state: 'COMMENTED', at: at(6) },
+    ],
+  });
+  const { view } = setup({ pages: { 45: raw } });
+  const { page: p } = await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' });
+  assert.deepStrictEqual(p.checks, { total: 4, passed: 2, failed: 1, running: 1 });
+  assert.deepStrictEqual(p.reviewers, [{ login: 'mina', state: 'CHANGES_REQUESTED' }, { login: 'review-bot', state: 'APPROVED' }]);
+  for (const k of ['title', 'number', 'url', 'state', 'author', 'bodyHtml', 'createdAt', 'updatedAt', 'mergedBy', 'base', 'head',
+    'additions', 'deletions', 'changedFiles', 'commits', 'timeline', 'earlier', 'isDraft']) assert.ok(k in p, k);
+  for (const k of ['reviews', 'reviewStates', 'origin']) assert.ok(!(k in p), k);
+});
+
+test('a merged or closed PR has no line', async () => {
+  for (const state of ['MERGED', 'CLOSED']) {
+    const { view } = setup({ tracked: [pr(45)], pages: { 45: page(45, { state, mergedBy: state === 'MERGED' ? 'lee' : null }) } });
+    const a = await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' });
+    assert.strictEqual(a.ok, true);
+    assert.strictEqual(a.page.line, null, state);
+    assert.strictEqual(a.page.tracked, null, state);
+  }
+});
+
+test('a PR\'s address is matched without case', async () => {
+  const URL45 = 'https://github.com/Acme/Widgets/pull/45', URL46 = 'https://github.com/Acme/Widgets/pull/46';
+  const cr = { reviewDecision: 'CHANGES_REQUESTED' };
+  const { view, calls } = setup({
+    tracked: [pr(45, { ...cr, url: URL45, repo: 'Acme/Widgets' })],
+    pages: { 45: page(45, { ...cr, url: URL45, repo: 'Acme/Widgets' }), 46: page(46, { url: URL46, repo: 'Acme/Widgets' }) },
+    found: { [URL46]: { session: 'sess-46', cwd: '/git/widgets', transcript: '/t/46.jsonl', host: 'devbox', answer: 'resumed' } },
+  });
+  const a = await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' });
+  assert.strictEqual(a.page.tracked.text, 'changes requested');
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action' }), true);
+  assert.deepStrictEqual(calls.act, [[URL45, 'action']], 'the panel acts on its own row\'s address');
+  assert.deepStrictEqual(calls.sent, [CR(URL45, 'Acme/Widgets#45')]);
+  // Perch finds a chat by the address as GitHub writes it: the one the last reading gave, not the tab's spelling
+  await view.pullPage({ repo: 'acme/widgets', number: 46, account: 'lee' });
+  assert.strictEqual(await view.openPullChat({ repo: 'acme/widgets', number: 46 }), 'resumed');
+  assert.deepStrictEqual(calls.open, [{ url: URL46, session: 'sess-46', cwd: '/git/widgets', transcript: '/t/46.jsonl' }]);
+});
+
+test('chat is Perch\'s search alone', async () => {
+  const pages = { 45: page(45, { origin: RECORD }), 46: page(46, { origin: RECORD }) };
+  const a = setup({ tracked: [pr(45, { origin: RECORD })], pages });
+  assert.strictEqual((await a.view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' })).page.chat, false, 'tracked, with its own record');
+  assert.strictEqual((await a.view.pullPage({ repo: 'acme/widgets', number: 46, account: 'lee' })).page.chat, false, 'untracked, its text holds one');
+  assert.deepStrictEqual(a.calls.find, [U(45), U(46)]);
+  const hit = { session: 's', cwd: '/w', transcript: '/t.jsonl', host: 'devbox' };
+  const b = setup({ tracked: [pr(45, { origin: RECORD })], pages, found: { [U(45)]: hit, [U(46)]: hit } });
+  assert.strictEqual((await b.view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' })).page.chat, true);
+  assert.strictEqual((await b.view.pullPage({ repo: 'acme/widgets', number: 46, account: 'lee' })).page.chat, true);
+});
+
+test('pullAct runs the panel\'s own link for a tracked PR and nothing for another', async () => {
+  const { view, calls } = setup({ tracked: [pr(45, { reviewDecision: 'CHANGES_REQUESTED' }), pr(47)] });
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action' }), true);
+  assert.deepStrictEqual(calls.sent, [CR(U(45))]);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 47, which: 'action' }), true);
+  assert.deepStrictEqual(calls.merged, [U(47)]);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 47, which: 'extra' }), false, 'no second link to run');
+  assert.deepStrictEqual(calls.act, [[U(45), 'action'], [U(47), 'action'], [U(47), 'extra']]);
+  calls.act.length = 0;
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 46, which: 'action' }), false);
+  assert.deepStrictEqual(calls.act, [], 'an untracked PR has no panel link to run');
+});
+
+test('openPullChat opens the PR\'s chat and never the browser', async () => {
+  const local = { [U(47)]: { session: 'sess-loc-47', cwd: '/w47', transcript: '/t/47.jsonl', host: 'devbox' } };
+  const found = {
+    [U(46)]: { session: 'sess-loc-46', cwd: '/w46', transcript: '/t/46.jsonl', host: 'devbox', created: '2026-11-27', answer: 'resumed' },
+    [U(48)]: { session: 'sess-loc-48', cwd: '/w48', transcript: '/t/48.jsonl', host: 'devbox' },
+  };
+  const { view, calls, ui } = setup({ tracked: [pr(45, { origin: RECORD }), pr(47), pr(48)], local, found });
+  assert.strictEqual(await view.openPullChat({ repo: 'acme/widgets', number: 45 }), 'tab');
+  assert.strictEqual(await view.openPullChat({ repo: 'acme/widgets', number: 47 }), 'tab');
+  assert.strictEqual(await view.openPullChat({ repo: 'acme/widgets', number: 48 }), 'tab');
+  assert.strictEqual(await view.openPullChat({ repo: 'acme/widgets', number: 46 }), 'resumed');
+  assert.deepStrictEqual(calls.open, [
+    { url: U(45), session: 'sess-rec-1', cwd: '/git/widgets', transcript: '/t/rec.jsonl' },
+    { url: U(47), session: 'sess-loc-47', cwd: '/w47', transcript: '/t/47.jsonl' },
+    { url: U(48), session: 'sess-loc-48', cwd: '/w48', transcript: '/t/48.jsonl' },
+    { url: U(46), session: 'sess-loc-46', cwd: '/w46', transcript: '/t/46.jsonl' },
+  ]);
+  assert.strictEqual(await view.openPullChat({ repo: 'acme/widgets', number: 49 }), 'none');
+  assert.strictEqual(calls.open.length, 4, 'no chat: nothing opened');
+  assert.deepStrictEqual(ui.opened, [], 'never the browser');
+});
+
+test('nothing it is asked throws', async () => {
+  const { createRepoView } = require('../src/repoView');
+  const broken = createRepoView({
+    client: {}, tokenFor: async () => 'tok', tracker: { rows: () => { throw new Error('gone'); } },
+    panel: {}, handoff: {}, origins: null, now: () => NOW,
+  });
+  assert.strictEqual((await broken.repoPulls({ repo: 'acme/widgets', account: 'lee' })).ok, false);
+  assert.strictEqual((await broken.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' })).ok, false);
+  assert.strictEqual(await broken.pullAct({ repo: 'acme/widgets', number: 45, which: 'action' }), false);
+  assert.strictEqual(await broken.openPullChat({ repo: 'acme/widgets', number: 45 }), 'none');
+});

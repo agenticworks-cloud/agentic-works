@@ -193,6 +193,28 @@ test('update branch updates in place; after a refusal it hands the agent the pro
   assert.deepStrictEqual(sent, ['update PR acme/widgets#1 with its base branch (https://github.com/acme/widgets/pull/1)']);
 });
 
+test('act does what the page\'s link does', async () => {
+  const { sent, merged, updated, failedSet, ui, panel } = setup([pr(1), pr(2, { mergeable: 'CONFLICTING' }), pr(3, { mergeState: 'BEHIND' }), pr(4, blocked), pr(5, { unresolvedThreads: 2 })]);
+  assert.strictEqual(await panel.act(U(1), 'action'), true);
+  assert.deepStrictEqual(merged, [U(1)]);
+  assert.strictEqual(await panel.act(U(2), 'action'), true);
+  assert.deepStrictEqual(sent, [`resolve the merge conflicts on PR acme/widgets#2 (${U(2)})`]);
+  assert.strictEqual(await panel.act(U(3), 'action'), true);
+  assert.deepStrictEqual(updated, [U(3)]);
+  failedSet.add(U(3));
+  assert.strictEqual(await panel.act(U(3), 'action'), true);
+  assert.deepStrictEqual(updated, [U(3)], 'a failed update is not tried again');
+  assert.strictEqual(sent[1], `update PR acme/widgets#3 with its base branch (${U(3)})`);
+  assert.strictEqual(await panel.act(U(4), 'action'), true);
+  assert.deepStrictEqual(ui.opened, [U(4)]);
+  assert.strictEqual(await panel.act(U(5), 'extra'), true);
+  assert.strictEqual(sent[2], `check the unresolved review comments on PR acme/widgets#5 (${U(5)})`);
+  assert.strictEqual(await panel.act(U(1), 'extra'), false, 'no second link');
+  assert.strictEqual(await panel.act(U(1), 'open'), false);
+  assert.strictEqual(await panel.act(U(9), 'action'), false, 'not a row');
+  assert.deepStrictEqual(merged, [U(1)]);
+});
+
 test('busy text names what is in flight', () => {
   const { busySet, kinds, panel, last } = setup([pr(1, { mergeState: 'BEHIND' }), pr(2)]);
   assert.strictEqual(last().rows[0].busyText, null);
