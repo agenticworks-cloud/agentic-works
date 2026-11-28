@@ -208,3 +208,112 @@ test('GraphQL RATE_LIMITED and a 403 with no remaining points are rate waits unt
   await assert.rejects(call(ok({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'x' }] })), kindOf('rate', { retryAfterMs: 60000 }));
   await assert.rejects(call(fail(403, null, { 'x-ratelimit-remaining': '12' })), kindOf('http', { status: 403 }));
 });
+
+// The repo's tab (note 106, "The PR list" and "The PR page").
+const node = (over = {}) => ({ ...detail.data.nodes[0], ...over });
+const RL = { remaining: 1, resetAt: 'r', cost: 1 };
+const pullOf = (pullRequest) => ok({ data: { repository: { pullRequest }, rateLimit: RL } });
+const at = (min) => new Date(Date.UTC(2026, 10, 28, 8, 0) + min * 60000).toISOString();
+const WIDGETS = { owner: 'acme', name: 'widgets' };
+
+test("repoPulls asks for the repo's open PRs, updated last first, 30 at most", async () => {
+  const nodes = [node({ id: 'PR_48', number: 48 }), node({ id: 'PR_45', number: 45 })];
+  const f = fake(ok({ data: { repository: { pullRequests: { totalCount: 31, nodes } }, rateLimit: RL } }));
+  const r = await createClient({ request: f.request }).repoPulls('tok', WIDGETS);
+  assert.deepStrictEqual(f.calls[0].body.variables, { owner: 'acme', name: 'widgets' });
+  assert.match(f.calls[0].body.query, /states: OPEN/);
+  assert.match(f.calls[0].body.query, /first: 30/);
+  assert.match(f.calls[0].body.query, /orderBy: \{ field: UPDATED_AT, direction: DESC \}/);
+  assert.strictEqual(r.prs.length, 2);
+  assert.strictEqual(r.prs[0].number, 48);
+  assert.strictEqual(r.total, 31);
+});
+
+test("pullPage carries the PR's text, branches, size and who merged it", async () => {
+  const extra = { bodyHTML: '<p>Keeps one token</p>', createdAt: at(0), baseRefName: 'main', headRefName: 'token-cache',
+    additions: 84, deletions: 12, changedFiles: 5 };
+  const f = fake(pullOf(node({ number: 45, ...extra, mergedBy: { login: 'lee' } })));
+  const p = await createClient({ request: f.request }).pullPage('tok', { ...WIDGETS, number: 45 });
+  assert.deepStrictEqual(f.calls[0].body.variables, { owner: 'acme', name: 'widgets', number: 45 });
+  assert.match(f.calls[0].body.query, /pullRequest\(number: \$number\)/);
+  assert.strictEqual(p.number, 45);
+  assert.strictEqual(p.bodyHtml, '<p>Keeps one token</p>');
+  assert.strictEqual(p.createdAt, at(0));
+  assert.strictEqual(p.base, 'main');
+  assert.strictEqual(p.head, 'token-cache');
+  assert.deepStrictEqual([p.additions, p.deletions, p.changedFiles], [84, 12, 5]);
+  assert.strictEqual(p.mergedBy, 'lee');
+  const g = fake(pullOf(node({ number: 45, ...extra })));
+  assert.strictEqual((await createClient({ request: g.request }).pullPage('tok', { ...WIDGETS, number: 45 })).mergedBy, null);
+});
+
+test('pullPage keeps the latest 30 comments and reviews together, oldest first', async () => {
+  const comments = Array.from({ length: 25 }, (_, i) => ({ author: { login: 'mina' }, createdAt: at(i * 2), bodyHTML: `<p>c${i}</p>` }));
+  const reviews = Array.from({ length: 10 }, (_, i) => ({ author: { login: 'lee' }, state: 'COMMENTED',
+    submittedAt: at(i * 2 + 1), bodyHTML: `<p>r${i}</p>`, comments: { nodes: [] } }));
+  reviews[9] = { ...reviews[9], state: 'CHANGES_REQUESTED',
+    comments: { nodes: [{ path: 'src/token.js', line: 42, originalLine: 40, bodyHTML: '<p>here</p>' }] } };
+  reviews[8] = { ...reviews[8], comments: { nodes: [{ path: 'src/old.js', line: null, originalLine: 7, bodyHTML: '<p>was here</p>' }] } };
+  const f = fake(pullOf(node({ comments: { totalCount: 40, nodes: comments }, pageReviews: { totalCount: 12, nodes: reviews } })));
+  const p = await createClient({ request: f.request }).pullPage('tok', { ...WIDGETS, number: 45 });
+  assert.strictEqual(p.timeline.length, 30);
+  assert.deepStrictEqual(p.timeline.map((t) => t.at), p.timeline.map((t) => t.at).sort());
+  assert.strictEqual(p.timeline[0].at, at(5));
+  assert.strictEqual(p.earlier, 22);
+  assert.deepStrictEqual(p.timeline.find((t) => t.at === at(19)), { kind: 'review', login: 'lee', at: at(19),
+    state: 'CHANGES_REQUESTED', bodyHtml: '<p>r9</p>', lines: [{ path: 'src/token.js', line: 42, bodyHtml: '<p>here</p>' }] });
+  assert.deepStrictEqual(p.timeline.find((t) => t.at === at(17)).lines, [{ path: 'src/old.js', line: 7, bodyHtml: '<p>was here</p>' }]);
+  assert.deepStrictEqual(p.timeline.find((t) => t.at === at(6)),
+    { kind: 'comment', login: 'mina', at: at(6), state: null, bodyHtml: '<p>c3</p>', lines: [] });
+});
+
+test('pullPage leaves out a review with no text and no line comments', async () => {
+  const reviews = [
+    { author: { login: 'mina' }, state: 'COMMENTED', submittedAt: at(1), bodyHTML: '', comments: { nodes: [] } },
+    { author: { login: 'review-bot' }, state: 'APPROVED', submittedAt: at(2), bodyHTML: '', comments: { nodes: [] } },
+    { author: { login: 'lee' }, state: 'COMMENTED', submittedAt: at(3), bodyHTML: '',
+      comments: { nodes: [{ path: 'a.js', line: 1, originalLine: 1, bodyHTML: '<p>x</p>' }] } },
+  ];
+  const comments = { totalCount: 1, nodes: [{ author: { login: 'mina' }, createdAt: at(0), bodyHTML: '<p>hi</p>' }] };
+  const f = fake(pullOf(node({ comments, pageReviews: { totalCount: 3, nodes: reviews } })));
+  const p = await createClient({ request: f.request }).pullPage('tok', { ...WIDGETS, number: 45 });
+  assert.deepStrictEqual(p.timeline.map((t) => [t.kind, t.login]), [['comment', 'mina'], ['review', 'lee']]);
+  assert.strictEqual(p.earlier, 0);
+  // every review still counts for who approved or asked for changes
+  assert.deepStrictEqual(p.reviewStates, [{ login: 'mina', state: 'COMMENTED', at: at(1) },
+    { login: 'review-bot', state: 'APPROVED', at: at(2) }, { login: 'lee', state: 'COMMENTED', at: at(3) }]);
+});
+
+test('pullPage names up to three commits', async () => {
+  const nodes = ['Cache the token per account', 'Drop the cache on a 401', 'Name the cache'].map((m) => ({ commit: { messageHeadline: m } }));
+  const f = fake(pullOf(node({ firstCommits: { totalCount: 5, nodes } })));
+  const p = await createClient({ request: f.request }).pullPage('tok', { ...WIDGETS, number: 45 });
+  assert.deepStrictEqual(p.commits, { headlines: ['Cache the token per account', 'Drop the cache on a 401', 'Name the cache'], total: 5 });
+  assert.match(f.calls[0].body.query, /firstCommits: commits\(first: 3\)/);
+});
+
+test('pullPage answers null for a PR GitHub does not have', async () => {
+  const read = (r) => createClient({ request: fake(r).request }).pullPage('tok', { ...WIDGETS, number: 99 });
+  assert.strictEqual(await read(pullOf(null)), null);
+  // GitHub's own answer: the null beside a NOT_FOUND error on repository.pullRequest
+  assert.strictEqual(await read(ok({ data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND',
+    path: ['repository', 'pullRequest'], message: 'Could not resolve to a PullRequest with the number of 99.' }] })), null);
+  // a repo GitHub does not have stays an error, in GitHub's words
+  await assert.rejects(read(ok({ data: { repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'],
+    message: "Could not resolve to a Repository with the name 'acme/widgets'." }] })),
+  (e) => kindOf('partial')(e) && /Could not resolve to a Repository/.test(e.message));
+});
+
+test('an x-github-sso header makes kind sso, with its url', async () => {
+  const url = 'https://github.com/orgs/acme/sso?authorization_request=1';
+  const errors = [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML enforcement.' }];
+  const c = createClient({ request: fake(ok({ data: { repository: null }, errors }, { 'x-github-sso': `required; url=${url}` })).request });
+  await assert.rejects(c.repoPulls('tok', WIDGETS),
+    (e) => kindOf('sso', { ssoUrl: url })(e) && e.message === 'Resource protected by organization SAML enforcement.');
+  await assert.rejects(c.pullPage('tok', { ...WIDGETS, number: 45 }), kindOf('sso', { ssoUrl: url }));
+  // the PRs panel's own readings keep the kind they had
+  await assert.rejects(c.listPrs('tok'), kindOf('partial'));
+  // a header with no address to authorize at is not one
+  const d = createClient({ request: fake(ok({ data: { repository: null }, errors }, { 'x-github-sso': 'partial-results; organizations=1' })).request });
+  await assert.rejects(d.repoPulls('tok', WIDGETS), kindOf('partial'));
+});
