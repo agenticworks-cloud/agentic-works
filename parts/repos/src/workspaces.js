@@ -93,21 +93,31 @@ async function migrate({ memento, home = os.homedir(), checkoutFolder }) {
 }
 
 const SKIP = new Set(['Library']);   // macOS's Library: thousands of folders, never repos
+// macOS guards these six with its privacy services, and a read of one waits on them. Desktop, Documents and Downloads
+// ask the person ("... would like to access files in your Documents folder"), and the read waits for the answer:
+// listed at start, each froze every extension until its prompt was answered: no terminal, no Get started. Movies and
+// Music go through the media library's check, which was seen to answer at once and also never to: the listing failed
+// as "interrupted", which Node retries without end (first runs on a Mac, 2026-11-28). Pictures, which holds the Photos
+// library, is the sixth of the kind. So they are not looked into there, not even listed; someone who keeps repos in
+// Desktop, Documents or Downloads adds it as a directory, and macOS asks then
+const GUARDED_ON_MAC = new Set(['Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures']);
+const passedOver = (name, platform) => SKIP.has(name) || (platform === 'darwin' && GUARDED_ON_MAC.has(name));
 const subdirs = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => path.join(dir, d.name)); } catch { return []; } };
 const holdsRepos = (dir) => !isGitRepo(dir) && subdirs(dir).some(isGitRepo);
 
-/**
- * The directories a machine starts with: `extra` (platformDirectories; absolute or ~/) and those one level under home
- * that hold git repos, each once, then home if it holds a repo itself; home alone when none do.
- */
 /** Where else a platform's people keep repos: /git on Linux. */
 const platformDirectories = (platform) => (platform === 'linux' ? ['/git'] : []);
 
-function defaultDirectories({ home = os.homedir(), extra = [] } = {}) {
+/**
+ * The directories a machine starts with: `extra` (platformDirectories; absolute or ~/) and those one level under home
+ * that hold git repos, each once, then home if it holds a repo itself; home alone when none do. Under home, Library
+ * is passed over, and on macOS the folders it guards (GUARDED_ON_MAC).
+ */
+function defaultDirectories({ home = os.homedir(), extra = [], platform = process.platform } = {}) {
   const out = [];
   const add = (d) => { if (!out.includes(d)) out.push(d); };
   for (const e of extra) { const d = path.resolve(expandHome(e, home)); if (holdsRepos(d)) add(d); }
-  for (const d of subdirs(home).filter((d) => !SKIP.has(path.basename(d))).sort()) if (holdsRepos(d)) add(d);
+  for (const d of subdirs(home).filter((d) => !passedOver(path.basename(d), platform)).sort()) if (holdsRepos(d)) add(d);
   if (!out.length || holdsRepos(home)) add(home);
   return out;
 }

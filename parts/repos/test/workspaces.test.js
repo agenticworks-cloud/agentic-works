@@ -116,6 +116,33 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gannet-ws-'));
       assert.deepStrictEqual(W.platformDirectories('linux'), ['/git']);
       assert.deepStrictEqual(W.platformDirectories('darwin'), []);
     }
+    // macOS guards six folders under home with its privacy services, and a read of one waits on them. Desktop, Documents
+    // and Downloads ask the person, and the read waits for the answer: listed at start, each froze every extension until
+    // its prompt was answered. Movies and Music go through the media library's check, which was seen never to answer:
+    // the listing was retried without end (first runs on a Mac, 2026-11-28). Pictures is the sixth of the kind. There
+    // they are not looked into, not even listed
+    {
+      const h = path.join(tmp, 'mac');
+      const repo = (...p) => fs.mkdirSync(path.join(...p, '.git'), { recursive: true });
+      const guarded = ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures'];
+      for (const d of guarded) repo(h, d, 'x');
+      const listedBy = (platform) => {
+        const listed = [];
+        const real = fs.readdirSync;
+        fs.readdirSync = (d, ...rest) => { listed.push(String(d)); return real(d, ...rest); };
+        try { return { got: W.defaultDirectories({ home: h, platform }), listed }; } finally { fs.readdirSync = real; }
+      };
+      let run = listedBy('darwin');
+      assert.deepStrictEqual(run.got, [h], 'macOS, repos only in the folders it guards: home alone');
+      for (const d of guarded) assert.ok(!run.listed.includes(path.join(h, d)), `macOS: ${d} was listed`);
+      repo(h, 'code', 'a');
+      run = listedBy('darwin');
+      assert.deepStrictEqual(run.got, [path.join(h, 'code')], 'macOS: the other folders of repos, as anywhere');
+      for (const d of guarded) assert.ok(!run.listed.includes(path.join(h, d)), `macOS: ${d} was listed`);
+      run = listedBy('linux');
+      assert.deepStrictEqual(run.got, [...guarded.map((d) => path.join(h, d)), path.join(h, 'code')], 'elsewhere they are folders like any other');
+      assert.ok(guarded.every((d) => run.listed.includes(path.join(h, d))), 'elsewhere they are listed (the check above can tell)');
+    }
     console.log('WORKSPACES OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

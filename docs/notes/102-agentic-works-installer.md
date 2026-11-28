@@ -68,6 +68,42 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    repository; a repository already listed by any apt source (as VS Code's own package adds one) is not added
    again. Then make sure `code` is on the PATH for this run and for new terminals (one marked block in the
    login profile, as the company installer does). An existing VS Code is used as it is.
+2a. **The profile** *(1.1.9–1.1.12)*, only with `--profile <name>` (step name `profile`). Agentic Works, its
+   companions, the look and the icons then go into a VS Code profile of that name, and the user's own profile is left
+   as it is. The step runs before any extension goes in, and a failure stops the run there, with exit status 1, so
+   nothing lands in the user's own profile. With VS Code closed, the helper makes the profile, with the user's
+   settings, keybindings, tasks and snippets copied in. With VS Code open, a window opened on the name makes it (on
+   `--folder <dir>` when given; with `--trust-folder`, not in Restricted Mode), and the helper puts the user's
+   settings and the look in as VS Code makes it. Lines: `✓ Profile Acme Works (made, with your settings)`,
+   `✓ Profile Acme Works (already)`, `✓ Profile Acme Works (made in a window VS Code opened on it, with your
+   settings; on <folder>)`, `✗ Profile Acme Works: VS Code didn't make it in the window opened on it; quit VS Code
+   and rerun`, `✗ Profile Acme Works: couldn't make it; see <log>`. Why it is done this way, and what was found about
+   VS Code's instances, windows and trusted folders on the way: *A profile of its own, and how VS Code's instances
+   work*, below.
+
+   *(1.1.13)* The helper needs python3. A Mac with VS Code installed, no Homebrew and no Command Line Tools has only
+   Apple's placeholder (`/usr/bin/python3` opens Apple's install dialog and does nothing), and the step that asks for
+   the tools, git's, comes later: until 1.1.12 the run stopped here, `✗ Profile Acme Works: python3 is not installed;
+   run xcode-select --install (or brew install python), then run the installer again`, and every later step with it.
+   Now the step brings the tools itself, then goes on:
+   - with Homebrew, whose installer brings them with nothing to answer, when this run installs Homebrew anyway (no
+     `brew`, no `gh`, the GitHub step not skipped: what the first lines already announce and ask the password for):
+     `python3 needs Apple's Command Line Tools, which come with Homebrew`;
+   - else with Apple's own installer window, waited for as the git step does (`apple_installs_clt`, shared by both
+     steps): `python3 needs Apple's Command Line Tools; Apple's installer window opens next`, `waiting for Apple's
+     install to finish`.
+
+   Lines when it can't: `✗ Profile Acme Works: finish the Command Line Tools install Apple opened, then run the
+   installer again`; `✗ Profile Acme Works: python3 needs Apple's Command Line Tools, and their install couldn't be
+   started; see <log>`; `✗ Profile Acme Works: python3 needs Apple's Command Line Tools, which come with Homebrew,
+   which needs an administrator account; see <log>` (Homebrew's own reason). *(my calls: Homebrew only when this run
+   installs it anyway; no Apple window after a Homebrew that couldn't be installed, since someone who isn't an
+   administrator would wait ten minutes for a window that asks for one too; without `--profile` nothing changes: the
+   git step asks Apple for the tools and the GitHub step installs Homebrew after, two waits; Settings and Icons still
+   skip with the python3 note when python3 doesn't run.)* Checked with stand-ins only (`TestApplePython`, seven tests,
+   each watched failing first): taking the tools off a real Mac needs its password. That Homebrew's installer brings
+   the tools is read in its script, not run. `AGENTIC_WORKS_INSTALL_APPLE_PYTHON3` (test seam) is the path taken for a
+   Mac's own python3.
 3. **The standalone five.** If any of `seanahn.perch`, `seanahn.chirp`, `seanahn.jay`, `seanahn.kestrel-prs`, `seanahn.gannet` is
    installed, Agentic Works' matching parts would fail to start (the same command ids twice). The installer lists them and
    asks: **Uninstall them and use Agentic Works** (default) / **Stop**. Their settings, files under `~/.chirp` and `~/.jay`,
@@ -174,11 +210,17 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    for any `code` process skipped the step whenever another VS Code was open, as in every test run beside one's own
    (2026-11-24).
 7. **Open VS Code** (not when run as root, not with `--dry-run`). Agentic Works' first start opens the PRs tab and its
-   Get started walkthrough (note 101, *First start*).
+   Get started walkthrough (note 101, *First start*). With `--profile`, it opens in that profile (`code --profile
+   <name>`), and not at all when the Profile step already opened a window (step 2a).
 
-Flags: `--dry-run` (print what would be done), `--skip <step>` (`vscode path standalone extension companions claude git github homebrew settings icons open`), `--yes` (answer the standalone-four question with
+Flags: `--dry-run` (print what would be done), `--skip <step>` (`vscode path profile standalone extension companions claude git github homebrew settings icons open`), `--yes` (answer the standalone-four question with
 Uninstall; needed with no terminal), `--no-open` (do not open VS Code at the end), `--codebase-search` (codebase search on; off otherwise), `--teams-app <clientId>:<tenant>` (the Teams sign-in's company app, step 5; a malformed value is a usage error, exit 2), `--help`. Exit status 0 when no
 step failed, else 1. *(my call)*
+
+And four for a profile (1.1.9–1.1.12; step 2a, and *A profile of its own, and how VS Code's instances work*):
+`--profile <name>`, `--folder <dir>`, `--trust-folder` and `--window-mark <file>`. A usage error, exit 2: a name that
+isn't letters, digits, spaces, dots, dashes and underscores, up to 40; a folder that isn't there or isn't an absolute
+path; a mark that isn't an absolute path; `--trust-folder` without `--folder`.
 
 **OpenSSL 3 on Fedora.** Fedora 45 ships OpenSSL 4, and VS Code's rpm does not depend on `libssl.so.3`, which its
 extension signature check (vsce-sign) needs: without it every `code --install-extension` fails with "Signature
@@ -218,7 +260,8 @@ safety, bash 3.2 compatibility for macOS and stub-based tests. *(Sean: build on 
 - **Which Python.** Without a usable `python3`, the settings and icons steps are `–` with a note saying how to
   install it. On macOS, only `/usr/bin/python3` needs Command Line Tools (`xcode-select -p`): that shim opens
   Apple's install dialog when they are missing, so it is not run then; any other `python3` (Homebrew's) counts as
-  it is. The helper runs on Python 3.6 (stdlib only), so RHEL 8's `dnf install python3` is enough; and on RHEL with
+  it is. With `--profile`, which can't go on without python3, the Profile step brings the tools itself (step 2a,
+  1.1.13). The helper runs on Python 3.6 (stdlib only), so RHEL 8's `dnf install python3` is enough; and on RHEL with
   no `python3` command at all, the installer uses `/usr/libexec/platform-python` (dnf's own 3.6), which every RHEL 8
   has. No minimum version is checked.
 - **A company's installer becomes a layer**: it downloads a pinned release's `agentic-works-install.sh` and runs it with
@@ -268,12 +311,427 @@ The failure that matters most — the standalone four are installed:
 A download that fails its check: the `.vsix` is deleted, never installed, `✗ Agentic Works: the download did not match its
 checksum — run the installer again`; the other steps still run, and the exit status is 1.
 
+## A profile of its own, and how VS Code's instances work (1.1.9–1.1.12)
+
+*(Sean, 2026-11-28: "can we add detailed finding, how this works to notes/102? also add UML sequence diagarams in
+ascii on how the vscode instances work")*
+
+A company's setup wants Agentic Works in a VS Code profile of its own ("Acme Works" below), in one new window, on
+the folder the setup made, with that folder trusted and Get started showing, whether VS Code is open or closed when
+the setup runs. With VS Code closed that was simple. With VS Code open it took four releases, each stopped by
+something about how VS Code treats a second `code` call, its profiles or its trusted folders. This section records
+what was found, how the installer uses it, and what is left. Note 101's *Follow-ups* has an entry for each release.
+
+**How each fact is known.** *Seen*: watched on VS Code 1.129.1 on Linux (x64), on a hidden X display (Xvfb) with
+throwaway homes, 2026-11-27 and 2026-11-28. *Code*: read in that version's own files, `bin/code` and, under
+`resources/app/out`, `cli.js`, `main.js`, `vs/code/node/cliProcessMain.js` and the workbench's bundle; they are
+minified, so what is quoted are the names that survive (methods, channels, files). *Not tried* says so. Nothing here
+was tried on macOS, with the snap's VS Code, or with a portable one.
+
+### Release by release
+
+What came up with VS Code open, a company's setup around the installer:
+
+| Release | Added | What came up |
+|---|---|---|
+| 1.1.9 | `--profile` | Two new windows: one on the profile, with Get started; then the setup's own, on its folder, in Restricted Mode. *(Sean, 2026-11-27: "it started 2 new vscode, first one looks good, second one has trust issue")* |
+| 1.1.10 | `--folder`, `--window-mark` | One new window, on the folder, in Restricted Mode with VS Code's own walkthrough; and, on VS Code's very first launch, its "Welcome to VS Code" Copilot sign-in. *(Sean, 2026-11-28: "i got 2 of these windows")* |
+| 1.1.11 | the welcome turned off first | The same window without the welcome: still in Restricted Mode, still VS Code's own walkthrough. *(Sean, 2026-11-28: "still 2 new vscode instances"; the other one was the test's own stand-in for an open VS Code)* |
+| 1.1.12 | `--trust-folder`, `--skip-welcome`, the check that a running VS Code will take the call, the settings put in as the profile is made | One new window: on the folder, not restricted, Get started showing, the look there from the start. |
+| 1.1.13 | the Profile step brings Apple's Command Line Tools when a Mac's python3 is only the placeholder (step 2a) | Nothing new with VS Code open. The comments that said "every window until it quits" say it right. |
+
+### How VS Code's instances work
+
+**`code` is a launcher.** *(code)* `/usr/bin/code` is a shell script (`bin/code`) that runs VS Code's own binary as
+plain Node (`ELECTRON_RUN_AS_NODE=1`) on `cli.js`, which decides what the call is:
+
+- `--version`: `cli.js` prints it. Nothing starts *(seen)*.
+- `--install-extension`, `--uninstall-extension`, `--list-extensions`, `--update-extensions`, `--locate-extension`
+  (and `--install-source`, `--add-mcp`, `--telemetry`): done in that same process (`cliProcessMain.js`), on the
+  files. A running VS Code is never asked; it notices the change *(seen: Agentic Works installed this way started in
+  the open window, with no reload)*.
+- Anything else: `cli.js` starts the app (the same binary, without `ELECTRON_RUN_AS_NODE`) as a detached process
+  with its output dropped, and returns at once; it waits only with `--wait`, `--verbose` or `--status`. On macOS it
+  goes through `open -n -g -a` *(code; not tried)*.
+
+**One main process for each user data folder.** *(code)* The folder is `--user-data-dir` when given; else
+`$VSCODE_PORTABLE/user-data`; else `$VSCODE_APPDATA/Code`; else `~/Library/Application Support/Code` on macOS, and
+`$XDG_CONFIG_HOME/Code` or `~/.config/Code` on Linux. A process of the app first reads
+`User/globalStorage/storage.json` (its windows, and the list of profiles), then tries to become that folder's main
+process by listening on a socket named after the folder and its own version:
+
+- Linux with `XDG_RUNTIME_DIR` set: `$XDG_RUNTIME_DIR/vscode-<sha256 of the folder's path, 8 hex>-<the version's
+  first four characters>-main.sock`; for 1.129.1 it ends `-1.12-main.sock` *(seen: the name worked out this way was
+  the socket of a running 1.129.1)*.
+- macOS, or no `XDG_RUNTIME_DIR`: `<the folder>/<the version's first four characters>-main.sock` *(code; not
+  tried)*.
+- So 1.120 to 1.129 all look for `1.12`, and 1.130 will look for `1.13`.
+
+Then one of three things:
+
+- **Nobody listens there.** This process is the main process. It writes its process number, in plain digits, into
+  `<the folder>/code.lock`, reads the rest of its state, and opens its windows.
+- **Somebody listens** (`EADDRINUSE`). It connects, calls `start(args, env)` on the `launch` channel, which hands its
+  arguments and its environment to the main process, and exits. The main process opens the window. (When that takes
+  more than 10 s, it warns that the running VS Code isn't responding.)
+- **The socket's file is there with nobody behind it**, left by a crash (`ECONNREFUSED`). It deletes the file and
+  tries again, as the first.
+
+**`code.lock` is no test of that.** *(code)* The main process writes the lock once it has the socket, and deletes it
+when it shuts down *(seen: gone within seconds of a SIGTERM)*. A crash leaves it, naming a process that is gone, or
+later some other process. Nothing reads it to decide the hand-over. A lock naming a live process says a VS Code
+probably runs on this folder; it doesn't say that a `code` run now will reach it.
+
+**Out of reach.** A `code` that works out another socket name than the running VS Code listens on finds nobody, and
+starts a second main process on the same user data folder. *Seen* with another `XDG_RUNTIME_DIR`; in that run the
+extension ended up missing from the profile. From the name, the same follows once an update has put a version on disk
+whose first four characters differ, 1.130 beside a running 1.129 *(code; not tried: there is no such version yet)*.
+
+In the diagrams, `[opts]` are the options of that `code` call (`--disable-workspace-trust`, `--skip-welcome`),
+`DIR` is a folder and `NAME` a profile; a line in `[…]` is a condition.
+
+A start: no VS Code runs on this user data folder.
+
+```
+ shell           code (script, cli.js)           new VS Code process          the socket, code.lock         its windows
+   |                       |                              |                             |                        |
+   |-- code [opts] DIR --->|                              |                             |                        |
+   |                       |-- start the app, detached -->|                             |                        |
+   |<-- returns -----------|                              |                             |                        |
+   |                       |                              | reads storage.json: the     |                        |
+   |                       |                              | profiles are listed in it   |                        |
+   |                       |                              |-- listen on the socket ---->|                        |
+   |                       |                              |<-- nobody has it -----------|                        |
+   |                       |                              | so it is the main process   |                        |
+   |                       |                              |-- its pid into code.lock -->|                        |
+   |                       |                              | reads its state, with the   |                        |
+   |                       |                              | trusted folders in it       |                        |
+   |                       |                              |-- open DIR; options = [opts] ----------------------->|
+   |                       |                              | [later, from inside: File > New Window, Open Folder] |
+   |                       |                              |-- open it; options = [opts] again ------------------>|
+   |                       |                              | [quit] deletes code.lock    |                        |
+```
+
+The hand-over: a VS Code runs on this user data folder, and `code` reaches it.
+
+```
+  code             second VS Code process       the socket         main process (running)                  its windows
+    |                         |                      |                        |                                 |
+    | $ code [opts] DIR       |                      |                        |                                 |
+    |-- start the app ------->|                      |                        |                                 |
+    | returns                 |                      |                        |                                 |
+    |                         |-- listen ----------->|                        |                                 |
+    |                         |<-- EADDRINUSE -------|                        |                                 |
+    |                         |-- connect; launch.start(args, env) ---------->|                                 |
+    |                         |                      |                        |-- open DIR; options = [opts] -->|
+    |                         |<-- done --------------------------------------|                                 |
+    |                         x exits                |                        |                                 |
+    |                                                |                        | [later, from inside it]         |
+    |                                                |                        |-- open it; options = its own -->|
+```
+
+Out of reach: a VS Code runs on this user data folder, and `code` looks for it under another name.
+
+```
+  code             second VS Code process         the socket name it works out         the first main process
+    |                         |                                 |                                 |
+    | $ code DIR              |                                 |                                 | listens on another
+    |-- start the app ------->|                                 |                                 |
+    |                         |-- listen ---------------------->|                                 |
+    |                         |<-- nobody has it ---------------|                                 |
+    |                         | so it is a main process too: its pid goes over the first's        |
+    |                         | in code.lock, it read the same storage.json, and it opens         |
+    |                         | DIR in a window of its own      |                                 |
+    |                         |                                 |                                 | never hears of it
+```
+
+A socket file left by a crash: no second VS Code, and no failure.
+
+```
+   new VS Code process                     a socket file, left by a crash
+            |                                             |
+            |-- listen ---------------------------------->|
+            |<-- EADDRINUSE ------------------------------|
+            |-- connect --------------------------------->|
+            |<-- ECONNREFUSED: nobody listens ------------|
+            |-- delete the file; listen again ----------->|
+            |<-- nobody has it ---------------------------|
+            | a start like any other                      |
+```
+
+### Which options a window gets
+
+`--disable-workspace-trust` and `--skip-welcome` are read by each window from its own arguments *(code: the
+workbench's `disableWorkspaceTrust` and `skipWelcome`)*. Whose arguments those are depends on who opened the window:
+
+- **A window opened by a `code` call** gets that call's. On a hand-over, the main process builds the window's
+  configuration from its own arguments with the call's laid over them, and the call's say something for every on/off
+  option: the parser fills each one not given with `false`. So the call decides, both ways *(code, seen)*.
+- **A window VS Code opens by itself**, which is the window of its own start and any window opened from inside it
+  (File > New Window, Open Folder), gets the arguments VS Code was started with *(code, seen)*.
+
+Seen on 2026-11-28 with `--disable-workspace-trust`: every folder new and untrusted, a small extension reporting
+`vscode.workspace.isTrusted` from each window, one main process in each case.
+
+| VS Code was started | The window | Trusted? |
+|---|---|---|
+| with the option | the one it started on | yes (trust is off) |
+| | one opened from inside it | yes |
+| | one opened by a later `code --new-window`, no option | no: Restricted Mode |
+| with no option | the one it started on | no |
+| | one opened from inside it | no |
+| | one opened by a later `code --disable-workspace-trust --new-window` | yes |
+| | one opened from inside that window | no |
+| | one opened by a later `code --new-window`, no option | no |
+
+"Opened from inside" was an extension calling `vscode.openFolder` with `forceNewWindow`; that File > New Window and
+Open Folder go the same way is from the code. The windows VS Code brings back when it starts weren't tried. Seen the
+same day: a window keeps its option through a reload, and when a folder is added to it (`code --add`), and loses it
+when another folder is opened in it.
+
+What follows for the installer:
+
+- Given on a call that a running VS Code takes, the two options hold for the one window that call opens. That is
+  what is wanted.
+- Given on a call that turns out to be a start, they hold for that VS Code's own window and for every window opened
+  from inside it until it quits: workspace trust would be off for whatever folder the user opens next from the menu.
+  So the installer has to know the call will be handed over before it gives them.
+
+1.1.12's own notes and comments say "every window until it quits". That was a reading of the code; the check above,
+made after the release, found the exception, the windows that later `code` calls open. The reason for knowing first
+stands. The installer's and the tests' comments say it right from 1.1.13.
+
+### Trusted folders
+
+- **Where** *(code, seen)*. The key `content.trust.model.key`, with the value `{"uriTrustInfo":[{"uri":…,
+  "trusted":true}]}`, in the storage VS Code shares between its profiles: on 1.129,
+  `~/.vscode-shared/sharedStorage/state.vscdb` (`--shared-data-dir` moves it); on older versions,
+  `User/globalStorage/state.vscdb`. An entry written into the first before a start made the folder open trusted; one
+  written only into the second didn't.
+- **When it is read** *(seen)*. When VS Code starts, and not again. An entry written beside a running VS Code didn't
+  count for a window opened afterwards; after a quit and a start with no option, the same folder opened trusted.
+- **When it is written** *(code; not tried)*. When the user trusts or distrusts a folder, VS Code stores the whole
+  list it holds under the key (`saveTrustInfo`), so an entry written beside it since it started is gone.
+- **What Restricted Mode does to Agentic Works** *(seen)*. VS Code leaves it off: an extension with code that doesn't
+  declare `capabilities.untrustedWorkspaces` in its `package.json` is off in an untrusted folder. So no Get started,
+  and VS Code shows its own walkthrough instead.
+
+### Profiles
+
+- A window opened with `--profile NAME` is on the profile of that name, and VS Code makes one when there is none
+  (`createNamedProfile`), in a folder under `User/profiles` named with an id of its choosing *(code, seen)*.
+- Profiles are listed in `User/globalStorage/storage.json` (`userDataProfiles`: a `location` and a `name` each). A
+  running VS Code writes that file from what it holds, so a profile written beside it is lost *(seen, 2026-11-27)*.
+  With VS Code closed, a folder and a line written there are a profile at its next start *(seen)*.
+- `code --profile NAME --install-extension …` refuses a name that isn't listed: `Profile 'NAME' not found.`
+  *(code)*. So the profile has to be there before any extension goes in.
+- When a running VS Code makes a profile for a new window *(seen, 2026-11-28, timed with inotify)*: the profile's
+  folder appears about 0.1 s before `storage.json` lists it; the window reads the profile's `settings.json` once,
+  about 0.1 s after it is listed (about 0.5 s after `code` was called), and watches the file only from about a second
+  later. A `settings.json` written in between isn't applied until the file is written again.
+- Each profile has its own state, so it starts with a fresh walkthrough *(seen)*.
+
+### The first-launch welcome
+
+On a brand-new home's first VS Code, a "Welcome to VS Code" window asks to sign in to Copilot. The setting behind it,
+`workbench.welcomePage.experimentalOnboarding`, is for the whole application: VS Code reads it from the user's own
+`settings.json`, whatever profile the window is on *(seen: the welcome shows without the line there, and not with
+it)*. `--skip-welcome` stops it too, with VS Code's startup page and its own walkthrough, for the window that gets
+the option *(code)*.
+
+### What the installer does with it
+
+Four flags, for a setup around the installer (`--profile` alone works for anyone):
+
+- `--profile <name>`: the extensions (`code --profile`), the look and the icons go into that profile. A name is
+  letters, digits, spaces, dots, dashes and underscores, up to 40.
+- `--folder <dir>` (an absolute path, there): with VS Code open, the window that makes the profile opens on it.
+- `--trust-folder` (only with `--folder`): that window opens the folder trusted. For a setup that made the folder
+  itself, and so vouches for it.
+- `--window-mark <file>` (an absolute path): made when the run opened a window, so the setup opens no other.
+
+**VS Code closed.** The helper's `vscode-profile NAME` finds no `code.lock` naming a live process, and makes the
+profile by files: a folder `User/profiles/agentic-works-<8 hex of the name's sha256>`, the user's `settings.json`,
+`keybindings.json`, `tasks.json` and `snippets` copied in, and a line in `storage.json`. The lock is enough for this
+choice: one left by a crash, naming some other live process, only sends the run down the other path, where nothing
+answers on the socket and no option is given *(seen: one window, trusted, Get started)*. A setup runs the installer
+with `--no-open`, so the installer opens nothing; the setup then calls `code --profile NAME DIR` with no option. That
+call is a start, and a start reads the trusted folders, the setup's entry among them. (Run by hand, without
+`--no-open`, the installer opens `code --profile NAME` itself after a first install.)
+
+```
+  a company's setup             installer                           helper                        VS Code
+          |                         |                                  |                             |
+          | makes DIR; trusts it    |                                  |                             |
+          | (writes state.vscdb)    |                                  |                             |
+          |-- runs it, --no-open -->|                                  |                             |
+          |                         |-- vscode-profile NAME ---------->|                             |
+          |                         |                                  | no live code.lock: makes it |
+          |                         |                                  | by files: a folder, a line  |
+          |                         |                                  | in storage.json; the user's |
+          |                         |                                  | settings, keybindings,      |
+          |                         |                                  | tasks, snippets copied in   |
+          |                         |<-- 0: made, with your settings --|                             |
+          |                         | code --profile NAME              |                             |
+          |                         |   --install-extension VSIX       |                             |
+          |                         |   (cli.js, on the files)         |                             |
+          |                         |-- vscode-settings -------------->|                             |
+          |                         |                                  | the look, into the profile  |
+          |                         |-- vscode-layout ---------------->|                             |
+          |                         |                                  | the icons, into the profile |
+          |                         | opens nothing (--no-open);       |                             |
+          |                         | makes no window mark             |                             |
+          |<-- exit 0 --------------|                                  |                             |
+          |-- code --profile NAME DIR   (no option; this call is a start) -------------------------->|
+          |                         |                                  |                             | a start: it reads
+          |                         |                                  |                             | the trust. One
+          |                         |                                  |                             | window: trusted,
+          |                         |                                  |                             | Get started
+```
+
+**VS Code open.** `vscode-profile NAME` says so (exit status 2), and VS Code has to make the profile itself, in a
+window opened on the name. In order:
+
+1. `vscode-no-onboarding`: the first-launch welcome off, in the user's own settings.
+2. The check: `code --version`, which starts nothing, and then the helper's `vscode-running --code-version
+   <version>`, which works out the socket's name as VS Code does, in the installer's own environment, and connects
+   to it, waiting 2 s at most (VS Code takes no notice of a connection opened and closed, *seen*). Something
+   answers: the window gets `--skip-welcome`, and `--disable-workspace-trust` when `--folder` and `--trust-folder`
+   were given. Nothing answers, `code` gives no version, or `VSCODE_PORTABLE`, `VSCODE_APPDATA` or `VSCODE_DEV` is
+   set (other data): neither option, and the window opens as it did before 1.1.12.
+3. `code [options] --profile NAME --new-window DIR`, run behind; the window mark is made.
+4. Beside it, `vscode-profile NAME --fill --look --wait 30`. Every 0.01 s it looks for the one new folder under
+   `User/profiles` that `storage.json` doesn't list yet, and writes `settings.json` into it: the user's own, with
+   the look's keys added where absent. That is before the window reads it. Once the profile is listed, it copies
+   keybindings, tasks and snippets where the profile's own are blank. Should the profile turn out to be another
+   folder, the file is taken back. No profile within 30 s (`AGENTIC_WORKS_INSTALL_PROFILE_WAIT`): the step fails,
+   `VS Code didn't make it in the window opened on it; quit VS Code and rerun`.
+5. The extensions go in with `code --profile NAME --install-extension`, on the files, and Agentic Works starts in
+   the open window: Get started.
+6. The Settings step writes the profile's `settings.json` once more (`vscode-settings --rewrite <seconds>`), not
+   before the window has had 10 s (`AGENTIC_WORKS_INSTALL_SETTLE`): a window that missed the early write reads this
+   one.
+7. Nothing else is opened: not by the installer, which opened that window, and not by the setup, which finds the
+   mark.
+
+```
+ installer                                 helper                   VS Code (running)        new window
+     |                                        |                             |                     |
+     |-- vscode-profile NAME ---------------->|                             |                     |
+     |<-- 2: VS Code is running --------------|                             |                     |
+     |-- vscode-no-onboarding --------------->|                             |                     |
+     |                                        | welcome off, in the user's  |                     |
+     |                                        | own settings.json           |                     |
+     | code --version: V (starts nothing)     |                             |                     |
+     |-- vscode-running --code-version V ---->|                             |                     |
+     |                                        |-- connect to the socket --->|                     |
+     |                                        |<-- accepted ----------------|                     |
+     |<-- 0: running -------------------------|                             |                     |
+     | [0] opts = --skip-welcome              |                             |                     |
+     |     --disable-workspace-trust          |                             |                     |
+     | [2, or no V] opts = none               |                             |                     |
+     |-- code [opts] --profile NAME --new-window DIR & -------------------->|                     |
+     | makes the window mark                  |                             |                     |
+     |-- vscode-profile NAME --fill --look -->|                             |                     |
+     |                                        |                             | makes NAME: a new   |
+     |                                        |                             | folder in profiles  |
+     |                                        | sees it: settings.json in,  |                     |
+     |                                        | the user's own + the look   |                     |
+     |                                        |                             | lists NAME in       |
+     |                                        |                             | storage.json        |
+     |                                        |                             |-- open DIR -------->|
+     |                                        |                             |                     | options = [opts]:
+     |                                        |                             |                     | not Restricted, no
+     |                                        |                             |                     | welcome; it reads
+     |                                        |                             |                     | settings.json
+     |                                        | sees NAME listed: copies    |                     |
+     |                                        | keybindings, tasks and      |                     |
+     |                                        | snippets                    |                     |
+     |<-- 0: filled --------------------------|                             |                     |
+     | code --profile NAME                    |                             |                     |
+     |   --install-extension VSIX             |                             |                     |
+     |   (cli.js, on the files)               |                             |                     |
+     |                                        |                             |                     | Agentic Works starts
+     |                                        |                             |                     | with no reload: Get
+     |                                        |                             |                     | started
+     |-- vscode-settings --rewrite S -------->|                             |                     |
+     |                                        | after S s: settings.json    |                     |
+     |                                        | written again               |                     |
+     |                                        |                             |                     | reads it again
+     | opens no window: it opened one         |                             |                     |
+```
+
+**Why the socket, and not the lock** *(review, 2026-11-28)*. A first version of 1.1.12 gave the options when
+`code.lock` named a live process called `code`. That can be so while the `code` call still becomes a start (a lock a
+crash left, or a VS Code out of reach), and options given to a start hold for that VS Code's own window and every
+window opened from inside it. The socket is VS Code's own test for the hand-over, so the installer asks what the
+`code` call is about to ask, a moment earlier.
+
+**Before 1.1.12** the same run ended in Restricted Mode:
+
+```
+ installer (1.1.10, 1.1.11)                             VS Code (running)          new window
+              |                                                 |                       |
+              | (the setup has written DIR into the trusted     |                       |
+              | folders, beside the running VS Code)            |                       |
+              |-- code --profile NAME --new-window DIR -------->|                       |
+              |                                                 | makes NAME, empty     |
+              |                                                 |-- open DIR ---------->|
+              |                                                 |                       | DIR isn't in the trusted
+              |                                                 |                       | folders it read when it
+              |                                                 |                       | started: Restricted Mode
+              | code --profile NAME --install-extension VSIX    |                       |
+              |                                                 |                       | Agentic Works is off in
+              |                                                 |                       | Restricted Mode: no Get
+              |                                                 |                       | started; VS Code's own
+              |                                                 |                       | walkthrough instead
+              | the look into the profile's settings.json,      |                       |
+              | after the window read it                        |                       |
+```
+
+**What a setup around the installer does:**
+
+- makes its folder, and writes it into VS Code's trusted folders, where it counts from VS Code's next start;
+- puts what Agentic Works reads when it starts (the company file, its skills, the Get started request) in place
+  before it runs the installer, because Agentic Works starts in that window as soon as it is installed;
+- runs the installer with `--profile NAME --folder DIR --trust-folder --window-mark FILE --no-open`, and never
+  `--yes`;
+- afterwards calls `code --profile NAME DIR`, with no option, unless the mark is there.
+
+### Checked
+
+- At the release, under Xvfb with VS Code 1.129.1 and throwaway homes. VS Code open: one new window, on the folder,
+  not restricted, Get started showing, the look there from the start. VS Code closed: one window, the same, VS Code
+  started with neither option. A lock left naming another process: the same. VS Code open but out of `code`'s reach
+  (another `XDG_RUNTIME_DIR`): neither option in any process.
+- After the release, 2026-11-28: the table in *Which options a window gets*.
+- In the tests (`installer/test/`): the socket's name for a version, a data folder and a runtime folder; a socket
+  that answers, one nobody listens on, a lock alone; the Profile step's lines; the options given and not given.
+
+### Left
+
+- Workspace trust stays off in that window until VS Code restarts or the window opens another folder, so a folder
+  added to its workspace meanwhile isn't asked about either *(seen: `code --add`)*.
+- Should VS Code quit in the moment between the check and the launch, the call is a start, and the options hold for
+  that VS Code's own window and every window opened from inside it until it quits.
+- A VS Code out of `code`'s reach: `code` starts a second one on the same data, as before 1.1.12. The installer
+  can't tell that from a lock a crash left, where all goes well, so it says nothing.
+- A rerun beside a running VS Code: the profile is there, so the installer opens no window, and the setup's own, with
+  no option, opens in Restricted Mode unless VS Code has started since the folder was trusted.
+- With `--skip settings` there is no second write of `settings.json`, so settings that went in late show only after
+  a reload.
+- The Icons step is still skipped while VS Code runs. The user's snippets aren't copied where VS Code made the
+  profile's snippets folder first.
+- Not tried: the snap's VS Code (it is given a runtime folder of its own, so the helper should find no socket and the
+  window open with neither option); a portable VS Code (other data than the installer writes to); macOS (the socket's
+  place and the `open -a` start are from the code).
+
 ## Settled while planning (2026-11-23)
 
 - Files: `installer/agentic-works-install.sh` (bash 3.2-safe) and `installer/agentic-works-install-helper` (Python, stdlib only: the
   settings merge and `state.vscdb`), carved from the company installer's generic half; tests in `installer/test/` with
   Python's `unittest` (no extra dependency) and the company installer's stub-on-PATH harness.
-- Step names for `--skip`: `vscode path standalone extension companions claude git github homebrew settings icons open`.
+- Step names for `--skip`: `vscode path profile standalone extension companions claude git github homebrew settings icons open`.
 - Release URL `https://github.com/agenticworks-cloud/agentic-works/releases/download/v<version>/agentic-works-<version>.vsix`; the script
   carries `@AGENTIC_WORKS_VERSION@` / `@AGENTIC_WORKS_SHA256@`, stamped by `make release`; an unstamped script refuses the Agentic Works step.
 - `make release` writes `dist/agentic-works-<version>.vsix` and `dist/agentic-works-install.sh` (the helper inlined as a
