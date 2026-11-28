@@ -65,7 +65,7 @@
       line.append(main);
       if (r.error) line.append(el('div', 'error', r.error));
       line.addEventListener('mouseenter', () => { if (!state.visible && r.highlight) post('seen', r.url); });
-      line.addEventListener('click', () => { selectedUrl = r.url; mark(); post('chat', r.url); });   // links stop their clicks; the rest of the line opens the PR's chat (↗ is GitHub)
+      line.addEventListener('click', () => { selectedUrl = r.url; mark(); post('pull', r.url); });   // links stop their clicks; the rest of the line opens the PR's page in its repo's tab (↗ is GitHub)
       nodes.push(line);
     }
     const n = hiddenCount();
