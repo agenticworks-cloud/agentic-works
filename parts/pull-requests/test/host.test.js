@@ -265,9 +265,9 @@ test('a PR merged on GitHub leaves the list and perch is told; a closed one is n
   }
 });
 
-test('activate registers the four commands, and kestrel.repoPulls answers from the client', async () => {
+test('activate registers the five commands, and kestrel.repoPulls answers from the client', async () => {
   const { w } = await boot();
-  for (const id of ['kestrel.repoPulls', 'kestrel.pullPage', 'kestrel.pullAct', 'kestrel.openPullChat']) assert.strictEqual(typeof ui.commands[id], 'function', id);
+  for (const id of ['kestrel.repoPulls', 'kestrel.repoBases', 'kestrel.pullPage', 'kestrel.pullAct', 'kestrel.openPullChat']) assert.strictEqual(typeof ui.commands[id], 'function', id);
   const asked = [];
   w.client.repoPulls = async (token, spec) => { asked.push([token, spec]); return { prs: [{ ...pr(1, 'acme/widgets'), state: 'OPEN', author: 'octo-dev' }], total: 1 }; };
   const a = await ui.commands['kestrel.repoPulls']({ repo: 'acme/widgets', account: 'octo-dev' });

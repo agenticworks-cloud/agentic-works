@@ -10,6 +10,17 @@ const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;   // a GitHub login, which never b
 const MAX_NUMBER = 2147483647;
 const KEPT_URLS = 200;   // the addresses GitHub gave for the PRs read in this window, for Perch's search
 
+/**
+ * A branch name git accepts, by the rule the Repos part keeps too, in parts/repos/src/branchStore.js (the same rule:
+ * parts share no code).
+ */
+function isBranch(b) {
+  if (typeof b !== 'string' || b.length < 1 || b.length > 255) return false;
+  if (/[\s\x00-\x1f\x7f~^:?*[\\]/.test(b) || b.includes('..') || b.includes('@{') || b.includes('//')) return false;
+  if (b.startsWith('-') || b.startsWith('/') || b.endsWith('/') || b.endsWith('.')) return false;
+  return b.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
 const isRepo = (r) => typeof r === 'string' && REPO.test(r);
 const isAccount = (a) => typeof a === 'string' && ACCOUNT.test(a);
 const isNumber = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_NUMBER;
@@ -98,8 +109,10 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
   async function repoPulls(spec) {
     try {
       if (!spec || !isRepo(spec.repo) || !isAccount(spec.account)) return badSpec();
+      if (spec.base !== undefined && !isBranch(spec.base)) return badSpec();
       const [owner, name] = spec.repo.split('/');
-      const r = await read(spec.account, (token) => client.repoPulls(token, { owner, name }));
+      const asked = spec.base === undefined ? { owner, name } : { owner, name, base: spec.base };
+      const r = await read(spec.account, (token) => client.repoPulls(token, asked));
       if (!r.ok) return r;
       const prs = r.value && Array.isArray(r.value.prs) ? r.value.prs.filter(Boolean) : [];
       return {
@@ -107,6 +120,18 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
         pulls: prs.map((p) => ({ number: p.number, title: p.title, author: p.author, updatedAt: p.updatedAt, url: p.url, state: lineOf(p) })),
         total: (r.value && Number.isFinite(r.value.total) && r.value.total) || prs.length,
       };
+    } catch (e) { return failed(e); }
+  }
+
+  async function repoBases(spec) {
+    try {
+      if (!spec || !isRepo(spec.repo) || !isAccount(spec.account)) return badSpec();
+      const [owner, name] = spec.repo.split('/');
+      const r = await read(spec.account, (token) => client.repoBases(token, { owner, name }));
+      if (!r.ok) return r;
+      const all = r.value && Array.isArray(r.value.bases) ? r.value.bases : [];
+      const bases = all.filter((b) => b && isBranch(b.name)).map((b) => ({ name: b.name, count: b.count }));
+      return { ok: true, bases, total: (r.value && Number.isFinite(r.value.total) && r.value.total) || 0 };
     } catch (e) { return failed(e); }
   }
 
@@ -178,7 +203,7 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
     } catch (_) { return 'none'; }
   }
 
-  return { repoPulls, pullPage, pullAct, openPullChat };
+  return { repoPulls, repoBases, pullPage, pullAct, openPullChat };
 }
 
 module.exports = { createRepoView };

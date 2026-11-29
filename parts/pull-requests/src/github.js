@@ -51,11 +51,22 @@ const URL_QUERY = `query($url: URI!) {
 }`;
 
 // A repo's tab (note 106): its open PRs, the one updated last first, and one PR's page.
-const REPO_PULLS_QUERY = `query($owner: String!, $name: String!) {
+const REPO_PULLS_QUERY = `query($owner: String!, $name: String!, $base: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    pullRequests(states: OPEN, baseRefName: $base, first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) {
       totalCount
       nodes {${DETAIL_FIELDS} }
+    }
+  }
+  ${RATE}
+}`;
+
+// Where a repo's open PRs go: the base of the newest 100, and how many are open in all.
+const REPO_BASES_QUERY = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      totalCount
+      nodes { baseRefName }
     }
   }
   ${RATE}
@@ -317,11 +328,23 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
       return n && n.id && n.number !== undefined ? toPr(n) : null;
     },
 
-    /** A repo's open PRs for its tab: the one updated last first, 30 at most, and how many are open. */
-    async repoPulls(token, { owner, name }) {
-      const data = await send(token, { query: REPO_PULLS_QUERY, variables: { owner, name } }, 'partial', { sso: true });
+    /** A repo's open PRs for its tab: the one updated last first, 30 at most, and how many are open; into `base` alone when given. */
+    async repoPulls(token, { owner, name, base }) {
+      const variables = typeof base === 'string' ? { owner, name, base } : { owner, name };
+      const data = await send(token, { query: REPO_PULLS_QUERY, variables }, 'partial', { sso: true });
       const open = (data.repository && data.repository.pullRequests) || {};
       return { prs: nodesOf(open).filter((n) => n && n.id).map((n) => toPr(n)), total: open.totalCount || 0 };
+    },
+
+    /** Where a repo's open PRs go: the branches the newest 100 go into, the most first (ties by name), and how many are open. */
+    async repoBases(token, { owner, name }) {
+      const data = await send(token, { query: REPO_BASES_QUERY, variables: { owner, name } }, 'partial', { sso: true });
+      const open = (data.repository && data.repository.pullRequests) || {};
+      const counts = new Map();
+      for (const n of nodesOf(open)) if (n && typeof n.baseRefName === 'string') counts.set(n.baseRefName, (counts.get(n.baseRefName) || 0) + 1);
+      const bases = [...counts].map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return { bases, total: open.totalCount || 0 };
     },
 
     /** One PR's page for the repo's tab, or null when the repo has no PR of that number. */
