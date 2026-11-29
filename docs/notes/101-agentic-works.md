@@ -1137,6 +1137,15 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     title changed under the pointer. In a throwaway VS Code (1.129, Linux) with the pointer on the session list's
     refresh button: the page's tooltip, "Read the lists again", under the button, and no system one. Not tried before
     the release: the Mac.
+- **Its own icon, and on the Marketplace — Built (1.1.18).** *(Sean, 2026-11-29: "publish it"; of four drafts, "B")*
+  The Marketplace refused 1.1.17: "The extension icon is too similar to an existing icon". Agentic Works used the
+  Agents part's icon, which is Perch's, and Perch is listed there already.
+  - **Now** the extension's icon is `media/icon.png`, a white centre joined to five coloured dots, one per part, on a
+    dark square; the parts keep theirs. The publisher `agenticworks` was made on the Marketplace for it.
+  - **Also in this release**, merged before it: a repo's tab with its open PRs and a PR's page (stage 1 of note 106);
+    Markdown files open rendered, with Edit and Preview on the tab row (note 105); a "no" stops the session and a
+    waiting card is docked over the message box (note 103); the Repos panel's sections and sticky scroll (note 104).
+  - **Checked.** The manifest test watched failing first: the icon is not a part's, and is a 128×128 PNG.
 - **The pinned prompt looks like the prompt — Built (1.0.2)** *(Sean, 2026-11-27, on the strip over an answer: "the
   following user prompt is still not quite obvious"; "check how claude code cli in vscode or cursor do")*. Claude Code
   (2.1.332) pins the turn's own prompt bubble, unchanged, at the top while its answer scrolls, over a band that fades

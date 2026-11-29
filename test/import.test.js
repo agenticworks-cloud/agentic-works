@@ -67,7 +67,7 @@ assert.deepStrictEqual({ ...agenticWorks, version: undefined }, {
   engines: { vscode: '^1.94.0' },
   license: 'MIT',
   repository: 'https://github.com/agenticworks-cloud/agentic-works',
-  icon: 'parts/agents/media/icon.png',
+  icon: 'media/icon.png',
   extensionKind: ['workspace'],
   categories: ['AI', 'Chat'],
 });

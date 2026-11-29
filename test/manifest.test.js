@@ -447,6 +447,16 @@ test('Open Settings filters on the real extension id', () => {
   assert.strictEqual(m[1], `${pkg.publisher}.${pkg.name}`);
 });
 
+// The Marketplace refuses an icon too like one it already lists (Sean, 2026-11-29: Agentic Works with Perch's icon
+// was refused), so the extension's icon is its own, a 128x128 PNG outside the parts
+test("the extension's icon is its own PNG, not a part's", () => {
+  const icon = JSON.parse(fs.readFileSync(path.join(root, 'agentic-works.json'), 'utf8')).icon;
+  assert.ok(!icon.startsWith('parts/'), `icon is a part's: ${icon}`);
+  const png = fs.readFileSync(path.join(root, icon));
+  assert.strictEqual(png.toString('latin1', 1, 4), 'PNG');
+  assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [128, 128]);
+});
+
 let failed = 0;
 for (const { name, fn } of tests) {
   try {
