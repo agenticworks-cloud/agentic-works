@@ -10,6 +10,11 @@ const H = path.join(tmp, 'home');
 const put = rel => { const p = path.join(H, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, 'x'); };
 put('code/widgets/a.js'); put('.ssh/id'); put('notes.txt'); put('code/widgets/.git/HEAD');
 fs.symlinkSync(path.join(H, '.ssh/id'), path.join(H, 'code/widgets/key'));
+fs.symlinkSync(path.join(H, '.ssh/authorized_keys'), path.join(H, 'code/widgets/setup'));   // to a file not there yet
+fs.symlinkSync(path.join(H, '.ssh/keys.d'), path.join(H, 'code/widgets/gone'));   // to a folder not there
+fs.symlinkSync(path.join(H, 'code/widgets/loop2'), path.join(H, 'code/widgets/loop1'));
+fs.symlinkSync(path.join(H, 'code/widgets/loop1'), path.join(H, 'code/widgets/loop2'));
+fs.symlinkSync(path.join(tmp, 'nowhere'), path.join(tmp, 'listed-link'));
 const WS = [H, `${H}/code`];
 
 // rows and defaults
@@ -80,6 +85,14 @@ assert.strictEqual(held(`${H}/code/widgets/a.js`).from, H, 'held up on a covered
 assert.strictEqual(held(undefined, shellOffIn(`${H}/code`)).from, H);
 assert.strictEqual(held(`${H}/code/widgets/a.js`, shellOffIn(`${H}/code`)), null, 'held up on a path whose workspace has the switch off');
 assert.strictEqual(held(H), null, 'held up on a workspace folder as a whole: a named path, not a tab\'s folder');
+// a link that does not resolve is not covered: where it leads is not known, and a Write through it makes its target
+const write = (p) => P.decide({ tool: 'Write', input: { file_path: p, content: 'x' }, mode: 'default', workdir: H }, ctx);
+assert.strictEqual(write(`${H}/code/widgets/setup`), null, 'a link to a file not there yet');
+assert.strictEqual(write(`${H}/code/widgets/gone/x`), null, 'through a link to a folder not there');
+assert.strictEqual(write(`${H}/code/widgets/loop1`), null, 'a link loop');
+assert.strictEqual(write(`${H}/code/widgets/loop1/x`), null, 'inside a link loop');
+assert.strictEqual(write(`${H}/code/widgets/new/b.js`).from, `${H}/code`, 'a file not there yet: placed by its nearest folder');
+assert.strictEqual(P.coverOf(`${H}/code/widgets/a.js`, [...WS, `${tmp}/listed-link`]), `${H}/code`, 'a listed workspace that does not resolve covers nothing');
 assert.strictEqual(P.describeAllowed('Edit', { file_path: `${H}/code/widgets/a.js` }, `${H}/code`, H), 'Edit ~/code/widgets/a.js — allowed (~/code)');
 assert.strictEqual(P.describeAllowed('Bash', { command: 'x'.repeat(70) }, H, H), `Bash ${'x'.repeat(60)}… — allowed (~)`);
 assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://a.test/' }, H, H), 'WebFetch https://a.test/ — allowed (~)');
