@@ -248,7 +248,7 @@ test("pullPage carries the PR's text, branches, size and who merged it", async (
 });
 
 test('pullPage keeps the latest 30 comments and reviews together, oldest first', async () => {
-  const comments = Array.from({ length: 25 }, (_, i) => ({ author: { login: 'mina' }, createdAt: at(i * 2), bodyHTML: `<p>c${i}</p>` }));
+  const comments = Array.from({ length: 25 }, (_, i) => ({ author: { login: 'mina' }, createdAt: at(i * 2), bodyHTML: `<p>comment ${i}</p>` }));
   const reviews = Array.from({ length: 10 }, (_, i) => ({ author: { login: 'lee' }, state: 'COMMENTED',
     submittedAt: at(i * 2 + 1), bodyHTML: `<p>r${i}</p>`, comments: { nodes: [] } }));
   reviews[9] = { ...reviews[9], state: 'CHANGES_REQUESTED',
@@ -264,7 +264,7 @@ test('pullPage keeps the latest 30 comments and reviews together, oldest first',
     state: 'CHANGES_REQUESTED', bodyHtml: '<p>r9</p>', lines: [{ path: 'src/token.js', line: 42, bodyHtml: '<p>here</p>' }] });
   assert.deepStrictEqual(p.timeline.find((t) => t.at === at(17)).lines, [{ path: 'src/old.js', line: 7, bodyHtml: '<p>was here</p>' }]);
   assert.deepStrictEqual(p.timeline.find((t) => t.at === at(6)),
-    { kind: 'comment', login: 'mina', at: at(6), state: null, bodyHtml: '<p>c3</p>', lines: [] });
+    { kind: 'comment', login: 'mina', at: at(6), state: null, bodyHtml: '<p>comment 3</p>', lines: [] });
 });
 
 test('pullPage leaves out a review with no text and no line comments', async () => {
