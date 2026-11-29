@@ -1141,6 +1141,20 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   "forget about mac for now, let's build it to run enough on ubuntu")*. The website's installer on Linux puts Agentic
   Works into a VS Code of its own (own settings, extensions and shared-data folders), with a command and an app-launcher
   icon; the user's own VS Code is not touched. Design: note 107; installer steps: note 102. macOS stays as 1.1.18.
+- **A Claude tab locks only its own group, and a renamed chat keeps its name — Built (1.1.20).**
+  - **The lock** *(Sean, 2026-11-29: "clicked a teams chat, why did it open in a new window?"; "stop it coming
+    back")*. A Teams chat opened into a third column because the empty middle group was locked. A Claude tab, as
+    it was made, locked the group VS Code had active when the command ran, which could be Get started's: the tab is
+    active before VS Code has put it in a group and told the tab API. Get started closed, its group stayed, empty and
+    locked. Now the host locks only when the active group's active tab is the panel's own, in its column (the Agents
+    part's note 104, "Locking the editor group").
+  - **The name** *(Sean, 2026-11-29: a fork renamed `works2` had its old name a turn later)*. A tab with a running
+    process names its session through that process (the SDK's `rename_session`), and a named tab gives its record
+    the name again at the end of a turn if the record has lost it (the Agents part's note 104).
+  - **Checked.** The host test watched failing first for the lock: a new tab locks nothing while the tab API shows
+    another tab active, and does once its own is; the existing lock test's groups name their active tab, as VS Code's
+    do. `make test` passes. Both changes ran in Sean's own window before the release, put in by hand.
+  - **Also in this release:** note 108, a design for what agent tabs may do without asking, per folder (not built).
 - **Its own icon, and on the Marketplace — Built (1.1.18).** *(Sean, 2026-11-29: "publish it"; of four drafts, "B")*
   The Marketplace refused 1.1.17: "The extension icon is too similar to an existing icon". Agentic Works used the
   Agents part's icon, which is Perch's, and Perch is listed there already.
