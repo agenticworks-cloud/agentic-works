@@ -2738,7 +2738,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'setModel', sid: x, value: 'opus' }); await flush();
     assert.deepStrictEqual([v.tab(x).model, v.tab(x).efforts.map((e) => e.value)], ['opus', ['', 'low', 'medium', 'high']]);
     v.fire({ type: 'setBackend', sid: x, value: 'subscription' }); await flush();
-    assert.deepStrictEqual([v.tab(x).gateway, v.tab(x).model], [false, 'opus'], 'off the gateway an alias still means something, so it stays');
+    assert.deepStrictEqual([v.tab(x).gateway, v.tab(x).model], [false, 'fable'], 'off the gateway: the Fable it had on the subscription, not the gateway\'s opus (an alias carried over until 2026-11-29)');
     m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); globalThis.fetch = realFetch;
   }
 
@@ -5107,6 +5107,86 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'send', sid: c, text: 'four' }); await flush();
     assert.deepStrictEqual([second.disposed, created[created.length - 1].o.offGateway], [true, undefined], 'unpinned again: a new process without the override');
     m.perch.dispose();
+  }
+
+  // ---- a model and effort for each backend (Sean, 2026-11-29: "when switching between sub/api/gw, atm the model and effort
+  // stays with the old mode"): a Claude tab moved to another backend takes what it last had there; on one it was never
+  // on, what was last chosen there in any tab; else that backend's default. Kept with the tab, across a reload
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-perbackend-')), gwFile = path.join(dir, 'env');
+    fs.writeFileSync(gwFile, 'export ANTHROPIC_BASE_URL=https://gw.example.com/llm-api\nexport ANTHROPIC_AUTH_TOKEN=tok\nexport ANTHROPIC_MODEL=router-auto\n'
+      + 'export ANTHROPIC_DEFAULT_OPUS_MODEL=anthropic/opus\nexport ANTHROPIC_DEFAULT_SONNET_MODEL=anthropic/sonnet\n');
+    const realFetch = globalThis.fetch; globalThis.fetch = async () => ({ ok: false });   // the gateway lists no models: its menu is the file's
+    try {
+      const config = { 'claude.gatewayEnv': gwFile };
+      const m = install(undefined, { config }); await flush();
+      const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+      const pair = (view, sid) => { const t = view.lastTabs().tabs.find((x) => x.id === sid); return [t.model, t.effort]; };
+      const to = async (view, sid, value) => { view.fire({ type: 'setBackend', sid, value }); await flush(); await flush(); };
+      const choose = (view, sid, model, effort) => { view.fire({ type: 'setModel', sid, value: model }); view.fire({ type: 'setEffort', sid, value: effort }); };
+
+      v.fire({ type: 'new', kind: 'claude' }); const a = v.lastTabs().active;
+      choose(v, a, 'opus', 'max');
+      v.fire({ type: 'send', sid: a, text: 'on the subscription' }); await flush();
+      await to(v, a, 'gateway');
+      assert.deepStrictEqual(pair(v, a), ['', ''], 'a backend never used: its default model at its default effort, not Opus at max');
+      choose(v, a, 'sonnet', 'high');
+      await to(v, a, 'subscription');
+      assert.deepStrictEqual(pair(v, a), ['opus', 'max'], 'back on the subscription: what the tab had there');
+      await to(v, a, 'gateway');
+      assert.deepStrictEqual(pair(v, a), ['sonnet', 'high'], 'and on the gateway, what it had there');
+      v.fire({ type: 'send', sid: a, text: 'on the gateway' }); await flush();
+      const onGw = created[created.length - 1];
+      assert.deepStrictEqual([onGw.o.model, onGw.o.effort], ['sonnet', 'high'], 'which its process on the gateway runs');
+      await to(v, a, 'api');
+      assert.deepStrictEqual(pair(v, a), ['', ''], 'API / Bedrock, never used: its default');
+      choose(v, a, 'fable', 'low');
+
+      // a tab never on a backend takes what was last chosen there, in any tab
+      v.fire({ type: 'new', kind: 'claude', gateway: false }); const b = v.lastTabs().active;
+      v.fire({ type: 'setModel', sid: b, value: 'haiku' });
+      await to(v, b, 'subscription');
+      assert.deepStrictEqual(pair(v, b), ['haiku', ''], 'the backend it follows the window to, chosen as its own: no move, nothing changes');
+      await to(v, b, 'gateway');
+      assert.deepStrictEqual(pair(v, b), ['sonnet', 'high'], 'never on the gateway: Sonnet at high, last chosen there in the first tab');
+      await to(v, b, 'subscription');
+      assert.deepStrictEqual(pair(v, b), ['haiku', ''], 'and back, its own Haiku');
+
+      // the window's switch moves a tab that follows it, as the footer's menu does; a tab with a backend of its own stays
+      v.fire({ type: 'new', kind: 'claude', gateway: false }); const c = v.lastTabs().active;
+      choose(v, c, 'claude-opus-4-6', 'medium');
+      v.fire({ type: 'meterToggle' }); await flush(); await flush();
+      assert.strictEqual(m.box.bedrock, true, 'the window is on API / Bedrock');
+      assert.deepStrictEqual(pair(v, c), ['fable', 'low'], 'the tab that follows the window: what was last chosen on API / Bedrock');
+      assert.deepStrictEqual([pair(v, a), pair(v, b)], [['fable', 'low'], ['haiku', '']], 'the tabs with a backend of their own: as they were');
+      v.fire({ type: 'meterToggle' }); await flush(); await flush();
+      assert.deepStrictEqual([m.box.bedrock, pair(v, c)], [false, ['claude-opus-4-6', 'medium']], 'the window back on the subscription: the tab\'s own again');
+
+      // kept with the tab and the window's last choices, across a reload; and across a switch to Codex and back
+      m.perch.dispose();
+      const r = install(m.memento._dump(), { config, globals: m.globalState._dump() }); await flush();
+      const w = fakeView(); r.registered['perch.main'].resolveWebviewView(w.view); w.fire({ type: 'ready' }); await flush();
+      assert.deepStrictEqual(pair(w, a), ['fable', 'low']);
+      await to(w, a, 'subscription');
+      assert.deepStrictEqual(pair(w, a), ['opus', 'max'], 'after a reload: the tab\'s own Opus at max on the subscription');
+      assert.strictEqual(r.perch.get(a).switchVendor('codex'), true); assert.strictEqual(r.perch.get(a).switchVendor('claude'), true);
+      await to(w, a, 'gateway');
+      assert.deepStrictEqual(pair(w, a), ['sonnet', 'high'], 'after a switch to Codex and back: its own on the gateway');
+      w.fire({ type: 'new', kind: 'claude', gateway: false }); const d = w.lastTabs().active;
+      await to(w, d, 'api');
+      assert.deepStrictEqual(pair(w, d), ['fable', 'low'], 'a new tab after the reload: the last chosen on API / Bedrock');
+      w.fire({ type: 'setModel', sid: d, value: 'claude-opus-4-6' });
+      w.fire({ type: 'new', kind: 'claude', gateway: false }); const e = w.lastTabs().active;
+      await to(w, e, 'api');
+      assert.deepStrictEqual(pair(w, e), ['claude-opus-4-6', 'low'], 'a model chosen alone is the last choice too, with the effort it kept');
+      // a tab that began on Codex: the Claude model it switched with is its own for the backend it landed on
+      w.fire({ type: 'new', kind: 'codex' }); const x = w.lastTabs().active;
+      assert.strictEqual(r.perch.get(x).switchVendor('claude', { model: 'haiku', effort: '' }), true);
+      await to(w, x, 'gateway'); await to(w, x, 'subscription');
+      assert.deepStrictEqual(pair(w, x), ['haiku', ''], 'back on the subscription: the Haiku it came to Claude with');
+      r.perch.dispose();
+    } finally { globalThis.fetch = realFetch; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
   console.log('HOST OK');

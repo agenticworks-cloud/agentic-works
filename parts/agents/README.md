@@ -482,8 +482,11 @@ is copied from elsewhere, so a fresh remote has neither.
   (`opus-high`), and the choice is sent as that name. The default is
   `ANTHROPIC_MODEL`. When the gateway does not answer, the menu is the
   file's names: opus, sonnet and haiku as `ANTHROPIC_DEFAULT_*_MODEL`
-  map them. A tab moved onto the gateway with another model
-  chosen starts from the file's default. The choice sticks: once a tab
+  map them. Each backend keeps its own model and effort: a tab moved
+  to a backend takes what it last had there; on one it was never on,
+  what was last chosen there in any tab; else that backend's default.
+  The window's switch moves the tabs that follow it the same way. The
+  choice sticks: once a tab
   is put on the gateway, new Claude tabs start there, until a tab is put
   back on the subscription or API / Bedrock.
 

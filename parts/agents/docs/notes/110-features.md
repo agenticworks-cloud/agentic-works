@@ -221,6 +221,25 @@ the usage panel says whose reading it is. The held-message notes and
 the login dialog act on the tab's own backend. Outside Perch nothing
 changes: a terminal `claude` reads only the file.
 
+**The model and effort of each backend (2026-11-29).** Each backend
+keeps its own: a Claude tab moved to another backend — subscription,
+API / Bedrock, the Anthropic API key, or the gateway — takes the model
+and effort it last had there; on a backend it was never on, the last
+chosen there in any tab (`perch.claude.choiceByBackend` in global state,
+written when a model or effort is chosen); else that backend's default
+model at its default effort *(Sean: "when switching between sub/api/gw,
+atm the model and effort stays with the old mode … keep what model and
+effort was used last time on the new mode and switch to that, if the
+mode was ever used")*. What the tab had where it was is kept with it
+(`perBackend`, beside `chosenOn`, the backend its model and effort are
+for), across a reload and a switch to Codex and back. The footer's menu
+and the window's switch both move it: the window's moves the tabs that
+follow it. Asking for the backend a tab already runs on changes
+nothing. New tabs start as before, from `perch.claude.model`. Until then
+the model and effort stayed as they were, but a tab moved onto the
+gateway with a catalog model chosen started from the file's default,
+an alias (opus, sonnet, haiku) carried across.
+
 **The gateway** is a third backend, a tab's own rather than the window's.
 A gateway is an Anthropic-compatible endpoint reached with
 `ANTHROPIC_BASE_URL` and a token, as a company's LLM proxy is. The user
@@ -284,10 +303,9 @@ base URL and leaves the login alone ([note 115](114-quality-and-open-work.md#n11
   variants are how the gateway pins effort. A model offers only the
   levels the gateway names (Sonnet has no `low`; routers none). The
   default stays `ANTHROPIC_MODEL`, sent by no name, so it offers no
-  effort. A tab moved onto the
-  gateway with a catalog model chosen starts from the file's default, so
-  the pill never names a Claude model while the gateway answers; an alias
-  survives the move back.
+  effort. A tab moved onto the gateway it was never on starts from the
+  file's default, so the pill never names a Claude model while the
+  gateway answers (see the model and effort of each backend, below).
 - A tab whose file is missing or incomplete holds its first message,
   puts it back in the box, and says why in a note. The two ways on, the
   file (made from the template if absent) and the tab off the gateway,

@@ -59,6 +59,10 @@ const CONNECT_PANEL_TYPE = 'perch.connectClaude';   // Agents: Connect Claude…
 const connectErrorText = (e) => (e && typeof e.message === 'string' && (e.said || (typeof e.code === 'string' && e.syscall)) ? e.message : 'Something went wrong there. Try again.');
 const NOT_PLAIN_JSON = "~/.claude/settings.json isn't plain JSON, so it was left alone.";
 const OWN_BACKENDS = ['subscription', 'api', 'apiKey'];   // a Claude tab's backend of its own: the subscription, API / Bedrock, or the Anthropic API key Connect Claude saved
+const CLAUDE_BACKENDS = [...OWN_BACKENDS, 'gateway'];   // where a Claude tab's model and effort are chosen for (Session.settleBackend)
+const CHOICES_KEY = 'perch.claude.choiceByBackend';   // { [backend]: { model, effort } }: the last chosen on each, in any tab, for a tab new to it
+/** A model and effort as saved, or null. */
+const choiceOf = (c) => (c && typeof c === 'object' && typeof c.model === 'string' && typeof c.effort === 'string' ? { model: c.model, effort: c.effort } : null);
 // how long to wait for VS Code to bring back editor tabs before opening them ourselves (shortened by the tests)
 const RESTORE_GRACE_MS = Number(process.env.PERCH_RESTORE_GRACE_MS) > 0 ? Number(process.env.PERCH_RESTORE_GRACE_MS) : 4000;
 // how long after a Perch tab leaves a group its lock is looked at: a tab that takes the place of another opens a moment
@@ -364,7 +368,7 @@ function tabFill(spec) {
 }
 
 class Session {
-  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir }) {
+  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir, chosenOn, perBackend }) {
     this.view = view;
     this.id = id || randomUUID();
     this.kind = kind;
@@ -381,6 +385,10 @@ class Session {
     this.backend = '';               // claude only: the backend this tab's agent started on
     this.gateway = kind === 'claude' && !!gateway;   // claude only: this tab runs through the gateway (src/gateway.js), whatever the window's backend
     this.own = kind === 'claude' && OWN_BACKENDS.includes(own) ? own : '';   // claude only: a backend of this tab's own, chosen in the footer or by Connect Claude, kept as its process's settings; '' follows the window's switch
+    // claude only: the backend the model and effort are for, and what the tab had on each backend it left, for its return
+    this.chosenOn = CLAUDE_BACKENDS.includes(chosenOn) ? chosenOn : this.backendKey();
+    this.perBackend = {};
+    for (const k of CLAUDE_BACKENDS) { const c = perBackend && typeof perBackend === 'object' ? choiceOf(perBackend[k]) : null; if (c) this.perBackend[k] = c; }
     this.via = {};                   // gateway only: the models that answered this turn's requests, by name, with how many each
     this.lastVia = '';               // gateway only: the model that answered most recently, for the tooltip
     this.viaCost = null;             // gateway only: the gateway's own figure for this turn so far, summed over its requests; null until one is reported
@@ -529,6 +537,7 @@ class Session {
     this.mode = back && MODES[kind].includes(back.mode) ? back.mode : kind === 'codex' && this.view.codexUnsandboxedHere() ? 'danger-full-access' : defaultMode(kind);
     this.gateway = kind === 'claude' && !!(back && back.gateway);
     this.own = kind === 'claude' && back && OWN_BACKENDS.includes(back.own) ? back.own : '';
+    if (kind === 'claude') this.chosenOn = this.backendKey();   // the settings it comes back with are those of where it lands
     this.costSoFar = back && typeof back.costSoFar === 'number' ? back.costSoFar : null;
     this.context = null; this.respondedAt = 0; this.collab.clear(); this.queue = []; this.shown = []; this.via = {}; this.lastVia = ''; this.viaQueue = [];
     // no phase on Codex, nor on a new Claude thread; back on a Claude session, the phase it had, else the one its record has
@@ -1162,10 +1171,8 @@ class Session {
     if (this.kind !== 'claude') return;
     const gw = value === 'gateway', own = value === 'subscription' || value === 'api' ? value : '';
     if (gw === this.gateway && own === this.own) return;
-    const was = this.gateway;
     this.gateway = gw; this.own = own;
-    // a model of Claude Code's catalog means nothing to the gateway: back to the file's default, which the pill then shows
-    if (gw && !was && this.model && !['opus', 'sonnet', 'haiku'].includes(this.model)) { this.model = ''; this.effort = ''; }
+    this.settleBackend();                // the model and effort of the backend it goes to, which the pill then shows
     this.view.persist();
     this.view.sendTabs();                // the choice shows at once, whether or not the process has moved yet
     const to = gw ? 'the LLM gateway' : own === 'api' ? 'API / Bedrock' : own ? 'subscription (login)' : this.view.meter ? this.view.meter.state().backendName : 'the window\'s backend';
@@ -1176,6 +1183,33 @@ class Session {
   }
   /** Put this tab on the gateway, or take it off (back to following the window). */
   setGateway(on) { this.setBackendChoice(on ? 'gateway' : ''); }
+  /** The backend a Claude tab's model and effort are for: the gateway, a backend of its own, else the window's; '' for Codex. */
+  backendKey() {
+    if (this.kind !== 'claude') return '';
+    if (this.gateway) return 'gateway';
+    return this.own || (this.view.meter ? this.view.meter.backend() : 'subscription');
+  }
+  /**
+   * A Claude tab on another backend than its model and effort were chosen for takes what it last had there; on a backend
+   * it was never on, what was last chosen there in any tab; else that backend's default model at its default effort
+   * (Sean, 2026-11-29). What it had where it was is kept for its return. Returns whether it moved.
+   */
+  settleBackend() {
+    const to = this.backendKey();
+    if (!to || to === this.chosenOn) return false;
+    if (this.chosenOn) this.perBackend[this.chosenOn] = { model: this.model, effort: this.effort };
+    this.chosenOn = to;
+    const next = this.perBackend[to] || this.view.lastChoice(to) || { model: '', effort: '' };
+    this.model = next.model; this.effort = next.effort;
+    return true;
+  }
+  /** A model or effort chosen in a Claude tab: the choice for the backend it is on, which a tab new to that backend takes. */
+  noteChoice() {
+    const on = this.backendKey();
+    if (!on) return;
+    this.chosenOn = on;
+    this.view.noteChoice(on, this.model, this.effort);
+  }
 
   /** @param {Record<string,string>} [answers]  for a question: each question's answer, by the question's text */
   answerPermission(id, decision, answers) {
@@ -1213,6 +1247,7 @@ class Session {
   setEffort(value) {
     if (!this.allowedEfforts().includes(value)) return;
     this.effort = value;
+    this.noteChoice();
     this.view.persist();
     if (!this.agent) return;
     if (this.effortInName()) { this.agent.setModel(this.wireModel()); return; }   // the gateway pins effort by name
@@ -1228,6 +1263,7 @@ class Session {
     // runs, so the effort is checked when it says (ran)
     const effortReset = !(value === '' && this.agent && this.kind === 'claude' && !this.gateway) && this.reconcile();
     this.renameDivider();
+    this.noteChoice();
     this.view.persist();
     if (!this.agent) return;
     if (this.effortInName()) { this.agent.setModel(this.wireModel()); this.agent.setEffort(''); return; }   // effort is in the name: no effort setting on top
@@ -1315,7 +1351,7 @@ class Session {
     });
     return { kind, models: [model('', 'default' + (d && d.label ? ' · ' + d.label : ''), d), ...((cat && cat.models) || []).map((m) => model(m.value, m.label, m))] };
   }
-  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir }; }
+  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend }; }
 
   /** Save a message's thumbnails with the tab, letting the oldest go once they would weigh too much. */
   keep(thumbs) {
@@ -1410,6 +1446,9 @@ class PerchView {
     // session goes on, resumed by the next message on the new backend, as after a window reload. A tab on the gateway,
     // or on a backend of its own chosen in the footer, is left alone.
     this.loadCatalogs(true);
+    let settled = false;
+    for (const s of this.sessions) if (s.kind === 'claude' && !s.gateway && !s.own && s.settleBackend()) settled = true;
+    if (settled) { this.persist(); this.sendTabs(); }
     for (const s of this.sessions) if (s.kind === 'claude' && !s.gateway && !s.own && s.agent && s.backend && s.backend !== state.backend) {
       if (s.busy) { s.restartWhenIdle = true; s.post({ kind: 'note', text: `Claude backend is now ${state.backendName}. This tab moves to it after the current turn; the conversation continues, the prompt cache starts over.` }); }
       else { s.restart(); s.post({ kind: 'note', text: `Claude backend is now ${state.backendName}. This tab continues on it from the next message; the prompt cache starts over.` }); }
@@ -2576,6 +2615,13 @@ class PerchView {
     this.activeId = side.some((s) => s.id === saved.active) ? saved.active : (side[0] ? side[0].id : null);
   }
   persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); }
+  /** The model and effort last chosen on a Claude backend, in any tab, or null. */
+  lastChoice(backend) { const all = this.context.globalState.get(CHOICES_KEY); return all && typeof all === 'object' ? choiceOf(all[backend]) : null; }
+  noteChoice(backend, model, effort) {
+    if (!CLAUDE_BACKENDS.includes(backend)) return;
+    const all = this.context.globalState.get(CHOICES_KEY);
+    this.context.globalState.update(CHOICES_KEY, Object.assign({}, all && typeof all === 'object' ? all : {}, { [backend]: { model, effort } }));
+  }
 
   /**
    * Called once the extension is active. VS Code brings back the editor tabs that were open, through the serializer,
