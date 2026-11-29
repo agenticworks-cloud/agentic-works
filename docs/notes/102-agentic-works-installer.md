@@ -257,7 +257,7 @@ administrator account; …` with the official download link, and the run continu
 is one; a missing `gh` is then `✗ GitHub: gh comes through Homebrew, which needs an administrator account; …`. (The
 account counts as not an administrator when the up-front `sudo -v` fails.)
 
-## Linux: a VS Code of its own (after 1.1.18)
+## Linux: a VS Code of its own (1.1.19)
 
 Design: note 107. On Linux every run sets Agentic Works up in a VS Code of its own; macOS is as above.
 
