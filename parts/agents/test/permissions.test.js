@@ -74,6 +74,13 @@ for (const name of ['mcp__jira__jira_search', 'mcp__jira__confluence_get_page', 
   'mcp__jira__jira_get_transitions']) assert.deepStrictEqual(P.rowsFor(name, {}).rows, ['mcpRead'], name);
 assert.deepStrictEqual(P.rowsFor('KillShell', {}), { rows: ['shell'], path: null });
 assert.deepStrictEqual(P.rowsFor('Task', {}), { rows: ['agents'], path: null });
+// this SDK's names: Agent, TaskStop, and Monitor, which runs its command as a shell command
+assert.deepStrictEqual(P.rowsFor('Agent', { prompt: 'x' }), { rows: ['agents'], path: null });
+assert.deepStrictEqual(P.rowsFor('TaskStop', { task_id: 't1' }), { rows: ['shell'], path: null });
+assert.deepStrictEqual(P.rowsFor('Monitor', { command: 'npm test --watch', description: 'tests', timeout_ms: 60000 }), { rows: ['shell'], path: null });
+assert.deepStrictEqual([...P.rowsFor('Monitor', { command: 'git push && tail -f log', description: 'x', timeout_ms: 1 }).rows].sort(), ['push', 'shell'], 'sorted as Bash is');
+assert.strictEqual(P.rowsFor('Monitor', { ws: { url: 'wss://a.test/' }, description: 'x', timeout_ms: 1 }), null, 'a socket, not a command: asks');
+assert.strictEqual(P.rowsFor('Monitor', { command: 'ls', ws: { url: 'wss://a.test/' }, description: 'x', timeout_ms: 1 }), null, 'a socket as well: asks');
 assert.deepStrictEqual(P.rowsFor('WebSearch', {}), { rows: ['web'], path: null });
 assert.strictEqual(P.rowsFor('AskUserQuestion', {}), null);
 assert.strictEqual(P.rowsFor('ExitPlanMode', {}), null, 'a tool not in the table asks');
