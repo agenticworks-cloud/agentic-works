@@ -1629,5 +1629,34 @@ window.close();
     assert.strictEqual(said(), 'third', 'kept up to date as the transcript grows, not only on scroll');
     pp.w.close();
   }
+  // ---- tooltips are the page's own (Sean, 2026-11-28: in VS Code 1.148 on a Mac, Rename this session and Fork showed
+  // none, where Linux showed the system's). The title moves aside while the pointer is on it, so the system's doesn't
+  // show as well, and comes back once the pointer has gone
+  {
+    const tp = page(ICONS), tip = tp.$('#tip'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const FORK = 'Fork: open a copy of this session in a new tab; this one is left as it is';
+    tp.host({ type: 'past', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/w/c1.jsonl' }] });
+    const row = tp.$('#past .row'), rn = row.querySelector('.rename'), fk = row.querySelector('.fork');
+    const mouse = (type, n, other) => n.dispatchEvent(new tp.w.MouseEvent(type, { bubbles: true, relatedTarget: other || null }));
+    const move = (from, to) => { if (from) mouse('mouseout', from, to); mouse('mouseover', to, from); };
+    assert(tip && tip.hidden && tip.getAttribute('role') === 'tooltip', 'one tooltip of its own, hidden');
+    move(null, rn);
+    assert.deepStrictEqual([rn.hasAttribute('title'), tip.hidden], [false, true], 'the pointer on Rename: its title moves aside, and the tooltip waits');
+    await wait(650);
+    assert.deepStrictEqual([tip.hidden, tip.textContent], [false, 'Rename this session'], 'then shows it');
+    move(rn, fk);
+    assert.deepStrictEqual([tip.hidden, tip.textContent, rn.title, fk.hasAttribute('title')], [false, FORK, 'Rename this session', false], 'straight on to Fork: its tooltip at once, and Rename has its title back');
+    move(fk, row);
+    assert.deepStrictEqual([tip.hidden, tip.textContent, fk.title, row.hasAttribute('title')], [false, 'gate run\n/w/c1.jsonl', FORK, false], 'off the button onto its row: the row\'s, on two lines');
+    mouse('mousedown', row);
+    assert.deepStrictEqual([tip.hidden, row.hasAttribute('title')], [true, false], 'a click hides it, and the title stays aside, so the system\'s doesn\'t show up instead');
+    move(row, tp.d.body);
+    assert.deepStrictEqual([tip.hidden, row.title], [true, 'gate run\n/w/c1.jsonl'], 'the pointer gone: hidden, and the title back');
+    await wait(400); move(null, rn); rn.title = 'Rename this session now'; await wait(650);
+    assert.deepStrictEqual([tip.hidden, tip.textContent, rn.hasAttribute('title')], [false, 'Rename this session now', false], 'a title the page changes while the pointer is on it: the new one shows, and it stays aside');
+    move(rn, tp.d.body);
+    assert.strictEqual(rn.title, 'Rename this session now');
+    tp.w.close();
+  }
   console.log('PAGE OK');
 })().catch((e) => { console.error('PAGE FAILED:', e.stack || e.message); process.exit(1); });
