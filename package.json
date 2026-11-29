@@ -24,6 +24,7 @@
     "onWebviewPanel:jay.ticket",
     "onWebviewPanel:jay.page",
     "onFileSystem:gannet",
+    "onWebviewPanel:gannet.repo",
     "onWebviewPanel:chirp.conversation"
   ],
   "contributes": {
@@ -428,7 +429,7 @@
       },
       {
         "command": "gannet.newFolder",
-        "title": "New Folder…",
+        "title": "Create New Local Repo Folder…",
         "category": "Repos"
       },
       {
@@ -564,6 +565,16 @@
       {
         "command": "agenticWorks.newClaudeGatewayTab",
         "title": "Agentic Works: Claude Tab on the Gateway Beside"
+      },
+      {
+        "command": "agenticWorks.markdownEdit",
+        "title": "Edit",
+        "category": "Agentic Works"
+      },
+      {
+        "command": "agenticWorks.markdownPreview",
+        "title": "Preview",
+        "category": "Agentic Works"
       }
     ],
     "menus": {
@@ -959,6 +970,14 @@
         {
           "command": "agenticWorks.newClaudeGatewayTab",
           "when": "false"
+        },
+        {
+          "command": "agenticWorks.markdownEdit",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.markdownPreview",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -1153,6 +1172,16 @@
           "command": "perch.meter.refresh",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
           "group": "4_meter@2"
+        },
+        {
+          "command": "agenticWorks.markdownEdit",
+          "when": "activeCustomEditorId == 'vscode.markdown.preview.editor' && !activeCustomEditorTextDiff",
+          "group": "navigation@90000"
+        },
+        {
+          "command": "agenticWorks.markdownPreview",
+          "when": "activeEditor == workbench.editors.files.textFileEditor && resourceExtname =~ /^\\.md$/i",
+          "group": "navigation@90000"
         }
       ],
       "webview/context": [
@@ -1221,6 +1250,12 @@
     "configurationDefaults": {
       "workbench.editor.autoLockGroups": {
         "mainThreadWebview-perch.session": true
+      },
+      "workbench.editorAssociations": {
+        "*.md": "vscode.markdown.preview.editor"
+      },
+      "workbench.diffEditorAssociations": {
+        "*.md": "default"
       }
     },
     "keybindings": [

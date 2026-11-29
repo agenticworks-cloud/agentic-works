@@ -281,6 +281,61 @@ test('agentic-works.contributes.json merges without a part switch and may not cl
   assert.throws(() => buildManifest(odd), /agentic-works\.contributes\.json.*grammars/);
 });
 
+// A default for a setting of VS Code's (or of another extension) is Agentic Works' own to give, as a part may give one:
+// it holds whatever parts are on.
+test('agentic-works.contributes.json may give a setting a default: merged with the parts\' defaults, a clash throws', () => {
+  const dir = fixture((t) => {
+    pkg(t, 'a').contributes.configurationDefaults = { 'x.map': { one: 'a' }, 'x.flag': true };
+    t['agentic-works.contributes.json'] = { configurationDefaults: { 'x.map': { two: 'b' }, 'y.map': { '*.md': 'viewer' } } };
+  });
+  assert.deepStrictEqual(buildManifest(dir).contributes.configurationDefaults, { 'x.map': { one: 'a', two: 'b' }, 'x.flag': true, 'y.map': { '*.md': 'viewer' } });
+  const clash = fixture((t) => {
+    pkg(t, 'a').contributes.configurationDefaults = { 'x.flag': true };
+    t['agentic-works.contributes.json'] = { configurationDefaults: { 'x.flag': false } };
+  });
+  assert.throws(() => buildManifest(clash), /conflicting values for agentic-works\.contributes\.json.*configurationDefaults\.x\.flag/);
+});
+
+// Its own settings are not declared there: the settings are generated (the switches, then a section per part), and a
+// `configuration` in that file would be dropped without a word.
+test('agentic-works.contributes.json may not declare settings', () => {
+  const dir = fixture((t) => (t['agentic-works.contributes.json'] = { configuration: { title: 'x', properties: { 'x.y': { type: 'string' } } } }));
+  assert.throws(() => buildManifest(dir), /agentic-works\.contributes\.json contributes configuration,/);
+});
+
+// Markdown files open rendered wherever VS Code chooses the editor (the Explorer, the Repos tree, Quick Open): VS Code's
+// own Markdown preview as the tab's editor, which its Reopen as source file button turns back into the text editor.
+// Diffs stay text. The key is the plain "*.md", so a user's own choice for "*.md" replaces it. docs/notes/105-markdown.md
+test('Markdown files open rendered by default, and their diffs stay text', () => {
+  const d = buildManifest(root).contributes.configurationDefaults;
+  assert.deepStrictEqual(d['workbench.editorAssociations'], { '*.md': 'vscode.markdown.preview.editor' });
+  assert.deepStrictEqual(d['workbench.diffEditorAssociations'], { '*.md': 'default' });
+  assert.deepStrictEqual(d['workbench.editor.autoLockGroups'], { 'mainThreadWebview-perch.session': true }, "Perch's own default is still there");
+});
+
+// VS Code's switch is an icon and a key (Ctrl+Shift+V) that few know, so the tab row of a Markdown file says it in a
+// word: Edit on the rendered page, Preview on the text. A command with no icon is drawn as its title, so neither has
+// one. Agentic Works' own: in no part's switch. Not in the Command Palette, where the words would say too little and
+// VS Code's own Markdown commands already are. docs/notes/105-markdown.md
+test('a Markdown file\'s tab row says Edit on its rendered page and Preview on its text', () => {
+  const m = buildManifest(root);
+  assert.deepStrictEqual(m.contributes.commands.filter((c) => /^agenticWorks\.markdown/.test(c.command)), [
+    { command: 'agenticWorks.markdownEdit', title: 'Edit', category: 'Agentic Works' },
+    { command: 'agenticWorks.markdownPreview', title: 'Preview', category: 'Agentic Works' },
+  ]);
+  // Not on a diff, and Preview on a .md file's text editor only. Both at the same place, the last of the row's own
+  // entries: only what ends every row comes after (VS Code's Split Editor is at 100000), so the two words end at one
+  // spot and a second click there switches back. Before VS Code's icons (they are at 1 and 2) the row moved under the
+  // pointer: after a click on Edit the pointer was on VS Code's Open Preview to the Side.
+  assert.deepStrictEqual(m.contributes.menus['editor/title'].filter((e) => /^agenticWorks\./.test(e.command)), [
+    { command: 'agenticWorks.markdownEdit', when: "activeCustomEditorId == 'vscode.markdown.preview.editor' && !activeCustomEditorTextDiff", group: 'navigation@90000' },
+    { command: 'agenticWorks.markdownPreview', when: 'activeEditor == workbench.editors.files.textFileEditor && resourceExtname =~ /^\\.md$/i', group: 'navigation@90000' },
+  ]);
+  for (const id of ['agenticWorks.markdownEdit', 'agenticWorks.markdownPreview']) {
+    assert.deepStrictEqual(m.contributes.menus.commandPalette.filter((e) => e.command === id), [{ command: id, when: 'false' }], `${id} hidden from the palette`);
+  }
+});
+
 test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown only while it is on, every page and button real', () => {
   const m = buildManifest(root);
   const [w] = m.contributes.walkthroughs;

@@ -35,6 +35,7 @@ Code in an editor surface.
 │   permission and question cards                                             │
 │   vendor-handoff dividers                                                   │
 │                                                                              │
+│ dock: a permission or question card while it waits                          │
 │ current work / permission-waiting line                                      │
 │ optional panels: session threads, codebase index                            │
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -62,6 +63,10 @@ The transcript is an ordered view of the vendors' own records. It contains user 
 messages, compact tool calls and results, permission requests, questions, notes, errors, and the
 result line for each turn. A vendor switch inserts a divider and the tab then continues from the
 other vendor's record. Perch does not rewrite the prompt or manufacture a shared agent record.
+
+A permission request or a question that waits for the user is drawn in a **dock** under the
+transcript, and goes back to its place in the transcript once answered (2026-11-28: Agentic Works'
+[note 103](../../../../docs/notes/103-perch.md#dock)).
 
 The bottom of the transcript holds transient work state and panels that need more vertical space:
 

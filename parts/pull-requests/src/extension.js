@@ -12,6 +12,7 @@ const { createMerger } = require('./merge');
 const { createLocalOrigins } = require('./origins');
 const { createMergeWatch } = require('./mergedElsewhere');
 const { PanelProvider } = require('./panel');
+const { createRepoView } = require('./repoView');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 
 let current = null;
@@ -72,12 +73,18 @@ function activate(context, deps = {}) {
   tracker.onLeft((rows) => { mergeWatch.handle(rows); });
   const origins = createLocalOrigins({ find: handoff.findSession, onChange: () => panel.render() });
   panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, origins });
+  const repoView = createRepoView({ client, tokenFor: sync.tokenFor, tracker, panel, handoff, origins, now });
 
   context.subscriptions.push(
     out,
     vscode.window.registerWebviewViewProvider('kestrel.prs', panel),
     vscode.commands.registerCommand('kestrel.refresh', () => { sync.relist(); sync.fast(); poller.kick(); }),
     vscode.commands.registerCommand('kestrel.watch', (url) => { if (sync.watch(url)) poller.kick(); }),
+    // A repo's tab asks these (note 106): internal, as perch.insertText is, so not in package.json.
+    vscode.commands.registerCommand('kestrel.repoPulls', (spec) => repoView.repoPulls(spec)),
+    vscode.commands.registerCommand('kestrel.pullPage', (spec) => repoView.pullPage(spec)),
+    vscode.commands.registerCommand('kestrel.pullAct', (spec) => repoView.pullAct(spec)),
+    vscode.commands.registerCommand('kestrel.openPullChat', (spec) => repoView.openPullChat(spec)),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('pullRequests.accounts')) { sync.relist(); poller.kick(); } }),
     vscode.window.onDidChangeWindowState((s) => { if (s.focused) poller.kick(); }),
     { dispose: () => poller.stop() },

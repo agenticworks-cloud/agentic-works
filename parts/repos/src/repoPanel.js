@@ -1,0 +1,341 @@
+'use strict';
+// A repo's tab (note 106, "The buttons and the panel"): one per repo, where a file would open and never among the
+// chats. It reads the repo's open PRs and one PR's page from the PRs part, through that part's commands, cleans
+// GitHub's text (clean.js) and draws them with media/repo.js. The page says what was clicked; the host acts on the PR
+// it last drew. After a reload VS Code hands back what the page saved: the host takes the repo's name and a PR's number
+// from it, each checked to be just that, and reads with the account it kept for the repo. Nothing else is used.
+const crypto = require('crypto');
+const { cleanHtml } = require('./clean');
+const { branchOf } = require('./localRepos');
+
+const VIEW_TYPE = 'gannet.repo';
+const KEY = 'gannet.repoTabs.v1';   // { [repo in lower case]: account }, for the tabs that come back after a reload
+const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;   // as the PRs part checks them
+const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const MAX_NUMBER = 2147483647;
+const FRESH_MS = 60 * 1000;   // ← PRs reads the list again when the last reading is older than this
+const LIST = Object.freeze({ kind: 'list' });
+const READING = Object.freeze({ kind: 'reading' });
+const NOT_RUNNING = Object.freeze({ kind: 'notRunning', message: 'The PRs part is not running.' });
+const NO_ACCOUNT = Object.freeze({ kind: 'other', message: "Open this repo's panel again from Repos or the PRs panel." });
+const GONE = Object.freeze({ ok: false, notRunning: true, error: NOT_RUNNING });
+
+const isRepo = (r) => typeof r === 'string' && REPO.test(r);
+const isAccount = (a) => typeof a === 'string' && ACCOUNT.test(a);
+const isNumber = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_NUMBER;
+const sameWant = (a, b) => a.kind === b.kind && a.number === b.number;
+
+/**
+ * Where a repo's tab opens: the active group's column when it is not for chats; else the lowest column that is not;
+ * else 'beside'. A group is for chats when it has a tab and every tab is a chat (VS Code reports a Perch tab's view
+ * type as mainThreadWebview-perch.session).
+ * @param groups [{ viewColumn, isActive, viewTypes: string[] }]
+ */
+function pickColumn(groups) {
+  const list = (Array.isArray(groups) ? groups : []).filter((g) => g && Number.isInteger(g.viewColumn) && g.viewColumn > 0);
+  const forChats = (g) => Array.isArray(g.viewTypes) && g.viewTypes.length > 0
+    && g.viewTypes.every((t) => typeof t === 'string' && t.endsWith('perch.session'));
+  const active = list.find((g) => g.isActive);
+  if (active && !forChats(active)) return active.viewColumn;
+  const free = list.filter((g) => !forChats(g)).sort((a, b) => a.viewColumn - b.viewColumn);
+  return free.length ? free[0].viewColumn : 'beside';
+}
+
+/** A PR's page as the tab may draw it: every piece of GitHub's HTML cleaned (clean.js); the page escapes the rest. */
+function cleanPage(page) {
+  const objects = (list) => (Array.isArray(list) ? list.filter((x) => x && typeof x === 'object') : []);
+  return {
+    ...page,
+    bodyHtml: cleanHtml(page.bodyHtml),
+    timeline: objects(page.timeline).map((it) => ({
+      ...it, bodyHtml: cleanHtml(it.bodyHtml), lines: objects(it.lines).map((l) => ({ ...l, bodyHtml: cleanHtml(l.bodyHtml) })),
+    })),
+  };
+}
+
+/** What went wrong, in the PRs part's words, as plain strings. */
+function errorOf(e) {
+  const out = { kind: typeof e.kind === 'string' ? e.kind : 'other', message: typeof e.message === 'string' ? e.message : '' };
+  if (typeof e.url === 'string') out.url = e.url;
+  return out;
+}
+
+/**
+ * @param o.vscode          the vscode module
+ * @param o.extensionUri    the Repos part's folder, for media/
+ * @param o.workspaceState  where the account each tab reads with is kept, for after a reload
+ * @param o.local           the checkouts (createLocalRepos), for the header's place and the copy chooser
+ * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part to start
+ */
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, restoreWaitMs = 10000 }) {
+  const media = vscode.Uri.joinPath(extensionUri, 'media');
+  const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
+  const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
+  const tabs = new Map();   // repo in lower case → its tab
+  let stopped = false;
+
+  const kept = () => { const v = workspaceState && workspaceState.get(KEY); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+  const save = (all) => { if (workspaceState) Promise.resolve(workspaceState.update(KEY, Object.keys(all).length ? all : undefined)).catch(() => {}); };
+  const keep = (key, account) => save({ ...kept(), [key]: account });
+  const forget = (key) => {
+    const all = { ...kept() };
+    if (!Object.prototype.hasOwnProperty.call(all, key)) return;
+    delete all[key];
+    save(all);
+  };
+  const keptAccount = (key) => { const a = kept()[key]; return isAccount(a) ? a : null; };
+
+  function copiesOf(repo) {
+    try { return local.checkoutsOf(repo).map((c) => c && c.path).filter((p) => typeof p === 'string' && p !== ''); } catch (_) { return []; }
+  }
+  /** The header: the chosen copy's path and branch, as the tree's checkout line shows them, or only on GitHub. */
+  function headerOf(tab) {
+    const copies = copiesOf(tab.repo);
+    const copy = tab.copy < copies.length ? tab.copy : 0;
+    const dir = copies[copy];
+    return { repo: tab.repo, place: dir ? [dir, branchOf(dir)].filter(Boolean).join(' · ') : 'only on GitHub', copies, copy };
+  }
+
+  function draw(tab, body) {
+    if (tab.disposed) return;
+    tab.view = { header: headerOf(tab), body };
+    try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view })).catch(() => {}); } catch (_) { /* closing */ }
+  }
+
+  /** The PRs part's answer, or GONE when the part is not there. An answer the tab cannot read is as good as none. */
+  async function ask(id, spec, pull) {
+    let r;
+    try { r = await vscode.commands.executeCommand(id, spec); } catch (e) {
+      const message = String((e && e.message) || e);
+      return message.includes(`command '${id}' not found`) ? GONE : { ok: false, error: { kind: 'other', message } };
+    }
+    if (r && r.ok === false && r.error && typeof r.error === 'object') return { ok: false, error: errorOf(r.error) };
+    if (r && r.ok === true && (pull ? r.page && typeof r.page === 'object' : Array.isArray(r.pulls))) return r;
+    return GONE;
+  }
+
+  /** The busy words for a PR while its reason link runs. */
+  const busyFor = (tab, number) => (tab.acting && tab.acting.number === number ? tab.acting.words : null);
+
+  /**
+   * Reads what `want` names and draws it, unless a later request came first. `reading…` stands while the tab changes
+   * what it shows; reading what it shows keeps that until the answer. waitMs: how long to wait for the PRs part.
+   */
+  async function read(tab, want, waitMs = 0) {
+    try {
+      const seq = ++tab.seq;
+      const moved = !sameWant(tab.want, want);
+      tab.want = want;
+      if (!tab.account) { draw(tab, { kind: 'error', error: NO_ACCOUNT }); return; }
+      if (moved || !tab.view) draw(tab, READING);
+      const pull = want.kind === 'pull';
+      const id = pull ? 'kestrel.pullPage' : 'kestrel.repoPulls';
+      const spec = pull ? { repo: tab.repo, number: want.number, account: tab.account } : { repo: tab.repo, account: tab.account };
+      const live = () => seq === tab.seq && !tab.disposed && !stopped;
+      let r = await ask(id, spec, pull);
+      for (let left = waitMs; r.notRunning && left > 0 && live(); left -= step) {
+        await new Promise((resolve) => { const t = setTimeout(resolve, step); if (t.unref) t.unref(); });
+        if (live()) r = await ask(id, spec, pull);
+      }
+      if (!live()) return;
+      if (!r.ok) draw(tab, pull ? { kind: 'error', error: r.error, number: want.number } : { kind: 'error', error: r.error });
+      else if (pull) draw(tab, { kind: 'pull', page: cleanPage(r.page), login: tab.account, busy: busyFor(tab, want.number) });
+      else {
+        const pulls = r.pulls.filter((x) => x && typeof x === 'object');
+        const body = { kind: 'list', pulls, total: Number.isFinite(r.total) ? r.total : pulls.length, login: tab.account };
+        tab.list = { body, at: Date.now() };
+        draw(tab, body);
+      }
+    } catch (_) { /* a reading never breaks the tab */ }
+  }
+
+  /** The PR on screen, for the reason link and its chat: the one drawn, never one a message names. */
+  const shownPull = (tab) => (tab.view && tab.view.body.kind === 'pull' && tab.want.kind === 'pull' ? tab.want.number : null);
+
+  /**
+   * The reason link (`action`) or the second link (`extra`), as the PRs panel's own; then the PR is read again. What
+   * the tab drew goes with the click, from this side's memory, never the message's: the PRs part runs the link only
+   * while its row still shows it (note 106, call 52).
+   */
+  async function act(tab, which) {
+    const number = shownPull(tab);
+    if (!number || tab.acting || (which !== 'action' && which !== 'extra')) return;
+    const tracked = tab.view.body.page.tracked;
+    const kind = which === 'action' && tracked ? tracked.actionKind : null;
+    const expect = !tracked ? null : which === 'action' ? { kind: tracked.actionKind, text: tracked.text } : { text: tracked.extraText };
+    tab.acting = { number, words: kind === 'merge' ? 'merging…' : kind === 'update' ? 'updating…' : null };
+    if (tab.acting.words) draw(tab, { ...tab.view.body, busy: tab.acting.words });
+    try { await vscode.commands.executeCommand('kestrel.pullAct', { repo: tab.repo, number, which, expect }); } catch (_) { /* the page read again says how it went */ }
+    tab.acting = null;
+    if (!stopped && !tab.disposed && tab.want.kind === 'pull' && tab.want.number === number) await read(tab, tab.want);
+  }
+
+  /** A link in PR text: in the browser, and only when it is an https address. */
+  async function openLink(url) {
+    if (typeof url !== 'string') return;
+    let u;
+    try { u = new URL(url); } catch (_) { return; }
+    if (u.protocol === 'https:') await vscode.env.openExternal(vscode.Uri.parse(u.href));
+  }
+
+  function githubUrl(tab, what) {
+    const base = `https://github.com/${tab.repo}`;
+    if (what === 'repo') return base;
+    if (what === 'pulls') return `${base}/pulls`;
+    if (what === 'pull' && tab.want.kind === 'pull') return `${base}/pull/${tab.want.number}`;
+    return null;
+  }
+
+  async function onMessage(tab, m) {
+    if (stopped || tab.disposed || !m || typeof m !== 'object') return;
+    try {
+      switch (m.type) {
+        case 'ready': if (tab.view) draw(tab, tab.view.body); else await read(tab, tab.want); return;
+        case 'refresh': await read(tab, tab.want); return;
+        case 'list':
+          if (tab.list && Date.now() - tab.list.at <= FRESH_MS) { tab.seq++; tab.want = LIST; draw(tab, tab.list.body); } else await read(tab, LIST);
+          return;
+        case 'pull': if (isNumber(m.number)) await read(tab, { kind: 'pull', number: m.number }); return;
+        case 'act': await act(tab, m.which); return;
+        case 'chat': {
+          const number = shownPull(tab);
+          if (number) await vscode.commands.executeCommand('kestrel.openPullChat', { repo: tab.repo, number });
+          return;
+        }
+        case 'link': await openLink(m.url); return;
+        case 'github': {
+          const url = githubUrl(tab, m.what);
+          if (url) await vscode.env.openExternal(vscode.Uri.parse(url));
+          return;
+        }
+        case 'copy':
+          if (Number.isInteger(m.index) && m.index >= 0 && m.index < copiesOf(tab.repo).length && tab.view) { tab.copy = m.index; draw(tab, tab.view.body); }
+          return;
+        default:
+      }
+    } catch (_) { /* a message never breaks the tab */ }
+  }
+
+  function htmlFor(webview) {
+    const nonce = crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, '');
+    const file = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
+    const csp = `default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource} https://github.com https://*.githubusercontent.com; script-src 'nonce-${nonce}'`;
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${file('repo.css')}">
+</head>
+<body><script nonce="${nonce}" src="${file('repo.js')}"></script></body>
+</html>`;
+  }
+
+  function attach(panel, repo, account) {
+    const tab = { key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, copy: 0, list: null, acting: null, disposed: false };
+    tabs.set(tab.key, tab);
+    panel.title = repo;
+    panel.iconPath = icon;
+    panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
+    panel.webview.html = htmlFor(panel.webview);
+    panel.webview.onDidReceiveMessage((m) => onMessage(tab, m));
+    panel.onDidDispose(() => {
+      tab.disposed = true;
+      if (tabs.get(tab.key) === tab) tabs.delete(tab.key);
+      if (!stopped) forget(tab.key);   // closed by hand; a tab that goes with the window comes back after a reload
+    });
+    return tab;
+  }
+
+  const groups = () => {
+    const tg = vscode.window.tabGroups;
+    return ((tg && tg.all) || []).map((g) => ({
+      viewColumn: g.viewColumn, isActive: !!g.isActive,
+      viewTypes: (g.tabs || []).map((t) => (t && t.input && typeof t.input.viewType === 'string' ? t.input.viewType : '')),
+    }));
+  };
+
+  /** A repo's tab in the tab groups: VS Code puts a prefix in front of the view type. */
+  const ours = (t) => !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(VIEW_TYPE));
+
+  /** The repo's tabs VS Code brought back after a reload but has not shown: they have no page yet. By title, with their group. */
+  function unshown(key) {
+    const tg = vscode.window.tabGroups;
+    const found = [];
+    for (const g of (tg && tg.all) || []) {
+      for (const t of g.tabs || []) if (ours(t) && typeof t.label === 'string' && t.label.toLowerCase() === key) found.push({ tab: t, column: g.viewColumn });
+    }
+    return found;
+  }
+
+  /**
+   * Opens the repo's tab, or shows it; `number` shows that PR. 'shown', or undefined for a spec that is not one. A tab
+   * of the repo's not shown since a reload would close itself once clicked (one tab per repo), so the new tab takes
+   * its place in its group and it is closed (note 106, call 51).
+   */
+  async function open(spec) {
+    if (stopped || !spec || typeof spec !== 'object' || !isRepo(spec.repo) || !isAccount(spec.account)
+      || (spec.number !== undefined && !isNumber(spec.number))) return undefined;
+    const key = spec.repo.toLowerCase();
+    const want = spec.number === undefined ? null : { kind: 'pull', number: spec.number };
+    const tab = tabs.get(key);
+    if (tab) {
+      tab.panel.reveal();
+      const changed = tab.account !== spec.account;
+      if (changed) { tab.account = spec.account; tab.list = null; keep(key, spec.account); }
+      if (want || changed) read(tab, want || tab.want);
+      return 'shown';
+    }
+    const old = unshown(key);
+    const column = old.length ? old[0].column : pickColumn(groups());
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, spec.repo, column === 'beside' ? vscode.ViewColumn.Beside : column,
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
+    keep(key, spec.account);
+    read(attach(panel, spec.repo, spec.account), want || LIST);
+    // the new tab has a page by now, so the old one's closing keeps the account
+    if (old.length && typeof vscode.window.tabGroups.close === 'function') {
+      try { await vscode.window.tabGroups.close(old.map((o) => o.tab), true); } catch (_) { /* clicked, it closes itself */ }
+    }
+    return 'shown';
+  }
+
+  const registration = vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
+    async deserializeWebviewPanel(panel, saved) {
+      const repo = saved && typeof saved === 'object' ? saved.repo : undefined;
+      const number = saved && typeof saved === 'object' ? saved.number : undefined;
+      if (stopped || !isRepo(repo) || (number !== undefined && !isNumber(number)) || tabs.has(repo.toLowerCase())) { panel.dispose(); return; }
+      read(attach(panel, repo, keptAccount(repo.toLowerCase())), number === undefined ? LIST : { kind: 'pull', number }, restoreWaitMs);
+    },
+  });
+
+  // A tab VS Code brings back after a reload has no page until it is shown, so no dispose of its own tells of its
+  // closing: the tab groups do, by its title, and the account kept for it goes (savedTabs.js in the Jira part does the
+  // same). A tab whose repo has a page open is a second one, closed by the serializer, and the account stays.
+  const tabGroups = vscode.window.tabGroups;
+  const watch = tabGroups && typeof tabGroups.onDidChangeTabs === 'function' ? tabGroups.onDidChangeTabs((ev) => {
+    if (stopped) return;
+    for (const t of (ev && Array.isArray(ev.closed) && ev.closed) || []) {
+      if (ours(t) && typeof t.label === 'string' && !tabs.has(t.label.toLowerCase())) forget(t.label.toLowerCase());
+    }
+  }) : null;
+
+  let switchingOff = false;
+  return {
+    open,
+    /** Switched off with the window open (the part's confirmStop said yes): the stop that follows closes the tabs. */
+    switchOff() { switchingOff = true; },
+    /**
+     * The part stops. Switched off, its tabs close and are forgotten, as if closed by hand; otherwise the window is
+     * closing, and they are left to VS Code and kept, so that they come back after a reload.
+     */
+    dispose() {
+      if (switchingOff) for (const tab of [...tabs.values()]) tab.panel.dispose();
+      stopped = true;
+      registration.dispose();
+      if (watch) watch.dispose();
+    },
+  };
+}
+
+module.exports = { createRepoPanels, pickColumn, VIEW_TYPE };

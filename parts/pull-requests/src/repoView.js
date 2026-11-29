@@ -1,0 +1,176 @@
+'use strict';
+// The PRs part's answers for a repo's tab (note 106, "The list" and "The PR page"): a repo's open PRs and one PR's
+// page, read with the account the Repos part names, with the panel's own line and link for a PR the panel tracks.
+// Each answer is plain data, checked before anything is read, and none of them throws. The text in a page is GitHub's,
+// handed over as data: the Repos part cleans it before any of it is drawn.
+const { rowState } = require('./model');
+
+const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;   // a GitHub login, which never begins with "-" (nor reads as an option to gh)
+const MAX_NUMBER = 2147483647;
+const KEPT_URLS = 200;   // the addresses GitHub gave for the PRs read in this window, for Perch's search
+
+const isRepo = (r) => typeof r === 'string' && REPO.test(r);
+const isAccount = (a) => typeof a === 'string' && ACCOUNT.test(a);
+const isNumber = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_NUMBER;
+const badSpec = () => ({ ok: false, error: { kind: 'other', message: 'That repo, PR number or account cannot be on GitHub.' } });
+const failed = (e) => ({ ok: false, error: { kind: 'other', message: String((e && e.message) || e) } });
+const noLogin = (account) => ({ kind: 'noLogin', message: `PRs are read with gh. Sign in with \`gh auth login\` as ${account}.` });
+
+/** A PR's line as plain words: the panel's, with its `merge` link read as `can merge`. */
+function lineOf(pr) {
+  const s = rowState(pr);
+  return { text: s.rule === 9 ? 'can merge' : s.text, dot: s.dot };
+}
+
+/** What went wrong, in the words the tab shows (note 106, "The list"). */
+function errorOf(e, account, now) {
+  const kind = e && e.kind;
+  const message = String((e && e.message) || e);
+  if (kind === 'auth') return noLogin(account);
+  if (kind === 'sso' && e.ssoUrl) return { kind: 'sso', message, url: e.ssoUrl };
+  if (kind === 'rate' || kind === 'throttle') {
+    if (!(Number.isFinite(e.retryAfterMs) && e.retryAfterMs >= 0)) return { kind: 'rate', message: 'GitHub\'s limit is used up; try again later.' };
+    const at = new Date(now() + e.retryAfterMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return { kind: 'rate', message: `GitHub's limit is used up; it resets at ${at}.` };
+  }
+  if (kind === 'offline') return { kind: 'other', message: `GitHub could not be reached (${message}).` };
+  return { kind: 'other', message };
+}
+
+function countChecks(list) {
+  const checks = Array.isArray(list) ? list.filter(Boolean) : [];
+  const n = (state) => checks.filter((c) => c.state === state).length;
+  return { total: checks.length, passed: n('success'), failed: n('failure'), running: n('pending') };
+}
+
+/** Who approved or asked for changes: each login's latest such review, in the order of those reviews. */
+function reviewersOf(states) {
+  const latest = new Map();
+  for (const s of Array.isArray(states) ? states : []) {
+    if (!s || (s.state !== 'APPROVED' && s.state !== 'CHANGES_REQUESTED')) continue;
+    latest.delete(s.login);
+    latest.set(s.login, s.state);
+  }
+  return [...latest].map(([login, state]) => ({ login, state }));
+}
+
+function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = null, now = Date.now }) {
+  // 'owner/name#n' in lower case -> the address GitHub gave when the PR was last read: Perch finds a chat by the
+  // address as GitHub writes it, which a repo's own spelling of its name may not match.
+  const urls = new Map();
+  const keyOf = (repo, number) => `${repo.toLowerCase()}#${number}`;
+  const addressOf = (repo, number) => urls.get(keyOf(repo, number)) || `https://github.com/${repo}/pull/${number}`;
+  function remember(repo, number, url) {
+    if (typeof url !== 'string') return;
+    const k = keyOf(repo, number);
+    urls.delete(k);
+    urls.set(k, url);
+    if (urls.size > KEPT_URLS) urls.delete(urls.keys().next().value);
+  }
+
+  /** The panel's row for this PR, its address matched without case, or null. */
+  function rowOf(repo, number) {
+    const want = `https://github.com/${repo}/pull/${number}`.toLowerCase();
+    return tracker.rows().find((r) => typeof r.pr.url === 'string' && r.pr.url.toLowerCase() === want) || null;
+  }
+
+  async function findSession(url) {
+    try { return (handoff.findSession && (await handoff.findSession(url))) || null; } catch (_) { return null; }
+  }
+
+  /** `fn(token)`'s answer as { ok, value }, or what went wrong; without a token from gh nothing is read. */
+  async function read(account, fn) {
+    let token = null;
+    try { token = await tokenFor(account); } catch (_) { token = null; }
+    if (!token) return { ok: false, error: noLogin(account) };
+    try { return { ok: true, value: await fn(token) }; } catch (e) { return { ok: false, error: errorOf(e, account, now) }; }
+  }
+
+  async function repoPulls(spec) {
+    try {
+      if (!spec || !isRepo(spec.repo) || !isAccount(spec.account)) return badSpec();
+      const [owner, name] = spec.repo.split('/');
+      const r = await read(spec.account, (token) => client.repoPulls(token, { owner, name }));
+      if (!r.ok) return r;
+      const prs = r.value && Array.isArray(r.value.prs) ? r.value.prs.filter(Boolean) : [];
+      return {
+        ok: true,
+        pulls: prs.map((p) => ({ number: p.number, title: p.title, author: p.author, updatedAt: p.updatedAt, url: p.url, state: lineOf(p) })),
+        total: (r.value && Number.isFinite(r.value.total) && r.value.total) || prs.length,
+      };
+    } catch (e) { return failed(e); }
+  }
+
+  async function pullPage(spec) {
+    try {
+      if (!spec || !isRepo(spec.repo) || !isNumber(spec.number) || !isAccount(spec.account)) return badSpec();
+      const { repo, number, account } = spec;
+      const [owner, name] = repo.split('/');
+      const r = await read(account, (token) => client.pullPage(token, { owner, name, number }));
+      if (!r.ok) return r;
+      const raw = r.value;
+      if (!raw) return { ok: false, error: { kind: 'other', message: `${repo} has no PR #${number}.` } };
+      remember(repo, number, raw.url);
+      const open = raw.state === 'OPEN';
+      const row = open ? rowOf(repo, number) : null;
+      const tracked = row ? panel.renderRow(row) : null;
+      // the raw lists are counted here; the PR's own record of its chat stays here: the tab asks Perch whether there is one
+      const { checks, reviews, reviewStates, origin, ...rest } = raw;
+      return {
+        ok: true,
+        page: {
+          ...rest,
+          checks: countChecks(checks),
+          reviewers: reviewersOf(reviewStates),
+          line: open ? lineOf(raw) : null,
+          tracked: tracked && {
+            text: tracked.text, dot: tracked.dot, actionKind: tracked.actionKind, extraText: tracked.extraText,
+            busy: tracked.busy, busyText: tracked.busyText, error: tracked.error,
+          },
+          chat: !!(await findSession(raw.url || addressOf(repo, number))),
+        },
+      };
+    } catch (e) { return failed(e); }
+  }
+
+  /**
+   * The panel's own link for a PR it tracks (`action` or `extra`), run only while the panel's row still shows what the
+   * tab drew: `expect` is the reason link's kind and words, or the second link's words (note 106, call 52). The row may
+   * have moved on since the tab was drawn, and a click never runs a link nobody saw. False for any other PR, a link
+   * that has changed, or nothing to do.
+   */
+  async function pullAct(spec) {
+    try {
+      if (!spec || !isRepo(spec.repo) || !isNumber(spec.number) || (spec.which !== 'action' && spec.which !== 'extra')) return false;
+      const e = spec.expect;
+      if (!e || typeof e !== 'object') return false;
+      const row = rowOf(spec.repo, spec.number);
+      if (!row) return false;
+      const now = panel.renderRow(row);
+      const same = spec.which === 'action' ? now.actionKind === e.kind && now.text === e.text : now.extraText === e.text;
+      if (!same) return false;
+      return (await panel.act(row.pr.url, spec.which)) === true;
+    } catch (_) { return false; }
+  }
+
+  /** The chat that made the PR: its own record first, as the panel's click had it, else Perch's search. Never the browser. */
+  async function openPullChat(spec) {
+    try {
+      if (!spec || !isRepo(spec.repo) || !isNumber(spec.number)) return 'none';
+      const row = rowOf(spec.repo, spec.number);
+      const url = row ? row.pr.url : addressOf(spec.repo, spec.number);
+      const own = row ? row.pr.origin || (origins && origins.get(url)) || null : null;
+      const chat = own || (await findSession(url));
+      if (!chat || !handoff.openSession) return 'none';
+      const s = { url };
+      for (const k of ['session', 'cwd', 'transcript']) if (chat[k]) s[k] = chat[k];
+      const r = await handoff.openSession(s);
+      return r === 'tab' || r === 'resumed' ? r : 'none';
+    } catch (_) { return 'none'; }
+  }
+
+  return { repoPulls, pullPage, pullAct, openPullChat };
+}
+
+module.exports = { createRepoView };
