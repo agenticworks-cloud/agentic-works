@@ -406,6 +406,10 @@ GITHUB                               [+ account] [⟳]
   already checked out it is **Check Out Another Copy**, which runs the same Check Out: the quick pick of workspaces,
   with the next free folder name and Other folder…. *(Sean: "even if the repo is already checked out, the checkout
   icon should show up to checkout as a different folder"; 0.4.0 first had it only on repos not checked out)*
+- **PRs** (a small window, 2026-11-28) shows on hover on every repo row, the rows pinned at the top included, unless
+  the PRs part's switch is off. It opens the repo's tab in the main window: the repo's open PRs, and a page for
+  reading one. *(Sean: "on repo line, can we add one more icon"; the tab, its rules and its later stages are in note
+  [106](../../../../docs/notes/106-repo-panel.md))*
 - **Hide Owner** (a closed-eye button on hover, *Sean: "can we have an eye icon instead?"*, or right-click; on an
   organization or another owner, the rows shown `via <account>`) leaves that owner
   out under every account, matched without case, and adds it to the `repos.hiddenOwners` setting; the
