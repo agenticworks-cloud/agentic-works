@@ -179,7 +179,11 @@ function createPermissionsHost({ memento, run, title, now = Date.now }) {
       try {
         const a = await run('gannet.workspaces');
         if (Array.isArray(a)) { list = a.filter(x => typeof x === 'string'); answeredAt = now(); }
-      } catch (_) { /* no Repos part, or it failed: keep the last answer */ }
+      } catch (e) {
+        // the Repos part off (switched off live, or not started yet): its command is not there, so nothing is covered
+        // until it answers; any other failure keeps the last answer
+        if (/not found/.test(String(e && e.message))) { list = []; answeredAt = now(); }
+      }
       finally { inflight = null; }
     })();
     return inflight;
