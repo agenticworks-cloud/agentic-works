@@ -143,8 +143,9 @@ function rowsFor(tool, input) {
   }
   if (READ_TOOLS.has(tool)) return { rows: ['read'], path: named };
   if (EDIT_TOOLS.has(tool)) return { rows: ['edit'], path: named };
-  if (tool === 'Bash') return { rows: [...classifyCommand(input.command)], path: null };
-  if (tool === 'BashOutput' || tool === 'KillShell') return { rows: ['shell'], path: null };
+  // Monitor runs its command as a shell command; one that opens a socket instead asks
+  if (tool === 'Bash' || (tool === 'Monitor' && typeof input.command === 'string' && input.ws === undefined)) return { rows: [...classifyCommand(input.command)], path: null };
+  if (tool === 'BashOutput' || tool === 'KillShell' || tool === 'TaskStop') return { rows: ['shell'], path: null };
   if (tool === 'WebFetch' || tool === 'WebSearch') return { rows: ['web'], path: null };
   if (tool === 'Task' || tool === 'Agent') return { rows: ['agents'], path: null };
   if (tool.startsWith('mcp__')) { const r = mcpRow(tool); return r && { rows: [r], path: null }; }
