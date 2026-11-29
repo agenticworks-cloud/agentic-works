@@ -85,6 +85,7 @@ INSTALLS = ('case " $* " in *" install "*) for w in "$@"; do [ -f "${STUB_INSTAL
 # run now opens its window in a VS Code already running).
 PYTHON3 = r"""[ -z "${AGENTIC_WORKS_VSCODE_USER_DIR:-}" ] || printf 'user-dir %s\n' "$AGENTIC_WORKS_VSCODE_USER_DIR" >> "$STUB_LOG"
 [ -z "${AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR:-}" ] || printf 'extensions-dir %s\n' "$AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR" >> "$STUB_LOG"
+[ -z "${AGENTIC_WORKS_TERMINAL_BIN:-}" ] || printf 'terminal-bin %s\n' "$AGENTIC_WORKS_TERMINAL_BIN" >> "$STUB_LOG"
 case "$*" in
   *vscode-layout*) [ -z "${PY_LAYOUT_OUT:-}" ] || printf '%s\n' "$PY_LAYOUT_OUT"; exit "${PY_LAYOUT_RC:-0}" ;;
   *vscode-no-onboarding*) echo added; exit 0 ;;
@@ -1170,6 +1171,25 @@ class TestOwnVSCode(_Served):
         rc, out = self.run_launcher(cursor, "x")
         self.assertEqual(rc, 1, out)
         self.assertIn("VS Code isn't installed; install it from https://code.visualstudio.com/download", out)
+
+    def test_code_in_its_terminal_is_its_own(self) -> None:
+        """`code` in Agentic Works' terminals: <root>/bin/code, first on their PATH (the settings step), is the launcher."""
+        env = self.own_env()
+        rc, out = self.run_pipe(env, "--no-open")
+        self.assertEqual(rc, 0, out)
+        shim = self.own_root() / "bin" / "code"
+        self.assertIn(f"terminal-bin {shim.parent}", self.stub_log())
+        self.log.write_text("")
+        result = subprocess.run([str(shim), "x"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=30, check=False)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(self.raw_log(), [f"code {self.folders(self.own_root())} x"])
+        # VS Code gone: the launcher, run as that `code` and first on the PATH, never finds itself
+        (self.tmp / "stubs" / "code").unlink()
+        result = subprocess.run([str(shim), "x"], env={**env, "PATH": f"{shim.parent}:{env['PATH']}"},
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn(b"VS Code isn't installed", result.stderr)
 
     def test_icon_from_flag_and_from_extension(self) -> None:
         icon = self.tmp / "mine.png"

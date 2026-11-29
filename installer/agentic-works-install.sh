@@ -1038,16 +1038,18 @@ launcher_text() {  # the launcher script: the code found now, written in; if tha
   printf '#!/usr/bin/env bash\n'
   printf "# %s: Agentic Works' own VS Code, on folders of its own (written by agentic-works-install; note 107)\n" "$NAME"
   printf 'code=%q\ndata=%q\next=%q\nshared=%q\n' "$CODE" "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
+  printf 'own_code=%q\n' "$OWN_ROOT/bin/code"  # the `code` of its own terminals, which runs this
   cat <<'EOF_LAUNCHER'
 if [ "${1:-}" = --print-folders ]; then
   printf 'data=%s\nextensions=%s\nshared=%s\n' "$data" "$ext" "$shared"
   exit 0
 fi
-if [ ! -x "$code" ]; then  # VS Code moved: another `code` on the PATH, never Cursor's
+if [ ! -x "$code" ]; then  # VS Code moved: another `code` on the PATH, never Cursor's, never this one (its bin/code)
   code=""
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     r=$(readlink -f "$c" 2> /dev/null) || r=$c
+    [ "$c" != "$own_code" ] && [ "$r" != "$own_code" ] || continue
     case "$(printf '%s %s' "$c" "$r" | tr '[:upper:]' '[:lower:]')" in */cursor*) continue ;; esac
     code=$c
     break
@@ -1085,7 +1087,7 @@ file_sum() {  # $1 = a file: its SHA-256, or nothing
 }
 
 ensure_launcher() {
-  local label="Launcher" icon_src icon="vscode" launcher_now desktop_now changed=0
+  local label="Launcher" icon_src icon="vscode" launcher_now desktop_now shim_now changed=0
   [ "$OWN" = 1 ] || return 0
   skipped launcher "$label" && return 0
   LAUNCHER="$HOME/.local/bin/$SLUG"
@@ -1110,6 +1112,13 @@ ensure_launcher() {
   if [ "$(cat "$LAUNCHER" 2> /dev/null)" != "$launcher_now" ]; then
     { mkdir -p "${LAUNCHER%/*}" && printf '%s\n' "$launcher_now" > "$LAUNCHER" && chmod 755 "$LAUNCHER"; } 2>> "$LOG" ||
       { step_end failed "couldn't write $LAUNCHER"; return 0; }
+    changed=1
+  fi
+  # <root>/bin/code runs the launcher; the settings step puts it first on the PATH of its own terminals (note 107)
+  shim_now=$(printf '#!/usr/bin/env bash\nexec %q "$@"' "$LAUNCHER")
+  if [ "$(cat "$OWN_ROOT/bin/code" 2> /dev/null)" != "$shim_now" ]; then
+    { mkdir -p "$OWN_ROOT/bin" && printf '%s\n' "$shim_now" > "$OWN_ROOT/bin/code" && chmod 755 "$OWN_ROOT/bin/code"; } \
+      2>> "$LOG" || { step_end failed "couldn't write $OWN_ROOT/bin/code"; return 0; }
     changed=1
   fi
   if [ "$(cat "$DESKTOP" 2> /dev/null)" != "$desktop_now" ]; then
@@ -1509,7 +1518,7 @@ run_helper() {  # $* = subcommand and its options: its stdout in HELPER_OUT; ret
   # On Linux, Agentic Works' own folders; as root on macOS-less Linux before them, the user data dir the code calls use.
   if [ "$OWN" = 1 ]; then
     HELPER_OUT=$(env "AGENTIC_WORKS_VSCODE_USER_DIR=$OWN_DATA/User" "AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR=$OWN_EXT" \
-      "$PYTHON" "$helper" "$@" < /dev/null 2>> "$LOG")
+      "AGENTIC_WORKS_TERMINAL_BIN=$OWN_ROOT/bin" "$PYTHON" "$helper" "$@" < /dev/null 2>> "$LOG")
   else
     HELPER_OUT=$(env ${CODE_DATA:+"AGENTIC_WORKS_VSCODE_USER_DIR=$CODE_DATA/User"} "$PYTHON" "$helper" "$@" \
       < /dev/null 2>> "$LOG")

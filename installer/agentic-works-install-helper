@@ -37,6 +37,7 @@ WANTED_SETTINGS = {
 CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
 # --teams-app <clientId>:<tenant>: a company's own Microsoft app for the Teams part's sign-in, added only when absent
 TEAMS_APP_KEYS = ("teams.signIn.clientId", "teams.signIn.tenant")
+TERMINAL_ENV_KEY = "terminal.integrated.env.linux"  # AGENTIC_WORKS_TERMINAL_BIN: its `code` first on the PATH
 GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 DOMAIN = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
 TEAMS_APP = re.compile(r"^(%s):(%s|%s)$" % (GUID, GUID, DOMAIN))
@@ -372,6 +373,11 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
     wanted = dict(WANTED_SETTINGS)
     if args.codebase_search:
         wanted.update(CODEBASE_SEARCH)
+    terminal_bin = os.environ.get("AGENTIC_WORKS_TERMINAL_BIN")
+    if terminal_bin:
+        # Agentic Works' own VS Code (note 107): a local VS Code gives `code` in its terminal no way to find the
+        # instance it runs in, so `code` would open in the user's; the installer's <root>/bin/code is the launcher
+        wanted[TERMINAL_ENV_KEY] = {"PATH": terminal_bin + ":${env:PATH}"}
     pair = {}  # type: Dict[str, str]
     if args.teams_app:
         try:
