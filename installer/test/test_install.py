@@ -803,7 +803,8 @@ class TestPath(_Installer):
                 (self.home / ".local" / "bin" / "claude").unlink()
 
     def test_code_on_the_path_leaves_the_profile_alone(self) -> None:
-        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT))
+        # (--skip launcher: the launcher puts ~/.local/bin on the PATH, as the Claude step does)
+        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT), "--skip", "launcher")
         self.assertEqual(rc, 0, out)
         self.assertIn("  ✓ code on the PATH (already)", out)
         self.assertFalse((self.home / ".profile").exists())
@@ -866,9 +867,9 @@ class TestFlags(_Installer):
             self.assertTrue(begin.startswith("  … "), out)
             self.assertTrue(end[4:].startswith(begin[4:]), (begin, end))
         self.assertEqual([mark.split(" (")[0] for mark in self.marks(out)],
-                         ["✓ Platform", "✓ VS Code", "✓ code on the PATH", "✓ Agentic Works", "✓ Companions", "✓ Claude Code CLI",
+                         ["✓ Platform", "✓ VS Code", "✓ code on the PATH", "✓ Agentic Works", "✓ Launcher", "✓ Companions", "✓ Claude Code CLI",
                           "✓ git", "✓ GitHub", "✓ Settings", "✓ Icons"], out)
-        self.assertRegex(out, r"\nDone: 10 ✓  0 –  0 ✗\n")
+        self.assertRegex(out, r"\nDone: 11 ✓  0 –  0 ✗\n")
 
     def test_skip_marks_the_step(self) -> None:
         rc, out = self.run_pipe(self.env("ubuntu", ("sudo", "apt-get")), "--skip", "vscode", "--dry-run")
@@ -941,7 +942,7 @@ class TestBash32(_Installer):
         self.assertIn("apt-get install -y git", out)
         self.assertIn("https://claude.ai/install.sh", out)
         self.assertIn("$ python3 /s/agentic-works-install-helper vscode-layout", out)
-        self.assertRegex(out, r"\nDone: 10 ✓  0 –  0 ✗\n")
+        self.assertRegex(out, r"\nDone: 11 ✓  0 –  0 ✗\n")
 
 
 class TestPython36(unittest.TestCase):
@@ -1051,7 +1052,7 @@ class TestOwnVSCode(_Served):
 
     def test_no_bare_code_call_in_the_source(self) -> None:
         # "$CODE" is run only inside code_cmd; elsewhere it may only be named (find_code sets it, messages show it)
-        allowed = ("code_cmd", "find_code", "is_cursor", "write_launcher")
+        allowed = ("code_argv", "find_code", "is_cursor", "launcher_text")
         bad, func = [], ""
         for n, line in enumerate(SCRIPT.read_text().splitlines(), 1):
             m = re.match(r"^([a-z_]+)\(\) \{", line)
@@ -1102,6 +1103,108 @@ class TestOwnVSCode(_Served):
         self.assertIn(f"✓ Agentic Works (upgraded from 1.0.0 to {VERSION})", out)
         self.assertIn(self.RELOAD, out)
         self.assertIn(f"python3 {HELPER} vscode-running --code-version 1.129.1", self.stub_log())
+
+    # ---- the launcher step (Task 3 of note 107's Linux build)
+
+    PNG = b"\x89PNG\r\n\x1a\n fake"
+
+    def own_root(self, slug: str = "agentic-works") -> Path:
+        return self.home / ".local" / "share" / "agentic-works" / slug
+
+    def launcher(self, slug: str = "agentic-works") -> Path:
+        return self.home / ".local" / "bin" / slug
+
+    def desktop(self, slug: str = "agentic-works") -> Path:
+        return self.home / ".local" / "share" / "applications" / f"{slug}.desktop"
+
+    def run_launcher(self, env: dict[str, str], *args: str, slug: str = "agentic-works") -> tuple[int, str]:
+        result = subprocess.run([str(self.launcher(slug)), *args], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=30, check=False)
+        return result.returncode, (result.stdout + result.stderr).decode()
+
+    def test_writes_launcher_and_desktop_entry(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (acme-works and its icon)", out)
+        launcher = self.launcher("acme-works")
+        self.assertTrue(os.access(launcher, os.X_OK))
+        self.assertEqual(launcher.stat().st_mode & 0o777, 0o755)
+        entry = self.desktop("acme-works").read_text().splitlines()
+        self.assertEqual(entry[0], "[Desktop Entry]")
+        for line in ("Type=Application", "Name=Acme Works", f'Exec="{launcher}" %F', "Icon=vscode",
+                     "Terminal=false", "Categories=Development;IDE;"):
+            self.assertIn(line, entry)
+        lines = out.splitlines()
+        self.assertLess(_index(lines, "✓ Agentic Works"), _index(lines, "✓ Launcher"))
+
+    def test_print_folders(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--no-open")
+        self.assertEqual(rc, 0, out)
+        root = self.own_root()
+        rc, out = self.run_launcher(self.own_env(), "--print-folders")
+        self.assertEqual((rc, out), (0, f"data={root}/data\nextensions={root}/extensions\nshared={root}/shared\n"))
+
+    def test_launcher_passes_arguments(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.log.write_text("")
+        rc, out = self.run_launcher(self.own_env(), "-r", "/x y")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.raw_log(), [f"code {self.folders(self.own_root())} -r /x y"])
+
+    def test_launcher_finds_code_again(self) -> None:
+        env = self.own_env()
+        rc, out = self.run_pipe(env, "--no-open")
+        self.assertEqual(rc, 0, out)
+        (self.tmp / "stubs" / "code").unlink()  # VS Code gone from where the launcher was written with it
+        self.log.write_text("")
+        again = self.tmp / "again"
+        again.mkdir()
+        (again / "code").write_text(STUB.format(name="code-again", extra=""))
+        (again / "code").chmod(0o755)
+        cursor = self.cursor_first({**env, "PATH": f"{again}:{env['PATH']}"})
+        rc, out = self.run_launcher(cursor, "x")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.raw_log(), [f"code-again {self.folders(self.own_root())} x"])  # not Cursor's
+        (again / "code").unlink()
+        rc, out = self.run_launcher(cursor, "x")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("VS Code isn't installed; install it from https://code.visualstudio.com/download", out)
+
+    def test_icon_from_flag_and_from_extension(self) -> None:
+        icon = self.tmp / "mine.png"
+        icon.write_bytes(self.PNG)
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(icon))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.own_root() / "icon.png").read_bytes(), self.PNG)
+        self.assertIn(f"Icon={self.own_root()}/icon.png", self.desktop().read_text().splitlines())
+        # without --icon: Agentic Works' own, from the newest one installed
+        (self.own_root() / "icon.png").unlink()
+        for version, body in (("1.1.9", b"\x89PNG old"), ("1.1.18", b"\x89PNG new")):
+            media = self.own_root() / "extensions" / f"agenticworks.agentic-works-{version}" / "media"
+            media.mkdir(parents=True)
+            (media / "icon.png").write_bytes(body)
+        rc, out = self.run_pipe(self.own_env(), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.own_root() / "icon.png").read_bytes(), b"\x89PNG new")
+        self.assertIn(f"Icon={self.own_root()}/icon.png", self.desktop().read_text().splitlines())
+
+    def test_rerun_already(self) -> None:
+        env = self.own_env()
+        rc, out = self.run_pipe(env, "--no-open")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_pipe(env, "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (already)", out)
+        bashrc = (self.home / ".profile").read_text()
+        self.assertEqual(bashrc.count(f'*":{self.home}/.local/bin:"*'), 1, bashrc)
+
+    def test_dry_run_writes_no_launcher(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"would write {self.launcher()} and {self.desktop()}", out)
+        self.assertFalse(self.launcher().exists())
+        self.assertFalse(self.own_root().exists())
 
     def test_bad_name_and_icon(self) -> None:
         (self.tmp / "not.png").write_text("text")
@@ -1934,7 +2037,8 @@ class TestClaudeCLI(_Installer):
                             ("the script fails", {"CURL_BODY": "exit 3"}),
                             ("the download fails", {"CURL_FAIL_ON": "claude.ai"})):
             with self.subTest(name):
-                rc, out = self.run_pipe(self.env("ubuntu", self.NO_CLAUDE, **extra))
+                # (--skip launcher: it puts ~/.local/bin on the PATH itself)
+                rc, out = self.run_pipe(self.env("ubuntu", self.NO_CLAUDE, **extra), "--skip", "launcher")
                 self.assertEqual(rc, 1, out)
                 self.assertRegex(out, r"  ✗ Claude Code CLI: couldn't be installed; see \S+agentic-works-install-log")
                 self.assertNotIn(f"{self.home}{self.LOCAL_BIN}", self.profile())
@@ -2512,13 +2616,14 @@ class TestLook(_Installer):
 
     def test_rerun_is_all_already(self) -> None:
         env = self.env("ubuntu", ALL_PRESENT, PY_SETTINGS_OUT="already set", PY_LAYOUT_OUT="already set")
+        self.run_pipe(env)  # the first run writes the launcher
         rc, out = self.run_pipe(env)
         self.assertEqual(rc, 0, out)
         marks = [mark for mark in self.marks(out) if not mark.startswith("✓ Platform ")]
-        self.assertEqual(len(marks), 9, out)
+        self.assertEqual(len(marks), 10, out)
         for mark in marks:
             self.assertTrue(mark.startswith("✓ ") and mark.endswith(" (already)"), mark)
-        self.assertRegex(out, r"\nDone: 10 ✓  0 –  0 ✗\n")
+        self.assertRegex(out, r"\nDone: 11 ✓  0 –  0 ✗\n")
 
 
 if __name__ == "__main__":

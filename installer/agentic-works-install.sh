@@ -715,17 +715,23 @@ EOF_VERSION
   CODE_VERSION=$first
 }
 
-code_cmd() {  # VS Code's CLI, the one way it is run: on Linux on Agentic Works' own folders; on macOS in --profile's
-  # profile, and as root with the --user-data-dir it insists on
+code_argv() {  # CODE_ARGV = VS Code's CLI, the one way it is run: on Linux on Agentic Works' own folders (note 107); on
+  # macOS in --profile's profile, and as root with the --user-data-dir it insists on
   if [ "$OWN" = 1 ]; then
-    "$CODE" --user-data-dir "$OWN_DATA" --extensions-dir "$OWN_EXT" --shared-data-dir "$OWN_SHARED" "$@" < /dev/null
+    CODE_ARGV=("$CODE" --user-data-dir "$OWN_DATA" --extensions-dir "$OWN_EXT" --shared-data-dir "$OWN_SHARED")
   else
-    "$CODE" ${CODE_DATA:+--user-data-dir "$CODE_DATA"} ${PROFILE:+--profile "$PROFILE"} "$@" < /dev/null
+    CODE_ARGV=("$CODE" ${CODE_DATA:+--user-data-dir "$CODE_DATA"} ${PROFILE:+--profile "$PROFILE"})
   fi
 }
 
+code_cmd() {  # VS Code's CLI with CODE_ARGV's options, stdin closed
+  code_argv
+  "${CODE_ARGV[@]}" "$@" < /dev/null
+}
+
 code_cli() {  # code_cmd, logged and dry-run aware
-  run code_cmd "$@"
+  code_argv
+  run "${CODE_ARGV[@]}" "$@"
 }
 
 installed_extensions() {  # the installed extensions, as lowercase id@version words
@@ -1021,6 +1027,101 @@ ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and co
   else
     step_end done "installed $(commas $missing)"
   fi
+}
+
+# ---- Linux: the launcher and the icon of Agentic Works' own VS Code (note 107) --------------------------------------
+
+LAUNCHER=""  # ~/.local/bin/<slug>: runs VS Code on Agentic Works' own folders; the icon runs it, a company's command too
+DESKTOP=""   # the desktop entry, in the app launcher
+
+launcher_text() {  # the launcher script: the code found now, written in; if that one is gone, the first non-Cursor `code`
+  printf '#!/usr/bin/env bash\n'
+  printf "# %s: Agentic Works' own VS Code, on folders of its own (written by agentic-works-install; note 107)\n" "$NAME"
+  printf 'code=%q\ndata=%q\next=%q\nshared=%q\n' "$CODE" "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
+  cat <<'EOF_LAUNCHER'
+if [ "${1:-}" = --print-folders ]; then
+  printf 'data=%s\nextensions=%s\nshared=%s\n' "$data" "$ext" "$shared"
+  exit 0
+fi
+if [ ! -x "$code" ]; then  # VS Code moved: another `code` on the PATH, never Cursor's
+  code=""
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    r=$(readlink -f "$c" 2> /dev/null) || r=$c
+    case "$(printf '%s %s' "$c" "$r" | tr '[:upper:]' '[:lower:]')" in */cursor*) continue ;; esac
+    code=$c
+    break
+  done <<EOF_CODE
+$(type -ap code 2> /dev/null)
+EOF_CODE
+  if [ -z "$code" ]; then
+    printf "VS Code isn't installed; install it from https://code.visualstudio.com/download\n" >&2
+    exit 1
+  fi
+fi
+exec "$code" --user-data-dir "$data" --extensions-dir "$ext" --shared-data-dir "$shared" "$@"
+EOF_LAUNCHER
+}
+
+desktop_text() {  # $1 = the Icon= value
+  printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec="%s" %%F\nIcon=%s\nTerminal=false\n' \
+    "$NAME" "Agentic Works' own VS Code" "$LAUNCHER" "$1"
+  printf 'Categories=Development;IDE;\n'
+}
+
+icon_source() {  # prints the PNG the icon shows: --icon's, else the newest installed Agentic Works' own; false when none
+  local f best="" best_v="" v
+  [ -z "$ICON_FILE" ] || { printf '%s\n' "$ICON_FILE"; return 0; }
+  for f in "$OWN_EXT"/"$AGENTIC_WORKS_ID"-*/media/icon.png; do
+    [ -f "$f" ] || continue
+    v=${f#"$OWN_EXT/$AGENTIC_WORKS_ID-"}; v=${v%%/*}
+    if [ -z "$best" ] || [ "$(version_cmp "$v" "$best_v")" = gt ]; then best=$f best_v=$v; fi
+  done
+  [ -n "$best" ] && printf '%s\n' "$best"
+}
+
+file_sum() {  # $1 = a file: its SHA-256, or nothing
+  if have sha256sum; then sha256sum "$1" 2> /dev/null; else shasum -a 256 "$1" 2> /dev/null; fi | { read -r sum _; printf '%s' "${sum:-}"; }
+}
+
+ensure_launcher() {
+  local label="Launcher" icon_src icon="vscode" launcher_now desktop_now changed=0
+  [ "$OWN" = 1 ] || return 0
+  skipped launcher "$label" && return 0
+  LAUNCHER="$HOME/.local/bin/$SLUG"
+  DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/$SLUG.desktop"
+  step_begin "$label"
+  if ! find_code && [ "$DRY_RUN" != 1 ]; then step_end failed "VS Code isn't installed"; return 0; fi
+  if [ "$DRY_RUN" = 1 ]; then
+    step_say "would write $LAUNCHER and $DESKTOP"
+    ensure_claude_path
+    step_end done "dry run"
+    return 0
+  fi
+  if icon_src=$(icon_source); then
+    icon="$OWN_ROOT/icon.png"
+    if [ "$(file_sum "$icon_src")" != "$(file_sum "$icon")" ]; then
+      cat "$icon_src" > "$icon" 2>> "$LOG" || { step_end failed "couldn't write $icon"; return 0; }
+      changed=1
+    fi
+  fi
+  launcher_now=$(launcher_text)
+  desktop_now=$(desktop_text "$icon")
+  if [ "$(cat "$LAUNCHER" 2> /dev/null)" != "$launcher_now" ]; then
+    { mkdir -p "${LAUNCHER%/*}" && printf '%s\n' "$launcher_now" > "$LAUNCHER" && chmod 755 "$LAUNCHER"; } 2>> "$LOG" ||
+      { step_end failed "couldn't write $LAUNCHER"; return 0; }
+    changed=1
+  fi
+  if [ "$(cat "$DESKTOP" 2> /dev/null)" != "$desktop_now" ]; then
+    { mkdir -p "${DESKTOP%/*}" && printf '%s\n' "$desktop_now" > "$DESKTOP"; } 2>> "$LOG" ||
+      { step_end failed "couldn't write $DESKTOP"; return 0; }
+    changed=1
+  fi
+  if ! ensure_claude_path; then
+    step_end failed "$SLUG is in ~/.local/bin, but $(shell_profile) couldn't be written, so a new terminal won't find it"
+    return 0
+  fi
+  if [ "$changed" = 1 ]; then step_end done "$SLUG and its icon"; else step_end already; fi
 }
 
 # ---- Claude Code's command-line tool, for a terminal ---------------------------------------------------------
@@ -1716,6 +1817,7 @@ main() {  # the steps, in order
   ensure_profile
   check_standalone
   ensure_agentic_works
+  ensure_launcher
   ensure_companions
   ensure_claude
   ensure_git
