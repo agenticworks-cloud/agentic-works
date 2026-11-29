@@ -159,4 +159,57 @@ function describeAllowed(tool, input, from, home) {
   return `${tool}${target ? ' ' + target : ''} — allowed (${tilde(from)})`;
 }
 
-module.exports = { ROWS, DEFAULTS, classifyCommand, rowsFor, coverOf, decide, describeAllowed };
+const STALE_MS = 10000;
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** The switches kept per workspace and the workspaces Repos lists; nothing here waits on Repos (note 108). */
+function createPermissionsHost({ memento, run, title, now = Date.now }) {
+  const KEY = 'perch.permissions';
+  let list = [], answeredAt = null, inflight = null;
+  // what is kept, or null when it cannot be read (not an object of objects of booleans)
+  const kept = () => {
+    const v = memento.get(KEY);
+    if (v === undefined) return {};
+    return isObj(v) && Object.values(v).every(o => isObj(o) && Object.values(o).every(b => typeof b === 'boolean')) ? v : null;
+  };
+  const valuesOf = ws => {
+    const k = kept();
+    return { ...DEFAULTS, ...((k && Object.prototype.hasOwnProperty.call(k, ws) && k[ws]) || {}) };
+  };
+  async function set(ws, row, value) {
+    const next = { ...(kept() || {}) };   // an unreadable value is replaced by just this change
+    const rows = row === 'all' ? ROWS.map(r => r.id) : [row];
+    const mine = { ...(Object.prototype.hasOwnProperty.call(next, ws) ? next[ws] : {}) };
+    for (const id of rows) { if (value === DEFAULTS[id]) delete mine[id]; else mine[id] = value; }
+    if (Object.keys(mine).length) next[ws] = mine; else delete next[ws];
+    await memento.update(KEY, next);
+  }
+  function view(ws) {
+    const v = valuesOf(ws), on = ROWS.filter(r => v[r.id]).length;
+    const out = { path: ws, title: title(), all: on === ROWS.length ? true : on === 0 ? false : null, rows: ROWS.map(r => ({ id: r.id, label: r.label, value: v[r.id] })) };
+    if (kept() === null) out.broken = true;
+    return out;
+  }
+  function refresh() {
+    if (inflight) return inflight;
+    inflight = (async () => {
+      try {
+        const a = await run('gannet.workspaces');
+        if (Array.isArray(a)) { list = a.filter(x => typeof x === 'string'); answeredAt = now(); }
+      } catch (_) { /* no Repos part, or it failed: keep the last answer */ }
+      finally { inflight = null; }
+    })();
+    return inflight;
+  }
+  function workspaces() {
+    if (answeredAt === null || now() - answeredAt > STALE_MS) refresh();
+    return list;
+  }
+  function decide(req) {
+    if (kept() === null) return null;
+    return module.exports.decide(req, { workspaces: workspaces(), valuesOf });
+  }
+  return { valuesOf, set, view, workspaces, refresh, decide };
+}
+
+module.exports = { ROWS, DEFAULTS, classifyCommand, rowsFor, coverOf, decide, describeAllowed, createPermissionsHost };
