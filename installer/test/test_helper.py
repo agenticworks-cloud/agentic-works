@@ -18,7 +18,7 @@ import unittest
 from importlib.machinery import SourceFileLoader
 import importlib.util
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "agentic-works-install-helper"
@@ -515,6 +515,36 @@ class LayoutTests(_Case):
         self._make_db({KEY: json.dumps([{"id": "workbench.view.scm", "pinned": True, "visible": True}])})
         self.assertEqual(self._layout()[0], 2)
         self.assertEqual(self._hidden_commands(), {}, "a VS Code already in use keeps its title bar")
+
+    def _panels(self) -> Optional[str]:
+        con = self._db()
+        row = con.execute("SELECT value FROM ItemTable WHERE key=?", ("workbench.panel.pinnedPanels",)).fetchone()
+        con.close()
+        return row[0] if row else None
+
+    def test_debug_console_hidden_with_the_layout(self) -> None:
+        # the panel's Debug Console tab, hidden as a right-click on it would (Sean, 2026-11-29), in the same one-time
+        # write as the icons; the panel's other tabs are left to VS Code
+        self.assertEqual(self._layout()[0], 0)
+        self.assertEqual(json.loads(self._panels()), [{"id": "workbench.panel.repl", "pinned": False, "visible": False}])
+
+    def test_debug_console_hidden_among_the_panels_there(self) -> None:
+        terminal = {"id": "terminal", "pinned": True, "visible": True, "order": 0}
+        self._make_db({"workbench.panel.pinnedPanels": json.dumps(
+            [terminal, {"id": "workbench.panel.repl", "pinned": True, "visible": True, "order": 1}])})
+        self.assertEqual(self._layout()[0], 0)
+        self.assertEqual(json.loads(self._panels()),
+                         [terminal, {"id": "workbench.panel.repl", "pinned": False, "visible": False}])
+
+    def test_panels_left_alone_when_not_json(self) -> None:
+        self._make_db({"workbench.panel.pinnedPanels": "not json"})
+        self.assertEqual(self._layout()[0], 0)
+        self.assertEqual(self._panels(), "not json")
+
+    def test_panel_not_touched_on_a_used_vscode(self) -> None:
+        self._make_db({KEY: json.dumps([{"id": "workbench.view.scm", "pinned": True, "visible": True}])})
+        self.assertEqual(self._layout()[0], 2)
+        self.assertIsNone(self._panels(), "a VS Code already in use keeps its panel")
 
     def test_first_window_maximized_only_when_absent(self) -> None:
         storage = self.user / "globalStorage" / "storage.json"
