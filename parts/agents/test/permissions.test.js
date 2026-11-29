@@ -67,6 +67,11 @@ assert.deepStrictEqual(P.rowsFor('mcp__ms365__send-chat-message', {}), { rows: [
 assert.deepStrictEqual(P.rowsFor('mcp__x__frobnicate', {}), { rows: ['mcpChange'], path: null }, 'a name that says neither is a change');
 assert.deepStrictEqual(P.rowsFor('mcp__claude_ai_Gmail__search_threads', {}), { rows: ['mcpRead'], path: null });
 assert.strictEqual(P.rowsFor('mcp__codebase__codebase_search', {}), null);
+// what cannot be taken back keeps its card: a name reads only when no later word of it changes something
+for (const name of ['mcp__postgres__query', 'mcp__crm__get_or_create_user', 'mcp__docs__find_and_replace', 'mcp__docs__search_and_replace',
+  'mcp__mail__fetch_and_delete', 'mcp__jira__jira_download_attachments', 'mcp__ms365__download-drive-file']) assert.deepStrictEqual(P.rowsFor(name, {}).rows, ['mcpChange'], name);
+for (const name of ['mcp__jira__jira_search', 'mcp__jira__confluence_get_page', 'mcp__ms365__list-chat-messages', 'mcp__ms365__get-calendar-event',
+  'mcp__jira__jira_get_transitions']) assert.deepStrictEqual(P.rowsFor(name, {}).rows, ['mcpRead'], name);
 assert.deepStrictEqual(P.rowsFor('KillShell', {}), { rows: ['shell'], path: null });
 assert.deepStrictEqual(P.rowsFor('Task', {}), { rows: ['agents'], path: null });
 assert.deepStrictEqual(P.rowsFor('WebSearch', {}), { rows: ['web'], path: null });
