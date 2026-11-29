@@ -420,3 +420,82 @@ Every decision here that is not Sean's, for him to check:
 13. After a reload the tab comes back on the same list or page, on the branch the file keeps.
 14. Commits, a commit's page and the repo's branches are read by the Repos part, so Commits work with the PRs part
     off.
+
+Made while planning the build, for the same check:
+
+15. **What a branch name is:** one git allows. That means:
+    - 1 to 255 characters;
+    - no space, no control character, and none of `~ ^ : ? * [ \`;
+    - no `..`, `@{` or `//`;
+    - not beginning with `-` or `/`;
+    - no part beginning with `.` or ending with `.lock`;
+    - not ending with `/` or `.`.
+
+    Anything else is no branch, whether it comes from the file, from GitHub or from the page. The page can pick only a
+    branch the tab offered.
+16. **The file:**
+    - It is a JSON object of each repo's name, in lower case, to its branch.
+    - It is written whole to a temporary file, which is then renamed over the old one. Only the user can read it.
+    - A key in another case is still that repo's, and an entry that is no branch is passed over.
+    - A file that is there but is not a JSON object keeps nothing, and it is never written over.
+17. **Counting where open PRs go:**
+    - The count is over the newest 100 open PRs.
+    - A tie goes to GitHub's default branch, then to the name that comes first in order.
+    - With the PRs part switched off, nothing is counted and nothing is waited for.
+    - After a reload, the tab waits for the PRs part to start, as its PR list does. Both waits share the one wait.
+18. **The chooser:**
+    - **Its order:**
+      1. main, develop and master, those of them GitHub has;
+      2. the other branches open PRs go into, the most first;
+      3. the default branch;
+      4. the kept branch;
+      5. the branch shown.
+
+      Each branch comes once.
+    - **How each reads:** the branch shown reads as its name alone. The others read as `develop · 12 PRs` (or
+      `1 PR`), or as the name alone when no open PR goes into them.
+    - **Another branch…** comes last. After it, the chooser shows the tab's branch again.
+    - **Its quick pick** is headed "Which branch of acme/widgets?" and shows as busy while GitHub is read. It offers
+      at most 1000 branches, in GitHub's order.
+    - **When the branches can't be read,** the quick pick has one line, "Couldn't read acme/widgets's branches", with
+      the reason. Picking it changes nothing.
+19. **When a branch isn't on GitHub:** only when GitHub says so, either that it has no branch by that name or that the
+    branch was renamed. A reading that fails says nothing about it. A pick reads again which branches GitHub has, as
+    the refresh button does.
+20. **Commits:**
+    - 30 lines, newest first, as GitHub gives them.
+    - When GitHub gave 30, a last line, **More commits on GitHub ↗**, opens the branch's commits there.
+    - With none: "No commits on develop."
+    - A line's time is when the commit was committed. Who it names is the author.
+21. **A commit's page:**
+    - **The files** are those GitHub lists on its first page, at most 300. The first 50 are shown, then "and 12 more
+      files on GitHub ↗".
+    - **The size:** when GitHub has more pages of files, it reads "300+ files".
+    - **Its PR:** of the PRs GitHub links to the commit, the merged one into the tab's branch; failing that, the first
+      merged one; with none merged, there is no `#47`. For a commit off its default branch, GitHub links open PRs
+      too, a release PR say. An open PR is never taken for the commit's own.
+22. **What the tab says when the Repos part can't read GitHub:**
+    - not signed in: "This tab reads GitHub with gh. Sign in with `gh auth login` as lee."
+    - behind SSO: "acme needs SSO authorization.", with GitHub's link.
+    - out of requests: "GitHub's limit is used up; it resets at 3:45 PM.", or "…; try again later." when GitHub gives
+      no time.
+    - an empty repo: "acme/widgets has no commits yet."
+    - not found: "GitHub has no acme/widgets that lee can read."
+    - anything else: GitHub's own words.
+
+    With no branch, the reason given is the one from reading the default branch.
+23. **What the page keeps for after a reload:** the repo, plus at most one of these: a PR's number, `view:
+    'commits'`, or a commit's hash (7 to 40 of 0-9 and a-f). Anything else closes the tab, as a bad number does now.
+24. **The pages' files:**
+    - **Where:** `~/.cache/agentic-works/repo-pages/<owner>/<name>/commit-<first 12 of the hash>.md`, and
+      `…/pr-<number>.md` for a PR. The owner and the name are in lower case.
+    - **Who can read them:** the folders are 0700 and the files 0600.
+    - **How they are written:** each goes to a temporary file, which is then renamed over the old one. A name that
+      would land outside the folder is refused.
+    - **What they hold:** Markdown. A title line, then a line for each thing the page shows. Then, for a commit, the
+      message and the files. For a PR, the description and comments, as the cleaned HTML the tab drew.
+25. **The chat:**
+    - The label is the one in the Repos part's answer when that is 1 to 40 letters and spaces. Otherwise it is the
+      repo tab's own label, "GitHub page".
+    - The Repos part tells the Agents part (`perch.frontChanged`) whenever its answer would change, including when
+      another repo tab comes in front.
