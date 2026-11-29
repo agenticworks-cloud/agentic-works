@@ -62,7 +62,9 @@ Mockups: `.superpowers/brainstorm/*/content/layout-v2.html`,
 
 ### The chirp sidebar
 
-A Teams-like icon (a "T" beside two people, drawn for chirp) in the Activity Bar, with a badge counting only mentions of Sean he
+Two people in outline in the Activity Bar, drawn for chirp: the one behind
+is shorter, as in the Teams logo, but there is no T, like VS Code's own
+icons (Sean's change, 2026-11-29). It has a badge counting only mentions of Sean he
 hasn't read: chats that mention him and are still unread, and channels
 that mention him and haven't been opened (Sean's change, 2026-11-18).
 Its tooltip names them. Clicking it replaces the whole sidebar

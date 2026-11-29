@@ -53,3 +53,12 @@ test('the Activity Bar says Teams', () => {
   assert.strictEqual(pkg.contributes.viewsContainers.activitybar[0].title, 'Teams', 'the hover text on the icon');
   assert.strictEqual(pkg.contributes.views.chirp[0].name, 'Chats and Channels', 'so the heading reads "Teams: Chats and Channels"');
 });
+
+// VS Code's own Activity Bar icons are outlines, and so is chirp's: two people, no T (Sean, 2026-11-29)
+test("the Activity Bar icon is drawn in outline, like VS Code's own", () => {
+  const svg = fs.readFileSync(path.join(root, pkg.contributes.viewsContainers.activitybar[0].icon), 'utf8');
+  const top = svg.match(/<svg\b[^>]*>/)[0];
+  assert.match(top, /\bfill="none"/, 'nothing filled in');
+  assert.match(top, /\bstroke="currentColor"/, "lines in the theme's colour");
+  assert.doesNotMatch(svg.slice(top.length), /\b(fill|fill-rule|opacity)=/, 'no shape filled in or faded');
+});

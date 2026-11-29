@@ -1018,6 +1018,15 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     its first start shows the bird, and the mark comes back from the next. *(the approach Sean approved, 2026-11-29)*
   - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
     the light one is copied.
+- **Teams and Jira in outline on the Activity Bar — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "the
+  teams icon in activity bar, can we just do 2 persons, outline draw like other icons in activity bar, no fill inside?
+  remove the T."; for Jira, "can we also do outlined 3 arrows? if it's risky legally, do 2 arrows")*.
+  - *Teams:* two people, the one behind shorter, as in the Teams logo (Sean: "can we do right person a little
+    shorter? just like ms teams?"), and no T. The editor tabs keep the Teams-like icon in Teams purple.
+  - *Jira:* two chevrons pointing up and right. Three would copy the Jira logo, and Atlassian's brand guidelines say
+    not to alter its logos or make one that resembles them, so it has two.
+  - *How they're drawn:* lines 1.5 wide in the theme's colour on a 24 square, nothing filled in, like VS Code's own
+    icons; each part's manifest test checks that. Sean picked both in a throwaway VS Code.
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with

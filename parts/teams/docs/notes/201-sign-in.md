@@ -283,9 +283,9 @@ No company is named.
   - The Marketplace listing gets a distinct chirp mark: a 128×128 PNG,
     set as `icon` in `package.json`. It only hints at chat, for example a
     speech bubble with a small bird *(builder's call on the drawing)*.
-  - Inside the editor, the Activity Bar and tab icons keep the Teams-like
-    icon. The Teams-like one is too close to Microsoft's logo for a
-    public listing.
+  - Inside the editor, the tab icons keep the Teams-like icon, and the
+    Activity Bar has two people in outline (since 2026-11-29). The
+    Teams-like one is too close to Microsoft's logo for a public listing.
 - The Marketplace description says chirp is not made by Microsoft.
 - The version bumps to 0.2.0, and `make publish` publishes. That needs
   Sean's explicit go.
