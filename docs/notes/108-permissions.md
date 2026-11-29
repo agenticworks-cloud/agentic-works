@@ -1,6 +1,6 @@
 # 108 — What agent tabs may do without asking, per folder
 
-A design, 2026-11-29, on the branch of note [106](106-repo-panel.md). Sean approved it the same day ("let's start the work"); stage 1 is being built. Agentic Works' own Claude and Codex
+A design, 2026-11-29, on the branch of note [106](106-repo-panel.md). Sean approved it the same day ("let's start the work"); stage 1 was built the same day, on the branch `feat/permissions-stage-1`; stages 2 and 3 are not started. Agentic Works' own Claude and Codex
 tabs stop asking before they edit, run commands, commit or push in the folders Sean keeps his repositories in. A
 switch per permission, for each workspace of the Repos sidebar and for each checkout, decides it; every switch starts
 on but one, sending, posting or changing in Jira, Confluence, Teams and the like, which keeps asking.
@@ -275,6 +275,9 @@ at the next turn after a change.
 | The shield button on a workspace line; the workspace's tab; the Permissions section of a checkout's Settings; the list of workspaces and of checkouts | Repos |
 | Keeping the switches; deciding, for a tool and a path, whether a switch allows it; answering Claude's questions; starting Codex with them | Agents |
 
+The parts' READMEs say how it reads for a user: [the Agents README](../../parts/agents/README.md#permissions) and
+[the Repos README](../../parts/repos/README.md#workspaces).
+
 **Commands between the parts** *(working names; the builder settles them)*:
 
 | Command | Of | Called by | For |
@@ -349,8 +352,9 @@ background; a question never waits for it.
 
 1. **The switches and a workspace's tab.** Keeping and deciding (Agents); Claude's callback answering by them; the
    shield button and the workspace's tab (Repos). Needs nothing from note 106's later stages, and ends the cards
-   Sean asked about. Being built from the plan `docs/superpowers/plans/2026-11-29-permissions-stage-1.md`. What
-   the plan settled *(builder's calls)*:
+   Sean asked about. **Built** 2026-11-29, from a plan since deleted; it is readable with
+   `git show 3135be5:docs/superpowers/plans/2026-11-29-permissions-stage-1.md`. The work lands on main without a
+   PR, so there is no number. What the plan settled *(builder's calls)*:
    - The workspace's tab has the Claude column only, and its first line says "Claude tabs"; the Codex column comes
      with stage 2, so no switch is drawn before it does anything.
    - The Agents part learns the workspaces from the Repos part's command `gannet.workspaces` (the listed ones that
@@ -366,6 +370,30 @@ background; a question never waits for it.
    - The shield is drawn only while the Agents part's switch (`agenticWorks.agents.enabled`) is on.
    - A yes from a switch is the note `<tool> <file or command> — allowed (<workspace>)`, home as `~`, the command
      cut at 60 characters. It does not mark the tab as wanting attention.
+   - Plan mode and `canUseTool` are settled: in Plan the callback never answers by a switch, whether or not Claude
+     Code asks it there.
+
+   What was settled while building *(builder's calls)*:
+   - The switches are kept under a workspace's path as the Repos list has it; a path reached through a link is
+     compared made real.
+   - An MCP tool reads when the first word after the server's part of its name (and after a `jira`, `confluence` or
+     server-name prefix) is one of get, list, search, read, download, find, query, fetch, view, show. Any other is a
+     change.
+   - An answer from the Repos part that fails keeps the one before. The Agents part starts before the Repos part,
+     so its first ask fails and a later one fills the list.
+   - With the defaults (sending, posting or changing in MCP off), **All** shows as neither. A click on All when it
+     is neither turns every row on.
+   - A path a tool names is covered when it is a covered folder or lies inside one. A search or listing with no path
+     goes by the tab's folder. `Grep ~` reaches `~/.ssh`, so it asks.
+   - The note for a yes names a web fetch by its address and a web search by its words.
+   - A question for the user (`AskUserQuestion`) is never answered by a switch, well-formed or not. The page never
+     sees a "yes" event, only its note.
+   - The shield is always shown on a workspace line, not only on hover, after New Folder. It comes and goes with
+     the Agents part's switch without a reload.
+   - When the Agents part does not answer, the tab says "The Agents part did not answer, so the switches cannot be
+     shown." with **Retry**.
+   - The tab is named for the workspace (`/git`, `~`) and its heading is `Permissions — /git`. A tab opens only for
+     a listed workspace, and after a reload it comes back only for a workspace still listed.
 2. **Codex.** A Codex tab's thread started with the folders and network, and taken up again on a change.
 3. **A checkout's Permissions section.** It needs note 106's links row and Settings page. When 106's stage 2 is not
    in yet, this stage builds the links row and the page, with the Permissions section only; search by meaning's
@@ -377,7 +405,6 @@ background; a question never waits for it.
 
 | What | Why it is open |
 | --- | --- |
-| Plan mode and `canUseTool` | Whether Claude Code in Plan mode ever asks the callback about an edit is not checked. If it does, the callback must not answer yes there. The builder tries it first. |
 | Codex's MCP tools | Whether Codex can be told, per server or per tool, to run MCP tools without approval is not known. If it can, its column gets the same two rows, reading on and changing off. Until then, both cells show `—` and Codex does what its own settings say. |
 | A shell command's folder | A command is decided by the tab's working folder, not by what it touches: `rm -rf /git/other` in a tab working in `/git/widgets` follows `/git/widgets`. Reading the paths out of a command is not attempted. |
 | `.git` in Codex's extra folders | Codex's sandbox may keep a writable folder's `.git` read-only. If it does, a Codex tab cannot commit in a covered folder other than its own, whatever "write in this folder" says, and the cell says so. The builder checks it first. |
@@ -415,3 +442,18 @@ Every *(builder's call)* above, gathered, for Sean to check:
 20. Codex gets each covered folder by itself, not the workspace folder; network on by default.
 21. The Agents part keeps the switches, per machine, only where they differ from the default.
 22. With the Repos part off, nothing is covered.
+23. Switches are kept under the workspace's path as listed; a path reached through a link is compared made real.
+24. An MCP tool reads when its first word after the server's part is get, list, search, read, download, find,
+    query, fetch, view or show.
+25. A failed answer from the Repos part keeps the one before; the first ask of the Agents part fails, a later one
+    fills the list.
+26. With the defaults **All** shows as neither; a click on it then turns every row on.
+27. A named path is covered when it is a covered folder or inside one; a search with no path goes by the tab's
+    folder, so `Grep ~` asks.
+28. The note for a yes names a web fetch by its address and a web search by its words.
+29. A question for the user is never answered by a switch, and the page sees only its note.
+30. The shield is always shown on a workspace line, after New Folder, and follows the Agents part's switch without a
+    reload.
+31. When the Agents part does not answer, the tab says so, with **Retry**.
+32. A workspace's tab is named for it and headed `Permissions — /git`; it comes back after a reload only for a
+    workspace still listed.
