@@ -1,6 +1,6 @@
 # 108 — What agent tabs may do without asking, per folder
 
-A design, 2026-11-29, on the branch of note [106](106-repo-panel.md). Not built, and waiting for Sean's reading. Agentic Works' own Claude and Codex
+A design, 2026-11-29, on the branch of note [106](106-repo-panel.md). Sean approved it the same day ("let's start the work"); stage 1 is being built. Agentic Works' own Claude and Codex
 tabs stop asking before they edit, run commands, commit or push in the folders Sean keeps his repositories in. A
 switch per permission, for each workspace of the Repos sidebar and for each checkout, decides it; every switch starts
 on but one, sending, posting or changing in Jira, Confluence, Teams and the like, which keeps asking.
@@ -349,7 +349,23 @@ background; a question never waits for it.
 
 1. **The switches and a workspace's tab.** Keeping and deciding (Agents); Claude's callback answering by them; the
    shield button and the workspace's tab (Repos). Needs nothing from note 106's later stages, and ends the cards
-   Sean asked about.
+   Sean asked about. Being built from the plan `docs/superpowers/plans/2026-11-29-permissions-stage-1.md`. What
+   the plan settled *(builder's calls)*:
+   - The workspace's tab has the Claude column only, and its first line says "Claude tabs"; the Codex column comes
+     with stage 2, so no switch is drawn before it does anything.
+   - The Agents part learns the workspaces from the Repos part's command `gannet.workspaces` (the listed ones that
+     exist): at its start, when a Claude tab starts its agent, and in the background when its last answer is older
+     than 10 s. Until the first answer nothing is covered.
+   - The switches are kept in the Agents part's globalState under `perch.permissions`, by workspace path, only where
+     they differ from the default. A value there that is not switches makes every tab ask, and the tab says "The
+     switches could not be read, so every tab asks."; a change there writes a new value.
+   - The codebase search tool (`mcp__codebase__*`) is left to Claude Code, which allows it already. `BashOutput` and
+     `KillShell` are shell commands. An MCP tool's reading words are matched on the part of its name after the
+     server's, split on `_` and `-`, the server's own prefix (`jira_`, `confluence_`) skipped.
+   - A failure in deciding counts as no: the card shows.
+   - The shield is drawn only while the Agents part's switch (`agenticWorks.agents.enabled`) is on.
+   - A yes from a switch is the note `<tool> <file or command> — allowed (<workspace>)`, home as `~`, the command
+     cut at 60 characters. It does not mark the tab as wanting attention.
 2. **Codex.** A Codex tab's thread started with the folders and network, and taken up again on a change.
 3. **A checkout's Permissions section.** It needs note 106's links row and Settings page. When 106's stage 2 is not
    in yet, this stage builds the links row and the page, with the Permissions section only; search by meaning's
