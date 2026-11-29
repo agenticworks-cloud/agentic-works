@@ -60,54 +60,26 @@ function coverOf(p, workspaces, { asDir = false, realpath = fs.realpathSync } = 
   return best.w;
 }
 
-/** Words of one command segment, quotes removed. */
-function words(seg) {
-  const out = []; let cur = null; let q = '';
-  for (const c of seg) {
-    if (q) { if (c === q) q = ''; else cur += c; }
-    else if (c === '"' || c === "'") { q = c; cur = cur || ''; }
-    else if (/\s/.test(c)) { if (cur !== null) out.push(cur); cur = null; }
-    else cur = (cur || '') + c;
-  }
-  if (cur !== null) out.push(cur);
-  return out;
-}
+/**
+ * A command's words: quotes and backslashes dropped, so a quoted `sh -c` string's words count and `\rm` is rm; split on
+ * blanks and the shell's punctuation, `=` and `!` too, so `alias.p=push` and `'!rm …'` give their words up.
+ */
+const words = command => String(command || '').replace(/["'\\]/g, '').split(/[\s;&|(){}<>`=!]+/).filter(Boolean);
 
-/** Split on ; & && || | and newlines outside quotes. */
-function segments(command) {
-  const out = []; let cur = ''; let q = '';
-  for (const c of command) {
-    if (q) { if (c === q) q = ''; cur += c; }
-    else if (c === '"' || c === "'") { q = c; cur += c; }
-    else if (';&|\n'.includes(c)) { out.push(cur); cur = ''; }
-    else cur += c;
-  }
-  out.push(cur);
-  return out;
-}
-
-/** The kinds of thing a shell command does; always includes 'shell'. */
+/**
+ * The kinds of thing a shell command does; always includes 'shell'. Found in its words wherever they stand, as the page
+ * says: rm, rmdir or unlink (by basename) deletes; a git word followed later by commit or push commits or pushes. Asking
+ * too often (`git log --grep push`) is the accepted direction.
+ */
 function classifyCommand(command) {
   const kinds = new Set(['shell']);
-  for (const seg of segments(String(command || ''))) {
-    const w = words(seg);
-    let i = 0;
-    while (i < w.length) {
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i])) i++;
-      else if (['sudo', 'env', 'command'].includes(path.basename(w[i]))) { i++; while (w[i] && w[i].startsWith('-')) i++; }
-      else break;
-    }
-    if (i >= w.length) continue;
-    const first = path.basename(w[i]);
-    if (['rm', 'rmdir', 'unlink'].includes(first)) kinds.add('delete');
-    else if (first === 'git') {
-      i++;
-      while (i < w.length && w[i].startsWith('-')) i += (w[i] === '-C' || w[i] === '-c') ? 2 : 1;
-      const sub = w[i];
-      if (sub === 'commit') kinds.add('commit');
-      else if (sub === 'push') kinds.add('push');
-      else if (sub === 'rm') kinds.add('delete');
-    }
+  let git = false;
+  for (const w of words(command)) {
+    const name = path.basename(w);
+    if (['rm', 'rmdir', 'unlink'].includes(name)) kinds.add('delete');
+    if (name === 'git') git = true;
+    else if (git && w === 'commit') kinds.add('commit');
+    else if (git && w === 'push') kinds.add('push');
   }
   return kinds;
 }

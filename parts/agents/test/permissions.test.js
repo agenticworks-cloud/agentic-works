@@ -42,8 +42,9 @@ assert.deepStrictEqual([...P.classifyCommand('cd /git/other && git commit -m x &
 assert.deepStrictEqual([...P.classifyCommand('git -C /x push origin main')].sort(), ['push', 'shell']);
 assert.deepStrictEqual([...P.classifyCommand('rm -rf build; ls')].sort(), ['delete', 'shell']);
 assert.deepStrictEqual([...P.classifyCommand('git rm a.js')].sort(), ['delete', 'shell']);
-assert.deepStrictEqual([...P.classifyCommand('echo "git push"')].sort(), ['shell'], 'words in quotes are not commands');
+assert.deepStrictEqual([...P.classifyCommand('echo "git push"')].sort(), ['push', 'shell'], 'words in quotes count: asking too often is the accepted direction');
 assert.deepStrictEqual([...P.classifyCommand('npm test')], ['shell']);
+assert.deepStrictEqual([...P.classifyCommand('npm run format && git status && echo pushed')], ['shell'], 'whole words only');
 assert.deepStrictEqual([...P.classifyCommand('/bin/rm x')].sort(), ['delete', 'shell'], 'by basename');
 assert.deepStrictEqual([...P.classifyCommand('FOO=1 sudo git push')].sort(), ['push', 'shell'], 'leading words dropped');
 
@@ -85,6 +86,20 @@ assert.strictEqual(held(`${H}/code/widgets/a.js`).from, H, 'held up on a covered
 assert.strictEqual(held(undefined, shellOffIn(`${H}/code`)).from, H);
 assert.strictEqual(held(`${H}/code/widgets/a.js`, shellOffIn(`${H}/code`)), null, 'held up on a path whose workspace has the switch off');
 assert.strictEqual(held(H), null, 'held up on a workspace folder as a whole: a named path, not a tab\'s folder');
+// delete, commit and push are found in a command's words wherever they stand (the page: "Found in the command's words.")
+for (const [command, row] of [
+  ['(cd frontend && git push)', 'push'], ['{ git push; }', 'push'], ['! git push', 'push'], ['if x; then git push; fi', 'push'],
+  ['for f in *; do rm "$f"; done', 'delete'], ['timeout 60 git push origin main', 'push'], ['nohup git push &', 'push'],
+  ['time git commit -m x', 'commit'], ['exec git push', 'push'], ['out=$(git push 2>&1)', 'push'], ['`git push`', 'push'],
+  ['bash -c "git push"', 'push'], ["sh -c 'rm -rf build'", 'delete'], ['xargs -0 rm', 'delete'], ['find . -exec rm {} +', 'delete'],
+  ['sudo -u root rm x', 'delete'], ['git --git-dir .git push', 'push'], ['git --work-tree . commit', 'commit'],
+  ['\\rm -rf build', 'delete'], ['\\git push', 'push'], ['git -c alias.p=push p', 'push'], ["git -c alias.x='!rm -rf build' x", 'delete'],
+  ['git -c x=y push', 'push'], ['env X=1 git push', 'push'], ['command rm x', 'delete'], ['git rm x', 'delete'],
+]) {
+  const bash = (valuesOf) => P.decide({ tool: 'Bash', input: { command }, mode: 'default', workdir: `${H}/code/widgets` }, { workspaces: WS, valuesOf });
+  assert.ok(bash(on), `${command}: allowed with its rows on`);
+  assert.strictEqual(bash(() => ({ ...P.DEFAULTS, [row]: false })), null, `${command}: asks with ${row} off`);
+}
 // a link that does not resolve is not covered: where it leads is not known, and a Write through it makes its target
 const write = (p) => P.decide({ tool: 'Write', input: { file_path: p, content: 'x' }, mode: 'default', workdir: H }, ctx);
 assert.strictEqual(write(`${H}/code/widgets/setup`), null, 'a link to a file not there yet');
