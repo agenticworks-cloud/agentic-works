@@ -1578,6 +1578,25 @@ apply_icons() {  # the activity bar's icons and the vendor buttons on editor tit
   esac
 }
 
+open_own() {  # Linux, a first install (or root): Agentic Works' own VS Code, through the launcher, on --folder (note 107)
+  local -a args=()
+  [ -n "$FOLDER" ] && [ "$TRUST_FOLDER" = 1 ] && args+=(--disable-workspace-trust)
+  [ -z "$FOLDER" ] || args+=("$FOLDER")
+  if [ "$DRY_RUN" = 1 ]; then
+    printf "Would open Agentic Works' VS Code: \$ %s\n" "$(shell_words "$HOME/.local/bin/$SLUG" ${args[@]+"${args[@]}"})"
+  elif [ "$AS_ROOT" = 1 ]; then
+    printf 'Running as root, so VS Code is not opened. To start it: %s --no-sandbox\n' "${LAUNCHER:-$HOME/.local/bin/$SLUG}"
+  else
+    printf "Opening Agentic Works' VS Code.\n"
+    if [ -n "$LAUNCHER" ] && [ -x "$LAUNCHER" ]; then
+      run "$LAUNCHER" ${args[@]+"${args[@]}"}
+    else  # the launcher step was skipped or failed
+      code_cli ${args[@]+"${args[@]}"}
+    fi || { printf "VS Code didn't open; open Agentic Works from your applications.\n"; return 0; }
+    [ -z "$WINDOW_MARK" ] || : > "$WINDOW_MARK" 2>> "$LOG"
+  fi
+}
+
 open_vscode() {  # VS Code, after a first install only: a plain start, which brings back any windows it had; once the checklist is done; not as root, nor with --no-open or --dry-run
   skip_named open && return 0
   [ "$NO_OPEN" = 1 ] && return 0
@@ -1586,17 +1605,15 @@ open_vscode() {  # VS Code, after a first install only: a plain start, which bri
   find_code || [ "$DRY_RUN" = 1 ] || return 0
   if [ "$AS_ROOT" != 1 ] && [ "$AGENTIC_WORKS_FRESH" != 1 ]; then
     return 0  # an update or a repair: VS Code's windows stay as they are; the summary says when to reload them
+  elif [ "$OWN" = 1 ]; then
+    open_own
   elif [ "$DRY_RUN" = 1 ]; then
     printf 'Would open VS Code: $ %s\n' "$CODE"
   elif [ "$AS_ROOT" = 1 ]; then
-    if [ "$OWN" = 1 ]; then
-      printf 'Running as root, so VS Code is not opened. To start it: %s --no-sandbox --user-data-dir %s --extensions-dir %s --shared-data-dir %s\n' "$CODE" "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
-    else
-      printf 'Running as root, so VS Code is not opened; open it as yourself.\n'
-    fi
+    printf 'Running as root, so VS Code is not opened; open it as yourself.\n'
   else
     printf 'Opening VS Code.\n'
-    run code_cmd || printf "VS Code didn't open; open it from your applications.\n"
+    code_cli || printf "VS Code didn't open; open it from your applications.\n"
   fi
 }
 

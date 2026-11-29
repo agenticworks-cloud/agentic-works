@@ -1206,6 +1206,35 @@ class TestOwnVSCode(_Served):
         self.assertFalse(self.launcher().exists())
         self.assertFalse(self.own_root().exists())
 
+    # ---- opening it (Task 4)
+
+    def test_first_install_opens_through_the_launcher(self) -> None:
+        folder = self.tmp / "works"
+        folder.mkdir()
+        mark = self.tmp / "mark"
+        rc, out = self.run_pipe(self.own_env(), "--folder", str(folder), "--trust-folder", "--window-mark", str(mark))
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"Opening Agentic Works' VS Code.", out)
+        self.assertEqual(self.raw_log()[-1], f"code {self.folders(self.own_root())} --disable-workspace-trust {folder}")
+        self.assertTrue(mark.exists())
+
+    def test_rerun_opens_nothing(self) -> None:
+        env = self.own_env(CODE_EXTENSIONS=INSTALLED)
+        rc, out = self.run_pipe(env)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([l for l in self.raw_log() if l == f"code {self.folders(self.own_root())}"], [])
+        self.assertNotIn("Opening", out)
+
+    def test_root_message(self) -> None:
+        rc, out = self.run_sourced(self.own_env(), 'id() { echo 0; }; main')
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"Running as root, so VS Code is not opened. To start it: {self.launcher()} --no-sandbox\n", out)
+
+    def test_dry_run_open(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"Would open Agentic Works' VS Code: $ {self.launcher()}\n", out)
+
     def test_bad_name_and_icon(self) -> None:
         (self.tmp / "not.png").write_text("text")
         for args in (("--name", ""), ("--name", "a/b"), ("--icon", str(self.tmp / "not.png")),
