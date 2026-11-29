@@ -54,7 +54,9 @@ assert.deepStrictEqual([...P.classifyCommand('FOO=1 sudo git push')].sort(), ['p
 
 // tools
 assert.deepStrictEqual(P.rowsFor('Edit', { file_path: '/a' }), { rows: ['edit'], path: '/a' });
-assert.deepStrictEqual(P.rowsFor('Grep', { pattern: 'x' }), { rows: ['read'], path: null });
+assert.deepStrictEqual(P.rowsFor('Grep', { pattern: 'x' }), { rows: ['read'], path: null, search: true });
+assert.deepStrictEqual(P.rowsFor('Glob', { pattern: '/git/w/**/*.js' }), { rows: ['read'], path: null, search: true, base: '/git/w' }, 'an absolute pattern names its folder');
+assert.strictEqual(P.rowsFor('Glob', { pattern: 'a/../b/*' }), null, 'a `..` segment: its reach is not known');
 // the path named is the tool's own field; a file tool that names none asks
 assert.strictEqual(P.rowsFor('NotebookEdit', { notebook_path: '/n.ipynb', file_path: '/a' }).path, '/n.ipynb');
 assert.strictEqual(P.rowsFor('Edit', { file_path: '/a', path: '/b', notebook_path: '/c' }).path, '/a');
@@ -131,6 +133,26 @@ assert.strictEqual(named('Edit', { file_path: '~/.ssh/id' }), null, '~ is home, 
 assert.strictEqual(named('Edit', { file_path: ` ${H}/.ssh/id` }), null, 'a path is trimmed, as Claude Code trims it');
 assert.strictEqual(named('Edit', { file_path: '~/code/widgets/a.js' }).from, `${H}/code`, 'a covered path under ~');
 assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'cat x' }, mode: 'default', workdir: H, blockedPath: '~/.ssh/id' }, { ...ctx, home: H }), null, 'the path Claude Code is held up on, read the same way');
+// a search over a folder that is, or holds, another listed workspace asks: it would reach past that workspace's switches
+const search = (tool, input, workspaces = WS) => P.decide({ tool, input, mode: 'default', workdir: `${H}/code/widgets` }, { workspaces, valuesOf: on, home: H });
+assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code` }), null, 'Grep over a listed workspace');
+assert.strictEqual(search('Grep', { pattern: 'x', path: '~/code' }), null, 'named from ~');
+assert.strictEqual(search('LS', { path: `${H}/code` }), null, 'LS too');
+assert.strictEqual(search('Glob', { pattern: '*.js', path: `${H}/code` }), null, 'Glob too');
+assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code` }, [H, `${H}/code/widgets`]), null, 'over a folder holding one');
+assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code/widgets` }).from, `${H}/code`, 'a folder holding none');
+// a name starting with two dots is a name, not a way up: the deepest workspace still decides
+assert.strictEqual(P.coverOf(`${H}/code/..odd/x.js`, WS), null, 'a dot name in ~/code, not a folder of ~');
+// a Glob pattern that names its folder (absolute, or from ~) is judged by its fixed part, as a search; a `..` segment asks
+assert.strictEqual(search('Glob', { pattern: `${H}/.ssh/*` }), null, 'an absolute pattern into a dot folder');
+assert.strictEqual(search('Glob', { pattern: '~/.ssh/*' }), null, 'one from ~');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/**/*.js` }), null, 'one over a listed workspace');
+assert.strictEqual(search('Glob', { pattern: '/etc/*', path: `${H}/code/widgets` }), null, 'with a path as well: both must be covered');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/widgets/**/*.js` }).from, `${H}/code`, 'its fixed part covered');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/widgets/a.js` }).from, `${H}/code`, 'no wildcard: the folder it names');
+assert.strictEqual(search('Glob', { pattern: '../../.ssh/*' }), null, 'a `..` segment');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/widgets/*/../../../.ssh/*` }), null, 'a `..` after a wildcard');
+assert.strictEqual(search('Glob', { pattern: 'src/**/*.ts' }).from, `${H}/code`, 'a relative pattern: the tab\'s folder, as before');
 const asHome = (file_path) => P.decide({ tool: 'Write', input: { file_path }, mode: 'default', workdir: H }, { ...ctx, home: H });
 assert.strictEqual(asHome(`${H}/Library/LaunchAgents/x.plist`), null, 'Library, with ~ listed');
 assert.strictEqual(asHome(`${H}/library/LaunchAgents/x.plist`), null, 'Library in any case: macOS folds it');

@@ -45,9 +45,10 @@ function inside(parent, child) {
 /**
  * The workspace whose switches decide for p, as written in `workspaces`, or null.
  * asDir: p is a tab's working folder (a workspace itself counts); else p is a path a tool names.
+ * search: p is a folder a search reaches into; one that is or holds a listed workspace would reach past its switches.
  * home: its own dot folders and Library (~/.ssh, ~/Library/LaunchAgents) are never covered, whichever workspace holds them.
  */
-function coverOf(p, workspaces, { asDir = false, realpath = fs.realpathSync, home = os.homedir() } = {}) {
+function coverOf(p, workspaces, { asDir = false, search = false, realpath = fs.realpathSync, home = os.homedir() } = {}) {
   const real = place(p, realpath);
   if (real === null) return null;
   const own = inside(place(home, realpath) || path.resolve(home), real);
@@ -56,9 +57,9 @@ function coverOf(p, workspaces, { asDir = false, realpath = fs.realpathSync, hom
   for (const w of workspaces) {
     const rw = place(w, realpath);
     if (rw === null) continue;
-    const rel = path.relative(rw, real);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
-    if (rel === '' && !asDir) continue;
+    if (search && inside(real, rw) !== null) return null;
+    const rel = inside(rw, real);   // `..odd` is a name, not a way up
+    if (rel === null || (rel === '' && !asDir)) continue;
     if (!best || rw.length > best.rw.length) best = { w, rw, rel };
   }
   if (!best) return null;
@@ -109,13 +110,31 @@ function mcpRow(tool) {
 }
 
 /**
- * The rows a tool call needs and the path it names, or null when switches never answer it. A search naming no path goes
- * by the tab's folder; a file tool naming no file of its own asks.
+ * The folder an absolute or `~/` Glob pattern searches, as Claude Code splits it: the part before the first segment
+ * holding *, ?, [ or {, or the folder of a pattern with none. Null for a pattern of the search's own folder; false for
+ * one with a `..` segment, whose reach is not known.
+ */
+function globBase(pattern) {
+  if (typeof pattern !== 'string') return null;
+  const segs = pattern.split('/');
+  if (segs.includes('..')) return false;
+  if (!path.isAbsolute(pattern) && !pattern.startsWith('~/')) return null;
+  const i = segs.findIndex(s => /[*?[{]/.test(s));
+  return (i === -1 ? segs.slice(0, -1) : segs.slice(0, i)).join('/') || '/';
+}
+
+/**
+ * The rows a tool call needs and the path it names, or null when switches never answer it. A search (`search`) naming no
+ * path goes by the tab's folder; Glob's own folder (`base`) is judged too. A file tool naming no file of its own asks.
  */
 function rowsFor(tool, input) {
   input = input || {};
   const field = PATH_FIELD[tool], v = field && input[field], named = typeof v === 'string' && v.trim() ? v : null;
   if (field && !named && !SEARCH_TOOLS.has(tool)) return null;
+  if (SEARCH_TOOLS.has(tool)) {
+    const base = tool === 'Glob' ? globBase(input.pattern) : null;
+    return base === false ? null : { rows: ['read'], path: named, search: true, ...(base ? { base } : {}) };
+  }
   if (READ_TOOLS.has(tool)) return { rows: ['read'], path: named };
   if (EDIT_TOOLS.has(tool)) return { rows: ['edit'], path: named };
   if (tool === 'Bash') return { rows: [...classifyCommand(input.command)], path: null };
@@ -138,13 +157,12 @@ function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, value
   const on = w => !!w && r.rows.every(id => valuesOf(w)[id] === true);
   // a path as Claude Code reads it, so that the one judged is the one acted on: trimmed, `~` and `~/…` from home
   const at = p => { const s = p.trim(); return s === '~' ? home : s.startsWith('~/') ? path.join(home, s.slice(2)) : path.resolve(workdir, s); };
-  const from = r.path
-    ? coverOf(at(r.path), workspaces, opts)
-    : coverOf(workdir, workspaces, { ...opts, asDir: true });
-  if (!on(from)) return null;
-  if (blockedPath !== undefined && blockedPath !== null
-    && !on(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, opts) : null)) return null;
-  return { from, rows: r.rows };
+  // every folder the call names is covered, else the tab's folder is; the first decides the note
+  const named = [r.path, r.base].filter(Boolean);
+  const from = named.length ? named.map(p => coverOf(at(p), workspaces, { ...opts, search: !!r.search }))
+    : [coverOf(workdir, workspaces, { ...opts, asDir: true })];
+  if (blockedPath !== undefined && blockedPath !== null) from.push(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, opts) : null);
+  return from.every(on) ? { from: from[0], rows: r.rows } : null;
 }
 
 /** One line for the transcript: what was let through and by which workspace. */
