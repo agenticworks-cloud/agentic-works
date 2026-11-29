@@ -42,6 +42,8 @@ class AsyncQueue {
  * @param {{bedrock: boolean, aws?: {region?: string, profile?: string}}} [opts.backend]  a backend of this tab's own (API / Bedrock, or the
  *   subscription or an Anthropic API key), as the process's settings, whatever the window's file says; on Bedrock, the region and profile
  * @param {{command: string, args: string[], env?: object}} [opts.search]  the codebase search MCP server (src/codeIndex.js)
+ * @param {(tool: string, input: object) => ({from: string, rows: string[]} | null)} [opts.autoAllow]  the tab's permission switches: a
+ *   non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a throw, asks as usual. Never asked of a question.
  */
 class ClaudeAgent {
   constructor(opts) {
@@ -132,6 +134,11 @@ class ClaudeAgent {
    * open) stays on the page; a "no" on it stops nothing, since whatever runs by then is not what it asked about.
    */
   async _ask(toolName, input, { suggestions, signal }) {
+    if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function') {
+      let by = null;
+      try { by = this.opts.autoAllow(toolName, input); } catch (_) { /* a failing switch asks, as before */ }
+      if (by) { this.emit({ kind: 'allowed', tool: toolName, input, from: by.from }); return { behavior: 'allow', updatedInput: input }; }
+    }
     const id = randomUUID();
     if (toolName === 'AskUserQuestion' && input && Array.isArray(input.questions)) this.emit({ kind: 'question', id, questions: input.questions });
     else this.emit({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) });

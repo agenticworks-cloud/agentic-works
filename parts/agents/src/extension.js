@@ -16,7 +16,7 @@ const { CodeIndex } = require('./codeIndex');
 const { resolveProgram, sdkCodex, sdkClaude, terminalRun } = require('./binaries');
 const codexAuth = require('./codexAuth');
 const Gateway = require('./gateway');
-const { createPermissionsHost, ROWS: PERMISSION_ROWS } = require('./permissions');
+const { createPermissionsHost, describeAllowed, ROWS: PERMISSION_ROWS } = require('./permissions');
 const { checkKey, probeBaseUrls } = require('./gatewayCheck');
 const KeyCommand = require('./keyCommand');
 const KEY_ALREADY_RUNNING = 'A key is already being fetched; wait for it to finish.';
@@ -899,6 +899,9 @@ class Session {
         if (ev.images && this.thumbs.length) { const t = this.thumbs.shift(); if (t.some(Boolean)) ev.thumbs = t; this.keep(t); }
         if (!this.titled) { const name = ev.text.replace(/\s+/g, ' ').trim().slice(0, 28); if (name) { this.title = name; this.titled = true; this.view.sendTabs(); this.view.persist(); } }   // a message that is only an image names nothing
         this.history.push(ev); break;
+      case 'allowed':   // the tab's switches answered: a note in the transcript, not a card, and nothing to attend to
+        ev = { kind: 'note', text: describeAllowed(ev.tool, ev.input, ev.from, require('os').homedir()) };
+        this.history.push(ev); break;
       case 'permission': case 'question':
         if (!this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
         this.history.push(ev); break;
@@ -954,7 +957,10 @@ class Session {
         // profile and region Connect Claude saved
         backend: !gw && !pinned && this.own ? (this.own === 'api' ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
+        // this.mode is read at each question, so a change to plan answers null at once
+        autoAllow: (tool, input) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir() }),
       });
+      this.view.permissions.refresh();   // the Repos part's workspaces, for the next question; never waited for
     } else {
       const search = this.view.codeSearch();
       this.search = search ? JSON.stringify(search.args) : '';

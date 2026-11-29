@@ -169,5 +169,24 @@ const refusals = (async () => {
     const refused = { query: { renameSession: async () => { throw new Error('refused'); } }, alive: true, sessionId: 's-1' };
     await assert.rejects(ClaudeAgent.prototype.rename.call(refused, 'x'), /refused/, 'a refusal is the caller\'s to handle');
   }
+  // a tool the tab's switches allow is answered without a card: a note says so. Not constructed (that starts the process): _ask on a plain object.
+  {
+    const events = []; let asked = 0;
+    const mk = (autoAllow) => ({ opts: { askPermission: async () => { asked++; return { decision: 'allow' }; }, autoAllow }, emit: (e) => events.push(e), _stop: async () => {} });
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const ask = (a, tool, input) => ClaudeAgent.prototype._ask.call(a, tool, input, {});
+    const a = mk((t) => (t === 'Edit' ? { from: '/git', rows: ['edit'] } : null));
+    assert.deepStrictEqual(await ask(a, 'Edit', { file_path: '/git/w/a.js' }), { behavior: 'allow', updatedInput: { file_path: '/git/w/a.js' } });
+    assert.strictEqual(asked, 0, 'no card'); assert.ok(events.some((e) => e.kind === 'allowed' && e.from === '/git'));
+    assert.ok(!events.some((e) => e.kind === 'permission'), 'no permission event');
+    await ask(a, 'Bash', { command: 'ls' }); assert.strictEqual(asked, 1, 'not allowed: the card');
+    const q = { questions: [{ question: 'x', options: [] }] };
+    const b = mk(() => ({ from: '/git', rows: [] }));
+    b.opts.askPermission = async () => ({ decision: 'deny' });
+    await ask(b, 'AskUserQuestion', q); assert.ok(events.some((e) => e.kind === 'question'), 'a question is never answered by a switch');
+    await ask(b, 'AskUserQuestion', {}); assert.ok(!events.some((e) => e.kind === 'allowed' && e.tool === 'AskUserQuestion'), 'nor one that is malformed');
+    const c = mk(() => { throw new Error('x'); });
+    await ask(c, 'Edit', { file_path: '/a' }); assert.strictEqual(asked, 2, 'a throw asks');
+  }
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });
