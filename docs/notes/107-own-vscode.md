@@ -133,7 +133,8 @@ Settled while writing this note (Claude's calls, for Sean to check):
   Linux the installer always sets up a VS Code of its own; on macOS it stays as 1.1.18 until the Mac check.
 - **Folders on Linux:** `${XDG_DATA_HOME:-~/.local/share}/agentic-works/<slug>/` with `data`, `extensions` and
   `shared`. The slug is the name in lowercase, each run of other characters a dash ("Acme Works" → `acme-works`).
-  The name follows the old profile-name rule (letters, digits, spaces, dots, dashes, underscores; up to 40).
+  The name follows the old profile-name rule (letters, digits, spaces, dots, dashes, underscores; up to 40), with a
+  letter or digit in it (final review: `--name _` had no folder name).
 - **The launcher on Linux** is `~/.local/bin/<slug>` (`agentic-works` with no name), with `~/.local/bin` put on the
   PATH as the Claude step already does. If the `code` written into it is gone, it takes the first `code` on the PATH
   that isn't Cursor's, else says VS Code isn't installed. `--print-folders` prints `data=`, `extensions=` and
@@ -154,8 +155,14 @@ Settled while writing this note (Claude's calls, for Sean to check):
   `<root>/bin/code`, a two-line script that runs the launcher, and the settings step puts that folder first on the
   PATH of Agentic Works' own terminals: `"terminal.integrated.env.linux": {"PATH": "<root>/bin:${env:PATH}"}`, in its
   own settings only, added when absent like the other keys. The installer hands the folder to the helper in the
-  environment (`AGENTIC_WORKS_TERMINAL_BIN`). The launcher, looking for VS Code again, never takes that `code`. Not
+  environment (`AGENTIC_WORKS_TERMINAL_BIN`). Neither the installer (a rerun from that terminal) nor the launcher,
+  looking for VS Code again, takes any name's `…/agentic-works/*/bin/code` for VS Code (the final review found the
+  loop it made). Not
   covered: a shell start-up file that puts another folder with a `code` in it before that one.
+- **A command that is already there.** The launcher step writes `~/.local/bin/<slug>` only when it is missing or
+  written by the installer; anything else (`--name Claude` meeting Claude Code's command) is `✗ Launcher: … is
+  another command; run the installer with another --name`. So a company whose own command is called like the slug
+  (`acme-works` for "Acme Works") puts its command elsewhere or names it otherwise (final review).
 - **Not built:** an uninstall. Removing the two folders, the launcher and the icon is enough; the note says how when
   it is built.
 

@@ -274,7 +274,9 @@ Design: note 107. On Linux every run sets Agentic Works up in a VS Code of its o
   `code` on the PATH, never its own `bin/code`; else "VS Code isn't installed"), `--print-folders` (`data=`,
   `extensions=`, `shared=`); `<root>/bin/code`, which runs it; the desktop entry
   `~/.local/share/applications/<slug>.desktop`, its icon `--icon`'s PNG, else Agentic Works' own from its newest
-  installed extension, else `vscode`. `~/.local/bin` goes on the PATH as for Claude. Files are written only when they
+  installed extension, else `vscode`. `~/.local/bin` goes on the PATH as for Claude. A `~/.local/bin/<slug>` the installer
+  didn't write is left alone: `✗ Launcher: … is another command; run the installer with another --name`. No
+  `…/agentic-works/*/bin/code` is ever taken for VS Code. Files are written only when they
   differ: `✓ Launcher (<slug> and its icon)` or `(already)`.
 - **Settings** also adds `terminal.integrated.env.linux` with `<root>/bin` first on the PATH, so `code` in its
   terminals opens in it.

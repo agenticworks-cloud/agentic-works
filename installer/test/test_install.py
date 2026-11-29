@@ -1191,6 +1191,29 @@ class TestOwnVSCode(_Served):
         self.assertEqual(result.returncode, 1, result)
         self.assertIn(b"VS Code isn't installed", result.stderr)
 
+    def test_rerun_from_its_own_terminal(self) -> None:
+        """Rerun where <root>/bin is first on the PATH (its own terminal): the launcher keeps VS Code's own `code`."""
+        env = self.own_env()
+        rc, out = self.run_pipe(env, "--no-open")
+        self.assertEqual(rc, 0, out)
+        written = self.launcher().read_text()
+        shim = self.own_root() / "bin"
+        rc, out = self.run_pipe({**env, "PATH": f"{shim}:{env['PATH']}"}, "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(f"code={shim}/code", self.launcher().read_text())
+        self.assertEqual(self.launcher().read_text(), written)
+        self.assertIn("  ✓ Launcher (already)", out)
+
+    def test_launcher_never_replaces_another_command(self) -> None:
+        mine = "#!/bin/sh\necho mine\n"
+        other = self.launcher("acme-works")
+        other.parent.mkdir(parents=True)
+        other.write_text(mine)
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"  ✗ Launcher: {other} is another command; run the installer with another --name", out)
+        self.assertEqual(other.read_text(), mine)
+
     def test_icon_from_flag_and_from_extension(self) -> None:
         icon = self.tmp / "mine.png"
         icon.write_bytes(self.PNG)
@@ -1257,7 +1280,7 @@ class TestOwnVSCode(_Served):
 
     def test_bad_name_and_icon(self) -> None:
         (self.tmp / "not.png").write_text("text")
-        for args in (("--name", ""), ("--name", "a/b"), ("--icon", str(self.tmp / "not.png")),
+        for args in (("--name", ""), ("--name", "a/b"), ("--name", "_"), ("--name", ". -"), ("--icon", str(self.tmp / "not.png")),
                      ("--icon", str(self.tmp / "missing.png"))):
             with self.subTest(args=args):
                 rc, out = self.run_pipe(self.own_env(), *args)

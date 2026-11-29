@@ -324,7 +324,7 @@ set_own_folders() {  # on Linux: Agentic Works' own VS Code's folders, for NAME 
   fi
   OWN=1
   SLUG=$(slug_of "$NAME")
-  OWN_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/agentic-works/$SLUG"
+  OWN_ROOT="$OWN_HOME/$SLUG"
   OWN_DATA="$OWN_ROOT/data" OWN_EXT="$OWN_ROOT/extensions" OWN_SHARED="$OWN_ROOT/shared"
   CODE_DATA=""  # as root too: the own folders are what VS Code's CLI is given
   [ "$DRY_RUN" = 1 ] || mkdir -p "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
@@ -340,12 +340,23 @@ is_cursor() {  # true when $1, or what it links to, lives in a Cursor folder: Cu
 }
 
 CURSOR_CODE=""  # a `code` on the PATH that opens Cursor, passed over
+OWN_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agentic-works"  # every name's own VS Code is in a folder in it (note 107)
+
+is_own_code() {  # $1 = a `code`: true when it is an Agentic Works VS Code's <root>/bin/code, never VS Code itself
+  local r
+  r=$(readlink -f "$1" 2> /dev/null) || r=$1
+  case "$1" in "$OWN_HOME"/*/bin/code) return 0 ;; esac
+  case "$r" in "$OWN_HOME"/*/bin/code) return 0 ;; esac
+  return 1
+}
+
 find_code() {  # sets CODE to VS Code's CLI; false when VS Code isn't installed. A Cursor `code` is never taken for it.
   local c found=""
   CURSOR_CODE=""
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     if is_cursor "$c"; then [ -n "$CURSOR_CODE" ] || CURSOR_CODE=$c; continue; fi
+    is_own_code "$c" && continue  # an Agentic Works VS Code's own terminal: its bin/code runs a launcher, not VS Code
     found=$c; break
   done <<EOF_CODE
 $(type -ap code 2> /dev/null)
@@ -1040,7 +1051,7 @@ launcher_text() {  # the launcher script: the code found now, written in; if tha
   printf '#!/usr/bin/env bash\n'
   printf "# %s: Agentic Works' own VS Code, on folders of its own (written by agentic-works-install; note 107)\n" "$NAME"
   printf 'code=%q\ndata=%q\next=%q\nshared=%q\n' "$CODE" "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
-  printf 'own_code=%q\n' "$OWN_ROOT/bin/code"  # the `code` of its own terminals, which runs this
+  printf 'own=%q\n' "$OWN_HOME"  # its bin/code, and any other name's, runs a launcher: never taken for VS Code
   cat <<'EOF_LAUNCHER'
 if [ "${1:-}" = --print-folders ]; then
   printf 'data=%s\nextensions=%s\nshared=%s\n' "$data" "$ext" "$shared"
@@ -1051,7 +1062,7 @@ if [ ! -x "$code" ]; then  # VS Code moved: another `code` on the PATH, never Cu
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     r=$(readlink -f "$c" 2> /dev/null) || r=$c
-    [ "$c" != "$own_code" ] && [ "$r" != "$own_code" ] || continue
+    case "$c|$r" in "$own"/*/bin/code\|*|*\|"$own"/*/bin/code) continue ;; esac
     case "$(printf '%s %s' "$c" "$r" | tr '[:upper:]' '[:lower:]')" in */cursor*) continue ;; esac
     code=$c
     break
@@ -1108,6 +1119,10 @@ ensure_launcher() {
       cat "$icon_src" > "$icon" 2>> "$LOG" || { step_end failed "couldn't write $icon"; return 0; }
       changed=1
     fi
+  fi
+  if [ -e "$LAUNCHER" ] && ! grep -q "written by agentic-works-install" "$LAUNCHER" 2> /dev/null; then
+    step_end failed "$LAUNCHER is another command; run the installer with another --name"
+    return 0
   fi
   launcher_now=$(launcher_text)
   desktop_now=$(desktop_text "$icon")
@@ -1753,8 +1768,8 @@ parse_args() {
         TEAMS_APP=$2
         shift ;;
       --name)
-        [ $# -ge 2 ] && profile_name_ok "$2" || {
-          printf "agentic-works-install: --name needs a name: letters, digits, spaces, dots, dashes, underscores; up to 40\n" >&2
+        [ $# -ge 2 ] && profile_name_ok "$2" && [ -n "$(slug_of "$2")" ] || {  # a letter or digit: its folders' name
+          printf "agentic-works-install: --name needs a name: letters, digits, spaces, dots, dashes, underscores; up to 40; a letter or digit in it\n" >&2
           exit 2
         }
         NAME=$2
