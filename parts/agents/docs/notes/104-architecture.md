@@ -171,6 +171,19 @@ and every tab in it is Perch's (`lockGroup`). The only group is locked
 too: VS Code honours a lock there as well, and opens the file in a new
 group beside it.
 
+`workbench.action.lockEditorGroup` locks the group VS Code has active
+when it runs the command, not the one the host looked at. So the host
+locks only when the tab API shows the active group's active tab to be
+the panel's own, in the panel's column. A panel is active as soon as it
+is made, before VS Code has put it in a group and told the tab API,
+which until then calls active the group from before. Up to 1.1.19 the
+host locked then, and a Claude tab opened from Get started locked Get
+started's group. Closed, that group stayed, empty
+(`workbench.editor.closeEmptyGroups` off) and locked, and a Teams chat
+opened past it into a third column (Sean, 2026-11-29). A new session's
+own group is locked by `autoLockGroups`, or by the host when the tab is
+next shown.
+
 VS Code never takes a lock off by itself. A group locked for sessions
 that later took files, and then lost its sessions, stayed locked with
 only files in it, and a file opened from the Explorer went past it into

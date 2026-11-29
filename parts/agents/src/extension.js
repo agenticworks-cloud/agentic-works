@@ -2666,11 +2666,18 @@ class PerchView {
   /**
    * An editor group that holds only sessions is locked, as a terminal's is: VS Code opens a file in the group that was
    * last used, which after a message is this one, and a locked group is passed over for the one beside it.
+   *
+   * The command locks the group VS Code has active when it runs it, so the group looked at must be the panel's: its
+   * active tab this panel's, in its column. A panel is active as soon as it is made, before VS Code has put it in a
+   * group and told the tab API, which until then calls active the group from before; locking then locked that group,
+   * Get started's say, which once emptied stayed locked (Sean, 2026-11-29: a Teams chat opened into a third column).
    */
-  lockGroup() {
+  lockGroup(panel) {
     if (cfg('lockGroup') === false) return;
     const g = vscode.window.tabGroups && vscode.window.tabGroups.activeTabGroup;
     if (!g || !g.tabs || !g.tabs.length || !g.tabs.every(isPerchTab)) return;
+    const a = g.activeTab, col = panel && panel.viewColumn;
+    if (!panel || !a || tabName(a.label) !== tabName(panel.title) || (typeof col === 'number' && col > 0 && g.viewColumn !== col)) return;
     Promise.resolve(vscode.commands.executeCommand('workbench.action.lockEditorGroup')).catch(() => { /* an older VS Code */ });
   }
 
@@ -2769,8 +2776,8 @@ class PerchView {
     const icon = tabIcon(s.kind, this.companyIcons()); if (icon) panel.iconPath = icon;
     this.mount(panel.webview);
     panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg, s.id));
-    panel.onDidChangeViewState(() => { if (panel.active) this.lockGroup(); if (panel.visible) this.refreshTicketProjects(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } });
-    if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(); });
+    panel.onDidChangeViewState(() => { if (panel.active) this.lockGroup(panel); if (panel.visible) this.refreshTicketProjects(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } });
+    if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(panel); });
     // closing the editor tab closes the session, unless the tab is going away for another reason (a move, or shutdown)
     panel.onDidDispose(() => { if (this.panels.get(s.id) !== entry) return; this.panels.delete(s.id); if (!this.closing && this.get(s.id) && s.location === 'editor') this.closeSession(s.id); });
     this.persist();
