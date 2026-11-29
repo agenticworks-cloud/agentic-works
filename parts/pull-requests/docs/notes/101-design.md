@@ -95,8 +95,11 @@ One line per PR:
   full title on hover.
 - The **action**: a link whose text and click depend on the state (table
   below).
-- `↗` opens the PR on github.com. So does a click anywhere else on the line
-  outside its links *(Sean, 2026-11-19)*.
+- `↗` opens the PR on github.com. A click anywhere else on the line outside
+  its links opens the PR's page in its repo's tab in the main window, with
+  **Open its chat** there *(Sean, 2026-11-28; [note 106](../../../../docs/notes/106-repo-panel.md))*.
+  It first opened the PR on github.com *(Sean, 2026-11-19)*, then the chat
+  that made the PR (Where a PR was made, below).
 - Account: when more than one `gh` account is in use, a small tag shows
   which account authored the PR *(builder's call)*.
 
@@ -438,7 +441,11 @@ PR was made, and clicking it should open that chat rather than GitHub (`↗` sta
 transcript path and when it was recorded. A local find says "Found on this machine ({host})". With neither:
 "No Claude chat found for this PR".
 
-**A click on the line** (outside its links) calls `perch.openPrSession({ url, session, cwd, transcript })`:
+**Opening the chat** calls `perch.openPrSession({ url, session, cwd, transcript })`. Since 2026-11-28 a click on the
+line (outside its links) opens the PR's page through the Repos part's `gannet.openRepoPanel`, and **Open its chat**
+on that page does this; the click does it only when the Repos part does not show the tab (not running, failing, or
+answering anything but `'shown'`). For that page the PRs part answers `kestrel.repoPulls`, `kestrel.pullPage`,
+`kestrel.pullAct` and `kestrel.openPullChat` ([note 106](../../../../docs/notes/106-repo-panel.md)).
 - perch switches to the tab holding that session, or resumes the session in a new tab in its own folder;
 - nothing is sent;
 - if this machine doesn't have the chat (it was made on the other machine, or never in Claude), or perch

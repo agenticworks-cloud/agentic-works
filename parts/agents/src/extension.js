@@ -1,4 +1,6 @@
 'use strict';
+// files a link opens in VS Code's own viewer rather than as text (an SVG stays text, as VS Code opens it)
+const BINARY_VIEW = /\.(png|jpe?g|gif|webp|bmp|ico|pdf)$/i;
 const vscode = require('vscode');
 const { randomBytes, randomUUID } = require('crypto');
 const { ClaudeAgent } = require('./claudeAgent');
@@ -213,6 +215,12 @@ const WEBVIEW_FILES = [
   { viewType: 'jay.page', command: 'jay.activePageFile', label: 'Confluence page' },
 ];
 let front = null, frontFile = null;   // the WEBVIEW_FILES entry in front, and the file it answered
+// A file can also be shown by a custom editor, which is no text editor either: a Markdown file opened rendered (VS Code's
+// preview as the tab's editor), an image. Its tab names the file, so it is the active file from the time its tab is in
+// front, while its group still shows that tab. It has no cursor and no selection.
+let shownFile = null;
+/** The file on disk a tab shows in a custom editor (its input has the file's uri and the editor's viewType), or null. */
+const customFile = (t) => { const i = t && t.input; return i && typeof i.viewType === 'string' && i.uri && i.uri.scheme === 'file' && i.uri.fsPath ? i.uri.fsPath : null; };
 // jay's Jira ticket keys, which the pages make links of: a project, and a key in it (note 108)
 const TICKET_PROJECT = /^[A-Z][A-Z0-9_]+$/;
 const TICKET_KEY = /^([A-Z][A-Z0-9_]+)-\d+$/;
@@ -222,12 +230,19 @@ function siteOrigin(v) {
   try { const u = new URL(String(v)); return typeof v === 'string' && u.protocol === 'https:' && !u.username && !u.password ? u.origin : null; } catch (e) { return null; }
 }
 function watchEditors(context) {
-  const note = (ed) => { if (ed && ed.document && ed.document.uri.scheme === 'file') { lastFile = ed.document.uri.fsPath; front = null; frontFile = null; } };
+  const note = (ed) => { if (ed && ed.document && ed.document.uri.scheme === 'file') { lastFile = ed.document.uri.fsPath; front = null; frontFile = null; shownFile = null; } };
   note(vscode.window.activeTextEditor);
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(note));
   const tg = vscode.window.tabGroups;
+  // as Perch starts, the tab in front is read as the text editor in front is: no event tells of a tab already there
+  const seen = customFile(tg && tg.activeTabGroup && tg.activeTabGroup.activeTab);
+  if (seen) shownFile = seen;
   const tabs = () => {
     const g = tg && tg.activeTabGroup, t = g && g.activeTab, vt = t && t.input && t.input.viewType;
+    const shown = customFile(t);
+    if (shown) { shownFile = shown; front = null; frontFile = null; }
+    // no longer the tab any group shows (another tab in front of it, or closed): off the screen, as a text file can be
+    else if (shownFile && !((tg && tg.all) || []).some((x) => customFile(x.activeTab) === shownFile)) shownFile = null;
     // a viewType is reported with a prefix (mainThreadWebview-jay.ticket), hence endsWith
     const hit = vt && WEBVIEW_FILES.find((w) => String(vt).endsWith(w.viewType));
     if (hit && hit !== front) { front = hit; frontFile = null; }
@@ -249,15 +264,18 @@ function contextEditor() {
 }
 /** `base`: the folder the tab's agent runs in, to which the file's path is relative. */
 function ideContext(base = cwd()) {
+  const path = require('path');
   if (front && frontFile) {
-    const path = require('path');
     return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile) };
+  }
+  const within = (abs) => { const r = path.relative(base, abs); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : abs; };
+  if (shownFile) {
+    const file = within(shownFile);
+    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file) };
   }
   const ed = contextEditor();
   if (!ed || !ed.document || ed.document.uri.scheme !== 'file') return null;
-  const path = require('path');
-  const abs = ed.document.uri.fsPath, r = path.relative(base, abs);
-  const file = r && !r.startsWith('..') && !path.isAbsolute(r) ? r : abs;
+  const file = within(ed.document.uri.fsPath);
   const sel = ed.selection, lang = ed.document.languageId || '';
   const lines = ['', '', '<ide_context>', `Active file: ${file}` + (lang ? ` (${lang})` : '')];
   let tag = path.basename(file);     // the transcript's tag: the name, not the path; the agent gets the path
@@ -3089,10 +3107,13 @@ class PerchView {
     const hit = (path.isAbsolute(file) ? [file] : roots.map((r) => path.join(r, file))).find((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } });
     if (!hit) { vscode.window.showWarningMessage(`Perch: ${file} is not a file in this workspace.`); return; }
     try {
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(hit));
       // beside the sessions, not among them: in the first group that is not theirs
       const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isPerchTab));
-      await vscode.window.showTextDocument(doc, Object.assign({ viewColumn: other ? other.viewColumn : vscode.ViewColumn.Beside }, from ? { selection: new vscode.Range(from - 1, 0, to - 1, 0) } : {}));
+      const viewColumn = other ? other.viewColumn : vscode.ViewColumn.Beside;
+      // an image or a PDF is not text, which openTextDocument refuses: VS Code opens it as the Explorer would
+      if (BINARY_VIEW.test(hit)) { await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(hit), { viewColumn }); return; }
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(hit));
+      await vscode.window.showTextDocument(doc, Object.assign({ viewColumn }, from ? { selection: new vscode.Range(from - 1, 0, to - 1, 0) } : {}));
     } catch (e) { vscode.window.showWarningMessage(`Perch: ${file} could not be opened. ${e.message}`); }
   }
 
@@ -3496,7 +3517,7 @@ async function confirmStop() {
 // in the same process (Agentic Works switching Perch on again) starts as after a reload.
 function deactivate() {
   current = null;
-  lastFile = null; front = null; frontFile = null;
+  lastFile = null; front = null; frontFile = null; shownFile = null;
 }
 
 module.exports = { activate, deactivate, confirmStop };

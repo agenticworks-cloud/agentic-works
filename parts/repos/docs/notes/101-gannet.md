@@ -4,6 +4,7 @@ Built, 2026-11-25 (0.1.0); Workspaces built, 2026-11-25 (0.2.0); 0.3.0 (owners, 
 Built on `main` with no PR (the first commits of a new repo); the build plan was last present at `0569daa`.
 Workspaces were also built on `main` with no PR; their plan was last present at `701cd3b`.
 0.3.0 was also built on `main` with no PR; its plan was last present at `6022bdf`.
+The changes of 2026-11-28 are in Agentic Works' [note 104](../../../../docs/notes/104-gannet.md).
 
 ## Intent
 
@@ -178,6 +179,8 @@ GANNET
   account can reach. *(Sean: "per owner")* Recent per owner works as before (repos used in Gannet first, then
   this machine's checkouts by local activity, then GitHub's recently pushed list), filtered to that owner, at most
   10.
+  *(2026-11-28: the row reads **...**, and its tooltip says All repos; this note still calls it All repos:
+  [note 104](../../../../docs/notes/104-gannet.md#dots))*
 - **This machine's checkouts rank ahead of GitHub's pushed order (0.5.6).** *(Sean: "i have been mostly working on
   security-tools repo. why doesn't it show up as recent?" — in an organization, other people's pushes filled
   the 10.)* After the repos used in Gannet come the repos checked out on this machine that GitHub lists, most
@@ -355,12 +358,19 @@ GITHUB                               [+ account] [⟳]
   obvious" and "the add a new folder that's shown is to add another workspace, right?")* A thin line separates it from the owners. *(Sean: "a little configuration panel on top")* The
   rules are 0.3.0's: a git repo is refused, removing deletes nothing, the list is per machine. *(builder's calls on
   the layout)*
+  *(2026-11-28: the rows have no Reveal button; the button always shown reads **Create New Local Repo Folder…**;
+  and two section headers, **Workspaces** and **GitHub**, stand in place of the thin line: Agentic Works'
+  [note 104](../../../../docs/notes/104-gannet.md))*
 - **Reveal** shows the directory in VS Code's Explorer when it is one of the window's folders or inside one (seclab's
   `~`); otherwise in the system's file manager. A remote window (Remote-SSH) has no file manager to open, so there a
   directory outside the window's folders has no Reveal button, and the panel redraws its buttons when the window's
   folders change. *(Sean: "reveal in file manager does not do anything" on seclab; he chose "Explorer, else hide")*
+  *(2026-11-28: the button is gone from the workspace rows, so nothing in the panel asks for this:
+  [note 104](../../../../docs/notes/104-gannet.md#reveal))*
 - **Below, the owners are the top-level rows,** with everything under them as 0.3.0's tree: an owner's
   recent repos, then All repos; under a repo its checkouts, folders and files; the same labels, descriptions, tooltips and expanded-at-start rules. *(Sean)*
+- **Sticky scroll** *(2026-11-28)*: while the tree is scrolled, the parents of the row at the top stay pinned over
+  it, as in VS Code's Explorer: [note 104](../../../../docs/notes/104-gannet.md#sticky-scroll).
 - **Icons:**
   - folders have none, only the expand arrow; *(Sean, as in 0.3.0)*
   - every file has the same generic file icon, in the arrow's column, so files line up under the folders'
@@ -396,6 +406,10 @@ GITHUB                               [+ account] [⟳]
   already checked out it is **Check Out Another Copy**, which runs the same Check Out: the quick pick of workspaces,
   with the next free folder name and Other folder…. *(Sean: "even if the repo is already checked out, the checkout
   icon should show up to checkout as a different folder"; 0.4.0 first had it only on repos not checked out)*
+- **PRs** (a small window, 2026-11-28) shows on hover on every repo row, the rows pinned at the top included, unless
+  the PRs part's switch is off. It opens the repo's tab in the main window: the repo's open PRs, and a page for
+  reading one. *(Sean: "on repo line, can we add one more icon"; the tab, its rules and its later stages are in note
+  [106](../../../../docs/notes/106-repo-panel.md))*
 - **Hide Owner** (a closed-eye button on hover, *Sean: "can we have an eye icon instead?"*, or right-click; on an
   organization or another owner, the rows shown `via <account>`) leaves that owner
   out under every account, matched without case, and adds it to the `repos.hiddenOwners` setting; the

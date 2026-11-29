@@ -23,10 +23,11 @@ const { GannetSidebar } = require('../src/sidebar.js');
     assert.ok(view.webview.html.includes('Content-Security-Policy'));
     assert.ok(view.webview.html.includes('/ext/media/page.js'));
     await view._send({ type: 'ready' });
-    assert.deepStrictEqual(view._posted[0], { type: 'workspaces', items: [{ path: gh, label: '~/github', missing: false, reveal: true }, { path: gone, label: '~/gone', missing: true, reveal: false }] }, 'a missing directory is never revealed');
-    assert.strictEqual(view._posted[1].type, 'rows');
-    assert.strictEqual(view._posted[1].parent, null);
-    const owner = view._posted[1].rows[0];
+    assert.deepStrictEqual(view._posted[0], { type: 'features', panel: true }, 'first, so the first rows drawn have their buttons');
+    assert.deepStrictEqual(view._posted[1], { type: 'workspaces', items: [{ path: gh, label: '~/github', missing: false }, { path: gone, label: '~/gone', missing: true }] }, 'no reveal flag: the rows have no Reveal');
+    assert.strictEqual(view._posted[2].type, 'rows');
+    assert.strictEqual(view._posted[2].parent, null);
+    const owner = view._posted[2].rows[0];
     assert.strictEqual(owner.label, 'co-e');
     await view._send({ type: 'expand', id: owner.id });
     assert.strictEqual(view._posted.at(-1).parent, owner.id);
@@ -40,7 +41,7 @@ const { GannetSidebar } = require('../src/sidebar.js');
     assert.strictEqual(view._posted.length, n);
     assert.strictEqual(rec.executed.length, ran);
     // a click runs the item's own command with its own arguments
-    const sean = view._posted[1].rows.find((r) => r.label === 'seanahn');
+    const sean = view._posted[2].rows.find((r) => r.label === 'seanahn');
     await view._send({ type: 'expand', id: sean.id });
     const seanKids = view._posted.at(-1).rows;
     const perchRow = seanKids.find((r) => r.label === 'perch');
@@ -56,8 +57,9 @@ const { GannetSidebar } = require('../src/sidebar.js');
     assert.strictEqual(rec.executed.at(-1).args[0].repo.fullName, 'seanahn/' + repoRemote.label);
     await view._send({ type: 'ws', act: 'remove', path: gh });
     assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.removeWorkspace', args: [{ path: gh }] });
+    const ranBefore = rec.executed.length;
     await view._send({ type: 'ws', act: 'reveal', path: gh });
-    assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.revealWorkspace', args: [{ path: gh }] });
+    assert.strictEqual(rec.executed.length, ranBefore, 'the panel no longer reveals a workspace');
     await view._send({ type: 'ws', act: 'add' });
     assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.addWorkspace', args: [] });
     // a right-click's context names the row
@@ -192,6 +194,47 @@ const { GannetSidebar } = require('../src/sidebar.js');
       await v._send({ type: 'act', act: 'addRecent', id: rHub.id });
       await v._send({ type: 'act', act: 'removeRecent', id: rZeta.id });
       assert.strictEqual(rec.executed.length, ran, 'nothing else');
+    }
+    // the repo's tab: a repo line's button opens it with the line's repo and account; the PRs part's switch says
+    // whether the page draws the button, on ready and whenever it changes
+    {
+      const lee = { login: 'lee' };
+      const acme = { kind: 'owner', owner: 'acme', account: lee, own: false };
+      const widgets = { kind: 'repo', place: 'recent', account: lee, repo: { fullName: 'acme/widgets', name: 'widgets', owner: 'acme' } };
+      const small = {
+        onDidChangeTreeData: () => {},
+        getTreeItem: (n) => ({ label: n.owner || n.repo.name, collapsibleState: n.kind === 'owner' ? 1 : 0, contextValue: n.kind === 'owner' ? 'owner' : 'repo-remote' }),
+        getChildren: async (n) => (!n ? [acme] : n === acme ? [widgets] : []),
+      };
+      const sb = new GannetSidebar({ vscode, tree: small, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext') });
+      vscode.window.registerWebviewViewProvider('gannet.panel', sb);
+      const v = vscode._resolveView('gannet.panel');
+      await v._send({ type: 'ready' });
+      assert.deepStrictEqual(v._posted[0], { type: 'features', panel: true }, 'the PRs part on, its default');
+      const [rAcme] = v._posted.at(-1).rows;
+      await v._send({ type: 'expand', id: rAcme.id });
+      const [rWidgets] = v._posted.at(-1).rows;
+      await v._send({ type: 'act', act: 'panel', id: rWidgets.id });
+      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.openRepoPanel', args: [{ repo: 'acme/widgets', account: 'lee' }] });
+      const ran = rec.executed.length;
+      await v._send({ type: 'act', act: 'panel', id: rAcme.id });
+      await v._send({ type: 'act', act: 'panel', id: 'nope' });
+      assert.strictEqual(rec.executed.length, ran, 'only a repo line opens a repo tab');
+      const aw = vscode.workspace.getConfiguration('agenticWorks');
+      await aw.update('pullRequests.enabled', false);
+      assert.deepStrictEqual(v._posted.at(-1), { type: 'features', panel: false }, 'the switch changed: posted again');
+      const n = v._posted.length;
+      await v._send({ type: 'ready' });
+      assert.deepStrictEqual(v._posted[n], { type: 'features', panel: false }, 'ready, with the PRs part off');
+      await aw.update('pullRequests.enabled', true);
+      assert.deepStrictEqual(v._posted.at(-1), { type: 'features', panel: true });
+      const m = v._posted.length;
+      await vscode.workspace.getConfiguration('editor').update('fontSize', 13);
+      assert.strictEqual(v._posted.length, m, 'another setting: nothing');
+      sb.dispose();
+      await aw.update('pullRequests.enabled', false);
+      assert.strictEqual(v._posted.length, m, 'disposed with the sidebar');
+      await aw.update('pullRequests.enabled', true);
     }
     console.log('SIDEBAR OK');
   } finally { fx.cleanup(); }

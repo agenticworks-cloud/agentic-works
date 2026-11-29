@@ -1040,7 +1040,7 @@ window.close();
   tabs6();
   assert.deepStrictEqual([foot(0), foot(1)], [null, null], 'nothing is said while nothing is done');
   const kids = [...p6.$$('.pane')[0].children].map((n) => [n.className, n.hidden]);
-  assert.deepStrictEqual(kids, [['pinned', true], ['log', false], ['work', true], ['subs', true], ['subs mx', true], ['subs mx ix', true], ['subs mx pu', true]], 'under the transcript, above the message; over it only the pinned prompt, hidden until a prompt scrolls off; the sub-agents\' table hidden until a turn has some, and the session\'s usage, the index and the vendor\'s usage until the footer opens them');
+  assert.deepStrictEqual(kids, [['pinned', true], ['log', false], ['dock', true], ['work', true], ['subs', true], ['subs mx', true], ['subs mx ix', true], ['subs mx pu', true]], 'under the transcript, above the message, after the dock of prompts waiting on the user; over it only the pinned prompt, hidden until a prompt scrolls off; the sub-agents\' table hidden until a turn has some, and the session\'s usage, the index and the vendor\'s usage until the footer opens them');
 
   tabs6({ busy: true, busySince: Date.now() - 75000 });
   assert.deepStrictEqual([foot(0), foot(1)], [['work', 'Working…', '1m 15s'], null], 'each tab for itself');
@@ -1657,6 +1657,54 @@ window.close();
     move(rn, tp.d.body);
     assert.strictEqual(rn.title, 'Rename this session now');
     tp.w.close();
+  }
+
+  // ---- a prompt waiting on the user is docked above the message box, where output that follows cannot carry it off
+  // (Sean, 2026-11-28: "if there are other agents running, the question just flows up away")
+  {
+    const pd = page(ICONS);
+    const T = (o) => pd.host({ type: 'tabs', tabs: [tab(Object.assign({ id: 'a', kind: 'claude', title: 'A' }, o))], active: 'a' });
+    const e = (x) => pd.host({ type: 'event', sid: 'a', ev: x });
+    T({ busy: true, busySince: Date.now() });
+    const pane = pd.$$('.pane')[0], log = pane.querySelector('.log'), dock = pane.querySelector('.dock');
+    const inDock = () => [...dock.children].map((n) => n.className);
+    pd.$('#input').focus();
+    e({ kind: 'text', text: 'before' });
+    e({ kind: 'permission', id: 'p1', tool: 'Bash', input: { command: 'ls' }, hasSuggestions: false });
+    assert.deepStrictEqual([dock.hidden, inDock()], [false, ['msg perm']], 'the prompt is in the dock');
+    assert.strictEqual(log.querySelectorAll('.perm').length, 0, 'not in the transcript');
+    const held = log.querySelector('.msg.waiting');
+    assert.ok(held && held.textContent.includes('Waiting for your answer'), 'its place in the transcript says it waits');
+    assert.strictEqual(pd.d.activeElement, pd.$('#input'), 'it does not take the keyboard from the message box');
+    // a sub-agent's output keeps coming: it goes into the transcript, and the prompt stays where it is
+    for (let i = 0; i < 5; i++) e({ kind: 'text', text: 'sub-agent says ' + i });
+    e({ kind: 'question', id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] });
+    assert.deepStrictEqual(inDock(), ['msg perm', 'msg ask'], 'several wait together, oldest first');
+    assert.strictEqual(log.lastElementChild.className, 'msg status waiting');
+    // answered, it goes back to its own place in the transcript, settled
+    dock.querySelector('.perm button').click();
+    assert.deepStrictEqual(inDock(), ['msg ask']);
+    const back = log.querySelector('.msg.status:not(.waiting)');
+    assert.strictEqual(back.previousElementSibling.textContent, 'before', 'where it was asked, not at the end');
+    assert.strictEqual(log.querySelectorAll('.waiting').length, 1, 'its placeholder is gone');
+    dock.querySelector('.ask .opt').click(); dock.querySelector('.ask .btns .primary').click();
+    assert.deepStrictEqual([dock.hidden, inDock()], [true, []], 'nothing waits: the dock is gone');
+    assert.strictEqual(log.querySelectorAll('.waiting').length, 0);
+    assert.strictEqual(log.querySelectorAll('.ask.done').length, 1);
+    // a prompt left unanswered when its turn ends (stopped) goes back to the transcript as it was, buttons and all
+    e({ kind: 'permission', id: 'p2', tool: 'Bash', input: { command: 'rm x' }, hasSuggestions: false });
+    T({ busy: false });
+    assert.deepStrictEqual([dock.hidden, log.querySelectorAll('.waiting').length], [true, 0]);
+    assert.strictEqual(log.lastElementChild.className, 'msg perm', 'back in its place, still answerable');
+    // Codex's question asked without waiting is waiting on the user after the turn too: it stays docked
+    T({ busy: true, busySince: Date.now() });
+    e({ kind: 'question', id: 'cq', async: true, questions: [{ question: 'Q?', options: [] }] });
+    T({ busy: false });
+    assert.deepStrictEqual(inDock(), ['msg ask']);
+    // a cleared transcript leaves nothing docked
+    e({ kind: 'clear' });
+    assert.deepStrictEqual([dock.hidden, inDock()], [true, []]);
+    pd.w.close();
   }
   console.log('PAGE OK');
 })().catch((e) => { console.error('PAGE FAILED:', e.stack || e.message); process.exit(1); });

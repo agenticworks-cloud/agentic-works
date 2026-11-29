@@ -193,6 +193,28 @@ test('update branch updates in place; after a refusal it hands the agent the pro
   assert.deepStrictEqual(sent, ['update PR acme/widgets#1 with its base branch (https://github.com/acme/widgets/pull/1)']);
 });
 
+test('act does what the page\'s link does', async () => {
+  const { sent, merged, updated, failedSet, ui, panel } = setup([pr(1), pr(2, { mergeable: 'CONFLICTING' }), pr(3, { mergeState: 'BEHIND' }), pr(4, blocked), pr(5, { unresolvedThreads: 2 })]);
+  assert.strictEqual(await panel.act(U(1), 'action'), true);
+  assert.deepStrictEqual(merged, [U(1)]);
+  assert.strictEqual(await panel.act(U(2), 'action'), true);
+  assert.deepStrictEqual(sent, [`resolve the merge conflicts on PR acme/widgets#2 (${U(2)})`]);
+  assert.strictEqual(await panel.act(U(3), 'action'), true);
+  assert.deepStrictEqual(updated, [U(3)]);
+  failedSet.add(U(3));
+  assert.strictEqual(await panel.act(U(3), 'action'), true);
+  assert.deepStrictEqual(updated, [U(3)], 'a failed update is not tried again');
+  assert.strictEqual(sent[1], `update PR acme/widgets#3 with its base branch (${U(3)})`);
+  assert.strictEqual(await panel.act(U(4), 'action'), true);
+  assert.deepStrictEqual(ui.opened, [U(4)]);
+  assert.strictEqual(await panel.act(U(5), 'extra'), true);
+  assert.strictEqual(sent[2], `check the unresolved review comments on PR acme/widgets#5 (${U(5)})`);
+  assert.strictEqual(await panel.act(U(1), 'extra'), false, 'no second link');
+  assert.strictEqual(await panel.act(U(1), 'open'), false);
+  assert.strictEqual(await panel.act(U(9), 'action'), false, 'not a row');
+  assert.deepStrictEqual(merged, [U(1)]);
+});
+
 test('busy text names what is in flight', () => {
   const { busySet, kinds, panel, last } = setup([pr(1, { mergeState: 'BEHIND' }), pr(2)]);
   assert.strictEqual(last().rows[0].busyText, null);
@@ -203,7 +225,7 @@ test('busy text names what is in flight', () => {
   assert.strictEqual(by(2).busyText, 'merging…');
 });
 
-test('rows carry ready and where the PR was made; a click opens the chat, else GitHub', async () => {
+test('rows carry ready and where the PR was made; with no repo tab a click opens the chat, else GitHub', async () => {
   const { vscode, ui } = install();
   delete require.cache[require.resolve('../src/panel')];
   const { PanelProvider } = require('../src/panel');
@@ -229,12 +251,12 @@ test('rows carry ready and where the PR was made; a click opens the chat, else G
   assert.deepStrictEqual(by(2).origin, ['No Claude chat found for this PR (no record on the PR, none on this machine).']);
   assert.deepStrictEqual([...new Set(wanted)].sort(), [U(2), U(3)].sort(), 'only PRs with no record are looked up locally');
 
-  view.webview._receive({ type: 'chat', url: U(1) });
+  view.webview._receive({ type: 'pull', url: U(1) });
   await new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(opened[0], { url: U(1), session: 'sess-rec-1', cwd: '/home/dev/widgets', transcript: '/t/rec.jsonl' });
   assert.deepStrictEqual(ui.opened, [], 'the chat opened: no browser');
   answer = 'none';
-  view.webview._receive({ type: 'chat', url: U(2) });
+  view.webview._receive({ type: 'pull', url: U(2) });
   await new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(opened[1], { url: U(2) });
   assert.strictEqual(ui.opened.length, 1, 'no chat: GitHub instead');
@@ -264,7 +286,7 @@ function chatSetup(rows, { openAnswer = 'tab', perch = true } = {}) {
   ui.providers['kestrel.prs'] = panel;
   const view = ui.resolveView();
   view.webview._receive({ type: 'ready' });
-  return { view, sent, opened };
+  return { view, sent, opened, ui };
 }
 const flush3 = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); };
 const CR = (url) => `check only the blocking review comments ([severe] or critical) on PR acme/widgets#1 (${url}) and fix those; leave the minor ones`;
@@ -303,4 +325,46 @@ test('the extra link goes to the PR\'s chat too', async () => {
   view.webview._receive({ type: 'extra', url: U(1) });
   await flush3();
   assert.strictEqual(opened[0].fill, 'check the unresolved review comments on PR acme/widgets#1 (https://github.com/acme/widgets/pull/1)');
+});
+
+const SHOW = 'gannet.openRepoPanel';
+
+test('a line click opens the PR in its repo\'s tab', async () => {
+  const { view, opened, ui } = chatSetup([pr(1)]);
+  const asked = [];
+  ui.extraHandlers[SHOW] = async (spec) => { asked.push(spec); return 'shown'; };
+  view.webview._receive({ type: 'pull', url: U(1) });
+  await flush3();
+  assert.deepStrictEqual(asked, [{ repo: 'acme/widgets', number: 1, account: 'octo-dev' }]);
+  assert.deepStrictEqual(opened, [], 'not the chat');
+  assert.deepStrictEqual(ui.opened, [], 'not the browser');
+});
+
+test('with the Repos part not there, failing, or not showing the tab, the click does what it did', async () => {
+  for (const handler of [null, async () => { throw new Error('command failed'); }, async () => undefined, async () => 'none']) {
+    const a = chatSetup([pr(1)], { openAnswer: 'none' });
+    if (handler) a.ui.extraHandlers[SHOW] = handler;
+    a.view.webview._receive({ type: 'pull', url: U(1) });
+    await flush3();
+    assert.deepStrictEqual(a.opened, [{ url: U(1) }], 'the chat is looked for');
+    assert.deepStrictEqual(a.ui.opened, [U(1)], 'no chat: GitHub');
+    const b = chatSetup([pr(1)], { openAnswer: 'tab' });
+    if (handler) b.ui.extraHandlers[SHOW] = handler;
+    b.view.webview._receive({ type: 'pull', url: U(1) });
+    await flush3();
+    assert.deepStrictEqual(b.opened, [{ url: U(1) }]);
+    assert.deepStrictEqual(b.ui.opened, [], 'the chat opened: no browser');
+  }
+});
+
+test('a Repos part switched off after the window started', async () => {
+  const { view, opened, ui } = chatSetup([pr(1)]);
+  ui.extraHandlers[SHOW] = async () => 'shown';
+  view.webview._receive({ type: 'pull', url: U(1) });
+  await flush3();
+  assert.deepStrictEqual(opened, []);
+  delete ui.extraHandlers[SHOW];
+  view.webview._receive({ type: 'pull', url: U(1) });
+  await flush3();
+  assert.deepStrictEqual(opened, [{ url: U(1) }], 'asked at the click, not from a list read once');
 });

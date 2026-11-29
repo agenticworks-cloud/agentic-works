@@ -749,6 +749,46 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
     }
 
+    // a file shown by a custom editor is no text editor either: a Markdown file opened rendered (VS Code's preview as the
+    // tab's editor), an image. Its tab names the file, so that file is the active one while its group shows that tab
+    {
+      const NOTE = path.join(process.cwd(), 'docs', 'notes', '102-installer.md');
+      const rendered = (file, scheme = 'file') => ({ label: path.basename(file), input: { uri: { scheme, fsPath: file }, viewType: 'vscode.markdown.preview.editor' } });
+      const perchTab = { label: 'Perch', input: { viewType: 'mainThreadWebview-perch.session' } };
+      const show = async (groups, active) => { m.ui.groups = groups; m.ui.group = () => active; await tabsChanged(); };
+      // a click into a group already open: no tab opens or closes, and VS Code reports the groups changed, not the tabs
+      const focus = async (active) => { m.ui.group = () => active; for (const f of m.ui.listeners.groups) f({ changed: [active], opened: [], closed: [] }); await flush(); };
+      const ask = async (text) => { v2.fire({ type: 'send', sid: x, text }); await flush(); return cx.sent.pop(); };
+      m.ui.editor = undefined; m.ui.visible = [];
+      const middle = { viewColumn: 1, activeTab: rendered(NOTE), tabs: [rendered(NOTE)] };
+      await show([middle], middle);
+      assert.strictEqual(await ask('what does this note say?'), 'what does this note say?\n\n<ide_context>\nActive file: ' + path.join('docs', 'notes', '102-installer.md') + '\n</ide_context>', 'a Markdown file opened rendered is the active file: its path, and no cursor');
+      assert.strictEqual(v2.events(x).filter((e) => e.kind === 'user').pop().tag, '102-installer.md');
+      const right = { viewColumn: 2, activeTab: perchTab, tabs: [perchTab] };
+      await show([middle, right], right);
+      assert(/\nActive file: docs\/notes\/102-installer\.md\n<\/ide_context>$/.test(await ask('still the note?')), 'clicking into a Perch tab beside it to write does not change that');
+      m.ui.editor = editor(path.join(process.cwd(), 'src', 'a.js'), 'javascript', '', sel(0, 0, 0, 0)); for (const f of m.ui.listeners.editor) f(m.ui.editor);
+      assert(/\nActive file: src\/a\.js \(javascript\)\nCursor: line 1\n/.test(await ask('the file now')), 'a text file focused after it takes over, though the note is still on screen');
+      m.ui.editor = undefined; for (const f of m.ui.listeners.editor) f(undefined); m.ui.visible = [];
+      await focus(middle);
+      assert(/\nActive file: docs\/notes\/102-installer\.md\n/.test(await ask('the note again')), 'in front again (a click back into its group), it is the active file again');
+      // the most recently active wins between it and a page another part names a file for
+      m.ui.answers = { 'chirp.activeConversationFile': () => CHIRP };
+      const teams = { viewColumn: 3, activeTab: { label: 'PlatOps Team Chat', input: { viewType: 'mainThreadWebview-chirp.conversation' } }, tabs: [] };
+      await show([middle, right, teams], teams);
+      assert(/Active file: .*4b3a\.teams \(Teams conversation\)/.test(await ask('teams now')), 'a Teams conversation in front after the note wins');
+      await focus(middle);
+      assert(/\nActive file: docs\/notes\/102-installer\.md\n/.test(await ask('and the note')), 'and the note in front after it wins again');
+      m.ui.answers = undefined;
+      const other = { label: 'Other', input: { viewType: 'mainThreadWebview-other.view' } };
+      await show([{ viewColumn: 1, activeTab: other, tabs: [rendered(NOTE), other] }, right], right);
+      assert.strictEqual(await ask('covered'), 'covered', 'once its group shows another tab, it is not attached');
+      const remote = { viewColumn: 1, activeTab: rendered('/acme/site/README.md', 'gannet'), tabs: [] };
+      await show([remote, right], remote);
+      assert.strictEqual(await ask('remote'), 'remote', 'a file that is not on disk (a repo read from GitHub) is not attached, as an unsaved editor is not');
+      m.ui.groups = undefined; m.ui.group = undefined; m.ui.visible = undefined;
+    }
+
     // the context is read when the message is written, not when a queued message finally starts
     m.ui.editor = editor(path.join(process.cwd(), 'one.js'), 'javascript', 'ONE', sel(0, 0, 0, 3));
     v2.fire({ type: 'send', sid: x, text: 'hold it' });
@@ -3334,6 +3374,19 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a file opened from an answer goes beside the sessions too
     m.ui.group = null; m.perch.openTarget('src/extension.js'); await flush(); await flush();
     assert.deepStrictEqual(m.ui.columns, [-2], 'with no other group, a new one beside');
+    // an image is not text: it opens in VS Code's own preview, beside the sessions too (Sean, 2026-11-28: "clicking
+    // preview link does not work"; openTextDocument refused a .png with "cannot open file")
+    {
+      const fs = require('fs'), path = require('path'), os = require('os');
+      const png = path.join(os.tmpdir(), `perch-open-${process.pid}.png`);
+      fs.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const shown = m.ui.opened.length;
+      m.perch.openTarget(png); await flush(); await flush();
+      const last = m.ui.executedWith.at(-1);
+      assert.deepStrictEqual([last[0], last[1].fsPath, last[2]], ['vscode.open', png, { viewColumn: -2 }], 'VS Code opens it as it would from the Explorer');
+      assert.strictEqual(m.ui.opened.length, shown, 'not as a text document');
+      fs.unlinkSync(png);
+    }
     m.perch.dispose();
   }
 
@@ -4921,6 +4974,40 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     p.fire({ type: 'send', sid: x.id, text: 'fresh start' }); await flush();
     assert.strictEqual(created[created.length - 1].sent.pop(), 'fresh start', 'the file focused before the stop is forgotten, as after a reload');
     again.dispose(); m.ui.visible = undefined;
+  }
+  // a file a custom editor shows (a Markdown file opened rendered) is held by the module too: forgotten with the stop; and
+  // as Perch starts, read from the tab in front, as the text editor in front is
+  {
+    const path = require('path');
+    const NOTE = path.join(process.cwd(), 'docs', 'notes', '102-installer.md');
+    const note = { label: '102-installer.md', input: { uri: { scheme: 'file', fsPath: NOTE }, viewType: 'vscode.markdown.preview.editor' } };
+    const other = { label: 'Other', input: { viewType: 'mainThreadWebview-other.view' } };
+    const shows = (tab) => { const g = { viewColumn: 1, activeTab: tab, tabs: [tab] }; return g; };
+    const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
+    m.commands['perch.newClaude'](); await flush();
+    // switched off as Agentic Works does it: asked first (a turn may be running), the subscriptions disposed, deactivate
+    let context = m.context;
+    const stop = async () => { m.ui.answers = ['Stop']; assert.strictEqual(await m.ext.confirmStop(), true); m.ui.answers = []; for (const d of context.subscriptions.splice(0)) d.dispose(); await m.ext.deactivate(); };
+    // on again, and a message written in its tab: what the agent is sent
+    const startAndAsk = async (text) => {
+      context = Object.assign({}, m.context, { subscriptions: [] });
+      const again = m.ext.activate(context);
+      const x = again.sessions[0]; x.ide = true;
+      const p = m.ui.panels.filter((q) => !q.disposed)[0]; p.fire({ type: 'ready' }); await flush();
+      p.fire({ type: 'send', sid: x.id, text }); await flush();
+      return created[created.length - 1].sent.pop();
+    };
+    m.ui.editor = undefined; m.ui.visible = [];
+    const g = shows(note); m.ui.groups = [g]; m.ui.group = () => g;
+    for (const f of m.ui.listeners.tabs) f({ changed: [], opened: [], closed: [] });   // the note in front, rendered
+    await stop();
+    const g2 = shows(other); m.ui.groups = [g2]; m.ui.group = () => g2;                  // closed while Perch was off
+    assert.strictEqual(await startAndAsk('after the stop'), 'after the stop', 'the rendered file in front before the stop is forgotten, as after a reload');
+    await stop();
+    m.ui.groups = [g]; m.ui.group = () => g;                                            // in front as Perch starts
+    assert.strictEqual(await startAndAsk('what is in front?'), 'what is in front?\n\n<ide_context>\nActive file: ' + path.join('docs', 'notes', '102-installer.md') + '\n</ide_context>', 'a rendered file in front as Perch starts is the active file, as a text editor in front is');
+    await stop();
+    m.ui.groups = undefined; m.ui.group = undefined; m.ui.visible = undefined;
   }
 
   // ---- off at startup inside Agentic Works: VS Code restores the editor tab while Perch is off, and Agentic Works' serializer closes

@@ -176,7 +176,8 @@ function buildManifest(root) {
   if (fs.existsSync(ownFile)) {
     const own = readJson(ownFile);
     for (const k of Object.keys(own)) {
-      if (!(KNOWN_POINTS.has(k) || AGENTIC_WORKS_ONLY.has(k)) || NO_PATHS.has(k)) throw new Error(`agentic-works.contributes.json contributes ${k}, which build-manifest.js does not merge`);
+      // a setting's default merges as a part's does; settings themselves do not: `configuration` is generated below
+      if (!(KNOWN_POINTS.has(k) || AGENTIC_WORKS_ONLY.has(k)) || k === 'configuration') throw new Error(`agentic-works.contributes.json contributes ${k}, which build-manifest.js does not merge`);
     }
     for (const c of own.commands || []) claim('command', c.command, 'agenticWorks');
     merge(contributes, own, 'agentic-works.contributes.json contributes');

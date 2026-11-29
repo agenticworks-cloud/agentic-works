@@ -21,15 +21,18 @@
     'file-submodule': svg('<path d="M4 1.5h5l3 3v10H4z"/><path d="M6.5 9.5h3M6.5 11.5h3"/>'),
     repo: svg('<path d="M4.5 1.5h8v11h-8a1.5 1.5 0 00-1.5 1.5V3a1.5 1.5 0 011.5-1.5z"/><path d="M3 14a1.5 1.5 0 011.5-1.5h8v2h-8A1.5 1.5 0 013 14z"/>'),
     cloud: svg('<path d="M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.6-.4 2.8 2.8 0 01.2 5.6"/><path d="M8 8v6M5.8 11.8L8 14l2.2-2.2"/>'),
-    'folder-opened': svg('<path d="M1.5 3.5h4l1.5 1.5h6v8h-11.5z"/>'),
     close: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
     add: svg('<path d="M8 3v10M3 8h10"/>'),
-    'new-folder': svg('<path d="M1.5 3.5h4l1.5 1.5h7.5v8h-13z"/><path d="M8 7.5v4M6 9.5h4"/>'),
+    // new-folder and folder: from @vscode/codicons (© Microsoft, CC BY 4.0), as VS Code draws them
+    'new-folder': svg('<path fill-rule="evenodd" clip-rule="evenodd" d="M14.5 2H7.71l-.85-.85L6.51 1h-5l-.5.5v11l.5.5H7v-1H1.99V6h4.49l.35-.15.86-.86H14v1.5l-.001.51h1.011V2.5L14.5 2zm-.51 2h-6.5l-.35.15-.86.86H2v-3h4.29l.85.85.36.15H14l-.01.99zM13 16h-1v-3H9v-1h3V9h1v3h3v1h-3v3z"/>', true),
+    folder: svg('<path d="M14.5 3H7.71l-.85-.85L6.51 2h-5l-.5.5v11l.5.5h13l.5-.5v-10L14.5 3zm-.51 8.49V13h-12V7h4.49l.35-.15.86-.86H14v1.5l-.01 4zm0-6.49h-6.5l-.35.15-.86.86H2v-3h4.29l.85.85.36.15H14l-.01.99z"/>', true),
     'eye-closed': svg('<path d="M3.5 6.5c1.2 1.4 2.7 2.1 4.5 2.1s3.3-.7 4.5-2.1"/><path d="M5 8.1l-.8 1.1M7 8.6l-.3 1.3M9 8.6l.3 1.3M11 8.1l.8 1.1"/>'),
     eye: svg('<path d="M3.5 8c1.2-2 2.7-3 4.5-3s3.3 1 4.5 3c-1.2 2-2.7 3-4.5 3s-3.3-1-4.5-3z"/><circle cx="8" cy="8" r="1.4"/>'),
     loading: svg('<path d="M8 2a6 6 0 106 6"/>'),
     pin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>'),
     unpin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>'),
+    // a repo's tab: a small window, a box with a bar under its top edge
+    panel: svg('<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 5.5h12"/>'),
   };
   // All repos: two of the codicon cats, one behind and above the other
   ICONS.repos = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">${CAT('9.5 1')}${CAT('0 9.5')}</svg>`;
@@ -66,7 +69,9 @@
     recent: `<button class="act" data-act="removeRecent" title="Remove from Recent">${ICONS.unpin}</button>`,
   })[placeOf(id)] || '';
 
-  function rowHtml(row, depth, { open = false, loading = false, focused = false } = {}) {
+  /** features: what the host says the page may draw beyond the rows; `panel`, the PRs button on a repo's line. */
+  function rowHtml(row, depth, { open = false, loading = false, focused = false } = {}, features = {}) {
+    const panelButton = features.panel === true ? `<button class="act" data-act="panel" title="PRs">${ICONS.panel}</button>` : '';
     const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
       : row.hasChildren ? `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`
@@ -78,7 +83,7 @@
       + ` style="padding-left: ${depth * 8 + 4}px">`
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`
-      + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
+      + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
       + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS.eye}</button></span>` : '')
       + (row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS['eye-closed']}</button></span>` : '')
       + '</div>';
@@ -96,12 +101,30 @@
       : `<div class="ws naming"><span class="lic">${ICONS['new-folder']}</span><input class="name" type="text" spellcheck="false" value="${esc(naming.name)}"${picking ? ' readonly' : ''} aria-label="New folder name"></div>`
         + (picking ? choices() : naming.message ? `<div class="hint ${naming.error ? 'error' : 'info'}">${esc(naming.message)}</div>` : ''));
     return items.map((w) => `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}">`
-      + `<span class="label">${esc(w.label)}</span>${w.missing ? '<span class="desc">Missing</span>' : ''}`
-      + (w.missing ? '' : `<span class="keep"><button class="act" data-act="newFolder" title="New Folder…">${ICONS['new-folder']}</button></span>`)
+      + `<span class="lic">${ICONS.folder}</span><span class="label">${esc(w.label)}</span>${w.missing ? '<span class="desc">Missing</span>' : ''}`
+      + (w.missing ? '' : `<span class="keep"><button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button></span>`)
       + '<span class="acts">'
-      + (w.missing || !w.reveal ? '' : `<button class="act" data-act="reveal" title="Reveal">${ICONS['folder-opened']}</button>`)
       + `<button class="act" data-act="remove" title="Remove from List">${ICONS.close}</button></span></div>` + box(w)).join('')
       + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
+  }
+
+  /**
+   * Sticky scroll, as VS Code's Explorer: which rows of `list` (indexes, outermost first) stay pinned at the top of the
+   * tree when it is scrolled `offset` px, rows `h` px high. A parent is pinned while the first row under the pinned ones
+   * is inside it; when the next row is outside it, it is let go.
+   */
+  function stickyChain(list, offset, h, max = 5) {
+    const chain = [];
+    if (!(offset > 0) || !list.length) return chain;
+    while (chain.length < max) {
+      const i = Math.ceil((offset + chain.length * h) / h);   // the first row whose top is under the pinned rows
+      if (i >= list.length) break;
+      const anc = [];                                          // its parents, outermost first
+      for (let j = i - 1, d = list[i].depth; j >= 0 && d > 0; j--) if (list[j].depth < d) { anc.unshift(j); d = list[j].depth; }
+      if (anc.length <= chain.length || chain.some((x, k) => anc[k] !== x)) break;
+      chain.push(anc[chain.length]);
+    }
+    return chain;
   }
 
   /** The rows on screen, depth first: an open parent's children once they have arrived. */
@@ -141,7 +164,7 @@
   /** The tree before its first rows: a spinning row, so a slow GitHub shows as loading, not as nothing. */
   const loadingHtml = () => `<div class="row" style="padding-left: 4px"><span class="tw"><span class="spin">${ICONS.loading}</span></span><span class="label desc">Loading repos…</span></div>`;
 
-  const api = { esc, ICONS, loadingHtml, rowHtml, workspacesHtml, visible, move, canDrop, placeOf };
+  const api = { esc, ICONS, loadingHtml, rowHtml, workspacesHtml, visible, stickyChain, move, canDrop, placeOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -149,7 +172,9 @@
   const saved = vscode.getState() || {};
   const openState = saved.open || {};          // id -> true/false, set by the user; else the row's own default
   let roots = [], kids = new Map(), byId = new Map(), asked = new Set(), loading = new Set(), wsItems = [], naming = null, rootsIn = false, wsIn = false, focus = saved.focus || null;
-  const $ws = document.getElementById('ws'), $tree = document.getElementById('tree');
+  const $ws = document.getElementById('ws'), $tree = document.getElementById('tree'), $sticky = document.getElementById('sticky');
+  let shownList = [], stickyKey = '', stickyRaf = 0;
+  let features = {};   // from the host, before the rows: whether a repo's line has the PRs button
 
   const isOpen = (row) => (row.id in openState ? openState[row.id] : !!row.expanded);
   const openSet = () => { const s = new Set(); for (const r of byId.values()) if (r.hasChildren && isOpen(r)) s.add(r.id); return s; };
@@ -171,7 +196,8 @@
     const open = openSet();
     const list = visible(roots, kids, open);
     if (!rootsIn) { $tree.innerHTML = loadingHtml(); return list; }
-    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus })).join('');
+    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)).join('');
+    shownList = list; stickyKey = null; drawSticky();
     for (const { row } of list) {   // an open row without its children asks once per redraw
       if (open.has(row.id) && !kids.has(row.id) && !asked.has(row.id)) {
         asked.add(row.id); loading.add(row.id);
@@ -183,6 +209,27 @@
     return list;
   }
 
+  // the pinned parents (stickyChain): drawn again only when the chain changes
+  const rowH = () => ($tree.firstElementChild && $tree.firstElementChild.offsetHeight) || 22;
+  function drawSticky() {
+    const chain = rootsIn ? stickyChain(shownList, -$tree.getBoundingClientRect().top, rowH()) : [];
+    const key = chain.map((i) => shownList[i].row.id).join('\n');
+    if (key === stickyKey) return;
+    stickyKey = key;
+    $sticky.innerHTML = chain.length ? '<div class="rows">' + chain.map((i) => rowHtml(shownList[i].row, shownList[i].depth, { open: true }, features)
+      .replace(' draggable="true"', '').replace(' data-drop="1"', '')).join('') + '</div>' : '';
+  }
+  window.addEventListener('scroll', () => { if (!stickyRaf) stickyRaf = requestAnimationFrame(() => { stickyRaf = 0; drawSticky(); }); }, { passive: true });
+  window.addEventListener('resize', () => drawSticky());
+  // a pinned row clicked: the tree scrolls to that row, put where it was pinned, as Explorer does
+  $sticky.addEventListener('click', (e) => {
+    const r = e.target.closest('.row'); if (!r) return;
+    const real = $tree.querySelector(`[data-id="${CSS.escape(r.dataset.id)}"]`); if (!real) return;
+    const at = [...$sticky.querySelectorAll('.row')].indexOf(r);
+    window.scrollBy(0, real.getBoundingClientRect().top - at * rowH());
+    focus = r.dataset.id; save(); render(); $tree.focus({ preventScroll: true });
+  });
+
   function toggle(id) { const r = byId.get(id); if (!r) return; openState[id] = !isOpen(r); save(); render(); }
   function activate(id) {
     const r = byId.get(id);
@@ -193,7 +240,8 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'workspaces') { wsItems = m.items || []; wsIn = true; render(); }
+    if (m.type === 'features') { features = { panel: m.panel === true }; render(); }
+    else if (m.type === 'workspaces') { wsItems = m.items || []; wsIn = true; render(); }
     else if (m.type === 'ownerChoices') {
       if (naming && naming.step === 'owner') { naming.owners = m.items || []; naming.sel = 0; drawWs(); }
     }

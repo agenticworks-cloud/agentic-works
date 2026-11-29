@@ -1,0 +1,223 @@
+# 103 — Perch: changes from 2026-11-28
+
+Built, 2026-11-28, on a branch cut from 1.1.11; in no release yet. Perch is the Agents part, `parts/agents`. Its
+design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
+before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
+was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
+[104](104-gannet.md).
+
+| Change | Asked *(Sean, 2026-11-28)* | Where, under `parts/agents` |
+| --- | --- | --- |
+| [A "no" to a card stops the session's work](#no) | "answering questions, it still spins forever when i cancel it" | `_ask`, `_stop` in `src/claudeAgent.js` |
+| [A prompt that waits is docked above the message box](#dock) | "the question just flows up away" | `dockIt`, `undock`, `settleDock` in `src/webview.js` |
+| [A link to an image or a PDF opens](#links) | "clicking preview link does not work" | `openTarget` in `src/extension.js` |
+| [A file shown rendered is the active file](#rendered) | Not for itself: it follows from "i want it to show up as mark up by default" | `watchEditors`, `ideContext` in `src/extension.js` |
+
+A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
+or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
+waits on.
+
+<a id="no"></a>
+
+## A "no" to a card stops the session's work
+
+**Asked.** "answering questions, it still spins forever when i cancel it" *(Sean)*. He had said the same of Deny on
+2026-11-12: "when i say no for example, it shows spinning until i click the stop button". The answer then was to put
+`interrupt` in the refusal, which ends the turn that asked.
+
+**What was wrong.** That refusal ends only the turn that asked. Sub-agents working in the background go on, Claude
+Code says the session is running for as long as they do, and the tab shows working for as long as Claude Code says
+so. In the run kept, a question skipped while one sub-agent worked left the tab working for 19 s: until the
+sub-agent had ended and the model had answered its report.
+
+**What was built.** When the user's answer to a card is a "no", Perch asks Claude Code to stop, with the request the
+Stop button sends (`interrupt()`), waits for its answer, two seconds at most, and only then gives it the refusal
+(`ClaudeAgent._ask`, which is now all of `canUseTool`, and `_stop`). The stop is asked even when no turn is running:
+a sub-agent's card can be open after the turn that started it has ended. Nothing else stops anything:
+
+- an answer, Allow and Always;
+- a refusal Perch makes itself, when the tab restarted or closed;
+- a "no" on a card Claude Code has already taken back. It takes a card back when its turn is stopped while the card
+  is open, and says so through the request's `signal`. The card stays on the page, and whatever runs by then is not
+  what it asked about;
+- a stop that cannot be asked, fails, or is never answered: the refusal goes back all the same.
+
+**Why this.** A "no" is the user saying stop, and Stop already stops the background work with the turn
+([below](#stop)), so the two now mean the same. *(builder's call; Sean was told the cost the same day and has not
+said he wants it otherwise)*
+
+| Alternative | Why not |
+| --- | --- |
+| The refusal alone, as from 2026-11-12 | The tab shows working until the last background agent has finished |
+| Leave the background work running, and count a tab with only that left as idle | It changes what idle means for every session that runs agents in the background, card or no card |
+
+**What it costs.** A "no" to one sub-agent's card stops its siblings too, and anything else running in the
+background.
+
+**Measured.** Claude Code 2.1.332, driven through `ClaudeAgent` with no window, 2026-11-28. Idle is counted from the
+"no" to the moment the tab stopped showing working.
+
+| Case | The refusal alone | With the stop asked first |
+| --- | --- | --- |
+| A question skipped while a background sub-agent worked | Idle after 19 s | Idle after 25 ms on Agent SDK 0.3.321 and 51 ms on 0.3.330; the sub-agent stopped; nothing more in the 20 s and 12 s watched |
+| A background sub-agent's own permission card, denied | Idle after 2.5 s: the turn that answered the sub-agent's report | Idle after 17 ms |
+| A message queued behind the question, then Skip | The queued message ran | The queued message ran |
+| Stop with the question open; then, during a later turn, Skip on the card still on the page | Not run | The card's `signal` was aborted, and the later turn ran to its end |
+
+**Tests.** `test/claudeAgent.test.js`, the `refusals` block, on `_ask` and `_stop` with a stand-in for Claude Code:
+
+- Skip and Deny ask the stop, and have its answer, before the refusal is given;
+- an answer, Allow, Always and a refusal of Perch's own stop nothing;
+- a "no" on a card taken back stops nothing;
+- a stop that fails, and a tab with no session, do not hold the refusal back;
+- a stop that is never answered is waited for only as long as told.
+
+<a id="dock"></a>
+
+## A prompt that waits is docked
+
+**Asked.** "perch tab, atm, when there's question to answer, it shows question, then, if there are other agents
+running, the question just flows up away. what do claude code in vscode or cursor do for that case?" *(Sean)*; then
+"yes" to building it.
+
+**What the others do.** From users' reports and forum threads read that day; neither vendor documents the layout.
+
+| | Where the prompt is | Its weak spot |
+| --- | --- | --- |
+| Claude Code's VS Code extension | It takes over the input area, and nothing can be typed until every pending prompt is answered ([report](https://claudeissues.com/issue/81224-vs-code-a-pending-permission-prompt-blocks-the-input-box-forcing-an-immediate-co)) | It takes the keyboard when it appears, so a key meant for the message picks an option ([report](https://claudeissues.com/issue/45374-bug-askuserquestion-dialog-steals-focus-and-captures-keystrokes-while-user-is-ty), [report](https://claudeissues.com/issue/88473-vs-code-extension-askuserquestion-picker-steals-keyboard-focus-on-mount-even-whe)) |
+| Cursor | A card in the conversation (Run, Skip, Allowlist), and a "Waiting for Approval…" line above the input that stays put ([thread](https://forum.cursor.com/t/no-approve-dialog-though-agent-wait-for-the-approval/157685)) | When the card scrolls away or is not drawn, only the line is left, with no buttons; a background sub-agent that waits is not always shown ([thread](https://forum.cursor.com/t/background-subagent-can-get-stuck-when-permission-prompt-disappears-and-the-agent-list-does-not-show-that-attention-is-required/161539)) |
+
+**What was built.** A card that waits is drawn in a dock: a strip under the transcript, over the line that says what
+the agent is doing and the message box (`dockIt` in `src/webview.js`).
+
+- Its place in the transcript holds a line, *Waiting for your answer, below*.
+- Output that follows goes into the transcript above the dock, so the card does not move.
+- Several cards wait together, oldest first. The dock takes at most 55% of the pane's height and scrolls beyond
+  that.
+- It never takes the keyboard: what is being typed in the message box stays there.
+- Answered, the card goes back to its place in the transcript, as the line or the answers it became, and not to the
+  end (`undock`).
+- When the tab stops working with a card still unanswered, the card goes back to its place as it is, buttons and
+  all (`settleDock`): the turn it was asked in is over.
+- A question Codex asked without waiting stays docked after the turn, since its answer is the next message.
+- Clearing the transcript empties the dock.
+
+**Why.** The card used to be the last thing in the transcript, and the transcript follows its end: with a sub-agent
+still writing, the card went up and off the screen while the tab waited on it. The dock takes Claude Code's place for
+the prompt, by the message box where nothing scrolls, and Cursor's marker in the conversation, without the weak spot
+of either: it does not take the keyboard, and it keeps its buttons. *(Sean: "yes" to docking it; builder's calls:
+the 55%, the line's words, no keyboard, back to the transcript when the turn ends)*
+
+**Tests.** `test/page.test.js`, against jsdom: the block that begins "a prompt waiting on the user is docked", and
+the check of the pane's layout, which now expects the dock.
+
+<a id="links"></a>
+
+## A link to an image or a PDF opens
+
+**Asked.** "clicking preview link does not work" *(Sean, with a screenshot)*: a link to a `.png` in an answer.
+
+**What was wrong.** `openTarget` opened every linked file as a text document, which VS Code refuses for a file that
+is not text. The click only raised Perch's warning that the file could not be opened.
+
+**What was built.** A link to a `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico` or `.pdf` file
+(`BINARY_VIEW` in `src/extension.js`) is handed to VS Code's own `vscode.open`, which opens it as a click in the
+Explorer does. It opens where other linked files do: beside the sessions, in the first editor group that is not
+theirs. Every other file opens as text, as before, at its line if the link names one. An SVG stays text, which is
+how VS Code opens one.
+
+A linked `.md` file is one of those: it opens as text at its line, also now that a `.md` file opened from the
+Explorer is shown rendered (note [105](105-markdown.md)). Perch opens a linked file in the text editor itself.
+
+**Tests.** `test/host.test.js`: a `.png` link goes to `vscode.open` in the column beside the sessions, and not to
+the text editor.
+
+<a id="rendered"></a>
+
+## A file shown rendered is the active file
+
+**Asked.** Not for itself *(builder's call)*. It follows from "i want it to show up as mark up by default when
+clicked on vscode explorer or from gannet explorer" *(Sean)*, and from how he tells an agent what he means: "look at
+the notes/102 in the middle window". With IDE context on, a message names the file in front, so the agent knows which
+file "this" is.
+
+**What was wrong.** A Markdown file shown rendered is in a custom editor, which is no text editor, and IDE context
+read text editors only. With a note rendered in front, a message carried no file, or the text file focused before it
+when that one was still on screen. This was already so for VS Code's own **Open as Preview** and for an image; with
+the rendered page as the default for a `.md` file (note [105](105-markdown.md)) it would have been so for every
+note opened.
+
+**What was built.** A tab says which file a custom editor shows (its input has the file's `uri` and the editor's
+`viewType`). `watchEditors` in `src/extension.js` keeps that file as `shownFile`, and `ideContext` attaches it:
+
+- The message carries the path alone, `Active file: docs/notes/102-agentic-works-installer.md`: no language, cursor
+  or selection, since a rendered page has none. The tag on the message is the file's name.
+- It is the active file from the time its tab is in front, for as long as its group shows that tab. Writing in a
+  Perch tab beside it changes nothing.
+- The most recently active wins between it, a text file, and a page of chirp's or jay's.
+- Only a file on disk counts. A repo file read from GitHub attaches nothing, as an unsaved editor attaches nothing.
+- As Perch starts, the tab in front is read once, as the text editor in front is. Switched off, Perch forgets it.
+
+**Seen in a window.** What an extension can read as the tabs change, recorded in VS Code 1.129.1 on a throwaway
+profile and a virtual display, 2026-11-28:
+
+| Step | The tab in front | Active text editor |
+| --- | --- | --- |
+| A Markdown file opened rendered | A custom editor, `vscode.markdown.preview.editor`, with the file's `uri` | None |
+| A webview panel opened beside it, and focused | The panel; the note is still the tab its own group shows | None |
+| A click back into the note's group | The note again. VS Code reported a change of tab groups only, no change of tabs | None |
+| **Reopen as source file** | The same tab, now a text editor | The file |
+| **Open as Preview** | A custom editor again | None |
+| Another file opened over it in the same group | That file; no group shows the note | That file |
+| An image opened | A custom editor, `imagePreview.previewEditor`, with the file's `uri` | Not read |
+
+**Tests.** `test/host.test.js`, against a stand-in that reports tabs as the window above did: the block that begins
+"a file shown by a custom editor", and in the switch-off block the one that begins "a file a custom editor shows".
+With the listener for tab groups taken out of `watchEditors`, the click back into the note's group fails its
+assertion.
+
+<a id="stop"></a>
+
+## What Stop stops
+
+Checked while making a "no" mean what Stop means. Nothing here was changed but the words that said otherwise.
+
+| | Seen on Claude Code 2.1.332, 2026-11-28 | The Agent SDK's declarations |
+| --- | --- | --- |
+| Background work | Stop with a question open while a sub-agent worked stopped the sub-agent, and the tab was idle 24 ms later | Without `perTaskStopAffordance`, which Perch does not declare, an interrupt stops the background tasks |
+| A message queued in Claude Code | Stop with a message queued behind the question, and the message ran | The messages the stop's answer lists as `still_queued` run unless taken back first |
+
+So "Stop drops what is queued" is true of the host's own queue only, which holds a Codex tab's messages. A Claude
+tab's queued message is in Claude Code, and runs next. The comment on `ClaudeAgent.interrupt()`, the `stop` row of
+Perch's architecture note and *Queueing* in its README said otherwise, and were corrected.
+
+<a id="open"></a>
+
+## Still open
+
+| | |
+| --- | --- |
+| **A "no" also stops background sub-agents** | The builder's call above; Sean has not ruled. Keeping them running and only quieting the indicator is a different change, to what counts as idle |
+| **A card Claude Code has taken back stays live on the page** | After Stop, or a "no" to another card, a card left unanswered keeps its buttons though Claude Code no longer waits for its answer. Until it is answered the tab cannot change kind, and a tab marked as waiting for the user stays marked. The request's `signal` says when a card is taken back, and could settle it |
+| **Stop, and a "no", leave a message queued in Claude Code to run** | Claude Code's design. To drop it, each queued message would be taken back (`cancelAsyncMessage`) before the stop is asked |
+| **The "no", the dock and the link have not run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code. The dock and the link are tested against jsdom and a stand-in for VS Code, and Sean was shown the dock as a picture drawn outside VS Code |
+| **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
+| **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
+| **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
+
+## Verification
+
+- `npm run -s check` and `npm run -s test:offline` in `parts/agents` pass (2026-11-28).
+- The runs under [Measured](#no) and [What Stop stops](#stop), and the record under [Seen in a window](#rendered).
+
+## Where the rest is
+
+- The page's messages, the event kinds and the Claude agent: Perch's architecture note,
+  [107](../../parts/agents/docs/notes/104-architecture.md#n107) and
+  [108](../../parts/agents/docs/notes/104-architecture.md#n108). Perch's own notes were changed only where they
+  would otherwise be wrong, each place with a link here: there, the `stop` and `permission` rows, a new `open` row,
+  a sentence on the dock and the Claude agent's Stop, and a bullet under *IDE context*; the tab's sketch in
+  [note 401](../../parts/agents/docs/notes/401-perch-tab-ui.md); and a row of open work in
+  [note 116](../../parts/agents/docs/notes/114-quality-and-open-work.md#n116).
+- How to use it: [parts/agents/README.md](../../parts/agents/README.md), *Permissions*, *Queueing* and
+  *IDE context*.

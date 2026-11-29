@@ -140,6 +140,46 @@ test('agenticWorks.openSettings is registered with every part off and opens Agen
   await extension.deactivate();
 });
 
+// The words Edit and Preview in a Markdown file's tab row (docs/notes/105-markdown.md). `have`: the commands this
+// VS Code has; `ran`: those run, in order.
+const ALL_OFF = { 'agenticWorks.teams.enabled': false, 'agenticWorks.jira.enabled': false, 'agenticWorks.pullRequests.enabled': false, 'agenticWorks.agents.enabled': false };
+async function markdownWords(have) {
+  const { ui, extension, base } = setup(ALL_OFF);
+  await activate(extension, base);
+  assert.deepStrictEqual(activated(), [], 'every part off');
+  const ran = [];
+  for (const id of have) ui.commands[id] = (...a) => { ran.push([id, ...a]); };
+  return { ui, extension, ran, run: (id) => ui.vscode.commands.executeCommand(id) };
+}
+
+test('Edit and Preview run VS Code\'s own switch of the same tab, with every part off', async () => {
+  const s = await markdownWords(['markdown.reopenAsSource', 'markdown.reopenAsPreview', 'workbench.action.reopenTextEditor', 'markdown.showPreview']);
+  await s.run('agenticWorks.markdownEdit');
+  await s.run('agenticWorks.markdownPreview');
+  assert.deepStrictEqual(s.ran, [['markdown.reopenAsSource'], ['markdown.reopenAsPreview']]);
+  await s.extension.deactivate();
+});
+
+// VS Code got those two commands with 1.119; Agentic Works runs on 1.94 and later
+test('on a VS Code without that switch, Edit and Preview run the older commands nearest to it', async () => {
+  const s = await markdownWords(['workbench.action.reopenTextEditor', 'markdown.showPreview']);
+  await s.run('agenticWorks.markdownEdit');
+  await s.run('agenticWorks.markdownPreview');
+  assert.deepStrictEqual(s.ran, [['workbench.action.reopenTextEditor'], ['markdown.showPreview']]);
+  await s.extension.deactivate();
+});
+
+test('a switch that is there and fails is not answered with the older command', async () => {
+  const s = await markdownWords(['workbench.action.reopenTextEditor', 'markdown.showPreview']);
+  s.ui.commands['markdown.reopenAsSource'] = () => { throw new Error('the editor could not be reopened'); };
+  // a command it runs in turn that is missing: another command's "not found" is no sign of an older VS Code
+  s.ui.commands['markdown.reopenAsPreview'] = () => s.ui.vscode.commands.executeCommand('reopenActiveEditorWith');
+  await assert.rejects(s.run('agenticWorks.markdownEdit'), /the editor could not be reopened/);
+  await assert.rejects(s.run('agenticWorks.markdownPreview'), /command 'reopenActiveEditorWith' not found/);
+  assert.deepStrictEqual(s.ran, [], 'neither older command ran');
+  await s.extension.deactivate();
+});
+
 test('every failed key is cleared before any part starts', async () => {
   const { ui, extension, base } = setup({ 'agenticWorks.teams.enabled': false });
   ui.asyncSetContext = true;                          // applied later, in the order sent, as VS Code applies them

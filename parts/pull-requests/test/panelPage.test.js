@@ -65,19 +65,19 @@ test('a row without an action has no action link', () => {
   const a = p.d.querySelector('.action');
   assert.strictEqual(a.textContent, 'checks 3/5');
   a.click();
-  assert.deepStrictEqual(p.posted, [{ type: 'ready' }, { type: 'chat', url: U(1) }], 'plain status text is part of the line: it opens the chat');
+  assert.deepStrictEqual(p.posted, [{ type: 'ready' }, { type: 'pull', url: U(1) }], 'plain status text is part of the line: it opens the PR\'s page');
 });
 
-test('clicking the line, outside its links, asks for the chat and selects the row', () => {
+test('clicking the line, outside its links, opens the PR\'s page and selects the row', () => {
   const p = page();
   p.send(render({ rows: [row()] }));
   const line = p.d.querySelector('.title').closest('.row');
   p.d.querySelector('.title').click();
-  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'chat', url: U(1) }]);
+  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'pull', url: U(1) }]);
   assert.ok(line.classList.contains('selected'));
   p.d.querySelector('.action').click();
   p.d.querySelector('.open').click();
-  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'chat', url: U(1) }, { type: 'action', url: U(1) }, { type: 'open', url: U(1) }], 'a link does only its own thing; ↗ is GitHub');
+  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'pull', url: U(1) }, { type: 'action', url: U(1) }, { type: 'open', url: U(1) }], 'a link does only its own thing; ↗ is GitHub');
 });
 
 test('Enter and o act on the selected row; arrows move', () => {

@@ -1,0 +1,76 @@
+/* The repo tab (note 106): the header, the PR list and a PR's page, in the theme's colours. */
+body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+.fill { flex: 1; }
+.link { font: inherit; padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none; }
+.link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.link:focus-visible, .line:focus-visible, select.copy:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.link.icon { font-size: 1.15em; line-height: 1; }
+
+/* the header */
+.head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 12px; padding: 12px 0 8px;
+  background: var(--vscode-editor-background); border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+.head .repo { font-weight: 600; font-size: 1.1em; }
+.head .place { color: var(--vscode-descriptionForeground); }
+select.copy { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 0 2px; }
+
+/* the list */
+.empty { padding: 12px 0; color: var(--vscode-descriptionForeground); }
+.list { padding-top: 6px; }
+.line { display: grid; grid-template-columns: 12em 3.5em minmax(0, 1fr) auto; gap: 12px; align-items: baseline;
+  padding: 3px 6px; border-radius: 3px; cursor: pointer; }
+.line:hover { background: var(--vscode-list-hoverBackground); }
+.line .state, .line .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.line .num, .line .who { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.line.more { display: block; color: var(--vscode-textLink-foreground); }
+
+/* the state's dot, in the PRs panel's colours */
+.dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; vertical-align: middle;
+  background: var(--vscode-descriptionForeground); }
+.dot.red { background: var(--vscode-errorForeground); }
+.dot.green { background: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
+.dot.gray { background: var(--vscode-descriptionForeground); }
+.dot.dim { background: var(--vscode-disabledForeground); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.dot.running { box-sizing: border-box; background: transparent; border: 2px solid var(--vscode-descriptionForeground);
+  border-top-color: transparent; animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .dot.running { animation: none; border-top-color: var(--vscode-descriptionForeground); } }
+
+/* a PR's page */
+.top { display: flex; align-items: baseline; gap: 8px; padding: 10px 0 2px; }
+.sep { color: var(--vscode-descriptionForeground); }
+.ptitle { margin: 8px 0 6px; font-size: 1.5em; font-weight: 400; }
+.ptitle .num { color: var(--vscode-descriptionForeground); }
+.meta { color: var(--vscode-descriptionForeground); }
+.badge { display: inline-block; margin-right: 6px; padding: 1px 10px; border-radius: 10px; color: #fff; font-weight: 500; }
+.badge.open { background: var(--vscode-testing-iconPassed, #1f883d); }
+.badge.draft { background: var(--vscode-disabledForeground, #6e7781); }
+.badge.merged { background: var(--vscode-charts-purple, #8250df); }
+.badge.closed { background: var(--vscode-errorForeground, #cf222e); }
+.reviews { margin-top: 6px; }
+.error { margin-top: 4px; font-size: 12px; color: var(--vscode-errorForeground); }
+hr { margin: 12px 0; border: 0; border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+.item { margin: 0 0 14px; }
+.item .by { margin-bottom: 4px; color: var(--vscode-descriptionForeground); }
+.commits, .earlier { margin: 0 0 14px; color: var(--vscode-descriptionForeground); }
+.code { margin: 6px 0 6px 16px; padding: 4px 8px; border-left: 2px solid var(--vscode-textBlockQuote-border, var(--vscode-descriptionForeground)); }
+.code .where { margin-bottom: 4px; font-family: var(--vscode-editor-font-family); color: var(--vscode-descriptionForeground); }
+.code .md { margin-left: 0; }
+.problem { padding: 12px 0; }
+.problem code { font-family: var(--vscode-editor-font-family); }
+
+/* PR text, as GitHub rendered it and the host cleaned it */
+.md { margin-left: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.md.none { color: var(--vscode-descriptionForeground); font-style: italic; }
+.md p, .md ul, .md ol, .md pre, .md table, .md blockquote, .md details { margin: 0 0 8px; }
+.md img { max-width: 100%; }
+.md a { color: var(--vscode-textLink-foreground); }
+.md pre { padding: 8px; overflow-x: auto; border-radius: 3px; background: var(--vscode-textCodeBlock-background); }
+.md code { font-family: var(--vscode-editor-font-family); font-size: 0.95em; }
+.md :not(pre) > code { padding: 1px 4px; border-radius: 3px; background: var(--vscode-textCodeBlock-background); }
+.md blockquote { padding: 0 10px; border-left: 3px solid var(--vscode-textBlockQuote-border, var(--vscode-descriptionForeground));
+  color: var(--vscode-descriptionForeground); }
+.md table { border-collapse: collapse; }
+.md th, .md td { padding: 3px 8px; border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+.md summary { cursor: pointer; }

@@ -6,13 +6,25 @@ const W = require('./workspaces.js');
 const { createRowStore } = require('./rows.js');
 const { pageHtml } = require('./page.js');
 
+const PRS_SWITCH = 'agenticWorks.pullRequests.enabled';
+
 class GannetSidebar {
-  constructor({ vscode, tree, workspaces, home, extensionUri, canReveal = () => true, checkName = null }) {
-    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, canReveal, checkName });
+  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null }) {
+    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName });
     this.store = createRowStore(tree);
     this.view = null;
     tree.onDidChangeTreeData(() => { this.store.clear(); this.post({ type: 'reset' }); });
+    // the PRs part's switch says whether a repo's line has the button that opens its tab (note 106)
+    const ws = vscode.workspace;
+    this.configSub = ws && typeof ws.onDidChangeConfiguration === 'function'
+      ? ws.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(PRS_SWITCH)) this.postFeatures(); }) : null;
   }
+
+  /** What the page draws beyond the tree's own rows: the repo line's PRs button while the PRs part is on. */
+  features() { return { type: 'features', panel: this.vscode.workspace.getConfiguration('agenticWorks').get('pullRequests.enabled', true) !== false }; }
+  postFeatures() { this.post(this.features()); }
+
+  dispose() { if (this.configSub) this.configSub.dispose(); this.configSub = null; }
 
   resolveWebviewView(view) {
     const vs = this.vscode;
@@ -33,7 +45,7 @@ class GannetSidebar {
   workspaceItems() {
     return this.workspaces.list().map((p) => {
       const missing = !W.exists(p);
-      return { path: p, label: W.tilde(p, this.home), missing, reveal: !missing && !!this.canReveal(p) };
+      return { path: p, label: W.tilde(p, this.home), missing };
     });
   }
 
@@ -52,6 +64,7 @@ class GannetSidebar {
     const cmd = (id, ...args) => this.vscode.commands.executeCommand(id, ...args);
     switch (m.type) {
       case 'ready': {
+        this.postFeatures();   // first, so the first rows drawn have their buttons
         this.refreshWorkspaces();
         const rows = await this.store.root();
         if (rows) this.post({ type: 'rows', parent: null, rows });
@@ -75,12 +88,12 @@ class GannetSidebar {
         else if (node && m.act === 'show' && node.kind === 'hiddenAccount') await cmd('gannet.showAccount', node);
         else if (node && m.act === 'addRecent' && node.kind === 'repo' && node.place === 'all') await cmd('gannet.addToRecent', node);
         else if (node && m.act === 'removeRecent' && node.kind === 'repo' && node.place === 'recent') await cmd('gannet.removeFromRecent', node);
+        else if (node && m.act === 'panel' && node.kind === 'repo' && node.repo && node.account) await cmd('gannet.openRepoPanel', { repo: node.repo.fullName, account: node.account.login });
         return;
       }
       case 'ws':
         if (m.act === 'add') await cmd('gannet.addWorkspace');
         else if (m.act === 'remove' && m.path) await cmd('gannet.removeWorkspace', { path: m.path });
-        else if (m.act === 'reveal' && m.path) await cmd('gannet.revealWorkspace', { path: m.path });
         else if (m.act === 'create' && m.path && typeof m.name === 'string') {
           const to = typeof m.owner === 'string' && typeof m.account === 'string' ? { owner: m.owner, account: m.account } : {};
           await cmd('gannet.newFolder', { path: m.path, name: m.name, ...to });
