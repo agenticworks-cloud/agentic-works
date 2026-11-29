@@ -2,7 +2,7 @@
 
 The installer from Agentic Works' website sets Agentic Works up in a VS Code of its own: the same VS Code program, with
 its own settings folder and its own extensions folder. The user's own VS Code (its windows, `code` command, extensions,
-settings and profiles) is not touched. **Built on Linux** (branch `feat/own-vscode-linux`, after 1.1.18); macOS is not
+settings and profiles) is not touched. **Built on Linux** (1.1.19); macOS is not
 built: there the installer is as in 1.1.18. The installer's note is 102 (*Linux: a VS Code of its own*).
 
 ## Asked
