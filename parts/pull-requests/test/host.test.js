@@ -283,7 +283,7 @@ test('kestrel.pullAct on a tracked PR that can merge asks the merge dialog first
   w.client.merge = async (token, spec) => { mergedIds.push(spec.id); };
   ui.answer = (msg, opts) => { asked.push([msg, opts]); return undefined; };
   try {
-    assert.strictEqual(await ui.commands['kestrel.pullAct']({ repo: 'acme/widgets', number: 1, which: 'action' }), true);
+    assert.strictEqual(await ui.commands['kestrel.pullAct']({ repo: 'acme/widgets', number: 1, which: 'action', expect: { kind: 'merge', text: 'merge' } }), true);
     assert.deepStrictEqual(asked, [['Merge acme/widgets#1 "Change 1"?', { modal: true }]]);
     assert.deepStrictEqual(mergedIds, [], 'dismissed: nothing merged');
   } finally {

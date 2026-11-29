@@ -152,15 +152,20 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
   /** The PR on screen, for the reason link and its chat: the one drawn, never one a message names. */
   const shownPull = (tab) => (tab.view && tab.view.body.kind === 'pull' && tab.want.kind === 'pull' ? tab.want.number : null);
 
-  /** The reason link (`action`) or the second link (`extra`), as the PRs panel's own; then the PR is read again. */
+  /**
+   * The reason link (`action`) or the second link (`extra`), as the PRs panel's own; then the PR is read again. What
+   * the tab drew goes with the click, from this side's memory, never the message's: the PRs part runs the link only
+   * while its row still shows it (note 106, call 52).
+   */
   async function act(tab, which) {
     const number = shownPull(tab);
     if (!number || tab.acting || (which !== 'action' && which !== 'extra')) return;
     const tracked = tab.view.body.page.tracked;
     const kind = which === 'action' && tracked ? tracked.actionKind : null;
+    const expect = !tracked ? null : which === 'action' ? { kind: tracked.actionKind, text: tracked.text } : { text: tracked.extraText };
     tab.acting = { number, words: kind === 'merge' ? 'merging…' : kind === 'update' ? 'updating…' : null };
     if (tab.acting.words) draw(tab, { ...tab.view.body, busy: tab.acting.words });
-    try { await vscode.commands.executeCommand('kestrel.pullAct', { repo: tab.repo, number, which }); } catch (_) { /* the page read again says how it went */ }
+    try { await vscode.commands.executeCommand('kestrel.pullAct', { repo: tab.repo, number, which, expect }); } catch (_) { /* the page read again says how it went */ }
     tab.acting = null;
     if (!stopped && !tab.disposed && tab.want.kind === 'pull' && tab.want.number === number) await read(tab, tab.want);
   }
@@ -251,7 +256,24 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     }));
   };
 
-  /** Opens the repo's tab, or shows it; `number` shows that PR. 'shown', or undefined for a spec that is not one. */
+  /** A repo's tab in the tab groups: VS Code puts a prefix in front of the view type. */
+  const ours = (t) => !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(VIEW_TYPE));
+
+  /** The repo's tabs VS Code brought back after a reload but has not shown: they have no page yet. By title, with their group. */
+  function unshown(key) {
+    const tg = vscode.window.tabGroups;
+    const found = [];
+    for (const g of (tg && tg.all) || []) {
+      for (const t of g.tabs || []) if (ours(t) && typeof t.label === 'string' && t.label.toLowerCase() === key) found.push({ tab: t, column: g.viewColumn });
+    }
+    return found;
+  }
+
+  /**
+   * Opens the repo's tab, or shows it; `number` shows that PR. 'shown', or undefined for a spec that is not one. A tab
+   * of the repo's not shown since a reload would close itself once clicked (one tab per repo), so the new tab takes
+   * its place in its group and it is closed (note 106, call 51).
+   */
   async function open(spec) {
     if (stopped || !spec || typeof spec !== 'object' || !isRepo(spec.repo) || !isAccount(spec.account)
       || (spec.number !== undefined && !isNumber(spec.number))) return undefined;
@@ -265,11 +287,16 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
       if (want || changed) read(tab, want || tab.want);
       return 'shown';
     }
-    const column = pickColumn(groups());
+    const old = unshown(key);
+    const column = old.length ? old[0].column : pickColumn(groups());
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, spec.repo, column === 'beside' ? vscode.ViewColumn.Beside : column,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
     keep(key, spec.account);
     read(attach(panel, spec.repo, spec.account), want || LIST);
+    // the new tab has a page by now, so the old one's closing keeps the account
+    if (old.length && typeof vscode.window.tabGroups.close === 'function') {
+      try { await vscode.window.tabGroups.close(old.map((o) => o.tab), true); } catch (_) { /* clicked, it closes itself */ }
+    }
     return 'shown';
   }
 
@@ -289,8 +316,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
   const watch = tabGroups && typeof tabGroups.onDidChangeTabs === 'function' ? tabGroups.onDidChangeTabs((ev) => {
     if (stopped) return;
     for (const t of (ev && Array.isArray(ev.closed) && ev.closed) || []) {
-      const ours = !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(VIEW_TYPE));
-      if (ours && typeof t.label === 'string' && !tabs.has(t.label.toLowerCase())) forget(t.label.toLowerCase());
+      if (ours(t) && typeof t.label === 'string' && !tabs.has(t.label.toLowerCase())) forget(t.label.toLowerCase());
     }
   }) : null;
 
