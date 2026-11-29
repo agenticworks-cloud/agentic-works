@@ -7,6 +7,7 @@ const { createRowStore } = require('./rows.js');
 const { pageHtml } = require('./page.js');
 
 const PRS_SWITCH = 'agenticWorks.pullRequests.enabled';
+const AGENTS_SWITCH = 'agenticWorks.agents.enabled';
 
 class GannetSidebar {
   constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null }) {
@@ -14,14 +15,18 @@ class GannetSidebar {
     this.store = createRowStore(tree);
     this.view = null;
     tree.onDidChangeTreeData(() => { this.store.clear(); this.post({ type: 'reset' }); });
-    // the PRs part's switch says whether a repo's line has the button that opens its tab (note 106)
+    // the PRs part's switch says whether a repo's line has the button that opens its tab (note 106); the Agents part's,
+    // whether a workspace's line has the shield that opens its Permissions tab (note 108)
     const ws = vscode.workspace;
     this.configSub = ws && typeof ws.onDidChangeConfiguration === 'function'
-      ? ws.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(PRS_SWITCH)) this.postFeatures(); }) : null;
+      ? ws.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(PRS_SWITCH) || e.affectsConfiguration(AGENTS_SWITCH)) this.postFeatures(); }) : null;
   }
 
-  /** What the page draws beyond the tree's own rows: the repo line's PRs button while the PRs part is on. */
-  features() { return { type: 'features', panel: this.vscode.workspace.getConfiguration('agenticWorks').get('pullRequests.enabled', true) !== false }; }
+  /** What the page draws beyond the tree's own rows: the repo line's PRs button while the PRs part is on, the workspace line's shield while the Agents part is. */
+  features() {
+    const get = (k) => this.vscode.workspace.getConfiguration('agenticWorks').get(k, true) !== false;
+    return { type: 'features', panel: get('pullRequests.enabled'), agents: get('agents.enabled') };
+  }
   postFeatures() { this.post(this.features()); }
 
   dispose() { if (this.configSub) this.configSub.dispose(); this.configSub = null; }
@@ -93,6 +98,7 @@ class GannetSidebar {
       }
       case 'ws':
         if (m.act === 'add') await cmd('gannet.addWorkspace');
+        else if (m.act === 'permissions' && m.path) await cmd('gannet.openPermissions', { path: m.path });
         else if (m.act === 'remove' && m.path) await cmd('gannet.removeWorkspace', { path: m.path });
         else if (m.act === 'create' && m.path && typeof m.name === 'string') {
           const to = typeof m.owner === 'string' && typeof m.account === 'string' ? { owner: m.owner, account: m.account } : {};
