@@ -227,7 +227,7 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    Get started walkthrough (note 101, *First start*). With `--profile`, it opens in that profile (`code --profile
    <name>`), and not at all when the Profile step already opened a window (step 2a).
 
-Flags: `--dry-run` (print what would be done), `--skip <step>` (`vscode path profile standalone extension companions claude git github homebrew settings icons open`), `--yes` (answer the standalone-four question with
+Flags: `--dry-run` (print what would be done), `--skip <step>` (`vscode path launcher profile standalone extension companions claude git github homebrew settings icons open`), `--yes` (answer the standalone-four question with
 Uninstall; needed with no terminal), `--no-open` (do not open VS Code at the end), `--codebase-search` (codebase search on; off otherwise), `--teams-app <clientId>:<tenant>` (the Teams sign-in's company app, step 5; a malformed value is a usage error, exit 2), `--help`. Exit status 0 when no
 step failed, else 1. *(my call)*
 
@@ -256,6 +256,33 @@ run is stopped).
 administrator account; …` with the official download link, and the run continues with an existing `code` if there
 is one; a missing `gh` is then `✗ GitHub: gh comes through Homebrew, which needs an administrator account; …`. (The
 account counts as not an administrator when the up-front `sudo -v` fails.)
+
+## Linux: a VS Code of its own (after 1.1.18)
+
+Design: note 107. On Linux every run sets Agentic Works up in a VS Code of its own; macOS is as above.
+
+- **Folders.** `${XDG_DATA_HOME:-~/.local/share}/agentic-works/<slug>/` with `data` (`--user-data-dir`), `extensions`
+  (`--extensions-dir`), `shared` (`--shared-data-dir`), `bin/code` and `icon.png`. The slug is `--name`'s in
+  lowercase, each run of other characters a dash; "Agentic Works" without `--name`. Every `code` call goes through
+  `code_argv`, which adds the three folders; a test fails on a `"$CODE"` used anywhere else. The helper gets
+  `AGENTIC_WORKS_VSCODE_USER_DIR`, `AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR` and `AGENTIC_WORKS_TERMINAL_BIN`.
+- **Steps.** `vscode path launcher extension companions claude git github settings icons open`: no Profile or
+  Standalone line (`--skip profile|standalone` still parse); `--profile` exits 2 ("--profile is gone on Linux: …;
+  update the command that ran this"). The reload hint and "VS Code is open" look only at its own instance
+  (`vscode-running` on its own `code.lock`).
+- **Launcher** (after Agentic Works): `~/.local/bin/<slug>`, with the `code` found written in (else the first non-Cursor
+  `code` on the PATH, never its own `bin/code`; else "VS Code isn't installed"), `--print-folders` (`data=`,
+  `extensions=`, `shared=`); `<root>/bin/code`, which runs it; the desktop entry
+  `~/.local/share/applications/<slug>.desktop`, its icon `--icon`'s PNG, else Agentic Works' own from its newest
+  installed extension, else `vscode`. `~/.local/bin` goes on the PATH as for Claude. Files are written only when they
+  differ: `✓ Launcher (<slug> and its icon)` or `(already)`.
+- **Settings** also adds `terminal.integrated.env.linux` with `<root>/bin` first on the PATH, so `code` in its
+  terminals opens in it.
+- **Open:** on a first install only, through the launcher (`--disable-workspace-trust` with `--trust-folder`, then
+  `--folder`); a rerun opens nothing. As root: "Running as root, so VS Code is not opened. To start it: <launcher>
+  --no-sandbox".
+- Flags: `--name <name>` (the profile-name rule) and `--icon <file.png>` (a PNG; made absolute). `--folder` and
+  `--trust-folder` work without `--profile`.
 
 ## How it is built
 

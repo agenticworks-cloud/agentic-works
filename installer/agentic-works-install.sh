@@ -7,7 +7,9 @@
 # is missing and puts `code` on the PATH; uninstalls the standalone Perch, chirp, jay, kestrel and Gannet (after asking),
 # which Agentic Works replaces; installs this release's Agentic Works .vsix (SHA-256 checked), its companion extensions and the
 # GitHub CLI (signed in from Agentic Works' walkthrough, not here); sets VS Code's look and its activity-bar icons (on a
-# VS Code never started), then opens VS Code. It prints a checklist, one line per step. Each step checks first, so
+# VS Code never started), then opens VS Code. On Linux it does this in a VS Code of its own (its own folders, a launcher
+# command and an app-launcher icon; no profile or standalone step): the user's own VS Code is not touched (note 107).
+# It prints a checklist, one line per step. Each step checks first, so
 # a rerun only fills in what is missing. A failed step is reported and the run goes on; the exit status is 1 when
 # any step failed. Design: docs/notes/102-agentic-works-installer.md.
 #

@@ -39,17 +39,25 @@ Run it without `sudo`: it asks for your password when it needs it, after listing
   has never been started;
 - opens VS Code, where Agentic Works' first start opens its Get started page (again any time: Agentic Works: Get Started).
 
+On Linux it sets Agentic Works up in a VS Code of its own: the same VS Code program, with its own settings,
+extensions and recent folders under `~/.local/share/agentic-works/<name>/`, so your own VS Code is left exactly as it
+is (nothing uninstalled there) and both can run at once. You start it with the `agentic-works` command
+(`~/.local/bin`) or its icon in the app launcher; `code` in its own terminals opens in it. The design:
+[docs/notes/107-own-vscode.md](docs/notes/107-own-vscode.md).
+
 It prints a ✓ / – / ✗ checklist and is safe to run again; a second run changes nothing that is in place. Running
 the newest installer is also how Agentic Works is updated.
 
 | Flag | |
 |---|---|
 | `--dry-run` | print each command instead of running it |
-| `--skip <step>` | leave a step out (repeatable): `vscode path standalone extension companions claude git github homebrew settings icons open` |
+| `--skip <step>` | leave a step out (repeatable): `vscode path launcher standalone extension companions claude git github homebrew settings icons open` |
 | `--yes` | answer yes to uninstalling the standalone four (needed with no terminal) |
 | `--no-open` | don't open VS Code at the end |
 | `--codebase-search` | turn codebase search on in Claude and Codex tabs (off otherwise; the Get started page offers it) |
 | `--teams-app <clientId>:<tenant>` | sign Teams in with your company's own Microsoft app: its Application (client) ID, then the Directory (tenant) ID or domain, from your IT team (written to `teams.signIn.clientId` and `teams.signIn.tenant` only when neither is set) |
+| `--name <name>` | Linux: the name of its own VS Code ("Agentic Works" otherwise): its folders, command (`acme-works` for "Acme Works") and icon |
+| `--icon <file.png>` | Linux: the icon's picture (Agentic Works' own otherwise) |
 | `--help` | the options |
 
 Supported: macOS (arm64, x86_64); Ubuntu 22.04+ and Debian-based Linux; RHEL/Rocky 8 and 9; Fedora, on a desktop

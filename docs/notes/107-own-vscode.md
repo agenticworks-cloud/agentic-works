@@ -2,7 +2,8 @@
 
 The installer from Agentic Works' website sets Agentic Works up in a VS Code of its own: the same VS Code program, with
 its own settings folder and its own extensions folder. The user's own VS Code (its windows, `code` command, extensions,
-settings and profiles) is not touched. Design note; nothing of it is built yet. The installer's note is 102.
+settings and profiles) is not touched. **Built on Linux** (branch `feat/own-vscode-linux`, after 1.1.18); macOS is not
+built: there the installer is as in 1.1.18. The installer's note is 102 (*Linux: a VS Code of its own*).
 
 ## Asked
 
@@ -64,7 +65,7 @@ as Agentic Works, each with its own extensions.
    |                  |                           | [none running]             |                        |
    |                  |                           |-- starts a new instance on D, E                     |
    |<-- a window of Agentic Works' VS Code -------|                            |                        |
-   |-- `code x` in its terminal ----------------->|  (goes to Agentic Works' instance: the terminal's own hook)
+   |-- `code x` in its terminal ----------------->|  (its own: <root>/bin/code, first on its terminals' PATH)
    |-- `code x` in any other terminal --------------------------------------------------------------------->|
 ```
 
@@ -148,6 +149,13 @@ Settled while writing this note (Claude's calls, for Sean to check):
 - **Opening:** the website installer opens through the launcher after a first install only, on `--folder` if given;
   a rerun opens nothing (a company's command opens `-r` itself). As root it prints the launcher command with
   `--no-sandbox`.
+- **`code` in its terminals** *(the check failed; Sean, 2026-11-29: "add it")*. A terminal of a local VS Code window
+  gets no `VSCODE_IPC_HOOK_CLI`, so a `code` typed there finds the user's VS Code. So the launcher step also writes
+  `<root>/bin/code`, a two-line script that runs the launcher, and the settings step puts that folder first on the
+  PATH of Agentic Works' own terminals: `"terminal.integrated.env.linux": {"PATH": "<root>/bin:${env:PATH}"}`, in its
+  own settings only, added when absent like the other keys. The installer hands the folder to the helper in the
+  environment (`AGENTIC_WORKS_TERMINAL_BIN`). The launcher, looking for VS Code again, never takes that `code`. Not
+  covered: a shell start-up file that puts another folder with a `code` in it before that one.
 - **Not built:** an uninstall. Removing the two folders, the launcher and the icon is enough; the note says how when
   it is built.
 
@@ -160,8 +168,10 @@ Settled while writing this note (Claude's calls, for Sean to check):
   open, `code` with the three folders started a second instance beside it, and a later call with the same folders
   opened its window in that second instance, not in a third or in the user's. Both instances' windows have the same
   window class (`com.microsoft.vscode`); `--class` is ignored, so on Linux their windows group under VS Code's icon,
-  as on a Mac's Dock (accepted). Not seen there: `code` typed in a terminal of the second instance.
-- **To check in a real VS Code before relying on it**, on macOS (on Linux only the terminal item):
+  as on a Mac's Dock (accepted). `code` in a terminal of the second instance opened in the user's VS Code (a task
+  run in its terminal, the same environment); with `<root>/bin/code` first on its terminals' PATH (above) it opens in
+  its own (rechecked the same way).
+- **To check in a real VS Code before relying on it**, on macOS (on Linux all done):
   - a `code` with another `--user-data-dir` starts a second instance beside a running one, and later calls with the
     same folders reach that instance, not the user's;
   - `code` typed in an Agentic Works terminal goes to Agentic Works' instance;
@@ -174,4 +184,11 @@ Settled while writing this note (Claude's calls, for Sean to check):
 
 ## Still open
 
-- Nothing for Sean.
+- macOS: the checks above, then the same build there (an app in ~/Applications as the icon, the icns from
+  `--icon`).
+- A company's side: its command using `--name` and the launcher, and dropping `--profile`.
+
+## Built
+
+Linux: PR #PR, last commit with the plan SHA_PLAN (`docs/superpowers/plans/2026-11-29-own-vscode-linux.md`).
+How to run the installer: [README](../../README.md); its steps: note 102.
