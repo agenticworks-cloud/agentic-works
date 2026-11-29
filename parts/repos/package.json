@@ -28,7 +28,8 @@
   "icon": "media/icon.png",
   "activationEvents": [
     "onStartupFinished",
-    "onFileSystem:gannet"
+    "onFileSystem:gannet",
+    "onWebviewPanel:gannet.repo"
   ],
   "contributes": {
     "viewsContainers": {

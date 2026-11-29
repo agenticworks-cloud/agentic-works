@@ -294,10 +294,21 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     }
   }) : null;
 
+  let switchingOff = false;
   return {
     open,
-    /** The part stops: its tabs are left to VS Code and kept, so that they come back after a reload. */
-    dispose() { stopped = true; registration.dispose(); if (watch) watch.dispose(); },
+    /** Switched off with the window open (the part's confirmStop said yes): the stop that follows closes the tabs. */
+    switchOff() { switchingOff = true; },
+    /**
+     * The part stops. Switched off, its tabs close and are forgotten, as if closed by hand; otherwise the window is
+     * closing, and they are left to VS Code and kept, so that they come back after a reload.
+     */
+    dispose() {
+      if (switchingOff) for (const tab of [...tabs.values()]) tab.panel.dispose();
+      stopped = true;
+      registration.dispose();
+      if (watch) watch.dispose();
+    },
   };
 }
 

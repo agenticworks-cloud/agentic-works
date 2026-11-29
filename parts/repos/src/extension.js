@@ -19,6 +19,7 @@ const { alive, expandHome } = require('./localRepos.js');
 const { GannetSidebar } = require('./sidebar.js');
 const { createRepoCache } = require('./repoCache.js');
 const { createNewFolders, checkName } = require('./newFolders.js');
+const { createRepoPanels } = require('./repoPanel.js');
 
 let state = null;
 
@@ -47,6 +48,9 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // 0.2.0's workspaces, and the checkout folder setting 0.3.0 retires, become the list of directories, once
   await W.migrate({ memento: machine, home, checkoutFolder: vscode.workspace.getConfiguration('gannet').get('checkoutFolder') });
   const local = createLocalRepos({ memento: machine, home });
+  // a repo's tab (note 106): made before the slow starts below, so a tab VS Code brings back gets its page sooner
+  const panels = createRepoPanels({ vscode, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), workspaceState: context.workspaceState, local });
+  context.subscriptions.push(panels);
   const workspaces = W.createWorkspaces({ memento: machine, home });
   const listed = () => workspaces.list().filter(W.exists);
   // once per machine, one with no directories yet starts with the folders that hold repos (/git on Linux, and those
@@ -90,7 +94,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const gfs = new GannetFs({ vscode, clientFor, accounts });
   const sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name) });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
-  state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar };
+  state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar, panels };
 
   const inWorkspace = (p) => (vscode.workspace.workspaceFolders || []).some((f) => f.uri.fsPath === p);
   async function addToWorkspace(p) {
@@ -343,10 +347,13 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       await vscode.commands.executeCommand('vscode.open', toUri(vscode, node.account.login, node.repo.owner, node.repo.name, node.entry.path));
     },
     'gannet.openUrl': (url) => url && vscode.env.openExternal(vscode.Uri.parse(String(url))),
+    // for the repo line's button and the PRs part: { repo, account, number? }, checked by the panels
+    'gannet.openRepoPanel': (spec) => panels.open(spec),
   };
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(GannetSidebar.viewType, sidebar),
+    sidebar,
     vscode.workspace.registerFileSystemProvider('gannet', gfs, { isReadonly: true, isCaseSensitive: true }),
     // a command run from a row's right-click menu gets the row's context; it names the node
     ...Object.entries(commands).map(([id, fn]) => vscode.commands.registerCommand(id, NODE_COMMANDS.has(id) ? (arg, ...rest) => fn(sidebar.resolve(arg) || arg, ...rest) : fn)),
@@ -377,4 +384,11 @@ async function deactivate() {
   state = null;
 }
 
-module.exports = { activate, activateWith, deactivate, _state: () => state };
+/** Asked by a host that switches the part off while the window stays open (Agentic Works), just before it does: the
+ *  part never says no, and the stop then closes the repos' tabs instead of leaving them with no host. */
+async function confirmStop() {
+  if (state && state.panels) state.panels.switchOff();
+  return true;
+}
+
+module.exports = { activate, activateWith, deactivate, confirmStop, _state: () => state };
