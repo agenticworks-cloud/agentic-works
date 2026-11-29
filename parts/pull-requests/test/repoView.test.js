@@ -326,12 +326,17 @@ test('nothing it is asked throws', async () => {
 
 test('repoPulls passes a base on, and refuses one that is no branch', async () => {
   const { view, calls } = setup({ list: { prs: [], total: 0 } });
-  await view.repoPulls({ repo: 'acme/widgets', account: 'lee', base: 'release/2026.1' });
-  assert.deepStrictEqual(calls.list, [['tok-lee', { owner: 'acme', name: 'widgets', base: 'release/2026.1' }]]);
-  for (const base of ['', 'a b', '-x', 'a..b', 'x.lock', 'a//b', '.x', 7]) {
-    assert.strictEqual((await view.repoPulls({ repo: 'acme/widgets', account: 'lee', base })).ok, false, String(base));
+  const bad = ['', null, 7, 'a'.repeat(256), 'a\x20b', 'a\x01b', 'a\x7fb', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b',
+    'a..b', 'a@{b', 'a//b', '-a', '/a', 'a/', 'a.', 'a/.b', '.a', 'a/b.lock'];
+  for (const base of bad) {
+    assert.strictEqual((await view.repoPulls({ repo: 'acme/widgets', account: 'lee', base })).ok, false, JSON.stringify(base));
   }
-  assert.strictEqual(calls.list.length, 1, 'nothing is read for a bad base');
+  assert.deepStrictEqual(calls.list, [], 'nothing is read for a bad base');
+  const good = ['a'.repeat(255), 'release/2026.1', 'feature/x', 'a\u00a0b'];   // a no-break space is no "space"; only the ASCII one is refused
+  for (const base of good) {
+    assert.strictEqual((await view.repoPulls({ repo: 'acme/widgets', account: 'lee', base })).ok, true, JSON.stringify(base));
+  }
+  assert.deepStrictEqual(calls.list.map((c) => c[1].base), good);
 });
 
 test('repoBases says where open PRs go, read with the account given', async () => {
@@ -339,4 +344,15 @@ test('repoBases says where open PRs go, read with the account given', async () =
   assert.deepStrictEqual(await view.repoBases({ repo: 'acme/widgets', account: 'lee' }),
     { ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 15 });
   assert.deepStrictEqual(calls.bases, [['tok-lee', { owner: 'acme', name: 'widgets' }]]);
+});
+
+test('repoBases refuses a bad repo or account without reading', async () => {
+  const { view, calls } = setup();
+  for (const spec of [null, { repo: 'widgets', account: 'lee' }, { repo: 'acme/widgets', account: '-lee' }, { repo: 'acme/widgets' }]) {
+    const r = await view.repoBases(spec);
+    assert.strictEqual(r.ok, false, JSON.stringify(spec));
+    assert.match(r.error.message, /cannot be on GitHub/);
+  }
+  assert.deepStrictEqual(calls.tokens, []);
+  assert.deepStrictEqual(calls.bases, []);
 });

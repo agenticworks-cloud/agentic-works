@@ -16,7 +16,7 @@ const KEPT_URLS = 200;   // the addresses GitHub gave for the PRs read in this w
  */
 function isBranch(b) {
   if (typeof b !== 'string' || b.length < 1 || b.length > 255) return false;
-  if (/[\s\x00-\x1f\x7f~^:?*[\\]/.test(b) || b.includes('..') || b.includes('@{') || b.includes('//')) return false;
+  if (/[ \x00-\x1f\x7f~^:?*[\\]/.test(b) || b.includes('..') || b.includes('@{') || b.includes('//')) return false;
   if (b.startsWith('-') || b.startsWith('/') || b.endsWith('/') || b.endsWith('.')) return false;
   return b.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock'));
 }

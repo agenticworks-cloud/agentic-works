@@ -256,12 +256,12 @@ test('repoPulls with a base asks for the open PRs into it alone', async () => {
 });
 
 test('repoBases counts where the newest 100 open PRs go, the most first', async () => {
-  const nodes = ['develop', 'main', 'develop', 'release', 'develop', 'main'].map((b) => ({ baseRefName: b }));
+  const nodes = ['develop', 'release', 'main', 'develop', 'release', 'develop', 'main', 'alpha'].map((b) => ({ baseRefName: b }));
   const f = fake(ok({ data: { repository: { pullRequests: { totalCount: 140, nodes } }, rateLimit: RL } }));
   const r = await createClient({ request: f.request }).repoBases('tok', WIDGETS);
   assert.deepStrictEqual(f.calls[0].body.variables, { owner: 'acme', name: 'widgets' });
   assert.match(f.calls[0].body.query, /pullRequests\(states: OPEN, first: 100, orderBy: \{ field: UPDATED_AT, direction: DESC \}\)/);
-  assert.deepStrictEqual(r, { bases: [{ name: 'develop', count: 3 }, { name: 'main', count: 2 }, { name: 'release', count: 1 }], total: 140 });
+  assert.deepStrictEqual(r, { bases: [{ name: 'develop', count: 3 }, { name: 'main', count: 2 }, { name: 'release', count: 2 }, { name: 'alpha', count: 1 }], total: 140 });
 });
 
 test('pullPage keeps the latest 30 comments and reviews together, oldest first', async () => {
