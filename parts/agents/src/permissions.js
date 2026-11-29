@@ -18,12 +18,16 @@ const ROWS = [
 ];
 const DEFAULTS = Object.fromEntries(ROWS.map(r => [r.id, r.id !== 'mcpChange']));
 
-/** Real path of p; a path not there yet is its nearest existing ancestor's real path plus the rest. */
+/**
+ * Real path of p; a path not there yet is its nearest existing ancestor's real path plus the rest. Null when p, or a
+ * folder on its way, is there and does not resolve (a link to nothing, a loop): where it leads is not known.
+ */
 function place(p, realpath) {
   const rest = [];
   let cur = path.resolve(p);
   for (;;) {
-    try { return path.join(realpath(cur), ...rest); } catch (_) { /* not there */ }
+    try { return path.join(realpath(cur), ...rest); } catch (_) { /* below */ }
+    try { fs.lstatSync(cur); return null; } catch (e) { if (!e || e.code !== 'ENOENT') return null; }   // only "not there" climbs
     const up = path.dirname(cur);
     if (up === cur) return path.join(cur, ...rest);
     rest.unshift(path.basename(cur));
@@ -38,9 +42,11 @@ const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch (_) { re
  */
 function coverOf(p, workspaces, { asDir = false, realpath = fs.realpathSync } = {}) {
   const real = place(p, realpath);
+  if (real === null) return null;
   let best = null;
   for (const w of workspaces) {
     const rw = place(w, realpath);
+    if (rw === null) continue;
     const rel = path.relative(rw, real);
     if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
     if (rel === '' && !asDir) continue;
