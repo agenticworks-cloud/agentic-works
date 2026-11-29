@@ -3198,6 +3198,39 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.ui.inputs.push('Again'); await m.commands['perch.renameTab']();
     assert.deepStrictEqual([m.ui.asked.pop().value, v.tab(c).title, m.store.renamed.pop().slice(0, 3)], ['Naming and loading', 'Again', ['claude', 'c-old', 'Again']]);
 
+    // a running Claude process keeps its session's name and writes it to the transcript again after every turn, so a name
+    // written to the file from outside lasts until the next turn and the process's own comes back (Sean, 2026-11-29: a
+    // fork renamed works2 was "yes, the permissions…" again a turn later). A tab with a process names it through that.
+    {
+      const agent = created[made], asked = [], rec = m.store.sessions.find((r) => r.id === 'c-old'), before = m.store.renamed.length;
+      agent.rename = async (title) => { asked.push(title); return true; };
+      m.ui.inputs.push('Through the process'); await m.commands['perch.renameTab'](); await flush();
+      assert.deepStrictEqual([v.tab(c).title, asked, m.store.renamed.length - before], ['Through the process', ['Through the process'], 0], 'asked of the running process, not written from outside');
+      agent.rename = async () => false;
+      m.ui.inputs.push('No process'); await m.commands['perch.renameTab'](); await flush();
+      assert.deepStrictEqual([m.store.renamed.length - before, m.store.renamed.at(-1)], [1, ['claude', 'c-old', 'No process', { dir: process.cwd() }]], 'with no process running, written to the record, which the next one starts with');
+      agent.rename = async () => { throw new Error('refused'); };
+      m.ui.inputs.push('Again'); await m.commands['perch.renameTab'](); await flush();
+      assert.deepStrictEqual([v.tab(c).title, m.store.renamed.length - before, m.store.renamed.at(-1).slice(0, 3), m.ui.warnings.length], ['Again', 2, ['claude', 'c-old', 'Again'], 0], 'a process that refuses: written to the record instead');
+      m.store.renamed.splice(before);
+
+      // a name written once also drops out of what the Agent SDK reads of a long transcript (its first and last 64 KB):
+      // the record, and every list, then shows the last prompt (Sean, 2026-11-29: the "works" tab). At the end of a turn
+      // a named tab whose record has lost its name gives it again
+      agent.rename = async (title) => { asked.push(title); return true; }; asked.length = 0;
+      Object.assign(rec, { title: 'yes, the permissions', named: false });
+      v.fire({ type: 'send', sid: c, text: 'next' }); await flush(); await flush();
+      assert.deepStrictEqual([v.tab(c).title, asked, m.store.renamed.length - before], ['Again', ['Again'], 0], 'the tab keeps its name, and its process has it again');
+      delete agent.rename;
+      v.fire({ type: 'send', sid: c, text: 'and next' }); await flush(); await flush();
+      assert.deepStrictEqual([m.store.renamed.length - before, m.store.renamed.at(-1)], [1, ['claude', 'c-old', 'Again', { dir: process.cwd() }]], 'with no way through the process, written to the record');
+      m.store.renamed.splice(before);
+      Object.assign(rec, { title: 'Named in the terminal', named: true });
+      v.fire({ type: 'send', sid: c, text: 'once more' }); await flush(); await flush();
+      assert.deepStrictEqual([v.tab(c).title, m.store.renamed.length - before], ['Again', 0], 'not over a name given elsewhere since');
+      Object.assign(rec, { title: 'Again', named: true });
+    }
+
     // a tab named before its first message: the agent has no record yet, so the name waits for the end of the first turn
     m.ui.inputs.push('Codex scratch'); v.fire({ type: 'rename', sid: x }); await flush();
     assert.deepStrictEqual([v.tab(x).title, m.store.renamed.length, state().sessions[1].unsaved], ['Codex scratch', 1, true]);
