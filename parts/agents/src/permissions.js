@@ -95,6 +95,9 @@ function classifyCommand(command) {
 
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+const SEARCH_TOOLS = new Set(['Grep', 'Glob', 'LS']);
+// the field each names its path in: the one it acts on, whatever else its input holds
+const PATH_FIELD = { Read: 'file_path', Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path', NotebookRead: 'notebook_path', Grep: 'path', Glob: 'path', LS: 'path' };
 const READ_WORDS = new Set(['get', 'list', 'search', 'read', 'download', 'find', 'query', 'fetch', 'view', 'show']);
 
 function mcpRow(tool) {
@@ -105,10 +108,14 @@ function mcpRow(tool) {
   return READ_WORDS.has(w[0]) ? 'mcpRead' : 'mcpChange';
 }
 
-/** The rows a tool call needs and the path it names, or null when switches never answer it. */
+/**
+ * The rows a tool call needs and the path it names, or null when switches never answer it. A search naming no path goes
+ * by the tab's folder; a file tool naming no file of its own asks.
+ */
 function rowsFor(tool, input) {
   input = input || {};
-  const named = input.file_path || input.notebook_path || input.path || null;
+  const field = PATH_FIELD[tool], v = field && input[field], named = typeof v === 'string' && v.trim() ? v : null;
+  if (field && !named && !SEARCH_TOOLS.has(tool)) return null;
   if (READ_TOOLS.has(tool)) return { rows: ['read'], path: named };
   if (EDIT_TOOLS.has(tool)) return { rows: ['edit'], path: named };
   if (tool === 'Bash') return { rows: [...classifyCommand(input.command)], path: null };
@@ -129,12 +136,14 @@ function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, value
   if (!r) return null;
   const opts = { realpath, home };
   const on = w => !!w && r.rows.every(id => valuesOf(w)[id] === true);
+  // a path as Claude Code reads it, so that the one judged is the one acted on: trimmed, `~` and `~/…` from home
+  const at = p => { const s = p.trim(); return s === '~' ? home : s.startsWith('~/') ? path.join(home, s.slice(2)) : path.resolve(workdir, s); };
   const from = r.path
-    ? coverOf(path.resolve(workdir, r.path), workspaces, opts)
+    ? coverOf(at(r.path), workspaces, opts)
     : coverOf(workdir, workspaces, { ...opts, asDir: true });
   if (!on(from)) return null;
   if (blockedPath !== undefined && blockedPath !== null
-    && !on(typeof blockedPath === 'string' && blockedPath ? coverOf(path.resolve(workdir, blockedPath), workspaces, opts) : null)) return null;
+    && !on(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, opts) : null)) return null;
   return { from, rows: r.rows };
 }
 
