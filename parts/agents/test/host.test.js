@@ -5109,5 +5109,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // the switches of a workspace, for the Repos part's Permissions page
+  {
+    const m = install(undefined, { commandAnswers: { 'gannet.workspaces': () => ['/tmp/ws'] } });
+    const got = await m.commands['perch.permissions.get']('/tmp/ws');
+    assert.deepStrictEqual([got.rows.length, got.title], [10, 'Claude']);
+    assert.strictEqual(await m.commands['perch.permissions.get'](5), null);
+    assert.strictEqual(await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'nope', value: false }), null);
+    assert.strictEqual(await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'push', value: 'no' }), null);
+    const after = await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'push', value: false });
+    assert.strictEqual(after.rows.find((r) => r.id === 'push').value, false);
+    m.perch.dispose();
+  }
+
   console.log('HOST OK');
 })().catch((e) => { console.error('HOST FAILED:', e.stack || e.message); process.exit(1); });

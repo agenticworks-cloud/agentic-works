@@ -74,3 +74,49 @@ assert.strictEqual(P.describeAllowed('Edit', { file_path: `${H}/code/widgets/a.j
 assert.strictEqual(P.describeAllowed('Bash', { command: 'x'.repeat(70) }, H, H), `Bash ${'x'.repeat(60)}… — allowed (~)`);
 assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://a.test/' }, H, H), 'WebFetch https://a.test/ — allowed (~)');
 assert.strictEqual(P.describeAllowed('Task', {}, H, H), 'Task — allowed (~)');
+
+// the host: the switches and the workspaces (note 108)
+(async () => {
+  const memOf = (init = {}) => { const d = { ...init }; return { get: k => d[k], update: async (k, v) => { d[k] = v; } }; };
+  let t = 1000, asked = 0;
+  const run = async id => { asked++; assert.strictEqual(id, 'gannet.workspaces'); return ['/git']; };
+  const mem = memOf();
+  const h = P.createPermissionsHost({ memento: mem, run, title: () => 'Acme AI Gateway', now: () => t });
+  assert.deepStrictEqual(h.workspaces(), [], 'nothing before the first answer');
+  await h.refresh(); assert.deepStrictEqual(h.workspaces(), ['/git']);
+  await h.set('/git', 'push', false);
+  assert.deepStrictEqual(mem.get('perch.permissions'), { '/git': { push: false } }, 'only what differs from the default');
+  await h.set('/git', 'push', true); assert.deepStrictEqual(mem.get('perch.permissions'), {});
+  assert.strictEqual(h.view('/git').all, null, 'defaults: mcpChange is off');
+  await h.set('/git', 'all', true);
+  assert.strictEqual(h.valuesOf('/git').mcpChange, true); assert.strictEqual(h.view('/git').all, true);
+  await h.set('/git', 'read', false); assert.strictEqual(h.view('/git').all, null, 'rows differ: neither');
+  await h.set('/git', 'all', false); assert.strictEqual(h.view('/git').all, false);
+  assert.strictEqual(h.view('/git').title, 'Acme AI Gateway');
+  assert.strictEqual(h.view('/git').rows.length, 10);
+  assert(!h.view('/git').broken);
+  // no Repos part: run throws, or answers nothing useful
+  const bad = P.createPermissionsHost({ memento: memOf(), run: async () => { throw new Error('command not found'); }, title: () => 'Claude' });
+  await bad.refresh(); assert.deepStrictEqual(bad.workspaces(), []);
+  assert.strictEqual(bad.decide({ tool: 'Edit', input: { file_path: '/git/a/b.js' }, mode: 'default', workdir: '/git/a' }), null, 'no Repos part');
+  // a store that cannot be read: every question asks, and the tab says so
+  const broken = P.createPermissionsHost({ memento: memOf({ 'perch.permissions': 'garbage' }), run, title: () => 'Claude' });
+  await broken.refresh();
+  assert.strictEqual(broken.decide({ tool: 'Edit', input: { file_path: '/git/a/b.js' }, mode: 'default', workdir: '/git/a' }), null);
+  assert.strictEqual(broken.view('/git').broken, true);
+  assert.deepStrictEqual(broken.valuesOf('/git'), P.DEFAULTS, 'unreadable: the defaults');
+  await broken.set('/git', 'push', false);
+  assert.deepStrictEqual(broken.view('/git').broken, undefined);
+  assert.strictEqual(broken.valuesOf('/git').push, false, 'the unreadable value is replaced by the one change');
+  // stale: asked again in the background, not awaited; a failure keeps the last answer
+  asked = 0; t += 11000;
+  assert.deepStrictEqual(h.workspaces(), ['/git'], 'the old answer at once');
+  assert.strictEqual(asked, 1, 'one call started');
+  h.workspaces(); assert.strictEqual(asked, 1, 'at most one in flight');
+  await h.refresh(); asked = 0; h.workspaces(); assert.strictEqual(asked, 0, 'fresh again');
+  let fail = false, n = 0; t = 0;
+  const flaky = P.createPermissionsHost({ memento: memOf(), run: async () => { n++; if (fail) throw new Error('x'); return ['/a']; }, title: () => 'Claude', now: () => t });
+  await flaky.refresh(); fail = true; t = 20000; await flaky.refresh();
+  assert.deepStrictEqual(flaky.workspaces(), ['/a'], 'a failed refresh keeps the last answer'); assert.strictEqual(n, 3, 'and is retried at once, being no answer');
+  const p1 = flaky.refresh(); assert.strictEqual(flaky.refresh(), p1, 'one in flight: the same promise'); await p1;
+})().catch(e => { console.error(e.stack || e.message); process.exit(1); });

@@ -16,6 +16,7 @@ const { CodeIndex } = require('./codeIndex');
 const { resolveProgram, sdkCodex, sdkClaude, terminalRun } = require('./binaries');
 const codexAuth = require('./codexAuth');
 const Gateway = require('./gateway');
+const { createPermissionsHost, ROWS: PERMISSION_ROWS } = require('./permissions');
 const { checkKey, probeBaseUrls } = require('./gatewayCheck');
 const KeyCommand = require('./keyCommand');
 const KEY_ALREADY_RUNNING = 'A key is already being fetched; wait for it to finish.';
@@ -1335,6 +1336,8 @@ class Session {
 class PerchView {
   constructor(context) {
     this.context = context;
+    this.permissions = createPermissionsHost({ memento: context.globalState, run: (id, ...a) => vscode.commands.executeCommand(id, ...a), title: () => (this.companyGateway() || {}).name || 'Claude' });
+    this.permissions.refresh();   // the Repos part's workspaces; a question never waits for it
     this.out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Perch') : null;   // View › Output › Perch
     this.spawnClaude = require('child_process').spawn;   // notePrMerged's headless run; a test puts a fake in its place
     this.runArgv = Connections.runArgv;   // Connect Claude's Bedrock check runs the AWS CLI with it; a test puts a fake in its place
@@ -3505,6 +3508,14 @@ function activate(context) {
     vscode.commands.registerCommand('perch.voice.toggle', () => { const s = perch.active(); if (s) perch.voice.start(s.id); }),
     vscode.commands.registerCommand('perch.voice.cancel', () => perch.voice.cancel()),
     vscode.commands.registerCommand('perch.voice.unload', () => perch.voice.unload()),
+    // the Repos part's Permissions page reads and sets a workspace's switches here
+    vscode.commands.registerCommand('perch.permissions.get', (path) => typeof path === 'string' ? perch.permissions.view(path) : null),
+    vscode.commands.registerCommand('perch.permissions.set', async (a) => {
+      const { path, row, value } = a || {};
+      if (typeof path !== 'string' || typeof value !== 'boolean' || (row !== 'all' && !PERMISSION_ROWS.some(r => r.id === row))) return null;
+      await perch.permissions.set(path, row, value);
+      return perch.permissions.view(path);
+    }),
     vscode.commands.registerCommand('perch.codebaseIndex.toggle', () => perch.toggleSearch()),
     vscode.commands.registerCommand('perch.codebaseIndex.install', () => perch.installSearch()),
     vscode.commands.registerCommand('perch.clearSecretExceptions', () => perch.clearSecretExceptions()),
