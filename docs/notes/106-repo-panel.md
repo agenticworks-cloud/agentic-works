@@ -280,7 +280,10 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 - **At most 30 lines.** When the repo has more, a last line says how many and opens the repo's list on GitHub
   *(builder's call)*.
 - **When it is read:** when the tab opens, when **← PRs** comes back to it and the last reading is over a minute
-  old, and on the refresh button. It does not poll *(builder's call)*. "reading…" shows only when the tab moves to
+  old, and on the refresh button. What the tab shows, the list or a PR's page, is also read again once the last
+  reading is over a minute old: when the tab is shown again, when its repo's button is clicked, and every minute
+  while it is in view; a hidden tab is not read *(Sean, 2026-11-29: a merged PR stayed in the list, read before the
+  merge; this replaces "it does not poll")*. "reading…" shows only when the tab moves to
   something else or has drawn nothing yet; a refresh keeps what is drawn until the answer comes *(builder's call)*.
 - **No open PRs:** one line, "No open PRs."
 - **When it cannot be read** the list's place holds one plain line and **Try again**:
@@ -848,7 +851,7 @@ that reading. The first eight are the ones most likely to matter to Sean.
     not installed is listed dimmed, and a choice whose plugin was removed is said in the chat.
 13. A checkout outside the window shows **Add to Window** where the search switch is.
 14. **Open** on the left-out line reads **Create** when there is no `.codebaseignore`.
-15. The list: at most 30, no polling, `can merge` for the panel's `merge`.
+15. The list: at most 30, read again by the minute while in view, `can merge` for the panel's `merge`.
 16. The PR page: read again on opening; comments capped; pictures from GitHub's own hosts only; **Open its chat**
     only when a chat is found. The reason link shows only for a PR the PRs panel tracks, as that panel's line shows
     it, and a merge asks in that panel's dialog.

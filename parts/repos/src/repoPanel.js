@@ -13,7 +13,7 @@ const KEY = 'gannet.repoTabs.v1';   // { [repo in lower case]: account }, for th
 const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;   // as the PRs part checks them
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const MAX_NUMBER = 2147483647;
-const FRESH_MS = 60 * 1000;   // ← PRs reads the list again when the last reading is older than this
+const FRESH_MS = 60 * 1000;   // ← PRs reads the list again when the last reading is older than this, and so does a tab what it shows
 const LIST = Object.freeze({ kind: 'list' });
 const READING = Object.freeze({ kind: 'reading' });
 const NOT_RUNNING = Object.freeze({ kind: 'notRunning', message: 'The PRs part is not running.' });
@@ -66,8 +66,9 @@ function errorOf(e) {
  * @param o.workspaceState  where the account each tab reads with is kept, for after a reload
  * @param o.local           the checkouts (createLocalRepos), for the header's place and the copy chooser
  * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part to start
+ * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, restoreWaitMs = 10000 }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, restoreWaitMs = 10000, pollMs = FRESH_MS }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
@@ -122,6 +123,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
    * what it shows; reading what it shows keeps that until the answer. waitMs: how long to wait for the PRs part.
    */
   async function read(tab, want, waitMs = 0) {
+    tab.reading++;
     try {
       const seq = ++tab.seq;
       const moved = !sameWant(tab.want, want);
@@ -138,6 +140,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
         if (live()) r = await ask(id, spec, pull);
       }
       if (!live()) return;
+      tab.readAt = Date.now();
       if (!r.ok) draw(tab, pull ? { kind: 'error', error: r.error, number: want.number } : { kind: 'error', error: r.error });
       else if (pull) draw(tab, { kind: 'pull', page: cleanPage(r.page), login: tab.account, busy: busyFor(tab, want.number) });
       else {
@@ -146,7 +149,17 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
         tab.list = { body, at: Date.now() };
         draw(tab, body);
       }
-    } catch (_) { /* a reading never breaks the tab */ }
+    } catch (_) { /* a reading never breaks the tab */ } finally { tab.reading--; }
+  }
+
+  /**
+   * What the tab shows is read again once it is over a minute old and the tab is in view (Sean, 2026-11-29: a merged PR
+   * stayed in the list): when the tab is shown again, when its repo's button is clicked, and by the minute. Not while
+   * a reading or a reason link is under way, and not before a first reading has drawn.
+   */
+  function refreshIfStale(tab) {
+    if (stopped || tab.disposed || !tab.panel.visible || tab.acting || tab.reading || tab.readAt === null) return;
+    if (Date.now() - tab.readAt > FRESH_MS) read(tab, tab.want);
   }
 
   /** The PR on screen, for the reason link and its chat: the one drawn, never one a message names. */
@@ -193,7 +206,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
         case 'ready': if (tab.view) draw(tab, tab.view.body); else await read(tab, tab.want); return;
         case 'refresh': await read(tab, tab.want); return;
         case 'list':
-          if (tab.list && Date.now() - tab.list.at <= FRESH_MS) { tab.seq++; tab.want = LIST; draw(tab, tab.list.body); } else await read(tab, LIST);
+          if (tab.list && Date.now() - tab.list.at <= FRESH_MS) { tab.seq++; tab.want = LIST; tab.readAt = tab.list.at; draw(tab, tab.list.body); } else await read(tab, LIST);
           return;
         case 'pull': if (isNumber(m.number)) await read(tab, { kind: 'pull', number: m.number }); return;
         case 'act': await act(tab, m.which); return;
@@ -233,13 +246,14 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
   }
 
   function attach(panel, repo, account) {
-    const tab = { key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, copy: 0, list: null, acting: null, disposed: false };
+    const tab = { key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, copy: 0, list: null, acting: null, disposed: false, reading: 0, readAt: null };
     tabs.set(tab.key, tab);
     panel.title = repo;
     panel.iconPath = icon;
     panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
     panel.webview.html = htmlFor(panel.webview);
     panel.webview.onDidReceiveMessage((m) => onMessage(tab, m));
+    panel.onDidChangeViewState(() => { if (panel.visible) refreshIfStale(tab); });
     panel.onDidDispose(() => {
       tab.disposed = true;
       if (tabs.get(tab.key) === tab) tabs.delete(tab.key);
@@ -281,10 +295,11 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     const want = spec.number === undefined ? null : { kind: 'pull', number: spec.number };
     const tab = tabs.get(key);
     if (tab) {
-      tab.panel.reveal();
       const changed = tab.account !== spec.account;
       if (changed) { tab.account = spec.account; tab.list = null; keep(key, spec.account); }
       if (want || changed) read(tab, want || tab.want);
+      tab.panel.reveal();
+      refreshIfStale(tab);   // VS Code may say nothing of a reveal of the tab in view
       return 'shown';
     }
     const old = unshown(key);
@@ -320,6 +335,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     }
   }) : null;
 
+  const poll = setInterval(() => { for (const tab of tabs.values()) refreshIfStale(tab); }, pollMs);
+  if (poll.unref) poll.unref();
+
   let switchingOff = false;
   return {
     open,
@@ -332,6 +350,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     dispose() {
       if (switchingOff) for (const tab of [...tabs.values()]) tab.panel.dispose();
       stopped = true;
+      clearInterval(poll);
       registration.dispose();
       if (watch) watch.dispose();
     },

@@ -477,6 +477,62 @@ async function until(what, ok) {
     inst.dispose();
   }
 
+  // a tab reads again what it shows once that is over a minute old: when the tab is shown again, when its repo's button
+  // is clicked, and every minute while it is in view; never while it is hidden (Sean, 2026-11-29: "PR 504 is merged, but
+  // it does not go away": the tab had read its list before the merge, and nothing read it again)
+  {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const realNow = Date.now;
+    let later = 0;
+    Date.now = () => realNow() + later;
+    try {
+      // shown again, and the repo's button: with no poll to speak of
+      reset(); calls.length = 0;
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, pollMs: 1e9 });
+      const made = rec.panels.length;
+      await inst.open({ repo: 'acme/widgets', account: 'lee' });
+      const p = rec.panels[made];
+      await until('the list', () => posts(p).length && body(p).kind === 'list');
+      calls.length = 0;
+      p._setVisible(false); p._setVisible(true); await inst.open({ repo: 'acme/widgets', account: 'lee' }); await tick();
+      assert.deepStrictEqual(calls, [], 'a reading under a minute old is kept');
+      later += 61000;
+      answers.repoPulls = async () => ({ ok: true, total: 1, pulls: [PULLS.pulls[0]] });   // #45 merged meanwhile
+      p._setVisible(false); await tick();
+      assert.deepStrictEqual(calls, [], 'hidden: not read');
+      p._setVisible(true);
+      await until('read on being shown', () => calls.length === 1);
+      await until('#45 gone', () => body(p).pulls.length === 1);
+      assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+      later += 61000;
+      await inst.open({ repo: 'acme/widgets', account: 'lee' });
+      await until('read on its button', () => calls.length >= 1);
+      await tick();
+      assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]], 'once, though the button also shows it');
+      inst.dispose(); p.dispose();
+
+      // every minute while in view, a PR's page as well as the list; not while hidden, and not once the part stops
+      reset(); calls.length = 0;
+      const polled = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, pollMs: 10 });
+      const at = rec.panels.length;
+      await polled.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+      const q = rec.panels[at];
+      await until('the PR', () => posts(q).length && body(q).kind === 'pull');
+      calls.length = 0;
+      await wait(40);
+      assert.deepStrictEqual(calls, [], 'fresh: not read');
+      later += 61000;
+      q._setVisible(false); calls.length = 0; await wait(40);
+      assert.deepStrictEqual(calls, [], 'hidden: not read by the minute either');
+      q.visible = true;   // in view again, VS Code saying nothing
+      await until('read by the minute', () => calls.length >= 1);
+      assert.deepStrictEqual(calls[0], ['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]);
+      polled.dispose(); calls.length = 0; later += 61000; await wait(40);
+      assert.deepStrictEqual(calls, [], 'stopped: not read');
+      q.dispose();
+    } finally { Date.now = realNow; }
+  }
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log('REPO PANEL OK');
 })().catch((e) => { console.error(e); process.exit(1); });
