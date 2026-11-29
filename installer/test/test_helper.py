@@ -99,6 +99,20 @@ class SettingsTests(_Case):
         self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.editor.enablePreview"], True,
                       "a value the user set is kept")
 
+    def test_terminal_bin_puts_own_code_first_in_its_terminals(self) -> None:
+        """Agentic Works' own VS Code (note 107): `code` in its terminal is its own, through PATH."""
+        key = "terminal.integrated.env.linux"
+        self.run_cli("vscode-settings")
+        self.assertNotIn(key, json.loads((self.user / "settings.json").read_text()), "only when given")
+        with mock.patch.dict("os.environ", {"AGENTIC_WORKS_TERMINAL_BIN": "/o/acme works/bin"}):
+            self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+            self.assertEqual(json.loads((self.user / "settings.json").read_text())[key],
+                             {"PATH": "/o/acme works/bin:${env:PATH}"})
+            (self.user / "settings.json").write_text(json.dumps({key: {"FOO": "1"}}))
+            self.run_cli("vscode-settings")
+            self.assertEqual(json.loads((self.user / "settings.json").read_text())[key], {"FOO": "1"},
+                             "a value the user set is kept")
+
     def test_codebase_search_added_only_when_asked_and_absent(self) -> None:
         code, out = self.run_cli("vscode-settings", "--codebase-search")
         self.assertEqual(code, 0)
