@@ -175,6 +175,31 @@ test('a tracked PR\'s page carries the panel\'s line', async () => {
   assert.deepStrictEqual(b.page.line, { text: 'can merge', dot: 'green' });
 });
 
+test('a PR GitHub has not yet worked out the merge state of says so, and that its line will change (Sean, 2026-11-29)', async () => {
+  const unknown = { mergeable: 'UNKNOWN', mergeState: 'UNKNOWN' };
+  const { view } = setup({
+    tracked: [pr(45, unknown), pr(47)],
+    list: { prs: [pr(45, unknown), pr(48, { mergeState: 'UNKNOWN' }), pr(46)], total: 3 },
+    pages: { 45: page(45, unknown), 46: page(46), 47: page(47, unknown) },
+  });
+  const a = await view.repoPulls({ repo: 'acme/widgets', account: 'lee' });
+  assert.deepStrictEqual(a.pulls.map((p) => p.state), [
+    { text: 'waiting for GitHub', dot: 'running', settling: true },
+    { text: 'waiting for GitHub', dot: 'running', settling: true },
+    { text: 'can merge', dot: 'green' },
+  ]);
+  const p45 = (await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' })).page;
+  assert.deepStrictEqual(p45.line, { text: 'waiting for GitHub', dot: 'running', settling: true });
+  assert.deepStrictEqual([p45.tracked.text, p45.tracked.settling], ['waiting for GitHub', true]);
+  // the panel's line is what the page shows of a PR it tracks: settled there, it is settled on the page
+  const p47 = (await view.pullPage({ repo: 'acme/widgets', number: 47, account: 'lee' })).page;
+  assert.strictEqual(p47.line.settling, true);
+  assert.strictEqual(p47.tracked.text, 'merge');
+  assert.ok(!('settling' in p47.tracked), 'settled in the panel');
+  const p46 = (await view.pullPage({ repo: 'acme/widgets', number: 46, account: 'lee' })).page;
+  assert.deepStrictEqual(p46.line, { text: 'can merge', dot: 'green' });
+});
+
 test('the page counts the checks and names each reviewer\'s latest approval or request for changes', async () => {
   const at = (min) => new Date(NOW + min * 60000).toISOString();
   const raw = page(45, {

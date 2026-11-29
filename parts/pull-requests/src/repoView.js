@@ -17,10 +17,18 @@ const badSpec = () => ({ ok: false, error: { kind: 'other', message: 'That repo,
 const failed = (e) => ({ ok: false, error: { kind: 'other', message: String((e && e.message) || e) } });
 const noLogin = (account) => ({ kind: 'noLogin', message: `PRs are read with gh. Sign in with \`gh auth login\` as ${account}.` });
 
-/** A PR's line as plain words: the panel's, with its `merge` link read as `can merge`. */
+/**
+ * GitHub works out whether a PR can merge in the background, and says UNKNOWN until it has: for a while after the
+ * base branch moves, say. What the line says then is about to change (note 106, "When it is read").
+ */
+const unsettled = (pr) => pr.mergeable === 'UNKNOWN' || pr.mergeState === 'UNKNOWN';
+
+/** A PR's line as plain words: the panel's, with its `merge` link read as `can merge`; `settling` while GitHub works. */
 function lineOf(pr) {
   const s = rowState(pr);
-  return { text: s.rule === 9 ? 'can merge' : s.text, dot: s.dot };
+  const line = { text: s.rule === 9 ? 'can merge' : s.text, dot: s.dot };
+  if (unsettled(pr)) line.settling = true;
+  return line;
 }
 
 /** What went wrong, in the words the tab shows (note 106, "The list"). */
@@ -126,7 +134,7 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
           line: open ? lineOf(raw) : null,
           tracked: tracked && {
             text: tracked.text, dot: tracked.dot, actionKind: tracked.actionKind, extraText: tracked.extraText,
-            busy: tracked.busy, busyText: tracked.busyText, error: tracked.error,
+            busy: tracked.busy, busyText: tracked.busyText, error: tracked.error, ...(unsettled(row.pr) ? { settling: true } : {}),
           },
           chat: !!(await findSession(raw.url || addressOf(repo, number))),
         },
