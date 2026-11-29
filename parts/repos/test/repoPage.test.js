@@ -69,6 +69,9 @@ const one = R.headerHtml({ repo: 'acme/widgets', place: '/git/widgets · main', 
 assert.ok(one.includes('acme/widgets') && one.includes('/git/widgets · main'));
 assert.ok(/<button[^>]*data-act="refresh"/.test(one));
 assert.ok(/data-act="github" data-what="repo"[^>]*>Open on GitHub ↗</.test(one));
+// the path and branch go on a line of their own under the repo's name (Sean, 2026-11-29: "it looks very cramped")
+assert.ok(/<div class="name"><span class="repo">acme\/widgets<\/span><span class="place">\/git\/widgets · main<\/span><\/div>/.test(one),
+  'the name and the place are one block, the place under the name');
 assert.ok(!one.includes('<select'), 'one copy: no chooser');
 assert.ok(!R.headerHtml({ repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: 0 }, true)
   .includes('Open on GitHub'), 'on a PR the PR has its own');

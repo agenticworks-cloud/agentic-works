@@ -50,7 +50,8 @@
       where = typeof chosen === 'string' && chosen && place.startsWith(chosen)
         ? `<span class="place">${select}${esc(place.slice(chosen.length))}</span>` : where + select;
     }
-    return `<header class="head"><span class="repo">${esc(h.repo)}</span>${where}<span class="fill"></span>`
+    // the path and branch on a line of their own, under the name (Sean, 2026-11-29: side by side "looks very cramped")
+    return `<header class="head"><div class="name"><span class="repo">${esc(h.repo)}</span>${where}</div><span class="fill"></span>`
       + `<button type="button" class="link icon" data-act="refresh" title="Read again" aria-label="Read again">⟳</button>`
       + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</header>';
   }

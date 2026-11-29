@@ -10,8 +10,9 @@ body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); 
 /* the header */
 .head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 12px; padding: 12px 0 8px;
   background: var(--vscode-editor-background); border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
-.head .repo { font-weight: 600; font-size: 1.1em; }
-.head .place { color: var(--vscode-descriptionForeground); }
+.head .name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.head .repo { font-weight: 600; font-size: 1.1em; overflow-wrap: anywhere; }
+.head .place { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 select.copy { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
   border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 0 2px; }
 
