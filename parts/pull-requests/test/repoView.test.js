@@ -214,7 +214,7 @@ test('a PR\'s address is matched without case', async () => {
   });
   const a = await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' });
   assert.strictEqual(a.page.tracked.text, 'changes requested');
-  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action' }), true);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action', expect: { kind: 'prompt', text: 'changes requested' } }), true);
   assert.deepStrictEqual(calls.act, [[URL45, 'action']], 'the panel acts on its own row\'s address');
   assert.deepStrictEqual(calls.sent, [CR(URL45, 'Acme/Widgets#45')]);
   // Perch finds a chat by the address as GitHub writes it: the one the last reading gave, not the tab's spelling
@@ -237,15 +237,31 @@ test('chat is Perch\'s search alone', async () => {
 
 test('pullAct runs the panel\'s own link for a tracked PR and nothing for another', async () => {
   const { view, calls } = setup({ tracked: [pr(45, { reviewDecision: 'CHANGES_REQUESTED' }), pr(47)] });
-  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action' }), true);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action', expect: { kind: 'prompt', text: 'changes requested' } }), true);
   assert.deepStrictEqual(calls.sent, [CR(U(45))]);
-  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 47, which: 'action' }), true);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 47, which: 'action', expect: { kind: 'merge', text: 'merge' } }), true);
   assert.deepStrictEqual(calls.merged, [U(47)]);
-  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 47, which: 'extra' }), false, 'no second link to run');
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 47, which: 'extra', expect: { text: null } }), false, 'no second link to run');
   assert.deepStrictEqual(calls.act, [[U(45), 'action'], [U(47), 'action'], [U(47), 'extra']]);
   calls.act.length = 0;
-  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 46, which: 'action' }), false);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 46, which: 'action', expect: { kind: 'merge', text: 'merge' } }), false);
   assert.deepStrictEqual(calls.act, [], 'an untracked PR has no panel link to run');
+});
+
+test('pullAct runs a link only while the panel\'s row still shows what the tab drew', async () => {
+  const cr = { reviewDecision: 'CHANGES_REQUESTED', unresolvedThreads: 2 };
+  const { view, calls, tracker } = setup({ tracked: [pr(45, cr)], pages: { 45: page(45, cr) } });
+  const drawn = (await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' })).page.tracked;
+  assert.deepStrictEqual([drawn.actionKind, drawn.text, drawn.extraText], ['prompt', 'changes requested', '2 unresolved comments']);
+  const expect = { kind: drawn.actionKind, text: drawn.text };
+  // the row moves on while the tab is not told (note 106, call 35): approved and ready, its link is merge now
+  tracker.apply('lee', [{ ...pr(45), account: 'lee' }]);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action', expect }), false, 'the tab drew changes requested');
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'extra', expect: { text: drawn.extraText } }), false, 'the tab drew a second link');
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action' }), false, 'a click that does not say what it saw');
+  assert.deepStrictEqual([calls.act, calls.sent, calls.merged], [[], [], []], 'nothing runs for a link that has changed');
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action', expect: { kind: 'merge', text: 'merge' } }), true);
+  assert.deepStrictEqual(calls.merged, [U(45)], 'the link the row shows now runs once the tab has drawn it');
 });
 
 test('openPullChat opens the PR\'s chat and never the browser', async () => {

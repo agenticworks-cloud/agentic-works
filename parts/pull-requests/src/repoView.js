@@ -134,12 +134,22 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
     } catch (e) { return failed(e); }
   }
 
-  /** The panel's own link for a PR it tracks (`action` or `extra`); false for any other PR, or nothing to do. */
+  /**
+   * The panel's own link for a PR it tracks (`action` or `extra`), run only while the panel's row still shows what the
+   * tab drew: `expect` is the reason link's kind and words, or the second link's words (note 106, call 52). The row may
+   * have moved on since the tab was drawn, and a click never runs a link nobody saw. False for any other PR, a link
+   * that has changed, or nothing to do.
+   */
   async function pullAct(spec) {
     try {
       if (!spec || !isRepo(spec.repo) || !isNumber(spec.number) || (spec.which !== 'action' && spec.which !== 'extra')) return false;
+      const e = spec.expect;
+      if (!e || typeof e !== 'object') return false;
       const row = rowOf(spec.repo, spec.number);
       if (!row) return false;
+      const now = panel.renderRow(row);
+      const same = spec.which === 'action' ? now.actionKind === e.kind && now.text === e.text : now.extraText === e.text;
+      if (!same) return false;
       return (await panel.act(row.pr.url, spec.which)) === true;
     } catch (_) { return false; }
   }

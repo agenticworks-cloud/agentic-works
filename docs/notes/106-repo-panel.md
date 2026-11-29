@@ -227,7 +227,9 @@ On hover, a repo's line shows, in this order: the pin, **New Chat Here**, the pa
 
 A click on the panel's button opens the repo's panel as a tab in the main window *(Sean)*.
 
-- **One tab per repo** *(Sean, mockup)*. The button on a repo whose tab is open shows that tab.
+- **One tab per repo** *(Sean, mockup)*. The button on a repo whose tab is open shows that tab. After a reload, a
+  repo's tab that VS Code has not shown yet has no page, and once clicked it would close itself as a second tab: the
+  button puts the repo's one tab in that tab's group and closes the old one *(builder's call)*.
 - **Where it opens:** where a file would open, and never in a group that holds only chats *(builder's call)*.
 - **The tab's name** is the repo's name, with the repo's icon.
 - **The header:** `acme/widgets`, then the checkout's path and branch, `/git/widgets · main`, or `only on GitHub` for
@@ -347,7 +349,10 @@ Links inside the description and the comments open in the browser.
   update that failed, `updating…` and `merging…` while one runs, and the panel's error under it. The busy words take
   the place of both links, the second one too *(builder's call)*. A click runs the panel's own code, so `merge` asks
   in the same dialog and checks again that the PR is as the line said. When the action is over the page is read
-  again: a merged PR shows as merged, though it has left the panel by then.
+  again: a merged PR shows as merged, though it has left the panel by then. A click carries what the tab drew, the
+  link's kind and words, and the PRs part runs it only while its row still shows them: an open page is not told when
+  its line changes, so a link that has changed since does nothing, and the page read after the click shows it as it
+  is now *(builder's call)*.
 - **When the page cannot be read** it holds the list's lines for that, with **Try again**. **← PRs** and **Open on
   GitHub ↗** stay, since neither needs the reading.
 - **Only the latest request is drawn**, as in the list.
@@ -917,7 +922,7 @@ change what a section says, and they are marked there.
     palette.
 39. **The panel's button** is drawn as a small window.
 
-Calls 40 to 50 were made while stage 1 was built, and each is marked where it stands above. The build also added to
+Calls 40 to 52 were made while stage 1 was built, and each is marked where it stands above. The build also added to
 calls 27, 29, 30, 32, 33, 34 and 36.
 
 40. **The PRs button** shows unless the PRs part's switch is off, so also when that part failed to start; its tab
@@ -937,6 +942,10 @@ calls 27, 29, 30, 32, 33, 34 and 36.
 49. **The host acts on a PR only while it is drawn.** A click while "reading…" shows does nothing.
 50. **Switching the Repos part off** closes its repo tabs and forgets their accounts, so none is left without a page.
     A window that closes keeps them for its next start.
+51. **A repo's tab not shown since a reload** is closed when the repo's tab opens, and the new tab takes its place in
+    its group, so the repo keeps one tab and the account it opened with.
+52. **A click carries what the tab drew:** the reason link's kind and words, or the second link's words. The PRs part
+    runs the link only while its row still shows them; otherwise nothing runs, and the page is read again.
 
 <a id="builder"></a>
 
@@ -1014,9 +1023,9 @@ built. The plan of each stage names its tests; this is what they have to cover.
   - The PRs part's tests: a repo's list from a canned answer, each line's state from the rule table; a PR's page
     data; the answer for an account with no gh login, for a refusal and for a used-up limit; that the reason link's
     command does for a tracked PR what the panel's link does, the dialog before a merge included, and nothing for
-    one that is not tracked.
+    one that is not tracked or a link that has changed since the tab drew it.
   - The Repos part's tests: the button and its title, the second coming in stage 2; one tab per repo, also for a
-    repo that has no line; what the page draws for a list, a page and each failure; the cap's last line; the reason
+    repo that has no line and for a tab not shown since a reload; what the page draws for a list, a page and each failure; the cap's last line; the reason
     line as the panel has it, with its busy words and its error; the answer to a request that was overtaken is not
     drawn.
   - **PR text:** a description and a comment that carry a script tag, an inline handler, a `javascript:` link and a
@@ -1049,6 +1058,9 @@ built. The plan of each stage names its tests; this is what they have to cover.
   - One run against Claude Code itself, of the kind under [What was tried](#tried), for each installed workflow and
     for each way of telling the agent that is still in question.
 - **In a window**, at the end of each stage, by the session that drives installs: the pictures of this note, seen.
+  For stage 1 also what only a window shows: opening a repo whose tab came back behind another tab; a link in PR
+  text, which opens once, not twice; a large PR, for the page's size and the wait; a tab not shown since a reload,
+  dragged to another group, which keeps its account.
 
 ## Where the rest is
 

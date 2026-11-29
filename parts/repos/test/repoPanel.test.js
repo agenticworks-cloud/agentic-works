@@ -199,7 +199,8 @@ async function until(what, ok) {
   answers.pullAct = () => new Promise((r) => { finish = r; });
   const acting = send(p, { type: 'act', which: 'action', url: 'https://evil.example/x', number: 99, repo: 'acme/gears' });
   await until('the act', () => calls.length === 1);
-  assert.deepStrictEqual(calls[0], ['pullAct', { repo: 'acme/widgets', number: 45, which: 'action' }]);
+  // what the tab drew goes with the click, from the host's memory: the PRs part runs it only while its row shows it
+  assert.deepStrictEqual(calls[0], ['pullAct', { repo: 'acme/widgets', number: 45, which: 'action', expect: { kind: 'merge', text: 'changes requested' } }]);
   assert.strictEqual(body(p).busy, 'merging…');
   assert.strictEqual(body(p).page.number, 45);
   finish(true);
@@ -225,6 +226,8 @@ async function until(what, ok) {
   assert.strictEqual(await busyWhile('prompt', 'action'), null);
   assert.strictEqual(await busyWhile('merge', 'extra'), null);
   answers.pullAct = async () => true;
+  await send(p, { type: 'act', which: 'extra', text: 'merge' });
+  assert.deepStrictEqual(calls.splice(0)[0], ['pullAct', { repo: 'acme/widgets', number: 45, which: 'extra', expect: { text: '2 unresolved comments' } }]);
   await send(p, { type: 'act', which: 'merge' });
   assert.deepStrictEqual(calls, []);
 
@@ -405,6 +408,36 @@ async function until(what, ok) {
     vs._closeTabs([tab('acme/gears')]);
     await tick();
     assert.deepStrictEqual(kept(), { 'acme/gears': 'lee' }, 'after the part stops');
+  }
+
+  // after a reload a repo's tab VS Code has not shown yet has no page: opening the repo puts its one tab in that tab's
+  // group and closes the old one, rather than a second tab that would close itself once clicked (note 106: "One tab
+  // per repo")
+  {
+    const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina' } });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const repoTab = (label) => ({ label, input: { viewType: 'mainThreadWebview-gannet.repo' } });
+    const unshown = repoTab('Acme/Widgets'), gears = repoTab('acme/gears');
+    vs.window.tabGroups.all = [
+      { viewColumn: 1, isActive: true, tabs: [{ input: { uri: Uri.file(path.join(WIDGETS, 'README.md')) } }] },
+      { viewColumn: 3, isActive: false, tabs: [gears, { input: { viewType: CHAT } }, unshown] },
+    ];
+    const closed = [];
+    // as VS Code does, the tab groups tell of the closing a little later
+    vs.window.tabGroups.close = async (t) => { const list = [].concat(t); closed.push(...list); setTimeout(() => vs._closeTabs(list), 1); return true; };
+    const made = rec.panels.length;
+    calls.length = 0;
+    assert.strictEqual(await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 }), 'shown');
+    await tick();
+    assert.deepStrictEqual(closed, [unshown], 'the tab with no page goes, and only it');
+    assert.strictEqual(rec.panels.length, made + 1, 'one new tab');
+    assert.strictEqual(rec.panels.at(-1).showOptions, 3, 'in the group the old tab was in');
+    assert.deepStrictEqual(workspaceState.get('gannet.repoTabs.v1'), { 'acme/widgets': 'lee' }, 'the new tab keeps its account');
+    await until('the PR read', () => calls.some(([name]) => name === 'pullPage'));
+    assert.deepStrictEqual(calls.find(([name]) => name === 'pullPage'), ['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]);
+    delete vs.window.tabGroups.close;
+    vs.window.tabGroups.all = [];
+    inst.dispose();
   }
 
   // switched off with the window open (the part's confirmStop): the stop closes the tabs, forgotten as if closed by hand
