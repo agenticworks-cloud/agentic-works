@@ -45,7 +45,7 @@ class AsyncQueue {
  * @param {(tool: string, input: object, o: {blockedPath?: string}) => ({from: string, rows: string[]} | null)} [opts.autoAllow]  the tab's
  *   permission switches: a non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a throw, asks as
  *   usual. Given the path Claude Code says the call is held up on, when it says one. Never asked of a question, nor of an ask Claude Code
- *   routes to a person (personOnly).
+ *   routes to a person (personOnly), nor while Claude Code says it is in plan.
  */
 class ClaudeAgent {
   constructor(opts) {
