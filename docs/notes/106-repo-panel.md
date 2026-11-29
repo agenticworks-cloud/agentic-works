@@ -1,11 +1,12 @@
 # 106 — A repo's panel, New Chat Here, and the workflow choice
 
 A design, 2026-11-28, on the branch of notes [103](103-perch.md), [104](104-gannet.md) and [105](105-markdown.md).
-None of it is built, and nothing of it gets built before Sean approves this note. A repo's line in the Repos sidebar
-gets two buttons. One opens the repo's **panel**, a tab in the main window with the repo's open PRs, a page for
-reading one PR, and, for a repo that is checked out, its **Settings**: search by meaning and the workflow skills.
-The other, **New Chat Here**, starts a chat that works in that checkout. A line in the PRs panel at the bottom opens
-the same PR page. Every Claude tab's workflow pill becomes a switch for that chat.
+Sean approved it the same day. Stage 1 is built on that branch: the panel's button, the repo's tab with its PRs, the
+PR page, and the line click in the PRs panel. Stages 2 to 4 are not built ([Stages](#stages)). A repo's line in the
+Repos sidebar gets two buttons. One opens the repo's **panel**, a tab in the main window with the repo's open PRs, a
+page for reading one PR, and, for a repo that is checked out, its **Settings**: search by meaning and the workflow
+skills. The other, **New Chat Here**, starts a chat that works in that checkout. A line in the PRs panel at the
+bottom opens the same PR page. Every Claude tab's workflow pill becomes a switch for that chat.
 
 | | |
 | --- | --- |
@@ -218,7 +219,9 @@ On hover, a repo's line shows, in this order: the pin, **New Chat Here**, the pa
 - The panel's button is titled **PRs and Settings** on a repo that is checked out and **PRs** on one that is not.
   With a part switched off the title names what the panel still holds, and a panel that would hold nothing has no
   button ([Which part does what](#parts)). Until stage 2 brings Settings the button is **PRs** on every repo, drawn
-  while the PRs part is on *(builder's call)*.
+  while the PRs part is on *(builder's call)*. A switch that was never set counts as on, so the button shows also
+  when the PRs part failed to start, and its tab then says that the part is not running. The rows pinned at the top
+  while the list scrolls have it too *(builder's calls)*.
 - **New Chat Here** shows only on a repo that is checked out. A copy's own line, under a repo with several copies,
   has **New Chat Here** too, for that copy.
 
@@ -233,15 +236,17 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 - **The links** under the header: **PRs** and **Settings** *(Sean)*. A repo that is not checked out has no row of
   links: its panel is the PRs *(Sean: "there won't be tabs as it will be only PR tab")*.
 - **A repo checked out more than once** gets a small chooser in the header of which copy the path, the branch and
-  the settings are for *(Sean, mockup)*.
+  the settings are for *(Sean, mockup)*. It stands in the path's place, with the branch after it, and starts on the
+  first copy Repos keeps for the repo, as it does again when the copies change *(builder's call)*.
 - **After the window is reloaded** the tab comes back showing what it showed, read again *(builder's call)*. VS Code
   hands the host only what the page saved. The host takes two things from that, the repo's name and a PR's number,
   each checked to be just that; it reads again and draws, and from then on it acts on what it drew. While the PRs
   part has not started yet the tab says "reading…"; after a short wait it says that the PRs part is not running,
-  with **Try again**.
+  with **Try again**. An answer the tab cannot read counts as the part not running too *(builder's call)*.
 - **The account** *(builder's call)*. The tab reads with the account whose row it was opened from, and with the
   account a PR is tracked under when it was opened from the PRs panel at the bottom. Opened again with another
-  account, the same tab reads with that one.
+  account, the same tab reads what it shows with that one. Opened again with the same account and no PR, it is only
+  shown, not read again *(builder's call)*.
 - **A repo with no line** in the sidebar, because it is not listed or its owner is hidden, still gets its tab when
   one of its PRs is opened from the bottom panel. The tab needs the repo's name and an account, not a line
   *(builder's call)*.
@@ -268,20 +273,25 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 - **The state is in the words the PRs panel uses** *(Sean, mockup)*, from the same table of rules, in the same
   colours. One word differs: the panel's `merge` is a link there and reads `can merge` here, where nothing on a line
   is a link.
-- **A click anywhere on a line opens the PR** *(Sean, mockup)*.
+- **A click anywhere on a line opens the PR** *(Sean, mockup)*. To the keyboard a line is a button: Enter or Space
+  opens it *(builder's call)*.
 - **At most 30 lines.** When the repo has more, a last line says how many and opens the repo's list on GitHub
   *(builder's call)*.
 - **When it is read:** when the tab opens, when **← PRs** comes back to it and the last reading is over a minute
-  old, and on the refresh button. It does not poll *(builder's call)*.
+  old, and on the refresh button. It does not poll *(builder's call)*. "reading…" shows only when the tab moves to
+  something else or has drawn nothing yet; a refresh keeps what is drawn until the answer comes *(builder's call)*.
 - **No open PRs:** one line, "No open PRs."
 - **When it cannot be read** the list's place holds one plain line and **Try again**:
   - the account has no gh login: "PRs are read with gh. Sign in with `gh auth login` as lee.";
   - GitHub wants the account authorized for the owner first: GitHub's own words, and **Open on GitHub ↗**;
   - GitHub's limit is used up: when it resets;
   - the PRs part is switched off or has not started: "The PRs part is not running.";
+  - a repo's name, a PR's number or an account that GitHub cannot have: "That repo, PR number or account cannot be
+    on GitHub." *(builder's call)*;
   - anything else: what failed, in a sentence.
 - **Only the latest request is drawn** *(builder's call)*. A click on a PR, **← PRs** or the refresh button while a
-  reading is under way: the earlier answer is dropped when it comes.
+  reading is under way: the earlier answer is dropped when it comes. **← PRs** counts so also when it draws the list
+  it kept and reads nothing *(builder's call)*.
 
 <a id="pr"></a>
 
@@ -334,9 +344,10 @@ Links inside the description and the comments open in the browser.
   shows as that.
 - **The reason link is the panel's own, not a copy of it.** The page shows what the panel's line shows at that
   moment: the reason and its link, the second link where the panel has one, `update branch: ask agent` after an
-  update that failed, `updating…` and `merging…` while one runs, and the panel's error under it. A click runs the
-  panel's own code, so `merge` asks in the same dialog and checks again that the PR is as the line said. When the
-  action is over the page is read again: a merged PR shows as merged, though it has left the panel by then.
+  update that failed, `updating…` and `merging…` while one runs, and the panel's error under it. The busy words take
+  the place of both links, the second one too *(builder's call)*. A click runs the panel's own code, so `merge` asks
+  in the same dialog and checks again that the PR is as the line said. When the action is over the page is read
+  again: a merged PR shows as merged, though it has left the panel by then.
 - **When the page cannot be read** it holds the list's lines for that, with **Try again**. **← PRs** and **Open on
   GitHub ↗** stay, since neither needs the reading.
 - **Only the latest request is drawn**, as in the list.
@@ -354,8 +365,9 @@ and never markup the page trusts:
 - The page's content policy allows no inline script and no script from anywhere but the page's own file.
 - A click on a link is sent to the host, which opens it in the browser only when it is an `https:` address.
 - The page tells the host what was clicked and never which PR to act on. The host acts on the PR it last drew in
-  that tab: the reason link and **Open its chat** are for that one. What a tab that comes back after a reload may
-  take from its page is under [The buttons and the panel](#panel).
+  that tab, and only while it is drawn: the reason link and **Open its chat** are for that one, and a click while
+  "reading…" shows does nothing *(builder's call)*. What a tab that comes back after a reload may take from its page
+  is under [The buttons and the panel](#panel).
 - No token is ever sent to the page.
 
 <a id="bottom"></a>
@@ -696,7 +708,7 @@ leaves the account out, because the click on that row asked for them *(builder's
 | Off | What goes |
 | --- | --- |
 | PRs | No list and no PR page. A repo that is checked out has a panel with Settings only; one that is not has no panel button. |
-| Repos | No repo lines, so no buttons and no panel. A line click in the PRs panel does what it does today. |
+| Repos | No repo lines, so no buttons and no panel. Switching it off closes its repo tabs and forgets their accounts; a window that closes keeps them for its next start *(builder's call)*. A line click in the PRs panel does what it does today. |
 | Agents | No Settings, no **New Chat Here**, no **Open its chat**. The panel is the PRs, for every repo. |
 
 <a id="flows"></a>
@@ -856,31 +868,36 @@ change what a section says, and they are marked there.
 26. **The tab** is named `acme/widgets`, carries the cat a repo's line shows, and keeps its page while it is hidden.
     On a PR's page its header has no **Open on GitHub ↗**, since the PR's own row has one.
 27. **After a reload** the tab reads with the account it read with before, which the Repos part keeps in the
-    window's own state and forgets when the tab is closed. With none kept it says "Open this repo's panel again
-    from Repos or the PRs panel." It waits 10 seconds for the PRs part, trying once a second. A name or a number
+    window's own state and forgets when the tab is closed, also a tab VS Code brought back and never showed. With
+    none kept it says "Open this repo's panel again from Repos or the PRs panel." and keeps the PR it showed, so
+    opening it again draws that PR. It waits 10 seconds for the PRs part, trying once a second. A name or a number
     that is not one closes the tab, and so does a second tab for a repo whose tab is open.
 28. **The list's last line** reads `2 more open PRs on GitHub ↗` and opens the repo's PRs on GitHub.
 29. **Times are words:** `just now`, `5 minutes ago`, `3 hours ago`, `yesterday` within two days, `4 days ago`
     within a week, `last week` within two, `2 weeks ago` within a month, then the date, `Nov 3`, with the year when
-    it is not this one. The account the tab reads with is shown as `you`.
+    it is not this one. After a verb the date reads `on Nov 3`: `commented on Nov 3`. The account the tab reads with
+    is shown as `you`, matched without case.
 30. **When it cannot be read:** a token GitHub refuses counts as no gh login, and GitHub's limit on bursts as its
     limit: "GitHub's limit is used up; it resets at 4:05 PM.", or "…; try again later." when GitHub gives no time.
     With no network: "GitHub could not be reached (…)." For a PR GitHub does not have: "acme/widgets has no PR
-    #99." When GitHub wants the account authorized, **Open on GitHub ↗** opens the address GitHub gives for that;
+    #99."; for a repo it does not have, GitHub's own words. When GitHub wants the account authorized, **Open on GitHub ↗** opens the address GitHub gives for that;
     when it gives none, GitHub's words stand alone, as for anything else.
 31. **The line under a PR's title** reads as GitHub's does: `mina wants to merge 2 commits into main from
     token-cache`, or `lee merged 2 commits …` once lee merged it, then when it last changed and the size of the
     change.
 32. **The line of reviews and checks:** the state, with `changes requested` followed by who requested them; then
-    the checks, left out when the state is about checks; then other requests for changes; then who approved. A
-    merged or closed PR has no state there, since its badge says it.
+    the checks, left out when the state's words are the checks count (`checks 3/5`) and kept after
+    `CI failed: build`; then other requests for changes; then who approved. A reviewer counts with their latest
+    approval or request for changes; a comment or a dismissal changes nothing, so a dismissed request leaves an
+    earlier approval standing. A merged or closed PR has no state there, since its badge says it.
 33. **The timeline** says `commented`, `requested changes`, `approved`, or `reviewed` for a review that only
     commented or was dismissed. It holds the latest 30 comments and reviews together, each review with up to 20
     comments on lines; the line that counts the earlier ones is not a link. A review with no text and no comments
-    on lines is left out.
+    on lines is left out. A comment or a review whose author is gone reads `ghost`, as on GitHub.
 34. **Open its chat** shows when Perch's search finds the chat on this machine, for any PR. For a PR the PRs panel
     tracks, what opens is that panel's own record of the chat, as its click did; else what the search found. The
-    record in a PR's text is never used for a PR the panel does not track.
+    record in a PR's text is never used for a PR the panel does not track. Perch is searched with the PR's address
+    as GitHub gave it, since Perch matches an address with its case.
 35. **An open PR page is not told** when its line in the PRs panel changes. It is read again once an action from
     its reason link is over, and on the refresh button.
 36. **What the cleaning keeps:** the tags `p br hr h1 h2 h3 h4 h5 h6 strong b em i del s code pre blockquote`,
@@ -888,13 +905,38 @@ change what a section says, and they are marked there.
     address; a picture's `https:` address on `github.com` or a host under `githubusercontent.com`, and its `alt`; a
     list's `start` when it is a number; a cell's `align`. A task list's box becomes ☑ or ☐. Any other tag goes and
     its text stays, except that `script`, `style`, `iframe`, `object`, `embed`, `noscript`, `template`, `textarea`,
-    `title`, `svg`, `math` and `select` go with their text.
+    `title`, `svg`, `math` and `select` go with their text. A picture whose address carries a port or a user goes
+    too. Addresses are written back as the URL parser reads them, so `HTTPS://` reads `https://`. `align` and a
+    box's `type` are read without case, and `start` keeps a sign and up to 9 digits. Where this list is silent the
+    text is read as a browser reads it: of two attributes with one name the first counts, and a tag the text ends
+    inside goes, while a comment, a raw-text tag or a quoted value left open takes the rest of the text with it.
 37. **The addresses on GitHub** that the tab opens, the repo's, its PRs' and a PR's, are built by the host from the
     repo's name and the PR's number, never taken from the page.
 38. **The commands stage 1 adds:** `kestrel.repoPulls`, `kestrel.pullPage`, `kestrel.pullAct` and
     `kestrel.openPullChat` in the PRs part, and `gannet.openRepoPanel` in the Repos part. None is in the command
     palette.
 39. **The panel's button** is drawn as a small window.
+
+Calls 40 to 50 were made while stage 1 was built, and each is marked where it stands above. The build also added to
+calls 27, 29, 30, 32, 33, 34 and 36.
+
+40. **The PRs button** shows unless the PRs part's switch is off, so also when that part failed to start; its tab
+    then says that the part is not running. The rows pinned at the top while the list scrolls have it too.
+41. **The chooser** stands in the path's place, with the branch after it, and starts on the first copy Repos keeps
+    for the repo, as it does again when the copies change.
+42. **An answer the tab cannot read** counts as the PRs part not running.
+43. **Opened again** with the same account and no PR, a tab is only shown, not read again.
+44. **"reading…"** shows only when the tab moves to something else or has drawn nothing yet. A refresh, the reading
+    after a reason link's action and a change of account keep what is drawn until the answer comes.
+45. **A line of the list is a button** to the keyboard: Enter or Space opens it.
+46. **A name, a number or an account GitHub cannot have** reads "That repo, PR number or account cannot be on
+    GitHub."
+47. **← PRs** counts as a request also when it draws the list it kept, so a reading still under way is dropped.
+48. **The busy words** take the place of both links while the action runs, the second link too, though the PRs
+    panel keeps its second link.
+49. **The host acts on a PR only while it is drawn.** A click while "reading…" shows does nothing.
+50. **Switching the Repos part off** closes its repo tabs and forgets their accounts, so none is left without a page.
+    A window that closes keeps them for its next start.
 
 <a id="builder"></a>
 
@@ -932,7 +974,9 @@ Each stage can be planned, built, checked and merged on its own. They go in this
 
 1. **The panel and the PRs.** The panel's button; the repo's tab with its header; the list; the PR page; the line
    click in the PRs panel, which finds out at the click whether the Repos part is there. Parts: Repos, PRs. Until
-   stage 2 a repo's tab has no row of links.
+   stage 2 a repo's tab has no row of links. **Built** 2026-11-28 on this note's branch, with no PR yet. The last
+   commit that holds its plan is a6a0ddc20ba1dd6bce96de19a72a4bff70421fe4:
+   `git show a6a0ddc:docs/superpowers/plans/2026-11-28-repo-panel-stage-1.md`.
 2. **Settings: search by meaning.** The links row and the Settings page with its first section; building an index
    on request. Parts: Repos, Agents. It builds in stage 1's tab.
 3. **A chat in a checkout.** **New Chat Here**; what a chat in another folder shows; the lists of past chats. Parts:
@@ -957,13 +1001,14 @@ Each stage can be planned, built, checked and merged on its own. They go in this
 | A chat in a checkout outside the window | Its search tool covers the window's folders, not its own. Making a chat's search follow its folder is a change to how search picks its folders. |
 | Buttons on the Workspaces rows | Not asked for. A folder there that is a checkout could carry the same two. |
 | What Perch puts in front of a message today | The hand-over after a move between Claude and Codex and the records of merged PRs go in front of the user's text. By the code, a slash command in that message then does not start what is sent, and the text in front is not cut off when the chat is read back. Found while this note was checked, and not part of it. The way stage 4 settles on would fit them too. |
-| Links back to this note | Notes 103 and 104 do not link here yet, and note 101's list does not name it. They get their lines when this note is committed; 101 is being edited on another branch. |
+| Links back to this note | The READMEs and design notes of the Repos and PRs parts link here. Notes 103 and 104 do not yet, and note 101's list does not name it; 101 is being edited on another branch. |
 
 <a id="verification"></a>
 
 ## How it will be checked
 
-Nothing is built, so nothing is verified. The plan of each stage names its tests; this is what they have to cover.
+Stage 1 is built and its offline tests pass; it has not been seen in a window yet. Nothing of stages 2 to 4 is
+built. The plan of each stage names its tests; this is what they have to cover.
 
 - **Stage 1.**
   - The PRs part's tests: a repo's list from a canned answer, each line's state from the rule table; a PR's page
@@ -1008,8 +1053,9 @@ Nothing is built, so nothing is verified. The plan of each stage names its tests
 ## Where the rest is
 
 - The Repos sidebar, its rows and its checkouts: [gannet's note](../../parts/repos/docs/notes/101-gannet.md) and
-  note [104](104-gannet.md).
-- The PRs panel, its rules and its links: [its design](../../parts/pull-requests/docs/notes/101-design.md).
+  note [104](104-gannet.md); using it: [its README](../../parts/repos/README.md).
+- The PRs panel, its rules and its links: [its design](../../parts/pull-requests/docs/notes/101-design.md); using
+  it: [its README](../../parts/pull-requests/README.md).
 - The workflow pill and its card:
   [Perch's note 203](../../parts/agents/docs/notes/203-workflow-phase-and-first-start.md).
 - Search by meaning, its index and its switch:

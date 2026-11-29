@@ -13,8 +13,11 @@ agent's message box. It never sends it: you press Enter.
   can act on right now.
 - **Rows:** a status dot, `owner/repo #number`, the title, an action link,
   and `↗` to open the PR on github.com. Clicking anywhere else on the line
-  opens the Claude chat that made the PR, if perch can find it (see "Where a
-  PR was made"); otherwise it opens the PR on github.com too. A row that can
+  opens the PR's page in its repo's tab in the main window, which the Repos
+  part draws ([note 106](../../docs/notes/106-repo-panel.md)); **Open its
+  chat** there opens the Claude chat that made the PR (see "Where a PR was
+  made"). With the Repos part off, the click opens that chat, or the PR on
+  github.com when perch can't find one. A row that can
   be merged now is tinted green. With more than one account, a small
   tag shows which one authored the PR.
 - **Changes stand out:** when a PR's state changes, its row moves to the top
@@ -67,7 +70,8 @@ branch, so pull before you push again.
 ## Where a PR was made
 
 Hovering a row shows where the PR was made: the machine, the Claude Code
-session, its folder and its transcript. Clicking the row opens that chat in
+session, its folder and its transcript. **Open its chat** on the PR's page
+(or a click on the row, with the Repos part off) opens that chat in
 [perch](https://github.com/seanahn/perch): it switches to the tab if the
 chat is open, or resumes it in a new tab in its own folder. Nothing is sent.
 
@@ -94,7 +98,8 @@ kestrel looks in two places, in this order:
    `gh pr create`.
 
 A chat on another machine can't be opened from this one: the tooltip says
-where it is, and a click opens the PR on GitHub.
+where it is, the PR's page has no **Open its chat**, and with the Repos part
+off a click opens the PR on GitHub.
 
 ## Merging
 
@@ -208,7 +213,9 @@ make package     # a .vsix
 
 What kestrel is for and the decisions behind it:
 [docs/notes/101-design.md](docs/notes/101-design.md), and how it was built
-in [docs/notes/201-build.md](docs/notes/201-build.md).
+in [docs/notes/201-build.md](docs/notes/201-build.md). The PR's page that a
+click on a row opens, in its repo's tab, and the commands kestrel answers
+for it: [note 106](../../docs/notes/106-repo-panel.md).
 
 ## License
 

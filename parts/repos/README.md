@@ -43,6 +43,10 @@ REPOS                                [+ account] [⟳]
   opening fetches it again. To put a repo in Recent, drag it from under **...** onto its owner, or use its pin; to
   take one out, drag it onto **...**, or use its crossed-out pin. A repo taken out stays out until you open or
   check it out in Gannet again.
+- **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window: its open
+  PRs, the one changed last first. A click on one shows the PR, simplified, with **Open its chat** when the chat
+  that made it is on this machine, and **Open on GitHub ↗**. The button needs the PRs part, and shows unless that
+  part is switched off. The design: [note 106](../../docs/notes/106-repo-panel.md).
 - **Checked out.** A repo checked out on this machine has a green Octocat, and lists where its checkouts are. One
   checkout expands to its files on disk; several expand to one row per checkout. Hovering shows each checkout's
   path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
@@ -126,4 +130,5 @@ make install        # symlink into VS Code's extension folders
 make package        # gannet-<version>.vsix
 ```
 
-The design, and why it is the way it is: [docs/notes/101-gannet.md](docs/notes/101-gannet.md).
+The design, and why it is the way it is: [docs/notes/101-gannet.md](docs/notes/101-gannet.md); a repo's tab and its
+PRs: [note 106](../../docs/notes/106-repo-panel.md).
