@@ -157,4 +157,11 @@ assert.strictEqual(P.describeAllowed('Task', {}, H, H), 'Task — allowed (~)');
   await flaky.refresh(); fail = true; t = 20000; await flaky.refresh();
   assert.deepStrictEqual(flaky.workspaces(), ['/a'], 'a failed refresh keeps the last answer'); assert.strictEqual(n, 3, 'and is retried at once, being no answer');
   const p1 = flaky.refresh(); assert.strictEqual(flaky.refresh(), p1, 'one in flight: the same promise'); await p1;
+  // the Repos part switched off live: its command is gone, so nothing is covered, and that is an answer like any other
+  let gone = false, m = 0; t = 0;
+  const off = P.createPermissionsHost({ memento: memOf(), run: async () => { m++; if (gone) throw new Error("command 'gannet.workspaces' not found"); return ['/a']; }, title: () => 'Claude', now: () => t });
+  await off.refresh(); gone = true; t = 5000; await off.refresh();
+  assert.deepStrictEqual(off.workspaces(), [], 'the Repos part switched off: nothing is covered');
+  t = 12000; off.workspaces(); assert.strictEqual(m, 2, 'not asked again before that answer is stale');
+  t = 16000; off.workspaces(); assert.strictEqual(m, 3, 'asked again once it is'); await off.refresh();
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });
