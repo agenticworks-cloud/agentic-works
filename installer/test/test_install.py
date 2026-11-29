@@ -84,6 +84,7 @@ INSTALLS = ('case " $* " in *" install "*) for w in "$@"; do [ -f "${STUB_INSTAL
 # $PROFILE_MADE N seconds to be there, and skips (2) when it isn't. vscode-running exits $PY_RUNNING_RC (0: a `code`
 # run now opens its window in a VS Code already running).
 PYTHON3 = r"""[ -z "${AGENTIC_WORKS_VSCODE_USER_DIR:-}" ] || printf 'user-dir %s\n' "$AGENTIC_WORKS_VSCODE_USER_DIR" >> "$STUB_LOG"
+[ -z "${AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR:-}" ] || printf 'extensions-dir %s\n' "$AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR" >> "$STUB_LOG"
 case "$*" in
   *vscode-layout*) [ -z "${PY_LAYOUT_OUT:-}" ] || printf '%s\n' "$PY_LAYOUT_OUT"; exit "${PY_LAYOUT_RC:-0}" ;;
   *vscode-no-onboarding*) echo added; exit 0 ;;
@@ -144,6 +145,9 @@ CASK = r"""case " $* " in *" install "*" visual-studio-code "*)
 esac
 """
 
+# On Linux every `code` call starts with Agentic Works' own three folders (note 107); stub_log() drops them, so the
+# tests of what is called read as before, and TestOwnVSCode reads raw_log() to check they are there.
+OWN_FOLDERS = re.compile(r"^code --user-data-dir \S+/data --extensions-dir \S+/extensions --shared-data-dir \S+/shared( |$)")
 MARK_LINE = re.compile(r"^  [✓–✗] ")
 ANSI = re.compile(r"\x1b\[")
 
@@ -251,8 +255,12 @@ class _Installer(unittest.TestCase):
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
         return result.returncode, (result.stdout + result.stderr).decode()
 
-    def stub_log(self) -> list[str]:
+    def raw_log(self) -> list[str]:
         return self.log.read_text().splitlines()
+
+    def stub_log(self) -> list[str]:
+        """The stub log, Agentic Works' own folders taken out of `code` calls (OWN_FOLDERS)."""
+        return [OWN_FOLDERS.sub("code ", line) for line in self.raw_log()]
 
     def logged(self, needle: str) -> list[str]:
         """The stub log lines containing needle."""
@@ -992,6 +1000,83 @@ class _Served(_Installer):
         return [line for line in self.logged("--install-extension") if line.endswith(".vsix")]
 
 
+class TestOwnVSCode(_Served):
+    """On Linux, Agentic Works' own VS Code (note 107): every `code` call carries its three folders, under
+    ${XDG_DATA_HOME:-~/.local/share}/agentic-works/<slug>; the user's own VS Code is never called."""
+
+    def own_env(self, **extra: str) -> dict[str, str]:
+        return self.env("ubuntu", self.STUBS + ("python3",), real=("curl",),
+                        AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/good.vsix", CODE_EXTENSIONS="", **extra)
+
+    def folders(self, root: Path) -> str:
+        return f"--user-data-dir {root}/data --extensions-dir {root}/extensions --shared-data-dir {root}/shared"
+
+    def code_calls(self) -> list[str]:
+        return [line for line in self.raw_log() if line.startswith("code ")]
+
+    def assert_all_own(self, root: Path) -> None:
+        calls = self.code_calls()
+        self.assertTrue(calls, self.stub_log())
+        for call in calls:
+            self.assertTrue(call.startswith("code " + self.folders(root)), call)
+
+    def test_slug(self) -> None:
+        for name, slug in (("Agentic Works", "agentic-works"), ("Acme Works", "acme-works"), ("  A.B_c  ", "a-b-c")):
+            with self.subTest(name=name):
+                rc, out = self.run_sourced(self.own_env(), 'slug_of "$1"', name)
+                self.assertEqual((rc, out), (0, slug + "\n"))
+
+    def test_every_code_call_has_the_three_folders(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assert_all_own(self.home / ".local" / "share" / "agentic-works" / "agentic-works")
+
+    def test_name_sets_the_folders(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+        self.assert_all_own(self.home / ".local" / "share" / "agentic-works" / "acme-works")
+
+    def test_xdg_data_home(self) -> None:
+        rc, out = self.run_pipe(self.own_env(XDG_DATA_HOME=str(self.tmp / "xdg")), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assert_all_own(self.tmp / "xdg" / "agentic-works" / "agentic-works")
+
+    def test_helper_gets_the_folders(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--no-open")
+        self.assertEqual(rc, 0, out)
+        root = self.home / ".local" / "share" / "agentic-works" / "agentic-works"
+        self.assertIn(f"user-dir {root}/data/User", self.stub_log())
+        self.assertIn(f"extensions-dir {root}/extensions", self.stub_log())
+
+    def test_no_bare_code_call_in_the_source(self) -> None:
+        # "$CODE" is run only inside code_cmd; elsewhere it may only be named (find_code sets it, messages show it)
+        allowed = ("code_cmd", "find_code", "is_cursor", "write_launcher")
+        bad, func = [], ""
+        for n, line in enumerate(SCRIPT.read_text().splitlines(), 1):
+            m = re.match(r"^([a-z_]+)\(\) \{", line)
+            if m:
+                func = m.group(1)
+            code = line.split("  #")[0]
+            if '"$CODE"' in code and func not in allowed and not re.search(r"printf|step_say|CODE=|dirname", code):
+                bad.append(f"{n}: {line.strip()}")
+        self.assertEqual(bad, [])
+
+    def test_profile_refused_on_linux(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--profile", "X")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("--profile is gone on Linux: Agentic Works has a VS Code of its own; update the command that ran this", out)
+        self.assertEqual(self.raw_log(), [])
+
+    def test_bad_name_and_icon(self) -> None:
+        (self.tmp / "not.png").write_text("text")
+        for args in (("--name", ""), ("--name", "a/b"), ("--icon", str(self.tmp / "not.png")),
+                     ("--icon", str(self.tmp / "missing.png"))):
+            with self.subTest(args=args):
+                rc, out = self.run_pipe(self.own_env(), *args)
+                self.assertEqual(rc, 2, out)
+                self.assertNotIn("unknown option", out)
+
+
 class TestProfile(_Served):
     """--profile NAME (2026-11-27, for a company's setup beside the user's own VS Code): the extensions, settings and
     icons go into that VS Code profile, and the user's default profile is left as it is. The profile is made by the
@@ -1006,7 +1091,7 @@ class TestProfile(_Served):
                                 PROFILE_MADE=str(self.tmp / "made"), **extra)
 
     def profile_env(self, **extra: str) -> dict[str, str]:
-        return self.env("ubuntu", self.STUBS + ("python3",), real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/good.vsix",
+        return self.env("macos", self.STUBS + ("python3",), real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/good.vsix",
                         CODE_EXTENSIONS="", **extra)
 
     def code_calls(self) -> list[str]:
@@ -1042,7 +1127,7 @@ class TestProfile(_Served):
         rc, out = self.run_pipe(env, "--profile", self.NAME, "--no-open")
         self.assertEqual(rc, 0, out)
         # --skip-welcome: that window only (VS Code is running), so it shows none of VS Code's own walkthroughs
-        self.assertIn("code --skip-welcome --profile Acme Works --new-window", self.code_calls())
+        self.assertIn("code --profile Acme Works --skip-welcome --new-window", self.code_calls())
         helper = [line for line in self.stub_log() if line.startswith("python3 ") and "vscode-profile" in line]
         self.assertEqual(helper, [f"python3 {HELPER} vscode-profile Acme Works",
                                   f"python3 {HELPER} vscode-profile Acme Works --fill --look --wait 30"])
@@ -1127,7 +1212,7 @@ class TestProfile(_Served):
                                 "--window-mark", str(mark))
         self.assertEqual(rc, 0, out)
         self.assertEqual([c for c in self.code_calls() if "--disable-workspace-trust" in c], [], "not without --trust-folder")
-        self.assertIn(f"code --skip-welcome --profile Acme Works --new-window {folder}", self.code_calls())
+        self.assertIn(f"code --profile Acme Works --skip-welcome --new-window {folder}", self.code_calls())
         self.assertTrue(mark.is_file())
         self.assertIn(f"  ✓ Profile Acme Works (made in a window VS Code opened on it, with your settings; on {folder})", out)
 
@@ -1141,7 +1226,7 @@ class TestProfile(_Served):
         rc, out = self.run_pipe(self.window_env(), "--profile", self.NAME, "--no-open", "--folder", str(folder),
                                 "--trust-folder")
         self.assertEqual(rc, 0, out)
-        self.assertIn(f"code --skip-welcome --disable-workspace-trust --profile Acme Works --new-window {folder}",
+        self.assertIn(f"code --profile Acme Works --skip-welcome --disable-workspace-trust --new-window {folder}",
                       self.code_calls())
 
     def test_the_windows_flags_wait_for_a_vscode_that_surely_runs(self) -> None:
@@ -1156,9 +1241,9 @@ class TestProfile(_Served):
         # VS Code finds the one running by a socket named after its version: the helper is told which `code` is on disk
         self.assertEqual([line for line in lines if "vscode-running" in line],
                          [f"python3 {HELPER} vscode-running --code-version 1.129.1"])
-        self.assertEqual([line for line in lines if "--version" in line and line.startswith("code ")], ["code --version"])
-        self.assertLess(_index(lines, "vscode-no-onboarding"), _index(lines, "code --version"))
-        self.assertLess(_index(lines, "code --version"), _index(lines, "vscode-running"))
+        self.assertEqual([line for line in lines if "--version" in line and line.startswith("code ")], ["code --profile Acme Works --version"])
+        self.assertLess(_index(lines, "vscode-no-onboarding"), _index(lines, "code --profile Acme Works --version"))
+        self.assertLess(_index(lines, "code --profile Acme Works --version"), _index(lines, "vscode-running"))
         self.assertLess(_index(lines, "vscode-running"), _index(lines, "--new-window"))
 
     def test_a_code_that_says_no_version_gets_none_of_the_windows_flags(self) -> None:
@@ -1218,7 +1303,7 @@ class TestProfile(_Served):
         self.assertEqual(rc, 0, out)
         opens = [c for c in self.code_calls() if not any(w in c for w in ("--install-extension", "--list-extensions",
                                                                           "--uninstall-extension", "--version"))]
-        self.assertEqual(opens, ["code --skip-welcome --profile Acme Works --new-window"], self.code_calls())
+        self.assertEqual(opens, ["code --profile Acme Works --skip-welcome --new-window"], self.code_calls())
 
     def test_no_window_no_mark(self) -> None:
         mark, folder = self.tmp / "opened", self.tmp / "works"
@@ -1612,13 +1697,13 @@ class TestAgenticWorks(_Served):
         self.assertEqual(self.leftovers(), [])
 
     def test_root_uses_the_user_data_dir(self) -> None:
-        """As root on Linux every code call gets --user-data-dir (the CLI refuses without one)."""
+        """As root on Linux every code call gets --user-data-dir (the CLI refuses without one): Agentic Works' own."""
         rc, out = self.run_sourced(self.served_env(CODE_EXTENSIONS=""), 'id() { echo 0; }; main')
         self.assertEqual(rc, 0, out)
-        calls = self.logged("code ")
-        self.assertTrue(calls, self.stub_log())
+        calls = [line for line in self.raw_log() if line.startswith("code ")]
+        self.assertTrue(calls, self.raw_log())
         for line in calls:
-            self.assertIn(f"--user-data-dir {self.home}/.config/Code", line)
+            self.assertIn(f"--user-data-dir {self.home}/.local/share/agentic-works/agentic-works/data ", line)
 
 
 class TestCompanions(_Installer):
@@ -2134,7 +2219,8 @@ class TestApplePython(_Installer):
 
     def test_a_python3_that_isnt_apples_placeholder_brings_nothing(self) -> None:
         # none at all (not on a Mac as Apple ships it, nor on Linux): as before, the step says to install one
-        for os_name, how in (("macos", "install it (Homebrew: brew install python)"), ("ubuntu", "install it")):
+        # (macOS only: --profile is gone on Linux, note 107)
+        for os_name, how in (("macos", "install it (Homebrew: brew install python)"),):
             with self.subTest(os=os_name):
                 self.log.write_text("")
                 stubs = tuple(name for name in self.MAC if name != "python3") + ("gh", "git", "apt-get")
@@ -2238,8 +2324,9 @@ class TestLook(_Installer):
         self.assertIn("  ✗ Settings: ", out)
 
     def test_used_vscode_keeps_settings(self) -> None:
-        """The real helper: a used VS Code's own keys and its icon layout stay as they are."""
-        user = self.home / ".config" / "Code" / "User"
+        """The real helper: a used VS Code's own keys and its icon layout stay as they are (on Linux, Agentic Works'
+        own VS Code, used before)."""
+        user = self.home / ".local" / "share" / "agentic-works" / "agentic-works" / "data" / "User"
         user.mkdir(parents=True)
         settings = user / "settings.json"
         settings.write_text(json.dumps({"editor.fontSize": 15, "workbench.startupEditor": "welcomePage"}))
@@ -2260,6 +2347,7 @@ class TestLook(_Installer):
         self.assertEqual(data["workbench.activityBar.location"], "top")
         self.assertIn("  ✓ Settings (added to settings.json)", out)
         self.assertIn("  – Icons: VS Code already has an icon layout; leaving it as it is\n", out)
+
         self.assertIn("right-click", out)  # how to hide one by hand
 
         # A second run: nothing to add.
@@ -2278,6 +2366,27 @@ class TestLook(_Installer):
         self.assertIn("Add these lines yourself", lines[skipped])
         under = [line.strip() for line in lines[skipped + 1:skipped + 5] if line.startswith("      ")]
         self.assertIn('"chat.disableAIFeatures": true,', under, out)
+
+
+    def test_linux_leaves_the_users_vscode_as_it_is(self) -> None:
+        """The real helper on Linux (note 107): the user's own settings and state stay byte for byte; the look and the
+        icons go into Agentic Works' own VS Code."""
+        user = self.home / ".config" / "Code" / "User"
+        (user / "globalStorage").mkdir(parents=True)
+        (user / "settings.json").write_text(json.dumps({"editor.fontSize": 15}))
+        con = sqlite3.connect(user / "globalStorage" / "state.vscdb")
+        con.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+        con.commit()
+        con.close()
+        before = {p: p.read_bytes() for p in user.rglob("*") if p.is_file()}
+        stubs = tuple(name for name in ALL_PRESENT if name != "python3")
+        rc, out = self.run_pipe(self.env("ubuntu", stubs, real=("python3",)))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual({p: p.read_bytes() for p in user.rglob("*") if p.is_file()}, before)
+        own = json.loads((self.home / ".local/share/agentic-works/agentic-works/data/User/settings.json").read_text())
+        self.assertEqual(own["workbench.activityBar.location"], "top")
+        self.assertNotIn("editor.fontSize", own)  # nothing from the user's own
+        self.assertIn("  ✓ Icons", out)
 
     def test_no_python3_skips_settings_and_icons(self) -> None:
         """macOS's /usr/bin/python3 without the Command Line Tools would open Apple's install dialog: not run.
@@ -2361,10 +2470,9 @@ class TestLook(_Installer):
         rc, out = self.run_sourced(self.env("ubuntu", ALL_PRESENT), 'id() { echo 0; }; main')
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.opens(), [])
-        self.assertIn(f"--user-data-dir {self.home}/.config/Code", out)  # how to start it
-        self.assertIn("--no-sandbox", out)
-        # The helper edits the user data dir the code calls use.
-        self.assertEqual(self.logged("user-dir "), [f"user-dir {self.home}/.config/Code/User"] * 2)
+        self.assertIn("--no-sandbox", out)  # how to start it
+        # The helper edits the user data dir the code calls use: Agentic Works' own (note 107).
+        self.assertEqual(self.logged("user-dir "), [f"user-dir {self.home}/.local/share/agentic-works/agentic-works/data/User"] * 2)
 
     def test_rerun_is_all_already(self) -> None:
         env = self.env("ubuntu", ALL_PRESENT, PY_SETTINGS_OUT="already set", PY_LAYOUT_OUT="already set")
