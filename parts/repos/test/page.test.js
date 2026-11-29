@@ -67,7 +67,21 @@ const ws2 = P.workspacesHtml([{ path: '/git', label: '/git', missing: false, rev
 assert.strictEqual((ws2.match(/data-act="newFolder"/g) || []).length, 1);
 // the tooltip says what the folder is for (Sean, 2026-11-28: "Create New Local Repo Folder?")
 assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
-assert.ok(ws2.indexOf('data-act="newFolder"') < ws2.indexOf('data-act="remove"'), 'before Remove');
+// Remove is at the start of its row, before the folder, in a slot of its own that is there when hidden, so the folder
+// and its name sit indented, as a GitHub row's do after its arrow (Sean, 2026-11-29: "move the X icon to the beginning
+// of the line, so that the lines look indented"). Add Workspace… and the name box keep the same slot, empty
+{
+  const rows = ws2.split('<div class="ws').slice(1);
+  for (const row of rows.slice(0, 2)) {
+    assert.ok(/^[^>]*><span class="lead"><button class="act" data-act="remove" title="Remove from List">/.test(row), 'Remove first: ' + row);
+    assert.ok(row.indexOf('data-act="remove"') < row.indexOf(P.ICONS.folder), 'before the folder');
+    assert.ok(!row.includes('<span class="acts">'), 'no hover buttons at the end any more');
+  }
+  assert.ok(rows[0].indexOf(P.ICONS.folder) < rows[0].indexOf('data-act="newFolder"'), 'New Folder stays at the end');
+  assert.ok(/^ add"[^>]*><span class="lead"><\/span><span class="lic">/.test(rows[2]), 'Add Workspace… lines up: ' + rows[2]);
+  const named = P.workspacesHtml([{ path: '/git', label: '/git', missing: false }], { path: '/git', name: 'widgets' });
+  assert.ok(/<div class="ws naming"><span class="lead"><\/span><span class="lic">/.test(named), 'the name box lines up');
+}
 // the name is typed in place: an input under its workspace row, the check's message under it
 const two = [{ path: '/git', label: '/git', missing: false, reveal: true }, { path: '/w', label: '~/w', missing: false, reveal: true }];
 const nm = P.workspacesHtml(two, { path: '/git', name: 'a"b', message: null });
@@ -151,8 +165,12 @@ console.log('PAGE OK');
   // each workspace row leads with a folder icon, so it reads as a folder rather than a tree row
   const rows = P.workspacesHtml([{ path: '/git', label: '/git', missing: false }, { path: '/old', label: '~/old', missing: true }]);
   assert.strictEqual(rows.split(P.ICONS.folder).length - 1, 2, 'one folder icon a row');
-  // New Folder is VS Code's own new-folder codicon (Sean: "fix the new folder icon, it looks ugly")
-  assert.ok(P.ICONS['new-folder'].includes('M14.5 2H7.71') && P.ICONS['new-folder'].includes('fill="currentColor"'));
+  // New Folder is VS Code's own new-folder codicon (Sean: "fix the new folder icon, it looks ugly"), and a workspace's
+  // folder its folder codicon: both as VS Code 1.148 draws them, rounded, with the plus in a circle (Sean, 2026-11-29:
+  // "change the folder and add folder icons to ms'"; the older, square codicons were left from before)
+  assert.ok(P.ICONS['new-folder'].includes('M2.03 4.48V5.97H5.6') && P.ICONS['new-folder'].includes('M16 11.52') && P.ICONS['new-folder'].includes('fill="currentColor"'));
+  assert.ok(P.ICONS.folder.includes('M2.03 4.48V5.97H5.6') && P.ICONS.folder.includes('M2.03 6.99V11.52') && P.ICONS.folder.includes('fill="currentColor"'));
+  for (const old of ['M14.5 2H7.71', 'M14.5 3H7.71']) assert.ok(!P.ICONS['new-folder'].includes(old) && !P.ICONS.folder.includes(old), 'not the older codicons');
 }
 
 // the activity-bar cat is drawn a little smaller than its box (Sean, 2026-11-28: "can we make it a little smaller?")

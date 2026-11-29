@@ -12,13 +12,13 @@ const CSS = `
   #ws + .sec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
   .ws.missing .lic { opacity: 0.6; }
   .ws, .row { display: flex; align-items: center; height: 22px; line-height: 22px; white-space: nowrap; overflow: hidden; cursor: pointer; padding-right: 4px; }
-  .ws { padding-left: 12px; }
+  .ws { padding-left: 4px; }   /* as a top-level GitHub row: Remove under its arrow, the folder under its icon */
   .ws:hover, .row:hover { background: var(--vscode-list-hoverBackground); }
   .ws.missing .label { opacity: 0.6; }
   .label { overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 100%; }
   .desc { margin-left: 6px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; font-size: 0.92em; }
   .tw { width: 16px; min-width: 16px; display: inline-flex; justify-content: center; margin-right: 4px; }
-  .ws .lic { margin-right: 4px; margin-left: -2px; display: inline-flex; }
+  .ws .lic { margin-right: 6px; display: inline-flex; }
   .ic.dim { color: var(--vscode-descriptionForeground); opacity: 0.8; }
   .row.drop { outline: 1px dashed var(--vscode-focusBorder); outline-offset: -1px; background: var(--vscode-list-dropBackground, var(--vscode-list-hoverBackground)); }
   .ic { display: inline-flex; margin-right: 6px; }
@@ -30,19 +30,21 @@ const CSS = `
   .acts { margin-left: auto; display: none; padding-left: 4px; }
   .ws:hover .acts, .row:hover .acts { display: inline-flex; }
   .ws .keep { margin-left: auto; display: inline-flex; padding-left: 4px; }
-  /* a workspace's hover buttons keep their place, so New Folder never moves under the pointer */
-  .ws .keep + .acts { margin-left: 0; padding-left: 0; display: inline-flex; visibility: hidden; }
-  .ws:hover .keep + .acts { visibility: visible; }
+  /* a workspace's Remove leads its row, in a slot as wide as a GitHub row's arrow that is there when the button is
+     hidden, so the folder and its name sit indented; Add Workspace… and the name box have the slot empty */
+  .ws .lead { width: 16px; min-width: 16px; display: inline-flex; justify-content: center; margin-right: 4px; }
+  .ws .lead .act { padding: 0; visibility: hidden; }
+  .ws:hover .lead .act { visibility: visible; }
   .act { background: none; border: 0; color: inherit; padding: 2px; margin: 0; cursor: pointer; display: inline-flex; border-radius: 3px; }
   .act:hover { background: var(--vscode-list-hoverBackground); }
   .ws.naming { cursor: default; }
   .ws.naming:hover { background: none; }
   input.name { flex: 1; min-width: 0; height: 18px; box-sizing: border-box; font: inherit; color: var(--vscode-input-foreground);
     background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); outline: none; padding: 0 3px; user-select: text; }
-  .ws.pick { padding-left: 30px; }
+  .ws.pick { padding-left: 46px; }
   .ws.pick.sel { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
   .ws.pick.sel .desc { color: inherit; opacity: 0.8; }
-  .hint { margin: 0 4px 2px 30px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }
+  .hint { margin: 0 4px 2px 46px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }
   .hint.error { background: var(--vscode-inputValidation-errorBackground); border-color: var(--vscode-inputValidation-errorBorder); }
   .hint.info { background: var(--vscode-inputValidation-infoBackground); border-color: var(--vscode-inputValidation-infoBorder); }
   #tree { outline: none; }
