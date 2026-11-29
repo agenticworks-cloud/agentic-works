@@ -16,6 +16,10 @@ fs.symlinkSync(path.join(H, 'code/widgets/loop2'), path.join(H, 'code/widgets/lo
 fs.symlinkSync(path.join(H, 'code/widgets/loop1'), path.join(H, 'code/widgets/loop2'));
 fs.symlinkSync(path.join(tmp, 'nowhere'), path.join(tmp, 'listed-link'));
 const WS = [H, `${H}/code`];
+// a home inside a listed workspace (/work holding /work/lee), and a link to it
+const WORK = path.join(tmp, 'work'), LEE = path.join(WORK, 'lee');
+for (const d of ['.ssh', 'code', '.config/app']) fs.mkdirSync(path.join(LEE, d), { recursive: true });
+fs.symlinkSync(LEE, path.join(tmp, 'lee-link'));
 
 // rows and defaults
 assert.deepStrictEqual(P.ROWS.map(r => r.id), ['read', 'edit', 'delete', 'shell', 'commit', 'push', 'web', 'mcpRead', 'mcpChange', 'agents']);
@@ -108,6 +112,16 @@ assert.strictEqual(write(`${H}/code/widgets/loop1`), null, 'a link loop');
 assert.strictEqual(write(`${H}/code/widgets/loop1/x`), null, 'inside a link loop');
 assert.strictEqual(write(`${H}/code/widgets/new/b.js`).from, `${H}/code`, 'a file not there yet: placed by its nearest folder');
 assert.strictEqual(P.coverOf(`${H}/code/widgets/a.js`, [...WS, `${tmp}/listed-link`]), `${H}/code`, 'a listed workspace that does not resolve covers nothing');
+// home's own dot folders and Library are never covered, whichever workspace decides; home is compared made real
+const inWork = (tool, input, workdir = `${LEE}/code`, home = LEE) => P.decide({ tool, input, mode: 'default', workdir }, { workspaces: [WORK], valuesOf: on, home });
+assert.strictEqual(inWork('Edit', { file_path: `${LEE}/.ssh/authorized_keys` }), null, 'a dot folder of a home that a workspace holds');
+assert.strictEqual(inWork('Edit', { file_path: `${LEE}/.ssh/authorized_keys` }, `${LEE}/code`, `${tmp}/lee-link`), null, 'home given through a link');
+assert.strictEqual(inWork('Bash', { command: 'ls' }, `${LEE}/.config/app`), null, 'a tab working in one');
+assert.strictEqual(inWork('Edit', { file_path: `${LEE}/code/x.js` }).from, WORK, 'home\'s other folders as before');
+const asHome = (file_path) => P.decide({ tool: 'Write', input: { file_path }, mode: 'default', workdir: H }, { ...ctx, home: H });
+assert.strictEqual(asHome(`${H}/Library/LaunchAgents/x.plist`), null, 'Library, with ~ listed');
+assert.strictEqual(asHome(`${H}/library/LaunchAgents/x.plist`), null, 'Library in any case: macOS folds it');
+assert.strictEqual(asHome(`${H}/Documents/x.txt`).from, H, 'another folder of home');
 assert.strictEqual(P.describeAllowed('Edit', { file_path: `${H}/code/widgets/a.js` }, `${H}/code`, H), 'Edit ~/code/widgets/a.js — allowed (~/code)');
 assert.strictEqual(P.describeAllowed('Bash', { command: 'x'.repeat(70) }, H, H), `Bash ${'x'.repeat(60)}… — allowed (~)`);
 assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://a.test/' }, H, H), 'WebFetch https://a.test/ — allowed (~)');
