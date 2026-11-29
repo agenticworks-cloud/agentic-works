@@ -24,6 +24,7 @@
     "onWebviewPanel:jay.ticket",
     "onWebviewPanel:jay.page",
     "onFileSystem:gannet",
+    "onWebviewPanel:gannet.repo",
     "onWebviewPanel:chirp.conversation"
   ],
   "contributes": {

@@ -407,6 +407,21 @@ async function until(what, ok) {
     assert.deepStrictEqual(kept(), { 'acme/gears': 'lee' }, 'after the part stops');
   }
 
+  // switched off with the window open (the part's confirmStop): the stop closes the tabs, forgotten as if closed by hand
+  {
+    const workspaceState = makeMemento();
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    assert.strictEqual(await inst.open({ repo: 'acme/widgets', account: 'lee' }), 'shown');
+    const tab = rec.panels.at(-1);
+    assert.deepStrictEqual(workspaceState.get('gannet.repoTabs.v1'), { 'acme/widgets': 'lee' });
+    inst.switchOff();
+    assert.ok(!tab.disposed, 'only the stop closes them');
+    inst.dispose();
+    assert.ok(tab.disposed, 'the stop closes the tab');
+    assert.strictEqual(workspaceState.get('gannet.repoTabs.v1'), undefined);
+    assert.strictEqual(rec.serializers['gannet.repo'], undefined);
+  }
+
   // the PRs part late: reading… while it tries again, then the not-running line; or the PR, once the part is there
   prsPart(false);
   tries.length = 0;

@@ -31,6 +31,8 @@
     loading: svg('<path d="M8 2a6 6 0 106 6"/>'),
     pin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>'),
     unpin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>'),
+    // a repo's tab: a small window, a box with a bar under its top edge
+    panel: svg('<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 5.5h12"/>'),
   };
   // All repos: two of the codicon cats, one behind and above the other
   ICONS.repos = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">${CAT('9.5 1')}${CAT('0 9.5')}</svg>`;
@@ -67,7 +69,9 @@
     recent: `<button class="act" data-act="removeRecent" title="Remove from Recent">${ICONS.unpin}</button>`,
   })[placeOf(id)] || '';
 
-  function rowHtml(row, depth, { open = false, loading = false, focused = false } = {}) {
+  /** features: what the host says the page may draw beyond the rows; `panel`, the PRs button on a repo's line. */
+  function rowHtml(row, depth, { open = false, loading = false, focused = false } = {}, features = {}) {
+    const panelButton = features.panel === true ? `<button class="act" data-act="panel" title="PRs">${ICONS.panel}</button>` : '';
     const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
       : row.hasChildren ? `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`
@@ -79,7 +83,7 @@
       + ` style="padding-left: ${depth * 8 + 4}px">`
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`
-      + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
+      + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
       + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS.eye}</button></span>` : '')
       + (row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS['eye-closed']}</button></span>` : '')
       + '</div>';
@@ -170,6 +174,7 @@
   let roots = [], kids = new Map(), byId = new Map(), asked = new Set(), loading = new Set(), wsItems = [], naming = null, rootsIn = false, wsIn = false, focus = saved.focus || null;
   const $ws = document.getElementById('ws'), $tree = document.getElementById('tree'), $sticky = document.getElementById('sticky');
   let shownList = [], stickyKey = '', stickyRaf = 0;
+  let features = {};   // from the host, before the rows: whether a repo's line has the PRs button
 
   const isOpen = (row) => (row.id in openState ? openState[row.id] : !!row.expanded);
   const openSet = () => { const s = new Set(); for (const r of byId.values()) if (r.hasChildren && isOpen(r)) s.add(r.id); return s; };
@@ -191,7 +196,7 @@
     const open = openSet();
     const list = visible(roots, kids, open);
     if (!rootsIn) { $tree.innerHTML = loadingHtml(); return list; }
-    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus })).join('');
+    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)).join('');
     shownList = list; stickyKey = null; drawSticky();
     for (const { row } of list) {   // an open row without its children asks once per redraw
       if (open.has(row.id) && !kids.has(row.id) && !asked.has(row.id)) {
@@ -211,7 +216,7 @@
     const key = chain.map((i) => shownList[i].row.id).join('\n');
     if (key === stickyKey) return;
     stickyKey = key;
-    $sticky.innerHTML = chain.length ? '<div class="rows">' + chain.map((i) => rowHtml(shownList[i].row, shownList[i].depth, { open: true })
+    $sticky.innerHTML = chain.length ? '<div class="rows">' + chain.map((i) => rowHtml(shownList[i].row, shownList[i].depth, { open: true }, features)
       .replace(' draggable="true"', '').replace(' data-drop="1"', '')).join('') + '</div>' : '';
   }
   window.addEventListener('scroll', () => { if (!stickyRaf) stickyRaf = requestAnimationFrame(() => { stickyRaf = 0; drawSticky(); }); }, { passive: true });
@@ -235,7 +240,8 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'workspaces') { wsItems = m.items || []; wsIn = true; render(); }
+    if (m.type === 'features') { features = { panel: m.panel === true }; render(); }
+    else if (m.type === 'workspaces') { wsItems = m.items || []; wsIn = true; render(); }
     else if (m.type === 'ownerChoices') {
       if (naming && naming.step === 'owner') { naming.owners = m.items || []; naming.sel = 0; drawWs(); }
     }

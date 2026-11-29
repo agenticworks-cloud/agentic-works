@@ -51,6 +51,12 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     const prov = rec.providers.find((p) => p.scheme === 'gannet');
     assert.ok(prov && prov.opts.isReadonly === true);
     for (const c of manifest.contributes.commands) assert.ok(rec.commands.has(c.command), 'registered ' + c.command);
+    // the repo's tab: its command, for the other parts and not the palette, and its serializer; a tab VS Code brings
+    // back starts the part
+    assert.ok(rec.commands.has('gannet.openRepoPanel'), 'registered gannet.openRepoPanel');
+    assert.ok(!manifest.contributes.commands.some((c) => c.command === 'gannet.openRepoPanel'), 'not in the manifest');
+    assert.ok(rec.serializers['gannet.repo'], 'a serializer for gannet.repo');
+    assert.ok(manifest.activationEvents.includes('onWebviewPanel:gannet.repo'));
     assert.ok(!fs.existsSync(path.join(folder, 'left.gannet-partial')), 'a partial clone left by a restart is removed');
     assert.ok(fs.existsSync(path.join(tmp, 'store', 'gannet-credential')), 'the helper shim is written');
 
@@ -152,6 +158,18 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual(st.accounts.cached('seanahn'), true);
       await vscode.commands.executeCommand('gannet.refresh');
       assert.strictEqual(st.accounts.cached('seanahn'), false, 'refresh drops cached tokens');
+    }
+
+    // switched off with the window open: confirmStop says yes, and the stop that follows (the subscriptions, then
+    // deactivate, as Agentic Works runs it) closes the repo's tabs rather than leave them with no host
+    {
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'acme/widgets', account: 'lee' }), 'shown');
+      const tab = rec.panels.at(-1);
+      assert.strictEqual(tab.viewType, 'gannet.repo');
+      assert.strictEqual(await ext.confirmStop(), true);
+      for (const d of context.subscriptions.splice(0)) d.dispose();
+      assert.ok(tab.disposed, 'the repo tab closes');
+      assert.strictEqual(rec.serializers['gannet.repo'], undefined);
     }
     await ext.deactivate();
 
