@@ -292,6 +292,23 @@ record of the session (`renameSession` for Claude; a line appended to
 show the same name. A name given before the first turn is written when
 the first turn ends, since the record does not exist before then.
 
+A Claude tab whose process is running names its session through that
+process (`ClaudeAgent.rename`, the SDK's `rename_session` control
+request), not by writing the transcript from outside. A running Claude
+Code process keeps its session's name and writes it to the transcript
+again after every turn. A name written from outside lasted until the next
+turn, and then the process's own name came back (Sean, 2026-11-29: a fork
+renamed `works2` was its old name a turn later). The process that never
+heard the name did the opposite harm: it never wrote it again, and the
+Agent SDK reads a session's name only from the first and last 64 KB of
+its transcript (and a sidecar its `renameSession` does not write). So
+the one line slid out of view as the chat grew, and every list showed
+the last prompt (the `works` tab). With no process running the name is
+written to the record, and the next process starts with it. At the end
+of each turn a named tab looks at its record, and gives it the name again
+if the record has lost it (`syncTitle`), unless it was renamed elsewhere
+since.
+
 Tab counters are saved too. Rebuilding them by counting restored tabs
 let a new tab reuse the name of an open one; a test caught that.
 

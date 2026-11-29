@@ -3143,12 +3143,36 @@ class PerchView {
    * A tab the user has not named shows the title its agent's record has: Claude Code titles a session itself as the
    * conversation goes on, and the sessions list reads those titles, so a tab still showing the start of its first message
    * could not be found in the list by name. Looked up when a turn ends; the list does the same for every open tab.
+   *
+   * A named tab's record is looked at too. The Agent SDK looks for a session's name only in the first and last 64 KB of
+   * its transcript (and a sidecar its renameSession does not write), so a name written once, from outside the process,
+   * is lost as the chat grows, and every list shows the last prompt instead (Sean, 2026-11-29: the "works" tab). A record
+   * that no longer has a user's name is given the tab's again; one named elsewhere since (Claude Code's /rename) is left.
    */
   async syncTitle(s) {
-    if (!s || s.kind !== 'claude' || s.named || s.unsaved || !s.agentSessionId) return;
+    if (!s || s.kind !== 'claude' || s.unsaved || !s.agentSessionId) return;
     let t = null;
     try { t = await titleOf(s.kind, s.agentSessionId, { dir: s.workdir() }); } catch (_) { return; }
-    this.adoptTitle(s, t);
+    if (!s.named) { this.adoptTitle(s, t); return; }
+    if (!t || t.named || s.disposed) return;
+    try { await this.writeName(s, { kind: s.kind, id: s.agentSessionId }); }
+    catch (e) { this.trace(`the name of tab "${s.title}" could not be written to its record again: ${(e && e.message) || e}`); }
+  }
+
+  /**
+   * Give one of a tab's records the tab's name. The record of the tab's running Claude process is named through that
+   * process (ClaudeAgent.rename): a running process keeps its session's name and writes it to the transcript again after
+   * every turn, so a name written to the file from outside lasted only until the next turn (Sean, 2026-11-29: a fork
+   * renamed works2 was its old name again a turn later). Any other record, or one whose process cannot take it, is
+   * written to from outside, and a process started on it later starts with that name. Throws if that write fails.
+   */
+  async writeName(s, r) {
+    const agent = s.agent;
+    if (agent && typeof agent.rename === 'function' && r.kind === s.kind && r.id === s.agentSessionId) {
+      try { if (await agent.rename(s.title)) return; }
+      catch (e) { this.trace(`tab "${s.title}": its process did not take the name (${(e && e.message) || e}), so it is written to the record`); }
+    }
+    await renameSession(r.kind, r.id, s.title, { dir: s.workdir() });
   }
   /** Give an open tab the title of its record, unless the name is the user's. @returns {boolean} whether it changed */
   adoptTitle(s, t) {
@@ -3169,7 +3193,7 @@ class PerchView {
     const records = []; for (const p of s.periods) if (p.resume && !records.some((r) => r.kind === p.kind && r.id === p.resume)) records.push({ kind: p.kind, id: p.resume });
     if (!records.some((r) => r.kind === s.kind && r.id === s.agentSessionId)) records.push({ kind: s.kind, id: s.agentSessionId });
     for (const r of records) {
-      try { await renameSession(r.kind, r.id, s.title, { dir: s.workdir() }); }
+      try { await this.writeName(s, r); }
       catch (e) { vscode.window.showWarningMessage(`Perch: this tab keeps its name, but ${r.kind === 'claude' ? 'Claude Code' : 'Codex'}'s record of the session could not be given it. ${e.message}`); }
     }
   }

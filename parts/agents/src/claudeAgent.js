@@ -49,6 +49,7 @@ class ClaudeAgent {
     this.emit = opts.emit;
     this.queue = new AsyncQueue();
     this.query = null;
+    this.alive = false;              // the process is up, between turns too (running is a turn in progress)
     this.sessionId = opts.resume || null;
     this.running = false;
     this.pending = 0;                // messages sent and not yet answered
@@ -106,13 +107,14 @@ class ClaudeAgent {
     this.emit({ kind: 'status', text: 'ready' });
     try {
       this.query = sdk.query({ prompt: this.queue, options });
+      this.alive = true;
       this._commands(); this._context();
       for await (const m of this.query) this._onMessage(m);
       this.emit({ kind: 'status', text: 'session ended' });
     } catch (err) {
       if (!this.abort.signal.aborted) this.emit({ kind: 'error', text: String(err && err.message || err) });
     } finally {
-      this.running = false; this.pending = 0; this._settle();
+      this.alive = false; this.running = false; this.pending = 0; this._settle();
       if (this.relay) { this.relay.stop(); this.relay = null; }
       this.emit({ kind: 'busy', busy: false });
     }
@@ -387,6 +389,19 @@ class ClaudeAgent {
   async mcpStatus() {
     if (!this.query || typeof this.query.mcpServerStatus !== 'function') return [];
     try { return ((await this.query.mcpServerStatus()) || []).map((x) => ({ name: String(x.name || ''), status: String(x.status || '') })); } catch (_) { return []; }
+  }
+
+  /**
+   * Name the session through its running process (the rename_session control request, as a rename the user made in the
+   * host). The process keeps a session's name and writes it to the transcript again after every turn: a name written to
+   * the file from outside lasts only until the next turn, and the process's own name comes back (Sean, 2026-11-29).
+   * `Query.renameSession` is in the SDK but not in its types, so it is looked for.
+   * @returns {Promise<boolean>} false when no process is running or this SDK has no such call; throws if it refuses
+   */
+  async rename(title) {
+    if (!this.query || !this.alive || !this.sessionId || typeof this.query.renameSession !== 'function') return false;
+    await this.query.renameSession(title, this.sessionId);
+    return true;
   }
 
   dispose() { this.queue.close(); this.abort.abort(); if (this.relay) { this.relay.stop(); this.relay = null; } }

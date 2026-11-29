@@ -151,5 +151,23 @@ const refusals = (async () => {
   assert.deepStrictEqual(probed, [B], 'no probe answered: no hook');
   assert.strictEqual(await resolveGatewayTarget({ target: FILE, candidates: [], key: 'k' }, { fetch: onlyB }), FILE, 'no candidates: the file\'s');
   assert.strictEqual(await resolveGatewayTarget({ target: FILE }, { fetch: onlyB }), FILE);
+
+  // ---- a rename goes through the running process, which keeps the name and writes it again after each turn; a name
+  // written to the transcript from outside is replaced by the process's own at the end of the next turn (Sean, 2026-11-29)
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const sent = [];
+    const query = { renameSession: async (title, sid) => { sent.push([title, sid]); } };
+    const a = { query, alive: true, sessionId: 's-1' };
+    assert.strictEqual(await ClaudeAgent.prototype.rename.call(a, 'works2'), true);
+    assert.deepStrictEqual(sent, [['works2', 's-1']], 'asked of the process, for its own session');
+    for (const [o, why] of [[{ query, alive: false, sessionId: 's-1' }, 'the process has ended'], [{ query: null, alive: false, sessionId: null }, 'no process yet'],
+      [{ query, alive: true, sessionId: null }, 'no session yet'], [{ query: {}, alive: true, sessionId: 's-1' }, 'an SDK without the call']]) {
+      assert.strictEqual(await ClaudeAgent.prototype.rename.call(o, 'x'), false, why);
+    }
+    assert.strictEqual(sent.length, 1);
+    const refused = { query: { renameSession: async () => { throw new Error('refused'); } }, alive: true, sessionId: 's-1' };
+    await assert.rejects(ClaudeAgent.prototype.rename.call(refused, 'x'), /refused/, 'a refusal is the caller\'s to handle');
+  }
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });
