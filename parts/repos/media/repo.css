@@ -1,10 +1,10 @@
-/* The repo tab (note 106): the header, the PR list and a PR's page, in the theme's colours. */
+/* The repo tab (notes 106 and 109): the header, the row of links, the PR list and a PR's page, in the theme's colours. */
 body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
   color: var(--vscode-foreground); background: var(--vscode-editor-background); }
 .fill { flex: 1; }
 .link { font: inherit; padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none; }
 .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
-.link:focus-visible, .line:focus-visible, select.copy:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.link:focus-visible, .line:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .link.icon { font-size: 1.15em; line-height: 1; }
 
 /* the header */
@@ -13,8 +13,12 @@ body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); 
 .head .name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .head .repo { font-weight: 600; font-size: 1.1em; overflow-wrap: anywhere; }
 .head .place { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
-select.copy { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
+select.copy, .links select { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
   border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 0 2px; }
+
+/* the row of links: what the tab shows, and at the right the branch it is shown for */
+.links { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 4px; }
+.links .on { font-weight: 600; }
 
 /* the list */
 .empty { padding: 12px 0; color: var(--vscode-descriptionForeground); }

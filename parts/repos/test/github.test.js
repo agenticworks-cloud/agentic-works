@@ -139,6 +139,22 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.strictEqual((await rejects(createClient({ fetch: fakeFetch(() => response(500, { message: 'boom' })), token: async () => TOKEN })
       .hasBranch('acme', 'widgets', 'main'))).kind, 'other');
   }
+  // listBranches, behind Another branch…: every page, in GitHub's order, the names git accepts only, at most max
+  {
+    const page2 = 'https://api.github.com/repos/acme/widgets/branches?per_page=100&page=2';
+    const f = fakeFetch((url) => (url === page2 ? response(200, [{ name: 'release/2026.1' }, { name: 'trunk' }])
+      : response(200, [{ name: 'develop' }, { name: 'a b' }, { name: 'main' }], { Link: `<${page2}>; rel="next", <${page2}>; rel="last"` })));
+    assert.deepStrictEqual(await createClient({ fetch: f, token: async () => TOKEN }).listBranches('acme', 'widgets'),
+      ['develop', 'main', 'release/2026.1', 'trunk'], 'the slash kept; a name that is no branch dropped');
+    assert.deepStrictEqual(f.calls.map((c) => c.url), ['https://api.github.com/repos/acme/widgets/branches?per_page=100', page2]);
+    const capped = fakeFetch(() => response(200, [{ name: 'develop' }, { name: 'main' }, { name: 'release/2026.1' }], { Link: `<${page2}>; rel="next"` }));
+    assert.deepStrictEqual(await createClient({ fetch: capped, token: async () => TOKEN }).listBranches('acme', 'widgets', { max: 2 }), ['develop', 'main']);
+    assert.strictEqual(capped.calls.length, 1, 'no page read past max');
+    // with no max given, 1000: ten full pages, and not the eleventh
+    const endless = fakeFetch((url, opts, n) => response(200, Array.from({ length: 100 }, (_, i) => ({ name: `b${n}-${i}` })), { Link: `<${page2}>; rel="next"` }));
+    const all = await createClient({ fetch: endless, token: async () => TOKEN }).listBranches('acme', 'widgets');
+    assert.deepStrictEqual([all.length, all[999], endless.calls.length], [1000, 'b10-99', 10]);
+  }
   {
     const W = (e) => wordsOf(e, { repo: 'acme/widgets', account: 'lee' });
     assert.deepStrictEqual(W(new GitHubError('auth', 401, 'x')), { kind: 'noLogin', message: 'This tab reads GitHub with gh. Sign in with `gh auth login` as lee.' });

@@ -1,6 +1,7 @@
 'use strict';
-// GitHub's REST API, the few calls Gannet makes: the repos an account can reach, a folder's entries, a file's bytes.
-// Errors are sorted into kinds the tree can act on; none of them ever carries the token.
+// GitHub's REST API, the few calls Gannet makes: the repos an account can reach, a folder's entries, a file's bytes, a
+// repo's branches. Errors are sorted into kinds the tree can act on; none of them ever carries the token.
+const { isBranch } = require('./branchStore.js');
 
 const API = 'https://api.github.com';
 const LISTING_LIMIT = 1000;   // GitHub's contents API returns at most this many entries for a folder
@@ -86,6 +87,17 @@ function createClient({ fetch, token }) {
         if (e.kind === 'notFound') return false;
         throw e;
       }
+    },
+    /** The repo's branches in GitHub's order, page after page up to `max`: the names git accepts only (isBranch). */
+    async listBranches(owner, repo, { max = 1000 } = {}) {
+      const out = [];
+      let url = `${repoUrl(owner, repo)}/branches?per_page=100`;
+      while (url && out.length < max) {
+        const res = await get(url);
+        for (const b of await res.json()) if (b && isBranch(b.name)) out.push(b.name);
+        url = nextLink(res);
+      }
+      return out.slice(0, max);
     },
     async listRepos({ sort = 'full_name', max = Infinity } = {}) {
       const out = [];

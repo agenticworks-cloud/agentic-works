@@ -607,6 +607,27 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(ext._state().local.checkoutsOf('x/gone'), []);
       await ext.deactivate();
     }
+
+    // a repo tab's branch (note 109) is read with the part's GitHub client, and a pick is kept under the home the part
+    // was started with, never the real one
+    {
+      const hR = path.join(t, 'hR');
+      fs.mkdirSync(hR);
+      const fetchR = async (url) => ({ status: 200, ok: true, headers: { get: () => null },
+        json: async () => (url === 'https://api.github.com/repos/seanahn/perch' ? { full_name: 'seanahn/perch', default_branch: 'main' }
+          : url === 'https://api.github.com/repos/seanahn/perch/branches/main' ? { name: 'main' } : []) });
+      const c = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, 'store-r')), extensionPath: path.join(__dirname, '..') };
+      await ext.activateWith(c, { run, fetch: fetchR, home: hR });
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'seanahn/perch', account: 'seanahn' }), 'shown');
+      const tab = rec.panels.at(-1);
+      const links = () => tab.webview.posted.at(-1).view.links;
+      for (let i = 0; i < 500 && !(links() && links().branch === 'main'); i++) await new Promise((r) => setTimeout(r, 2));
+      assert.deepStrictEqual(links(), { shown: 'prs', branch: 'main', choices: [{ name: 'main', count: 0 }] }, 'GitHub\'s default, which it has');
+      await tab.webview._send({ type: 'branch', name: 'main' });
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(hR, '.config', 'agentic-works', 'repo-branches.json'), 'utf8')), { 'seanahn/perch': 'main' });
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+    }
     console.log('HOST OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

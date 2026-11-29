@@ -224,6 +224,32 @@ assert.strictEqual(R.clickMessage({ act: 'nope' }), null);
 assert.strictEqual(R.clickMessage({}), null);
 assert.strictEqual(R.clickMessage({}, ''), null);
 
+// ---- the row of links under the header, and the branch the list is of (note 109, "The tab's branch", "The links")
+const HEAD = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: 0 };
+const links = { shown: 'prs', branch: 'develop', choices: [{ name: 'main', count: 1 }, { name: 'develop', count: 12 }, { name: 'fix/"q"&<x>', count: 0 }] };
+const l = R.linksHtml(links);
+assert.ok(/<span class="on">PRs<\/span>/.test(l));
+assert.ok(/into <select class="branch" data-act="branch"/.test(l));
+assert.ok(l.includes('<option value="develop" selected>develop</option>'));
+assert.ok(l.includes('<option value="main">main · 1 PR</option>'));
+assert.ok(l.includes('<option value="fix/&quot;q&quot;&amp;&lt;x&gt;">fix/&quot;q&quot;&amp;&lt;x&gt;</option>'), 'escaped');
+assert.ok(l.endsWith('<option value="">Another branch…</option></select></nav>'));
+assert.ok(R.linksHtml({ ...links, branch: 'main' }).includes('<option value="develop">develop · 12 PRs</option>'), 'the branch shown alone has no count');
+assert.ok(!R.linksHtml({ shown: 'prs', branch: null, choices: [] }).includes('<select'), 'no branch: no chooser');
+assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' }, NOW).includes('No open PRs into develop.'));
+assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee', branch: '<b>' }, NOW).includes('No open PRs into &lt;b&gt;.'));
+assert.ok(R.missingHtml({ kind: 'missing', branch: 'develop' }).includes("develop isn't on GitHub."));
+assert.ok(!R.missingHtml({ kind: 'missing', branch: '<b>' }).includes('<b>'), 'escaped');
+assert.deepStrictEqual(R.clickMessage({ act: 'branch', name: 'release/2026.1' }), { type: 'branch', name: 'release/2026.1' });
+assert.deepStrictEqual(R.clickMessage({ act: 'branch', name: '' }), { type: 'otherBranch' });
+assert.strictEqual(R.clickMessage({ act: 'branch' }), null);
+const v = { header: HEAD, links, want: { kind: 'list' }, body: { kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' } };
+assert.ok(R.viewHtml(v, NOW).includes('<nav class="links">'));
+assert.ok(!R.viewHtml({ ...v, links: null }, NOW).includes('<nav class="links">'));
+assert.ok(R.viewHtml({ ...v, body: { kind: 'missing', branch: 'develop' } }, NOW).includes("develop isn't on GitHub."), 'in the list\'s place');
+assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } }), { repo: 'acme/widgets', number: 45 });
+assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
+
 // ---- in the webview: draws on `draw`, keeps where it is with setState, and posts what a click means
 {
   const posted = [], saved = [], rootOn = {}, winOn = {};
@@ -237,17 +263,23 @@ assert.strictEqual(R.clickMessage({}, ''), null);
   });
   assert.deepStrictEqual(posted, [{ type: 'ready' }]);
   const header = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: 0 };
-  const draw = (body) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header, body } } }));
+  const LIST = { kind: 'list' }, PR45 = { kind: 'pull', number: 45 };
+  const draw = (body, want = LIST) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header, links: want === LIST ? links : null, want, body } } }));
   draw({ kind: 'reading' });
   assert.ok(root.innerHTML.includes('acme/widgets') && root.innerHTML.includes('reading…'));
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets' });
-  draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null });
-  assert.ok(root.innerHTML.includes('Cache the token per account') && !root.innerHTML.includes('data-what="repo"'));
+  // what is kept is what the tab wants: a PR still being read comes back as that PR after a reload
+  draw({ kind: 'reading' }, PR45);
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
-  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee' });
+  draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null }, PR45);
+  assert.ok(root.innerHTML.includes('Cache the token per account') && !root.innerHTML.includes('data-what="repo"'));
+  assert.ok(!root.innerHTML.includes('<nav class="links">'), 'a page has its back link instead');
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
+  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee', branch: 'develop' });
   assert.ok(root.innerHTML.includes('data-number="48"') && root.innerHTML.includes('data-what="repo"'));
+  assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'the row of links, on its branch');
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets' });
-  draw({ kind: 'error', error: { kind: 'other', message: 'It failed.' }, number: 45 });
+  draw({ kind: 'error', error: { kind: 'other', message: 'It failed.' }, number: 45 }, PR45);
   assert.ok(root.innerHTML.includes('It failed.') && root.innerHTML.includes('← PRs'));
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
   winOn.message.forEach((f) => f({ data: { type: 'other' } }));
@@ -267,8 +299,19 @@ assert.strictEqual(R.clickMessage({}, ''), null);
   click(el('DIV', { act: 'pull', number: 'x' }));
   assert.deepStrictEqual(posted, [{ type: 'pull', number: 48 }, { type: 'link', url: 'https://github.com/mina' }, { type: 'act', which: 'action' }]);
   posted.length = 0;
-  rootOn.change.forEach((f) => f({ target: { closest: () => ({ value: '1' }) } }));
+  const change = (s) => rootOn.change.forEach((f) => f({ target: { closest: () => s } }));
+  change({ value: '1', dataset: { act: 'copy' } });
   assert.deepStrictEqual(posted, [{ type: 'copy', index: 1 }]);
+  // the branch chooser: a branch it offers, or Another branch…, after which it shows the tab's branch again until the
+  // host draws
+  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee', branch: 'develop' });
+  posted.length = 0;
+  change({ value: 'main', dataset: { act: 'branch' } });
+  assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }]);
+  root.innerHTML = '';
+  change({ value: '', dataset: { act: 'branch' } });
+  assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }, { type: 'otherBranch' }]);
+  assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'drawn again, on the tab\'s branch');
 }
 
 console.log('REPO PAGE OK');
