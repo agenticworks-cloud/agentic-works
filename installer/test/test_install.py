@@ -877,7 +877,7 @@ class TestFlags(_Installer):
         self.assertNotIn("apt-get install -y code", out)
 
     def test_every_step_name_and_flag_is_accepted(self) -> None:
-        names = "vscode path profile standalone extension companions claude git github homebrew settings icons open".split()
+        names = "vscode path launcher profile standalone extension companions claude git github homebrew settings icons open".split()
         skips = tuple(arg for name in names for arg in ("--skip", name))
         rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT), "--yes", "--no-open", *skips)
         self.assertEqual(rc, 0, out)
@@ -901,7 +901,7 @@ class TestFlags(_Installer):
         rc, out = self.run_pipe(self.env("macos", ALL_PRESENT), "--help")
         self.assertEqual(rc, 0, out)
         for text in ("--dry-run", "--skip", "--yes", "--no-open", "--teams-app <clientId>:<tenant>", "--profile <name>",
-                     "vscode path profile standalone extension companions claude git github homebrew settings icons open"):
+                     "vscode path launcher profile standalone extension companions claude git github homebrew settings icons open"):
             self.assertIn(text, out)
         self.assertEqual(self.stub_log(), [])
 
@@ -1005,8 +1005,9 @@ class TestOwnVSCode(_Served):
     ${XDG_DATA_HOME:-~/.local/share}/agentic-works/<slug>; the user's own VS Code is never called."""
 
     def own_env(self, **extra: str) -> dict[str, str]:
+        extra.setdefault("CODE_EXTENSIONS", "")
         return self.env("ubuntu", self.STUBS + ("python3",), real=("curl",),
-                        AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/good.vsix", CODE_EXTENSIONS="", **extra)
+                        AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/good.vsix", **extra)
 
     def folders(self, root: Path) -> str:
         return f"--user-data-dir {root}/data --extensions-dir {root}/extensions --shared-data-dir {root}/shared"
@@ -1066,6 +1067,41 @@ class TestOwnVSCode(_Served):
         self.assertEqual(rc, 2, out)
         self.assertIn("--profile is gone on Linux: Agentic Works has a VS Code of its own; update the command that ran this", out)
         self.assertEqual(self.raw_log(), [])
+
+    def test_linux_has_no_profile_or_standalone_line(self) -> None:
+        rc, out = self.run_pipe(self.own_env(CODE_EXTENSIONS="seanahn.perch@0.9.0"), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([m for m in self.marks(out) if m[2:].startswith(("Profile", "Standalone"))], [], out)
+        self.assertEqual(self.logged("--uninstall-extension"), [])
+        for step in ("profile", "standalone"):  # old callers' --skip still parses
+            rc, out = self.run_pipe(self.own_env(), "--no-open", "--skip", step)
+            self.assertEqual(rc, 0, out)
+
+    RELOAD = f"Reload Agentic Works' windows to use Agentic Works {VERSION}."
+
+    def upgrade_env(self, running: str, **extra: str) -> dict[str, str]:
+        count = self.tmp / "vscode-open"
+        count.write_text("9")  # pgrep: the user's own VS Code runs
+        return self.own_env(CODE_EXTENSIONS=("seanahn.perch@0.9.0 agenticworks.agentic-works@1.0.0 " +
+                                             " ".join(f"{c}@1.0.0" for c in COMPANIONS)),
+                            VSCODE_OPEN_COUNT=str(count), PY_RUNNING_RC=running,
+                            AGENTIC_WORKS_INSTALL_TTY=self.tty("", ""), **extra)
+
+    def test_user_vscode_running_is_not_ours(self) -> None:
+        env = self.upgrade_env("2")
+        env["PATH"] = self._path(self.STUBS + ("python3", "pgrep"), ("curl",))
+        rc, out = self.run_pipe(env, "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("Reload", out)
+        self.assertNotIn("Close its local windows", out)
+        self.assertEqual(self.logged("pgrep"), [])
+
+    def test_reload_when_ours_runs(self) -> None:
+        rc, out = self.run_pipe(self.upgrade_env("0"), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"✓ Agentic Works (upgraded from 1.0.0 to {VERSION})", out)
+        self.assertIn(self.RELOAD, out)
+        self.assertIn(f"python3 {HELPER} vscode-running --code-version 1.129.1", self.stub_log())
 
     def test_bad_name_and_icon(self) -> None:
         (self.tmp / "not.png").write_text("text")
@@ -1369,11 +1405,16 @@ class TestVSCodeOpen(_Served):
     """VS Code open while extensions change (2026-11-27): asked once to close its local windows when the standalone
     extensions go (they'd clash with Agentic Works); an update only says to reload the local windows; a Remote window
     (the same app here, so not told apart) is never waited for. VS Code is opened only by a first install."""
+    # (the standalone step is macOS's: on Linux, Agentic Works has a VS Code of its own; note 107)
+
+    def served_env(self, path: str = "good.vsix", **extra: str) -> dict[str, str]:
+        return self.env("macos", self.STUBS, real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/{path}", **extra)
+
 
     def open_env(self, times: int, installed: str = "seanahn.perch@0.9.0", **extra: str) -> dict[str, str]:
         count = self.tmp / "vscode-open"
         count.write_text(str(times))
-        env = self.env("ubuntu", self.STUBS + ("pgrep",), real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/good.vsix",
+        env = self.env("macos", self.STUBS + ("pgrep",), real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/good.vsix",
                        VSCODE_OPEN_COUNT=str(count), CODE_EXTENSIONS=(installed + " " + " ".join(f"{c}@1.0.0" for c in COMPANIONS)).strip())
         env.update(extra)
         return env
@@ -1429,9 +1470,14 @@ class TestVSCodeOpen(_Served):
 
 class TestStandalone(_Served):
     """check_standalone: the four standalone extensions go before Agentic Works comes, or Agentic Works doesn't come."""
+    # (the standalone step is macOS's: on Linux, Agentic Works has a VS Code of its own; note 107)
+
+    def served_env(self, path: str = "good.vsix", **extra: str) -> dict[str, str]:
+        return self.env("macos", self.STUBS, real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/{path}", **extra)
+
 
     def test_no_standalone_no_question(self) -> None:
-        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, AGENTIC_WORKS_INSTALL_TTY=self.tty("n")))
+        rc, out = self.run_pipe(self.env("macos", ALL_PRESENT, AGENTIC_WORKS_INSTALL_TTY=self.tty("n")))
         self.assertEqual(rc, 0, out)
         self.assertNotIn("Agentic Works replaces", out)
         self.assertNotIn("Standalone", out)
@@ -1490,7 +1536,7 @@ class TestStandalone(_Served):
 
     def test_standalone_gannet_state_is_kept(self) -> None:
         # VS Code deletes an extension's global storage when it is uninstalled: Gannet's machine.json is copied first
-        storage = self.home / ".config" / "Code" / "User" / "globalStorage"
+        storage = self.home / "Library" / "Application Support" / "Code" / "User" / "globalStorage"
         (storage / "seanahn.gannet").mkdir(parents=True)
         (storage / "seanahn.gannet" / "machine.json").write_text('{"gannet.workspaces": ["/git"]}')
         rc, out = self.run_pipe(self.served_env(CODE_EXTENSIONS="seanahn.gannet@0.5.7"), "--yes")
@@ -1501,16 +1547,6 @@ class TestStandalone(_Served):
         # Agentic Works' own is never replaced
         (storage / "seanahn.gannet" / "machine.json").write_text('{"gannet.workspaces": ["/other"]}')
         rc, out = self.run_pipe(self.served_env(CODE_EXTENSIONS="seanahn.gannet@0.5.7"), "--yes")
-        self.assertEqual(rc, 0, out)
-        self.assertEqual((storage / "agenticworks.agentic-works" / "machine.json").read_text(), '{"gannet.workspaces": ["/git"]}')
-
-    def test_standalone_gannet_state_is_kept_where_vscode_keeps_it(self) -> None:
-        # on Linux VS Code's data is in $XDG_CONFIG_HOME/Code when that is set
-        config = self.tmp / "cfg"
-        storage = config / "Code" / "User" / "globalStorage"
-        (storage / "seanahn.gannet").mkdir(parents=True)
-        (storage / "seanahn.gannet" / "machine.json").write_text('{"gannet.workspaces": ["/git"]}')
-        rc, out = self.run_pipe(self.served_env(CODE_EXTENSIONS="seanahn.gannet@0.5.7", XDG_CONFIG_HOME=str(config)), "--yes")
         self.assertEqual(rc, 0, out)
         self.assertEqual((storage / "agenticworks.agentic-works" / "machine.json").read_text(), '{"gannet.workspaces": ["/git"]}')
 
@@ -1944,7 +1980,7 @@ class TestClaudeCLI(_Installer):
         self.assertEqual(lines[-1], "# after")
 
     def test_stopped_at_the_standalone_four_skips_it(self) -> None:
-        rc, out = self.run_pipe(self.env("ubuntu", self.NO_CLAUDE, CODE_EXTENSIONS="seanahn.chirp@0.3.0",
+        rc, out = self.run_pipe(self.env("macos", self.NO_CLAUDE, CODE_EXTENSIONS="seanahn.chirp@0.3.0",
                                          AGENTIC_WORKS_INSTALL_TTY=self.tty("n")))
         self.assertEqual(rc, 1, out)
         self.assertNotIn("Claude Code CLI", out)
@@ -2094,7 +2130,7 @@ class TestGit(_Installer):
         self.assertIn("  – Homebrew on the PATH: skipped (--skip homebrew)", out)
 
     def test_stopped_at_the_standalone_four_skips_git(self) -> None:
-        rc, out = self.run_pipe(self.env("ubuntu", self.NO_GIT, CODE_EXTENSIONS="seanahn.chirp@0.3.0",
+        rc, out = self.run_pipe(self.env("macos", self.NO_GIT, CODE_EXTENSIONS="seanahn.chirp@0.3.0",
                                          AGENTIC_WORKS_INSTALL_TTY=self.tty("n")))
         self.assertEqual(rc, 1, out)
         self.assertNotIn("git", "\n".join(self.marks(out)))

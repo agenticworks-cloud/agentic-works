@@ -44,7 +44,7 @@ GH_KEY="https://cli.github.com/packages/githubcli-archive-keyring.gpg"
 GH_RPM_REPO="https://cli.github.com/packages/rpm/gh-cli.repo"
 APT_DIR=${AGENTIC_WORKS_INSTALL_APT_DIR:-/etc/apt}
 
-STEP_NAMES="vscode path profile standalone extension companions claude git github homebrew settings icons open"  # what --skip accepts, in run order
+STEP_NAMES="vscode path launcher profile standalone extension companions claude git github homebrew settings icons open"  # what --skip accepts, in run order
 SUPPORTED="macOS (arm64, x86_64); Ubuntu 22.04+ and Debian-based Linux; RHEL/Rocky 8 and 9; Fedora"
 MAC_CODE="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
 DOWNLOAD_URL="https://code.visualstudio.com/download"
@@ -819,7 +819,13 @@ keep_gannet_state() {  # VS Code deletes an extension's global storage on uninst
   return 0
 }
 
-vscode_open() {  # true while VS Code's app runs here: a local window or a Remote one, which can't be told apart here
+own_running() {  # on Linux: true while Agentic Works' own VS Code runs (the helper finds its instance on OWN_DATA)
+  python_ok && code_version && run_helper vscode-running --code-version "$CODE_VERSION"
+}
+
+vscode_open() {  # true while VS Code's app runs here: a local window or a Remote one, which can't be told apart here.
+  # On Linux only Agentic Works' own VS Code matters; the user's own is never looked at (note 107)
+  if [ "$OWN" = 1 ]; then own_running; return; fi
   have pgrep || return 1
   case $OS in
     macos) pgrep -f '/Visual Studio Code.app/Contents/MacOS/' > /dev/null 2>&1 ;;
@@ -844,6 +850,7 @@ ask_vscode_closed() {  # before the standalone extensions go: open local windows
 
 check_standalone() {  # the standalone five would clash with Agentic Works (the same command ids): uninstall them, or stop
   local installed id found="" failed="" names rc
+  [ "$OWN" = 1 ] && return 0  # on Linux Agentic Works' own extensions folder has none of them (note 107)
   skipped standalone "Standalone extensions" && return 0
   find_code || return 0  # no VS Code, no extensions
   installed=$(installed_extensions)
@@ -1685,6 +1692,10 @@ cleanup() {  # on exit: the log is kept, and named, only when a step failed and 
 finish() {
   printf '\n'
   tally
+  if [ "$RELOAD_VSCODE" = 1 ] && [ "$OWN" = 1 ]; then
+    printf "Reload Agentic Works' windows to use Agentic Works %s.\n" "$AGENTIC_WORKS_VERSION"
+    return 0
+  fi
   [ "$RELOAD_VSCODE" != 1 ] || printf "Reload your local VS Code windows to use Agentic Works %s; Remote windows aren't affected.\n" "$AGENTIC_WORKS_VERSION"
 }
 
