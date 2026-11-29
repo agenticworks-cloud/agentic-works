@@ -55,6 +55,11 @@ assert.deepStrictEqual([...P.classifyCommand('FOO=1 sudo git push')].sort(), ['p
 // tools
 assert.deepStrictEqual(P.rowsFor('Edit', { file_path: '/a' }), { rows: ['edit'], path: '/a' });
 assert.deepStrictEqual(P.rowsFor('Grep', { pattern: 'x' }), { rows: ['read'], path: null });
+// the path named is the tool's own field; a file tool that names none asks
+assert.strictEqual(P.rowsFor('NotebookEdit', { notebook_path: '/n.ipynb', file_path: '/a' }).path, '/n.ipynb');
+assert.strictEqual(P.rowsFor('Edit', { file_path: '/a', path: '/b', notebook_path: '/c' }).path, '/a');
+assert.strictEqual(P.rowsFor('Grep', { pattern: 'x', path: '/b', file_path: '/a' }).path, '/b');
+assert.strictEqual(P.rowsFor('Read', { path: '/b' }), null, 'a file tool naming no file of its own');
 assert.deepStrictEqual(P.rowsFor('mcp__jira__jira_get_issue', {}), { rows: ['mcpRead'], path: null });
 assert.deepStrictEqual(P.rowsFor('mcp__ms365__send-chat-message', {}), { rows: ['mcpChange'], path: null });
 assert.deepStrictEqual(P.rowsFor('mcp__x__frobnicate', {}), { rows: ['mcpChange'], path: null }, 'a name that says neither is a change');
@@ -118,6 +123,14 @@ assert.strictEqual(inWork('Edit', { file_path: `${LEE}/.ssh/authorized_keys` }),
 assert.strictEqual(inWork('Edit', { file_path: `${LEE}/.ssh/authorized_keys` }, `${LEE}/code`, `${tmp}/lee-link`), null, 'home given through a link');
 assert.strictEqual(inWork('Bash', { command: 'ls' }, `${LEE}/.config/app`), null, 'a tab working in one');
 assert.strictEqual(inWork('Edit', { file_path: `${LEE}/code/x.js` }).from, WORK, 'home\'s other folders as before');
+// the path judged is the one the tool acts on: its own field, read as Claude Code reads it (trimmed, `~` for home)
+const named = (tool, input) => P.decide({ tool, input, mode: 'default', workdir: `${H}/code/widgets` }, { ...ctx, home: H });
+assert.strictEqual(named('NotebookEdit', { notebook_path: `${H}/.ssh/x.ipynb`, file_path: `${H}/code/widgets/a.js` }), null, 'a notebook in a dot folder, whatever file_path says');
+assert.strictEqual(named('Grep', { pattern: 'x', path: `${H}/.ssh`, file_path: `${H}/code/widgets/a.js` }), null, 'a search of a dot folder, whatever file_path says');
+assert.strictEqual(named('Edit', { file_path: '~/.ssh/id' }), null, '~ is home, not a folder in the tab\'s');
+assert.strictEqual(named('Edit', { file_path: ` ${H}/.ssh/id` }), null, 'a path is trimmed, as Claude Code trims it');
+assert.strictEqual(named('Edit', { file_path: '~/code/widgets/a.js' }).from, `${H}/code`, 'a covered path under ~');
+assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'cat x' }, mode: 'default', workdir: H, blockedPath: '~/.ssh/id' }, { ...ctx, home: H }), null, 'the path Claude Code is held up on, read the same way');
 const asHome = (file_path) => P.decide({ tool: 'Write', input: { file_path }, mode: 'default', workdir: H }, { ...ctx, home: H });
 assert.strictEqual(asHome(`${H}/Library/LaunchAgents/x.plist`), null, 'Library, with ~ listed');
 assert.strictEqual(asHome(`${H}/library/LaunchAgents/x.plist`), null, 'Library in any case: macOS folds it');
