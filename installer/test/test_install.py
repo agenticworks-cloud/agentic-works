@@ -82,13 +82,15 @@ INSTALLS = ('case " $* " in *" install "*) for w in "$@"; do [ -f "${STUB_INSTAL
 # $PY_PROFILE_RC, or "already set" once $PROFILE_MADE exists (which `code --new-window` makes, as VS Code would).
 # vscode-profile --fill prints $PY_FILL_OUT ("filled") and exits $PY_FILL_RC; with --wait N it first gives
 # $PROFILE_MADE N seconds to be there, and skips (2) when it isn't. vscode-running exits $PY_RUNNING_RC (0: a `code`
-# run now opens its window in a VS Code already running).
+# run now opens its window in a VS Code already running). ai-icon prints $PY_AI_ICON_OUT (nothing: the company names no
+# mark) and exits $PY_AI_ICON_RC.
 PYTHON3 = r"""[ -z "${AGENTIC_WORKS_VSCODE_USER_DIR:-}" ] || printf 'user-dir %s\n' "$AGENTIC_WORKS_VSCODE_USER_DIR" >> "$STUB_LOG"
 [ -z "${AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR:-}" ] || printf 'extensions-dir %s\n' "$AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR" >> "$STUB_LOG"
 [ -z "${AGENTIC_WORKS_TERMINAL_BIN:-}" ] || printf 'terminal-bin %s\n' "$AGENTIC_WORKS_TERMINAL_BIN" >> "$STUB_LOG"
 case "$*" in
   *vscode-layout*) [ -z "${PY_LAYOUT_OUT:-}" ] || printf '%s\n' "$PY_LAYOUT_OUT"; exit "${PY_LAYOUT_RC:-0}" ;;
   *vscode-no-onboarding*) echo added; exit 0 ;;
+  *ai-icon*) [ -z "${PY_AI_ICON_OUT:-}" ] || printf '%s\n' "$PY_AI_ICON_OUT"; exit "${PY_AI_ICON_RC:-0}" ;;
   *vscode-running*) exit "${PY_RUNNING_RC:-0}" ;;
   *vscode-profile*--fill*)
     w=""; prev=""; for a in "$@"; do [ "$prev" = --wait ] && w=$a; prev=$a; done
@@ -2483,6 +2485,63 @@ class TestLook(_Installer):
         self.assertIn(f"$ python3 {HELPER} vscode-layout", out)
         self.assertIn("  ✓ Settings (dry run)", out)
         self.assertIn("  ✓ Icons (dry run)", out)
+
+    def test_the_company_mark_on_the_ai_bar(self) -> None:
+        """A company file: the helper's ai-icon after the layout, into Agentic Works' own folders (note 101); a line
+        only when the helper says something. No company file, or --skip icons: not asked."""
+        company = self.home / ".config" / "agentic-works" / "company.json"
+        settings, layout, ai_icon = (f"python3 {HELPER} {sub}" for sub in ("vscode-settings", "vscode-layout", "ai-icon"))
+        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, PY_AI_ICON_OUT="the company's mark, mark.svg"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.python3_calls(), [settings, layout], "no company file")
+        self.assertNotIn("AI icon", out)
+
+        company.parent.mkdir(parents=True)
+        company.write_text('{"name": "Acme Works"}')
+        for extra, line, want_rc in [
+            ({}, None, 0),  # the company names no mark: the helper says nothing, nor does the checklist
+            ({"PY_AI_ICON_OUT": "the company's mark, mark.svg"}, "  ✓ AI icon (the company's mark, mark.svg)\n", 0),
+            ({"PY_AI_ICON_OUT": "already set"}, "  ✓ AI icon (already)\n", 0),
+            ({"PY_AI_ICON_OUT": "the Agentic Works installed here is too old to show it", "PY_AI_ICON_RC": "2"},
+             "  – AI icon: the Agentic Works installed here is too old to show it\n", 0),
+            ({"PY_AI_ICON_OUT": "half a thought", "PY_AI_ICON_RC": "1"},
+             "  ✗ AI icon: couldn't put the company's mark in; see ", 1),
+        ]:
+            with self.subTest(extra=extra):
+                self.log.write_text("")
+                rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, **extra))
+                self.assertEqual(rc, want_rc, out)
+                self.assertEqual(self.python3_calls(), [settings, layout, ai_icon])
+                log = self.stub_log()
+                after = log[log.index(ai_icon) + 1:log.index(ai_icon) + 4]
+                self.assertTrue(any(re.fullmatch(r"extensions-dir \S+/extensions", entry) for entry in after), after)
+                self.assertNotIn("half a thought", out)
+                if line is None:
+                    self.assertNotIn("AI icon", out)
+                else:
+                    self.assertIn(line, out)
+                    lines = out.splitlines()
+                    self.assertLess(_index(lines, "✓ Icons"), _index(lines, " AI icon"), out)
+
+        # where the company file says, as Agentic Works reads it (AGENTIC_WORKS_COMPANY_FILE)
+        elsewhere = self.tmp / "elsewhere.json"
+        company.rename(elsewhere)
+        self.log.write_text("")
+        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, AGENTIC_WORKS_COMPANY_FILE=str(elsewhere)))
+        self.assertEqual((rc, self.python3_calls()), (0, [settings, layout, ai_icon]), out)
+        elsewhere.rename(company)
+
+        # --dry-run: the command, not run; --skip icons: not asked either
+        self.log.write_text("")
+        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT), "--dry-run")
+        self.assertEqual((rc, self.python3_calls()), (0, []), out)
+        self.assertIn(f"$ python3 {HELPER} ai-icon", out)
+        self.assertIn("  ✓ AI icon (dry run)", out)
+        self.log.write_text("")
+        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, PY_AI_ICON_OUT="the company's mark, mark.svg"),
+                                "--skip", "icons")
+        self.assertEqual((rc, self.python3_calls()), (0, [settings]), out)
+        self.assertNotIn("AI icon", out)
 
     def test_codebase_search_flag(self) -> None:
         """Off unless --codebase-search (Agentic Works' walkthrough offers it); never asked; --no-codebase-search still accepted."""

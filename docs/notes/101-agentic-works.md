@@ -1003,6 +1003,21 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   - *Where it shows:* the Agents part, wherever the kind's badge is (the New Claude Tab buttons, the + menu, the
     footer, the tab strip), as a mask of the light file tinted with the theme's text colour (a vendor's glyph keeps
     its own tint); the editor tabs and the past-sessions list get the light and dark files as they are.
+- **The company's mark on the AI activity bar — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "for
+  [his company's] installer, can we change the perch icon on activity bar to [his company's] icon?")*.
+  - *The file:* `icons.ai`, beside `claude` and `codex`: one file or `{ light, dark }`, an `.svg` only, since it is
+    copied over an `.svg` file. A bad entry is dropped with a note, as theirs is.
+  - *Why a copy:* VS Code takes a view container's icon from the manifest only, as a file in the extension's folder,
+    and reads it as a window starts; no API changes it. So the AI container's icon is `parts/agents/media/ai.svg`,
+    which ships as the bird. `perch.svg` stays the bird and is never written.
+  - *When:* as an installed Agentic Works starts (Production; one run from its source keeps the repo's own file), the
+    Agents part copies the light file over `media/ai.svg`, or the bird back when the company names none or the
+    company file is gone. VS Code shows it from its next start (`parts/agents/src/barIcon.js`). Before the first
+    start, Agentic Works' installer does the same for each installed Agentic Works when the company file is already
+    there (note [102](102-agentic-works-installer.md), step 6). An update comes in a new folder with the bird in it:
+    its first start shows the bird, and the mark comes back from the next. *(the approach Sean approved, 2026-11-29)*
+  - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
+    the light one is copied.
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with

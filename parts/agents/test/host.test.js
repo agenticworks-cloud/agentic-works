@@ -270,6 +270,28 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     require('fs').rmSync(cdir, { recursive: true, force: true });
   }
 
+  // a company file's icons.ai: an installed Agentic Works copies the light file over its own AI activity bar icon,
+  // media/ai.svg, as it starts, and the bird back over it when the company names none; run from its source, never
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-bar-icon-')), part = path.join(cdir, 'part');
+    const ai = path.join(part, 'media', 'ai.svg'), company = path.join(cdir, 'company.json');
+    try {
+      fs.mkdirSync(path.join(part, 'media'), { recursive: true });
+      for (const f of [path.join(part, 'media', 'perch.svg'), ai]) fs.writeFileSync(f, '<svg>bird</svg>');
+      fs.writeFileSync(path.join(cdir, 'mark-black.svg'), '<svg>mark, black</svg>');
+      fs.writeFileSync(path.join(cdir, 'mark-white.svg'), '<svg>mark, white</svg>');
+      const start = (icons, mode) => {
+        fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons }));
+        install(undefined, { company, context: { extensionPath: part, extensionMode: mode } }).perch.dispose();
+        return fs.readFileSync(ai, 'utf8');
+      };
+      assert.strictEqual(start({ ai: { light: 'mark-black.svg', dark: 'mark-white.svg' } }, 1), '<svg>mark, black</svg>', 'installed: the light file');
+      assert.strictEqual(start({}, 1), '<svg>bird</svg>', 'no mark named: the bird back');
+      assert.strictEqual(start({ ai: 'mark-white.svg' }, 2), '<svg>bird</svg>', 'run from its source: the repo\'s own file stays');
+    } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
+  }
+
   // settings give new tabs their defaults; an effort the model lacks is dropped; an unlisted model is kept and labelled as itself
   const cfgd = install(undefined, { config: { 'claude.effort': 'high', 'claude.model': 'fable', 'codex.reasoningEffort': 'nonsense', 'codex.model': 'gpt-internal-9' } });
   const v7 = fakeView(); cfgd.registered['perch.main'].resolveWebviewView(v7.view); v7.fire({ type: 'ready' }); await flush();

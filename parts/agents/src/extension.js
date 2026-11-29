@@ -22,6 +22,7 @@ const KeyCommand = require('./keyCommand');
 const KEY_ALREADY_RUNNING = 'A key is already being fetched; wait for it to finish.';
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { syncBarIcon } = require('./barIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
@@ -3511,6 +3512,8 @@ class PerchView {
 function activate(context) {
   watchEditors(context);
   const perch = new PerchView(context);
+  // the AI activity bar icon, from VS Code's next start: the company's mark (icons.ai), else the bird
+  syncBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
   // perch.* settings were renamed agents.* (Agentic Works): the user's old values, once, at the scopes they were set at
   carryOverSettings(vscode, context.globalState, { from: 'perch', to: 'agents', keys: settingKeys(require('../package.json'), 'agents'), log: (l) => perch.trace(l) })
     .catch((e) => perch.trace(`settings: carry-over failed: ${(e && e.message) || e}`));

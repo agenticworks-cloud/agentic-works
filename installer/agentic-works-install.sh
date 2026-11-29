@@ -1604,6 +1604,31 @@ apply_icons() {  # the activity bar's icons, the vendor buttons on editor title 
   esac
 }
 
+apply_ai_icon() {  # the company's own mark on the AI activity bar (note 101): its company file's icons.ai, copied over
+  # each installed Agentic Works' own icon before VS Code starts. A line only when the helper says something, so none
+  # without a company file or with one naming no mark; --skip icons leaves it out too.
+  local company=${AGENTIC_WORKS_COMPANY_FILE:-$HOME/.config/agentic-works/company.json} rc
+  skip_named icons && return 0
+  [ -z "$CLASH" ] || return 0  # Agentic Works was not installed: the Icons line said so
+  [ -f "$company" ] || return 0
+  python_ok || return 0  # the Icons line said why; Agentic Works puts the mark in as it starts, shown from the start after
+  if [ "$DRY_RUN" = 1 ]; then
+    step_begin "AI icon"
+    run_helper ai-icon
+    step_end done "dry run"
+    return 0
+  fi
+  run_helper ai-icon
+  rc=$?
+  [ "$rc" = 0 ] && [ -z "$HELPER_OUT" ] && return 0
+  step_begin "AI icon"
+  case $rc in
+    0) if [ "$HELPER_OUT" = "already set" ]; then step_end already; else step_end done "$HELPER_OUT"; fi ;;
+    2) step_end skipped "${HELPER_OUT%.}" ;;
+    *) step_end failed "couldn't put the company's mark in; see $LOG" ;;
+  esac
+}
+
 open_own() {  # Linux, a first install (or root): Agentic Works' own VS Code, through the launcher, on --folder (note 107)
   local -a args=()
   [ -n "$FOLDER" ] && [ "$TRUST_FOLDER" = 1 ] && args+=(--disable-workspace-trust)
@@ -1868,6 +1893,7 @@ main() {  # the steps, in order
   ensure_homebrew_path
   apply_settings
   apply_icons
+  apply_ai_icon
   finish
   open_vscode
   [ "$N_FAIL" = 0 ]
