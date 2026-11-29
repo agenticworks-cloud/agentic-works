@@ -70,6 +70,16 @@ assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'def
 assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: H }, ctx).from, H, 'the tab works in the workspace folder');
 assert.strictEqual(P.decide({ tool: 'Grep', input: { pattern: 'x' }, mode: 'default', workdir: H }, ctx).from, H, 'no path: the tab\'s folder');
 assert.strictEqual(P.decide({ tool: 'Read', input: { file_path: `${H}/notes.txt` }, mode: 'default', workdir: H }, ctx), null, 'a loose file');
+// the path Claude Code says a call is held up on (blockedPath) is covered too, as a named path, with the call's switches on
+const shellOffIn = (ws) => (w) => ({ ...P.DEFAULTS, shell: w !== ws });
+const held = (blockedPath, valuesOf = on) => P.decide({ tool: 'Bash', input: { command: 'cat x' }, mode: 'default', workdir: H, blockedPath }, { workspaces: WS, valuesOf });
+assert.strictEqual(held(undefined).from, H, 'none: the tab\'s folder decides');
+assert.strictEqual(held(`${H}/.ssh/id_rsa`), null, 'held up on a dot folder: asks');
+assert.strictEqual(held('/elsewhere/x'), null, 'held up on a path no workspace covers: asks');
+assert.strictEqual(held(`${H}/code/widgets/a.js`).from, H, 'held up on a covered path: allowed, the tab\'s folder named');
+assert.strictEqual(held(undefined, shellOffIn(`${H}/code`)).from, H);
+assert.strictEqual(held(`${H}/code/widgets/a.js`, shellOffIn(`${H}/code`)), null, 'held up on a path whose workspace has the switch off');
+assert.strictEqual(held(H), null, 'held up on a workspace folder as a whole: a named path, not a tab\'s folder');
 assert.strictEqual(P.describeAllowed('Edit', { file_path: `${H}/code/widgets/a.js` }, `${H}/code`, H), 'Edit ~/code/widgets/a.js — allowed (~/code)');
 assert.strictEqual(P.describeAllowed('Bash', { command: 'x'.repeat(70) }, H, H), `Bash ${'x'.repeat(60)}… — allowed (~)`);
 assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://a.test/' }, H, H), 'WebFetch https://a.test/ — allowed (~)');

@@ -188,5 +188,42 @@ const refusals = (async () => {
     const c = mk(() => { throw new Error('x'); });
     await ask(c, 'Edit', { file_path: '/a' }); assert.strictEqual(asked, 2, 'a throw asks');
   }
+  // ---- an ask Claude Code routes to a person is never answered by a switch (note 108): the user's ask rule, a hook's ask,
+  // a safety check (nested in a compound command's text too), a sandbox override, the classifier's hand-off, one that needs
+  // the user or opens on No. A reason not known to be answerable asks too.
+  {
+    const { personOnly } = require('../src/claudeAgent.js');
+    const rule = { source: 'userSettings', toolName: 'Bash', ruleContent: 'git push:*' };
+    for (const [o, want, why] of [
+      [{}, false, 'no reason given'],
+      [{ decisionReasonType: 'mode' }, false, 'the mode asks'],
+      [{ decisionReasonType: 'workingDir' }, false, 'outside the working folders'],
+      [{ decisionReasonType: 'asyncAgent' }, false, 'a background agent'],
+      [{ decisionReasonType: 'other' }, false, 'other'],
+      [{ decisionReasonType: 'subcommandResults' }, false, 'a compound command, nothing nested'],
+      [{ decisionReasonType: 'subcommandResults', decisionReason: '' }, false, 'a compound command, no text'],
+      [{ decisionReasonType: 'subcommandResults', decisionReason: 'rm -rf of a folder outside the project' }, true, 'a nested safety check'],
+      [{ decisionReasonType: 'rule' }, true, 'an ask rule'],
+      [{ decisionReasonType: 'hook' }, true, 'a hook asked'],
+      [{ decisionReasonType: 'safetyCheck', decisionReason: 'writes .git/hooks' }, true, 'a safety check'],
+      [{ decisionReasonType: 'sandboxOverride' }, true, 'out of the sandbox'],
+      [{ decisionReasonType: 'classifier' }, true, 'the classifier handed it to a person'],
+      [{ decisionReasonType: 'permissionPromptTool' }, true, 'a reason not known to be answerable'],
+      [{ decisionReasonType: 'someday' }, true, 'a reason this SDK does not have'],
+      [{ decisionReasonType: 'mode', matchedAskRule: rule }, true, 'an ask rule riding on another reason'],
+      [{ requiresUserInteraction: true }, true, 'the user must answer on the card'],
+      [{ defaultToNo: true }, true, 'opens on No'],
+      [{ requiresUserInteraction: false, defaultToNo: false, decisionReasonType: 'workingDir' }, false, 'both flags false'],
+    ]) assert.strictEqual(personOnly(o), want, why);
+
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const told = []; let cards = 0;
+    const a = { opts: { askPermission: async () => { cards++; return { decision: 'allow' }; }, autoAllow: (t, i, o) => { told.push(o); return { from: '/git', rows: ['shell'] }; } }, emit: () => {}, _stop: async () => {} };
+    const ask = (o) => ClaudeAgent.prototype._ask.call(a, 'Bash', { command: 'cat x' }, o);
+    await ask({ decisionReasonType: 'safetyCheck', decisionReason: 'reads a secret' });
+    assert.deepStrictEqual([cards, told.length], [1, 0], 'routed to a person: the card, and the switches are not asked');
+    await ask({ decisionReasonType: 'workingDir', blockedPath: '/home/lee/.ssh/id_rsa' });
+    assert.deepStrictEqual([cards, told], [1, [{ blockedPath: '/home/lee/.ssh/id_rsa' }]], 'answerable: the switches are asked, given the path Claude Code is held up on');
+  }
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -42,8 +42,10 @@ class AsyncQueue {
  * @param {{bedrock: boolean, aws?: {region?: string, profile?: string}}} [opts.backend]  a backend of this tab's own (API / Bedrock, or the
  *   subscription or an Anthropic API key), as the process's settings, whatever the window's file says; on Bedrock, the region and profile
  * @param {{command: string, args: string[], env?: object}} [opts.search]  the codebase search MCP server (src/codeIndex.js)
- * @param {(tool: string, input: object) => ({from: string, rows: string[]} | null)} [opts.autoAllow]  the tab's permission switches: a
- *   non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a throw, asks as usual. Never asked of a question.
+ * @param {(tool: string, input: object, o: {blockedPath?: string}) => ({from: string, rows: string[]} | null)} [opts.autoAllow]  the tab's
+ *   permission switches: a non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a throw, asks as
+ *   usual. Given the path Claude Code says the call is held up on, when it says one. Never asked of a question, nor of an ask Claude Code
+ *   routes to a person (personOnly).
  */
 class ClaudeAgent {
   constructor(opts) {
@@ -132,11 +134,14 @@ class ClaudeAgent {
    * refusal once it has: what stops is the turn that asked and the background work, never the turn of a message queued
    * behind the card, which runs next. A card Claude Code has taken back (`signal`: its turn was stopped while the card was
    * open) stays on the page; a "no" on it stops nothing, since whatever runs by then is not what it asked about.
+   *
+   * The tab's switches answer first (note 108), but never a question, nor an ask Claude Code routes to a person.
    */
-  async _ask(toolName, input, { suggestions, signal }) {
-    if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function') {
+  async _ask(toolName, input, o) {
+    const { suggestions, signal } = o;
+    if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function' && !personOnly(o)) {
       let by = null;
-      try { by = this.opts.autoAllow(toolName, input); } catch (_) { /* a failing switch asks, as before */ }
+      try { by = this.opts.autoAllow(toolName, input, { blockedPath: o.blockedPath }); } catch (_) { /* a failing switch asks, as before */ }
       if (by) { this.emit({ kind: 'allowed', tool: toolName, input, from: by.from }); return { behavior: 'allow', updatedInput: input }; }
     }
     const id = randomUUID();
@@ -432,6 +437,22 @@ function permissionResult(toolName, input, ans, suggestions) {
 }
 
 /**
+ * Whether Claude Code routes this ask to a person, so that no switch may answer it (note 108), from canUseTool's options:
+ * an ask rule of the user's (`matchedAskRule`, or reason `rule`), a hook's ask, a safety check, a sandbox override, the
+ * classifier's hand-off, or an ask that needs the user or opens on No. A compound command's reason has text only when a
+ * safety check is nested in it. A reason not known to be answerable asks too: a wrong ask only shows the card.
+ */
+const ANSWERABLE = new Set(['mode', 'workingDir', 'asyncAgent', 'other']);
+function personOnly(o) {
+  o = o || {};
+  if (o.matchedAskRule || o.requiresUserInteraction || o.defaultToNo) return true;
+  const t = o.decisionReasonType;
+  if (t === undefined || t === null) return false;
+  if (t === 'subcommandResults') return !!o.decisionReason;
+  return !ANSWERABLE.has(t);
+}
+
+/**
  * Where a tab on the gateway sends its requests: the first of the company's addresses (`candidates`) that gives any
  * answer to GET /v1/models now, at most 3 s each (gatewayCheck.probeBaseUrls), else the gateway file's (`target`), so a
  * tab off the VPN with no address answering starts all the same. `onProbed` is told the address a probe found.
@@ -449,4 +470,4 @@ async function resolveGatewayTarget(gateway, { fetch, onProbed } = {}) {
   return found;
 }
 
-module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget };
+module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget, personOnly };

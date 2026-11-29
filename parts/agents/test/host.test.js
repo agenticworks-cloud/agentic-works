@@ -5140,6 +5140,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(note.length, 1, 'shown as a note');
     assert.ok(!v.events(c).some((e) => e.kind === 'allowed'), 'never as kind allowed');
     assert.strictEqual(v.lastTabs().tabs[0].attention, false, 'no attention');
+    // the path Claude Code says a call is held up on reaches the switches too
+    assert.ok(agent.o.autoAllow('Bash', { command: 'ls' }, {}), 'a command in the workspace folder itself: allowed');
+    assert.ok(agent.o.autoAllow('Bash', { command: 'cat src/lib/a.js' }, { blockedPath: path.join(ws, 'src', 'lib', 'a.js') }), 'held up on a covered path: allowed');
+    assert.strictEqual(agent.o.autoAllow('Bash', { command: 'cat /etc/hostname' }, { blockedPath: '/etc/hostname' }), null, 'held up on a path no workspace covers: asks');
     v.fire({ type: 'setMode', sid: c, value: 'plan' });
     assert.strictEqual(agent.o.autoAllow('Edit', { file_path: path.join(ws, 'src', 'lib', 'a.js') }), null, 'plan mode: no switch answers, at once');
     m.perch.dispose();

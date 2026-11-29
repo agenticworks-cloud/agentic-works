@@ -957,8 +957,9 @@ class Session {
         // profile and region Connect Claude saved
         backend: !gw && !pinned && this.own ? (this.own === 'api' ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
-        // this.mode is read at each question, so a change to plan answers null at once
-        autoAllow: (tool, input) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir() }),
+        // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
+        // is held up on must be covered too
+        autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath }),
       });
       this.view.permissions.refresh();   // the Repos part's workspaces, for the next question; never waited for
     } else {

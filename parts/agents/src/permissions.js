@@ -132,18 +132,23 @@ function rowsFor(tool, input) {
   return null;
 }
 
-/** { from, rows } when every needed switch is on in the deciding workspace (answer yes), else null. */
-function decide({ tool, input, mode, workdir }, { workspaces, valuesOf, realpath }) {
+/**
+ * { from, rows } when every needed switch is on in the deciding workspace (answer yes), else null. A path Claude Code
+ * says the call is held up on (blockedPath) must be covered too, as a named path, by a workspace with those switches on.
+ */
+function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, valuesOf, realpath }) {
   if (mode === 'plan') return null;
   const r = rowsFor(tool, input);
   if (!r) return null;
   const opts = realpath ? { realpath } : {};
+  const on = w => !!w && r.rows.every(id => valuesOf(w)[id] === true);
   const from = r.path
     ? coverOf(path.resolve(workdir, r.path), workspaces, opts)
     : coverOf(workdir, workspaces, { ...opts, asDir: true });
-  if (!from) return null;
-  const values = valuesOf(from);
-  return r.rows.every(id => values[id] === true) ? { from, rows: r.rows } : null;
+  if (!on(from)) return null;
+  if (blockedPath !== undefined && blockedPath !== null
+    && !on(typeof blockedPath === 'string' && blockedPath ? coverOf(path.resolve(workdir, blockedPath), workspaces, opts) : null)) return null;
+  return { from, rows: r.rows };
 }
 
 /** One line for the transcript: what was let through and by which workspace. */
