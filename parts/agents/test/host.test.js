@@ -5109,5 +5109,45 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // the switches of a workspace, for the Repos part's Permissions page
+  {
+    const m = install(undefined, { commandAnswers: { 'gannet.workspaces': () => ['/tmp/ws'] } });
+    const got = await m.commands['perch.permissions.get']('/tmp/ws');
+    assert.deepStrictEqual([got.rows.length, got.title], [10, 'Claude']);
+    assert.strictEqual(await m.commands['perch.permissions.get'](5), null);
+    assert.strictEqual(await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'nope', value: false }), null);
+    assert.strictEqual(await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'push', value: 'no' }), null);
+    const after = await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'push', value: false });
+    assert.strictEqual(after.rows.find((r) => r.id === 'push').value, false);
+    m.perch.dispose();
+  }
+
+  // a Claude tab answers by its folder's switches: the agent is given autoAllow, and an `allowed` event is a note, not a card
+  {
+    const fs = require('fs'), path = require('path');
+    const ws = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'acme-perm-')));
+    fs.mkdirSync(path.join(ws, 'src', 'lib'), { recursive: true });
+    const m = install(undefined, { workspaceFolders: [ws], commandAnswers: { 'gannet.workspaces': () => [ws] } }); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().tabs[0].id;
+    v.fire({ type: 'send', sid: c, text: 'go' }); await flush();
+    const agent = created[created.length - 1];
+    assert.strictEqual(typeof agent.o.autoAllow, 'function', 'the Claude agent is given autoAllow');
+    const got = agent.o.autoAllow('Edit', { file_path: path.join(ws, 'src', 'lib', 'a.js') });
+    assert.ok(got && got.from === ws, 'in the default mode an edit inside the workspace is allowed');
+    agent.emit({ kind: 'allowed', tool: 'Edit', input: { file_path: path.join(ws, 'src', 'lib', 'a.js') }, from: ws });
+    const note = v.events(c).filter((e) => e.kind === 'note' && /^Edit .* — allowed \(/.test(e.text));
+    assert.strictEqual(note.length, 1, 'shown as a note');
+    assert.ok(!v.events(c).some((e) => e.kind === 'allowed'), 'never as kind allowed');
+    assert.strictEqual(v.lastTabs().tabs[0].attention, false, 'no attention');
+    // the path Claude Code says a call is held up on reaches the switches too
+    assert.ok(agent.o.autoAllow('Bash', { command: 'ls' }, {}), 'a command in the workspace folder itself: allowed');
+    assert.ok(agent.o.autoAllow('Bash', { command: 'cat src/lib/a.js' }, { blockedPath: path.join(ws, 'src', 'lib', 'a.js') }), 'held up on a covered path: allowed');
+    assert.strictEqual(agent.o.autoAllow('Bash', { command: 'cat /etc/hostname' }, { blockedPath: '/etc/hostname' }), null, 'held up on a path no workspace covers: asks');
+    v.fire({ type: 'setMode', sid: c, value: 'plan' });
+    assert.strictEqual(agent.o.autoAllow('Edit', { file_path: path.join(ws, 'src', 'lib', 'a.js') }), null, 'plan mode: no switch answers, at once');
+    m.perch.dispose();
+  }
+
   console.log('HOST OK');
 })().catch((e) => { console.error('HOST FAILED:', e.stack || e.message); process.exit(1); });

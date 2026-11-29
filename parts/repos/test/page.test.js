@@ -155,6 +155,19 @@ console.log('PAGE OK');
   assert.ok(P.ICONS['new-folder'].includes('M14.5 2H7.71') && P.ICONS['new-folder'].includes('fill="currentColor"'));
 }
 
+// the shield: a workspace's Permissions tab (note 108), only while the Agents part is on, and not for a missing folder
+{
+  const items = [{ path: '/git', label: '/git', missing: false }, { path: '/old', label: '~/old', missing: true }];
+  const btn = '<button class="act" data-act="permissions" title="Permissions">';
+  const on = P.workspacesHtml(items, null, { agents: true });
+  assert.strictEqual(on.split(btn).length - 1, 1, 'one, for the folder that is there');
+  assert.ok(on.indexOf('data-act="newFolder"') < on.indexOf(btn) && on.indexOf(btn) < on.indexOf('data-act="remove"'), 'after New Folder, in the always-shown buttons');
+  assert.ok(on.indexOf(btn) < on.indexOf('<span class="acts">'));
+  assert.ok(P.ICONS.shield.includes('M8.246 14.713') && P.ICONS.shield.includes('fill="currentColor"'));
+  assert.ok(!P.workspacesHtml(items, null, { agents: false }).includes('data-act="permissions"'));
+  assert.ok(!P.workspacesHtml(items).includes('data-act="permissions"'), 'off until the host says so');
+}
+
 // the activity-bar cat is drawn a little smaller than its box (Sean, 2026-11-28: "can we make it a little smaller?")
 {
   const cat = require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'cat.svg'), 'utf8');

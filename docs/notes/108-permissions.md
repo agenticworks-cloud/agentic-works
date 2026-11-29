@@ -1,6 +1,6 @@
 # 108 — What agent tabs may do without asking, per folder
 
-A design, 2026-11-29, on the branch of note [106](106-repo-panel.md). Not built, and waiting for Sean's reading. Agentic Works' own Claude and Codex
+A design, 2026-11-29, on the branch of note [106](106-repo-panel.md). Sean approved it the same day ("let's start the work"); stage 1 was built the same day, on the branch `feat/permissions-stage-1`, in PR [#4](https://github.com/agenticworks-cloud/agentic-works/pull/4); stages 2 and 3 are not started. Agentic Works' own Claude and Codex
 tabs stop asking before they edit, run commands, commit or push in the folders Sean keeps his repositories in. A
 switch per permission, for each workspace of the Repos sidebar and for each checkout, decides it; every switch starts
 on but one, sending, posting or changing in Jira, Confluence, Teams and the like, which keeps asking.
@@ -77,8 +77,11 @@ Allow without reading.
 - **Claude tabs** run Claude Code through the Agent SDK (`parts/agents/src/claudeAgent.js`). Whenever Claude Code
   would ask, it calls the tab's `canUseTool` callback, `_ask`, which shows the card and waits. The callback is given
   the tool's name and input: a file tool names its file (`file_path`, `path`, `notebook_path`); `Bash` gives only the
-  command's text. Claude Code does not call it for what it allows by itself (a read inside a working directory) nor
-  for what a deny rule in its settings refuses. A Claude tab is started with no `additionalDirectories` today.
+  command's text. It is also told why Claude Code asks (`decisionReasonType`; `matchedAskRule`,
+  `requiresUserInteraction` or `defaultToNo` when a person must answer) and, for a command that reaches outside the
+  working folders, the path it is held up on (`blockedPath`). Claude Code does not call it for what it allows by
+  itself (a read inside a working directory) nor for what a deny rule in its settings refuses. A Claude tab is started
+  with no `additionalDirectories` today.
 - **Codex tabs** run through the Codex SDK (`codexAgent.js`), which cannot ask: what a command may do is set when
   the thread starts, by `sandboxMode`, `approvalPolicy`, `additionalDirectories` (the folders it may write besides
   its own), `networkAccessEnabled` and `webSearchEnabled`. A tab passes the window's other folders as
@@ -105,6 +108,8 @@ Allow without reading.
 - **A workspace covers its folders** *(Sean)*: each folder directly in it whose name does not start with a dot, and
   everything inside such a folder, to any depth. In `~` that is `~/code`, `~/works`, `~/Documents`; not `~/.ssh`,
   `~/.claude`, `~/.config`.
+- **Home's own dot folders and `~/Library`** are never covered, whichever workspace holds home: with `/work` listed
+  and home at `/work/lee`, `~/.ssh` is not one of `/work`'s folders *(builder's call)*.
 - **Inside a covered folder, dot names are covered** *(builder's call)*: a repository's `.git`, `.github`, `.vscode`
   are part of it, and a commit writes `.git`.
 - **Files directly in the workspace folder** (`~/notes.txt`, `~/.bashrc`) are not covered *(builder's call)*: they
@@ -112,15 +117,18 @@ Allow without reading.
 - **A folder made later** is covered as soon as it exists *(Sean: "git repo in future")*. For Claude that is at the
   next question; for Codex at the tab's next start ([How a tab follows them](#apply)).
 - **Workspaces inside workspaces** (`~/code` in `~`): the deepest workspace holding the path decides, as
-  `workspaceOf` does *(builder's call)*. `~/code` itself is a folder of `~`; what is inside it follows `~/code`.
+  `workspaceOf` does *(builder's call)*. `~/code` itself is a folder of `~`; what is inside it follows `~/code`. A
+  search of `~/code`, or of a folder holding another listed workspace, asks: it would read past that workspace's
+  switches *(builder's call)*.
 - **A checkout** is a folder the Repos part knows as a copy of a repository. Its switches, when it has any of its own,
   decide for everything inside it, over its workspace's *(Sean: "overridable per folder")*.
 - **A checkout outside every workspace** has no workspace to borrow from. Its rows start as "asks", as today, and its
   own switches can turn them on *(builder's call)*.
 - **A path** is compared once made absolute and real (symbolic links followed, `..` resolved), so a link out of a
   covered folder into `~/.ssh` does not inherit the folder's switches. A file that does not exist yet (a `Write` that
-  creates it) is placed by its nearest folder that exists. The workspaces and checkouts are made real the same way
-  *(builder's calls)*.
+  creates it) is placed by its nearest folder that exists. A link that does not resolve (to nothing, or a loop) is
+  not covered: a `Write` through it makes its target, wherever that is. The workspaces and checkouts are made real
+  the same way. A path is read as Claude Code reads it: trimmed, `~` and `~/` from home *(builder's calls)*.
 - **The rows that go by the tab's working folder** (shell, delete, commit, push, web, the two MCP rows, sub-agents) count a tab
   working in a workspace folder itself, `/git` or `~`, as in that workspace: the rule about dot folders and loose
   files is about the paths a tool names, and a tab in `/git` works across its repositories *(builder's call)*. A tab
@@ -163,16 +171,18 @@ Allow without reading.
 
 | Row | Claude Code's tools | Which folder decides |
 | --- | --- | --- |
-| Read files and search them | `Read`, `Grep`, `Glob`, `LS`, `NotebookRead` | the file or folder named |
+| Read files and search them | `Read`, `Grep`, `Glob`, `LS`, `NotebookRead` | the file or folder named; for a `Glob` pattern from `/` or `~/`, its folder too |
 | Edit and create files | `Edit`, `MultiEdit`, `Write`, `NotebookEdit` | the file named |
-| Delete files, Run shell commands, git commit, git push | `Bash` (and `BashOutput`, `KillShell`) | the tab's working folder |
+| Delete files, Run shell commands, git commit, git push | `Bash`, `Monitor` (and `BashOutput`, `KillShell`, `TaskStop`) | the tab's working folder |
 | Fetch from the web | `WebFetch`, `WebSearch` | the tab's working folder |
 | Read from Jira, Confluence, Teams, … | an MCP tool (`mcp__<server>__<tool>`) whose name says it reads, but not the codebase search tool, which is allowed already | the tab's working folder |
 | Send, post or change in them | every other MCP tool | the tab's working folder |
 | Start sub-agents | `Task` / `Agent` | the tab's working folder |
 
-- **A shell command** is sorted by its text: one that runs `git push` is a push, `git commit` a commit, `rm`,
-  `rmdir`, `unlink` or `git rm` a delete; every command is also a shell command. A command that is several of these
+- **A shell command** is sorted by its words, wherever they stand: a `git` word followed later by `push` is a push,
+  by `commit` a commit; `rm`, `rmdir` or `unlink` (`git rm` too) a delete; every command is also a shell command.
+  Quotes are dropped, so the words of `sh -c '…'` count, and so do a commit message's: `git commit -m "push docs"`
+  asks for push too, the accepted direction. A command that is several of these
   (`git add . && git commit -m x && git push`) needs every one of its switches on; any off, and the tab asks. A
   command the sorting cannot read (an `eval`, a script it runs) counts only as a shell command *(builder's calls)*.
 - **Delete, commit and push are a convenience, not a guard** *(builder's call)*. They are found in a command's words,
@@ -181,8 +191,11 @@ Allow without reading.
   command only. With "Run shell commands" on, such a command goes ahead. The tab's page says so under those rows:
   "Found in the command's words. To be asked before every command, turn Run shell commands off." A real shell parser
   is not built.
-- **An MCP tool reads** when the tool's name, after its server's, starts with a word that only reads: `get`, `list`,
-  `search`, `read`, `download`, `find`, `query`, `fetch`, `view`, `show` *(builder's call on the words)*. Every
+- **An MCP tool reads** when the tool's name, after its server's, starts with a word that only reads, `get`, `list`,
+  `search`, `read`, `find`, `fetch`, `view` or `show`, and no later word of it changes something (`create`,
+  `update`, `delete`, `replace`, `send`, `download`, `run` and the like): `get_or_create_user` and
+  `find_and_replace` are changes. `query` and `download` do not read only: a query can change a database, and a
+  download writes a file *(builder's call on the words)*. Every
   other MCP tool, including one whose name says neither, is a change: sending mail or chat messages, posting,
   creating, updating, transitioning, assigning, deleting, uploading, answering an invite. A new server's tools start
   on the safe side *(Sean agreed to the split, 2026-11-29: what others see at once, and what cannot be taken back,
@@ -235,8 +248,10 @@ at once, and no card is shown; otherwise the card shows as today *(builder's cal
 - **The tab's mode comes first.** A switch only answers a question Claude Code asks. It never asks in Bypass, refuses
   what Plan refuses, and a deny rule in Claude Code's own settings still wins, because Claude Code does not ask about
   what it refuses. The callback is given the tab's mode as it is at the question, since the mode can change while
-  the tab runs, and in Plan it answers nothing by a switch: the card shows *(builder's call; the builder checks Plan
-  mode in the trial, [Still open](#open))*.
+  the tab runs, and in Plan it answers nothing by a switch: the card shows. Plan counts as Claude Code reports it
+  too, since Claude Code can enter it by itself while the tab says Ask *(builder's calls)*.
+- **An ask Claude Code routes to a person** keeps its card, whatever the switches say: one an ask rule of the user's
+  forced, a hook's ask, a safety check, the classifier's hand-off, one that needs the user *(builder's call)*.
 - **Deciding must not hold a question up.** The list of workspaces is the Repos part's last answer, asked again in
   the background when it is older than a few seconds; a question never waits on the Repos part. A store of switches
   that cannot be read counts as nothing covered, so every tab asks, and the tab's page says why *(builder's calls)*.
@@ -275,6 +290,9 @@ at the next turn after a change.
 | The shield button on a workspace line; the workspace's tab; the Permissions section of a checkout's Settings; the list of workspaces and of checkouts | Repos |
 | Keeping the switches; deciding, for a tool and a path, whether a switch allows it; answering Claude's questions; starting Codex with them | Agents |
 
+The parts' READMEs say how it reads for a user: [the Agents README](../../parts/agents/README.md#permissions) and
+[the Repos README](../../parts/repos/README.md#workspaces).
+
 **Commands between the parts** *(working names; the builder settles them)*:
 
 | Command | Of | Called by | For |
@@ -288,8 +306,9 @@ at the next turn after a change.
 - **With the Repos part off** there is no list of workspaces, so nothing is covered: every tab asks as it does today,
   and Codex gets no extra folders and no network. **With the Agents part off** there are no tabs, and the shield
   button and the section are not drawn.
-- When the Repos part does not answer, the Agents part takes its last answer, or none before the first *(builder's
-  call)*.
+- When the Repos part does not answer, the Agents part takes its last answer, or none before the first. When its
+  command is not there, the part switched off while the window runs or not started yet, the answer is none
+  *(builder's calls)*.
 
 <a id="flows"></a>
 
@@ -314,12 +333,14 @@ background; a question never waits for it.
      |                     |<-- on, from /git ---|                  |                  |
      |<-- yes -------------|                     |                  |                  |
      |                     |-- one line: allowed (/git) --------------------------------->|
- [the switch is off; the path is in a dot folder or a loose file of the workspace, or is covered by nothing;
+ [the switch is off; the path is in a dot folder or a loose file of the workspace, in home's dot folders or
+  Library, through a link that does not resolve, or is covered by nothing; a search reaches a listed workspace;
   the tab is in Plan; the store cannot be read]
      |                     |<-- ask -------------|                  |                  |
      |                     |-- the card, as today ------------------------------------>|
- [the Repos part has never answered] nothing is covered: ask
+ [the Repos part has never answered, or is off] nothing is covered: ask
  [Bash] sorted by its words; every kind it is needs its switch on, decided by the tab's working folder
+ [Claude Code says it is in Plan, or routes the ask to a person] the switches are not asked: the card
  [a tool not in the table, or AskUserQuestion] the card, as today
 ```
 
@@ -349,7 +370,88 @@ background; a question never waits for it.
 
 1. **The switches and a workspace's tab.** Keeping and deciding (Agents); Claude's callback answering by them; the
    shield button and the workspace's tab (Repos). Needs nothing from note 106's later stages, and ends the cards
-   Sean asked about.
+   Sean asked about. **Built** 2026-11-29 in PR [#4](https://github.com/agenticworks-cloud/agentic-works/pull/4), from a plan
+   since deleted; it is readable from the PR's commits, with `git fetch origin pull/4/head` and then
+   `git show b492bf8:docs/superpowers/plans/2026-11-29-permissions-stage-1.md`. What the plan settled *(builder's
+   calls)*:
+   - The workspace's tab has the Claude column only, and its first line says "Claude tabs"; the Codex column comes
+     with stage 2, so no switch is drawn before it does anything.
+   - The Agents part learns the workspaces from the Repos part's command `gannet.workspaces` (the listed ones that
+     exist): at its start, when a Claude tab starts its agent, and in the background when its last answer is older
+     than 10 s. Until the first answer nothing is covered.
+   - The switches are kept in the Agents part's globalState under `perch.permissions`, by workspace path, only where
+     they differ from the default. A value there that is not switches makes every tab ask, and the tab says "The
+     switches could not be read, so every tab asks."; a change there writes a new value.
+   - The codebase search tool (`mcp__codebase__*`) is left to Claude Code, which allows it already. `BashOutput` and
+     `KillShell` are shell commands. An MCP tool's reading words are matched on the part of its name after the
+     server's, split on `_` and `-`, the server's own prefix (`jira_`, `confluence_`) skipped.
+   - A failure in deciding counts as no: the card shows.
+   - The shield is drawn only while the Agents part's switch (`agenticWorks.agents.enabled`) is on.
+   - A yes from a switch is the note `<tool> <file or command> — allowed (<workspace>)`, home as `~`, the command
+     cut at 60 characters. It does not mark the tab as wanting attention.
+   - Plan mode and `canUseTool` are settled: in Plan the callback never answers by a switch, whether or not Claude
+     Code asks it there.
+
+   What was settled while building *(builder's calls)*:
+   - The switches are kept under a workspace's path as the Repos list has it; a path reached through a link is
+     compared made real.
+   - An MCP tool reads when the first word after the server's part of its name (and after a `jira`, `confluence` or
+     server-name prefix) is one of get, list, search, read, find, fetch, view, show, and no later word of it changes
+     something (below). Any other is a change.
+   - An answer from the Repos part that fails keeps the one before, but one that finds no command is an answer of
+     none (below). The Agents part starts before the Repos part, so its first ask finds no command; the list fills
+     when a Claude tab starts its agent, or at a question once that answer is 10 s old.
+   - With the defaults (sending, posting or changing in MCP off), **All** shows as neither. A click on All when it
+     is neither turns every row on.
+   - A path a tool names is covered when it is a covered folder or lies inside one. A search or listing with no path
+     goes by the tab's folder; one over a folder that is, or holds, a listed workspace asks (below). `Grep ~` reaches
+     `~/.ssh`, so it asks.
+   - The note for a yes names a web fetch by its address and a web search by its words.
+   - A question for the user (`AskUserQuestion`) is never answered by a switch, well-formed or not. The page never
+     sees a "yes" event, only its note.
+   - The shield is always shown on a workspace line that is not Missing, not only on hover, after New Folder; a
+     Missing workspace's line has none. It comes and goes with the Agents part's switch without a reload.
+   - When the Agents part does not answer, the tab says "The Agents part did not answer, so the switches cannot be
+     shown." with **Retry**.
+   - The tab is named for the workspace (`/git`, `~`) and its heading is `Permissions — /git`. A tab opens only for
+     a listed workspace, and after a reload it comes back only for a workspace still listed.
+
+   What a review of the whole branch settled, the same day *(builder's calls)*. Most are places where a tab said yes
+   and should have asked; where a call had to choose, it chose asking:
+   - A switch never answers an ask Claude Code routes to a person: one an ask rule of the user's forced
+     (`matchedAskRule`, or the reason `rule`), a hook's ask, a safety check (also one nested in a compound command,
+     whose reason then has text), a sandbox override, the classifier's hand-off, one that needs the user
+     (`requiresUserInteraction`) or opens on No (`defaultToNo`). The reasons `mode`, `workingDir`, `asyncAgent` and
+     `other`, or none, are left to the switches; any other reason asks.
+   - The path Claude Code says a call is held up on (`blockedPath`: `cat ~/.ssh/id_rsa` in a covered folder) must
+     be covered too, as a path a tool names, by a workspace with the call's switches on.
+   - A link that does not resolve (to nothing, or a loop), or a folder on the way that is one, is not covered. Only a
+     path that is not there at all is placed by its nearest folder.
+   - Delete, commit and push are found anywhere in a command's words, as the page says: `(cd app && git push)`,
+     `bash -c "git push"`, `find . -exec rm {} +`, `timeout 60 git push`. Quotes and backslashes are dropped
+     (`\rm` is rm), and the words are split on blanks, the shell's punctuation, `=` and `!` (`git -c alias.p=push
+     p`). Asking too often is the accepted direction.
+   - With the Repos part switched off while the window runs, its command is gone and nothing is covered: the list is
+     empty, as an answer, asked again once it is 10 s old. Another failure keeps the last answer.
+   - Plan is also as Claude Code reports it, in its `init` and `status` messages: it can enter plan mode by itself
+     while the tab says Ask, and asks about writes there. While it says `plan`, no switch answers. The tab's own mode
+     still counts.
+   - A search (`Grep`, `Glob`, `LS`) over a folder that is, or holds, another listed workspace asks: with `~` and
+     `~/code` listed, `Grep ~/code` would read past `~/code`'s switches. A `Glob` pattern from `/` or `~/` is judged
+     by its fixed part, the folders before the first segment with `*`, `?`, `[` or `{`, as Claude Code splits it, and
+     by its `path` too when it has one; a pattern with a `..` segment asks. A first segment named `..odd` is a name.
+   - Home's own dot folders and `Library` are never covered, whichever workspace decides: `~/.ssh` with `/work`
+     listed and home at `/work/lee`, `~/Library/LaunchAgents` with `~` listed. `Library` in any case, since macOS
+     folds it. Home is compared made real.
+   - An MCP tool's name reads only when no later word of it changes something: create, update, delete, remove,
+     replace, set, add, post, send, write, edit, move, rename, upload, download, put, patch, insert, modify, merge,
+     close, assign, transition, archive, publish, submit, approve, reply, forward, mark, apply, run, execute, start,
+     stop, cancel, restart, trigger, import, export, share, invite, accept, decline, respond. `query` and `download`
+     are no longer reading words.
+   - The path judged is the tool's own field (`file_path`, `notebook_path`, `path`), read as Claude Code reads it:
+     trimmed, `~` and `~/` from home. A file tool that names no file of its own asks.
+   - `TaskStop` is a shell command, and `Monitor` runs its command as one, sorted as `Bash`'s is; a `Monitor` that
+     opens a socket asks. This SDK's sub-agent tool is `Agent`; the old names stay in the table.
 2. **Codex.** A Codex tab's thread started with the folders and network, and taken up again on a change.
 3. **A checkout's Permissions section.** It needs note 106's links row and Settings page. When 106's stage 2 is not
    in yet, this stage builds the links row and the page, with the Permissions section only; search by meaning's
@@ -361,11 +463,12 @@ background; a question never waits for it.
 
 | What | Why it is open |
 | --- | --- |
-| Plan mode and `canUseTool` | Whether Claude Code in Plan mode ever asks the callback about an edit is not checked. If it does, the callback must not answer yes there. The builder tries it first. |
 | Codex's MCP tools | Whether Codex can be told, per server or per tool, to run MCP tools without approval is not known. If it can, its column gets the same two rows, reading on and changing off. Until then, both cells show `—` and Codex does what its own settings say. |
 | A shell command's folder | A command is decided by the tab's working folder, not by what it touches: `rm -rf /git/other` in a tab working in `/git/widgets` follows `/git/widgets`. Reading the paths out of a command is not attempted. |
 | `.git` in Codex's extra folders | Codex's sandbox may keep a writable folder's `.git` read-only. If it does, a Codex tab cannot commit in a covered folder other than its own, whatever "write in this folder" says, and the cell says so. The builder checks it first. |
 | Many checkouts for Codex | Every covered folder with writing on is one more writable folder at Codex's start. With hundreds of folders, whether Codex's start is slowed is not known. |
+| Deciding waits on the file system | Each question makes the path and every listed workspace real with calls that wait (`realpathSync`, `lstatSync`, `statSync`), on the extension host. A listed workspace on a network mount that hangs would hold the extension host, and every tab with it. Not seen. Calls that do not wait would free the extension host, but the question would still wait on the mount. |
+| Dot names inside a covered folder, for Sean | Inside a covered folder dot names are covered (call 1), so with "Run shell commands" off a tab can still write `.git/hooks/pre-commit`, `.vscode/tasks.json` or `.claude/settings.json` without a card, and each runs code later: a hook at the next commit, a task, Claude Code's own settings. It asks only when Claude Code itself marks the ask, as a safety check does (call 33). Whether these keep their card is Sean's to decide. |
 
 <a id="calls"></a>
 
@@ -376,7 +479,8 @@ Every *(builder's call)* above, gathered, for Sean to check:
 1. Inside a covered folder, dot names are covered; files directly in a workspace folder are not.
 2. The deepest workspace holding a path decides; a checkout's own values beat its workspace's.
 3. A checkout outside every workspace starts at "asks".
-4. Paths are compared made real, links followed; a file not there yet by its nearest folder.
+4. Paths are compared made real, links followed; a file not there yet by its nearest folder; a link that does not
+   resolve is not covered (call 35).
 5. A tab working in a workspace folder itself (`/git`, `~`) is in that workspace for the rows that go by the tab's
    folder.
 6. The switches are for every Claude tab, whatever its backend.
@@ -399,3 +503,37 @@ Every *(builder's call)* above, gathered, for Sean to check:
 20. Codex gets each covered folder by itself, not the workspace folder; network on by default.
 21. The Agents part keeps the switches, per machine, only where they differ from the default.
 22. With the Repos part off, nothing is covered.
+23. Switches are kept under the workspace's path as listed; a path reached through a link is compared made real.
+24. An MCP tool reads when its first word after the server's part is get, list, search, read, find, fetch, view or
+    show, and no later word changes something (call 41).
+25. A failed answer from the Repos part keeps the one before, but one that finds no command is an answer of none
+    (call 37); the first ask of the Agents part finds no command, a later one fills the list.
+26. With the defaults **All** shows as neither; a click on it then turns every row on.
+27. A named path is covered when it is a covered folder or inside one; a search with no path goes by the tab's
+    folder, so `Grep ~` asks; a search over a folder that is or holds a listed workspace asks (call 39).
+28. The note for a yes names a web fetch by its address and a web search by its words.
+29. A question for the user is never answered by a switch, and the page sees only its note.
+30. The shield is always shown on a workspace line that is not Missing, after New Folder, and follows the Agents
+    part's switch without a reload.
+31. When the Agents part does not answer, the tab says so, with **Retry**.
+32. A workspace's tab is named for it and headed `Permissions — /git`; it comes back after a reload only for a
+    workspace still listed.
+33. No switch answers an ask Claude Code routes to a person (an ask rule, a hook, a safety check, a sandbox override,
+    the classifier, one that needs the user or opens on No), nor one whose reason is not known to be answerable.
+34. The path Claude Code says a call is held up on is covered too, as a named path, with the call's switches on.
+35. A link that does not resolve, or a folder on the way that is one, is not covered; only a path not there at all is
+    placed by its nearest folder.
+36. Delete, commit and push are found anywhere in a command's words: quotes and backslashes dropped, split on blanks,
+    the shell's punctuation, `=` and `!`; asking too often is the accepted direction.
+37. With the Repos part switched off, its command not found, the list is none, as an answer; another failure keeps
+    the last one.
+38. In Plan as Claude Code reports it, nothing is answered by a switch, whatever the tab's own mode says.
+39. A search over a folder that is or holds another listed workspace asks; a `Glob` pattern from `/` or `~/` is judged
+    by its fixed part, and by its `path` too; a pattern with a `..` segment asks; `..odd` is a name.
+40. Home's own dot folders and `Library`, in any case, are never covered, whichever workspace holds home.
+41. An MCP tool's name reads only when no later word of it changes something; `query` and `download` are not reading
+    words.
+42. The path judged is the tool's own field, trimmed, `~` from home, as Claude Code reads it; a file tool naming no
+    file of its own asks.
+43. `TaskStop` is a shell command; `Monitor`'s command is sorted as `Bash`'s is, and a `Monitor` opening a socket
+    asks.

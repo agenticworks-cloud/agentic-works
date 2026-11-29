@@ -1,0 +1,233 @@
+'use strict';
+// The rules for what a workspace's switches allow, against a throwaway tree (note 108).
+const assert = require('assert');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const P = require('../src/permissions.js');
+
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'perm-')));
+process.on('exit', () => { fs.rmSync(tmp, { recursive: true, force: true }); });
+const H = path.join(tmp, 'home');
+const put = rel => { const p = path.join(H, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, 'x'); };
+put('code/widgets/a.js'); put('.ssh/id'); put('notes.txt'); put('code/widgets/.git/HEAD');
+fs.symlinkSync(path.join(H, '.ssh/id'), path.join(H, 'code/widgets/key'));
+fs.symlinkSync(path.join(H, '.ssh/authorized_keys'), path.join(H, 'code/widgets/setup'));   // to a file not there yet
+fs.symlinkSync(path.join(H, '.ssh/keys.d'), path.join(H, 'code/widgets/gone'));   // to a folder not there
+fs.symlinkSync(path.join(H, 'code/widgets/loop2'), path.join(H, 'code/widgets/loop1'));
+fs.symlinkSync(path.join(H, 'code/widgets/loop1'), path.join(H, 'code/widgets/loop2'));
+fs.symlinkSync(path.join(tmp, 'nowhere'), path.join(tmp, 'listed-link'));
+const WS = [H, `${H}/code`];
+// a home inside a listed workspace (/work holding /work/lee), and a link to it
+const WORK = path.join(tmp, 'work'), LEE = path.join(WORK, 'lee');
+for (const d of ['.ssh', 'code', '.config/app']) fs.mkdirSync(path.join(LEE, d), { recursive: true });
+fs.symlinkSync(LEE, path.join(tmp, 'lee-link'));
+
+// rows and defaults
+assert.deepStrictEqual(P.ROWS.map(r => r.id), ['read', 'edit', 'delete', 'shell', 'commit', 'push', 'web', 'mcpRead', 'mcpChange', 'agents']);
+assert.strictEqual(P.ROWS[7].label, 'Read from Jira, Confluence, Teams, …');
+assert.deepStrictEqual(Object.keys(P.DEFAULTS).filter(k => !P.DEFAULTS[k]), ['mcpChange']);
+
+// which folders a workspace covers (note 108)
+assert.strictEqual(P.coverOf(`${H}/code/widgets/a.js`, WS), `${H}/code`, 'the deepest workspace');
+assert.strictEqual(P.coverOf(`${H}/code/widgets/.git/HEAD`, WS), `${H}/code`, 'dot names inside a covered folder');
+assert.strictEqual(P.coverOf(`${H}/.ssh/id`, WS), null, 'a dot folder of the workspace');
+assert.strictEqual(P.coverOf(`${H}/notes.txt`, WS), null, 'a loose file of the workspace');
+assert.strictEqual(P.coverOf(`${H}/code/widgets/key`, WS), null, 'link out of a covered folder');
+assert.strictEqual(P.coverOf(`${H}/code/widgets/new/dir/b.js`, WS), `${H}/code`, 'a file not there yet');
+assert.strictEqual(P.coverOf(H, WS, { asDir: true }), H, 'a tab working in the workspace folder itself');
+assert.strictEqual(P.coverOf(`${H}/.ssh`, WS, { asDir: true }), null, 'a tab working in a dot folder');
+assert.strictEqual(P.coverOf(`${H}/code/widgets`, WS), `${H}/code`, 'a repo folder named directly');
+assert.strictEqual(P.coverOf(`${H}/code`, WS), H, 'a nested workspace named as a path is a folder of its parent');
+assert.strictEqual(P.coverOf(H, WS), null, 'a workspace folder named as a whole');
+assert.strictEqual(P.coverOf(`${H}/code`, WS, { asDir: true }), `${H}/code`);
+assert.strictEqual(P.coverOf('/elsewhere/x/y', WS), null);
+
+// commands
+assert.deepStrictEqual([...P.classifyCommand('cd /git/other && git commit -m x && git push')].sort(), ['commit', 'push', 'shell'], 'a compound command');
+assert.deepStrictEqual([...P.classifyCommand('git -C /x push origin main')].sort(), ['push', 'shell']);
+assert.deepStrictEqual([...P.classifyCommand('rm -rf build; ls')].sort(), ['delete', 'shell']);
+assert.deepStrictEqual([...P.classifyCommand('git rm a.js')].sort(), ['delete', 'shell']);
+assert.deepStrictEqual([...P.classifyCommand('echo "git push"')].sort(), ['push', 'shell'], 'words in quotes count: asking too often is the accepted direction');
+assert.deepStrictEqual([...P.classifyCommand('npm test')], ['shell']);
+assert.deepStrictEqual([...P.classifyCommand('npm run format && git status && echo pushed')], ['shell'], 'whole words only');
+assert.deepStrictEqual([...P.classifyCommand('/bin/rm x')].sort(), ['delete', 'shell'], 'by basename');
+assert.deepStrictEqual([...P.classifyCommand('FOO=1 sudo git push')].sort(), ['push', 'shell'], 'words before it do not hide it');
+
+// tools
+assert.deepStrictEqual(P.rowsFor('Edit', { file_path: '/a' }), { rows: ['edit'], path: '/a' });
+assert.deepStrictEqual(P.rowsFor('Grep', { pattern: 'x' }), { rows: ['read'], path: null, search: true });
+assert.deepStrictEqual(P.rowsFor('Glob', { pattern: '/git/w/**/*.js' }), { rows: ['read'], path: null, search: true, base: '/git/w' }, 'an absolute pattern names its folder');
+assert.strictEqual(P.rowsFor('Glob', { pattern: 'a/../b/*' }), null, 'a `..` segment: its reach is not known');
+// the path named is the tool's own field; a file tool that names none asks
+assert.strictEqual(P.rowsFor('NotebookEdit', { notebook_path: '/n.ipynb', file_path: '/a' }).path, '/n.ipynb');
+assert.strictEqual(P.rowsFor('Edit', { file_path: '/a', path: '/b', notebook_path: '/c' }).path, '/a');
+assert.strictEqual(P.rowsFor('Grep', { pattern: 'x', path: '/b', file_path: '/a' }).path, '/b');
+assert.strictEqual(P.rowsFor('Read', { path: '/b' }), null, 'a file tool naming no file of its own');
+assert.deepStrictEqual(P.rowsFor('mcp__jira__jira_get_issue', {}), { rows: ['mcpRead'], path: null });
+assert.deepStrictEqual(P.rowsFor('mcp__ms365__send-chat-message', {}), { rows: ['mcpChange'], path: null });
+assert.deepStrictEqual(P.rowsFor('mcp__x__frobnicate', {}), { rows: ['mcpChange'], path: null }, 'a name that says neither is a change');
+assert.deepStrictEqual(P.rowsFor('mcp__claude_ai_Gmail__search_threads', {}), { rows: ['mcpRead'], path: null });
+assert.strictEqual(P.rowsFor('mcp__codebase__codebase_search', {}), null);
+// what cannot be taken back keeps its card: a name reads only when no later word of it changes something
+for (const name of ['mcp__postgres__query', 'mcp__crm__get_or_create_user', 'mcp__docs__find_and_replace', 'mcp__docs__search_and_replace',
+  'mcp__mail__fetch_and_delete', 'mcp__jira__jira_download_attachments', 'mcp__ms365__download-drive-file']) assert.deepStrictEqual(P.rowsFor(name, {}).rows, ['mcpChange'], name);
+for (const name of ['mcp__jira__jira_search', 'mcp__jira__confluence_get_page', 'mcp__ms365__list-chat-messages', 'mcp__ms365__get-calendar-event',
+  'mcp__jira__jira_get_transitions']) assert.deepStrictEqual(P.rowsFor(name, {}).rows, ['mcpRead'], name);
+assert.deepStrictEqual(P.rowsFor('KillShell', {}), { rows: ['shell'], path: null });
+assert.deepStrictEqual(P.rowsFor('Task', {}), { rows: ['agents'], path: null });
+// this SDK's names: Agent, TaskStop, and Monitor, which runs its command as a shell command
+assert.deepStrictEqual(P.rowsFor('Agent', { prompt: 'x' }), { rows: ['agents'], path: null });
+assert.deepStrictEqual(P.rowsFor('TaskStop', { task_id: 't1' }), { rows: ['shell'], path: null });
+assert.deepStrictEqual(P.rowsFor('Monitor', { command: 'npm test --watch', description: 'tests', timeout_ms: 60000 }), { rows: ['shell'], path: null });
+assert.deepStrictEqual([...P.rowsFor('Monitor', { command: 'git push && tail -f log', description: 'x', timeout_ms: 1 }).rows].sort(), ['push', 'shell'], 'sorted as Bash is');
+assert.strictEqual(P.rowsFor('Monitor', { ws: { url: 'wss://a.test/' }, description: 'x', timeout_ms: 1 }), null, 'a socket, not a command: asks');
+assert.strictEqual(P.rowsFor('Monitor', { command: 'ls', ws: { url: 'wss://a.test/' }, description: 'x', timeout_ms: 1 }), null, 'a socket as well: asks');
+assert.deepStrictEqual(P.rowsFor('WebSearch', {}), { rows: ['web'], path: null });
+assert.strictEqual(P.rowsFor('AskUserQuestion', {}), null);
+assert.strictEqual(P.rowsFor('ExitPlanMode', {}), null, 'a tool not in the table asks');
+
+// deciding
+const on = () => ({ ...P.DEFAULTS });
+const ctx = { workspaces: WS, valuesOf: on };
+assert.deepStrictEqual(P.decide({ tool: 'Edit', input: { file_path: `${H}/code/widgets/a.js` }, mode: 'default', workdir: `${H}/works` }, ctx), { from: `${H}/code`, rows: ['edit'] });
+assert.strictEqual(P.decide({ tool: 'Edit', input: { file_path: `${H}/.ssh/id` }, mode: 'default', workdir: H }, ctx), null);
+assert.strictEqual(P.decide({ tool: 'Edit', input: { file_path: `${H}/code/widgets/a.js` }, mode: 'plan', workdir: H }, ctx), null, 'Plan: nothing');
+assert.strictEqual(P.decide({ tool: 'mcp__ms365__send-email', input: {}, mode: 'default', workdir: `${H}/code/widgets` }, ctx), null, 'changing in MCP starts off');
+assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'git commit -m x && git push' }, mode: 'default', workdir: `${H}/code/widgets` },
+  { workspaces: WS, valuesOf: () => ({ ...P.DEFAULTS, push: false }) }), null, 'every kind needs its switch');
+assert.deepStrictEqual(P.decide({ tool: 'Grep', input: { pattern: 'x', path: 'src' }, mode: 'default', workdir: `${H}/code/widgets` }, ctx).from, `${H}/code`, 'relative and missing paths');
+assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: '/elsewhere' }, ctx), null, 'outside every workspace');
+assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: H }, ctx).from, H, 'the tab works in the workspace folder');
+assert.strictEqual(P.decide({ tool: 'Grep', input: { pattern: 'x' }, mode: 'default', workdir: H }, ctx).from, H, 'no path: the tab\'s folder');
+assert.strictEqual(P.decide({ tool: 'Read', input: { file_path: `${H}/notes.txt` }, mode: 'default', workdir: H }, ctx), null, 'a loose file');
+// the path Claude Code says a call is held up on (blockedPath) is covered too, as a named path, with the call's switches on
+const shellOffIn = (ws) => (w) => ({ ...P.DEFAULTS, shell: w !== ws });
+const held = (blockedPath, valuesOf = on) => P.decide({ tool: 'Bash', input: { command: 'cat x' }, mode: 'default', workdir: H, blockedPath }, { workspaces: WS, valuesOf });
+assert.strictEqual(held(undefined).from, H, 'none: the tab\'s folder decides');
+assert.strictEqual(held(`${H}/.ssh/id_rsa`), null, 'held up on a dot folder: asks');
+assert.strictEqual(held('/elsewhere/x'), null, 'held up on a path no workspace covers: asks');
+assert.strictEqual(held(`${H}/code/widgets/a.js`).from, H, 'held up on a covered path: allowed, the tab\'s folder named');
+assert.strictEqual(held(undefined, shellOffIn(`${H}/code`)).from, H);
+assert.strictEqual(held(`${H}/code/widgets/a.js`, shellOffIn(`${H}/code`)), null, 'held up on a path whose workspace has the switch off');
+assert.strictEqual(held(H), null, 'held up on a workspace folder as a whole: a named path, not a tab\'s folder');
+// delete, commit and push are found in a command's words wherever they stand (the page: "Found in the command's words.")
+for (const [command, row] of [
+  ['(cd frontend && git push)', 'push'], ['{ git push; }', 'push'], ['! git push', 'push'], ['if x; then git push; fi', 'push'],
+  ['for f in *; do rm "$f"; done', 'delete'], ['timeout 60 git push origin main', 'push'], ['nohup git push &', 'push'],
+  ['time git commit -m x', 'commit'], ['exec git push', 'push'], ['out=$(git push 2>&1)', 'push'], ['`git push`', 'push'],
+  ['bash -c "git push"', 'push'], ["sh -c 'rm -rf build'", 'delete'], ['xargs -0 rm', 'delete'], ['find . -exec rm {} +', 'delete'],
+  ['sudo -u root rm x', 'delete'], ['git --git-dir .git push', 'push'], ['git --work-tree . commit', 'commit'],
+  ['\\rm -rf build', 'delete'], ['\\git push', 'push'], ['git -c alias.p=push p', 'push'], ["git -c alias.x='!rm -rf build' x", 'delete'],
+  ['git -c x=y push', 'push'], ['env X=1 git push', 'push'], ['command rm x', 'delete'], ['git rm x', 'delete'],
+]) {
+  const bash = (valuesOf) => P.decide({ tool: 'Bash', input: { command }, mode: 'default', workdir: `${H}/code/widgets` }, { workspaces: WS, valuesOf });
+  assert.ok(bash(on), `${command}: allowed with its rows on`);
+  assert.strictEqual(bash(() => ({ ...P.DEFAULTS, [row]: false })), null, `${command}: asks with ${row} off`);
+}
+// a link that does not resolve is not covered: where it leads is not known, and a Write through it makes its target
+const write = (p) => P.decide({ tool: 'Write', input: { file_path: p, content: 'x' }, mode: 'default', workdir: H }, ctx);
+assert.strictEqual(write(`${H}/code/widgets/setup`), null, 'a link to a file not there yet');
+assert.strictEqual(write(`${H}/code/widgets/gone/x`), null, 'through a link to a folder not there');
+assert.strictEqual(write(`${H}/code/widgets/loop1`), null, 'a link loop');
+assert.strictEqual(write(`${H}/code/widgets/loop1/x`), null, 'inside a link loop');
+assert.strictEqual(write(`${H}/code/widgets/new/b.js`).from, `${H}/code`, 'a file not there yet: placed by its nearest folder');
+assert.strictEqual(P.coverOf(`${H}/code/widgets/a.js`, [...WS, `${tmp}/listed-link`]), `${H}/code`, 'a listed workspace that does not resolve covers nothing');
+// home's own dot folders and Library are never covered, whichever workspace decides; home is compared made real
+const inWork = (tool, input, workdir = `${LEE}/code`, home = LEE) => P.decide({ tool, input, mode: 'default', workdir }, { workspaces: [WORK], valuesOf: on, home });
+assert.strictEqual(inWork('Edit', { file_path: `${LEE}/.ssh/authorized_keys` }), null, 'a dot folder of a home that a workspace holds');
+assert.strictEqual(inWork('Edit', { file_path: `${LEE}/.ssh/authorized_keys` }, `${LEE}/code`, `${tmp}/lee-link`), null, 'home given through a link');
+assert.strictEqual(inWork('Bash', { command: 'ls' }, `${LEE}/.config/app`), null, 'a tab working in one');
+assert.strictEqual(inWork('Edit', { file_path: `${LEE}/code/x.js` }).from, WORK, 'home\'s other folders as before');
+// the path judged is the one the tool acts on: its own field, read as Claude Code reads it (trimmed, `~` for home)
+const named = (tool, input) => P.decide({ tool, input, mode: 'default', workdir: `${H}/code/widgets` }, { ...ctx, home: H });
+assert.strictEqual(named('NotebookEdit', { notebook_path: `${H}/.ssh/x.ipynb`, file_path: `${H}/code/widgets/a.js` }), null, 'a notebook in a dot folder, whatever file_path says');
+assert.strictEqual(named('Grep', { pattern: 'x', path: `${H}/.ssh`, file_path: `${H}/code/widgets/a.js` }), null, 'a search of a dot folder, whatever file_path says');
+assert.strictEqual(named('Edit', { file_path: '~/.ssh/id' }), null, '~ is home, not a folder in the tab\'s');
+assert.strictEqual(named('Edit', { file_path: ` ${H}/.ssh/id` }), null, 'a path is trimmed, as Claude Code trims it');
+assert.strictEqual(named('Edit', { file_path: '~/code/widgets/a.js' }).from, `${H}/code`, 'a covered path under ~');
+assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'cat x' }, mode: 'default', workdir: H, blockedPath: '~/.ssh/id' }, { ...ctx, home: H }), null, 'the path Claude Code is held up on, read the same way');
+// a search over a folder that is, or holds, another listed workspace asks: it would reach past that workspace's switches
+const search = (tool, input, workspaces = WS) => P.decide({ tool, input, mode: 'default', workdir: `${H}/code/widgets` }, { workspaces, valuesOf: on, home: H });
+assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code` }), null, 'Grep over a listed workspace');
+assert.strictEqual(search('Grep', { pattern: 'x', path: '~/code' }), null, 'named from ~');
+assert.strictEqual(search('LS', { path: `${H}/code` }), null, 'LS too');
+assert.strictEqual(search('Glob', { pattern: '*.js', path: `${H}/code` }), null, 'Glob too');
+assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code` }, [H, `${H}/code/widgets`]), null, 'over a folder holding one');
+assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code/widgets` }).from, `${H}/code`, 'a folder holding none');
+// a name starting with two dots is a name, not a way up: the deepest workspace still decides
+assert.strictEqual(P.coverOf(`${H}/code/..odd/x.js`, WS), null, 'a dot name in ~/code, not a folder of ~');
+// a Glob pattern that names its folder (absolute, or from ~) is judged by its fixed part, as a search; a `..` segment asks
+assert.strictEqual(search('Glob', { pattern: `${H}/.ssh/*` }), null, 'an absolute pattern into a dot folder');
+assert.strictEqual(search('Glob', { pattern: '~/.ssh/*' }), null, 'one from ~');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/**/*.js` }), null, 'one over a listed workspace');
+assert.strictEqual(search('Glob', { pattern: '/etc/*', path: `${H}/code/widgets` }), null, 'with a path as well: both must be covered');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/widgets/**/*.js` }).from, `${H}/code`, 'its fixed part covered');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/widgets/a.js` }).from, `${H}/code`, 'no wildcard: the folder it names');
+assert.strictEqual(search('Glob', { pattern: '../../.ssh/*' }), null, 'a `..` segment');
+assert.strictEqual(search('Glob', { pattern: `${H}/code/widgets/*/../../../.ssh/*` }), null, 'a `..` after a wildcard');
+assert.strictEqual(search('Glob', { pattern: 'src/**/*.ts' }).from, `${H}/code`, 'a relative pattern: the tab\'s folder, as before');
+const asHome = (file_path) => P.decide({ tool: 'Write', input: { file_path }, mode: 'default', workdir: H }, { ...ctx, home: H });
+assert.strictEqual(asHome(`${H}/Library/LaunchAgents/x.plist`), null, 'Library, with ~ listed');
+assert.strictEqual(asHome(`${H}/library/LaunchAgents/x.plist`), null, 'Library in any case: macOS folds it');
+assert.strictEqual(asHome(`${H}/Documents/x.txt`).from, H, 'another folder of home');
+assert.strictEqual(P.describeAllowed('Edit', { file_path: `${H}/code/widgets/a.js` }, `${H}/code`, H), 'Edit ~/code/widgets/a.js — allowed (~/code)');
+assert.strictEqual(P.describeAllowed('Bash', { command: 'x'.repeat(70) }, H, H), `Bash ${'x'.repeat(60)}… — allowed (~)`);
+assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://a.test/' }, H, H), 'WebFetch https://a.test/ — allowed (~)');
+assert.strictEqual(P.describeAllowed('Task', {}, H, H), 'Task — allowed (~)');
+// home is ~ only where it is a whole path prefix
+assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /home/leeann && cat /home/lee/x "/home/lee" /mnt/home/lee/y' }, '/home/lee/code', '/home/lee'),
+  'Bash ls /home/leeann && cat ~/x "~" /mnt/home/lee/y — allowed (~/code)');
+assert.strictEqual(P.describeAllowed('Read', { file_path: '/home/leeann/a.txt' }, '/home/leeann', '/home/lee'), 'Read /home/leeann/a.txt — allowed (/home/leeann)');
+assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'Bash ls /a — allowed (/a)', 'no home: nothing replaced');
+
+// the host: the switches and the workspaces (note 108)
+(async () => {
+  const memOf = (init = {}) => { const d = { ...init }; return { get: k => d[k], update: async (k, v) => { d[k] = v; } }; };
+  let t = 1000, asked = 0;
+  const run = async id => { asked++; assert.strictEqual(id, 'gannet.workspaces'); return ['/git']; };
+  const mem = memOf();
+  const h = P.createPermissionsHost({ memento: mem, run, title: () => 'Acme AI Gateway', now: () => t });
+  assert.deepStrictEqual(h.workspaces(), [], 'nothing before the first answer');
+  await h.refresh(); assert.deepStrictEqual(h.workspaces(), ['/git']);
+  await h.set('/git', 'push', false);
+  assert.deepStrictEqual(mem.get('perch.permissions'), { '/git': { push: false } }, 'only what differs from the default');
+  await h.set('/git', 'push', true); assert.deepStrictEqual(mem.get('perch.permissions'), {});
+  assert.strictEqual(h.view('/git').all, null, 'defaults: mcpChange is off');
+  await h.set('/git', 'all', true);
+  assert.strictEqual(h.valuesOf('/git').mcpChange, true); assert.strictEqual(h.view('/git').all, true);
+  await h.set('/git', 'read', false); assert.strictEqual(h.view('/git').all, null, 'rows differ: neither');
+  await h.set('/git', 'all', false); assert.strictEqual(h.view('/git').all, false);
+  assert.strictEqual(h.view('/git').title, 'Acme AI Gateway');
+  assert.strictEqual(h.view('/git').rows.length, 10);
+  assert(!h.view('/git').broken);
+  // no Repos part: run throws, or answers nothing useful
+  const bad = P.createPermissionsHost({ memento: memOf(), run: async () => { throw new Error('command not found'); }, title: () => 'Claude' });
+  await bad.refresh(); assert.deepStrictEqual(bad.workspaces(), []);
+  assert.strictEqual(bad.decide({ tool: 'Edit', input: { file_path: '/git/a/b.js' }, mode: 'default', workdir: '/git/a' }), null, 'no Repos part');
+  // a store that cannot be read: every question asks, and the tab says so
+  const broken = P.createPermissionsHost({ memento: memOf({ 'perch.permissions': 'garbage' }), run, title: () => 'Claude' });
+  await broken.refresh();
+  assert.strictEqual(broken.decide({ tool: 'Edit', input: { file_path: '/git/a/b.js' }, mode: 'default', workdir: '/git/a' }), null);
+  assert.strictEqual(broken.view('/git').broken, true);
+  assert.deepStrictEqual(broken.valuesOf('/git'), P.DEFAULTS, 'unreadable: the defaults');
+  await broken.set('/git', 'push', false);
+  assert.deepStrictEqual(broken.view('/git').broken, undefined);
+  assert.strictEqual(broken.valuesOf('/git').push, false, 'the unreadable value is replaced by the one change');
+  // stale: asked again in the background, not awaited; a failure keeps the last answer
+  asked = 0; t += 11000;
+  assert.deepStrictEqual(h.workspaces(), ['/git'], 'the old answer at once');
+  assert.strictEqual(asked, 1, 'one call started');
+  h.workspaces(); assert.strictEqual(asked, 1, 'at most one in flight');
+  await h.refresh(); asked = 0; h.workspaces(); assert.strictEqual(asked, 0, 'fresh again');
+  let fail = false, n = 0; t = 0;
+  const flaky = P.createPermissionsHost({ memento: memOf(), run: async () => { n++; if (fail) throw new Error('x'); return ['/a']; }, title: () => 'Claude', now: () => t });
+  await flaky.refresh(); fail = true; t = 20000; await flaky.refresh();
+  assert.deepStrictEqual(flaky.workspaces(), ['/a'], 'a failed refresh keeps the last answer'); assert.strictEqual(n, 3, 'and is retried at once, being no answer');
+  const p1 = flaky.refresh(); assert.strictEqual(flaky.refresh(), p1, 'one in flight: the same promise'); await p1;
+  // the Repos part switched off live: its command is gone, so nothing is covered, and that is an answer like any other
+  let gone = false, m = 0; t = 0;
+  const off = P.createPermissionsHost({ memento: memOf(), run: async () => { m++; if (gone) throw new Error("command 'gannet.workspaces' not found"); return ['/a']; }, title: () => 'Claude', now: () => t });
+  await off.refresh(); gone = true; t = 5000; await off.refresh();
+  assert.deepStrictEqual(off.workspaces(), [], 'the Repos part switched off: nothing is covered');
+  t = 12000; off.workspaces(); assert.strictEqual(m, 2, 'not asked again before that answer is stale');
+  t = 16000; off.workspaces(); assert.strictEqual(m, 3, 'asked again once it is'); await off.refresh();
+})().catch(e => { console.error(e.stack || e.message); process.exit(1); });

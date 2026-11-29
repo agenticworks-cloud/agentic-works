@@ -25,6 +25,7 @@
     "onWebviewPanel:jay.page",
     "onFileSystem:gannet",
     "onWebviewPanel:gannet.repo",
+    "onWebviewPanel:gannet.permissions",
     "onWebviewPanel:chirp.conversation"
   ],
   "contributes": {

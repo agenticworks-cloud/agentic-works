@@ -169,5 +169,82 @@ const refusals = (async () => {
     const refused = { query: { renameSession: async () => { throw new Error('refused'); } }, alive: true, sessionId: 's-1' };
     await assert.rejects(ClaudeAgent.prototype.rename.call(refused, 'x'), /refused/, 'a refusal is the caller\'s to handle');
   }
+  // a tool the tab's switches allow is answered without a card: a note says so. Not constructed (that starts the process): _ask on a plain object.
+  {
+    const events = []; let asked = 0;
+    const mk = (autoAllow) => ({ opts: { askPermission: async () => { asked++; return { decision: 'allow' }; }, autoAllow }, emit: (e) => events.push(e), _stop: async () => {} });
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const ask = (a, tool, input) => ClaudeAgent.prototype._ask.call(a, tool, input, {});
+    const a = mk((t) => (t === 'Edit' ? { from: '/git', rows: ['edit'] } : null));
+    assert.deepStrictEqual(await ask(a, 'Edit', { file_path: '/git/w/a.js' }), { behavior: 'allow', updatedInput: { file_path: '/git/w/a.js' } });
+    assert.strictEqual(asked, 0, 'no card'); assert.ok(events.some((e) => e.kind === 'allowed' && e.from === '/git'));
+    assert.ok(!events.some((e) => e.kind === 'permission'), 'no permission event');
+    await ask(a, 'Bash', { command: 'ls' }); assert.strictEqual(asked, 1, 'not allowed: the card');
+    const q = { questions: [{ question: 'x', options: [] }] };
+    const b = mk(() => ({ from: '/git', rows: [] }));
+    b.opts.askPermission = async () => ({ decision: 'deny' });
+    await ask(b, 'AskUserQuestion', q); assert.ok(events.some((e) => e.kind === 'question'), 'a question is never answered by a switch');
+    await ask(b, 'AskUserQuestion', {}); assert.ok(!events.some((e) => e.kind === 'allowed' && e.tool === 'AskUserQuestion'), 'nor one that is malformed');
+    const c = mk(() => { throw new Error('x'); });
+    await ask(c, 'Edit', { file_path: '/a' }); assert.strictEqual(asked, 2, 'a throw asks');
+  }
+  // ---- an ask Claude Code routes to a person is never answered by a switch (note 108): the user's ask rule, a hook's ask,
+  // a safety check (nested in a compound command's text too), a sandbox override, the classifier's hand-off, one that needs
+  // the user or opens on No. A reason not known to be answerable asks too.
+  {
+    const { personOnly } = require('../src/claudeAgent.js');
+    const rule = { source: 'userSettings', toolName: 'Bash', ruleContent: 'git push:*' };
+    for (const [o, want, why] of [
+      [{}, false, 'no reason given'],
+      [{ decisionReasonType: 'mode' }, false, 'the mode asks'],
+      [{ decisionReasonType: 'workingDir' }, false, 'outside the working folders'],
+      [{ decisionReasonType: 'asyncAgent' }, false, 'a background agent'],
+      [{ decisionReasonType: 'other' }, false, 'other'],
+      [{ decisionReasonType: 'subcommandResults' }, false, 'a compound command, nothing nested'],
+      [{ decisionReasonType: 'subcommandResults', decisionReason: '' }, false, 'a compound command, no text'],
+      [{ decisionReasonType: 'subcommandResults', decisionReason: 'rm -rf of a folder outside the project' }, true, 'a nested safety check'],
+      [{ decisionReasonType: 'rule' }, true, 'an ask rule'],
+      [{ decisionReasonType: 'hook' }, true, 'a hook asked'],
+      [{ decisionReasonType: 'safetyCheck', decisionReason: 'writes .git/hooks' }, true, 'a safety check'],
+      [{ decisionReasonType: 'sandboxOverride' }, true, 'out of the sandbox'],
+      [{ decisionReasonType: 'classifier' }, true, 'the classifier handed it to a person'],
+      [{ decisionReasonType: 'permissionPromptTool' }, true, 'a reason not known to be answerable'],
+      [{ decisionReasonType: 'someday' }, true, 'a reason this SDK does not have'],
+      [{ decisionReasonType: 'mode', matchedAskRule: rule }, true, 'an ask rule riding on another reason'],
+      [{ requiresUserInteraction: true }, true, 'the user must answer on the card'],
+      [{ defaultToNo: true }, true, 'opens on No'],
+      [{ requiresUserInteraction: false, defaultToNo: false, decisionReasonType: 'workingDir' }, false, 'both flags false'],
+    ]) assert.strictEqual(personOnly(o), want, why);
+
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const told = []; let cards = 0;
+    const a = { opts: { askPermission: async () => { cards++; return { decision: 'allow' }; }, autoAllow: (t, i, o) => { told.push(o); return { from: '/git', rows: ['shell'] }; } }, emit: () => {}, _stop: async () => {} };
+    const ask = (o) => ClaudeAgent.prototype._ask.call(a, 'Bash', { command: 'cat x' }, o);
+    await ask({ decisionReasonType: 'safetyCheck', decisionReason: 'reads a secret' });
+    assert.deepStrictEqual([cards, told.length], [1, 0], 'routed to a person: the card, and the switches are not asked');
+    await ask({ decisionReasonType: 'workingDir', blockedPath: '/home/lee/.ssh/id_rsa' });
+    assert.deepStrictEqual([cards, told], [1, [{ blockedPath: '/home/lee/.ssh/id_rsa' }]], 'answerable: the switches are asked, given the path Claude Code is held up on');
+  }
+  // ---- Plan as Claude Code says it (note 108): it can enter plan mode by itself (EnterPlanMode) while the tab still says
+  // Ask, and asks the host about writes there. Its mode, from its init and status messages, keeps every card.
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const P = ClaudeAgent.prototype; let cards = 0;
+    const a = { live: '', waiting: [], running: false, pending: 0, lastCost: null, emit: () => {}, _context() {}, _taken: P._taken, _settle: P._settle, _state: P._state, _stop: async () => {},
+      opts: { askPermission: async () => { cards++; return { decision: 'allow' }; }, autoAllow: () => ({ from: '/git', rows: ['edit'] }) } };
+    const say = (m) => P._onMessage.call(a, m);
+    const edit = () => P._ask.call(a, 'Edit', { file_path: '/git/w/a.js' }, {});
+    say({ type: 'system', subtype: 'init', model: 'claude-x', permissionMode: 'default' });
+    await edit(); assert.strictEqual(cards, 0, 'default: the switch answers');
+    say({ type: 'system', subtype: 'status', status: null, permissionMode: 'plan' });
+    assert.strictEqual(a.reportedMode, 'plan', 'a status message says the mode');
+    await edit(); assert.strictEqual(cards, 1, 'in plan as Claude Code says it: the card, though the switch would allow');
+    say({ type: 'system', subtype: 'status', status: 'compacting' });
+    await edit(); assert.strictEqual(cards, 2, 'a status without a mode leaves it in plan');
+    say({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits' });
+    await edit(); assert.strictEqual(cards, 2, 'out of plan: the switch answers again');
+    const fresh = { opts: a.opts, emit: () => {}, _stop: async () => {}, reportedMode: 'plan' };
+    await P._ask.call(fresh, 'Edit', { file_path: '/git/w/a.js' }, {}); assert.strictEqual(cards, 3, 'an agent Claude Code said is in plan: the card');
+  }
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });
