@@ -16,7 +16,9 @@
   function headHtml(label) {
     return `<h1>Permissions — ${esc(label)}</h1>`
       + `<p>What Agentic Works' Claude tabs may do in ${esc(label)}'s folders without asking first.</p>`
-      + `<p class="dim">Covers every folder in ${esc(label)} whose name does not start with a dot, and everything inside them.</p>`;
+      + `<p class="dim">Covers every folder in ${esc(label)} whose name does not start with a dot, and everything inside them.`
+      + ' Editing or creating a file in a repository\'s dot folders, such as .git, .vscode or .claude, always asks;'
+      + ' shell commands follow Run shell commands.</p>';
   }
 
   /** The tab's body for a view the Agents part answered. */

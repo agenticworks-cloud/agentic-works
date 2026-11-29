@@ -15,6 +15,13 @@ fs.symlinkSync(path.join(H, '.ssh/keys.d'), path.join(H, 'code/widgets/gone')); 
 fs.symlinkSync(path.join(H, 'code/widgets/loop2'), path.join(H, 'code/widgets/loop1'));
 fs.symlinkSync(path.join(H, 'code/widgets/loop1'), path.join(H, 'code/widgets/loop2'));
 fs.symlinkSync(path.join(tmp, 'nowhere'), path.join(tmp, 'listed-link'));
+// a repository's own dot folders, a worktree in its .worktrees (whose .git is a file), one of Claude Code's own
+// worktrees, a folder that is no repository, and a link into the hooks
+put('code/widgets/.git/hooks/pre-commit.sample'); put('code/widgets/.worktrees/wt/.git'); put('code/widgets/.worktrees/wt/src/a.js');
+put('code/widgets/.claude/worktrees/w1/.git'); put('code/notes/.obsidian/app.json');
+// a repository whose .claude is a submodule (its .git a file) and whose .vscode is a clone of its own
+put('code/tools/.git/HEAD'); put('code/tools/.claude/.git'); put('code/tools/.vscode/.git/HEAD');
+fs.symlinkSync(path.join(H, 'code/widgets/.git/hooks'), path.join(H, 'code/widgets/hooks'));
 const WS = [H, `${H}/code`];
 // a home inside a listed workspace (/work holding /work/lee), and a link to it
 const WORK = path.join(tmp, 'work'), LEE = path.join(WORK, 'lee');
@@ -53,7 +60,7 @@ assert.deepStrictEqual([...P.classifyCommand('/bin/rm x')].sort(), ['delete', 's
 assert.deepStrictEqual([...P.classifyCommand('FOO=1 sudo git push')].sort(), ['push', 'shell'], 'words before it do not hide it');
 
 // tools
-assert.deepStrictEqual(P.rowsFor('Edit', { file_path: '/a' }), { rows: ['edit'], path: '/a' });
+assert.deepStrictEqual(P.rowsFor('Edit', { file_path: '/a' }), { rows: ['edit'], path: '/a', write: true });
 assert.deepStrictEqual(P.rowsFor('Grep', { pattern: 'x' }), { rows: ['read'], path: null, search: true });
 assert.deepStrictEqual(P.rowsFor('Glob', { pattern: '/git/w/**/*.js' }), { rows: ['read'], path: null, search: true, base: '/git/w' }, 'an absolute pattern names its folder');
 assert.strictEqual(P.rowsFor('Glob', { pattern: 'a/../b/*' }), null, 'a `..` segment: its reach is not known');
@@ -159,6 +166,8 @@ const bare = (tool, input, workdir, workspaces = WS) => P.decide({ tool, input, 
 assert.strictEqual(bare('Grep', { pattern: 'x' }, H), null, 'from a workspace folder itself');
 assert.strictEqual(bare('LS', {}, `${H}/code`), null, 'from a nested workspace folder itself');
 assert.strictEqual(bare('Glob', { pattern: '**/*.js' }, WORK, [WORK]), null, 'from one holding no other workspace');
+assert.strictEqual(bare('Grep', { pattern: 'x', path: `${H}/code/gone` }, `${H}/code/widgets`), null, 'a folder not there, directly in a workspace, named');
+assert.strictEqual(bare('Grep', { pattern: 'x' }, `${H}/code/gone`), null, 'the same folder as the tab\'s, not named: the same answer');
 assert.strictEqual(bare('Bash', { command: 'ls' }, H).from, H, 'a command from a workspace folder itself, as before: it is no search');
 // a search of home, or of a folder holding it, asks whichever workspace holds home: it would reach ~/.ssh
 const homeIn = (tool, input, workdir = `${LEE}/code`) => P.decide({ tool, input, mode: 'default', workdir }, { workspaces: [WORK], valuesOf: on, home: LEE });
@@ -185,6 +194,31 @@ const asHome = (file_path) => P.decide({ tool: 'Write', input: { file_path }, mo
 assert.strictEqual(asHome(`${H}/Library/LaunchAgents/x.plist`), null, 'Library, with ~ listed');
 assert.strictEqual(asHome(`${H}/library/LaunchAgents/x.plist`), null, 'Library in any case: macOS folds it');
 assert.strictEqual(asHome(`${H}/Documents/x.txt`).from, H, 'another folder of home');
+// writing in a repository's own dot folders asks (Sean: "#2 your recommendation"): a hook at the next commit, a task,
+// Claude Code's own settings would run later with no card. Reading there, and a dot file such as .gitignore, stay covered
+const writes = (tool, input, blockedPath) => P.decide({ tool, input, mode: 'default', workdir: `${H}/code/widgets`, blockedPath }, ctx);
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/.git/hooks/pre-commit`, content: 'x' }), null, 'a git hook');
+assert.strictEqual(writes('Edit', { file_path: `${H}/code/widgets/.vscode/tasks.json` }), null, 'a VS Code task, its folder not there yet');
+assert.strictEqual(writes('MultiEdit', { file_path: `${H}/code/widgets/.claude/settings.json` }), null, 'Claude Code\'s own settings');
+assert.strictEqual(writes('NotebookEdit', { notebook_path: `${H}/code/widgets/.ipynb_checkpoints/n.ipynb` }), null, 'a notebook in one');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/hooks/pre-commit` }), null, 'through a link into one: judged where it lands');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/notes/.obsidian/plugins/x/main.js` }), null, 'in a folder that is no repository, from the workspace');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/plain/.git` }), null, 'a file named .git: it points git at a folder of its own');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/plain/.GIT` }), null, '.git in any case: macOS folds it');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/a.js` }, `${H}/code/widgets/.git/hooks/pre-commit`), null, 'held up on one: judged as a write too');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/a.js` }, `${H}/code/widgets/a.js`).from, `${H}/code`, 'held up on its own file, as before');
+assert.strictEqual(writes('Read', { file_path: `${H}/code/widgets/.git/HEAD` }).from, `${H}/code`, 'reading in one stays covered');
+assert.strictEqual(writes('Grep', { pattern: 'x', path: `${H}/code/widgets/.git` }).from, `${H}/code`, 'searching one too');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/.gitignore` }).from, `${H}/code`, 'a dot file');
+// a dot folder on the way to the repository a file lands in is only its way there: a worktree in .worktrees, Claude Code's
+assert.strictEqual(writes('Edit', { file_path: `${H}/code/widgets/.worktrees/wt/src/a.js` }).from, `${H}/code`, 'a worktree in .worktrees');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/.worktrees/wt/README.md` }).from, `${H}/code`, 'a file at the worktree\'s top');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/.claude/worktrees/w1/src/b.js` }).from, `${H}/code`, 'one of Claude Code\'s, its folder not there yet');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/.claude/worktrees/w1/.vscode/tasks.json` }), null, 'a dot folder inside the worktree');
+assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/.worktrees/notes.md` }), null, 'beside the worktrees, in the repository\'s dot folder');
+// a dot folder that is a repository of its own is still a dot folder of the one holding it
+assert.strictEqual(writes('Write', { file_path: `${H}/code/tools/.claude/settings.json` }), null, 'a .claude that is a submodule');
+assert.strictEqual(writes('Edit', { file_path: `${H}/code/tools/.vscode/tasks.json` }), null, 'a .vscode that is a clone');
 assert.strictEqual(P.describeAllowed('Edit', { file_path: `${H}/code/widgets/a.js` }, `${H}/code`, H), 'Edit ~/code/widgets/a.js — allowed (~/code)');
 assert.strictEqual(P.describeAllowed('Bash', { command: 'x'.repeat(70) }, H, H), `Bash ${'x'.repeat(60)}… — allowed (~)`);
 assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://a.test/' }, H, H), 'WebFetch https://a.test/ — allowed (~)');

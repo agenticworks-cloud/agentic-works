@@ -112,7 +112,18 @@ Allow without reading.
   and home at `/work/lee`, `~/.ssh` is not one of `/work`'s folders *(builder's call)*. Nor is a search of home, or of
   a folder holding it, which reaches them *(builder's call)*.
 - **Inside a covered folder, dot names are covered** *(builder's call)*: a repository's `.git`, `.github`, `.vscode`
-  are part of it, and a commit writes `.git`.
+  are part of it, and a commit writes `.git`. **But a file tool's write in a repository's dot folders asks** *(Sean:
+  "#2 your recommendation")*: a hook in `.git/hooks` runs at the next commit, a task in `.vscode` when VS Code runs
+  it, and `.claude/settings.json` holds the allow rules and hooks of every Claude tab working there (the SDK reads
+  it). Reading there stays covered, and so does a dot file such as `.gitignore`. A shell command follows "Run shell
+  commands", whatever it writes; a commit is one.
+- **Which dot folders a write asks in** *(builder's calls)*: one at any depth of the repository the file lands in,
+  which is the nearest folder on its way holding `.git`, else the workspace. The repository's own folder counts (a
+  `.claude` that is a submodule); the folders holding it do not, so a worktree in `.worktrees/` or
+  `.claude/worktrees/` is a repository of its own, edited without a card. A file named `.git`, which tells git where
+  its folder is, asks too. Claude Code keeps a list of such folders of its own (`.git`, `.vscode`, `.claude` but for
+  its worktrees, `.idea`, `.husky`, …) and may show the card for them itself, as a safety check (call 33); not
+  checked in a running tab.
 - **Files directly in the workspace folder** (`~/notes.txt`, `~/.bashrc`) are not covered *(builder's call)*: they
   are in none of its folders.
 - **A folder made later** is covered as soon as it exists *(Sean: "git repo in future")*. For Claude that is at the
@@ -216,6 +227,8 @@ repo's tab does *(note 106)*. One tab per workspace; the tab is named for the wo
  Permissions — /git
  What Agentic Works' Claude and Codex tabs may do in /git's folders without asking first.
  Covers every folder in /git whose name does not start with a dot, and everything inside them.
+ Editing or creating a file in a repository's dot folders, such as .git, .vscode or .claude, always asks; shell
+ commands follow Run shell commands.
  [ the switches ]
 ```
 
@@ -336,8 +349,8 @@ background; a question never waits for it.
      |<-- yes -------------|                     |                  |                  |
      |                     |-- one line: allowed (/git) --------------------------------->|
  [the switch is off; the path is in a dot folder or a loose file of the workspace, in home's dot folders or
-  Library, through a link that does not resolve, or is covered by nothing; a search reaches a listed workspace or home;
-  the tab is in Plan; the store cannot be read]
+  Library, through a link that does not resolve, or is covered by nothing; a write is in a dot folder of its
+  repository; a search reaches a listed workspace or home; the tab is in Plan; the store cannot be read]
      |                     |<-- ask -------------|                  |                  |
      |                     |-- the card, as today ------------------------------------>|
  [the Repos part has never answered, or is off] nothing is covered: ask
@@ -455,13 +468,19 @@ background; a question never waits for it.
    - `TaskStop` is a shell command, and `Monitor` runs its command as one, sorted as `Bash`'s is; a `Monitor` that
      opens a socket asks. This SDK's sub-agent tool is `Agent`; the old names stay in the table.
 
-   After PR #4, the same day, two places where a search still said yes are closed *(builder's calls)*:
+   After PR #4, the same day: two places where a search still said yes are closed, and writing in a repository's dot
+   folders asks.
    - A search of home, or of a folder holding it, asks, whichever workspace holds home: with `/work` listed and home
      at `/work/lee`, `Grep ~`, `Grep /work/lee` and `Glob /work/lee/.ssh*/*` were allowed by `/work`, and reached
-     `~/.ssh`.
+     `~/.ssh` *(builder's call)*.
    - A search that names no folder searches the tab's, and is judged as the same search naming it: from a tab
      working in `/git` or `~` itself, it asks, as `Grep /git` does. Claude Code does not ask about a search of its own
-     working folder today, so no card changes yet.
+     working folder today, so no card changes yet *(builder's call)*.
+   - A file tool's write (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) in a dot folder of its repository asks, with
+     "Run shell commands" on or off *(Sean: "#2 your recommendation")*. The repository is the nearest folder on the
+     file's way, below the workspace, holding `.git`; its own folder's name counts, the folders holding it do not; a
+     folder that cannot be looked at holds no `.git`, so more of the way is judged. A file named `.git`, in any case,
+     asks, and the path a write is held up on (`blockedPath`) is judged as a write *(builder's calls)*.
 2. **Codex.** A Codex tab's thread started with the folders and network, and taken up again on a change.
 3. **A checkout's Permissions section.** It needs note 106's links row and Settings page. When 106's stage 2 is not
    in yet, this stage builds the links row and the page, with the Permissions section only; search by meaning's
@@ -478,7 +497,8 @@ background; a question never waits for it.
 | `.git` in Codex's extra folders | Codex's sandbox may keep a writable folder's `.git` read-only. If it does, a Codex tab cannot commit in a covered folder other than its own, whatever "write in this folder" says, and the cell says so. The builder checks it first. |
 | Many checkouts for Codex | Every covered folder with writing on is one more writable folder at Codex's start. With hundreds of folders, whether Codex's start is slowed is not known. |
 | Deciding waits on the file system | Each question makes the path and every listed workspace real with calls that wait (`realpathSync`, `lstatSync`, `statSync`), on the extension host. A listed workspace on a network mount that hangs would hold the extension host, and every tab with it. Not seen. Calls that do not wait would free the extension host, but the question would still wait on the mount. |
-| Dot names inside a covered folder, for Sean | Inside a covered folder dot names are covered (call 1), so with "Run shell commands" off a tab can still write `.git/hooks/pre-commit`, `.vscode/tasks.json` or `.claude/settings.json` without a card, and each runs code later: a hook at the next commit, a task, Claude Code's own settings. It asks only when Claude Code itself marks the ask, as a safety check does (call 33). Whether these keep their card is Sean's to decide. |
+| Files a tool runs from, outside dot folders | Writing in a repository's dot folders asks (call 46), but `.pre-commit-config.yaml`, `lefthook.yml`, a `package.json`'s scripts or a `Makefile` are files of the repository like any other: a tab writes them with "Edit and create files" on, and what they name runs when a hook, or the user, runs that tool. Whether more of them should ask is not decided. |
+| Git folders with plain names | A bare repository (`project.git`) or a folder made with `git init --separate-git-dir` is not a dot folder, so a tab writes its `hooks/` or `config` with "Edit and create files" on. Rare in a workspace; not handled. |
 
 <a id="calls"></a>
 
@@ -486,7 +506,8 @@ background; a question never waits for it.
 
 Every *(builder's call)* above, gathered, for Sean to check:
 
-1. Inside a covered folder, dot names are covered; files directly in a workspace folder are not.
+1. Inside a covered folder, dot names are covered, but for a file tool's write in a repository's dot folders (Sean's,
+   and call 46); files directly in a workspace folder are not.
 2. The deepest workspace holding a path decides; a checkout's own values beat its workspace's.
 3. A checkout outside every workspace starts at "asks".
 4. Paths are compared made real, links followed; a file not there yet by its nearest folder; a link that does not
@@ -550,3 +571,8 @@ Every *(builder's call)* above, gathered, for Sean to check:
     asks.
 44. A search of home, or of a folder holding it, asks, whichever workspace holds home.
 45. A search naming no folder is judged as a search of the tab's folder: from `/git` or `~` themselves, it asks.
+46. For a file tool's write in a repository's dot folders (Sean's), a dot folder at any depth counts; the
+    repository is the nearest folder on the file's way holding `.git`, else the workspace; its own folder counts and
+    the folders holding it (`.worktrees/x`) do not; a folder that cannot be looked at holds no `.git`; a file named
+    `.git`, in any case, asks; the path a write is held up on is judged as a write; shell commands follow their own
+    switch.

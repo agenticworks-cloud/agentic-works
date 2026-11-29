@@ -36,6 +36,20 @@ function place(p, realpath) {
   }
 }
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } };
+const there = p => { try { fs.lstatSync(p); return true; } catch (_) { return false; } };
+/**
+ * Whether a file written at rw/segs lands in a dot folder of its repository (the nearest folder on its way holding
+ * .git, else rw), at any depth, or is itself named .git: git, VS Code and Claude Code act on what is there (a hook, a
+ * task, their settings). The repository's own folder counts (a .claude that is a submodule); the folders holding it
+ * do not (.worktrees/x). A folder that cannot be looked at holds no .git, so more of the way is judged.
+ */
+function writesDot(rw, segs) {
+  if (segs[segs.length - 1].toLowerCase() === '.git') return true;
+  const dirs = segs.slice(0, -1);
+  let repo = 0;
+  for (let i = dirs.length; i > 0; i--) if (there(path.join(rw, ...dirs.slice(0, i), '.git'))) { repo = i; break; }
+  return dirs.slice(repo ? repo - 1 : 0).some(s => s.startsWith('.'));
+}
 /** child's path from parent ('' for parent itself), or null when child is not parent or inside it. */
 function inside(parent, child) {
   const rel = path.relative(parent, child);
@@ -46,10 +60,12 @@ function inside(parent, child) {
  * The workspace whose switches decide for p, as written in `workspaces`, or null.
  * asDir: p is a tab's working folder (a workspace itself counts); else p is a path a tool names.
  * search: p is a folder a search reaches into; one that is or holds a listed workspace would reach past its switches.
- * home: its own dot folders and Library (~/.ssh, ~/Library/LaunchAgents) are never covered, whichever workspace holds them;
- * nor is a search of home or of a folder holding it, which reaches them.
+ * home: its own dot folders and Library (~/.ssh, ~/Library/LaunchAgents) are never covered, whichever workspace holds
+ * them; nor is a search of home or of a folder holding it, which reaches them.
+ * write: p is a file a tool writes; one in a dot folder of its repository, or named .git, is not covered (writesDot). A
+ * dot folder on the way to that repository (.worktrees/x, .claude/worktrees/x) is only its way there.
  */
-function coverOf(p, workspaces, { asDir = false, search = false, realpath = fs.realpathSync, home = os.homedir() } = {}) {
+function coverOf(p, workspaces, { asDir = false, search = false, write = false, realpath = fs.realpathSync, home = os.homedir() } = {}) {
   const real = place(p, realpath);
   if (real === null) return null;
   const realHome = place(home, realpath) || path.resolve(home);
@@ -70,6 +86,7 @@ function coverOf(p, workspaces, { asDir = false, search = false, realpath = fs.r
   const segs = best.rel.split(path.sep);
   if (segs[0].startsWith('.')) return null;
   if (!asDir && segs.length < 2 && !isDir(real)) return null;
+  if (write && writesDot(best.rw, segs)) return null;
   return best.w;
 }
 
@@ -134,7 +151,8 @@ function globBase(pattern) {
 
 /**
  * The rows a tool call needs and the path it names, or null when switches never answer it. A search (`search`) naming no
- * path goes by the tab's folder; Glob's own folder (`base`) is judged too. A file tool naming no file of its own asks.
+ * path goes by the tab's folder; Glob's own folder (`base`) is judged too. A file tool naming no file of its own asks;
+ * one that writes (`write`) is judged as a write.
  */
 function rowsFor(tool, input) {
   input = input || {};
@@ -145,7 +163,7 @@ function rowsFor(tool, input) {
     return base === false ? null : { rows: ['read'], path: named, search: true, ...(base ? { base } : {}) };
   }
   if (READ_TOOLS.has(tool)) return { rows: ['read'], path: named };
-  if (EDIT_TOOLS.has(tool)) return { rows: ['edit'], path: named };
+  if (EDIT_TOOLS.has(tool)) return { rows: ['edit'], path: named, write: true };
   // Monitor runs its command as a shell command; one that opens a socket instead asks
   if (tool === 'Bash' || (tool === 'Monitor' && typeof input.command === 'string' && input.ws === undefined)) return { rows: [...classifyCommand(input.command)], path: null };
   if (tool === 'BashOutput' || tool === 'KillShell' || tool === 'TaskStop') return { rows: ['shell'], path: null };
@@ -170,9 +188,9 @@ function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, value
   // every folder the call names is covered, else the tab's folder is; the first decides the note. A search naming no
   // folder searches the tab's, so it is judged as one naming it
   const named = [r.path, r.base].filter(Boolean);
-  const from = named.length ? named.map(p => coverOf(at(p), workspaces, { ...opts, search: !!r.search }))
-    : [coverOf(workdir, workspaces, { ...opts, asDir: true, search: !!r.search })];
-  if (blockedPath !== undefined && blockedPath !== null) from.push(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, opts) : null);
+  const from = named.length ? named.map(p => coverOf(at(p), workspaces, { ...opts, search: !!r.search, write: !!r.write }))
+    : [coverOf(workdir, workspaces, r.search ? { ...opts, search: true } : { ...opts, asDir: true })];
+  if (blockedPath !== undefined && blockedPath !== null) from.push(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, { ...opts, write: !!r.write }) : null);
   return from.every(on) ? { from: from[0], rows: r.rows } : null;
 }
 
