@@ -148,7 +148,7 @@ title bar opens a new one. A working tab's title ends in `…`, and a tab
 waiting on a permission prompt while hidden starts with `●`. Closing the
 editor tab closes the session.
 
-**`sidebar`**: sessions are tabs inside the Perch view, under the Perch
+**`sidebar`**: sessions are tabs inside the AI view, under the Perch
 icon in the activity bar.
 
 With no tab of its own, the Perch view lists the past sessions of the

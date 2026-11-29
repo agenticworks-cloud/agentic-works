@@ -35,7 +35,7 @@
       "activitybar": [
         {
           "id": "perch",
-          "title": "Perch",
+          "title": "AI",
           "icon": "media/perch.svg"
         }
       ]
@@ -279,16 +279,6 @@
           "group": "1_new@7"
         },
         {
-          "command": "perch.stop",
-          "when": "view == perch.main",
-          "group": "navigation@2"
-        },
-        {
-          "command": "perch.sessions",
-          "when": "view == perch.main",
-          "group": "navigation@3"
-        },
-        {
           "command": "perch.renameTab",
           "when": "view == perch.main",
           "group": "1_new@4"
@@ -429,7 +419,7 @@
           "default": "editor",
           "enumDescriptions": [
             "Each session is an editor tab, like a file. No sidebar title rows; tabs can be dragged, split, and reordered.",
-            "Sessions are tabs inside the Perch sidebar view."
+            "Sessions are tabs inside the AI sidebar view."
           ],
           "description": "Where Perch opens new tabs. Tabs saved before this setting existed follow it too."
         },

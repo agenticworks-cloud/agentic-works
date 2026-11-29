@@ -66,7 +66,7 @@ where VS Code runs. Not Windows, and not a server reached over Remote-SSH. The d
 
 ## Switching parts on and off
 
-Open **Settings → Agentic Works** (the gear on the Perch view, the **Settings** row at the end of the Perch explorer, or
+Open **Settings → Agentic Works** (the gear on the AI view, the **Settings** row at the end of its explorer, or
 **Agentic Works: Settings** in the Command Palette). The first section holds one switch per part, all on by default:
 
 | Part | Switch |
