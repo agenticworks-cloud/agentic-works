@@ -362,6 +362,8 @@ ${glyphCss}
   .phasecard .ph.now { color: var(--vscode-menu-foreground, var(--vscode-foreground)); font-weight: 600; }
   .phasecard .none { padding: 4px 8px 2px; color: var(--vscode-descriptionForeground); white-space: normal; max-width: 260px; }
   .phasecard .ph .sk { justify-self: end; padding-left: 12px; font-family: var(--vscode-editor-font-family); font-size: 11px; font-weight: normal; color: var(--vscode-descriptionForeground); }
+  /* the page's own tooltips (the tooltips part of the script), in VS Code's hover look */
+  #tip { position: fixed; z-index: 20; max-width: min(320px, calc(100vw - 16px)); padding: 4px 8px; border-radius: 4px; background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background)); color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, #8884)); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,.36)); font-size: 12px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; }
   #meter .mu { flex: 0 1 auto; margin-left: auto; min-width: 0; display: flex; gap: 8px; justify-content: flex-end; overflow: hidden; white-space: nowrap; cursor: pointer; }
   #meter .phase:not([hidden]) + .mu { margin-left: 0; }
   #meter .mu:hover { color: var(--vscode-foreground); }
@@ -400,6 +402,7 @@ ${glyphCss}
   </div>
   <div id="meter" hidden><span id="m-claude" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" aria-label="Continue on Claude">${badge('claude')}</span><span id="m-codex" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" aria-label="Continue on Codex" hidden>${badge('codex')}</span><button id="m-backend" class="mb"></button><button id="m-use" class="mb" aria-pressed="false">usage</button><button id="m-index" class="mb" hidden>index</button><button id="m-subs" class="mb" hidden aria-pressed="false">sub-agents</button><span id="m-phase" class="phase" tabindex="0" aria-describedby="m-phasecard" hidden></span><span id="m-usage" class="mu" role="button" tabindex="0"></span></div>
   <div id="m-phasecard" class="pop phasecard" role="tooltip" hidden></div>
+  <div id="tip" role="tooltip" hidden></div>
 <script nonce="${nonce}">
 (function () {
   const vscode = acquireVsCodeApi();
@@ -1604,6 +1607,47 @@ ${glyphCss}
   $mphase.addEventListener('mouseleave', hidePhaseCard); $mphase.addEventListener('blur', hidePhaseCard);
   // Escape while the card is open only closes the card: caught first, so it neither closes a menu nor cancels dictation
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$phaseCard.hidden) { e.preventDefault(); e.stopPropagation(); hidePhaseCard(); } }, true);
+  // ---- tooltips: the page draws them from the title attribute, as VS Code draws its own hovers. VS Code 1.148 on a Mac
+  // showed none of the system's (Sean, 2026-11-28), where 1.129 on Linux did. While the pointer is on an element, its
+  // title waits in data-tip, so the system's doesn't show as well; it comes back once the pointer has gone. Moving
+  // straight on from one tooltip to the next shows the next at once.
+  const $tip = $('tip'), TIP_DELAY = 500, TIP_WARM = 300;
+  let tipFor = null, tipTimer = 0, tipWarm = 0;
+  const tipWatch = new MutationObserver(() => {   // the page changed the title while the pointer is on it
+    if (!tipFor || !tipFor.hasAttribute('title')) return;
+    const text = tipFor.getAttribute('title'); tipFor.removeAttribute('title'); tipFor.dataset.tip = text;
+    if (!text) hideTipBox(); else if (!$tip.hidden) { $tip.textContent = text; placeTip(); }
+  });
+  function placeTip() {   // below the element, or above it when there is no room below; inside the page
+    const r = tipFor.getBoundingClientRect(), w = $tip.offsetWidth, h = $tip.offsetHeight;
+    const below = r.bottom + 4, top = below + h > window.innerHeight - 4 && r.top - 4 - h >= 4 ? r.top - 4 - h : below;
+    $tip.style.top = Math.max(4, top) + 'px';
+    $tip.style.left = Math.max(4, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 4)) + 'px';
+  }
+  function showTip() {
+    tipTimer = 0;
+    if (!tipFor || !tipFor.isConnected || !tipFor.dataset.tip) return;
+    $tip.textContent = tipFor.dataset.tip; $tip.hidden = false; placeTip();
+  }
+  function hideTipBox() { clearTimeout(tipTimer); tipTimer = 0; if (!$tip.hidden) tipWarm = Date.now() + TIP_WARM; $tip.hidden = true; }
+  function releaseTip() {   // the pointer has gone: hidden, and the title back
+    hideTipBox(); tipWatch.disconnect();
+    const n = tipFor; tipFor = null;
+    if (n && n.dataset.tip !== undefined) { if (!n.hasAttribute('title')) n.setAttribute('title', n.dataset.tip); delete n.dataset.tip; }
+  }
+  document.addEventListener('mouseover', (e) => {
+    const n = e.target && e.target.closest ? e.target.closest('[title], [data-tip]') : null;
+    if (n === tipFor) return;
+    releaseTip();
+    if (!n || !n.getAttribute('title')) return;
+    n.dataset.tip = n.getAttribute('title'); n.removeAttribute('title'); tipFor = n;
+    tipWatch.observe(n, { attributes: true, attributeFilter: ['title'] });
+    if (Date.now() < tipWarm) showTip(); else tipTimer = setTimeout(showTip, TIP_DELAY);
+  });
+  document.addEventListener('mouseout', (e) => { if (tipFor && !(e.relatedTarget && tipFor.contains(e.relatedTarget))) releaseTip(); });
+  // a click, a key or a scroll hides it until the pointer moves on; the title stays aside till then
+  for (const t of ['mousedown', 'keydown', 'wheel', 'scroll']) document.addEventListener(t, hideTipBox, true);
+  window.addEventListener('blur', releaseTip); window.addEventListener('resize', hideTipBox);
   const meters = { claude: null, codex: null };
   let meter = null, meterKind = null, onGateway = false;
   // the gateway, as the host last said: whether there is a file to offer a tab on, and whether it is in order

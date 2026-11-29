@@ -1120,6 +1120,23 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     a throwaway VS Code (1.129; the Mac has 1.148) with empty groups kept, a file open, the Claude tab closed and a
     new one opened: 1.1.15 put it in a third column, and in a fourth once everything was closed; 1.1.16 put it back on
     the right both times.
+- **Tooltips are the page's own — Built (1.1.17).** *(Sean, 2026-11-28, in the profile on a Mac: "i see there are no
+  tooltips showing up from perch session window"; "renmae this session or fork tooltips, they work fine on linux";
+  then the page's own, on Linux too)* The Agents page's tooltips were the system's, from each element's `title`. VS
+  Code 1.148 on the Mac showed none; 1.129 on Linux did. Whether the Mac or the newer VS Code makes the difference
+  isn't known; the page's own tooltips depend on neither.
+  - **Now** the page draws the tooltip from the `title` of what the pointer is on, in VS Code's hover colours, below it
+    (above when there's no room) and inside the page. It shows after half a second, at once when the pointer moves
+    straight on from one tooltip to the next, and goes on a click, a key or a scroll. While the pointer is on it, the
+    element's `title` waits in `data-tip`, so the system's doesn't show as well, and comes back once the pointer
+    leaves; a title the page changes meanwhile is the one shown. The chat tab and the session list are the same page,
+    so both have them.
+  - **Not covered:** keyboard focus shows no tooltip, as before. Perch on its own (its own repo) isn't changed.
+  - **Checked.** The page test watched failing first: Rename's tooltip after the wait, Fork's at once straight after,
+    the row's on two lines, a click hiding it with the title still aside, the title back once the pointer goes, and a
+    title changed under the pointer. In a throwaway VS Code (1.129, Linux) with the pointer on the session list's
+    refresh button: the page's tooltip, "Read the lists again", under the button, and no system one. Not tried before
+    the release: the Mac.
 - **The pinned prompt looks like the prompt — Built (1.0.2)** *(Sean, 2026-11-27, on the strip over an answer: "the
   following user prompt is still not quite obvious"; "check how claude code cli in vscode or cursor do")*. Claude Code
   (2.1.332) pins the turn's own prompt bubble, unchanged, at the top while its answer scrolls, over a band that fades
