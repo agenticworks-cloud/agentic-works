@@ -47,7 +47,7 @@ function createPermissionsPanels({ vscode, media, run, listed, label }) {
   async function ask(tab, id, arg) {
     let view;
     try { view = await run(id, arg); } catch (_) { view = undefined; }
-    if (view && typeof view === 'object' && Array.isArray(view.rows)) post(tab, { type: 'view', view, label: tab.label });
+    if (view && typeof view === 'object' && Array.isArray(view.rows)) post(tab, { type: 'view', view, label: tab.label, path: tab.path });
     else post(tab, { type: 'notRunning', path: tab.path, label: tab.label });
   }
   const read = (tab) => ask(tab, 'perch.permissions.get', tab.path);

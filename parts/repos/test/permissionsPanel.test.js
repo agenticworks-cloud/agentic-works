@@ -44,6 +44,12 @@ const txt = (h) => h.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;
   await p.webview._send({ type: 'set', row: 'push', value: false }); await flush();
   assert.deepStrictEqual(runs.find(([id]) => id === 'perch.permissions.set').slice(1), [{ path: '/git', row: 'push', value: false }]);
   assert.strictEqual(p.webview.posted.filter((m) => m.type === 'view').length, 2, 'the answer to a set is drawn');
+  // the tab's own path goes to the page, whatever the answer says
+  run = async () => { const { path, ...bare } = viewOf('/other'); return bare; };
+  p.webview.posted.length = 0;
+  await p.webview._send({ type: 'retry' }); await flush();
+  assert.strictEqual(p.webview.posted.find((m) => m.type === 'view').path, '/git');
+  run = async (id, arg) => { runs.push([id, arg]); return viewOf(arg.path || arg); };
   // what is not a switch is not passed on
   const before = runs.length;
   await p.webview._send({ type: 'set', row: 5, value: true }); await p.webview._send({ type: 'set', row: 'push', value: 'yes' });

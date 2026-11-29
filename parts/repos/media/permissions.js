@@ -64,7 +64,7 @@
     if (m.type === 'view' && m.view) {
       view = m.view;
       root.innerHTML = viewHtml(view, m.label);
-      vscode.setState({ path: view.path });
+      vscode.setState({ path: m.path });   // the host's own path, not the answer's
     } else if (m.type === 'notRunning') {
       view = null;
       root.innerHTML = notRunningHtml(m.label);
