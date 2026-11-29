@@ -50,7 +50,7 @@ assert.deepStrictEqual([...P.classifyCommand('echo "git push"')].sort(), ['push'
 assert.deepStrictEqual([...P.classifyCommand('npm test')], ['shell']);
 assert.deepStrictEqual([...P.classifyCommand('npm run format && git status && echo pushed')], ['shell'], 'whole words only');
 assert.deepStrictEqual([...P.classifyCommand('/bin/rm x')].sort(), ['delete', 'shell'], 'by basename');
-assert.deepStrictEqual([...P.classifyCommand('FOO=1 sudo git push')].sort(), ['push', 'shell'], 'leading words dropped');
+assert.deepStrictEqual([...P.classifyCommand('FOO=1 sudo git push')].sort(), ['push', 'shell'], 'words before it do not hide it');
 
 // tools
 assert.deepStrictEqual(P.rowsFor('Edit', { file_path: '/a' }), { rows: ['edit'], path: '/a' });
