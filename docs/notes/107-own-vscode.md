@@ -190,5 +190,5 @@ Settled while writing this note (Claude's calls, for Sean to check):
 
 ## Built
 
-Linux: PR #PR, last commit with the plan SHA_PLAN (`docs/superpowers/plans/2026-11-29-own-vscode-linux.md`).
+Linux: PR #PR, last commit with the plan 2c1e1d7 (`docs/superpowers/plans/2026-11-29-own-vscode-linux.md`).
 How to run the installer: [README](../../README.md); its steps: note 102.
