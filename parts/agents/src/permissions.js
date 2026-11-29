@@ -99,14 +99,20 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const SEARCH_TOOLS = new Set(['Grep', 'Glob', 'LS']);
 // the field each names its path in: the one it acts on, whatever else its input holds
 const PATH_FIELD = { Read: 'file_path', Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path', NotebookRead: 'notebook_path', Grep: 'path', Glob: 'path', LS: 'path' };
-const READ_WORDS = new Set(['get', 'list', 'search', 'read', 'download', 'find', 'query', 'fetch', 'view', 'show']);
+// not query (SQL changes too) nor download (it writes a file): what cannot be taken back keeps its card
+const READ_WORDS = new Set(['get', 'list', 'search', 'read', 'find', 'fetch', 'view', 'show']);
+// a reading name holding one of these later is a change: get_or_create_user, find_and_replace, fetch_and_delete
+const CHANGE_WORDS = new Set(['create', 'update', 'delete', 'remove', 'replace', 'set', 'add', 'post', 'send', 'write', 'edit', 'move',
+  'rename', 'upload', 'download', 'put', 'patch', 'insert', 'modify', 'merge', 'close', 'assign', 'transition', 'archive', 'publish',
+  'submit', 'approve', 'reply', 'forward', 'mark', 'apply', 'run', 'execute', 'start', 'stop', 'cancel', 'restart', 'trigger', 'import',
+  'export', 'share', 'invite', 'accept', 'decline', 'respond']);
 
 function mcpRow(tool) {
   const m = /^mcp__(.+?)__(.+)$/.exec(tool);
   if (!m || m[1] === 'codebase') return null;
   const w = m[2].toLowerCase().split(/[_-]+/).filter(Boolean);
   if (w.length > 1 && [m[1].toLowerCase(), 'jira', 'confluence'].includes(w[0])) w.shift();
-  return READ_WORDS.has(w[0]) ? 'mcpRead' : 'mcpChange';
+  return READ_WORDS.has(w[0]) && !w.slice(1).some(x => CHANGE_WORDS.has(x)) ? 'mcpRead' : 'mcpChange';
 }
 
 /**
