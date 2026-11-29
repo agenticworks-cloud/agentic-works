@@ -109,7 +109,8 @@ Allow without reading.
   everything inside such a folder, to any depth. In `~` that is `~/code`, `~/works`, `~/Documents`; not `~/.ssh`,
   `~/.claude`, `~/.config`.
 - **Home's own dot folders and `~/Library`** are never covered, whichever workspace holds home: with `/work` listed
-  and home at `/work/lee`, `~/.ssh` is not one of `/work`'s folders *(builder's call)*.
+  and home at `/work/lee`, `~/.ssh` is not one of `/work`'s folders *(builder's call)*. Nor is a search of home, or of
+  a folder holding it, which reaches them *(builder's call)*.
 - **Inside a covered folder, dot names are covered** *(builder's call)*: a repository's `.git`, `.github`, `.vscode`
   are part of it, and a commit writes `.git`.
 - **Files directly in the workspace folder** (`~/notes.txt`, `~/.bashrc`) are not covered *(builder's call)*: they
@@ -119,7 +120,8 @@ Allow without reading.
 - **Workspaces inside workspaces** (`~/code` in `~`): the deepest workspace holding the path decides, as
   `workspaceOf` does *(builder's call)*. `~/code` itself is a folder of `~`; what is inside it follows `~/code`. A
   search of `~/code`, or of a folder holding another listed workspace, asks: it would read past that workspace's
-  switches *(builder's call)*.
+  switches *(builder's call)*. A search that names no folder searches the tab's, and is judged as the same search
+  naming it: in a tab working in `/git` or `~` itself, it asks *(builder's call)*.
 - **A checkout** is a folder the Repos part knows as a copy of a repository. Its switches, when it has any of its own,
   decide for everything inside it, over its workspace's *(Sean: "overridable per folder")*.
 - **A checkout outside every workspace** has no workspace to borrow from. Its rows start as "asks", as today, and its
@@ -334,7 +336,7 @@ background; a question never waits for it.
      |<-- yes -------------|                     |                  |                  |
      |                     |-- one line: allowed (/git) --------------------------------->|
  [the switch is off; the path is in a dot folder or a loose file of the workspace, in home's dot folders or
-  Library, through a link that does not resolve, or is covered by nothing; a search reaches a listed workspace;
+  Library, through a link that does not resolve, or is covered by nothing; a search reaches a listed workspace or home;
   the tab is in Plan; the store cannot be read]
      |                     |<-- ask -------------|                  |                  |
      |                     |-- the card, as today ------------------------------------>|
@@ -404,8 +406,8 @@ background; a question never waits for it.
    - With the defaults (sending, posting or changing in MCP off), **All** shows as neither. A click on All when it
      is neither turns every row on.
    - A path a tool names is covered when it is a covered folder or lies inside one. A search or listing with no path
-     goes by the tab's folder; one over a folder that is, or holds, a listed workspace asks (below). `Grep ~` reaches
-     `~/.ssh`, so it asks.
+     goes by the tab's folder, as a search of it (below); one over a folder that is, or holds, a listed workspace asks
+     (below). `Grep ~` reaches `~/.ssh`, so it asks.
    - The note for a yes names a web fetch by its address and a web search by its words.
    - A question for the user (`AskUserQuestion`) is never answered by a switch, well-formed or not. The page never
      sees a "yes" event, only its note.
@@ -452,6 +454,14 @@ background; a question never waits for it.
      trimmed, `~` and `~/` from home. A file tool that names no file of its own asks.
    - `TaskStop` is a shell command, and `Monitor` runs its command as one, sorted as `Bash`'s is; a `Monitor` that
      opens a socket asks. This SDK's sub-agent tool is `Agent`; the old names stay in the table.
+
+   After PR #4, the same day, two places where a search still said yes are closed *(builder's calls)*:
+   - A search of home, or of a folder holding it, asks, whichever workspace holds home: with `/work` listed and home
+     at `/work/lee`, `Grep ~`, `Grep /work/lee` and `Glob /work/lee/.ssh*/*` were allowed by `/work`, and reached
+     `~/.ssh`.
+   - A search that names no folder searches the tab's, and is judged as the same search naming it: from a tab
+     working in `/git` or `~` itself, it asks, as `Grep /git` does. Claude Code does not ask about a search of its own
+     working folder today, so no card changes yet.
 2. **Codex.** A Codex tab's thread started with the folders and network, and taken up again on a change.
 3. **A checkout's Permissions section.** It needs note 106's links row and Settings page. When 106's stage 2 is not
    in yet, this stage builds the links row and the page, with the Permissions section only; search by meaning's
@@ -510,7 +520,7 @@ Every *(builder's call)* above, gathered, for Sean to check:
     (call 37); the first ask of the Agents part finds no command, a later one fills the list.
 26. With the defaults **All** shows as neither; a click on it then turns every row on.
 27. A named path is covered when it is a covered folder or inside one; a search with no path goes by the tab's
-    folder, so `Grep ~` asks; a search over a folder that is or holds a listed workspace asks (call 39).
+    folder (call 45), so `Grep ~` asks; a search over a folder that is or holds a listed workspace asks (call 39).
 28. The note for a yes names a web fetch by its address and a web search by its words.
 29. A question for the user is never answered by a switch, and the page sees only its note.
 30. The shield is always shown on a workspace line that is not Missing, after New Folder, and follows the Agents
@@ -530,10 +540,13 @@ Every *(builder's call)* above, gathered, for Sean to check:
 38. In Plan as Claude Code reports it, nothing is answered by a switch, whatever the tab's own mode says.
 39. A search over a folder that is or holds another listed workspace asks; a `Glob` pattern from `/` or `~/` is judged
     by its fixed part, and by its `path` too; a pattern with a `..` segment asks; `..odd` is a name.
-40. Home's own dot folders and `Library`, in any case, are never covered, whichever workspace holds home.
+40. Home's own dot folders and `Library`, in any case, are never covered, whichever workspace holds home (and call
+    44).
 41. An MCP tool's name reads only when no later word of it changes something; `query` and `download` are not reading
     words.
 42. The path judged is the tool's own field, trimmed, `~` from home, as Claude Code reads it; a file tool naming no
     file of its own asks.
 43. `TaskStop` is a shell command; `Monitor`'s command is sorted as `Bash`'s is, and a `Monitor` opening a socket
     asks.
+44. A search of home, or of a folder holding it, asks, whichever workspace holds home.
+45. A search naming no folder is judged as a search of the tab's folder: from `/git` or `~` themselves, it asks.

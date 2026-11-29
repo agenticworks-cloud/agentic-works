@@ -97,7 +97,7 @@ assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'git commit -m x &
 assert.deepStrictEqual(P.decide({ tool: 'Grep', input: { pattern: 'x', path: 'src' }, mode: 'default', workdir: `${H}/code/widgets` }, ctx).from, `${H}/code`, 'relative and missing paths');
 assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: '/elsewhere' }, ctx), null, 'outside every workspace');
 assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: H }, ctx).from, H, 'the tab works in the workspace folder');
-assert.strictEqual(P.decide({ tool: 'Grep', input: { pattern: 'x' }, mode: 'default', workdir: H }, ctx).from, H, 'no path: the tab\'s folder');
+assert.strictEqual(P.decide({ tool: 'Grep', input: { pattern: 'x' }, mode: 'default', workdir: `${H}/code/widgets` }, ctx).from, `${H}/code`, 'no path: the tab\'s folder');
 assert.strictEqual(P.decide({ tool: 'Read', input: { file_path: `${H}/notes.txt` }, mode: 'default', workdir: H }, ctx), null, 'a loose file');
 // the path Claude Code says a call is held up on (blockedPath) is covered too, as a named path, with the call's switches on
 const shellOffIn = (ws) => (w) => ({ ...P.DEFAULTS, shell: w !== ws });
@@ -153,6 +153,22 @@ assert.strictEqual(search('LS', { path: `${H}/code` }), null, 'LS too');
 assert.strictEqual(search('Glob', { pattern: '*.js', path: `${H}/code` }), null, 'Glob too');
 assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code` }, [H, `${H}/code/widgets`]), null, 'over a folder holding one');
 assert.strictEqual(search('Grep', { pattern: 'x', path: `${H}/code/widgets` }).from, `${H}/code`, 'a folder holding none');
+// a search naming no path searches the tab's folder, so it is judged as the same search naming it: from a workspace
+// folder itself it reaches that workspace's dot folders and loose files, and any workspace listed inside it
+const bare = (tool, input, workdir, workspaces = WS) => P.decide({ tool, input, mode: 'default', workdir }, { workspaces, valuesOf: on, home: path.join(tmp, 'nobody') });
+assert.strictEqual(bare('Grep', { pattern: 'x' }, H), null, 'from a workspace folder itself');
+assert.strictEqual(bare('LS', {}, `${H}/code`), null, 'from a nested workspace folder itself');
+assert.strictEqual(bare('Glob', { pattern: '**/*.js' }, WORK, [WORK]), null, 'from one holding no other workspace');
+assert.strictEqual(bare('Bash', { command: 'ls' }, H).from, H, 'a command from a workspace folder itself, as before: it is no search');
+// a search of home, or of a folder holding it, asks whichever workspace holds home: it would reach ~/.ssh
+const homeIn = (tool, input, workdir = `${LEE}/code`) => P.decide({ tool, input, mode: 'default', workdir }, { workspaces: [WORK], valuesOf: on, home: LEE });
+assert.strictEqual(homeIn('Grep', { pattern: 'x', path: '~' }), null, 'Grep ~, with /work listed and home at /work/lee');
+assert.strictEqual(homeIn('Grep', { pattern: 'x', path: LEE, glob: '.ssh/**' }), null, 'home named whole');
+assert.strictEqual(homeIn('Glob', { pattern: `${LEE}/.ssh*/*` }), null, 'a pattern whose fixed part is home');
+assert.strictEqual(homeIn('Glob', { pattern: '.ssh/*', path: '~' }), null, 'a relative pattern from home');
+assert.strictEqual(homeIn('LS', { path: `${tmp}/lee-link` }), null, 'home through a link');
+assert.strictEqual(homeIn('Grep', { pattern: 'x' }, LEE), null, 'no path, from a tab working in home');
+assert.strictEqual(homeIn('Grep', { pattern: 'x', path: `${LEE}/code` }).from, WORK, 'a folder of home, as before');
 // a name starting with two dots is a name, not a way up: the deepest workspace still decides
 assert.strictEqual(P.coverOf(`${H}/code/..odd/x.js`, WS), null, 'a dot name in ~/code, not a folder of ~');
 // a Glob pattern that names its folder (absolute, or from ~) is judged by its fixed part, as a search; a `..` segment asks

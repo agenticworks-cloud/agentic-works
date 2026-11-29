@@ -46,12 +46,15 @@ function inside(parent, child) {
  * The workspace whose switches decide for p, as written in `workspaces`, or null.
  * asDir: p is a tab's working folder (a workspace itself counts); else p is a path a tool names.
  * search: p is a folder a search reaches into; one that is or holds a listed workspace would reach past its switches.
- * home: its own dot folders and Library (~/.ssh, ~/Library/LaunchAgents) are never covered, whichever workspace holds them.
+ * home: its own dot folders and Library (~/.ssh, ~/Library/LaunchAgents) are never covered, whichever workspace holds them;
+ * nor is a search of home or of a folder holding it, which reaches them.
  */
 function coverOf(p, workspaces, { asDir = false, search = false, realpath = fs.realpathSync, home = os.homedir() } = {}) {
   const real = place(p, realpath);
   if (real === null) return null;
-  const own = inside(place(home, realpath) || path.resolve(home), real);
+  const realHome = place(home, realpath) || path.resolve(home);
+  if (search && inside(real, realHome) !== null) return null;
+  const own = inside(realHome, real);
   if (own) { const first = own.split(path.sep)[0]; if (first.startsWith('.') || first.toLowerCase() === 'library') return null; }
   let best = null;
   for (const w of workspaces) {
@@ -164,10 +167,11 @@ function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, value
   const on = w => !!w && r.rows.every(id => valuesOf(w)[id] === true);
   // a path as Claude Code reads it, so that the one judged is the one acted on: trimmed, `~` and `~/…` from home
   const at = p => { const s = p.trim(); return s === '~' ? home : s.startsWith('~/') ? path.join(home, s.slice(2)) : path.resolve(workdir, s); };
-  // every folder the call names is covered, else the tab's folder is; the first decides the note
+  // every folder the call names is covered, else the tab's folder is; the first decides the note. A search naming no
+  // folder searches the tab's, so it is judged as one naming it
   const named = [r.path, r.base].filter(Boolean);
   const from = named.length ? named.map(p => coverOf(at(p), workspaces, { ...opts, search: !!r.search }))
-    : [coverOf(workdir, workspaces, { ...opts, asDir: true })];
+    : [coverOf(workdir, workspaces, { ...opts, asDir: true, search: !!r.search })];
   if (blockedPath !== undefined && blockedPath !== null) from.push(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, opts) : null);
   return from.every(on) ? { from: from[0], rows: r.rows } : null;
 }
