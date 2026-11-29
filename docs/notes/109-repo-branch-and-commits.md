@@ -1,0 +1,422 @@
+# 109 — A repo tab's branch, and its commits
+
+A design, 2026-11-29, on the works2 branch. Sean approved it the same day; nothing of it is built yet. It adds to the repo's tab
+of note [106](106-repo-panel.md): a branch on the tab's row of links decides which PRs (those into it) and which
+commits (its own, from GitHub) the tab shows, and is kept per repo; a second link, **Commits**, lists the branch's
+commits, each with a page like a PR's; and a PR's page or a commit's page is what a chat is told you are looking at,
+so a chat can be asked what it is about. None of it touches the folder a repo is checked out in.
+
+| | |
+| --- | --- |
+| [Asked](#asked) | Sean's words, in order |
+| [What it is for](#why) | |
+| [Goals, and what it is not](#goals) | |
+| [What it stands on](#today) | The code as it is today |
+| [The tab's branch](#branch) | |
+| [The links](#links) | |
+| [The PR list](#list) | |
+| [Commits](#commits) | |
+| [A commit's page](#commit) | |
+| [What the chat is told](#chat) | |
+| [After a reload](#reload) | |
+| [Which part does what](#parts) | |
+| [The flows](#flows) | Two diagrams |
+| [The builder's calls](#calls) | Every decision here that is not Sean's, for him to check |
+
+<a id="asked"></a>
+
+## Asked
+
+Sean, with a tab whose header read `/git/<repo> ▾ · main`: "there's no way to switch branch on the panel atm". Then,
+in order:
+
+1. "main, develop, master branches? bigger topic is per repo we do not know what the team considers a main branch
+   is. so once you switch the branch, it should be remembered"
+2. "nothing else, other than the PR list should change. and, can we also have commits? do the multiple tabs on top,
+   no tab looking, use links"
+3. Shown two readings, A (the folder's branch: picking one checks it out) and B (the tab's branch: picking one only
+   changes what the tab shows): "A, it's the target branch that PRs are made to". A was taken then as a switch of
+   the folder; items 9 to 11 set that right.
+4. Asked what the tab shows once an agent has moved the folder onto a feature branch: "if the feature branch does
+   not have its own PRs made from another branch, the PR list will be empty"
+5. "the default branch is not the target branch for PR often at [his company]. so per repo, the last branch the user
+   switched to is checked in to somewhere in filesystem", and then: "i meant, when the panel is closed and opened
+   up later, the panel should be on the branch"
+6. "nothing much, i just want to be able to look at commits, click on a commit to go in the the commit page just
+   like PR, then, be able to ask "what's it about" on claude chat. so the commit panel should be IDE context as
+   well"
+7. Shown a second mockup (the commit list, a commit's page, a chat asking about it) with the guesses under
+   [Commits](#commits), [A commit's page](#commit) and [What the chat is told](#chat): "looks good"
+8. Asked what a repo that is not checked out should show: "huh? a repo wihtot local checkout still has multiple
+   branches on github?"
+9. Asked whether a switch should also fetch a branch the folder does not have yet: "switching to a different branch
+   on the page should not affect what's on local file system"
+10. "oh right, that's the confusion you had. the layout should not have path to local file system, then", and then:
+    "or maybe just to show what local checkout are there, but, no effect on drop down"
+11. "wait we can still show the file path as it opened from the github explorer, right? and the branch on the panel
+    is purely to decide which PRs or commits we want to show on the panel"
+12. Shown two places for the branch on today's header, A (at the right of the row of links) and B (by the repo's
+    name): "A"
+
+Asked along the way and done on the same branch, outside this design: the tab is named for the repo alone (note 106,
+"The tab's name"), and **Hide Owner** in the Repos sidebar shows an open eye (the Repos part's note 101).
+
+<a id="why"></a>
+
+## What it is for
+
+Each team picks its own main line, the branch its PRs go into: main, develop, master or another. Agentic Works cannot
+tell which, and GitHub's default branch is often not it *(Sean)*. Today the tab lists every open PR of the repo, into
+whatever branch. With this, the tab is about one branch, picked on the tab and kept for the repo: the PRs into it and
+its commits, a commit to be read on a page and asked about in a chat. The folder the repo is checked out in plays no
+part: it may be on any branch, an agent's feature branch say, and the header says which, as now.
+
+<a id="goals"></a>
+
+## Goals, and what it is not
+
+**Goals:**
+
+1. A branch on the tab decides which PRs (those into it) and which commits (its own) the tab shows, and nothing else
+   *(Sean: "the branch on the panel is purely to decide which PRs or commits we want to show on the panel")*.
+2. Every repo's tab has it, checked out or not, over the repo's branches on GitHub *(Sean)*.
+3. It is kept per repo, in a file: a tab closed and opened again later, in any window, is on it *(Sean)*.
+4. **Commits** lists the branch's commits; a click opens a commit's page, like a PR's *(Sean)*.
+5. A PR's page or a commit's page is what a chat is told you are looking at *(Sean)*.
+
+**Not:**
+
+- Nothing is done to the folder: no checkout, no fetch, no pull *(Sean: "switching to a different branch on the page
+  should not affect what's on local file system")*.
+- The checkouts in the header play no part in the branch *(Sean: "no effect on drop down")*: the folder's branch is
+  not offered for being the folder's, and the chooser of copies changes the header alone, as now.
+- Nothing else in Agentic Works goes by the branch *(Sean: "nothing else, other than the PR list should change")*:
+  not New Chat Here, not the PRs panel at the bottom, not the PRs part's rules.
+- No diff in the tab. No making, renaming or deleting of branches.
+- Git worktrees still get no line (note 106).
+
+**A failure, even if it works:**
+
+- Anything that changes the folder: its branch, its files, or what its git has fetched.
+- A tab that names one branch and shows another's PRs or commits.
+- A tab that opens again on another branch than the one last picked for its repo.
+- A chat told of a page that is not the one shown.
+- Links that look like tabs *(Sean: "no tab looking, use links")*.
+
+<a id="today"></a>
+
+## What it stands on
+
+- **The way in** is the button on a repo's line in the Repos sidebar (note 106, "The buttons and the panel"), titled
+  **PRs** and drawn while the PRs part is on, or a click on a line in the PRs panel. Note 106's rule for the button:
+  its title names what the tab holds, and a tab that would hold nothing has no button.
+- **The header** (`headerOf` in `parts/repos/src/repoPanel.js`): the repo's name, and on a line of its own under it
+  the chosen copy's path and the branch that folder is on, read from the copy's `.git/HEAD` on each draw (`branchOf`
+  in `localRepos.js`; `detached at 4e2f9a1` for a detached head), or `only on GitHub` for a repo that is not checked
+  out. A repo with two or more copies has a chooser of copies in the path's place; it changes the header alone and
+  is not kept.
+- **The list** is the PRs part's `kestrel.repoPulls` (`REPO_PULLS_QUERY` in `parts/pull-requests/src/github.js`): the
+  repo's open PRs, into any branch, at most 30, the one changed last first. **The PR page** is `kestrel.pullPage`.
+- **What the tab keeps:** the account it reads with, per repo, in the window's own state, forgotten when the tab is
+  closed by hand; and in the page's saved state, the repo and a PR's number, for after a reload.
+- **When it is read:** when opened, on the refresh button, by the minute while in view, and 10 s on while GitHub
+  works out a PR's merge state (note 106, "When it is read"). Only the latest request is drawn.
+- **The Repos part** has a GitHub client of its own (`src/github.js`, REST), which reads a repo's default branch
+  today.
+- **What a chat is told** (`WEBVIEW_FILES` and `ideContext()` in `parts/agents/src/extension.js`): when a webview tab
+  of a known kind was last in front, its extension's command names a file with what the tab shows, and each message
+  carries `Active file: <path> (<label>)`, the label fixed for each kind. A Jira ticket, a Teams conversation and a
+  Confluence page work this way; the repo's tab is not in the list. The command is asked when the tabs change, and
+  answers for its tab while that is open and on screen. With no file named, a message carries the file last in front
+  that is still on screen, if any: a text file, or one shown rendered. A repo tab that moves from its list to a page is no change of tab, so it would not be
+  asked.
+- **Agentic Works' own files** are kept in `~/.config/agentic-works/`: the company file, the API key.
+- **Note 106 planned a row of links** under the header, `PRs   Settings`, on a repo that is checked out, and none on
+  one that is not *(Sean then: "there won't be tabs as it will be only PR tab")*. Settings is its stage 2, not built.
+
+<a id="branch"></a>
+
+## The tab's branch
+
+```
+ acme/widgets                                                          ⟳   Open on GitHub ↗
+ /git/widgets ▾ · fix-token-cache
+ ──────────────────────────────────────────────────────────────────────────────────────────
+ PRs · Commits                                                              into develop ▾
+```
+
+- **At the right of the row of links** *(Sean, "A")*: `into develop ▾` while the PRs are shown, `on develop ▾` while
+  the commits are. It sits apart from the header's second line, which is the folder's: here the folder is on
+  fix-token-cache, and the tab shows develop.
+- **It decides which PRs and commits the tab shows, and nothing else** *(Sean)*. Picking one never touches the
+  folder, and the header's line changes only as the folder does.
+- **The same on every repo,** checked out or not *(Sean)*.
+- **Kept per repo** *(Sean: "per repo, the last branch the user switched to is checked in to somewhere in
+  filesystem"; "when the panel is closed and opened up later, the panel should be on the branch")*: in
+  `~/.config/agentic-works/repo-branches.json`, as `{"acme/widgets": "develop"}`, by the repo's name in lower case,
+  written when a branch is picked and read when a tab opens *(builder's call)*. Every window and every VS Code of the
+  user's reads the same file. A tab already open in another window keeps what it shows until it is opened again
+  *(builder's call)*.
+- **Before any pick,** the tab is on the branch most open PRs go into, and on a repo with no open PR on GitHub's
+  default branch *(builder's call, as GitHub's default is often not the team's main line, Sean)*. Nothing is written
+  until a branch is picked. It is settled once as the tab opens, and again after a reload, so the tab does not move
+  between branches while PRs come and go. With the counts not read the tab starts on the default branch; with the
+  default not read either, it names no branch, lists nothing and says why, with **Try again** *(builder's calls)*.
+- **What it offers** *(builder's call)*: main, develop and master, those of them the repo has on GitHub *(Sean's
+  three)*; every branch an open PR goes into, with how many, so that a team's own main line shows without being
+  named; GitHub's default branch; the kept one. Last, **Another branch…** opens VS Code's quick pick over all the
+  repo's branches on GitHub, to type a name into; one that cannot read them says why, and the branch stays as it
+  was. The folder's branch is not offered for being the folder's *(Sean: "no effect on drop down")*.
+- **A kept branch GitHub no longer has,** deleted after a release say: the tab stays on it, says "develop isn't on
+  GitHub." in place of the list, and the chooser picks another. The Repos part reads that GitHub still has it when
+  the tab opens, on the refresh button and with each reading of Commits *(builder's calls)*.
+- **A file that cannot be read or written:** the tab works as without it, and a pick holds for that tab alone.
+  Nothing is shown for it *(builder's call)*.
+
+<a id="links"></a>
+
+## The links
+
+- **`PRs · Commits` at the left of the row under the header,** on every repo's tab, checked out or not *(Sean: "do
+  the multiple tabs on top, no tab looking, use links")*. The one shown is plain text in bold, the other a link. No
+  tab shapes, no bar under the one shown. This replaces note 106's "a repo that is not checked out has no row of
+  links". Settings joins the left of the row on a repo that is checked out when note 106's stage 2 brings it.
+- **On a PR's page and a commit's page** the row gives way to the page's own back link, **← PRs** or **← Commits**,
+  as the PR page has now, and the branch goes with it: a page is one PR or one commit, and its own line names its
+  branch *(builder's call)*.
+- **The button on a repo's line** is titled **PRs and Commits**, and with the PRs part off **Commits**, drawn then
+  too, the tab opening on Commits: note 106's rule that the title names what the tab holds *(builder's call)*.
+
+<a id="list"></a>
+
+## The PR list
+
+- **The open PRs into the tab's branch** *(Sean)*, the one changed last first, at most 30. All else is as in note
+  106: the state words, a click on a line, reading again.
+- With none: "No open PRs into develop." *(builder's call; Sean: "if the feature branch does not have its own PRs
+  made from another branch, the PR list will be empty")*
+
+<a id="commits"></a>
+
+## Commits
+
+```
+ acme/widgets                                                          ⟳   Open on GitHub ↗
+ /git/widgets ▾ · fix-token-cache
+ ──────────────────────────────────────────────────────────────────────────────────────────
+ PRs · Commits                                                                on develop ▾
+ 4e2f9a1   Cache the token per account (#47)                           lee · 2 hours ago
+ 9f8e7d6   Read the gears once (#44)                                   mina · yesterday
+ 5c4b3a2   Bump the cache size                                         you · 3 days ago
+ 0d1e2f3   Merge branch 'main' into develop                            lee · last week
+ More commits on GitHub ↗
+```
+
+- **For looking** *(Sean: "nothing much, i just want to be able to look at commits")*.
+- **The branch's commits as GitHub has them,** newest first *(Sean, "looks good")*. A line: the short hash, the
+  first line of the message, who, when; at most 30, as the PR list, with a last line that opens the branch's
+  commits on GitHub *(Sean, "looks good")*.
+- **A click anywhere on a line opens the commit's page** *(Sean: "click on a commit to go in the the commit page
+  just like PR")*. To the keyboard a line is a button, as in the PR list.
+- **Who:** the author's GitHub login when GitHub knows it, else the name in the commit; "you" for the account the
+  tab reads with *(builder's call)*.
+- Read again as the PR list is: when opened, on the refresh button, by the minute while in view *(builder's call)*.
+
+<a id="commit"></a>
+
+## A commit's page
+
+```
+ ← Commits                                                             #47 · Open on GitHub ↗
+ Cache the token per account (#47)  4e2f9a1
+ lee committed to develop 2 hours ago · +84 −12 in 3 files
+ ──────────────────────────────────────────────────────────────────────────────────────────
+   Each account keeps its own token, read once and kept until it runs out, rather than one
+   read for every call.
+   src/token.js                                                                   +60 −8
+   src/accounts.js                                                                +12 −4
+   test/token.test.js                                                             +12 −0
+```
+
+- **Like a PR's page** *(Sean)*: it takes the list's place in the tab, and **← Commits** goes back.
+- **Kept** *(Sean, "looks good")*: the first line of the message as the title, with the short hash; who committed it
+  to which branch, and when; the size of the change; the rest of the message; the files, each with its counts. The
+  branch is the tab's, the one the commit was opened from *(builder's call)*.
+- **Left out:** the diff *(Sean, "looks good")*; comments on the commit, its parents and its signature *(builder's
+  call)*.
+- **`#47`,** when the commit came from a PR, opens that PR's page in the tab; **Open on GitHub ↗** opens the commit
+  *(Sean, "looks good")*. The commit and the PRs it came from are two readings: a commit read without its PRs shows
+  its page without `#47` *(builder's call)*.
+- The message is drawn as the plain text git keeps, its line breaks kept. A commit with many files shows the first
+  ones and a line saying how many more, each on GitHub *(builder's call)*.
+
+<a id="chat"></a>
+
+## What the chat is told
+
+- **A repo tab that shows a commit's page or a PR's page is what a chat's message is told you are looking at,** as
+  a Jira ticket or a Confluence page is now *(Sean: "so the commit panel should be IDE context as well"; the PR's
+  page too, Sean, "looks good")*. The block reads `Active file: <path> (commit)`, or `(PR)`: the label comes with the
+  Repos part's answer, where today each kind has one *(builder's call)*.
+- **Which repo tab:** the one last in front, while it is open and on screen, as a Jira ticket's tab is *(builder's
+  call)*. A chat in the side bar or in another editor group, where Claude tabs open, has the page beside it; a chat
+  tab in the repo tab's own group hides it, and its messages then name no page, as with a Jira ticket today.
+- **The Repos part writes what the page shows into a file** and names it through a command; the Agents part's list
+  of webview tabs gets the repo's tab. For a commit: the repo, the hash, its address on GitHub, who and when, the
+  branch, the message, the files with their counts, its PR. For a PR: what its page shows, written from the page the
+  tab drew, so the PRs part is not asked again. The agent reads the diff itself when it needs it *(Sean, "looks
+  good")*.
+- **A move within the tab counts:** from the list to a page, from one page to another, and back. No tab changes
+  then, so the Repos part tells the Agents part, which asks again as it does when the tabs change *(builder's
+  call)*. Leaving a page drops its file at once, while the next view is still being read, so a message sent in
+  between names no page *(builder's call)*.
+- **An answer for a page already left** (← Commits, or another commit clicked) is dropped as the tab drops it now:
+  not drawn, no file, no word to the Agents part *(builder's call)*.
+- **The lists are not told** *(builder's call)*: only a page is one thing to ask about. A message with no page to
+  name, the list in front, a page still being read or a file that could not be written, is told what it would be
+  with any other tab in front: the file last in front that is still on screen, if any, and never a page that is not
+  the one shown *(builder's call)*.
+- **Two repo tabs on pages,** in two groups: the one last in front counts, as among the other tabs a chat is told of
+  *(builder's call)*.
+- The files are kept under `~/.cache/agentic-works/repo-pages/`, readable by the user alone, one per page, written
+  again each time the page is read *(builder's calls)*.
+
+<a id="reload"></a>
+
+## After a reload
+
+- The tab comes back on what it showed: the PR list, a PR, Commits or a commit *(builder's call)*. The page keeps
+  which, and the PR's number or the commit's hash, each checked to be just that when it comes back, as the repo and
+  the number are now.
+- Its branch is the one the file keeps for the repo, or with none, the one a tab starts on before any pick, settled
+  again then.
+
+<a id="parts"></a>
+
+## Which part does what
+
+| What | Part |
+| --- | --- |
+| The branch on the tab and the file it is kept in, the links and the repo line's button, Commits and a commit's page, the files for the chat | Repos |
+| The open PRs into one branch (`kestrel.repoPulls` takes it), and which branches open PRs go into, with how many | PRs |
+| The repo's tab among the webview tabs a chat is told of, its label from the answer; a command to be told that the page in front changed | Agents |
+
+- **Read by the Repos part,** with its own GitHub client and the account the tab reads with: Commits, a commit's
+  page and its PRs, which of main, develop and master the repo has, its default branch, whether it still has the
+  kept branch, and the list behind **Another branch…**. So Commits work with the PRs part switched off *(builder's
+  call)*.
+- **A part switched off:** without the PRs part, the repo line's button is titled **Commits** and opens the tab on
+  Commits; the PR list says the PRs part is not running, as now; the branch offers main, develop and master, the
+  default and **Another branch…**, and starts on the default. Without the Agents part there is no chat to tell, and
+  the Repos part's word to it goes nowhere.
+
+<a id="flows"></a>
+
+## The flows
+
+Opening a repo's tab with no branch kept and picking one, with GitHub not answering and the file not written:
+
+```
+ You             repo tab (Repos)            repo-branches.json         PRs part                     GitHub
+  |                      |                            |                     |                           |
+  |-- opens the tab ---->|                            |                     |                           |
+  |                      |-- acme/widgets's branch? ->|                     |                           |
+  |                      |<-- none kept --------------|                     |                           |
+  |                      |-- its default branch; main, develop, master? ------------------------------->|
+  |                      |<-- main; of the three, main and develop -------------------------------------|
+  |                      |-- where do open PRs go? ------------------------>|                           |
+  |                      |                            |                     |-- open PRs -------------->|
+  |                      |<-- develop 12, main 1 ---------------------------|                           |
+  |                      | [none kept: where most open PRs go, develop, once per opening; no counts: main]
+  |                      |-- the open PRs into develop -------------------->|                           |
+  |                      |                            |                     |-- open PRs into develop ->|
+  |                      |<-- them -----------------------------------------|                           |
+  |<-- PRs · Commits, into develop ▾, its PRs         |                     |                           |
+  |-- Another branch… -->|                            |                     |                           |
+  |                      |-- all its branches --------------------------------------------------------->|
+  |                      |<-- main, develop, release, … ------------------------------------------------|
+  |                      | [cannot be read: the quick pick says why, and the branch stays develop]      |
+  |<-- a quick pick of them                           |                     |                           |
+  |-- release ---------->|                            |                     |                           |
+  |                      |-- acme/widgets: release -->|                     |                           |
+  |                      | [written: opened again later, in any window, on release]                     |
+  |                      | [cannot be written: release for this tab alone]  |                           |
+  |                      |-- the open PRs into release -------------------->|                           |
+  |                      |                            |                     |-- open PRs into release ->|
+  |                      |                            |                     | [GitHub cannot be read]   |
+  |                      |<-- the reason -----------------------------------|                           |
+  |<-- into release ▾ still; the reason, with Try again                     |                           |
+  |                      | [read: into release ▾ and its PRs; on Commits, release's commits]            |
+  |                      | [kept: on it at once; the Repos part reads that GitHub still has it]         |
+  |                      | [the folder, its branch and its .git: neither read for this nor touched]     |
+```
+
+Opening a commit and asking about it:
+
+```
+ You           repo tab (Repos)                        GitHub                  Agents part, a Claude chat
+  |                    |                                  |                                 |
+  |-- Commits -------->|                                  |                                 |
+  |                    |-- develop's commits ------------>|                                 |
+  |                    |<-- 30, newest first -------------|                                 |
+  |<-- the commits ----|                                  |                                 |
+  |-- 4e2f9a1 -------->|                                  |                                 |
+  |                    |-- the page in front changed -------------------------------------->|
+  |                    |<-- which file? ----------------------------------------------------|
+  |                    |-- none yet ------------------------------------------------------->|
+  |                    | [a message sent meanwhile names no page]                           |
+  |                    |-- commit 4e2f9a1 --------------->|                                 |
+  |                    |<-- message, files ---------------|                                 |
+  |                    |-- its PRs ---------------------->|                                 |
+  |                    |<-- #47 --------------------------|                                 |
+  |<-- its page -------|                                  |                                 |
+  |                    | [writes its file, ~/.cache/agentic-works/repo-pages/…]             |
+  |                    |-- the page in front changed -------------------------------------->|
+  |                    |<-- which file? ----------------------------------------------------|
+  |                    |-- the commit's file, (commit) ------------------------------------>|
+  |-- to the chat, in another group ------------------------------------------------------->|
+  |                    | [a change of tab: asked again; the repo tab still on screen, the same file]
+  |-- "what's it about" ------------------------------------------------------------------->|
+  |                    | [the chat's message carries Active file: … (commit)]               |
+  |<-- the agent's answer ------------------------------------------------------------------|
+  |                    | [the chat in the repo tab's own group hides it: no page named]     |
+  |                    | [the commit cannot be read: the page's line for it, Try again; no file]
+  |                    | [its PRs cannot be read: the page without #47]                     |
+  |                    | [the answer comes after the page was left: dropped, no file, no word]
+  |                    | [the file cannot be written: no page named]                        |
+```
+
+<a id="calls"></a>
+
+## The builder's calls
+
+Every decision here that is not Sean's, for him to check:
+
+1. The branch is kept in `~/.config/agentic-works/repo-branches.json`, by the repo's name in lower case. A tab open in
+   another window keeps what it shows until it is opened again.
+2. Before any pick, a tab is on the branch most open PRs go into, or with no open PR on GitHub's default branch,
+   settled once per opening; nothing is written until a pick. With the counts not read, the default; with the
+   default not read either, no branch, the reason and Try again.
+3. The chooser offers main, develop and master that the repo has, every branch an open PR goes into with how many,
+   GitHub's default branch, the kept one, and **Another branch…**, a quick pick over all the repo's branches on
+   GitHub, which says why when it cannot read them. Not the folder's branch.
+4. A kept branch GitHub no longer has: the tab stays on it and says so; checked when the tab opens, on the refresh
+   button and with each reading of Commits.
+5. A file that cannot be read or written: the tab works without it, a pick holds for that tab alone, nothing shown.
+6. The repo line's button is titled **PRs and Commits**, and with the PRs part off **Commits**, drawn then too and
+   opening the tab on Commits.
+7. On a page, the row of links, and the branch with it, gives way to the back link.
+8. "No open PRs into …" and "… isn't on GitHub." for the empty cases.
+9. Who, on a commit: the GitHub login, else the name in the commit; "you" for the tab's account.
+10. Commits are read again as the PR list is.
+11. A commit's page leaves out comments, parents and the signature; a long list of files is cut, with a count; its
+    branch is the tab's; a commit read without its PRs has no `#47`.
+12. The chat: the lists are not told; the repo tab last in front, while on screen, counts, as a Jira ticket's does;
+    the Repos part tells the Agents part each time the page in front changes; leaving a page drops its file at once;
+    an answer for a page already left is dropped; a message with no page to name is told what it would be with any
+    other tab in front; the label, `(commit)` or `(PR)`, comes with the answer; a PR's file is written from the page
+    the tab drew; the files are kept under `~/.cache/agentic-works/repo-pages/`, readable by the user alone, written
+    again with each reading.
+13. After a reload the tab comes back on the same list or page, on the branch the file keeps.
+14. Commits, a commit's page and the repo's branches are read by the Repos part, so Commits work with the PRs part
+    off.
