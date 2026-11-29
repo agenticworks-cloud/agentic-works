@@ -7,7 +7,7 @@ const path = require('path');
 const { isBranch, createBranchStore, DEFAULT_FILE } = require('../src/branchStore.js');
 assert.strictEqual(DEFAULT_FILE, path.join(os.homedir(), '.config', 'agentic-works', 'repo-branches.json'));
 for (const n of ['main', 'develop', 'release/2026.1', 'feature/a-b_c', 'v1.2.3', 'fix/"q"&<x>']) assert.ok(isBranch(n), n);
-assert.ok(isBranch('a b'), 'only the ASCII space is barred, as in git');
+assert.ok(isBranch('a\u00a0b'), 'only the ASCII space is barred, as in git');
 for (const n of ['', ' ', 'a b', '-x', '/x', 'x/', 'x.', 'a..b', 'a//b', '.x', 'a/.b', 'x.lock', 'a/x.lock/b', 'a@{b',
   'a~1', 'a^', 'a:b', 'a?', 'a*', 'a[b', 'a\\b', 'a\tb', 'x'.repeat(256), 7, null]) assert.ok(!isBranch(n), JSON.stringify(n));
 
@@ -43,5 +43,13 @@ fs.writeFileSync(path.join(dir, 'a-file'), '');
 const blocked = createBranchStore({ file: path.join(dir, 'a-file', 'repo-branches.json') });
 assert.strictEqual(blocked.set('acme/widgets', 'main'), false);
 assert.strictEqual(blocked.get('acme/widgets'), null);
+// a stale temporary file from a crashed process with this pid, left loose: the file written is still 0600
+fs.writeFileSync(file, '{}');
+const stale = `${file}.${process.pid}.tmp`;
+fs.writeFileSync(stale, 'stale');
+fs.chmodSync(stale, 0o644);
+assert.strictEqual(s.set('acme/widgets', 'main'), true);
+assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600, 'a stale temporary file does not lend its mode');
+assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['repo-branches.json'], 'no temporary file left');
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('BRANCH STORE OK');
