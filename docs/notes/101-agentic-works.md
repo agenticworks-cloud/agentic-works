@@ -1137,6 +1137,10 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     title changed under the pointer. In a throwaway VS Code (1.129, Linux) with the pointer on the session list's
     refresh button: the page's tooltip, "Read the lists again", under the button, and no system one. Not tried before
     the release: the Mac.
+- **A VS Code of its own, on Linux — Built (after 1.1.18)** *(Sean, 2026-11-29: "i don't want ppl to lose vscode";
+  "forget about mac for now, let's build it to run enough on ubuntu")*. The website's installer on Linux puts Agentic
+  Works into a VS Code of its own (own settings, extensions and shared-data folders), with a command and an app-launcher
+  icon; the user's own VS Code is not touched. Design: note 107; installer steps: note 102. macOS stays as 1.1.18.
 - **Its own icon, and on the Marketplace — Built (1.1.18).** *(Sean, 2026-11-29: "publish it"; of four drafts, "B")*
   The Marketplace refused 1.1.17: "The extension icon is too similar to an existing icon". Agentic Works used the
   Agents part's icon, which is Perch's, and Perch is listed there already.
