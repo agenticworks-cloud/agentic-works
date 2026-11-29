@@ -502,6 +502,11 @@ with No or anything else, lets Claude carry on.
 The default mode for new tabs is a setting
 (`agents.claude.permissionMode`) and each tab can switch live.
 
+Each workspace of the Repos sidebar also has switches for what a Claude tab may do without asking in its folders
+(edit, run commands, commit, push and the like); they start on, except sending, posting or changing through MCP tools, which keep asking.
+They are set from the shield on a workspace line in the Repos sidebar; see
+[note 108](../../docs/notes/108-permissions.md).
+
 Codex: the SDK runs `codex exec`, which is non-interactive. Approvals
 resolve by policy (`agents.codex.approvalPolicy`) and the sandbox
 (`agents.codex.sandboxMode`). There is no per-command prompt.

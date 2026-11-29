@@ -73,6 +73,10 @@ Linux, then the folders one level under your home folder (`~/code`, `~/Developer
 and your home folder itself when none do or it holds a repo directly. The design, with the reasons behind each rule:
 [docs/notes/101-gannet.md](docs/notes/101-gannet.md).
 
+Each workspace line also has a shield button (shown while the Agents part is on). It opens the workspace's
+**Permissions** tab, where you switch what Claude tabs may do in that workspace's folders without asking; see
+[note 108](../../docs/notes/108-permissions.md).
+
 ## New folders
 
 For a repo that is not on GitHub yet (often a work repo that only the git admins can create), click **Create New
