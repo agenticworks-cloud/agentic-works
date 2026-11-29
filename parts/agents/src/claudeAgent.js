@@ -135,11 +135,12 @@ class ClaudeAgent {
    * behind the card, which runs next. A card Claude Code has taken back (`signal`: its turn was stopped while the card was
    * open) stays on the page; a "no" on it stops nothing, since whatever runs by then is not what it asked about.
    *
-   * The tab's switches answer first (note 108), but never a question, nor an ask Claude Code routes to a person.
+   * The tab's switches answer first (note 108), but never a question, nor while Claude Code says it is in plan (whatever
+   * the tab's own mode says), nor an ask Claude Code routes to a person.
    */
   async _ask(toolName, input, o) {
     const { suggestions, signal } = o;
-    if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function' && !personOnly(o)) {
+    if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function' && this.reportedMode !== 'plan' && !personOnly(o)) {
       let by = null;
       try { by = this.opts.autoAllow(toolName, input, { blockedPath: o.blockedPath }); } catch (_) { /* a failing switch asks, as before */ }
       if (by) { this.emit({ kind: 'allowed', tool: toolName, input, from: by.from }); return { behavior: 'allow', updatedInput: input }; }
@@ -250,6 +251,9 @@ class ClaudeAgent {
     this._taken(m);
     switch (m.type) {
       case 'system':
+        // the mode Claude Code is in, said at its start and at each change: it can enter plan by itself (EnterPlanMode), and
+        // in plan no switch answers (_ask)
+        if ((m.subtype === 'init' || m.subtype === 'status') && typeof m.permissionMode === 'string') this.reportedMode = m.permissionMode;
         if (m.subtype === 'init') { if (m.model) this.emit({ kind: 'model', id: m.model }); }   // the model actually in use, for the tab's tooltip
         else if (m.subtype === 'compact_boundary') this.emit({ kind: 'status', text: 'context compacted' });
         else if (m.subtype === 'session_state_changed') this._state(m.state);

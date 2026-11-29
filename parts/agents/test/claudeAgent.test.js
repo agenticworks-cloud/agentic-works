@@ -225,5 +225,26 @@ const refusals = (async () => {
     await ask({ decisionReasonType: 'workingDir', blockedPath: '/home/lee/.ssh/id_rsa' });
     assert.deepStrictEqual([cards, told], [1, [{ blockedPath: '/home/lee/.ssh/id_rsa' }]], 'answerable: the switches are asked, given the path Claude Code is held up on');
   }
+  // ---- Plan as Claude Code says it (note 108): it can enter plan mode by itself (EnterPlanMode) while the tab still says
+  // Ask, and asks the host about writes there. Its mode, from its init and status messages, keeps every card.
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const P = ClaudeAgent.prototype; let cards = 0;
+    const a = { live: '', waiting: [], running: false, pending: 0, lastCost: null, emit: () => {}, _context() {}, _taken: P._taken, _settle: P._settle, _state: P._state, _stop: async () => {},
+      opts: { askPermission: async () => { cards++; return { decision: 'allow' }; }, autoAllow: () => ({ from: '/git', rows: ['edit'] }) } };
+    const say = (m) => P._onMessage.call(a, m);
+    const edit = () => P._ask.call(a, 'Edit', { file_path: '/git/w/a.js' }, {});
+    say({ type: 'system', subtype: 'init', model: 'claude-x', permissionMode: 'default' });
+    await edit(); assert.strictEqual(cards, 0, 'default: the switch answers');
+    say({ type: 'system', subtype: 'status', status: null, permissionMode: 'plan' });
+    assert.strictEqual(a.reportedMode, 'plan', 'a status message says the mode');
+    await edit(); assert.strictEqual(cards, 1, 'in plan as Claude Code says it: the card, though the switch would allow');
+    say({ type: 'system', subtype: 'status', status: 'compacting' });
+    await edit(); assert.strictEqual(cards, 2, 'a status without a mode leaves it in plan');
+    say({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits' });
+    await edit(); assert.strictEqual(cards, 2, 'out of plan: the switch answers again');
+    const fresh = { opts: a.opts, emit: () => {}, _stop: async () => {}, reportedMode: 'plan' };
+    await P._ask.call(fresh, 'Edit', { file_path: '/git/w/a.js' }, {}); assert.strictEqual(cards, 3, 'an agent Claude Code said is in plan: the card');
+  }
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });
