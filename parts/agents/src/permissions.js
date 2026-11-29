@@ -2,6 +2,7 @@
 // What a workspace's switches allow a Claude tab to do without asking (note 108).
 // Pure rules: no VS Code API, no storage; a host keeps the switches and calls decide().
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROWS = [
@@ -35,14 +36,22 @@ function place(p, realpath) {
   }
 }
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } };
+/** child's path from parent ('' for parent itself), or null when child is not parent or inside it. */
+function inside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? null : rel;
+}
 
 /**
  * The workspace whose switches decide for p, as written in `workspaces`, or null.
  * asDir: p is a tab's working folder (a workspace itself counts); else p is a path a tool names.
+ * home: its own dot folders and Library (~/.ssh, ~/Library/LaunchAgents) are never covered, whichever workspace holds them.
  */
-function coverOf(p, workspaces, { asDir = false, realpath = fs.realpathSync } = {}) {
+function coverOf(p, workspaces, { asDir = false, realpath = fs.realpathSync, home = os.homedir() } = {}) {
   const real = place(p, realpath);
   if (real === null) return null;
+  const own = inside(place(home, realpath) || path.resolve(home), real);
+  if (own) { const first = own.split(path.sep)[0]; if (first.startsWith('.') || first.toLowerCase() === 'library') return null; }
   let best = null;
   for (const w of workspaces) {
     const rw = place(w, realpath);
@@ -114,11 +123,11 @@ function rowsFor(tool, input) {
  * { from, rows } when every needed switch is on in the deciding workspace (answer yes), else null. A path Claude Code
  * says the call is held up on (blockedPath) must be covered too, as a named path, by a workspace with those switches on.
  */
-function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, valuesOf, realpath }) {
+function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, valuesOf, realpath = fs.realpathSync, home = os.homedir() }) {
   if (mode === 'plan') return null;
   const r = rowsFor(tool, input);
   if (!r) return null;
-  const opts = realpath ? { realpath } : {};
+  const opts = { realpath, home };
   const on = w => !!w && r.rows.every(id => valuesOf(w)[id] === true);
   const from = r.path
     ? coverOf(path.resolve(workdir, r.path), workspaces, opts)
