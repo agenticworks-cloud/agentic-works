@@ -103,13 +103,14 @@ assert.ok(op.includes('<div class="hint info">Put newthing under…</div>'));
 assert.ok(op.indexOf('data-i="1"') < op.indexOf('data-path="/w"'), 'under its own row');
 assert.ok(P.workspacesHtml(two, { path: '/git', name: 'n', step: 'owner', owners: [], sel: 0 }).includes('<div class="hint error">'), 'no owner to put it under');
 assert.ok(P.workspacesHtml(two, { path: '/git', name: 'n', step: 'owner', owners: null, sel: 0 }).includes('Loading owners'), 'while they are read');
-// an owner row (not your own account) hides with the eye on hover; nothing else has it
+// an owner row (not your own account) hides with the open eye on hover, as the PRs panel's rows do (Sean, 2026-11-29:
+// "the icon shows as a closed eye, use open eye"); nothing else has it
 const ownerRow = { id: 'o:seanahn:bpmn2', label: 'bpmn2', hasChildren: true, contextValue: 'owner' };
-assert.ok(P.rowHtml(ownerRow, 0, {}).includes(`<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${P.ICONS['eye-closed']}</button></span>`));
+assert.ok(P.rowHtml(ownerRow, 0, {}).includes(`<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${P.ICONS.eye}</button></span>`));
 assert.ok(P.ICONS['eye-closed'].startsWith('<svg'));
 for (const cv of ['account-vscode', 'account-gh', 'repo-remote', 'newfolder', 'group-all']) assert.ok(!P.rowHtml({ id: 'x', label: 'x', contextValue: cv }, 0, {}).includes('hideOwner'), cv);
-// a hidden owner or account comes back with the open eye
-assert.ok(P.rowHtml({ id: 'hidden/h:bpmn2', label: 'bpmn2', contextValue: 'hidden-owner' }, 1, {}).includes(`<button class="act" data-act="show" title="Show Owner">${P.ICONS.eye}</button>`));
+// a hidden owner or account comes back with the closed eye, as a hidden PR does
+assert.ok(P.rowHtml({ id: 'hidden/h:bpmn2', label: 'bpmn2', contextValue: 'hidden-owner' }, 1, {}).includes(`<button class="act" data-act="show" title="Show Owner">${P.ICONS['eye-closed']}</button>`));
 assert.ok(P.rowHtml({ id: 'hidden/a:x', label: 'x', contextValue: 'hidden-account' }, 1, {}).includes('data-act="show" title="Show Account"'));
 assert.ok(P.ICONS.eye.startsWith('<svg') && P.ICONS.eye !== P.ICONS['eye-closed']);
 // until the first rows arrive (and after ⟳), a spinning Loading… row, not an empty tree

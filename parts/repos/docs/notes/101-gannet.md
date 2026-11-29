@@ -410,11 +410,13 @@ GITHUB                               [+ account] [⟳]
   the PRs part's switch is off. It opens the repo's tab in the main window: the repo's open PRs, and a page for
   reading one. *(Sean: "on repo line, can we add one more icon"; the tab, its rules and its later stages are in note
   [106](../../../../docs/notes/106-repo-panel.md))*
-- **Hide Owner** (a closed-eye button on hover, *Sean: "can we have an eye icon instead?"*, or right-click; on an
+- **Hide Owner** (an open-eye button on hover, *Sean: "can we have an eye icon instead?"*; it was a closed eye until
+  *Sean, 2026-11-29: "the icon shows as a closed eye, use open eye"*: the eye says what the row is, as the PRs
+  panel's do; or right-click; on an
   organization or another owner, the rows shown `via <account>`) leaves that owner
   out under every account, matched without case, and adds it to the `repos.hiddenOwners` setting; the
   **Hidden** row brings it back: a last top-level row, shown only when something is hidden, listing the hidden
-  owners and then the hidden accounts as the settings name them, each with an open-eye button (and right-click
+  owners and then the hidden accounts as the settings name them, each with a closed-eye button (and right-click
   Show Owner / Show Account) that takes it out of the setting. *(Sean: "once i hide, there's no way to show it?";
   builder's call: accounts in the same row, since Hide Account had the same gap)* An account's own login is not an owner to hide: **Hide Account** does that. *(Sean: "add
   a way to hide for example bpmn2"; builder's calls on the setting and its scope)*
