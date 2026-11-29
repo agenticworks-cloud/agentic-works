@@ -20,6 +20,7 @@ const { GannetSidebar } = require('./sidebar.js');
 const { createRepoCache } = require('./repoCache.js');
 const { createNewFolders, checkName } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
+const { createPermissionsPanels } = require('./permissionsPanel.js');
 
 let state = null;
 
@@ -53,6 +54,12 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   context.subscriptions.push(panels);
   const workspaces = W.createWorkspaces({ memento: machine, home });
   const listed = () => workspaces.list().filter(W.exists);
+  // a workspace's Permissions tab (note 108): shows and changes its switches through the Agents part's commands
+  const permissions = createPermissionsPanels({
+    vscode, media: vscode.Uri.joinPath(context.extensionUri || vscode.Uri.file(context.extensionPath), 'media'),
+    run: (...a) => vscode.commands.executeCommand(...a), listed, label: (p) => W.labelOf(p, workspaces.list(), home),
+  });
+  context.subscriptions.push(permissions);
   // once per machine, one with no directories yet starts with the folders that hold repos (/git on Linux, and those
   // under home), else home itself
   if (!machine.get('repos.directoriesDefaulted')) {
@@ -349,6 +356,9 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     'gannet.openUrl': (url) => url && vscode.env.openExternal(vscode.Uri.parse(String(url))),
     // for the repo line's button and the PRs part: { repo, account, number? }, checked by the panels
     'gannet.openRepoPanel': (spec) => panels.open(spec),
+    // the listed workspaces that exist, for the Agents part; and the shield's tab: { path }, checked by the panels
+    'gannet.workspaces': () => listed(),
+    'gannet.openPermissions': (spec) => permissions.open(spec),
   };
 
   context.subscriptions.push(
