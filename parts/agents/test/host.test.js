@@ -3354,18 +3354,41 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // ---- the lock is for the tab's own group. A tab is active as soon as it is made, before VS Code has put it in a group
+  // and the tab API has been told; the group the API calls active is still the one from before, and the lock goes to the
+  // group VS Code has active when it runs the command. Sean's first run (2026-11-29): a Claude tab opened from Get
+  // started, the Claude group being the one last seen active, locked Get started's group; closed, it stayed empty and
+  // locked, and a Teams chat opened past it into a third column
+  {
+    const perchTab = (label) => ({ label, input: { viewType: 'mainThreadWebview-perch.session' } });
+    const locks = (m) => m.ui.executed.filter((c) => c === 'workbench.action.lockEditorGroup').length;
+    const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
+    const earlier = perchTab('Earlier');
+    m.ui.group = () => ({ viewColumn: 2, activeTab: earlier, tabs: [earlier] });
+    await m.commands['perch.newClaude'](); await flush();
+    assert.strictEqual(locks(m), 0, 'not while the tab API has yet to show the new tab active in its group');
+    const mine = perchTab(m.ui.panels[0].title);
+    m.ui.group = () => ({ viewColumn: 2, activeTab: mine, tabs: [earlier, mine] });
+    m.ui.panels[0].show(true, true); await flush();
+    assert.strictEqual(locks(m), 1, 'once it does');
+    m.ui.group = () => ({ viewColumn: 1, activeTab: mine, tabs: [mine] });
+    m.ui.panels[0].show(true, true); await flush();
+    assert.strictEqual(locks(m), 1, 'nor when the active group is in another column than the tab');
+    m.perch.dispose();
+  }
+
   // ---- a group of sessions only is locked, so a file opened from the Explorer goes to the group beside it
   {
     const perchTab = (label) => ({ label, input: { viewType: 'mainThreadWebview-perch.session' } }), file = { label: 'a.js', input: { uri: {} } };
     const locks = (m) => m.ui.executed.filter((c) => c === 'workbench.action.lockEditorGroup').length;
     const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
-    m.ui.group = () => ({ viewColumn: 2, tabs: [perchTab('Claude 1')] });
+    m.ui.group = () => ({ viewColumn: 2, activeTab: perchTab('Claude 1'), tabs: [perchTab('Claude 1')] });
     await m.commands['perch.newClaude'](); await flush();
     assert.strictEqual(locks(m), 1, 'locked when its first session opens');
-    m.ui.group = () => ({ viewColumn: 2, tabs: [perchTab('Claude 1'), file] });
+    m.ui.group = () => ({ viewColumn: 2, activeTab: perchTab('Claude 1'), tabs: [perchTab('Claude 1'), file] });
     m.ui.panels[0].show(true, true); await flush();
     assert.strictEqual(locks(m), 1, 'a group the user keeps files in as well is left as it is');
-    m.ui.group = () => ({ viewColumn: 2, tabs: [perchTab('Claude 1'), perchTab('Codex 1')] });
+    m.ui.group = () => ({ viewColumn: 2, activeTab: perchTab('Claude 1'), tabs: [perchTab('Claude 1'), perchTab('Codex 1')] });
     m.ui.panels[0].show(true, false); await flush(); assert.strictEqual(locks(m), 1, 'shown but not focused: the active group is another');
     m.ui.panels[0].show(true, true); await flush(); assert.strictEqual(locks(m), 2, 'and a group brought back after a reload is locked when it is next used');
     m.changeConfig({ lockGroup: false }); m.ui.panels[0].show(true, true); await flush();
