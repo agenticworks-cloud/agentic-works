@@ -1,7 +1,7 @@
 'use strict';
 // The GitHub REST client: paging, folder listings, raw files, and how GitHub's errors are told apart.
 const assert = require('assert');
-const { createClient, GitHubError, encodePath } = require('../src/github.js');
+const { createClient, GitHubError, encodePath, wordsOf } = require('../src/github.js');
 
 const TOKEN = 'ghp_secret_test_token';
 
@@ -122,6 +122,33 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.ok(fetch.calls[0].url.startsWith('https://api.github.com/user/orgs?per_page=100'), fetch.calls[0].url);
     const e = await rejects(createClient({ fetch: fakeFetch(() => response(401, { message: 'Bad credentials' })), token: async () => TOKEN }).listOrgs());
     assert.strictEqual(e.kind, 'auth');
+  }
+  {
+    const f = fakeFetch(() => response(200, apiRepo(1)));
+    assert.strictEqual((await createClient({ fetch: f, token: async () => TOKEN }).getRepo('acme', 'widgets')).defaultBranch, 'main');
+    assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets');
+  }
+  {
+    const f = fakeFetch((url) => (url.endsWith('/branches/release/2026.1') ? response(200, { name: 'release/2026.1' })
+      : url.endsWith('/branches/old') ? response(200, { name: 'trunk' }) : response(404, { message: 'Branch not found' })));
+    const c = createClient({ fetch: f, token: async () => TOKEN });
+    assert.strictEqual(await c.hasBranch('acme', 'widgets', 'release/2026.1'), true);
+    assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets/branches/release/2026.1', 'the slash kept');
+    assert.strictEqual(await c.hasBranch('acme', 'widgets', 'gone'), false);
+    assert.strictEqual(await c.hasBranch('acme', 'widgets', 'old'), false, 'renamed: GitHub answered with another branch');
+    assert.strictEqual((await rejects(createClient({ fetch: fakeFetch(() => response(500, { message: 'boom' })), token: async () => TOKEN })
+      .hasBranch('acme', 'widgets', 'main'))).kind, 'other');
+  }
+  {
+    const W = (e) => wordsOf(e, { repo: 'acme/widgets', account: 'lee' });
+    assert.deepStrictEqual(W(new GitHubError('auth', 401, 'x')), { kind: 'noLogin', message: 'This tab reads GitHub with gh. Sign in with `gh auth login` as lee.' });
+    const sso = 'https://github.com/orgs/acme/sso?authorization_request=1';
+    assert.deepStrictEqual(W(new GitHubError('sso', 403, 'x', { ssoUrl: sso })), { kind: 'sso', message: 'acme needs SSO authorization.', url: sso });
+    assert.match(W(new GitHubError('rate', 403, 'x', { retryAt: new Date(Date.now() + 3600e3) })).message, /^GitHub's limit is used up; it resets at \d{1,2}:\d{2}/);
+    assert.deepStrictEqual(W(new GitHubError('rate', 429, 'x')), { kind: 'rate', message: "GitHub's limit is used up; try again later." });
+    assert.deepStrictEqual(W(new GitHubError('empty', 409, 'x')), { kind: 'empty', message: 'acme/widgets has no commits yet.' });
+    assert.deepStrictEqual(W(new GitHubError('notFound', 404, 'x')), { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' });
+    assert.deepStrictEqual(W(new GitHubError('other', 0, 'Could not reach GitHub: down')), { kind: 'other', message: 'Could not reach GitHub: down' });
   }
   console.log('GITHUB OK');
 })().catch((e) => { console.error(e); process.exit(1); });

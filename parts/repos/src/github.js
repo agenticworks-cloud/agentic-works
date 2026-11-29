@@ -70,7 +70,23 @@ function createClient({ fetch, token }) {
     return res;
   }
 
+  const repoUrl = (owner, repo) => `${API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
   return {
+    /** One repo, with its default branch. */
+    async getRepo(owner, repo) {
+      return mapRepo(await (await get(repoUrl(owner, repo))).json());
+    },
+    /** Whether the repo has a branch named exactly `name`: false on a 404, or when GitHub answers with another name (a rename). */
+    async hasBranch(owner, repo, name) {
+      try {
+        const body = await (await get(`${repoUrl(owner, repo)}/branches/${encodePath(name)}`)).json();
+        return !!body && body.name === name;
+      } catch (e) {
+        if (e.kind === 'notFound') return false;
+        throw e;
+      }
+    },
     async listRepos({ sort = 'full_name', max = Infinity } = {}) {
       const out = [];
       let url = `${API}/user/repos?affiliation=owner,collaborator,organization_member&per_page=100&sort=${sort}`;
@@ -113,4 +129,20 @@ function createClient({ fetch, token }) {
   };
 }
 
-module.exports = { createClient, GitHubError, encodePath, LISTING_LIMIT };
+/** A GitHub error in the words a tab shows: { kind, message, url? }. `repo` is 'owner/name'; `account` is the login reading it. */
+function wordsOf(e, { repo, account }) {
+  const owner = String(repo).split('/')[0];
+  switch (e && e.kind) {
+    case 'auth': return { kind: 'noLogin', message: `This tab reads GitHub with gh. Sign in with \`gh auth login\` as ${account}.` };
+    case 'sso': return { kind: 'sso', message: `${owner} needs SSO authorization.`, url: e.ssoUrl };
+    case 'rate': {
+      const at = e.retryAt instanceof Date && !isNaN(e.retryAt) ? e.retryAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+      return { kind: 'rate', message: at ? `GitHub's limit is used up; it resets at ${at}.` : "GitHub's limit is used up; try again later." };
+    }
+    case 'empty': return { kind: 'empty', message: `${repo} has no commits yet.` };
+    case 'notFound': return { kind: 'notFound', message: `GitHub has no ${repo} that ${account} can read.` };
+    default: return { kind: 'other', message: e && e.message ? String(e.message) : 'GitHub could not be read.' };
+  }
+}
+
+module.exports = { createClient, GitHubError, encodePath, wordsOf, LISTING_LIMIT };
