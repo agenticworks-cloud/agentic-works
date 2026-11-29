@@ -175,11 +175,13 @@ function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, value
 /** One line for the transcript: what was let through and by which workspace. */
 function describeAllowed(tool, input, from, home) {
   input = input || {};
-  const tilde = s => s === home ? '~' : s.startsWith(home + '/') ? '~' + s.slice(home.length) : s;
+  const tilde = s => !home ? s : s === home ? '~' : s.startsWith(home + '/') ? '~' + s.slice(home.length) : s;
+  // in a command, home only where it is a whole path prefix: not /home/leeann, nor /mnt/home/lee, for home /home/lee
+  const prefix = home && new RegExp(`(^|[^\\w.~+@%/-])${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\w.~+@%-])`, 'g');
   let target = input.file_path || input.notebook_path || input.path;
   if (target) target = tilde(target);
   else if (input.command) {
-    const c = String(input.command).split(home).join('~');
+    const c = prefix ? String(input.command).replace(prefix, '$1~') : String(input.command);
     target = c.length > 60 ? c.slice(0, 60) + '…' : c;
   } else target = input.url || input.query || '';
   return `${tool}${target ? ' ' + target : ''} — allowed (${tilde(from)})`;

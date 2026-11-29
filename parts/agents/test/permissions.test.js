@@ -173,6 +173,11 @@ assert.strictEqual(P.describeAllowed('Edit', { file_path: `${H}/code/widgets/a.j
 assert.strictEqual(P.describeAllowed('Bash', { command: 'x'.repeat(70) }, H, H), `Bash ${'x'.repeat(60)}… — allowed (~)`);
 assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://a.test/' }, H, H), 'WebFetch https://a.test/ — allowed (~)');
 assert.strictEqual(P.describeAllowed('Task', {}, H, H), 'Task — allowed (~)');
+// home is ~ only where it is a whole path prefix
+assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /home/leeann && cat /home/lee/x "/home/lee" /mnt/home/lee/y' }, '/home/lee/code', '/home/lee'),
+  'Bash ls /home/leeann && cat ~/x "~" /mnt/home/lee/y — allowed (~/code)');
+assert.strictEqual(P.describeAllowed('Read', { file_path: '/home/leeann/a.txt' }, '/home/leeann', '/home/lee'), 'Read /home/leeann/a.txt — allowed (/home/leeann)');
+assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'Bash ls /a — allowed (/a)', 'no home: nothing replaced');
 
 // the host: the switches and the workspaces (note 108)
 (async () => {
