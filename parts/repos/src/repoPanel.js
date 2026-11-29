@@ -14,6 +14,8 @@ const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;   // as the PRs part checks the
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const MAX_NUMBER = 2147483647;
 const FRESH_MS = 60 * 1000;   // ← PRs reads the list again when the last reading is older than this, and so does a tab what it shows
+const SETTLE_MS = 10 * 1000;   // ← how soon a tab reads again a PR whose merge state GitHub has not yet worked out
+const SETTLE_TRIES = 3;        // ← how many times running; then it is read by the minute
 const LIST = Object.freeze({ kind: 'list' });
 const READING = Object.freeze({ kind: 'reading' });
 const NOT_RUNNING = Object.freeze({ kind: 'notRunning', message: 'The PRs part is not running.' });
@@ -24,6 +26,17 @@ const isRepo = (r) => typeof r === 'string' && REPO.test(r);
 const isAccount = (a) => typeof a === 'string' && ACCOUNT.test(a);
 const isNumber = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_NUMBER;
 const sameWant = (a, b) => a.kind === b.kind && a.number === b.number;
+const nameOf = (repo) => repo.slice(repo.indexOf('/') + 1);   // widgets, of acme/widgets
+
+/**
+ * Whether what an answer shows is about to change: a PR whose merge state GitHub has not yet worked out (the PRs part's
+ * `settling`). Of a PR's page, the line it shows: the PRs panel's, for a PR the panel tracks.
+ */
+function settlingIn(r, pull) {
+  if (!r.ok) return false;
+  if (pull) { const shown = r.page.tracked || r.page.line; return !!(shown && shown.settling === true); }
+  return r.pulls.some((p) => p && typeof p === 'object' && p.state && p.state.settling === true);
+}
 
 /**
  * Where a repo's tab opens: the active group's column when it is not for chats; else the lowest column that is not;
@@ -67,8 +80,9 @@ function errorOf(e) {
  * @param o.local           the checkouts (createLocalRepos), for the header's place and the copy chooser
  * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part to start
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
+ * @param o.settleMs        how soon a PR whose merge state GitHub has not yet worked out is read again
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, restoreWaitMs = 10000, pollMs = FRESH_MS }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
@@ -85,6 +99,26 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     save(all);
   };
   const keptAccount = (key) => { const a = kept()[key]; return isAccount(a) ? a : null; };
+
+  // the repos with a tab here, open or kept for after a reload, in lower case
+  const withTabs = () => [...new Set([...Object.keys(kept()), ...tabs.keys()])];
+  /**
+   * The tab's name: the repo's name alone (Sean, 2026-11-29: "show just the repo name"), or with its owner while
+   * another repo of that name has a tab here, a fork and its own say, as VS Code names two files of the same name.
+   */
+  function titleOf(repo) {
+    const key = repo.toLowerCase();
+    return withTabs().some((k) => k !== key && nameOf(k) === nameOf(key)) ? repo : nameOf(repo);
+  }
+  const retitle = () => { for (const tab of tabs.values()) if (!tab.disposed) tab.panel.title = titleOf(tab.repo); };
+  /** The repo, in lower case, a tab of ours is named for: by its owner and name, or by its name when one repo here has it. */
+  function keyOfTitle(label) {
+    if (typeof label !== 'string') return null;
+    const l = label.toLowerCase();
+    if (l.includes('/')) return l;   // as tabs were named before
+    const found = withTabs().filter((k) => nameOf(k) === l);
+    return found.length === 1 ? found[0] : null;
+  }
 
   function copiesOf(repo) {
     try { return local.checkoutsOf(repo).map((c) => c && c.path).filter((p) => typeof p === 'string' && p !== ''); } catch (_) { return []; }
@@ -128,6 +162,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
       const seq = ++tab.seq;
       const moved = !sameWant(tab.want, want);
       tab.want = want;
+      if (moved) tab.settles = 0;
       if (!tab.account) { draw(tab, { kind: 'error', error: NO_ACCOUNT }); return; }
       if (moved || !tab.view) draw(tab, READING);
       const pull = want.kind === 'pull';
@@ -141,25 +176,44 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
       }
       if (!live()) return;
       tab.readAt = Date.now();
+      const settling = settlingIn(r, pull);
       if (!r.ok) draw(tab, pull ? { kind: 'error', error: r.error, number: want.number } : { kind: 'error', error: r.error });
       else if (pull) draw(tab, { kind: 'pull', page: cleanPage(r.page), login: tab.account, busy: busyFor(tab, want.number) });
       else {
         const pulls = r.pulls.filter((x) => x && typeof x === 'object');
         const body = { kind: 'list', pulls, total: Number.isFinite(r.total) ? r.total : pulls.length, login: tab.account };
-        tab.list = { body, at: Date.now() };
+        tab.list = { body, at: Date.now(), settling };
         draw(tab, body);
       }
+      settleNext(tab, settling);
     } catch (_) { /* a reading never breaks the tab */ } finally { tab.reading--; }
   }
 
   /**
+   * After a reading: what shows a PR whose merge state GitHub has not yet worked out (it says UNKNOWN for a while after
+   * the base branch moves) is read again 10 s on, three times running at most, then left to the minute (Sean,
+   * 2026-11-29: #451's spinner, with no check running). A reading with no such PR counts from nought again, and so does
+   * another view. The time may come with the tab hidden or busy: it is then read once it can be.
+   */
+  function settleNext(tab, settling) {
+    clearTimeout(tab.settleTimer);
+    tab.settleTimer = null;
+    tab.settleDue = false;
+    tab.settles = settling ? tab.settles + 1 : 0;
+    if (!settling || tab.settles > SETTLE_TRIES) return;
+    tab.settleTimer = setTimeout(() => { tab.settleTimer = null; tab.settleDue = true; refreshIfStale(tab); }, settleMs);
+    if (tab.settleTimer.unref) tab.settleTimer.unref();
+  }
+
+  /**
    * What the tab shows is read again once it is over a minute old and the tab is in view (Sean, 2026-11-29: a merged PR
-   * stayed in the list): when the tab is shown again, when its repo's button is clicked, and by the minute. Not while
-   * a reading or a reason link is under way, and not before a first reading has drawn.
+   * stayed in the list): when the tab is shown again, when its repo's button is clicked, and by the minute; and once
+   * settleNext's time has come. Not while a reading or a reason link is under way, and not before a first reading has
+   * drawn.
    */
   function refreshIfStale(tab) {
     if (stopped || tab.disposed || !tab.panel.visible || tab.acting || tab.reading || tab.readAt === null) return;
-    if (Date.now() - tab.readAt > FRESH_MS) read(tab, tab.want);
+    if (tab.settleDue || Date.now() - tab.readAt > FRESH_MS) read(tab, tab.want);
   }
 
   /** The PR on screen, for the reason link and its chat: the one drawn, never one a message names. */
@@ -205,8 +259,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
       switch (m.type) {
         case 'ready': if (tab.view) draw(tab, tab.view.body); else await read(tab, tab.want); return;
         case 'refresh': await read(tab, tab.want); return;
-        case 'list':
-          if (tab.list && Date.now() - tab.list.at <= FRESH_MS) { tab.seq++; tab.want = LIST; tab.readAt = tab.list.at; draw(tab, tab.list.body); } else await read(tab, LIST);
+        case 'list':   // the list as last read, unless it is old or GitHub was still working out a PR on it
+          if (tab.list && !tab.list.settling && Date.now() - tab.list.at <= FRESH_MS) {
+            tab.seq++; tab.want = LIST; tab.readAt = tab.list.at; settleNext(tab, false); draw(tab, tab.list.body);
+          } else await read(tab, LIST);
           return;
         case 'pull': if (isNumber(m.number)) await read(tab, { kind: 'pull', number: m.number }); return;
         case 'act': await act(tab, m.which); return;
@@ -246,9 +302,12 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
   }
 
   function attach(panel, repo, account) {
-    const tab = { key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, copy: 0, list: null, acting: null, disposed: false, reading: 0, readAt: null };
+    const tab = {
+      key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, copy: 0, list: null, acting: null, disposed: false,
+      reading: 0, readAt: null, settles: 0, settleTimer: null, settleDue: false,
+    };
     tabs.set(tab.key, tab);
-    panel.title = repo;
+    retitle();
     panel.iconPath = icon;
     panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
     panel.webview.html = htmlFor(panel.webview);
@@ -256,8 +315,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     panel.onDidChangeViewState(() => { if (panel.visible) refreshIfStale(tab); });
     panel.onDidDispose(() => {
       tab.disposed = true;
+      clearTimeout(tab.settleTimer);
       if (tabs.get(tab.key) === tab) tabs.delete(tab.key);
-      if (!stopped) forget(tab.key);   // closed by hand; a tab that goes with the window comes back after a reload
+      if (!stopped) { forget(tab.key); retitle(); }   // closed by hand; a tab that goes with the window comes back after a reload
     });
     return tab;
   }
@@ -278,7 +338,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     const tg = vscode.window.tabGroups;
     const found = [];
     for (const g of (tg && tg.all) || []) {
-      for (const t of g.tabs || []) if (ours(t) && typeof t.label === 'string' && t.label.toLowerCase() === key) found.push({ tab: t, column: g.viewColumn });
+      for (const t of g.tabs || []) if (ours(t) && keyOfTitle(t.label) === key) found.push({ tab: t, column: g.viewColumn });
     }
     return found;
   }
@@ -304,7 +364,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     }
     const old = unshown(key);
     const column = old.length ? old[0].column : pickColumn(groups());
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, spec.repo, column === 'beside' ? vscode.ViewColumn.Beside : column,
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, titleOf(spec.repo), column === 'beside' ? vscode.ViewColumn.Beside : column,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
     keep(key, spec.account);
     read(attach(panel, spec.repo, spec.account), want || LIST);
@@ -330,9 +390,12 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
   const tabGroups = vscode.window.tabGroups;
   const watch = tabGroups && typeof tabGroups.onDidChangeTabs === 'function' ? tabGroups.onDidChangeTabs((ev) => {
     if (stopped) return;
+    let forgot = false;
     for (const t of (ev && Array.isArray(ev.closed) && ev.closed) || []) {
-      if (ours(t) && typeof t.label === 'string' && !tabs.has(t.label.toLowerCase())) forget(t.label.toLowerCase());
+      const key = ours(t) ? keyOfTitle(t.label) : null;
+      if (key && !tabs.has(key) && Object.prototype.hasOwnProperty.call(kept(), key)) { forget(key); forgot = true; }
     }
+    if (forgot) retitle();
   }) : null;
 
   const poll = setInterval(() => { for (const tab of tabs.values()) refreshIfStale(tab); }, pollMs);
@@ -351,6 +414,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
       if (switchingOff) for (const tab of [...tabs.values()]) tab.panel.dispose();
       stopped = true;
       clearInterval(poll);
+      for (const tab of tabs.values()) clearTimeout(tab.settleTimer);
       registration.dispose();
       if (watch) watch.dispose();
     },

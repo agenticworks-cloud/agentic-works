@@ -114,7 +114,7 @@ async function until(what, ok) {
   assert.strictEqual(rec.panels.length, 1);
   const p = rec.panels[0];
   assert.strictEqual(p.viewType, 'gannet.repo');
-  assert.strictEqual(p.title, 'acme/widgets');
+  assert.strictEqual(p.title, 'widgets', 'the repo\'s name alone (Sean, 2026-11-29: "show just the repo name")');
   assert.strictEqual(p.showOptions, 1, 'beside the files, not among the chats');
   assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], ['/ext/repos/media/cat-light.svg', '/ext/repos/media/cat-dark.svg']);
   assert.strictEqual(p.options.enableScripts, true);
@@ -390,8 +390,40 @@ async function until(what, ok) {
     inst.dispose();
   }
 
+  // two repos of the same name, a fork and its own say: while both have a tab here, open or kept, both tabs carry the
+  // owner too, as VS Code names two files of the same name
+  {
+    const workspaceState = makeMemento();
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const a = rec.panels.at(-1);
+    assert.strictEqual(a.title, 'widgets');
+    await inst.open({ repo: 'Lee/Widgets', account: 'lee' });
+    const b = rec.panels.at(-1);
+    assert.deepStrictEqual([a.title, b.title], ['acme/widgets', 'Lee/Widgets']);
+    await tick();
+    b.dispose();
+    assert.strictEqual(a.title, 'widgets', 'the other one closed');
+    inst.dispose(); a.dispose();
+    const another = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'lee/widgets': 'lee' } }), local });
+    await another.open({ repo: 'acme/widgets', account: 'lee' });
+    assert.strictEqual(rec.panels.at(-1).title, 'acme/widgets', 'one kept for after a reload counts');
+    await tick();
+    another.dispose(); rec.panels.at(-1).dispose();
+  }
+
   // a tab VS Code brings back after a reload but has not shown has no page, so no dispose tells of its closing: the tab
-  // groups do, and its account goes. A second tab's closing, or one after the part stops, keeps the account.
+  // groups do, and its account goes. A second tab's closing, or one after the part stops, keeps the account. Such a
+  // tab is known by its title: the repo's name alone, which tells the repo when only one kept has it, or with its owner
+  {
+    const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina', 'acme/gears': 'lee', 'lee/gears': 'lee' } });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const tab = (label) => ({ label, input: { viewType: 'mainThreadWebview-gannet.repo' } });
+    vs._closeTabs([tab('Widgets'), tab('gears')]);
+    await tick();
+    assert.deepStrictEqual(workspaceState.get('gannet.repoTabs.v1'), { 'acme/gears': 'lee', 'lee/gears': 'lee' }, 'gears could be either');
+    inst.dispose();
+  }
   {
     const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina', 'acme/gears': 'lee' } });
     const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
@@ -412,12 +444,12 @@ async function until(what, ok) {
 
   // after a reload a repo's tab VS Code has not shown yet has no page: opening the repo puts its one tab in that tab's
   // group and closes the old one, rather than a second tab that would close itself once clicked (note 106: "One tab
-  // per repo")
-  {
+  // per repo"). The old tab is named as tabs are now, or with the owner, as they were before.
+  for (const label of ['Widgets', 'Acme/Widgets']) {
     const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina' } });
     const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
-    const repoTab = (label) => ({ label, input: { viewType: 'mainThreadWebview-gannet.repo' } });
-    const unshown = repoTab('Acme/Widgets'), gears = repoTab('acme/gears');
+    const repoTab = (l) => ({ label: l, input: { viewType: 'mainThreadWebview-gannet.repo' } });
+    const unshown = repoTab(label), gears = repoTab('acme/gears');
     vs.window.tabGroups.all = [
       { viewColumn: 1, isActive: true, tabs: [{ input: { uri: Uri.file(path.join(WIDGETS, 'README.md')) } }] },
       { viewColumn: 3, isActive: false, tabs: [gears, { input: { viewType: CHAT } }, unshown] },
@@ -531,6 +563,81 @@ async function until(what, ok) {
       assert.deepStrictEqual(calls, [], 'stopped: not read');
       q.dispose();
     } finally { Date.now = realNow; }
+  }
+
+  // a PR GitHub has not yet worked out the merge state of is read again 10 s on, three times running at most, while the
+  // tab is in view; after that it is left to the minute (Sean, 2026-11-29: "PR 451 is not running any github action
+  // atm, why does it show the spinner?": GitHub had not yet worked out whether #451 could merge when the tab read it)
+  {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const SETTLING = { text: 'waiting for GitHub', dot: 'running', settling: true };
+    const listOf = (state) => ({ ok: true, total: 1, pulls: [{ ...PULLS.pulls[1], state }] });
+    const pageWith = (spec, o) => { const r = pageOf(spec); r.page = { ...r.page, ...o }; return r; };
+    const fresh = () => createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, pollMs: 1e9, settleMs: 20 });
+    async function opened(inst) {
+      const made = rec.panels.length;
+      await inst.open({ repo: 'acme/widgets', account: 'lee' });
+      const panel = rec.panels[made];
+      await until('the list', () => posts(panel).length && body(panel).kind === 'list');
+      return panel;
+    }
+
+    // settled on the next reading: nothing more
+    reset(); calls.length = 0;
+    let n = 0;
+    answers.repoPulls = async () => listOf(++n === 1 ? SETTLING : { text: 'update branch', dot: 'red' });
+    let inst = fresh();
+    let p = await opened(inst);
+    await until('settled', () => body(p).pulls[0].state.text === 'update branch');
+    await wait(80);
+    assert.strictEqual(calls.length, 2, 'settled: not read again');
+    inst.dispose(); p.dispose();
+
+    // never settled: three more readings, then none till the minute
+    reset(); calls.length = 0;
+    answers.repoPulls = async () => listOf(SETTLING);
+    inst = fresh();
+    p = await opened(inst);
+    await until('three more readings', () => calls.length === 4);
+    await wait(80);
+    assert.strictEqual(calls.length, 4, 'three times running, then left to the minute');
+
+    // another view counts again: a PR's page, and of a PR the panel tracks, the panel's line, which is what it shows
+    const pageReads = async (number, o, many) => {
+      calls.length = 0;
+      answers.pullPage = async (spec) => pageWith(spec, o);
+      send(p, { type: 'pull', number });
+      await until(`PR #${number} read`, () => calls.length === many);
+      await wait(80);
+      assert.deepStrictEqual(calls.map(([name, spec]) => `${name} ${spec.number}`), Array(many).fill(`pullPage ${number}`));
+    };
+    await pageReads(45, { tracked: null, line: SETTLING }, 4);
+    await pageReads(46, { tracked: { ...pageOf({ number: 46 }).page.tracked, settling: true } }, 4);
+    await pageReads(47, { line: SETTLING }, 1);   // the panel's line is settled
+
+    // back to a list that was still settling: read again, not drawn from memory, and counted again
+    calls.length = 0;
+    send(p, { type: 'list' });
+    await until('the list read again', () => calls.length === 4);
+    await wait(80);
+    assert.deepStrictEqual(calls.map(([name]) => name), Array(4).fill('repoPulls'));
+    inst.dispose(); p.dispose();
+
+    // hidden when its time comes: read once it is shown again; and not once the part stops
+    reset(); calls.length = 0;
+    answers.repoPulls = async () => listOf(SETTLING);
+    inst = fresh();
+    p = await opened(inst);
+    p._setVisible(false);
+    calls.length = 0;
+    await wait(80);
+    assert.deepStrictEqual(calls, [], 'hidden: not read');
+    p._setVisible(true);
+    await until('read on being shown', () => calls.length === 1);
+    await tick();
+    inst.dispose(); calls.length = 0; await wait(80);
+    assert.deepStrictEqual(calls, [], 'stopped: not read');
+    p.dispose();
   }
 
   fs.rmSync(root, { recursive: true, force: true });
