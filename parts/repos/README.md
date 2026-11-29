@@ -32,9 +32,9 @@ REPOS                                [+ account] [⟳]
 - **Owners.** Each account you are signed in to, each organization it belongs to, and every other owner it can
   reach repos of (shown `via <account>`) is a top-level row. Organizations start expanded; an account that belongs
   to organizations starts collapsed. **+** adds a VS Code account; **Hide Account** (right-click an account) keeps
-  one out of the list and never signs anything out; **Hide Owner** (the eye on hover, or right-click, on an organization or a `via` owner)
+  one out of the list and never signs anything out; **Hide Owner** (the open eye on hover, or right-click, on an organization or a `via` owner)
   keeps that owner out. Whatever you hid is listed under **Hidden**, the last row (only when something is
-  hidden); the open eye on one shows it again.
+  hidden); the closed eye on one shows it again. The eye says what the row is, as on the PRs panel's rows.
 - **Recent repos.** Under an owner come up to 10 repos: the ones you opened or checked out in Gannet first, then
   the ones checked out on this machine, most recently worked on first (the last commit, checkout, pull or staging
   in that checkout), then GitHub's recently pushed. Then **...**, the row with two cats: all the repos of that

@@ -429,8 +429,20 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   Confluence, with Source Control, Run and Debug, Testing and the Claude Code and Codex icons hidden *(Sean,
   2026-11-23)*. Which icons show is not a setting: it is VS Code's UI state (`workbench.activity.pinnedViewlets2`
   in `User/globalStorage/state.vscdb`), which no extension can change for another, so the installer writes it
-  before VS Code first starts, hidden rather than removed. Public, so nothing company-specific; a company's
-  installer stays a separate layer on top.
+  before VS Code first starts, hidden rather than removed. The panel's Debug Console tab is hidden the same way, in
+  the same write *(Sean, 2026-11-29)*. Public, so nothing company-specific; a company's installer stays a separate
+  layer on top.
+
+  Those icons sit far apart since VS Code 1.148, which is VS Code's look, not Agentic Works' *(Sean, 2026-11-29: "the
+  icons in activity bar, why are they so spaced between them?")*. Its Modern UI (`workbench.experimental.modernUI`,
+  on by default, and turned on in both of Sean's VS Codes by VS Code's experiment service) draws an activity bar on
+  top as tabs joined to the side bar, its default "connected" tab style: each icon a tab 36 px wide
+  (`--vscode-spacing-size360`) with 10 px either side of the icon, a divider between tabs, the chosen one raised. The
+  classic top bar gave each 26 px and no dividers. Measured at a 1.25 display scale: about 54 screen pixels from one
+  icon to the next, some 43 px before scaling. Left as it is *(Sean: "leave it there, just document")*: the installer
+  sets neither of the two settings that tighten it, `"workbench.experimental.modernUIEditorTabStyle": "pill"` (28 px
+  each and no dividers, by VS Code's CSS; editor tabs become rounded pills too) or `"workbench.experimental.modernUI":
+  false` (the classic look throughout; an experimental setting, which a later VS Code may drop).
 
 - **Stronger links** through shared services in `src/` (see *Links between parts, for now*).
 - **Teams: a company's own Microsoft app — Built (0.3.0)** *(Sean, 2026-11-24; design below, then what was built)*. Both of chirp's sign-ins, the

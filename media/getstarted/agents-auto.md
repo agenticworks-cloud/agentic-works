@@ -7,5 +7,5 @@ you allow it, and keeps its history across reloads.
 If you close the tab, or it doesn't open, **Open Claude Tab** opens it again.
 
 - More tabs: the **Perch** view in the activity bar, or **Agents: New Claude Tab** and **Agents: New Codex Tab** in
-  the Command Palette. The Perch view also lists your past sessions.
+  the Command Palette. The AI view also lists your past sessions.
 - Each tab's footer shows the way it runs and the usage left, and can switch it.

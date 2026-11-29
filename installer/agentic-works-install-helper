@@ -65,6 +65,12 @@ HIDDEN_VIEWLETS = [
 HIDDEN_COMMANDS_KEY = "menu.hiddenCommands"
 HIDDEN_TITLE_COMMANDS = ["claude-vscode.editor.openLast", "claude-vscode.terminal.open", "chatgpt.openSidebar"]
 
+# The panel's Debug Console tab (Sean, 2026-11-29), as Run and Debug's icon is hidden above. Hidden as a right-click on
+# the tab would: VS Code keeps the panel's tabs in state.vscdb as it keeps the activity bar's icons (the same composite
+# bar, under another key), unpinned ones hidden and those it doesn't list shown; there is no setting for it.
+PANELS_KEY = "workbench.panel.pinnedPanels"
+HIDDEN_PANELS = ["workbench.panel.repl"]
+
 
 def hidden_commands(value: Optional[str]) -> Optional[str]:
     """menu.hiddenCommands with the vendor title buttons added to EditorTitle; None when the value isn't such JSON."""
@@ -77,6 +83,18 @@ def hidden_commands(value: Optional[str]) -> Optional[str]:
     title = data.get("EditorTitle", [])
     data["EditorTitle"] = title + [c for c in HIDDEN_TITLE_COMMANDS if c not in title]
     return json.dumps(data)
+
+
+def hidden_panels(value: Optional[str]) -> Optional[str]:
+    """workbench.panel.pinnedPanels with Debug Console hidden, other entries kept; None when the value isn't such JSON."""
+    try:
+        data = json.loads(value) if value else []
+    except ValueError:
+        return None
+    if not isinstance(data, list):
+        return None
+    kept = [e for e in data if not (isinstance(e, dict) and e.get("id") in HIDDEN_PANELS)]
+    return json.dumps(kept + [{"id": pid, "pinned": False, "visible": False} for pid in HIDDEN_PANELS])
 
 
 def user_dir() -> Path:
@@ -570,8 +588,8 @@ def maximize_first_window(storage: Path) -> None:
 
 
 def cmd_vscode_layout(_args: argparse.Namespace) -> int:
-    """Write the activity-bar layout once, recorded in the same transaction; later runs, and a VS Code that
-    already has a layout, are left alone."""
+    """Write the activity-bar layout, the hidden title-bar buttons and the panel's hidden tab once, recorded in the
+    same transaction; later runs, and a VS Code that already has a layout, are left alone."""
     db = target_dir() / "globalStorage" / "state.vscdb"
     if layout_recorded(db):
         print("already set")
@@ -593,6 +611,10 @@ def cmd_vscode_layout(_args: argparse.Namespace) -> int:
         hidden = hidden_commands(row[0] if row else None)
         if hidden is not None:
             con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (HIDDEN_COMMANDS_KEY, hidden))
+        row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (PANELS_KEY,)).fetchone()
+        panels = hidden_panels(row[0] if row else None)
+        if panels is not None:
+            con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (PANELS_KEY, panels))
         con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (LAYOUT_RECORD_KEY, written))
         con.commit()
     finally:

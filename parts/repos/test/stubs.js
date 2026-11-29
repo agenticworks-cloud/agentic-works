@@ -94,6 +94,8 @@ function fakeVscode(opts = {}) {
       viewType, title, showOptions, options: o, webview, iconPath: undefined, visible: true, active: true, disposed: false, revealed: 0,
       reveal() { this.revealed++; this.visible = true; this.active = true; viewState.fire({ webviewPanel: this }); },
       dispose() { if (this.disposed) return; this.disposed = true; disposed.fire(); },
+      // another tab of its group taken (false) or this one again (true), as VS Code tells it
+      _setVisible(v) { this.visible = v; this.active = v; viewState.fire({ webviewPanel: this }); },
       onDidDispose: disposed.event, onDidChangeViewState: viewState.event,
     };
   }

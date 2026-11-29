@@ -23,11 +23,12 @@
     cloud: svg('<path d="M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.6-.4 2.8 2.8 0 01.2 5.6"/><path d="M8 8v6M5.8 11.8L8 14l2.2-2.2"/>'),
     close: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
     add: svg('<path d="M8 3v10M3 8h10"/>'),
-    // new-folder and folder: from @vscode/codicons (© Microsoft, CC BY 4.0), as VS Code draws them
-    'new-folder': svg('<path fill-rule="evenodd" clip-rule="evenodd" d="M14.5 2H7.71l-.85-.85L6.51 1h-5l-.5.5v11l.5.5H7v-1H1.99V6h4.49l.35-.15.86-.86H14v1.5l-.001.51h1.011V2.5L14.5 2zm-.51 2h-6.5l-.35.15-.86.86H2v-3h4.29l.85.85.36.15H14l-.01.99zM13 16h-1v-3H9v-1h3V9h1v3h3v1h-3v3z"/>', true),
+    // new-folder and folder: from @vscode/codicons (© Microsoft, CC BY 4.0), as VS Code 1.148 draws them: the glyphs of
+    // its codicon.ttf, scaled to 16 and rounded to 0.01 (the older, square codicons were here until 2026-11-29)
+    'new-folder': svg('<path d="M2.03 4.48V5.97H5.6Q5.81 5.97 5.92 5.87L7.31 4.48L5.92 3.15Q5.81 2.99 5.6 2.99H3.52Q2.88 2.99 2.45 3.44Q2.03 3.89 2.03 4.48ZM1.01 4.48Q1.01 3.47 1.73 2.75Q2.45 2.03 3.52 2.03H5.6Q6.19 1.97 6.67 2.45L8.21 4H12.48Q13.55 4 14.27 4.72Q14.99 5.44 14.99 6.51V7.25Q14.56 6.88 13.97 6.61V6.51Q14.03 5.87 13.57 5.44Q13.12 5.01 12.48 5.01H8.21L6.67 6.56Q6.19 6.99 5.6 6.99H2.03V11.52Q2.03 12.11 2.45 12.56Q2.88 13.01 3.52 13.01H6.19Q6.35 13.49 6.61 13.97H3.52Q2.45 13.97 1.73 13.25Q1.01 12.53 1.01 11.52ZM16 11.52Q16 12.75 15.39 13.76Q14.77 14.77 13.76 15.39Q12.75 16 11.52 16Q10.29 16 9.25 15.39Q8.21 14.77 7.6 13.76Q6.99 12.75 6.99 11.52Q6.99 10.29 7.6 9.25Q8.21 8.21 9.25 7.6Q10.29 6.99 11.52 6.99Q12.75 6.99 13.76 7.6Q14.77 8.21 15.39 9.25Q16 10.29 16 11.52ZM12 9.01Q12 8.8 11.87 8.64Q11.73 8.48 11.52 8.48Q11.31 8.48 11.15 8.64Q10.99 8.8 10.99 9.01V10.99H9.01Q8.8 10.99 8.64 11.15Q8.48 11.31 8.48 11.52Q8.48 11.73 8.64 11.87Q8.8 12 9.01 12H10.99V13.97Q10.99 14.19 11.15 14.35Q11.31 14.51 11.52 14.51Q11.73 14.51 11.87 14.35Q12 14.19 12 14.03V12H14.03Q14.19 12 14.35 11.87Q14.51 11.73 14.51 11.52Q14.51 11.31 14.35 11.15Q14.19 10.99 13.97 10.99H12Z"/>', true),
+    folder: svg('<path d="M2.03 4.48V5.97H5.6Q5.81 5.97 5.92 5.87L7.31 4.48L5.92 3.15Q5.81 2.99 5.6 2.99H3.52Q2.88 2.99 2.45 3.44Q2.03 3.89 2.03 4.48ZM1.01 4.48Q1.01 3.47 1.73 2.75Q2.45 2.03 3.52 2.03H5.6Q6.19 1.97 6.67 2.45L8.21 4H12.48Q13.55 4 14.27 4.72Q14.99 5.44 14.99 6.51V11.52Q14.99 12.53 14.27 13.25Q13.55 13.97 12.48 13.97H3.52Q2.45 13.97 1.73 13.25Q1.01 12.53 1.01 11.52ZM2.03 6.99V11.52Q2.03 12.11 2.45 12.56Q2.88 13.01 3.52 13.01H12.48Q13.12 13.01 13.57 12.56Q14.03 12.11 14.03 11.52V6.51Q14.03 5.87 13.57 5.44Q13.12 5.01 12.48 5.01H8.21L6.67 6.56Q6.19 6.99 5.6 6.99Z"/>', true),
     // shield: from @vscode/codicons (© Microsoft, CC BY 4.0); a workspace's Permissions tab (note 108)
     shield: svg('<path fill-rule="evenodd" clip-rule="evenodd" d="M8.246 14.713a27.792 27.792 0 0 1-1.505-.953c-.501-.34-.983-.707-1.444-1.1-.458-.395-.888-.82-1.288-1.274-.4-.455-.753-.95-1.05-1.478a7.8 7.8 0 0 1-.7-1.69A7.041 7.041 0 0 1 2 6.3V3.1l.5-.5c.333 0 .656-.011.97-.036.296-.023.591-.066.882-.128.284-.062.562-.148.832-.256.284-.118.557-.261.816-.427a4.83 4.83 0 0 1 1.184-.565 4.8 4.8 0 0 1 2-.142 4.018 4.018 0 0 1 1.237.383c.199.097.392.204.58.322.26.167.535.31.821.428.27.109.547.194.831.256.291.062.587.106.884.129.311.024.634.035.967.035l.5.5v3.2a7.043 7.043 0 0 1-.256 1.919 7.804 7.804 0 0 1-.7 1.69 8.751 8.751 0 0 1-1.05 1.478c-.4.452-.829.877-1.286 1.27a15.94 15.94 0 0 1-1.448 1.1 28.71 28.71 0 0 1-1.51.956h-.508zM3 3.59V6.3c-.004.555.07 1.11.22 1.645a6.7 6.7 0 0 0 .61 1.473c.263.467.575.905.93 1.308.37.417.766.81 1.188 1.174.432.368.883.712 1.352 1.03.4.267.8.523 1.2.769.4-.242.8-.498 1.2-.768.47-.319.923-.663 1.355-1.031.421-.364.817-.756 1.186-1.172a7.8 7.8 0 0 0 .93-1.308c.261-.465.466-.96.61-1.473.15-.537.223-1.09.22-1.647V3.59c-.159 0-.313-.012-.465-.023l-.079-.006a7.95 7.95 0 0 1-1.018-.147 6.112 6.112 0 0 1-1.976-.814 5.166 5.166 0 0 0-.482-.27 3.123 3.123 0 0 0-.943-.29 3.686 3.686 0 0 0-1.558.106c-.332.108-.649.26-.94.452-.312.2-.64.372-.983.513a6.4 6.4 0 0 1-1 .307c-.335.07-.675.12-1.017.146-.174.01-.355.02-.54.026zm6.065 4.3a1.5 1.5 0 1 0-1.13 0L7.5 10.5h2l-.435-2.61z"/>', true),
-    folder: svg('<path d="M14.5 3H7.71l-.85-.85L6.51 2h-5l-.5.5v11l.5.5h13l.5-.5v-10L14.5 3zm-.51 8.49V13h-12V7h4.49l.35-.15.86-.86H14v1.5l-.01 4zm0-6.49h-6.5l-.35.15-.86.86H2v-3h4.29l.85.85.36.15H14l-.01.99z"/>', true),
     'eye-closed': svg('<path d="M3.5 6.5c1.2 1.4 2.7 2.1 4.5 2.1s3.3-.7 4.5-2.1"/><path d="M5 8.1l-.8 1.1M7 8.6l-.3 1.3M9 8.6l.3 1.3M11 8.1l.8 1.1"/>'),
     eye: svg('<path d="M3.5 8c1.2-2 2.7-3 4.5-3s3.3 1 4.5 3c-1.2 2-2.7 3-4.5 3s-3.3-1-4.5-3z"/><circle cx="8" cy="8" r="1.4"/>'),
     loading: svg('<path d="M8 2a6 6 0 106 6"/>'),
@@ -86,8 +87,9 @@
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`
       + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
-      + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS.eye}</button></span>` : '')
-      + (row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS['eye-closed']}</button></span>` : '')
+      // the eye says what the row is, as the PRs panel's: open on one shown (a click hides it), closed on one hidden
+      + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS['eye-closed']}</button></span>` : '')
+      + (row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS.eye}</button></span>` : '')
       + '</div>';
   }
 
@@ -100,15 +102,17 @@
       : `<div class="hint info">Put ${esc(naming.name)} under…</div>` + naming.owners.map((o, i) => `<div class="ws pick${i === naming.sel ? ' sel' : ''}" data-i="${i}">`
         + `<span class="lic">${o.description ? ICONS.organization : ICONS.account}</span><span class="label">${esc(o.owner)}</span>${o.description ? `<span class="desc">${esc(o.description)}</span>` : ''}</div>`).join(''));
     const box = (w) => (!naming || naming.path !== w.path ? ''
-      : `<div class="ws naming"><span class="lic">${ICONS['new-folder']}</span><input class="name" type="text" spellcheck="false" value="${esc(naming.name)}"${picking ? ' readonly' : ''} aria-label="New folder name"></div>`
+      : `<div class="ws naming"><span class="lead"></span><span class="lic">${ICONS['new-folder']}</span><input class="name" type="text" spellcheck="false" value="${esc(naming.name)}"${picking ? ' readonly' : ''} aria-label="New folder name"></div>`
         + (picking ? choices() : naming.message ? `<div class="hint ${naming.error ? 'error' : 'info'}">${esc(naming.message)}</div>` : ''));
+    // Remove leads the row, in a slot that is there when hidden, so the folder and its name sit indented as a GitHub row's
+    // do after its arrow (Sean, 2026-11-29); the other rows keep the slot, empty, to line up
     return items.map((w) => `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}">`
+      + `<span class="lead"><button class="act" data-act="remove" title="Remove from List">${ICONS.close}</button></span>`
       + `<span class="lic">${ICONS.folder}</span><span class="label">${esc(w.label)}</span>${w.missing ? '<span class="desc">Missing</span>' : ''}`
       + (w.missing ? '' : `<span class="keep"><button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
         + `${features.agents === true ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : ''}</span>`)
-      + '<span class="acts">'
-      + `<button class="act" data-act="remove" title="Remove from List">${ICONS.close}</button></span></div>` + box(w)).join('')
-      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
+      + '</div>' + box(w)).join('')
+      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
   }
 
   /**

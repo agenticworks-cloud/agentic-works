@@ -216,6 +216,12 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    `EditorTitle` in `menu.hiddenCommands`, which is where VS Code keeps a right-click hide (there is no setting).
    Whatever is already listed stays; a value that isn't that JSON is left alone. Their diff buttons stay.
    *(0.5.13; Sean, 2026-11-25: the buttons showed on the Get started page)*
+   Also in the same write, the panel's Debug Console tab is hidden, as Run and Debug's icon is: an entry
+   `{"id": "workbench.panel.repl", "pinned": false, "visible": false}` in `workbench.panel.pinnedPanels`, the panel's
+   own list of tabs, kept by the same part of VS Code as the activity bar's icons (a right-click on the tab writes
+   the same; there is no setting). The panel's other tabs are VS Code's to show; entries already there stay, and a
+   value that isn't that JSON is left alone. The checklist line reads "activity bar, editor title bar and panel
+   trimmed". *(Sean, 2026-11-29)*
    In the same step, on that same never-started VS Code, the first window is made maximized: `windowsState` in
    `User/globalStorage/storage.json` (mode 0 with a size to un-maximize to), only when absent. A fresh install
    otherwise opens a window about 60% of the screen, too narrow for the walkthrough's detail column beside the side

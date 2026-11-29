@@ -231,7 +231,10 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   repo's tab that VS Code has not shown yet has no page, and once clicked it would close itself as a second tab: the
   button puts the repo's one tab in that tab's group and closes the old one *(builder's call)*.
 - **Where it opens:** where a file would open, and never in a group that holds only chats *(builder's call)*.
-- **The tab's name** is the repo's name, with the repo's icon.
+- **The tab's name** is the repo's name alone, `widgets`, with the repo's icon *(Sean, 2026-11-29: "show just the
+  repo name")*. While another repo of that name has a tab in the window, open or kept for after a reload (a fork and
+  its own, say), both carry the owner too, `acme/widgets`, as VS Code names two files of the same name; a tab VS
+  Code brought back after a reload is known by that name when only one repo kept has it *(builder's call)*.
 - **The header:** `acme/widgets`, then the checkout's path and branch, `/git/widgets · main`, or `only on GitHub` for
   a repo that is not checked out; at the right, a refresh button and **Open on GitHub ↗**, which opens the repo. On
   a PR's page the header has no **Open on GitHub ↗**, since the PR's own row has one *(builder's call)*.
@@ -280,8 +283,19 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 - **At most 30 lines.** When the repo has more, a last line says how many and opens the repo's list on GitHub
   *(builder's call)*.
 - **When it is read:** when the tab opens, when **← PRs** comes back to it and the last reading is over a minute
-  old, and on the refresh button. It does not poll *(builder's call)*. "reading…" shows only when the tab moves to
+  old, and on the refresh button. What the tab shows, the list or a PR's page, is also read again once the last
+  reading is over a minute old: when the tab is shown again, when its repo's button is clicked, and every minute
+  while it is in view; a hidden tab is not read *(Sean, 2026-11-29: a merged PR stayed in the list, read before the
+  merge; this replaces "it does not poll")*. "reading…" shows only when the tab moves to
   something else or has drawn nothing yet; a refresh keeps what is drawn until the answer comes *(builder's call)*.
+- **While GitHub works out a PR's merge state,** the tab reads again sooner. GitHub works out whether a PR can merge
+  in the background, and says `UNKNOWN` until it has, for a while after the base branch moves, say; the line then
+  reads `waiting for GitHub`, with the spinner, and the PRs part marks it `settling`. A list with such a line, or a PR's
+  page whose line is one, is read again 10 s later, three times running at most, while the tab is in view; then it is
+  read by the minute as above. A reading with no such line counts from nought again, and so does another view; **←
+  PRs** reads such a list again rather than draw it from memory. Of a PR the PRs panel tracks, the page shows the
+  panel's line, so it is that line that counts *(Sean, 2026-11-29: #451 showed a spinner with no check running; the
+  tab had read it just after #504 merged into its base)*.
 - **No open PRs:** one line, "No open PRs."
 - **When it cannot be read** the list's place holds one plain line and **Try again**:
   - the account has no gh login: "PRs are read with gh. Sign in with `gh auth login` as lee.";
@@ -848,7 +862,8 @@ that reading. The first eight are the ones most likely to matter to Sean.
     not installed is listed dimmed, and a choice whose plugin was removed is said in the chat.
 13. A checkout outside the window shows **Add to Window** where the search switch is.
 14. **Open** on the left-out line reads **Create** when there is no `.codebaseignore`.
-15. The list: at most 30, no polling, `can merge` for the panel's `merge`.
+15. The list: at most 30, read again by the minute while in view, and 10 s on while GitHub works out a PR's merge
+    state; `can merge` for the panel's `merge`.
 16. The PR page: read again on opening; comments capped; pictures from GitHub's own hosts only; **Open its chat**
     only when a chat is found. The reason link shows only for a PR the PRs panel tracks, as that panel's line shows
     it, and a merge asks in that panel's dialog.
@@ -870,7 +885,8 @@ change what a section says, and they are marked there.
     comes with Settings in stage 2.
 25. **Where the tab opens:** the active group unless it holds only chats; else the first group that does not, an
     empty one included; else a new group beside the active one. The Repos part looks at the open tabs itself.
-26. **The tab** is named `acme/widgets`, carries the cat a repo's line shows, and keeps its page while it is hidden.
+26. **The tab** is named `widgets` (`acme/widgets` while another repo of that name has a tab), carries the cat a
+    repo's line shows, and keeps its page while it is hidden.
     On a PR's page its header has no **Open on GitHub ↗**, since the PR's own row has one.
 27. **After a reload** the tab reads with the account it read with before, which the Repos part keeps in the
     window's own state and forgets when the tab is closed, also a tab VS Code brought back and never showed. With

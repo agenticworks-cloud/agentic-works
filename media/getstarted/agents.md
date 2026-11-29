@@ -5,7 +5,7 @@ A Claude tab is a real Claude Code session, and a Codex tab a real Codex session
 edits your workspace, runs commands when you allow it, and keeps its history across reloads.
 
 - More tabs: the **Perch** view in the activity bar, or **Agents: New Claude Tab** and **Agents: New Codex Tab** in
-  the Command Palette. The Perch view also lists your past sessions.
+  the Command Palette. The AI view also lists your past sessions.
 - Each tab's footer shows the way it runs and the usage left, and can switch it.
 - Codex signs in the first time you send a message: its ChatGPT sign-in, offered in the tab, or an OpenAI API key.
 

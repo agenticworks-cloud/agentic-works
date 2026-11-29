@@ -55,9 +55,10 @@ function rowState(pr) {
     return out(7, '7', 'update branch', 'red', { kind: 'update', prompt: `update PR ${ref} with its base branch (${pr.url})` }, true,
       running ? [`Checks still running: ${done}/${checks.length}. Updating restarts them.`] : []);
   }
+  // Checks all done but the merge state still UNKNOWN: GitHub is still working it out, often just after the base moved.
   if (running || pr.mergeable === 'UNKNOWN' || pr.mergeState === 'UNKNOWN') {
     const done = checks.filter((c) => c.state !== 'pending').length;
-    return out(6, '6', checks.length ? `checks ${done}/${checks.length}` : 'waiting for GitHub', 'running', null, false);
+    return out(6, '6', running ? `checks ${done}/${checks.length}` : 'waiting for GitHub', 'running', null, false);
   }
   // The review bot's blockers are reasons it may not approve (a control path, a dependency change), not code to
   // fix: the PR waits for a person's review.
