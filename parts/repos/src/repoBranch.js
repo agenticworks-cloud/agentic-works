@@ -32,7 +32,7 @@ function choicesOf({ present, bases, defaultBranch, kept, current }) {
   return out;
 }
 
-/** What a tab shows for a repo: { branch, missing, choices, error }. Every reading is made at once, and none of them throws. */
+/** What a tab shows for a repo: { branch, missing, choices, error }. Every reading is made at once, and no failing GitHub reading rejects it. */
 async function settle({ client, repo, account, kept, current, bases }) {
   const [owner, name] = repo.split('/');
   const chosen = current || kept;

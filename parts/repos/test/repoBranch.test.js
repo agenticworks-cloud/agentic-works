@@ -18,6 +18,11 @@ const { GitHubError } = require('../src/github.js');
     [{ name: 'main', count: 1 }, { name: 'develop', count: 12 }, { name: 'release', count: 2 }, { name: 'trunk', count: 0 }, { name: 'old', count: 0 }, { name: 'hotfix', count: 0 }]);
   assert.deepStrictEqual(choicesOf({ present: [], bases: null, defaultBranch: 'trunk', kept: null, current: 'trunk' }), [{ name: 'trunk', count: 0 }]);
 
+  assert.deepStrictEqual(choicesOf({ present: ['main'], bases: [{ name: 'a b', count: 5 }, { name: 'main', count: 3 }], defaultBranch: 'x..y', kept: 'main', current: 'main' }),
+    [{ name: 'main', count: 3 }], 'no name that is no branch, and each name once');
+  assert.strictEqual(startBranch({ kept: null, bases: [{ name: 'a b', count: 9 }, { name: 'develop', count: 2 }], defaultBranch: 'main' }), 'develop', 'a top base that is no branch is skipped');
+  assert.strictEqual(startBranch({ kept: null, bases: [], defaultBranch: 'x..y' }), null, 'a default that is no branch');
+
   const fake = (o = {}) => ({
     getRepo: async () => { if (o.repo instanceof Error) throw o.repo; return o.repo || { defaultBranch: 'main' }; },
     hasBranch: async (owner, repo, name) => { const v = (o.has || {})[name]; if (v instanceof Error) throw v; return v === true; },
