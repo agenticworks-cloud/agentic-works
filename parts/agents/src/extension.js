@@ -3623,7 +3623,7 @@ async function confirmStop() {
 // in the same process (Agentic Works switching Perch on again) starts as after a reload.
 function deactivate() {
   current = null;
-  lastFile = null; front = null; frontFile = null; shownFile = null;
+  lastFile = null; front = null; frontFile = null; frontLabel = null; shownFile = null;
 }
 
 module.exports = { activate, deactivate, confirmStop };

@@ -748,6 +748,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(cx.sent.pop(), 'page closed', 'a page jay no longer shows leaves the context unchanged');
       m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
     }
+
     // a repo tab's page (the Repos part) is the active file, its label from the answer; a move within the tab is told
     {
       const NL = String.fromCharCode(10);
@@ -782,7 +783,6 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(cx.sent.pop(), 'plain bad', 'a string answer with a control character is no file');
       m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
     }
-
 
     // a file shown by a custom editor is no text editor either: a Markdown file opened rendered (VS Code's preview as the
     // tab's editor), an image. Its tab names the file, so that file is the active one while its group shows that tab
