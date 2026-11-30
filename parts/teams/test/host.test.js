@@ -20,7 +20,7 @@ function login(world, url, init, calls) {
   const body = new URLSearchParams(String(init.body));
   calls.push({ method: 'POST', path: 'login:' + url.split('/').pop(), url, body: init.body, scope: body.get('scope'), clientId: body.get('client_id') });
   const ok = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
-  if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
+  if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: world.userCode || 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
   const a = (world.loginAnswers || []).shift();
   if (a) return ok(a.body, a.status || 400);
   return ok({ access_token: MY_TOKEN, refresh_token: 'r', expires_in: 3600, scope: body.get('scope') || '' });
@@ -69,7 +69,7 @@ function graph(world) {
 function start(world, o = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-host-'));
   const tokenFile = path.join(dir, 'token.json');
-  if (!o.noToken) fs.writeFileSync(tokenFile, JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  if (!o.noToken) fs.writeFileSync(tokenFile, JSON.stringify({ access_token: o.accessToken || 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
   world.marked = world.marked || []; world.messages = world.messages || {};
   const fetch = graph(world);
   const watched = [];
@@ -1415,4 +1415,131 @@ test('a Teams view that loads after the command still opens the form, after its 
   const types = view.webview.posted.map((m) => m.type);
   assert.strictEqual(types.filter((t) => t === 'openAppForm').length, 1);
   assert.ok(types.indexOf('state') < types.indexOf('openAppForm'), 'the prefill arrives first');
+});
+
+// ---- the connection's answer for Agentic Works' Connections page (note 110)
+const LEE_TOKEN = JWT({ appid: 'cid', oid: 'lee-id', tid: 'tid', upn: 'lee@acme.example', name: 'Lee' });
+const connKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'chirp.connection').map((c) => c[2]);
+const ask = async (opts) => (await ui.commands['chirp.connectionState'](opts)).rows[0];
+const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+
+test('connectionState answers connected, with the account', async () => {
+  start({ chats: [] }, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const answer = await ui.commands['chirp.connectionState']();
+  assert.strictEqual(answer.rows.length, 1);
+  assert.deepStrictEqual(Object.keys(answer.rows[0]).sort(), ['asOf', 'id', 'since', 'state', 'who']);
+  assert.deepStrictEqual([answer.rows[0].id, answer.rows[0].state, answer.rows[0].who], ['teams', 'connected', 'lee@acme.example']);
+  assert.strictEqual(typeof answer.rows[0].since, 'number');
+  assert.strictEqual(typeof answer.rows[0].asOf, 'number');
+});
+
+test('connectionState: offline, then back', async () => {
+  const world = { chats: [], fail: () => { throw new TypeError('fetch failed'); } };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const off = await ask();
+  assert.deepStrictEqual([off.state, off.reason, typeof off.since], ['offline', 'Offline, retrying', 'number']);
+  assert.strictEqual(off.stopped, "The Teams view's chats and channels.");
+  delete world.fail;
+  await h.api.refresh(); await settle();
+  const back = await ask();
+  assert.strictEqual(back.state, 'connected');
+  assert.ok(back.since > off.since, 'since is when the new state began');
+});
+
+test('chirp.connection rises when the answer changes, and only then', async () => {
+  const h = start({ chats: [] }, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  ui.executed.length = 0;
+  await ask(); await ask(); await settle();
+  assert.deepStrictEqual(connKey(), [], 'asking changes nothing');
+  await h.api.refresh(); await settle();
+  assert.strictEqual(connKey().length, 1, 'a good poll moved asOf: one rise');
+  assert.strictEqual(typeof connKey()[0], 'number');
+  await ask(); await settle();
+  assert.strictEqual(connKey().length, 1, 'an unchanged answer: no rise');
+  await settle(); await h.api.refresh(); await settle();
+  const k = connKey();
+  assert.strictEqual(k.length, 2);
+  assert.ok(k[1] > k[0], 'the number rises');
+});
+
+test('connectionState fresh asks Microsoft once and waits for it', async () => {
+  const world = { chats: [] };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const me = () => h.fetch.calls.filter((c) => c.path === '/me').length;
+  const before = me();
+  const g = gate();
+  world.fail = async (p) => { if (p === '/me') await g.p; };
+  let answered = false;
+  const asked = ask({ fresh: true }).then((r) => { answered = true; return r; });
+  await settle();
+  assert.strictEqual(me(), before + 1, 'one request to Microsoft');
+  assert.strictEqual(answered, false, 'waited for');
+  g.open();
+  const row = await asked;
+  assert.strictEqual(me(), before + 1);
+  assert.strictEqual(row.state, 'connected');
+});
+
+test("after the view's Sign Out, fresh asks nothing and stays signed out", async () => {
+  const h = start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  const n = h.fetch.calls.length;
+  const row = await ask({ fresh: true });
+  assert.deepStrictEqual([row.state, row.reason], ['signedOut', 'Signed out']);
+  assert.strictEqual(h.fetch.calls.length, n, 'nothing asked');
+  assert.strictEqual((await ask({ fresh: true })).state, 'signedOut');
+});
+
+test('a plain ask with an old asOf kicks a poll without waiting', async () => {
+  const world = { chats: [] };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const chats = () => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length;
+  const before = chats();
+  await ask(); await settle();
+  assert.strictEqual(chats(), before, 'a recent asOf: no poll');
+  const g = gate();
+  world.fail = async (p) => { if (p.startsWith('/me/chats')) await g.p; };
+  const real = Date.now;
+  Date.now = () => real() + 31000;
+  let row;
+  try { row = await ask(); } finally { Date.now = real; }
+  await settle();
+  assert.strictEqual(chats(), before + 1, 'a poll was kicked');
+  assert.strictEqual(row.state, 'connected', 'and the answer did not wait for it');
+  g.open();
+});
+
+test('connectionState: a sign-in waiting answers waiting', async () => {
+  ui.focused = true;
+  const world = chatWorld();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); ui.resolveSidebar(); await settle();
+  ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'waiting');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+test('connectionState: throttling answers throttled', async () => {
+  const world = { chats: [], fail: async (p) => (p.startsWith('/me/chats') ? new Response('{}', { status: 429, headers: { 'retry-after': '60' } }) : undefined) };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.reason], ['throttled', 'Teams is throttling, retrying']);
+});
+
+test('the connection answer holds no token or code', async () => {
+  const fake = JWT({ appid: 'cid', oid: 'lee-id', tid: 'tid', upn: 'lee@acme.example', name: 'Lee', marker: 'ACCESS-SECRET' });
+  start({ chats: [] }, { accessToken: fake }); ui.resolveSidebar(); await settle();
+  const good = JSON.stringify(await ui.commands['chirp.connectionState']({ fresh: true }));
+  assert.ok(!good.includes(fake) && !good.includes(fake.split('.')[1]), 'no access token');
+  ui.focused = true;
+  const world = chatWorld();
+  world.userCode = 'K7Q4M2XP';
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); await settle();
+  ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  assert.strictEqual((await ui.commands['chirp.signInCode']()).userCode, 'K7Q4M2XP', 'the code is there to be held back');
+  const waiting = JSON.stringify(await ui.commands['chirp.connectionState']({ fresh: true }));
+  assert.ok(waiting.includes('waiting') && !waiting.includes('K7Q4M2XP'), 'no device code');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
 });
