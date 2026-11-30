@@ -313,13 +313,16 @@ function stepNotes(n, notes) {
 }
 
 // icons: the company's own mark shown in place of a vendor's (claude, codex) on the Agents pages and their editor tabs,
-// and on the AI activity bar (ai). Each is a file name (or ~ path), relative to the company file's folder, of an
-// existing .svg or .png: one file, or { light, dark } for light and dark themes (the pages tint the light one's shape in
-// the theme's text colour). ai's is an .svg only: VS Code takes that icon from the manifest, as an .svg file in Agentic
-// Works' folder, which the light file is copied over (parts/agents/src/barIcon.js); it draws the shape in the bar's
-// colour. A bad entry is dropped with a note; the rest stay.
-const ICON_KINDS = ['claude', 'codex', 'ai'];
-const ICON_FILES = { claude: /\.(svg|png)$/i, codex: /\.(svg|png)$/i, ai: /\.svg$/i };
+// on the AI activity bar (ai), and, being drawn, on an editor tab showing that mark while its agent works (working).
+// Each is a file name (or ~ path), relative to the company file's folder, of an existing .svg or .png: one file, or
+// { light, dark } for light and dark themes (the pages tint the light one's shape in the theme's text colour). ai's is an
+// .svg only: VS Code takes that icon from the manifest, as an .svg file in Agentic Works' folder, which the light file is
+// copied over (parts/agents/src/barIcon.js); it draws the shape in the bar's colour. working's is an .svg only too, since
+// it moves: a tab gets a copy of it for each turn (parts/agents/src/workingIcon.js). A bad entry is dropped with a note;
+// the rest stay.
+const ICON_KINDS = ['claude', 'codex', 'ai', 'working'];
+const SVG = /\.svg$/i, SVG_OR_PNG = /\.(svg|png)$/i;
+const ICON_FILES = { claude: SVG_OR_PNG, codex: SVG_OR_PNG, ai: SVG, working: SVG };
 function icons(v, home, dir, notes) {
   const out = {};
   if (v === undefined || v === null) return out;
@@ -333,7 +336,7 @@ function icons(v, home, dir, notes) {
     if (!ICON_KINDS.includes(k)) { notes.push(`icons.${k}: not one of ${ICON_KINDS.join(', ')}; it is ignored`); continue; }
     const light = file(isObject(e) ? e.light : e, ICON_FILES[k]), dark = file(isObject(e) ? e.dark : e, ICON_FILES[k]);
     if (!light || !dark) {
-      notes.push(`icons.${k}: must name ${k === 'ai' ? 'an .svg' : 'an .svg or .png'} file beside the company file, or { light, dark } of them; it is ignored`);
+      notes.push(`icons.${k}: must name ${ICON_FILES[k] === SVG ? 'an .svg' : 'an .svg or .png'} file beside the company file, or { light, dark } of them; it is ignored`);
       continue;
     }
     out[k] = { light, dark };

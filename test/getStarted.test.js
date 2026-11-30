@@ -496,6 +496,58 @@ test('the gh guard reads AGENTIC_WORKS_TEST_HARNESS_STRICT_GH only: a AGENTIC_WO
   }
 });
 
+// A start copies the company's skills and claims an installer's request for Get started, both in the home: tests leave
+// this machine's alone (a test run had removed a company's skill: the test's company file listed none)
+test('under the test harness, a start leaves the home\'s skills and its Get started request alone', async () => {
+  const { syncSkills } = require('../src/skills');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-home-'));
+  const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });   // the home as a start finds it (os.homedir(), Windows' too)
+  try {
+    // a skill an earlier start copied there and recorded, and a request waiting for the next window
+    const source = path.join(home, 'source', 'acme-skill');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'SKILL.md'), '# Acme skill\n');
+    syncSkills([{ id: 'acme-skill', source }], { home });
+    const record = path.join(home, '.config', 'agentic-works', 'skills.json');
+    const recorded = fs.readFileSync(record, 'utf8');
+    const request = path.join(home, '.config', 'agentic-works', 'open-get-started');
+    fs.writeFileSync(request, '');
+    const s = await pageSetup(EXAMPLE);   // its skills: none, so a pass would remove the one recorded
+    for (const t of ['.claude/skills', '.agents/skills']) assert.ok(fs.existsSync(path.join(home, t, 'acme-skill', 'SKILL.md')), `${t}: kept`);
+    assert.strictEqual(fs.readFileSync(record, 'utf8'), recorded, 'the record too');
+    assert.ok(!fs.existsSync(`${record}.lock`), 'no pass taken the lock');
+    assert.ok(fs.existsSync(request), 'the request is left for a window');
+    await s.extension.deactivate();
+    // a test that wants the pass gives it, and gets the company's skills
+    const calls = [];
+    const t = await pageSetup({ ...EXAMPLE, skills: [{ id: 'acme-skill', source }] }, {}, {}, { syncSkills: (skills) => { calls.push(skills.map((k) => k.id)); return null; } });
+    assert.deepStrictEqual(calls, [['acme-skill']]);
+    await t.extension.deactivate();
+  } finally {
+    for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('the skills and request guards read AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: without it, a start runs the real pass, and the request is the home\'s', async () => {
+  const env = setup();
+  const { AgenticWorks, getStartedRequestFile } = env.extension;
+  const output = { appendLine: () => {} };
+  const real = require('../src/skills').syncSkills;
+  try {
+    delete process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH;
+    assert.strictEqual(new AgenticWorks(env.base, [], output).syncSkills, real);
+  } finally {
+    process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';
+  }
+  assert.notStrictEqual(new AgenticWorks(env.base, [], output, { ghLogins: async () => [] }).syncSkills, real);
+  const home = path.join(os.tmpdir(), 'someone');
+  assert.strictEqual(getStartedRequestFile({}, home), path.join(home, '.config', 'agentic-works', 'open-get-started'));
+  assert.strictEqual(getStartedRequestFile({ AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: '1' }, home), null);
+  assert.strictEqual(getStartedRequestFile({ AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: '1', AGENTIC_WORKS_GET_STARTED_REQUEST: '/r' }, home), '/r');
+});
+
 test('a reply after the page closed is dropped quietly', async () => {
   const s = await pageSetup(null); let finish;
   s.ui.commands['perch.connectClaude.request'] = () => new Promise((r) => { finish = r; });

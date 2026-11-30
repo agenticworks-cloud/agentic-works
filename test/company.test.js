@@ -166,6 +166,18 @@ assert.deepStrictEqual(min.notes, []);
     assert.deepStrictEqual(b.notes, ['icons.ai: must name an .svg file beside the company file, or { light, dark } of them; it is ignored']);
   }
 }
+// icons.working: a working tab's icon, the company's mark being drawn: an .svg only, since it moves
+{
+  const black = path.join(dir, 'mark-black.svg'), white = path.join(dir, 'mark-white.svg');
+  const both = read({ name: 'I', icons: { working: { light: 'mark-black.svg', dark: 'mark-white.svg' } } });
+  assert.deepStrictEqual([both.ok, both.company.icons, both.notes], [true, { working: { light: black, dark: white } }, []]);
+  assert.deepStrictEqual(read({ name: 'I', icons: { working: 'mark-white.svg' } }).company.icons, { working: { light: white, dark: white } });
+  for (const working of ['mark.png', { light: 'mark.png', dark: 'mark-white.svg' }]) {
+    const b = read({ name: 'I', icons: { working, claude: 'mark-black.svg' } });
+    assert.deepStrictEqual(b.company.icons, { claude: { light: black, dark: black } }, JSON.stringify(working));
+    assert.deepStrictEqual(b.notes, ['icons.working: must name an .svg file beside the company file, or { light, dark } of them; it is ignored']);
+  }
+}
 // jira: the site and email the Get started page fills in; never a token (one there is ignored)
 const jr = read({ name: 'J', jira: { site: 'https://example.atlassian.net', email: 'you@example.com', token: 'tok-1' } });
 assert.strictEqual(jr.ok, true, jr.error);

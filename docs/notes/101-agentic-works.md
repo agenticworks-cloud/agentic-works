@@ -979,6 +979,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agentic Works', record or not, so a pass cut short or another window's loses nothing; the record is saved after each
     change, and a lock file (taken over after a minute) keeps windows from running passes at once. A source with a
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
+  - *Tests:* under the test harness (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`, set by `test/vscodeStub.js` and `make
+    test`) a start runs no pass unless the test gives one (`activate(base, { syncSkills })`). Before, every start in
+    the tests ran the real one on the home with the test's company file, which lists no skills: a `make test` on
+    2026-11-29 removed a company's skill from both folders of the machine it ran on, found on 2026-11-30 *(Sean: "do
+    as you suggest")*. During a `make test`, a watch on the home's own entries and on the folders Agentic Works and its
+    parts write in saw nothing else of the tests'.
   - *Nothing tried yet:* a row not installed, with no token, or not signed in says so in the ordinary colour, without
     "Not connected:" (`notYet` on the row); a check that ran and failed is still red.
 
@@ -1039,6 +1045,29 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
   has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
   webview tab, and the icon switching back and forth.
+- **A working tab draws the company's mark — Built** *(Sean, 2026-11-30: "the chat tab, when a chat tab is busy, atm,
+  we show a spinner, can we show more advanced icon, maybe an effect of drawing the [company's] icon?", then "the
+  [company's] icon gets written, slowly [its first letter] then [its second], animated gif/svg or something if
+  possible")*. While a tab whose icon is the company's mark works, its icon is the company's drawing of that mark, and
+  the mark comes back when the turn ends. Any other working tab keeps the spinner.
+  - *The file:* `icons.working`, beside `claude`, `codex` and `ai`: one file or `{ light, dark }`, an `.svg` only, since
+    it moves. A bad entry is dropped with a note, as theirs is. The company draws its own mark: Agentic Works ships no
+    company's mark, and only the company knows the order its strokes are written in.
+  - *Which tabs:* one whose icon is the company's mark (`icons.claude`, or `icons.codex`). A tab showing a vendor's
+    glyph, or any tab when the company names no working icon, keeps the spinner.
+  - *Each turn starts the drawing over* *(Sean: "yes", asked whether a tab that starts working should always begin with
+    the first letter)*. VS Code draws a tab's icon as an image and runs one animation for each file, shared by every tab
+    showing it; it drops a query on the file's link, so that is the same file. A tab that starts working would join the
+    animation halfway, perhaps in its pause, when it looks like the idle mark. So each turn gets a copy of its own under
+    a new name, in the Agents part's storage (`working-icons`), named after the window's extension host: the turn's end
+    removes it, a window's close removes the copies it made, and a window's start removes those of windows whose process
+    is gone (`parts/agents/src/workingIcon.js`).
+  - *Checked:* in a throwaway VS Code 1.148, an animated `.svg` played on a webview tab at 16 px, and a tab went from the
+    still mark to the moving one and back. Two tabs on one file shared one animation, with or without a query on the
+    link; a tab given its own copy started over.
+  - *The look* is the company's file, not Agentic Works'. Of three mockups Sean picked the mark written over a faint copy
+    of itself, its first letter then its second, a pause, a fade, about 5 seconds a round, so a tab still reads as the
+    mark midway. The orange ring on the chat's working line and the pulsing dot on the sidebar's tab strip stay.
 - **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
@@ -1563,7 +1592,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   A company's installer leaves `~/.config/agentic-works/open-get-started` (`AGENTIC_WORKS_GET_STARTED_REQUEST`
   overrides it) before opening VS Code on its first run. At start, the first window claims it by renaming it away and
   deleting it, then opens Get started and the Perch view as for steps left, even when every step is done. Only one
-  window shows it; later starts follow the steps as before.
+  window shows it; later starts follow the steps as before. Under the test harness
+  (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`) a start claims none but the file a test names, so a test run never takes an
+  installer's request from the home *(2026-11-30, with the skills pass's guard)*.
 - **A Cursor `code` command is never taken for VS Code — Built (1.1.4)** *(Sean, 2026-11-27: "if he was using cursor
   beforehand, what will be the experience?")*. Cursor can put its own `code` on the PATH so `code .` opens Cursor; the
   installer took it for VS Code, put Agentic Works into Cursor and its settings into VS Code's file, which Cursor doesn't

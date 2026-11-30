@@ -24,6 +24,7 @@ const KEY_ALREADY_RUNNING = 'A key is already being fetched; wait for it to fini
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { syncBarIcon } = require('./barIcon');
+const { workingIcons } = require('./workingIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
@@ -1405,7 +1406,7 @@ class PerchView {
     this.keyCommandRunning = false;   // one key helper at a time, for the panel and the page both
     this.keyRun = null;              // the running one's last progress line and its Cancel
     this.sidebar = { view: null, ready: false };
-    this.panels = new Map();         // session id -> { panel, ready }
+    this.panels = new Map();         // session id -> { panel, ready, spinning, working: the turn's copy of the working icon }
     this.sessions = [];
     this.activeId = null;            // the active tab of the sidebar view
     this.counters = { claude: 0, codex: 0 };
@@ -1429,8 +1430,13 @@ class PerchView {
     // the answer of perch.connectionState: when the files and settings were last read, the number last raised and the answer it was raised for
     this.conn = { filesAt: this.now(), seen: {}, number: 0, raisedFor: '', queued: false, freshMs: CONNECTION_FRESH_MS };
     this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now() });
+    const storage = (context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'perch');   // the extension's own
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
-    this.prices = Prices.createPrices({ file: require('path').join((context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'perch'), 'litellm-prices.json') });
+    this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
+    // a working tab's icon, the company's mark being drawn (icons.working): a copy for each turn, there too; those of
+    // windows that are gone are removed now
+    this.workingIcons = workingIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
+    this.workingIcons.clearLeftovers();
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -2989,8 +2995,20 @@ class PerchView {
     return vscode.ViewColumn.Beside;
   }
   panelTitle(s) { return (s.attention ? '● ' : '') + s.title; }
-  /** A tab's icon spins while its agent works (VS Code's own spinner); otherwise it is its vendor's, or the company's. */
-  panelIcon(s) { return s.busy ? new vscode.ThemeIcon('loading~spin') : tabIcon(s.kind, this.companyIcons()); }
+  /**
+   * A tab's icon, its vendor's or the company's mark. While its agent works: when the tab shows the company's mark and the
+   * company file names a working icon (icons.working, the mark being drawn), a copy of that for this turn, so its drawing
+   * starts over (src/workingIcon.js); otherwise VS Code's own spinner. The copy of the tab's turn before is removed.
+   */
+  panelIcon(s, e) {
+    if (e && e.working) { this.workingIcons.drop(e.working); e.working = null; }
+    const own = this.companyIcons();
+    if (!s.busy) return tabIcon(s.kind, own);
+    const copy = e && own.working && own[s.kind] ? this.workingIcons.copy(own.working) : null;
+    if (!copy) return new vscode.ThemeIcon('loading~spin');
+    e.working = copy;
+    return { light: vscode.Uri.file(copy.light), dark: vscode.Uri.file(copy.dark) };
+  }
 
   openPanel(s, { preserveFocus } = {}) {
     if (this.panels.has(s.id)) { this.panels.get(s.id).panel.reveal(undefined, !!preserveFocus); return; }
@@ -3002,17 +3020,22 @@ class PerchView {
   }
 
   attachPanel(s, panel) {
-    const entry = { panel, ready: false, spinning: !!s.busy };
+    const entry = { panel, ready: false, spinning: !!s.busy, working: null };
     this.panels.set(s.id, entry);
     s.paneled = true;
     panel.title = this.panelTitle(s);
-    const icon = this.panelIcon(s); if (icon) panel.iconPath = icon;
+    const icon = this.panelIcon(s, entry); if (icon) panel.iconPath = icon;
     this.mount(panel.webview);
     panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg, s.id));
     panel.onDidChangeViewState(() => { if (panel.active) this.lockGroup(panel); if (panel.visible) this.refreshTicketProjects(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } });
     if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(panel); });
     // closing the editor tab closes the session, unless the tab is going away for another reason (a move, or shutdown)
-    panel.onDidDispose(() => { if (this.panels.get(s.id) !== entry) return; this.panels.delete(s.id); if (!this.closing && this.get(s.id) && s.location === 'editor') this.closeSession(s.id); });
+    panel.onDidDispose(() => {
+      this.workingIcons.drop(entry.working); entry.working = null;   // the tab is gone, and its turn's copy with it
+      if (this.panels.get(s.id) !== entry) return;
+      this.panels.delete(s.id);
+      if (!this.closing && this.get(s.id) && s.location === 'editor') this.closeSession(s.id);
+    });
     this.persist();
   }
 
@@ -3120,7 +3143,7 @@ class PerchView {
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
       const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
-      if (e.spinning !== !!s.busy) { e.spinning = !!s.busy; e.panel.iconPath = this.panelIcon(s); }   // only when busy changes
+      if (e.spinning !== !!s.busy) { e.spinning = !!s.busy; e.panel.iconPath = this.panelIcon(s, e); }   // only when busy changes
       if (e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [s.toTab()], active: sid, single: true, gateway: gw });
     }
   }
@@ -3596,7 +3619,7 @@ class PerchView {
   /** A tab went on with the other vendor: its editor tab's icon is that vendor's now, and the page's composer follows it. */
   vendorChanged(s) {
     const e = this.panels.get(s.id);
-    if (e) { const icon = this.panelIcon(s); if (icon) e.panel.iconPath = icon; }
+    if (e) { const icon = this.panelIcon(s, e); if (icon) e.panel.iconPath = icon; }
     this.sendTabs();
   }
 
@@ -3677,6 +3700,7 @@ class PerchView {
     clearTimeout(this.unlockTimer);
     clearInterval(this.ticketTimer);
     for (const s of this.sessions) s.dispose();
+    this.workingIcons.dropAll();     // the copies of tabs still working: VS Code's restored tabs get new ones
     this.meter.dispose();
     this.voice.dispose();
     if (this.out) { try { this.out.dispose(); } catch (_) { /* already gone */ } }
