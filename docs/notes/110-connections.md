@@ -6,7 +6,7 @@ gaps. Each part's own notes hold its design; this note holds how the code behave
 
 Then, the same day, a design: [one page for every connection](#design), like Get started, that the views and the
 Claude tabs link to when a connection has dropped. Sean agreed its ways in and its look from two mockups; the rest is
-marked as my calls, for him to check, and two questions are still his ([Still open](#design-open)). Nothing of it is
+marked as my calls, for him to check; he answered the two questions the builder check raised. Nothing of it is
 built, and the gaps stay as they are until their own fixes, but for the three its flows need.
 
 | | |
@@ -23,9 +23,9 @@ built, and the gaps stay as they are until their own fixes, but for the three it
 | [Gaps](#gaps) | Forty, by area |
 | [Notes that disagree with the code](#notes) | |
 | [A page for every connection](#design) | The design: what it is for, the ways in, the page, the parts, a Claude tab |
+| [One Microsoft sign-in](#design-shared) | The Teams view and the Teams tool Claude calls, signed in once |
 | [The flows](#design-flows) | Three diagrams |
 | [The builder's calls](#design-calls) | Every decision in the design that is not Sean's, for him to check |
-| [Still open, for Sean](#design-open) | The Teams tool Claude calls; who lists the cloud rows |
 | [Found on the way](#example-server) | The example company's server in `~/.claude.json` |
 
 <a id="asked"></a>
@@ -50,6 +50,10 @@ the design, in order:
    notes/101 or 102".
 5. Shown a second mockup, the page in Get started's look with the step names of the company file installed on his
    machine: "it looks good, update the doc with details".
+6. After the builder check, asked who lists the cloud rows, and whether the company file should list the Teams tool
+   Claude calls as a row: "#2, agentic works, #1, how are we logged in then?"
+7. Told that the Teams view and that tool are two sign-ins with one app, which could be shared or be two rows: "one
+   shared sign-in".
 
 <a id="method"></a>
 
@@ -754,8 +758,8 @@ Paths start at `parts/teams/`.
 ## A page for every connection (design)
 
 A design, 2026-11-29, from the conversation in [Asked](#asked). Sean agreed its ways in and its look from two
-mockups; what he didn't say is marked *(my call)*, and gathered in [The builder's calls](#design-calls); what only he
-can settle is in [Still open](#design-open). Paths start at the repo's root.
+mockups, and answered the builder check's two questions; what he didn't say is marked *(my call)*, and gathered in
+[The builder's calls](#design-calls). Paths start at the repo's root.
 
 <a id="design-why"></a>
 
@@ -883,6 +887,46 @@ Each opens the one page (one at a time, like Get started), brought to the front 
 - **A row a Claude tab needed** is picked out and open *(my guess, agreed)*.
 - **Get started is left as it is:** its ticks, and when it opens *(my call)*.
 
+<a id="design-shared"></a>
+
+### One Microsoft sign-in
+
+The Teams view and the Teams tool Claude calls share one sign-in *(Sean: "one shared sign-in")*. With the company
+file this was designed against, they are two today, with one app *(checked on that machine)*:
+
+- the Teams part signs in with its own device code, with the company's app in its settings, and keeps its tokens in
+  VS Code's secret storage (parts/teams/src/extension.js:101-104); `teams.signIn.tokenFile` isn't set;
+- the Teams tool is a server the company installs outside Agentic Works, in `~/.claude.json`, with the same app. It
+  signs in with a login tool of its own (a device code, shown in the chat), and keeps its tokens in a file of its
+  own, with the fields the Teams part reads from a token file (`access_token`, `refresh_token`, `expires_at`,
+  `client_id`, `tenant_id`: parts/teams/src/tokenStore.js:44-71).
+
+So either can expire without the other, and nothing in Agentic Works sees the tool's. To share it, the company:
+
+- sets `teams.signIn.tokenFile` to the tool's file, with its other Teams settings. The Teams part then uses only that
+  file, refreshes it and writes it back, and a newer token the tool wrote meanwhile wins
+  (parts/teams/src/tokenStore.js:1-4);
+- lists the tool in the company file as a tools row: kind `mcpTool`, its login tool called for the code and then
+  again with `complete` (src/tools.js:7-8), and its `doneWhen` at that file.
+
+Then one sign-in brings both back:
+
+- **the page's Teams row:** its Sign In is the tool's login, as Get started's Sign in to Teams already is when the
+  token file is a tools row's (`toolSignIn`, src/extension.js:388-396). The tool's own row, under Connect your tools,
+  ticks with it;
+- **a Claude tab's note** for the tool points at the Teams row, the part whose token file it is ([A Claude
+  tab](#design-tab));
+- **the Teams view** says "Sign in with the tool that keeps <file>", and comes back by itself within 5 s of the file
+  being written (parts/teams/src/extension.js:219, 225). Its Sign In button runs the tool's sign-in through Agentic
+  Works (`agenticWorks.teamsSignIn`, src/extension.js:598) when Agentic Works is there, so the button that brought
+  Teams back still does; without Agentic Works, it reads the file again, as today *(my call)*;
+- **the tool's code** opens with the company's code helper (`teams.codeCommand`), as Teams' own code does on Get
+  started (src/getStarted.js:622-633) *(my call)*.
+
+The company's changes are its own (its company file and its settings), not Agentic Works'. Whether the tool reads
+the file again before it refreshes, as the Teams part does, is the builder's to check: if it keeps its own copy, the
+two refresh apart *(unchecked)*.
+
 <a id="design-parts"></a>
 
 ### What each part tells the page
@@ -927,9 +971,9 @@ make one). The notes the tabs already show when a connection has gone (Claude's 
 login) get the link too *(my call)*.
 
 The note says what has gone and links to the page, at that row *(Sean: "tab offer it with a link")*. It is a link,
-not a button *(my call, from "with a link")*. Which row: a company tool's row by its id; a server whose token file is
-a part's (`teams.signIn.tokenFile`, `jira.signIn.tokenFile`), that part's row; any other server, a row of its own
-*(my call)*:
+not a button *(my call, from "with a link")*. Which row, the first that fits: a server whose token file is a part's
+(`teams.signIn.tokenFile`, `jira.signIn.tokenFile`, as its tools row's `doneWhen`), that part's row; a company tool's
+row by its id; any other server, a row of its own *(my call)*:
 
 - under Connect your tools (or under Claude's tools, without a company file), with what Claude Code says of it and
   no sign-in of its own, since Agentic Works doesn't know how it signs in;
@@ -960,7 +1004,7 @@ The tab says so in one line: "Teams is back; this tab uses it from the next mess
 
 *(Sean: "later, we will have handling gcloud, az or aws connections as well")*. Each is one more row: a check (is the
 CLI signed in, and as whom) and a sign-in (in the browser or a terminal), as a `command` tools row is today *(my
-guess, agreed)*. Who lists these rows, Agentic Works itself or the company file, is [still open](#design-open).
+guess, agreed)*. Agentic Works lists these rows itself, not the company file *(Sean: "agentic works")*.
 
 <a id="design-who"></a>
 
@@ -1002,6 +1046,9 @@ From the Teams view, signed out, through the page, to signed in again; and the s
   |                                     |-- not signed in; why -------------->|                                     |
   |<-- the row stays open, with why ------------------------------------------|                                     |
 ```
+
+With a shared sign-in ([One Microsoft sign-in](#design-shared)), the page's Sign In runs the tool's login instead
+of the Teams part's, and the Teams part comes back when the file is written.
 
 Sean's example: "what's it about" in a Claude tab, with a Teams chat in front and Teams signed out:
 
@@ -1102,18 +1149,9 @@ Every decision in the design that is not Sean's, for him to check:
     process, a gateway key by starting the process again after the turn, keeping the conversation.
 17. **The cases not drawn** in [The flows](#design-flows): a sign-in already waiting, an expired code, the page
     closed mid-wait, a part that doesn't answer.
-
-<a id="design-open"></a>
-
-### Still open, for Sean
-
-1. **Claude's own Teams tool.** With the company file this was designed against, the Teams part signs in with the
-   company's app, so the first flow holds. But the Teams tool Claude calls there is a server the company installs
-   outside Agentic Works, in `~/.claude.json`, with a sign-in of its own; the company file lists only the Jira tool.
-   So the page could show that server only as "a server with no row", with no sign-in. Should the company file list
-   it as a tools row (an `mcpTool` row with its login tool, and its `doneWhen` at its token file), as it lists Jira's?
-2. **The cloud rows** ([gcloud, az and aws, later](#design-later)): listed by Agentic Works itself, or by the
-   company file, as the tools are now?
+18. **The Teams view's button,** with a shared sign-in, runs the tool's sign-in through Agentic Works when it is
+    there. Why: it is the button that brought Teams back. If wrong: the view can only say which tool to sign in with.
+19. **The tool's code** opens with the company's code helper, as Teams' own code does.
 
 <a id="example-server"></a>
 
