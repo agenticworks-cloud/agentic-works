@@ -84,7 +84,7 @@ function activate(context, deps = {}) {
   function connectionRow() {
     const st = s.status;
     let state = 'connected', reason;
-    if (s.signIn && (s.signIn.stage === 'waiting' || s.signIn.stage === 'code')) state = 'waiting';
+    if (s.signedOut && s.signIn && (s.signIn.stage === 'waiting' || s.signIn.stage === 'code')) state = 'waiting';   // signed in, a step running (channels) is still connected
     else if (s.signedOut) { state = 'signedOut'; reason = st && (st.kind === 'signin' || st.kind === 'error') ? st.text : 'Signed out'; }
     else if (s.throttle) { state = 'throttled'; reason = 'Teams is throttling, retrying'; }
     else if (st && st.kind === 'offline') { state = 'offline'; reason = OFFLINE; }

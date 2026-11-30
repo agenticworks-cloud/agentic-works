@@ -23,7 +23,7 @@ function login(world, url, init, calls) {
   if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: world.userCode || 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
   const a = (world.loginAnswers || []).shift();
   if (a) return ok(a.body, a.status || 400);
-  return ok({ access_token: MY_TOKEN, refresh_token: 'r', expires_in: 3600, scope: body.get('scope') || '' });
+  return ok({ access_token: world.loginToken || MY_TOKEN, refresh_token: 'r', expires_in: 3600, scope: body.get('scope') || '' });
 }
 
 /** A fake Graph: routes by path; `world` is changed by the tests. Records every request. */
@@ -1446,8 +1446,13 @@ test('connectionState: offline, then back', async () => {
   assert.ok(back.since > off.since, 'since is when the new state began');
 });
 
-test('chirp.connection rises when the answer changes, and only then', async () => {
+test('chirp.connection rises when the answer changes, and only then', async (tt) => {
+  const clock = { offset: 0 };
+  const real = Date.now;
+  Date.now = () => real() + clock.offset;
+  tt.after(() => { Date.now = real; });
   const h = start({ chats: [] }, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  clock.offset = 1000;
   ui.executed.length = 0;
   await ask(); await ask(); await settle();
   assert.deepStrictEqual(connKey(), [], 'asking changes nothing');
@@ -1456,10 +1461,24 @@ test('chirp.connection rises when the answer changes, and only then', async () =
   assert.strictEqual(typeof connKey()[0], 'number');
   await ask(); await settle();
   assert.strictEqual(connKey().length, 1, 'an unchanged answer: no rise');
-  await settle(); await h.api.refresh(); await settle();
+  clock.offset = 2000; await h.api.refresh(); await settle();
   const k = connKey();
   assert.strictEqual(k.length, 2);
   assert.ok(k[1] > k[0], 'the number rises');
+});
+
+test('connectionState: signed in with the channels step waiting, the row stays connected', async () => {
+  ui.focused = true;
+  const world = channelWorld();
+  world.loginToken = LEE_TOKEN;
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  ui.commands['chirp.enableChannels'](); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.who], ['connected', 'lee@acme.example']);
+  assert.strictEqual(row.stopped, undefined);
+  await ui.commands['chirp.cancelSignIn'](); await settle();
 });
 
 test('connectionState fresh asks Microsoft once and waits for it', async () => {
