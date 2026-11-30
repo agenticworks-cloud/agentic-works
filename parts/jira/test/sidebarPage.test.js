@@ -935,3 +935,18 @@ test('css: the key sits close to the expand arrow', () => {
   assert.match(rule, /width: 8px/, 'a box just wider than the glyph');
   assert.match(rule, /margin-right: -3px/, 'less than the row\'s gap between the arrow and the key');
 });
+
+// A section head (My pages, the space's page tree) has the twisty a row has, so it needs the row's gap too: without
+// it the -3px above put the section's name on its own arrow (Sean, 2026-11-29: "the confluence page list, the first 2
+// nodes are cut from left side")
+test('css: a section\'s name sits clear of its arrow, in line with the titles of the rows under it', () => {
+  const rule = (sel) => (CSS.match(new RegExp('^' + sel.replace(/\./g, '\\.') + ' \\{([^}]*)\\}', 'm')) || [])[1] || '';
+  const px = (r, prop) => { const m = r.match(new RegExp('(?:^|[ ;])' + prop + ': (-?\\d+)px')); return m ? Number(m[1]) : 0; };
+  const tw = rule('.twisty');
+  // where the text after the arrow starts: the row's own left padding, the arrow's box and what follows it, the gap
+  const textAt = (r, padding) => padding + px(tw, 'width') + px(tw, 'margin-right') + px(r, 'gap');
+  const head = textAt(rule('.section.toggle'), px(rule('.section.toggle'), 'padding-left'));
+  const row = textAt(rule('.row'), px(rule('.row.depth0'), 'padding-left'));
+  assert.ok(head >= px(tw, 'width'), `the name starts after the arrow's ${px(tw, 'width')}px box, not at ${head}px`);
+  assert.strictEqual(head, row, 'where a top-level page\'s title starts');
+});

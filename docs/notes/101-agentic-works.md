@@ -1047,6 +1047,12 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   icon is now centred on its own middle, so the two are level. The shield is now VS Code 1.148's too, so the two are
   drawn alike. In a throwaway VS Code 1.148 the folder went from 14×12 px to 12×10, the size of the GitHub rows'
   icons, and New Folder and the shield had the same middle.
+- **Confluence's section heads clear of their arrows — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29:
+  "the confluence page list, the first 2 nodes are cut from left side")*. On the Confluence side of the Jira and
+  Confluence view, My pages and the space's page tree each have a head with an expand arrow, as a row has. When jay
+  0.2.9 moved the ticket key closer to the arrow (an 8 px box with -3 px after it, made up by the row's 6 px gap), a
+  head, which had no gap, began its name on its own arrow. A head now has the row's gap, so its arrow stands clear
+  and its name starts where a top-level page's title does, as a throwaway VS Code 1.148 showed.
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with
