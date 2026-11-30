@@ -283,6 +283,39 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   assert.deepStrictEqual(R.clickMessage({ act: 'commits' }), { type: 'commits' });
   assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commits' }), { type: 'github', what: 'commits' });
   assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'commits' } }), { repo: 'acme/widgets', view: 'commits' });
+  // a commit's page (note 109, call 21)
+  {
+    const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+    const COMMIT_BODY = { kind: 'commit', login: 'mina', branch: 'develop', pr: { number: 47 }, commit: {
+      sha: SHA, headline: 'Cache the token per account (#47)', rest: 'Each account keeps its own token.\nRead once.', login: 'lee', name: 'Lee',
+      at: new Date(NOW - 7.2e6).toISOString(), url: 'u', additions: 84, deletions: 12,
+      files: [{ path: 'src/token.js', additions: 60, deletions: 8 }, { path: 'src/a.js', additions: 20, deletions: 4 }, { path: 'test/<x>.js', additions: 4, deletions: 0 }], filesTotal: 3, filesMore: false } };
+    const c = R.commitHtml(COMMIT_BODY, NOW);
+    assert.ok(c.includes('data-act="commits">← Commits</button>'));
+    assert.ok(c.includes('data-act="pull" data-number="47">#47</button>'));
+    assert.ok(c.includes('data-act="github" data-what="commit">Open on GitHub ↗</button>'));
+    assert.ok(/<h1 class="ptitle">Cache the token per account \(#47\) <span class="num">4e2f9a1<\/span><\/h1>/.test(c));
+    assert.ok(c.includes('lee committed to develop 2 hours ago · +84 −12 in 3 files'), c);
+    assert.ok(c.includes('<pre class="message">Each account keeps its own token.\nRead once.</pre>'));
+    assert.ok(/src\/token\.js<\/span><span class="counts">\+60 −8</.test(c));
+    assert.ok(c.includes('test/&lt;x&gt;.js') && !c.includes('<x>'), 'paths escaped');
+    assert.ok(!R.commitHtml({ ...COMMIT_BODY, pr: null }, NOW).includes('data-number'), 'no PR read: no #47');
+    const fifty = Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.js`, additions: 1, deletions: 0 }));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 62 } }, NOW).includes('and 12 more files on GitHub ↗'));
+    assert.ok(!c.includes('more file'), 'all drawn: no more line');
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, filesTotal: 300, filesMore: true } }, NOW).includes('in 300+ files'));
+    assert.ok(R.errorHtml({ kind: 'other', message: 'x' }, undefined, SHA).includes('← Commits'));
+    assert.ok(!R.errorHtml({ kind: 'other', message: 'x' }, undefined, undefined).includes('← Commits'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, rest: '<b>x</b>' } }, NOW).includes('&lt;b&gt;x&lt;/b&gt;'), 'escaped');
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, login: null, name: 'Lee' } }, NOW).includes('Lee committed to develop'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, login: 'lee' }, NOW).includes('you committed to develop'));
+    assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commit' }), { type: 'github', what: 'commit' });
+    assert.deepStrictEqual(R.stateOf({ ...v, links: null, want: { kind: 'commit', sha: SHA } }), { repo: 'acme/widgets', sha: SHA });
+    const page = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: COMMIT_BODY }, NOW);
+    assert.ok(page.includes('class="ptitle"') && !page.includes('data-what="repo"'), 'a page: no repo link in the header');
+    const err = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: { kind: 'error', error: { kind: 'other', message: 'x' }, sha: SHA } }, NOW);
+    assert.ok(err.includes('← Commits') && !err.includes('data-what="repo"'));
+  }
 }
 
 // ---- in the webview: draws on `draw`, keeps where it is with setState, and posts what a click means

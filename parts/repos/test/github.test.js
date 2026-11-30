@@ -166,6 +166,27 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     await createClient({ fetch: f, token: async () => TOKEN }).listCommits('acme', 'widgets', 'develop', { perPage: 5 });
     assert.strictEqual(f.calls[1].url, 'https://api.github.com/repos/acme/widgets/commits?sha=develop&per_page=5');
   }
+  // getCommit: one commit with its message split, its stats and the files of GitHub's first page
+  {
+    const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+    const api = { sha: SHA, html_url: `https://github.com/acme/widgets/commit/${SHA}`, author: { login: 'lee' },
+      commit: { message: 'Cache the token per account (#47)\n\nEach account keeps its own token.\nRead once.\n\n', author: { name: 'Lee Kim' }, committer: { date: '2026-11-29T10:00:00Z' } },
+      stats: { additions: 84, deletions: 12 }, files: [{ filename: 'src/token.js', additions: 60, deletions: 8, patch: 'x' }, { filename: 'a.js', additions: 24, deletions: 4 }] };
+    const f = fakeFetch(() => response(200, api));
+    const c = await createClient({ fetch: f, token: async () => TOKEN }).getCommit('acme', 'widgets', SHA);
+    assert.strictEqual(f.calls[0].url, `https://api.github.com/repos/acme/widgets/commits/${SHA}`);
+    assert.deepStrictEqual(c, { sha: SHA, headline: 'Cache the token per account (#47)', rest: 'Each account keeps its own token.\nRead once.', login: 'lee', name: 'Lee Kim',
+      at: '2026-11-29T10:00:00Z', url: `https://github.com/acme/widgets/commit/${SHA}`, additions: 84, deletions: 12,
+      files: [{ path: 'src/token.js', additions: 60, deletions: 8 }, { path: 'a.js', additions: 24, deletions: 4 }], filesMore: false });
+    const g = fakeFetch(() => response(200, { ...api, author: null, commit: { ...api.commit, message: 'Only' }, files: undefined, stats: undefined },
+      { Link: `<https://api.github.com/repos/acme/widgets/commits/${SHA}?page=2>; rel="next"` }));
+    const d = await createClient({ fetch: g, token: async () => TOKEN }).getCommit('acme', 'widgets', SHA);
+    assert.deepStrictEqual([d.filesMore, d.rest, d.login, d.files, d.additions, d.deletions], [true, '', null, [], 0, 0]);
+    const h = fakeFetch(() => response(200, [{ number: 47, html_url: 'https://github.com/acme/widgets/pull/47', merged_at: '2026-11-29T11:00:00Z', base: { ref: 'develop' } }, { number: 52, html_url: 'u', merged_at: null, base: { ref: 'main' } }]));
+    const pulls = await createClient({ fetch: h, token: async () => TOKEN }).commitPulls('acme', 'widgets', SHA);
+    assert.strictEqual(h.calls[0].url, `https://api.github.com/repos/acme/widgets/commits/${SHA}/pulls`);
+    assert.deepStrictEqual(pulls, [{ number: 47, url: 'https://github.com/acme/widgets/pull/47', merged: true, base: 'develop' }, { number: 52, url: 'u', merged: false, base: 'main' }]);
+  }
   {
     const W = (e) => wordsOf(e, { repo: 'acme/widgets', account: 'lee' });
     assert.deepStrictEqual(W(new GitHubError('auth', 401, 'x')), { kind: 'noLogin', message: 'This tab reads GitHub with gh. Sign in with `gh auth login` as lee.' });

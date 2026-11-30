@@ -199,18 +199,37 @@
       + commitLine + earlier + timeline;
   }
 
-  /** What could not be read, in the list's place, with Try again; on a PR's page, under the PR's top row. */
-  function errorHtml(error, number) {
+  /** One commit, GitHub's page of it simplified: its message, and its files with what each changed. */
+  function commitHtml(body, now) {
+    const b = body || {};
+    const c = b.commit || {};
+    const files = (Array.isArray(c.files) ? c.files : []).filter(Boolean);
+    const total = Math.max(count(c.filesTotal), files.length);
+    const rows = files.map((f) => `<div class="file"><span class="path">${esc(f.path)}</span>`
+      + `<span class="counts">+${count(f.additions)} −${count(f.deletions)}</span></div>`);
+    const left = total - files.length;
+    if (left > 0) rows.push(`<div class="line more" data-act="github" data-what="commit" role="button" tabindex="0">and ${left} more ${left === 1 ? 'file' : 'files'} on GitHub ↗</div>`);
+    const top = '<div class="top">' + button('data-act="commits"', '← Commits') + '<span class="fill"></span>'
+      + (b.pr && Number.isInteger(b.pr.number) ? button(`data-act="pull" data-number="${esc(b.pr.number)}"`, `#${esc(b.pr.number)}`) + '<span class="sep">·</span>' : '')
+      + button('data-act="github" data-what="commit"', 'Open on GitHub ↗') + '</div>';
+    return top + `<h1 class="ptitle">${esc(c.headline)} <span class="num">${esc(String(c.sha || '').slice(0, 7))}</span></h1>`
+      + `<div class="meta">${author(c, b.login)} committed to ${esc(b.branch)} ${esc(ago(c.at, now))}`
+      + ` · +${count(c.additions)} −${count(c.deletions)} in ${count(c.filesTotal)}${c.filesMore ? '+' : ''} ${count(c.filesTotal) === 1 ? 'file' : 'files'}</div>`
+      + (c.rest ? `<pre class="message">${esc(c.rest)}</pre>` : '') + (rows.length ? `<div class="files">${rows.join('')}</div>` : '');
+  }
+
+  /** What could not be read, in the list's place, with Try again; on a PR's or a commit's page, under its top row. */
+  function errorHtml(error, number, sha) {
     const e = error || {};
     const message = esc(e.message || 'Something went wrong.').replace(/`([^`]+)`/g, '<code>$1</code>');
     const github = e.kind === 'sso' && typeof e.url === 'string' && /^https:\/\//i.test(e.url)
       ? ` <a class="link" href="${esc(e.url)}">Open on GitHub ↗</a>` : '';
-    return (Number.isInteger(number) ? topRow(false) : '')
-      + `<div class="problem"><span>${message}</span> ${button('data-act="refresh"', 'Try again')}${github}</div>`;
+    const top = typeof sha === 'string' ? '<div class="top">' + button('data-act="commits"', '← Commits') + '</div>' : Number.isInteger(number) ? topRow(false) : '';
+    return top + `<div class="problem"><span>${message}</span> ${button('data-act="refresh"', 'Try again')}${github}</div>`;
   }
 
   const WHICH = ['action', 'extra'];
-  const WHAT = ['repo', 'pull', 'pulls', 'commits'];
+  const WHAT = ['repo', 'pull', 'pulls', 'commits', 'commit'];
   const PLAIN = ['refresh', 'list', 'commits', 'chat'];
   const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
@@ -235,9 +254,9 @@
 
   function viewHtml(view, now) {
     const b = view.body || {};
-    const onPr = b.kind === 'pull' || (b.kind === 'error' && Number.isInteger(b.number));
+    const onPr = b.kind === 'pull' || b.kind === 'commit' || (b.kind === 'error' && (Number.isInteger(b.number) || typeof b.sha === 'string'));
     const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now) : b.kind === 'commits' ? commitsHtml(b, now)
-      : b.kind === 'error' ? errorHtml(b.error, b.number) : b.kind === 'missing' ? missingHtml(b) : '<div class="empty">reading…</div>';
+      : b.kind === 'commit' ? commitHtml(b, now) : b.kind === 'error' ? errorHtml(b.error, b.number, b.sha) : b.kind === 'missing' ? missingHtml(b) : '<div class="empty">reading…</div>';
     return headerHtml(view.header, onPr) + (view.links ? linksHtml(view.links) : '') + `<main>${main}</main>`;
   }
 
@@ -247,10 +266,11 @@
     const repo = v.header && v.header.repo;
     const w = v.want || {};
     if (w.kind === 'commits') return { repo, view: 'commits' };
+    if (w.kind === 'commit' && typeof w.sha === 'string' && SHA.test(w.sha)) return { repo, sha: w.sha };
     return w.kind === 'pull' && Number.isInteger(w.number) ? { repo, number: w.number } : { repo };
   }
 
-  const api = { esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, reviewLine, errorHtml, clickMessage, viewHtml, stateOf };
+  const api = { esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, commitHtml, reviewLine, errorHtml, clickMessage, viewHtml, stateOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----

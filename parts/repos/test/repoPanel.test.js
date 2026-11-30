@@ -43,6 +43,8 @@ const resetGh = () => {
   gh.hasBranch = async (owner, repo, name) => ['main', 'develop', 'release/2026.1'].includes(name);
   gh.listBranches = async () => ['develop', 'main', 'release/2026.1'];
   gh.listCommits = async () => COMMITS;
+  gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha });
+  gh.commitPulls = async () => [{ number: 47, url: 'p', merged: true, base: 'develop' }];
 };
 const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
 const COMMITS = [
@@ -50,6 +52,7 @@ const COMMITS = [
   { sha: '9c8b7a6d5e4f0a1b2c3d4e5f60718293a4b5c6d', headline: 'Read the gears once', login: 'mina', name: 'Mina', at: new Date(Date.now() - 1.08e7).toISOString(), url: 'x' },
   { sha: '1111111222222233333334444444555555566666', headline: 'Start', login: null, name: 'Ghost', at: new Date(Date.now() - 2e8).toISOString(), url: 'y' },
 ];
+const COMMIT = { ...COMMITS[0], rest: 'Each account keeps its own token.', additions: 3, deletions: 1, files: [{ path: 'src/token.js', additions: 3, deletions: 1 }], filesMore: false };
 // the file each repo's branch is kept in: shared by every block below, so a block that wants nothing kept clears it
 const BRANCHES = path.join(root, 'conf', 'repo-branches.json');
 const branches = createBranchStore({ file: BRANCHES });
@@ -970,9 +973,6 @@ async function until(what, ok) {
     assert.deepStrictEqual([lastView(p).links.shown, lastView(p).links.branch, lastView(p).want], ['commits', 'develop', { kind: 'commits' }]);
     assert.ok(ghCalls.some((c) => JSON.stringify(c) === JSON.stringify(['listCommits', 'lee', 'acme', 'widgets', 'develop', { perPage: 30 }])), JSON.stringify(ghCalls));
     assert.ok(ghCalls.some((c) => JSON.stringify(c) === JSON.stringify(['hasBranch', 'lee', 'acme', 'widgets', 'develop'])), JSON.stringify(ghCalls));
-    // a click on a commit does nothing yet
-    await send(p, { type: 'commit', sha: SHA }); await tick();
-    assert.strictEqual(body(p).kind, 'commits');
     inst.dispose(); p.dispose();
   }
 
@@ -1075,6 +1075,57 @@ async function until(what, ok) {
     r.inst.dispose(); r.panel.dispose();
   }
 
+  // a commit's page (note 109, call 21): opened from Commits, ← Commits draws the cached list, #47 opens that PR
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    ghCalls.length = 0;
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual([body(p).kind, lastView(p).links, lastView(p).want], ['commit', null, { kind: 'commit', sha: SHA }]);
+    assert.deepStrictEqual([body(p).pr, body(p).branch, body(p).login, body(p).commit.filesTotal, body(p).commit.sha], [{ number: 47 }, 'develop', 'lee', 1, SHA]);
+    assert.deepStrictEqual(ghCalls.filter(([m]) => m === 'getCommit'), [['getCommit', 'lee', 'acme', 'widgets', SHA]]);
+    rec.opened.length = 0;
+    await send(p, { type: 'github', what: 'commit' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/commit/' + SHA]);
+    await send(p, { type: 'pull', number: 47 });
+    assert.strictEqual(body(p).kind, 'pull');
+    await send(p, { type: 'commit', sha: SHA });
+    ghCalls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, ghCalls.filter(([m]) => m === 'listCommits').length], ['commits', 0]);
+    // a hash that is no hash is ignored
+    ghCalls.length = 0;
+    for (const sha of ['xyz', 'ZZZZZZZ', '4E2F9A1', undefined, 4, null, '4e2f9a1/../x']) await send(p, { type: 'commit', sha });
+    assert.deepStrictEqual([body(p).kind, ghCalls.filter(([m]) => m === 'getCommit').length], ['commits', 0]);
+    // no commit page on screen: no commit link
+    rec.opened.length = 0;
+    await send(p, { type: 'github', what: 'commit' });
+    assert.deepStrictEqual(rec.opened, []);
+    inst.dispose(); p.dispose();
+  }
+  // a commit that cannot be read: why, under ← Commits
+  {
+    const { inst, p } = await onDevelop();
+    gh.getCommit = async () => { throw new GitHubError('notFound', 404, 'No commit found'); };
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' }, sha: SHA });
+    inst.dispose(); p.dispose();
+  }
+  // a commit after a reload, and the saved states that close the tab
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); ghCalls.length = 0;
+    const r = await restore({ repo: 'acme/widgets', sha: SHA });
+    await until('the commit', () => body(r.panel).kind === 'commit');
+    assert.deepStrictEqual([lastView(r.panel).want, lastView(r.panel).links], [{ kind: 'commit', sha: SHA }, null]);
+    r.inst.dispose(); r.panel.dispose();
+    for (const saved of [{ repo: 'acme/widgets', sha: 'zz' }, { repo: 'acme/widgets', sha: SHA, number: 4 }, { repo: 'acme/widgets', view: 'settings' }, { repo: 'acme/widgets', sha: SHA, view: 'commits' }]) {
+      const { inst, panel } = await restore(saved);
+      await tick();
+      assert.ok(panel.disposed, JSON.stringify(saved));
+      inst.dispose();
+    }
+  }
   // the PRs part switched off: where open PRs go is not asked, nor waited for; a new tab opens on Commits, on the
   // default branch
   {

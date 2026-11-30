@@ -2,7 +2,7 @@
 // Reading a branch's commits for the repo tab (note 109, call 20): at most 30, what GitHub says of the branch, and the
 // words for a failure.
 const assert = require('assert');
-const { readCommits, isSha, COMMITS_SHOWN } = require('../src/repoCommits.js');
+const { readCommits, readCommit, isSha, COMMITS_SHOWN } = require('../src/repoCommits.js');
 const { GitHubError } = require('../src/github.js');
 
 const commit = (i) => ({ sha: String(i).padStart(7, '0'), headline: `Commit ${i}`, login: 'lee', name: 'Lee', at: '2026-11-29T10:00:00Z', url: `https://github.com/acme/widgets/commit/${i}` });
@@ -76,6 +76,24 @@ const fake = (o = {}) => {
   {
     const { client } = fake({ hasBranch: async () => { throw new GitHubError('other', 500, 'down'); } });
     assert.strictEqual((await readCommits({ client, ...REPO })).ok, true);
+  }
+
+  // a commit's page: the merged PR into the branch, else the first merged one, else none; 50 files at most
+  {
+    const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+    const file = (i) => ({ path: `f${i}.js`, additions: 1, deletions: 0 });
+    const got = (n) => ({ sha: SHA, headline: 'H', rest: '', login: 'lee', name: 'Lee', at: 'x', url: 'u', additions: n, deletions: 0, files: Array.from({ length: n }, (_, i) => file(i)), filesMore: false });
+    const pulls = [{ number: 52, merged: false, base: 'main' }, { number: 47, merged: true, base: 'develop' }];
+    const run = (o, branch = 'develop') => readCommit({ client: fake({ getCommit: async () => got(3), commitPulls: async () => pulls, ...o }).client, ...REPO, branch, sha: SHA });
+    const r = await run({});
+    assert.deepStrictEqual([r.ok, r.pr, r.commit.files.length, r.commit.filesTotal, r.commit.filesMore], [true, { number: 47 }, 3, 3, false]);
+    assert.deepStrictEqual((await run({ commitPulls: async () => [{ number: 5, merged: true, base: 'main' }, { number: 6, merged: true, base: 'x' }] })).pr, { number: 5 });
+    assert.strictEqual((await run({ commitPulls: async () => [pulls[0]] })).pr, null);
+    assert.strictEqual((await run({ commitPulls: async () => { throw new GitHubError('other', 500, 'down'); } })).pr, null);
+    const big = await run({ getCommit: async () => ({ ...got(120), filesMore: true }) });
+    assert.deepStrictEqual([big.commit.files.length, big.commit.filesTotal, big.commit.filesMore], [50, 120, true]);
+    const e = await run({ getCommit: async () => { throw new GitHubError('notFound', 404, 'x'); } });
+    assert.deepStrictEqual(e, { ok: false, error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' } });
   }
 
   // isSha: 7 to 40 characters of 0-9a-f

@@ -4,13 +4,13 @@
 // picked (branchStore.js). It reads the open PRs into that branch and one PR's page from the PRs part, through that
 // part's commands, cleans GitHub's text (clean.js) and draws them with media/repo.js. The page says what was clicked;
 // the host acts on the PR it last drew, and picks only a branch it offered. After a reload VS Code hands back what the
-// page saved: the host takes the repo's name and a PR's number from it, each checked to be just that, and reads with
+// page saved: the host takes the repo's name and a PR's number or a commit's hash from it, each checked to be just that, and reads with
 // the account it kept for the repo. Nothing else is used.
 const crypto = require('crypto');
 const { cleanHtml } = require('./clean');
 const { branchOf } = require('./localRepos');
 const { wordsOf, encodePath } = require('./github');
-const { readCommits } = require('./repoCommits');
+const { readCommits, readCommit, isSha } = require('./repoCommits');
 const repoBranch = require('./repoBranch');
 
 const VIEW_TYPE = 'gannet.repo';
@@ -37,7 +37,7 @@ const SHOWN = Object.freeze({ list: 'prs', commits: 'commits' });
 const isRepo = (r) => typeof r === 'string' && REPO.test(r);
 const isAccount = (a) => typeof a === 'string' && ACCOUNT.test(a);
 const isNumber = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_NUMBER;
-const sameWant = (a, b) => a.kind === b.kind && a.number === b.number;
+const sameWant = (a, b) => a.kind === b.kind && a.number === b.number && a.sha === b.sha;
 const nameOf = (repo) => repo.slice(repo.indexOf('/') + 1);   // widgets, of acme/widgets
 
 /**
@@ -227,12 +227,17 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       // a first reading cut short by a later one leaves the settling to that one
       if ((settle || !tab.settled) && !(await settleBranch(tab, askWaiting, live))) return;
       const pull = want.kind === 'pull';
+      const commit = want.kind === 'commit';   // a page, like a PR's: of no branch's list
       const branch = tab.branch;
       let body;
       let settling = false;
-      if (!pull && !branch) body = { kind: 'error', error: tab.branchError };
-      else if (!pull && tab.missing) body = { kind: 'missing', branch };
-      else if (want.kind === 'commits') {
+      if (!pull && !commit && !branch) body = { kind: 'error', error: tab.branchError };
+      else if (!pull && !commit && tab.missing) body = { kind: 'missing', branch };
+      else if (commit) {
+        const r = await readCommit({ client: clientFor(tab.account), repo: tab.repo, account: tab.account, branch, sha: want.sha });
+        if (!live()) return;
+        body = r.ok ? { kind: 'commit', commit: r.commit, pr: r.pr, branch, login: tab.account } : { kind: 'error', error: r.error, sha: want.sha };
+      } else if (want.kind === 'commits') {
         // read by this part, with the tab's account: it works with the PRs part off
         const r = await readCommits({ client: clientFor(tab.account), repo: tab.repo, account: tab.account, branch });
         if (!live()) return;
@@ -375,6 +380,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     if (what === 'pulls') return tab.branch ? `${base}/pulls?q=${encodeURIComponent(`is:pr is:open base:${tab.branch}`)}` : `${base}/pulls`;
     if (what === 'commits' && tab.branch) return `${base}/commits/${encodePath(tab.branch)}`;
     if (what === 'pull' && tab.want.kind === 'pull') return `${base}/pull/${tab.want.number}`;
+    if (what === 'commit' && tab.want.kind === 'commit' && isSha(tab.want.sha)) return `${base}/commit/${tab.want.sha}`;
     return null;
   }
 
@@ -396,6 +402,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         case 'list': await show(tab, LIST, tab.list); return;
         case 'commits': await show(tab, COMMITS, tab.commits); return;
         case 'pull': if (isNumber(m.number)) await read(tab, { kind: 'pull', number: m.number }); return;
+        case 'commit': if (isSha(m.sha)) await read(tab, { kind: 'commit', sha: m.sha }); return;
         case 'act': await act(tab, m.which); return;
         case 'chat': {
           const number = shownPull(tab);
@@ -514,8 +521,12 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     async deserializeWebviewPanel(panel, saved) {
       const repo = saved && typeof saved === 'object' ? saved.repo : undefined;
       const number = saved && typeof saved === 'object' ? saved.number : undefined;
-      if (stopped || !isRepo(repo) || (number !== undefined && !isNumber(number)) || tabs.has(repo.toLowerCase())) { panel.dispose(); return; }
-      const first = number !== undefined ? { kind: 'pull', number } : saved.view === 'commits' ? COMMITS : LIST;
+      const sha = saved && typeof saved === 'object' ? saved.sha : undefined;
+      const view = saved && typeof saved === 'object' ? saved.view : undefined;
+      const given = [number, sha, view].filter((x) => x !== undefined).length;
+      if (stopped || !isRepo(repo) || given > 1 || (number !== undefined && !isNumber(number)) || (sha !== undefined && !isSha(sha))
+        || (view !== undefined && view !== 'commits') || tabs.has(repo.toLowerCase())) { panel.dispose(); return; }
+      const first = number !== undefined ? { kind: 'pull', number } : sha !== undefined ? { kind: 'commit', sha } : view === 'commits' ? COMMITS : LIST;
       read(attach(panel, repo, keptAccount(repo.toLowerCase())), first, { waitMs: restoreWaitMs, settle: true });
     },
   });

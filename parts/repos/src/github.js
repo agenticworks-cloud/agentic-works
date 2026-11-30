@@ -108,6 +108,30 @@ function createClient({ fetch, token }) {
         at: c.commit && c.commit.committer && c.commit.committer.date, url: c.html_url,
       }));
     },
+    /**
+     * One commit: { sha, headline, rest (the message after its first line, trimmed), login (or null), name, at, url,
+     * additions, deletions, files: [{ path, additions, deletions }], filesMore }. `files` is GitHub's first page of them,
+     * and `filesMore` says it has a next.
+     */
+    async getCommit(owner, repo, sha) {
+      const res = await get(`${repoUrl(owner, repo)}/commits/${encodeURIComponent(sha)}`);
+      const c = await res.json();
+      const lines = String((c.commit && c.commit.message) || '').split('\n');
+      const num = (n) => (Number.isFinite(n) ? n : 0);
+      return {
+        sha: c.sha, headline: lines[0], rest: lines.slice(1).join('\n').replace(/^\s*\n/, '').trimEnd(),
+        login: (c.author && c.author.login) || null, name: (c.commit && c.commit.author && c.commit.author.name) || '',
+        at: c.commit && c.commit.committer && c.commit.committer.date, url: c.html_url,
+        additions: num(c.stats && c.stats.additions), deletions: num(c.stats && c.stats.deletions),
+        files: (Array.isArray(c.files) ? c.files : []).map((f) => ({ path: f.filename, additions: num(f.additions), deletions: num(f.deletions) })),
+        filesMore: !!nextLink(res),
+      };
+    },
+    /** The PRs a commit is in: [{ number, url, merged, base }]. */
+    async commitPulls(owner, repo, sha) {
+      const list = await (await get(`${repoUrl(owner, repo)}/commits/${encodeURIComponent(sha)}/pulls`)).json();
+      return list.map((p) => ({ number: p.number, url: p.html_url, merged: p.merged_at != null, base: p.base && p.base.ref }));
+    },
     async listRepos({ sort = 'full_name', max = Infinity } = {}) {
       const out = [];
       let url = `${API}/user/repos?affiliation=owner,collaborator,organization_member&per_page=100&sort=${sort}`;
