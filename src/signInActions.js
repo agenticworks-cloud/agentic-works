@@ -1,0 +1,312 @@
+'use strict';
+// The host half of the sign-in controls (src/signInControls.js): what a page's GitHub, Claude, Teams and Jira controls
+// send, answered through the parts' own commands, and the state those controls show. Get started (src/getStarted.js)
+// makes one; any page with the same controls can. Each page has its own: a reply goes to the page whose message it
+// answers (`post`), and `onChange` is called whenever the state changed and the page should be sent it again.
+//
+// The Teams step's own sign-in is started in place ({ inPlace: true }): the device code (chirp.signInCode, read while
+// chirp.signInCodeWaiting) shows beside the control with Copy code & open (chirp.copyCode) and Cancel
+// (chirp.cancelSignIn), and is never logged. A key or token a page sends goes to the command only: nothing posted holds
+// one, and only a message's type and an error's text are logged.
+const { httpsUrl } = require('./stepDetails');
+const { companyEmail, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { startCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
+
+// chirp.signIn resolved but chirp.signedIn isn't true: cancelled, failed, offline, or the admin-approval wall
+const TEAMS_NOT_SIGNED_IN = "Teams isn't signed in. Try again, or see the Teams view for why.";
+const GIT_NOT_SET_UP = "Signed in, but git isn't set up to use it: run gh auth setup-git in a terminal.";
+const HANDLED = ['agents', 'jiraForm', 'github', 'githubCopyCode', 'githubOpenPage', 'githubCancel', 'teamsSignIn',
+  'teamsCopyCode', 'teamsCancel', 'jiraSignIn'];
+
+const errorMessage = (e) => (e && e.message) || String(e);
+const str = (v) => (typeof v === 'string' ? v : '');
+
+class SignInActions {
+  // `agenticWorks`: Agentic Works (src/extension.js); `post(m)`: to the page; `onChange()`: the state changed
+  // `ghLogins()`: the accounts gh is signed in to (Agentic Works' own unless given)
+  constructor({ agenticWorks, vscode, post, onChange, log, deps = { startCodeCommand }, ghLogins }) {
+    this.agenticWorks = agenticWorks;
+    this.vscode = vscode;
+    this.post = post;
+    this.onChange = onChange;
+    this.log = log;
+    this.deps = deps;
+    this.ghLogins = ghLogins || (() => agenticWorks.ghLogins());
+    this.disposed = false;
+    this.logins = [];
+    // claude: how many subscription logins are out (perch.connectClaude.request answers only once one ends)
+    // key: how many Get a key requests with the company's key helper are out
+    this.waits = { teams: false, claude: 0, key: 0 };
+    // while a key is being fetched, Agents is asked what its helper is doing (keyStatus) every keyPollMs
+    this.keyProgress = '';
+    this.keyPollMs = 1000;
+    this.keyPollTimer = null;
+    this.notes = { teams: '', github: '' };
+    // Teams' device code while the page's sign-in waits on it (chirp.signInCode); gen drops an answer that is stale
+    this.teamsCode = null;
+    this.teamsCodeGen = 0;
+    // the company's program showing Microsoft's code page (teams.codeCommand), while it runs: { userCode, stop }
+    this.teamsHelper = null;
+  }
+
+  // ---- what the agenticWorks object knows
+
+  company() { const c = this.agenticWorks.company; return c && c.ok ? c.company : null; }
+  title(id, dflt) { return this.agenticWorks.parts.has(id) ? this.agenticWorks.entry(id).part.title : dflt; }
+  // a part has started (its commands are registered): a key or token is sent to its command only then, so it never
+  // leaves the extension host for a command that isn't there yet
+  running(id) { return this.agenticWorks.parts.has(id) && this.agenticWorks.state(id) === 'on'; }
+  ctx(k) { return !!(this.agenticWorks.contexts && this.agenticWorks.contexts.get(k) === true); }
+  store() { return this.agenticWorks.base && this.agenticWorks.base.globalState; }
+  email() { const s = this.store(); return companyEmail(this.company(), s && s.get(EMAIL_KEY)); }
+
+  rowFor(section) {
+    if (!this.agenticWorks.hasTools()) return '';
+    const file = this.vscode.workspace.getConfiguration(section).get('signIn.tokenFile', '');
+    return (typeof file === 'string' && file && this.agenticWorks.toolsNow().rowForTokenFile(file)) || '';
+  }
+
+  /** Whether a sign-in of this control is out: github, teams, claude (a subscription login) or key (Get a key). */
+  waiting(id) {
+    if (id === 'github') return !!(this.agenticWorks.github && this.agenticWorks.github.flow.state);
+    if (id === 'teams') return !!this.waits.teams;
+    return this.waits[id] > 0;
+  }
+
+  // ---- state
+
+  /** The four controls' state, as the page shows it. */
+  state() {
+    const c = this.company();
+    const teamsSigned = this.ctx('chirp.signedIn');
+    if (teamsSigned) this.waits.teams = false;
+    const gwName = (c && c.gateway && c.gateway.name) || '';
+    // the code shows while the page's own sign-in waits on it, and goes once signed in or cancelled
+    const teamsCode = !teamsSigned && this.waits.teams && this.ctx('chirp.signInCodeWaiting') ? this.teamsCode : null;
+    const gh = this.agenticWorks.github ? this.agenticWorks.github.flow.state : null;
+    const jira = this.vscode.workspace.getConfiguration('jira');
+    const jiraFile = jira.get('signIn.tokenFile', '');
+    // the site the user set (user scope only, as the Jira part reads it: never a workspace's), else the company file's;
+    // the email is the one the email step saved, else the company file's. The page fills both in unless the user has
+    // typed another.
+    const userSite = (jira.inspect('site') || {}).globalValue;
+    const jiraSite = str(userSite) || str(c && c.jira && c.jira.site);
+    const saved = this.email();
+    return {
+      claude: { companyGateway: gwName, keyCommand: !!(c && c.gateway && c.gateway.keyCommand), keyRunning: this.waits.key > 0, refused: this.refusal() },
+      github: { logins: [...this.logins], running: !!gh, phase: gh ? gh.phase : '', code: gh && gh.code ? { ...gh.code } : null, note: this.notes.github },
+      teams: { rowId: this.rowFor('teams'), note: teamsSigned ? '' : this.notes.teams, code: teamsCode ? { ...teamsCode } : null },
+      jira: { rowId: this.rowFor('jira'), site: jiraSite, email: saved || str(c && c.jira && c.jira.email), form: !(typeof jiraFile === 'string' && jiraFile) },
+    };
+  }
+
+  // The Agents part's word that the gateway refuses the saved key (perch.gatewayRefused: its reason, or true without one)
+  refusal() {
+    const c = this.company();
+    const raw = this.agenticWorks.contexts && this.agenticWorks.contexts.get('perch.gatewayRefused');
+    if (!(c && c.gateway) || !raw) return null;
+    return { reason: typeof raw === 'string' ? raw : '' };
+  }
+
+  /** A context key changed: the Teams code is read when its sign-in starts waiting on one. */
+  contextChanged(key) {
+    if (key === 'chirp.signInCodeWaiting') this.readTeamsCode();
+  }
+
+  readLogins() {
+    Promise.resolve().then(() => this.ghLogins()).catch(() => []).then((logins) => {
+      this.logins = Array.isArray(logins) ? logins : [];
+      this.onChange();
+    });
+  }
+
+  // ---- from the page
+
+  /** Answers a message of the sign-in controls and resolves true; any other message is not taken (false). `post` is
+   *  this page's own, unless the caller names one to reply through. */
+  async handle(m, post = this.post) {
+    if (!m || !HANDLED.includes(m.type)) return false;
+    const run = (id, ...a) => this.vscode.commands.executeCommand(id, ...a);
+    try {
+      switch (m.type) {
+        case 'agents': await this.agents(m, post, run); break;
+        case 'jiraForm': {
+          const notRunning = { type: 'jira', error: `${this.title('jira', 'Jira')} isn't running.` };
+          if (!this.running('jira')) { post(notRunning); break; }
+          let reply;
+          try {
+            const error = await run('jay.signInWith', { site: str(m.site), email: str(m.email), token: str(m.token) });
+            reply = { type: 'jira', error: typeof error === 'string' && error ? error : null };
+          } catch (err) {
+            this.log(`Get started: jiraForm: ${errorMessage(err)}`);
+            reply = notRunning;
+          }
+          post(reply);
+          break;
+        }
+        case 'github': this.githubSignIn(); break;
+        case 'githubCopyCode': await this.agenticWorks.copyGithubCode(); break;
+        case 'githubOpenPage': await this.agenticWorks.openGithubPage(); break;
+        case 'githubCancel': this.agenticWorks.cancelGithubSignIn(); break;
+        case 'teamsCopyCode': {
+          // chirp.copyCode copies the code and opens the page itself: only while a code with an https page waits. With
+          // the company's teams.codeCommand, its program shows the page instead
+          if (!(this.teamsCode && httpsUrl(this.teamsCode.verificationUri) && this.running('teams'))) break;
+          const c = this.company();
+          if (c && c.teams && c.teams.codeCommand) await this.openTeamsCodePage(c);
+          else await run('chirp.copyCode');
+          break;
+        }
+        case 'teamsCancel': if (this.running('teams')) await run('chirp.cancelSignIn'); break;
+        case 'teamsSignIn': await this.teamsSignIn(); break;
+        case 'jiraSignIn': await this.agenticWorks.toolSignIn('jira', 'jay.signIn', { panel: false }); break;
+        default: break;
+      }
+    } catch (err) {
+      this.log(`Get started: ${m.type}: ${errorMessage(err)}`);
+    }
+    return true;
+  }
+
+  async agents(m, post, run) {
+    const notRunning = { type: 'agents', error: `${this.title('agents', 'Agents')} isn't running.` };
+    if (!this.running('agents')) { post(notRunning); return; }
+    // Claude's login answers only once it ends: the step says it is waiting until then
+    const of = m.request && typeof m.request.type === 'string' ? m.request.type : '';
+    const login = of === 'subscription';
+    // Get a key with the company's key helper: the step says so until it ends (the key stays in the Agents part)
+    const c = this.company();
+    const keyRun = of === 'getKey' && !!(c && c.gateway && c.gateway.keyCommand);
+    const waits = login ? 'claude' : keyRun ? 'key' : '';
+    if (waits) { this.waits[waits]++; this.onChange(); }
+    if (waits === 'key') this.schedulePoll();
+    let reply;
+    try {
+      const replies = await run('perch.connectClaude.request', m.request);
+      reply = { type: 'agents', replies: Array.isArray(replies) ? replies : [], of };
+    } catch (err) {
+      this.log(`Get started: agents: ${errorMessage(err)}`);
+      reply = notRunning;
+    } finally {
+      if (waits) this.waits[waits]--;
+      if (waits === 'key' && this.waits.key <= 0) { clearTimeout(this.keyPollTimer); this.keyPollTimer = null; this.keyProgress = ''; }
+    }
+    post(reply);
+    if (waits) this.onChange();
+  }
+
+  /** While a key is being fetched: ask Agents what its helper is doing, and again in keyPollMs. */
+  schedulePoll() {
+    if (this.disposed || this.keyPollTimer || this.waits.key <= 0) return;
+    this.keyPollTimer = setTimeout(() => { this.keyPollTimer = null; this.pollKey(); }, this.keyPollMs);
+    if (this.keyPollTimer.unref) this.keyPollTimer.unref();
+  }
+  async pollKey() {
+    if (this.waits.key <= 0) return;
+    try {
+      const replies = await this.vscode.commands.executeCommand('perch.connectClaude.request', { type: 'keyStatus' });
+      const st = Array.isArray(replies) ? replies.find((r) => r && r.type === 'gatewayKeyStatus') : null;
+      const progress = st && st.running ? str(st.progress) : '';
+      if (this.waits.key > 0 && progress !== this.keyProgress) { this.keyProgress = progress; this.onChange(); }
+    } catch (_) { /* Agents went away: its answer to getKey ends the wait */ }
+    this.schedulePoll();
+  }
+
+  // ---- GitHub
+
+  // GitHub's sign-in on the page (Agentic Works' startGithubSignIn): the step shows its phase and code while it runs
+  githubSignIn() {
+    if (!this.agenticWorks.github) this.notes.github = '';
+    this.agenticWorks.startGithubSignIn();
+    this.onChange();
+  }
+
+  /** How it went, from Agentic Works, whoever started it: a reason left on the step, unless cancelled; the logins read again. */
+  githubDone(r) {
+    this.notes.github = r.ok ? (r.gitSetUp ? '' : GIT_NOT_SET_UP) : r.cancelled ? '' : r.error || '';
+    this.onChange();
+    this.readLogins();
+  }
+
+  // ---- Teams
+
+  // With a tools row for teams.signIn.tokenFile, that row signs in in the page; else Teams' own sign-in in the
+  // browser, and the step waits until chirp.signedIn. chirp.signIn resolves quietly when the sign-in doesn't finish
+  // (cancelled, failed, offline, admin approval needed): then the waiting line goes and a short note says so.
+  async teamsSignIn() {
+    const viaRow = !!this.rowFor('teams');
+    if (!viaRow) {
+      this.waits.teams = true;
+      this.notes.teams = '';
+      this.onChange();
+    }
+    try {
+      await this.agenticWorks.toolSignIn('teams', 'chirp.signIn', { panel: false, args: [{ inPlace: true }] });
+    } catch (err) {
+      this.waits.teams = false;
+      this.onChange();
+      throw err;
+    }
+    if (viaRow) return;
+    if (!this.ctx('chirp.signedIn')) {
+      this.waits.teams = false;
+      this.notes.teams = TEAMS_NOT_SIGNED_IN;
+    }
+    this.onChange();
+  }
+
+  readTeamsCode() {
+    const gen = ++this.teamsCodeGen;
+    if (!this.ctx('chirp.signInCodeWaiting') || !this.running('teams')) { this.teamsCode = null; this.stopTeamsHelper(); return; }
+    Promise.resolve().then(() => this.vscode.commands.executeCommand('chirp.signInCode')).then((c) => {
+      if (gen !== this.teamsCodeGen) return;
+      const ok = c && typeof c.userCode === 'string' && c.userCode && typeof c.verificationUri === 'string';
+      this.teamsCode = ok ? { userCode: c.userCode, verificationUri: c.verificationUri } : null;
+      if (this.teamsHelper && (!this.teamsCode || this.teamsCode.userCode !== this.teamsHelper.userCode)) this.stopTeamsHelper();
+      this.onChange();
+    }, (err) => { if (gen === this.teamsCodeGen) { this.teamsCode = null; this.log(`Get started: the Teams code could not be read: ${errorMessage(err)}`); } });
+  }
+
+  /**
+   * Copy code & open with the company's teams.codeCommand: the code is copied (to paste if the page asks for it), and
+   * the program shows Microsoft's page, the page's URL its last argument and the code in its environment only. One at
+   * a time: its window is open already for this code. If it can't be started or fails, the page opens in the browser,
+   * as Teams' own Copy code & open does. Never the code in a log.
+   */
+  async openTeamsCodePage(c) {
+    const { userCode, verificationUri } = this.teamsCode;
+    await this.vscode.env.clipboard.writeText(userCode);
+    if (this.teamsHelper && this.teamsHelper.userCode === userCode) return;
+    this.stopTeamsHelper();
+    const s = this.store();
+    const env = { ...process.env, ...companyEmailEnv(c, s && s.get(EMAIL_KEY)), [DEVICE_CODE_ENV]: userCode };
+    const run = this.deps.startCodeCommand([...c.teams.codeCommand, verificationUri], { env });
+    const h = { userCode, stop: run.stop };
+    this.teamsHelper = h;
+    this.log("Get started: Teams: the company's program opens Microsoft's sign-in code page");
+    // not awaited: the program runs while the person signs in
+    run.done.then((r) => this.teamsHelperEnded(h, r, verificationUri)).catch(() => { /* logged or nothing to do */ });
+  }
+
+  async teamsHelperEnded(h, r, verificationUri) {
+    if (this.teamsHelper === h) this.teamsHelper = null;
+    if (r.stopped || r.code === 0 || r.code === 2) return;
+    this.log(`Get started: Teams: the company's program for the code page ${r.error ? `could not be started (${r.error})` : `ended with ${r.signal || `code ${r.code}`}`}; Microsoft's page opens in the browser`);
+    if (this.disposed || !this.teamsCode || this.teamsCode.userCode !== h.userCode) return;
+    try { await this.vscode.env.openExternal(this.vscode.Uri.parse(verificationUri)); } catch (_) { /* no browser: the code is on the clipboard */ }
+  }
+
+  stopTeamsHelper() {
+    const h = this.teamsHelper;
+    this.teamsHelper = null;
+    if (h) h.stop();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.stopTeamsHelper();
+    clearTimeout(this.keyPollTimer); this.keyPollTimer = null;
+  }
+}
+
+module.exports = { SignInActions };
