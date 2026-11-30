@@ -1053,6 +1053,13 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   0.2.9 moved the ticket key closer to the arrow (an 8 px box with -3 px after it, made up by the row's 6 px gap), a
   head, which had no gap, began its name on its own arrow. A head now has the row's gap, so its arrow stands clear
   and its name starts where a top-level page's title does, as a throwaway VS Code 1.148 showed.
+- **When a connection is lost — Surveyed, 2026-11-29; nothing changed yet** *(Sean, 2026-11-29: "now per service
+  that needs connection, when a connection is lost, what's the behavior? do we have an easy way to reconnect?")*.
+  [Note 110](110-connections.md) holds, for each service, what happens when the network goes or a sign-in stops
+  working, how to get it back by hand, and forty gaps. In short: Jira, Confluence, Teams and Pull Requests try again
+  by themselves once the network is back, and Repos doesn't; each view's ⟳ is its own way back; nothing shows every
+  service's state at once. The worst gaps: a Claude tab whose process has ended stays at Working… for good, and a
+  Claude turn that failed says done.
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with
