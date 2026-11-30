@@ -413,8 +413,8 @@ The import:
 - `make deps / test / test-live / manifest / install / package`; the `.vsix` carries the root `node_modules`
   only; perch-audio is still built and published from `parts/agents/audio` as its own package.
 
-Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
-(in `docs/superpowers/plans/` at 6c40dd9) is deleted; this note is the record.
+Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
+(in `docs/superpowers/plans/` at 2fc496e) is deleted; this note is the record.
 
 ## Follow-ups (after this project)
 
@@ -712,7 +712,7 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     `routerPrefixes` grouping); a real installer run on a fresh machine (the `claude` and git steps, the PATH
     block); and `make test-package`'s size check, which cannot run in a worktree because `node_modules` is a
     symlink there.
-  - **Plan:** the 0.4 plan in `docs/superpowers/plans/` at bb25a76.
+  - **Plan:** the 0.4 plan in `docs/superpowers/plans/` at 7ca341d.
     Built: branch `feat/agentic-works-0.4`, merged directly, with no PR. The plan is deleted; this note is the record.
 
 - **GitHub first, tools installed from the walkthrough (design, for 0.4.3; Built (0.4.3), below)** *(Sean, 2026-11-24: "gh auth login, why
@@ -840,7 +840,7 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     - *Shared rows.* Connect Your Tools' rows are one script (`src/toolsRows.js`) used by both of Agentic Works' pages.
 
   - **Built (0.5.0), rulings made during the build and the final fixes** *(my calls unless marked; each: the ruling,
-    why, and the cost if wrong; the 0.5 plan in docs/superpowers/plans/ at 9934915)*:
+    why, and the cost if wrong; the 0.5 plan in docs/superpowers/plans/ at 3f4f2f1)*:
     - *Context keys are watched by wrapping `vscode.commands.executeCommand`.* It is the same pattern as wrapping
       `vscode.window` for `trackSerializers` (shipped and live since 0.1), and the parts load inside Agentic Works' extension,
       so they share its `vscode` object. If wrong: the Get started steps don't tick live. **To verify on the first live

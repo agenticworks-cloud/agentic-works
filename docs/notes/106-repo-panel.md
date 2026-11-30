@@ -1004,8 +1004,8 @@ Each stage can be planned, built, checked and merged on its own. They go in this
 1. **The panel and the PRs.** The panel's button; the repo's tab with its header; the list; the PR page; the line
    click in the PRs panel, which finds out at the click whether the Repos part is there. Parts: Repos, PRs. Until
    stage 2 a repo's tab has no row of links. **Built** 2026-11-28 on this note's branch, with no PR yet. The last
-   commit that holds its plan is a6a0ddc20ba1dd6bce96de19a72a4bff70421fe4:
-   `git show a6a0ddc:docs/superpowers/plans/2026-11-28-repo-panel-stage-1.md`.
+   commit that holds its plan is 22342709d1e44ae26fac1ebbff101f175f281244:
+   `git show 2234270:docs/superpowers/plans/2026-11-28-repo-panel-stage-1.md`.
 2. **Settings: search by meaning.** The links row and the Settings page with its first section; building an index
    on request. Parts: Repos, Agents. It builds in stage 1's tab.
 3. **A chat in a checkout.** **New Chat Here**; what a chat in another folder shows; the lists of past chats. Parts:

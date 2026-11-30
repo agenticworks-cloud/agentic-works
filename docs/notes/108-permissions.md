@@ -420,8 +420,8 @@ background; a question never waits for it.
 1. **The switches and a workspace's tab.** Keeping and deciding (Agents); Claude's callback answering by them; the
    shield button and the workspace's tab (Repos). Needs nothing from note 106's later stages, and ends the cards
    Sean asked about. **Built** 2026-11-29 in PR [#4](https://github.com/agenticworks-cloud/agentic-works/pull/4), from a plan
-   since deleted; it is readable from the PR's commits, with `git fetch origin pull/4/head` and then
-   `git show b492bf8:docs/superpowers/plans/2026-11-29-permissions-stage-1.md`. What the plan settled *(builder's
+   since deleted; it is readable from the PR's branch, with `git fetch origin feat/permissions-stage-1` and then
+   `git show 871c6e4:docs/superpowers/plans/2026-11-29-permissions-stage-1.md`. What the plan settled *(builder's
    calls)*:
    - The workspace's tab has the Claude column only, and its first line says "Claude tabs"; the Codex column comes
      with stage 2, so no switch is drawn before it does anything.
