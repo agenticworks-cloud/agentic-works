@@ -1641,12 +1641,20 @@ test("after a Sign Out, the view's Sign In with the root watches the file", asyn
   assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
 });
 
-test('chirp.signIn never runs agenticWorks.teamsSignIn', async () => {
-  await rootThere();
-  start({ chats: [] }, { noToken: true });
-  ui.resolveSidebar();
-  await settle();
-  ui.executed.length = 0;
-  await ui.commands['chirp.signIn'](); await settle();
-  assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), []);
-});
+// the loop guard: where routing applies (a token file, method auto or tokenFile, the root's command listed), the view's
+// button runs the root's sign-in, and chirp.signIn, which the root falls back to, never does
+for (const method of ['auto', 'tokenFile']) {
+  test(`chirp.signIn never runs agenticWorks.teamsSignIn, though the view's Sign In does (method ${method})`, async () => {
+    await rootThere();
+    const h = start({ chats: [] }, method === 'auto' ? {} : { method });
+    assert.ok(ui.config['teams.signIn.tokenFile'], 'a token file is set');
+    const view = ui.resolveSidebar();
+    await settle();
+    ui.executed.length = 0;
+    await ui.commands['chirp.signIn'](); await settle();
+    assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), [], 'chirp.signIn reads the file');
+    view.webview._receive({ type: 'signIn' }); await settle();
+    assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), [['agenticWorks.teamsSignIn', { force: true }]]);
+    assert.ok(h.api);
+  });
+}
