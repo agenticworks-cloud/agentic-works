@@ -15,6 +15,9 @@
   const signin = el('button', 'signin primary', 'Sign In'); signin.hidden = true;
   signin.addEventListener('click', () => post({ type: 'signIn' }));
   const note = el('div', 'note'); note.hidden = true;
+  // the root's page for every connection: shown only while this view shows a lost connection, and only with the root there
+  const connLink = el('button', 'conn-link link', 'All connections…'); connLink.type = 'button'; connLink.hidden = true;
+  connLink.addEventListener('click', () => post({ type: 'connections' }));
 
   // the sign-in form (an API token; with a token file the Sign In button above is shown instead). The token stays in its
   // field: the host answers with signInResult, never with the token.
@@ -162,7 +165,7 @@
   controls.append(searchBox, projectBox.el, quarterSel, periodNote);
 
   const tree = el('div', 'tree'); tree.setAttribute('role', 'tree');
-  d.body.append(account, error, signin, form, note, controls, tree);
+  d.body.append(account, error, signin, form, note, connLink, controls, tree);
 
   // site-wide search (Jira's and Confluence's): asked after 3+ chars and a 400 ms pause; only the answer to the latest request is shown
   const SEARCH_MIN = 3, SEARCH_MS = 400;
@@ -291,6 +294,7 @@
     error.hidden = !state.error; error.textContent = state.error || '';
     renderSignIn(out);
     note.hidden = !state.note; note.textContent = state.note || '';
+    connLink.hidden = !(state.connections && (out || state.note));
     controls.hidden = out; tree.hidden = out;
     if (out) { tree.replaceChildren(); return; }
     projectBox.refresh();
@@ -430,6 +434,7 @@
     error.hidden = !state.error; error.textContent = state.error || '';
     renderSignIn(out);
     note.hidden = !c.note; note.textContent = c.note || '';
+    connLink.hidden = !(state.connections && (out || c.note));
     controls.hidden = true; tree.hidden = true;
     confControls.hidden = out; confTree.hidden = out;
     if (out) { confTree.replaceChildren(); return; }

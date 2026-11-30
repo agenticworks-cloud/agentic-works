@@ -88,7 +88,7 @@ test('account line: clicking the link posts setMode once; Enter on it posts too'
 
 test('account line: signed out or Signing in shows no Mine/All', () => {
   const p = page();
-  p.send(state({ signedIn: false })); assert.ok(!/Mine|All/.test(p.d.body.textContent.replace('Sign In', '')));
+  p.send(state({ signedIn: false })); assert.ok(!/Mine|All(?! connections)/.test(p.d.body.textContent.replace('Sign In', '')));
   p.send(state({ account: 'Signing in…' }));
   assert.strictEqual(acct(p).textContent, 'Signing in…'); assert.strictEqual(acct(p).querySelector('.mode-other'), null);
 });
@@ -949,4 +949,35 @@ test('css: a section\'s name sits clear of its arrow, in line with the titles of
   const row = textAt(rule('.row'), px(rule('.row.depth0'), 'padding-left'));
   assert.ok(head >= px(tw, 'width'), `the name starts after the arrow's ${px(tw, 'width')}px box, not at ${head}px`);
   assert.strictEqual(head, row, 'where a top-level page\'s title starts');
+});
+
+// ---- the root's Connections page (note 110): a link while the view shows a lost connection
+const connLink = (p) => [...p.d.querySelectorAll('button')].find((b) => b.textContent === 'All connections…');
+
+test('signed out, with the root there, the Jira side offers All connections…', () => {
+  const p = page();
+  p.send(state({ signedIn: false, error: 'Sign in to Jira', groups: [], connections: true }));
+  const link = connLink(p);
+  assert.ok(link && !link.hidden);
+  assert.ok(link.classList.contains('link'));
+  link.click();
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'connections' });
+  p.send(state({ signedIn: false, error: 'Sign in to Jira', groups: [], connections: false }));
+  assert.ok(!connLink(p) || connLink(p).hidden, 'not without the root');
+  p.send(state({ connections: true }));
+  assert.ok(!connLink(p) || connLink(p).hidden, 'not while signed in');
+});
+
+test('the Confluence side offers it signed out, or with its note, and not otherwise', () => {
+  const p = page();
+  p.send(cstate({}, { signedIn: false, connections: true }));
+  assert.ok(connLink(p) && !connLink(p).hidden, 'signed out');
+  connLink(p).click();
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'connections' });
+  p.send(cstate({ note: "Confluence isn't available with this sign-in" }, { connections: true }));
+  assert.ok(connLink(p) && !connLink(p).hidden, 'with its note');
+  p.send(cstate({}, { connections: true }));
+  assert.ok(connLink(p).hidden, 'connected, no note');
+  p.send(cstate({ note: "Confluence isn't available with this sign-in" }, { connections: false }));
+  assert.ok(connLink(p).hidden, 'not without the root');
 });

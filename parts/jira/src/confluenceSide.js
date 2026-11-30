@@ -322,6 +322,9 @@ function createConfluenceSide(o) {
     }
   }
 
+  /** What the Confluence side shows as its note: a refusal, or a poller's offline or throttle. */
+  const note = () => (s.conf ? s.conf.note || pollNote() : null);
+
   /** The sidebar state's Confluence part: only what the page shows. */
   function state(account) {
     const c = s.conf;
@@ -338,7 +341,7 @@ function createConfluenceSide(o) {
     return {
       side: side(), confluenceEnabled: enabled(),
       conf: {
-        account, note: c ? c.note || pollNote() : null,
+        account, note: note(),
         spaces: c ? c.spaces.map((x) => ({ key: x.key, name: x.name, type: x.type })) : [],
         space: c && c.space ? { key: c.space.key, name: c.space.name } : stored ? { key: stored, name: null } : null,
         recentSpaces: recentSpaces(),
@@ -360,7 +363,7 @@ function createConfluenceSide(o) {
   }
 
   return {
-    build, start, stop, state, message, title, pages, onSession, confluence: confRef,
+    build, start, stop, state, note, message, title, pages, onSession, confluence: confRef,
     badge: () => (s.conf && s.events && s.me ? s.conf.mentions.badge() : 0),
     /** Another account than before: what is held in memory was theirs. */
     forget() {

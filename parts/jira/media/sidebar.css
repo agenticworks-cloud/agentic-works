@@ -4,6 +4,8 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .account .mode-current { font-weight: 700; color: var(--vscode-foreground); }
 .account button.link { padding: 0; font-size: inherit; background: none; color: var(--vscode-textLink-foreground); text-decoration: underline; }
 .account button.link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
+.conn-link { display: block; margin: 4px 8px; padding: 0; font-size: 11px; background: none; border: none; color: var(--vscode-textLink-foreground); text-decoration: underline; cursor: pointer; }
+.conn-link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
 .error { margin: 8px; padding: 4px 6px; font-size: 12px; border-left: 2px solid var(--vscode-errorForeground); background: var(--vscode-textBlockQuote-background); }
 .period-note { margin: 2px 0 0; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .note { margin: 4px 8px; padding: 4px 6px; font-size: 12px; border-left: 2px solid var(--vscode-editorWarning-foreground); background: var(--vscode-textBlockQuote-background); }
