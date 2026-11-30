@@ -1033,6 +1033,12 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   dot folders, and commands in a tab working there still ask, and a link in it counts where it leads. A setting,
   `agents.permissions.tmp`, on by default, turns it off. No installer writes anything for it: Claude Code's own
   settings are left as they are, so a `claude` in a terminal goes on as before ([note 108](108-permissions.md#tmp)).
+- **A working tab's icon spins — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "does vscode have a way to
+  indicate a tab is busy?", then "if spinning icon works, let's remove the ...")*. While a Claude or Codex tab's agent
+  works, its icon is VS Code's own spinner (the theme icon `loading~spin`), and its vendor's or the company's icon
+  comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
+  has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
+  webview tab, and the icon switching back and forth.
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with

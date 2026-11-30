@@ -155,7 +155,7 @@ function tabIcon(kind, own = {}) {
   } catch (_) { return undefined; }
 }
 
-/** A tab's name without the marks a tab's title carries while its session works or waits. */
+/** A tab's name without the marks a tab's title carries while its session waits, or carried while it worked before its icon spun. */
 function tabName(label) { return String(label || '').replace(/^\u25cf /, '').replace(/ \u2026$/, ''); }
 
 function isPerchTab(t) { return !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(PANEL_TYPE)); }
@@ -2815,7 +2815,9 @@ class PerchView {
     if (all.length > 1 && last && !(last.tabs || []).length) return last.viewColumn;
     return vscode.ViewColumn.Beside;
   }
-  panelTitle(s) { return (s.attention ? '● ' : '') + s.title + (s.busy ? ' …' : ''); }
+  panelTitle(s) { return (s.attention ? '● ' : '') + s.title; }
+  /** A tab's icon spins while its agent works (VS Code's own spinner); otherwise it is its vendor's, or the company's. */
+  panelIcon(s) { return s.busy ? new vscode.ThemeIcon('loading~spin') : tabIcon(s.kind, this.companyIcons()); }
 
   openPanel(s, { preserveFocus } = {}) {
     if (this.panels.has(s.id)) { this.panels.get(s.id).panel.reveal(undefined, !!preserveFocus); return; }
@@ -2827,11 +2829,11 @@ class PerchView {
   }
 
   attachPanel(s, panel) {
-    const entry = { panel, ready: false };
+    const entry = { panel, ready: false, spinning: !!s.busy };
     this.panels.set(s.id, entry);
     s.paneled = true;
     panel.title = this.panelTitle(s);
-    const icon = tabIcon(s.kind, this.companyIcons()); if (icon) panel.iconPath = icon;
+    const icon = this.panelIcon(s); if (icon) panel.iconPath = icon;
     this.mount(panel.webview);
     panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg, s.id));
     panel.onDidChangeViewState(() => { if (panel.active) this.lockGroup(panel); if (panel.visible) this.refreshTicketProjects(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } });
@@ -2945,6 +2947,7 @@ class PerchView {
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
       const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
+      if (e.spinning !== !!s.busy) { e.spinning = !!s.busy; e.panel.iconPath = this.panelIcon(s); }   // only when busy changes
       if (e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [s.toTab()], active: sid, single: true, gateway: gw });
     }
   }
@@ -3423,7 +3426,7 @@ class PerchView {
   /** A tab went on with the other vendor: its editor tab's icon is that vendor's now, and the page's composer follows it. */
   vendorChanged(s) {
     const e = this.panels.get(s.id);
-    if (e) { const icon = tabIcon(s.kind, this.companyIcons()); if (icon) e.panel.iconPath = icon; }
+    if (e) { const icon = this.panelIcon(s); if (icon) e.panel.iconPath = icon; }
     this.sendTabs();
   }
 

@@ -879,9 +879,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     p1.fire({ type: 'send', sid: c, text: 'hold the line please' });
     assert(p1.events(c).some((e) => e.kind === 'user' && e.text === 'hold the line please'));
     assert.strictEqual(side.got.filter((x) => x.type === 'event').length, n0, 'the sidebar page hears nothing of it');
-    assert.strictEqual(p1.title, 'hold the line please …', 'the native tab is titled from the first message, and shows that the agent is working');
+    // its icon spins while the agent works, and its title has no … (Sean, 2026-11-29: "if spinning icon works, let's
+    // remove the ...")
+    assert.strictEqual(p1.title, 'hold the line please', 'the native tab is titled from the first message');
+    assert.strictEqual(p1.iconPath.id, 'loading~spin', 'and its icon spins while the agent works');
     const a1 = created[created.length - 1]; a1.finish(); await flush();
     assert.strictEqual(p1.title, 'hold the line please');
+    assert.strictEqual(p1.iconPath.path, '/ext/anthropic.claude-code/resources/claude-logo.svg', "Claude's icon again once it is done");
 
     // a second tab opens beside the first; ChatGPT's icon has a light and a dark version
     await m.commands['perch.newCodex']();
@@ -892,6 +896,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(p2.lastTabs().tabs.map((t) => t.id), [x]); assert.deepStrictEqual(p1.lastTabs().tabs.map((t) => t.id), [c], 'each page has its own session only');
     p2.fire({ type: 'send', sid: x, text: 'hi codex' }); await flush();
     assert(!p1.events().some((e) => e.text === 'hi codex'));
+    assert.deepStrictEqual([p2.iconPath.light.path, p2.iconPath.dark.path], [gpt + '/resources/blossom-black.svg', gpt + '/resources/blossom-white.svg'], 'its own icon again after its turn');
 
     // the + in the editor title asks which kind
     m.picks.push((i) => i.kind === 'codex'); await m.commands['perch.new']();
