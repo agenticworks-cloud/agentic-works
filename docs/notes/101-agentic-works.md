@@ -979,6 +979,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agentic Works', record or not, so a pass cut short or another window's loses nothing; the record is saved after each
     change, and a lock file (taken over after a minute) keeps windows from running passes at once. A source with a
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
+  - *Tests:* under the test harness (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`, set by `test/vscodeStub.js` and `make
+    test`) a start runs no pass unless the test gives one (`activate(base, { syncSkills })`). Before, every start in
+    the tests ran the real one on the home with the test's company file, which lists no skills: a `make test` on
+    2026-11-29 removed a company's skill from both folders of the machine it ran on, found on 2026-11-30 *(Sean: "do
+    as you suggest")*. During a `make test`, a watch on the home's own entries and on the folders Agentic Works and its
+    parts write in saw nothing else of the tests'.
   - *Nothing tried yet:* a row not installed, with no token, or not signed in says so in the ordinary colour, without
     "Not connected:" (`notYet` on the row); a check that ran and failed is still red.
 
@@ -1553,7 +1559,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   A company's installer leaves `~/.config/agentic-works/open-get-started` (`AGENTIC_WORKS_GET_STARTED_REQUEST`
   overrides it) before opening VS Code on its first run. At start, the first window claims it by renaming it away and
   deleting it, then opens Get started and the Perch view as for steps left, even when every step is done. Only one
-  window shows it; later starts follow the steps as before.
+  window shows it; later starts follow the steps as before. Under the test harness
+  (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`) a start claims none but the file a test names, so a test run never takes an
+  installer's request from the home *(2026-11-30, with the skills pass's guard)*.
 - **A Cursor `code` command is never taken for VS Code — Built (1.1.4)** *(Sean, 2026-11-27: "if he was using cursor
   beforehand, what will be the experience?")*. Cursor can put its own `code` on the PATH so `code .` opens Cursor; the
   installer took it for VS Code, put Agentic Works into Cursor and its settings into VS Code's file, which Cursor doesn't
