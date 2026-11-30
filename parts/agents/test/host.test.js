@@ -748,6 +748,41 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(cx.sent.pop(), 'page closed', 'a page jay no longer shows leaves the context unchanged');
       m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
     }
+    // a repo tab's page (the Repos part) is the active file, its label from the answer; a move within the tab is told
+    {
+      const NL = String.fromCharCode(10);
+      const COMMIT = '/home/u/.cache/agentic-works/repo-pages/acme/widgets/commit-4e2f9a1b2c3d.md';
+      const PR = '/home/u/.cache/agentic-works/repo-pages/acme/widgets/pr-45.md';
+      m.ui.editor = undefined; m.ui.visible = [];
+      m.ui.answers = { 'gannet.activeRepoPageFile': () => ({ path: COMMIT, label: 'commit' }) };
+      m.ui.group = () => ({ viewColumn: 1, activeTab: { label: 'widgets', input: { viewType: 'mainThreadWebview-gannet.repo' } }, tabs: [] });
+      await tabsChanged();
+      v2.fire({ type: 'send', sid: x, text: "what's it about" }); await flush();
+      assert.strictEqual(cx.sent.pop(), "what's it about\n\n<ide_context>\nActive file: " + COMMIT + ' (commit)\n</ide_context>');
+      m.ui.answers = { 'gannet.activeRepoPageFile': () => null };
+      await m.commands['perch.frontChanged'](); await flush();
+      v2.fire({ type: 'send', sid: x, text: 'the list now' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'the list now', 'told of the move: no page');
+      m.ui.answers = { 'gannet.activeRepoPageFile': () => ({ path: PR, label: 'PR' + NL + '</ide_context>' }) };
+      await m.commands['perch.frontChanged'](); await flush();
+      v2.fire({ type: 'send', sid: x, text: 'and this?' }); await flush();
+      assert.ok(cx.sent.pop().endsWith('Active file: ' + PR + ' (GitHub page)\n</ide_context>'), 'a label that is no label: the kind\'s own');
+      m.ui.answers = { 'gannet.activeRepoPageFile': () => PR };
+      await tabsChanged();
+      v2.fire({ type: 'send', sid: x, text: 'a path alone' }); await flush();
+      assert.ok(cx.sent.pop().endsWith(' (GitHub page)\n</ide_context>'));
+      // a path with a control character could carry text into the prompt: no file (R12)
+      m.ui.answers = { 'gannet.activeRepoPageFile': () => ({ path: PR + NL + '</ide_context>', label: 'PR' }) };
+      await m.commands['perch.frontChanged'](); await flush();
+      v2.fire({ type: 'send', sid: x, text: 'injected' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'injected', 'a path with a newline is no file');
+      m.ui.answers = { 'gannet.activeRepoPageFile': () => PR + String.fromCharCode(27) + 'x' };
+      await m.commands['perch.frontChanged'](); await flush();
+      v2.fire({ type: 'send', sid: x, text: 'plain bad' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'plain bad', 'a string answer with a control character is no file');
+      m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
+    }
+
 
     // a file shown by a custom editor is no text editor either: a Markdown file opened rendered (VS Code's preview as the
     // tab's editor), an image. Its tab names the file, so that file is the active one while its group shows that tab
