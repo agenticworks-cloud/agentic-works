@@ -737,10 +737,11 @@ async function until(what, ok) {
       send(p, { type: 'branch', name: 'develop' }); await until(`${late} asked`, () => answer);
       if (late === 'repoBases') answers.repoBases = was; else gh.getRepo = was;
       send(p, { type: 'branch', name: 'main' }); await until('main again', () => body(p).kind === 'list' && body(p).branch === 'main');
-      const before = posts(p).length, read = ghCalls.length;
+      const before = posts(p).length, read = ghCalls.length, asked = calls.length;
       answer(); await tick();
       assert.strictEqual(posts(p).length, before, `${late} late: nothing drawn`);
       assert.strictEqual(ghCalls.length, read, `${late} late: GitHub not read for it`);
+      assert.strictEqual(calls.length, asked, `${late} late: nor the PRs part asked`);
       await send(p, { type: 'ready' });   // drawn again from what the tab holds
       assert.deepStrictEqual([lastView(p).links.branch, body(p).branch], ['main', 'main'], `${late} late: the tab still on main`);
     }
@@ -749,6 +750,31 @@ async function until(what, ok) {
     rec.opened.length = 0; send(p, { type: 'github', what: 'pulls' }); await tick();
     assert.deepStrictEqual(rec.opened, [`https://github.com/acme/widgets/pulls?q=${encodeURIComponent('is:pr is:open base:main')}`]);
     panels.dispose(); p.dispose();
+  }
+
+  // ← PRs draws the list in memory only while it is the tab's branch's: a pick cut short before its PRs came, by a PR
+  // opened from the PRs panel say, has them read then, never the other branch's drawn under its name
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0;
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('main\'s list', () => body(p).kind === 'list' && body(p).branch === 'main');
+    let answer;
+    answers.repoBases = () => new Promise((r) => { answer = () => r({ ok: true, bases: [{ name: 'main', count: 2 }], total: 2 }); });
+    send(p, { type: 'branch', name: 'develop' }); await until('develop being settled', () => answer);
+    reset();
+    await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+    await until('the page', () => body(p).kind === 'pull');
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.branch], ['list', 'develop', 'develop']);
+    assert.deepStrictEqual(calls, [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'develop' }]]);
+    answer(); await tick();
+    assert.strictEqual(body(p).branch, 'develop');
+    assert.ok(!posts(p).some((m) => m.view.links && m.view.body.branch && m.view.links.branch !== m.view.body.branch), 'never one branch named, another shown');
+    inst.dispose(); p.dispose();
   }
 
   // a kept branch GitHub no longer has: the tab stays on it and says so in the list's place, with no PRs read into it;
@@ -820,11 +846,19 @@ async function until(what, ok) {
     const showQuickPick = vs.window.showQuickPick;
     const asked = [];
     let answer = (items) => items.find((i) => i.label === 'release/2026.1');
-    vs.window.showQuickPick = async (items, o) => { const its = await items; asked.push({ items: its, opts: o }); return answer(its); };
+    // the items come as a promise, which VS Code shows busy until it settles: seen before it is awaited, and asserted
+    // after the message, since an assert in here would end in the tab's own catch
+    vs.window.showQuickPick = async (items, o) => {
+      const promised = !!items && typeof items.then === 'function';
+      const its = await items;
+      asked.push({ promised, items: its, opts: o });
+      return answer(its);
+    };
     try {
       calls.length = 0;
       const k = posts(p).length;
       await send(p, { type: 'otherBranch' });
+      assert.ok(asked[0].promised, 'the items as a promise, so VS Code shows it busy');
       assert.strictEqual(asked[0].opts.placeHolder, 'Which branch of acme/widgets?');
       assert.deepStrictEqual(asked[0].items.map((i) => i.label), ['develop', 'main', 'release/2026.1']);
       // at once, reading… under the pick, which the chooser offers, so that it shows the pick and not another branch

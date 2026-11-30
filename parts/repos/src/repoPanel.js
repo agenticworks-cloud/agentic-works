@@ -170,10 +170,35 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   const busyFor = (tab, number) => (tab.acting && tab.acting.number === number ? tab.acting.words : null);
 
   /**
+   * The tab's branch settled for a reading (repoBranch.js): where open PRs go, asked of the PRs part while it is
+   * switched on, then what GitHub says of the repo's branches. `askWaiting` is the reading's own ask, waiting for the PRs
+   * part within the reading's one wait; `live`, whether the reading is still the tab's latest. False once it is not,
+   * and then nothing is kept.
+   */
+  async function settleBranch(tab, askWaiting, live) {
+    let bases = null;   // unread: the PRs part switched off, not running, or failing
+    if (prsOn()) {
+      const r = await askWaiting('kestrel.repoBases', { repo: tab.repo, account: tab.account }, HAS_BASES);
+      if (!live()) return false;
+      if (r.ok) bases = r.bases;
+    }
+    const s = await repoBranch.settle({
+      client: clientFor(tab.account), repo: tab.repo, account: tab.account, kept: branches.get(tab.repo), current: tab.branch, bases,
+    });
+    if (!live()) return false;
+    tab.branch = s.branch;
+    tab.missing = s.missing;
+    tab.choices = s.choices;
+    tab.branchError = s.branch ? null : s.error || wordsOf(null, { repo: tab.repo, account: tab.account });
+    tab.settled = true;
+    if (tab.missing) tab.list = null;   // the PRs of a branch GitHub no longer has
+    return true;
+  }
+
+  /**
    * Reads what `want` names and draws it, unless a later request came first. `reading…` stands while the tab changes
    * what it shows; reading what it shows keeps that until the answer. With `settle`, as on a tab's first reading, the
-   * tab's branch is settled first (repoBranch.js): where open PRs go, asked of the PRs part while it is switched on,
-   * then what GitHub says of the repo's branches. The list is the open PRs into the branch; with none, the reason; with
+   * tab's branch is settled first (settleBranch). The list is the open PRs into the branch; with none, the reason; with
    * one GitHub no longer has, that, and nothing read. waitMs: how long to wait for the PRs part, one wait for the whole
    * reading.
    */
@@ -197,24 +222,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         }
         return r;
       };
-      if (settle || !tab.settled) {   // a first reading cut short by a later one leaves the settling to that one
-        let bases = null;   // unread: the PRs part switched off, not running, or failing
-        if (prsOn()) {
-          const r = await askWaiting('kestrel.repoBases', { repo: tab.repo, account: tab.account }, HAS_BASES);
-          if (!live()) return;
-          if (r.ok) bases = r.bases;
-        }
-        const s = await repoBranch.settle({
-          client: clientFor(tab.account), repo: tab.repo, account: tab.account, kept: branches.get(tab.repo), current: tab.branch, bases,
-        });
-        if (!live()) return;
-        tab.branch = s.branch;
-        tab.missing = s.missing;
-        tab.choices = s.choices;
-        tab.branchError = s.branch ? null : s.error || wordsOf(null, { repo: tab.repo, account: tab.account });
-        tab.settled = true;
-        if (tab.missing) tab.list = null;   // the PRs of a branch GitHub no longer has
-      }
+      // a first reading cut short by a later one leaves the settling to that one
+      if ((settle || !tab.settled) && !(await settleBranch(tab, askWaiting, live))) return;
       const pull = want.kind === 'pull';
       const branch = tab.branch;
       let body;
@@ -307,6 +316,14 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     if (tab.settleDue || Date.now() - tab.readAt > FRESH_MS) read(tab, tab.want);
   }
 
+  /**
+   * A list read before, when it may be drawn in place of a reading: under a minute old, with no PR on it GitHub was
+   * still working out, and of the branch the tab is on, which GitHub still has. Whatever moves the tab off a branch
+   * drops it as well, as a pick does; it checks for itself all the same.
+   */
+  const fresh = (tab, cached) => !!cached && !cached.settling && Date.now() - cached.at <= FRESH_MS
+    && cached.body.branch === tab.branch && !tab.missing;
+
   /** The PR on screen, for the reason link and its chat: the one drawn, never one a message names. */
   const shownPull = (tab) => (tab.view && tab.view.body.kind === 'pull' && tab.want.kind === 'pull' ? tab.want.number : null);
 
@@ -355,8 +372,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
           if (typeof m.name === 'string' && tab.choices.some((c) => c.name === m.name)) await pickBranch(tab, m.name);
           return;
         case 'otherBranch': await otherBranch(tab); return;
-        case 'list':   // the list as last read, unless it is old or GitHub was still working out a PR on it
-          if (tab.list && !tab.list.settling && Date.now() - tab.list.at <= FRESH_MS) {
+        case 'list':   // the list as last read while it is fresh, else read again
+          if (fresh(tab, tab.list)) {
             tab.seq++; tab.want = LIST; tab.readAt = tab.list.at; settleNext(tab, false); draw(tab, tab.list.body);
           } else await read(tab, LIST);
           return;
