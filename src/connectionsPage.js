@@ -39,7 +39,7 @@ const PAGE_CSS = `  .top { display: flex; flex-wrap: wrap; gap: 4px 14px; align-
 function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT_DOES, LINES) {
   const post = (m) => vscode.postMessage(m);
   const { el, button, row, toolPost } = PageHelpers(post);
-  const signIn = SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE);
+  const signIn = SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow: false });   // no steps to put aside (call 50)
   const CONTROLS = ['github', 'claude', 'teams', 'jira'];   // the rows built from SignInControls
   const LABELS = [['now', 'Now'], ['why', 'Why'], ['stopped', 'What it stopped'], ['does', 'What Sign In does']];
 

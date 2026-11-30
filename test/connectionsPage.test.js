@@ -180,6 +180,17 @@ test('Check all posts checkAll, and reads Checking all… until a state with che
   assert.strictEqual(q.button(q.d.body, 'Checking all…').textContent, 'Checking all…');
 });
 
+test("Claude's control has no Not Now: that is Get started's, to put a step aside (R35)", () => {
+  const p = page();
+  p.state(stateOf({ pick: 'claude' }));
+  const claude = p.row('claude');
+  assert.ok(p.shown(claude.querySelector('.body')), 'its row is open');
+  assert.ok(p.button(claude, 'Get a key'), 'its control is in place');
+  assert.deepStrictEqual([...p.d.querySelectorAll('button')].filter((b) => b.textContent === 'Not Now').length, 0, 'no Not Now anywhere, shown or hidden');
+  for (const b of claude.querySelectorAll('button')) b.click();
+  assert.ok(!p.out.some((m) => m.type === 'notNow'), 'nothing posts notNow');
+});
+
 test("a row that isn't running has no buttons", () => {
   const p = page();
   p.state(stateOf({ rows: rowsOf({ ...ANSWERS, agents: { error: 'notRunning' }, pullRequests: { error: 'notRunning' } }), pick: 'codex' }));

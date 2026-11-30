@@ -6,7 +6,8 @@
 //
 // Page to host: github, githubCopyCode, githubOpenPage, githubCancel, teamsSignIn, teamsCopyCode, teamsCancel,
 // jiraSignIn, jiraForm {site, email, token}, agents {request} (the Connect Claude form's messages), tool {message}
-// (a tools row's), notNow {step} (Connect Claude's Not Now). A token or key typed is emptied as it is sent.
+// (a tools row's), notNow {step} (Connect Claude's Not Now, Get started's alone: a page built with { notNow: false }
+// has none). A token or key typed is emptied as it is sent.
 // Host to page: agents {replies, of} or agents {error} and jira {error}: the page hands them to the control it built
 // (reply, replied, agentsError, jiraError of what build returns). No VS Code dependency.
 
@@ -82,10 +83,11 @@ function PageHelpers(post) {
 
 // Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
 // `post(m)`: a message to the host; `ToolsList` (src/toolsRows.js): a tools row's list; `JIRA_TOKEN_PAGE`: where to create a token.
+// `notNow`: Connect Claude's Not Now, which puts Get started's step aside; false on a page with no steps to put aside.
 // Returns { build(id, body), show(state) }: build puts the control `id` (github, claude, teams or jira) into the element
 // `body` and returns what the page calls on it ({ rows, onFirstOpen, reply, replied, agentsError, jiraError }, those it
 // has; null for another id); show gives every control built the state, and a control built later at once.
-function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE) {
+function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = true } = {}) {
   const agents = (request) => post({ type: 'agents', request });
   const { el, button, row, input, field, onEnter, toolPost } = PageHelpers(post);
 
@@ -297,7 +299,7 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE) {
     bd.append(v.bdPickRow, v.bdForm, verdict('bedrock'));
     v.ways.append(v.connected, gw, sub, ak, bd);
 
-    // the terminal box, the user's own values to replace or keep, saved, a part not running, Not Now
+    // the terminal box, the user's own values to replace or keep, saved, a part not running, Not Now (Get started's)
     v.terminal = input('checkbox', 'terminal');
     v.terminal.addEventListener('change', () => agents({ type: 'terminal', on: v.terminal.checked }));
     const term = el('label', 'check'); term.append(v.terminal, el('span', '', 'Use for claude in the terminal too (writes ~/.claude/settings.json)'));
@@ -311,7 +313,8 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE) {
     const strong = el('strong', '', 'Saved.');
     const savedP = el('p'); savedP.append(strong, ' ', v.savedNote); v.saved.append(savedP);
     v.error = el('p', 'error'); v.error.hidden = true; v.error.setAttribute('role', 'alert');
-    v.body.append(v.company, v.ways, term, v.conflicts, v.saved, v.error, row(button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'claude' }))));
+    v.body.append(v.company, v.ways, term, v.conflicts, v.saved, v.error);
+    if (notNow) v.body.append(row(button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'claude' }))));
 
     const companyName = () => (state && state.claude && state.claude.companyGateway) || '';
     function show() {
