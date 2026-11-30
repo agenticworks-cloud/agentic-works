@@ -270,6 +270,44 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     require('fs').rmSync(cdir, { recursive: true, force: true });
   }
 
+  // a company file's icons.working: while a tab showing the company's mark works, its icon is that file, the mark being
+  // drawn, as a copy of its own for each turn (VS Code runs one animation for each file, so a new one starts the drawing
+  // over) in the part's storage, removed when the turn ends; a tab showing a vendor's glyph keeps the spinner
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-working-'));
+    try {
+      for (const f of ['mark-black.svg', 'mark-white.svg']) fs.writeFileSync(path.join(cdir, f), '<svg/>');
+      fs.writeFileSync(path.join(cdir, 'drawn-black.svg'), '<svg>drawn, black</svg>');
+      fs.writeFileSync(path.join(cdir, 'drawn-white.svg'), '<svg>drawn, white</svg>');
+      const company = path.join(cdir, 'company.json');
+      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn-black.svg', dark: 'drawn-white.svg' } } }));
+      const w = install(undefined, { config: { newTabs: 'editor' }, company }); await flush();
+      const copies = path.join(w.context.globalStorageUri.fsPath, 'working-icons');
+      await w.commands['perch.newClaude']();
+      const p = w.ui.panels[0], sid = w.perch.sessions[0].id;
+      p.fire({ type: 'ready' }); await flush();
+      const turn = async (text) => { p.fire({ type: 'send', sid, text }); await flush(); return [p.iconPath.light.fsPath, p.iconPath.dark.fsPath]; };
+      const first = await turn('hold while it is drawn');   // "hold": the fake agent works until finish()
+      assert.deepStrictEqual(first.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'the company\'s working icon, light and dark');
+      assert.deepStrictEqual(first.map((f) => path.dirname(f)), [copies, copies], 'a copy, in the part\'s own storage');
+      created[created.length - 1].finish(); await flush();
+      assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'the company\'s mark again once it is done');
+      assert.ok(first.every((f) => !fs.existsSync(f)), 'and the turn\'s copy is gone');
+      const second = await turn('hold it again');
+      assert.ok(second.every((f, i) => f !== first[i] && fs.existsSync(f)), 'each turn a copy of its own, so the drawing starts over');
+      // a Codex tab shows ChatGPT's glyph, not the company's mark: VS Code's spinner while it works
+      await w.commands['perch.newCodex']();
+      const q = w.ui.panels[1], xid = w.perch.sessions[1].id;
+      q.fire({ type: 'ready' }); await flush();
+      q.fire({ type: 'send', sid: xid, text: 'hold and spin' }); await flush();
+      assert.strictEqual(q.iconPath.id, 'loading~spin');
+      // the window going away: no copy outlives it
+      w.perch.dispose();
+      assert.ok(second.every((f) => !fs.existsSync(f)), 'the copy of a tab still working is removed as the window closes');
+    } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
+  }
+
   // a company file's icons.ai: an installed Agentic Works copies the light file over its own AI activity bar icon,
   // media/ai.svg, as it starts, and the bird back over it when the company names none; run from its source, never
   {

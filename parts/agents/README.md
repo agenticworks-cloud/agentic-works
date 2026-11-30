@@ -145,8 +145,10 @@ view title above it, because those belong to VS Code's sidebars and an
 extension cannot remove them. Tabs carry the vendor's icon, can be dragged,
 split, and reordered, and open beside your editor. The **+** in the editor
 title bar opens a new one. A working tab's icon turns into VS Code's
-spinner until the turn ends, and a tab waiting on a permission prompt while
-hidden starts with `●`. Closing the editor tab closes the session.
+spinner until the turn ends; a tab showing a company's mark shows that mark
+being drawn instead, when the company file has a drawing of it
+(`icons.working`). A tab waiting on a permission prompt while hidden starts
+with `●`. Closing the editor tab closes the session.
 
 **`sidebar`**: sessions are tabs inside the AI view, under the Perch
 icon in the activity bar.

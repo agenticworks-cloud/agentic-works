@@ -1039,6 +1039,29 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
   has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
   webview tab, and the icon switching back and forth.
+- **A working tab draws the company's mark — Built** *(Sean, 2026-11-30: "the chat tab, when a chat tab is busy, atm,
+  we show a spinner, can we show more advanced icon, maybe an effect of drawing the [company's] icon?", then "the
+  [company's] icon gets written, slowly [its first letter] then [its second], animated gif/svg or something if
+  possible")*. While a tab whose icon is the company's mark works, its icon is the company's drawing of that mark, and
+  the mark comes back when the turn ends. Any other working tab keeps the spinner.
+  - *The file:* `icons.working`, beside `claude`, `codex` and `ai`: one file or `{ light, dark }`, an `.svg` only, since
+    it moves. A bad entry is dropped with a note, as theirs is. The company draws its own mark: Agentic Works ships no
+    company's mark, and only the company knows the order its strokes are written in.
+  - *Which tabs:* one whose icon is the company's mark (`icons.claude`, or `icons.codex`). A tab showing a vendor's
+    glyph, or any tab when the company names no working icon, keeps the spinner.
+  - *Each turn starts the drawing over* *(Sean: "yes", asked whether a tab that starts working should always begin with
+    the first letter)*. VS Code draws a tab's icon as an image and runs one animation for each file, shared by every tab
+    showing it; it drops a query on the file's link, so that is the same file. A tab that starts working would join the
+    animation halfway, perhaps in its pause, when it looks like the idle mark. So each turn gets a copy of its own under
+    a new name, in the Agents part's storage (`working-icons`), named after the window's extension host: the turn's end
+    removes it, a window's close removes the copies it made, and a window's start removes those of windows whose process
+    is gone (`parts/agents/src/workingIcon.js`).
+  - *Checked:* in a throwaway VS Code 1.148, an animated `.svg` played on a webview tab at 16 px, and a tab went from the
+    still mark to the moving one and back. Two tabs on one file shared one animation, with or without a query on the
+    link; a tab given its own copy started over.
+  - *The look* is the company's file, not Agentic Works'. Of three mockups Sean picked the mark written over a faint copy
+    of itself, its first letter then its second, a pause, a fade, about 5 seconds a round, so a tab still reads as the
+    mark midway. The orange ring on the chat's working line and the pulsing dot on the sidebar's tab strip stay.
 - **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
