@@ -198,6 +198,35 @@ test("a part's words are shown as text", () => {
   assert.deepStrictEqual(p.out.filter((m) => m.type !== 'select'), [{ type: 'openLink', url: 'https://id.atlassian.com/manage-profile/security/api-tokens' }]);
 });
 
+test('a new open at a row selects it, and opens it even after the user closed it', () => {
+  const p = page();
+  p.state(stateOf({ pick: 'teams', pickSeq: 1 }));
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to Teams', 'the first state with a pickSeq counts as a new open');
+  p.row('github').querySelector('.name').click();
+  p.row('teams').querySelector('.name').click();
+  assert.ok(!p.open().includes('teams'), 'the user closed it');
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to Teams');
+  p.row('github').querySelector('.name').click();
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub');
+  p.state(stateOf({ pick: 'teams', pickSeq: 2 }));
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to Teams');
+  assert.ok(p.open().includes('teams'));
+});
+
+test('an unchanged pick changes nothing', () => {
+  const p = page();
+  p.state(stateOf({ pick: 'teams', pickSeq: 2 }));
+  p.row('github').querySelector('.name').click();
+  p.row('teams').querySelector('.name').click();
+  p.row('github').querySelector('.name').click();   // github open again, and selected
+  p.state(stateOf({ pick: 'teams', pickSeq: 2 }));
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub', 'the selection stands');
+  assert.ok(!p.open().includes('teams') && p.open().includes('github'), 'the toggles stand');
+  p.state(stateOf({ pick: 'teams' }));   // no pickSeq
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub');
+  assert.ok(!p.open().includes('teams'));
+});
+
 test('the CSP is nonce-only, with no inline handlers', () => {
   const raw = connectionsHtml({ nonce: 'n', cspSource: 'x' });
   assert(/Content-Security-Policy[^>]*script-src 'nonce-n';/.test(raw), 'its script runs by nonce only');

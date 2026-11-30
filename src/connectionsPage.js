@@ -10,7 +10,8 @@
 // never as HTML and never as a link; the one link the page holds is the Jira form's, which goes to the host.
 //
 // Host to page: state {state}, state = { title, checkedAt, checkedText, checking, rows: [PageRow] (src/connectionRows.js),
-//   pick (the row whose details show first, and which starts open), controls: { claude, github, teams, jira } (what
+//   pick (the row the page was opened at, which starts open) and pickSeq (a number that goes up with each new open at a
+//   row: when it changes, pick is selected and opened, whatever the user did before), controls: { claude, github, teams, jira } (what
 //   src/signInActions.js shows), tools: [tools rows] }; agents {replies, of} or agents {error} and jira {error}, handed to
 //   the Claude and Jira controls as Get started hands them.
 // Page to host: ready; checkAll; select {row}; codexLogin {device}; githubAccount {login, via}; openLink {url}; the
@@ -42,7 +43,7 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   const CONTROLS = ['github', 'claude', 'teams', 'jira'];   // the rows built from SignInControls
   const LABELS = [['now', 'Now'], ['why', 'Why'], ['stopped', 'What it stopped'], ['does', 'What Sign In does']];
 
-  let state = null, rows = [], selected = null, checking = false;
+  let state = null, rows = [], selected = null, checking = false, pickSeq;
   const views = new Map();     // row id → { root, body, ... }, kept across states
   const toggled = new Map();   // row id → open, for a row the user opened or closed
   const text = (v) => (typeof v === 'string' ? v : '');
@@ -173,6 +174,9 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     rows = Array.isArray(s.rows) ? s.rows.filter((r) => r && typeof r.id === 'string') : [];
     const ids = new Set(rows.map((r) => r.id));
     for (const [id, v] of views) if (!ids.has(id)) { v.root.remove(); views.delete(id); toggled.delete(id); if (selected === id) selected = null; }
+    // a new open at a row (the host's pickSeq goes up) selects it, and opens it even if the user closed it
+    if (typeof s.pickSeq === 'number' && s.pickSeq !== pickSeq && typeof s.pick === 'string') { selected = s.pick; toggled.delete(s.pick); }
+    if (typeof s.pickSeq === 'number') pickSeq = s.pickSeq;
     const list = document.getElementById('rows');
     const tools = Array.isArray(s.tools) ? s.tools : [];
     let at = 0;   // where the next row belongs in the list
