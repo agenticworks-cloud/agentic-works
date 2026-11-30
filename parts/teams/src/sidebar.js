@@ -4,14 +4,14 @@ const vscode = require('vscode');
 const crypto = require('crypto');
 
 // the page's buttons, and the commands they run
-const ACTIONS = { signIn: 'chirp.signIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink' };
+const ACTIONS = { signIn: 'chirp.viewSignIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink' };
 
 class Sidebar {
   constructor(extensionUri, { meName = () => '' } = {}) {
     this.extensionUri = extensionUri;
     this.meName = meName;
     this.view = null;
-    this.state = { chats: [], teams: [], status: null };
+    this.state = { chats: [], teams: [], status: null, connections: false };
     this.openers = [];
     this.companyAppHandlers = [];
     this.ready = false; this.formPending = false;
@@ -38,6 +38,8 @@ class Sidebar {
       }
       // the company-app form's Save and sign in: the two IDs as typed; the host checks them
       else if (m && m.type === 'useCompanyApp') for (const fn of this.companyAppHandlers) fn({ clientId: String(m.clientId == null ? '' : m.clientId), tenant: String(m.tenant == null ? '' : m.tenant) });
+      // the signed-out page's link to the root's Connections page, at the Teams row
+      else if (m && m.type === 'connections') vscode.commands.executeCommand('agenticWorks.connections', { row: 'teams' });
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
       else if (m && m.type === 'findPeople') vscode.commands.executeCommand('chirp.findPeople', String(m.query || ''));
       else if (m && m.type === 'startChat') vscode.commands.executeCommand('chirp.startChat', String(m.userId || ''), String(m.name || ''));

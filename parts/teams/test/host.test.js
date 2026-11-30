@@ -901,7 +901,7 @@ test('the sidebar\'s buttons run the sign-in commands', async () => {
   ui.executed.length = 0;
   for (const type of ['signIn', 'cancelSignIn', 'copyCode', 'enableChannels', 'copyAdminLink']) view.webview._receive({ type });
   await settle();
-  assert.deepStrictEqual(ui.executed.map((x) => x[0]).filter((c) => c.startsWith('chirp.')), ['chirp.signIn', 'chirp.cancelSignIn', 'chirp.copyCode', 'chirp.enableChannels', 'chirp.copyAdminLink']);
+  assert.deepStrictEqual(ui.executed.map((x) => x[0]).filter((c) => c.startsWith('chirp.')), ['chirp.viewSignIn', 'chirp.signIn', 'chirp.cancelSignIn', 'chirp.copyCode', 'chirp.enableChannels', 'chirp.copyAdminLink']);
 });
 
 test('a sign-in code opens the Teams view and a notification with a button; Sign In again shows them again', async () => {
@@ -1561,4 +1561,92 @@ test('the connection answer holds no token or code', async () => {
   const waiting = JSON.stringify(await ui.commands['chirp.connectionState']({ fresh: true }));
   assert.ok(waiting.includes('waiting') && !waiting.includes('K7Q4M2XP'), 'no device code');
   await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+// ---- the Connections page (note 110): the view links to it, and signs in with the tool that keeps its file
+const ROOT = ['agenticWorks.connections', 'agenticWorks.teamsSignIn'];
+const rootThere = async (cmds = ROOT) => { ui.extraCommands = cmds; ui.fireExtensionsChange(); };
+test.afterEach(() => { ui.extraCommands = []; ui.fireExtensionsChange(); });
+
+test('the view knows whether the root has a Connections page', async () => {
+  await rootThere();
+  start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  assert.strictEqual(lastState(view).connections, true);
+  ui.extraCommands = []; ui.fireExtensionsChange(); await settle();
+  assert.strictEqual(lastState(view).connections, false, 'cleared when extensions change');
+});
+
+test("the view's connections message opens the page at the Teams row", async () => {
+  await rootThere();
+  start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'connections' });
+  await settle();
+  assert.deepStrictEqual(ui.executed, [['agenticWorks.connections', { row: 'teams' }]]);
+});
+
+test("with a token file and the root there, the view's Sign In runs the root's with force", async () => {
+  await rootThere();
+  const h = start({ chats: [] }, { noToken: true });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  const watching = h.watched.length;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.filter((e) => e[0] !== 'setContext'), [['chirp.viewSignIn'], ['agenticWorks.teamsSignIn', { force: true }]]);
+  assert.strictEqual(h.watched.length, watching + 1, 'the file is watched');
+});
+
+test("without the root, the view's Sign In reads the file, as before", async () => {
+  await rootThere([]);
+  start({ chats: [] }, { noToken: true });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((e) => e[0]).filter((c) => c.startsWith('chirp.') || c.startsWith('agenticWorks.')), ['chirp.viewSignIn', 'chirp.signIn']);
+});
+
+test("without a token file, the view's Sign In does not route to the root", async () => {
+  await rootThere();
+  start({ chats: [] }, { method: 'editor' });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((e) => e[0]).filter((c) => c.startsWith('chirp.') || c.startsWith('agenticWorks.')), ['chirp.viewSignIn', 'chirp.signIn']);
+});
+
+test("after a Sign Out, the view's Sign In with the root watches the file", async () => {
+  await rootThere();
+  const h = start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(h.api.state.signedOut, true);
+  assert.strictEqual(h.watched.length, 0, 'a Sign Out made in the view watches nothing');
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.strictEqual(h.watched.length, 1);
+  assert.ok(ui.executed.some((e) => e[0] === 'agenticWorks.teamsSignIn' && e[1].force === true));
+  fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: 'b', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  h.watched[0](); await settle();
+  assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
+});
+
+test('chirp.signIn never runs agenticWorks.teamsSignIn', async () => {
+  await rootThere();
+  start({ chats: [] }, { noToken: true });
+  ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), []);
 });

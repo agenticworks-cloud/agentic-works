@@ -20,11 +20,12 @@ function fakeWebview() {
 }
 
 function install() {
-  const ui = { providers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [] };
+  const ui = { providers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [], extraCommands: [] };
   const configChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
   ui.session = () => undefined;
   const windowState = new Emitter();
+  const extensionsChange = new Emitter();
   // the editor's tabs: one group; ui.openTab / ui.closeTab change it and fire onDidChangeTabs
   const tabChange = new Emitter();
   const group0 = { viewColumn: 1, isActive: true, tabs: [], activeTab: null };
@@ -65,7 +66,10 @@ function install() {
     commands: {
       registerCommand: (id, fn) => { ui.commands[id] = fn; return { dispose() {} }; },
       executeCommand: async (id, ...a) => { ui.executed.push([id, ...a]); return ui.commands[id] ? ui.commands[id](...a) : undefined; },
+      // ui.extraCommands: commands of other extensions (the root's agenticWorks.*), listed but not run here
+      getCommands: async () => [...ui.extraCommands, ...Object.keys(ui.commands)],
     },
+    extensions: { onDidChange: extensionsChange.event },
     workspace: {
       getConfiguration: (section) => ({
         get: (k, d) => { const v = ui.config[(section ? section + '.' : '') + k]; return v === undefined ? d : v; },
@@ -86,6 +90,8 @@ function install() {
   };
   ui.closeTab = (t) => { group0.tabs = group0.tabs.filter((x) => x !== t); tabChange.fire({ opened: [], closed: [t], changed: [] }); };
   ui.resetTabs = () => { group0.tabs = []; };
+  /** Another extension came or went: ui.extraCommands changed. */
+  ui.fireExtensionsChange = () => extensionsChange.fire();
   ui.setFocus = (f) => { ui.focused = f; windowState.fire({ focused: f }); };
   ui.setConfig = (key, value) => { ui.config[key] = value; configChange.fire({ affectsConfiguration: (sec) => key === sec || key.startsWith(sec + '.') }); };
   /** Shows the sidebar: resolves the registered view provider with a fake view. */

@@ -264,9 +264,35 @@ function activate(context, deps = {}) {
     signalConnection();
     stopWatching();
     if (userOut()) return;   // signed out by the user: only Sign In brings chirp back
+    watchForSignIn();
+  }
+  function watchForSignIn() {
     const retry = async () => { if (userOut() || !s.signedOut) return; try { await auth.accessToken(); await authenticated(); markAnswer(); } catch (e) { if (!(e instanceof Offline)) markAnswer(); /* still signed out */ } };
     if (tokenFile) { watchedFile = tokenFile; onChange = () => { retry(); }; watchFile(tokenFile, { interval: 5000 }, onChange); }
     recheck = setIntervalFn(retry, 5000);
+  }
+  // ---- the root's commands (Agentic Works): run only when listed, as Pull Requests does (parts/pull-requests/src/handoff.js)
+  let rootCommands = null;
+  const rootHas = async (id) => {
+    if (rootCommands === null) {
+      try { rootCommands = new Set(await vscode.commands.getCommands(true)); } catch { rootCommands = new Set(); }
+    }
+    return rootCommands.has(id);
+  };
+  const showConnectionsLink = async () => { rootCommands = null; sidebar.update({ connections: await rootHas('agenticWorks.connections') }); };
+  /**
+   * The view's Sign In. With a token file kept by another tool and the root there, the tool's own sign-in runs, through the
+   * root (force: its row may read connected while Teams is signed out), and the file is watched for what it writes. Else
+   * chirp.signIn reads the file as before. chirp.signIn itself never routes here: the root falls back to it.
+   */
+  async function viewSignIn() {
+    const method = cfg('signIn.method') || 'auto';
+    if (tokenFile && (method === 'auto' || method === 'tokenFile') && await rootHas('agenticWorks.teamsSignIn')) {
+      await context.globalState.update(USER_SIGNED_OUT, undefined);
+      if (s.signedOut) { stopWatching(); watchForSignIn(); }
+      return vscode.commands.executeCommand('agenticWorks.teamsSignIn', { force: true });
+    }
+    return vscode.commands.executeCommand('chirp.signIn');
   }
   /** A working login was found, by any path: confirm who it is, and clear the last account's data if it's someone else. */
   async function authenticated() {
@@ -472,6 +498,9 @@ function activate(context, deps = {}) {
     // the device code while one waits to be entered, else null: for the page that shows it in place (never logged)
     vscode.commands.registerCommand('chirp.signInCode', () => (s.signIn && s.signIn.stage === 'code'
       ? { userCode: s.signIn.userCode, verificationUri: s.signIn.verificationUri } : null)),
+    // the view's Sign In button; not in package.json, so not in the palette
+    vscode.commands.registerCommand('chirp.viewSignIn', () => viewSignIn()),
+    vscode.extensions.onDidChange(() => { showConnectionsLink().catch(log); }),
     vscode.commands.registerCommand('chirp.signOut', () => signOut()),
     vscode.commands.registerCommand('chirp.enableChannels', () => enableChannels()),
     vscode.commands.registerCommand('chirp.cancelSignIn', () => { if (cancelSignIn) cancelSignIn(); }),
@@ -600,6 +629,7 @@ function activate(context, deps = {}) {
   }
   // a first run has nothing cached: the sidebar says it's loading until each list's first answer
   sidebar.update({ signIn: null, account: null, channels: s.channels, chatsLoaded: !!cached, teamsLoaded: !!(cached && cached.teams && cached.teams.length) });
+  showConnectionsLink().catch(log);
   startUp().catch(log);
   saved.restore({
     isOpen: (key) => conversations.tabs.has(key),

@@ -4,7 +4,7 @@
   const vscode = acquireVsCodeApi();
   const d = document;
   const saved = vscode.getState() || { expanded: {} };
-  let state = { chats: [], teams: [], status: null, meName: '' };
+  let state = { chats: [], teams: [], status: null, meName: '', connections: false };
   // the highlighted row, by what it is (a chat, a channel, a team, a person), not by its position: the list reorders
   let selectedKey = null;
   const keyOf = (r) => r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : '');
@@ -49,6 +49,8 @@
         hint.append(el('div', null, 'If Microsoft said Need admin approval, your company has to approve the app first:'), button('Copy admin link', 'copyAdminLink'), local('Use a company app…', openForm));
         signinMain.append(hint);
       }
+      // the root's page for every connection, shown only while this one is lost
+      if (state.connections) signinMain.append(button('All connections…', 'connections', 'link'));
     }
     else if (si.stage === 'waiting') signinMain.replaceChildren(el('div', 'wait', 'Waiting for sign-in in the browser…'), button('Cancel', 'cancelSignIn'));
     else if (si.stage === 'code') signinMain.replaceChildren(el('div', 'code', si.userCode || ''), button('Copy code & open', 'copyCode', 'primary'), el('div', 'where', `Enter it at ${si.verificationUri || ''}`), button('Cancel', 'cancelSignIn'));
