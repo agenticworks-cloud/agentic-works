@@ -9,6 +9,8 @@ parts/*/scripts/**
 Makefile
 **/Makefile
 .superpowers/**
+# this repo's own worktrees (.worktrees/<name>, git-ignored): whole checkouts, with their node_modules
+.worktrees/**
 **/package-lock.json
 **/.env
 **/__pycache__/**

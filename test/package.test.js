@@ -44,6 +44,8 @@ const unwanted = [
   /^extension\/node_modules\/.*\.map$/, /^extension\/node_modules\/(?!.*\/licen[cs]e[^/]*$).*\.md$/i, /^extension\/node_modules\/.*\/\.github\//,
   /(^|\/)package-lock\.json$/, /(^|\/)\.env$/, /__pycache__\//,
   /^extension\/parts\/[^/]+\/\.gitignore$/, /^extension\/parts\/[^/]+\/\.vscodeignore$/,
+  // the repo's own worktrees
+  /^extension\/\.worktrees\//,
   // read by the manifest build only
   /^extension\/\.gitignore$/, /^extension\/agentic-works\.json$/, /^extension\/agentic-works\.contributes\.json$/,
 ];
