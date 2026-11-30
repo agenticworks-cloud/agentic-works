@@ -24,24 +24,14 @@
 //   details: the host opens it if it is https). No VS Code dependency.
 
 const { TOOLS_ROWS_CSS, toolsRowsScript } = require('./toolsRows');
-const { STEP_PAGE_CSS, signInControlsScript, JIRA_TOKEN_PAGE } = require('./signInControls');
+const { STEP_PAGE_CSS, pageHelpersScript, signInControlsScript, JIRA_TOKEN_PAGE } = require('./signInControls');
 
 // Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
 // The GitHub, Claude, Teams and Jira steps are the sign-in controls of src/signInControls.js.
 function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
   const post = (m) => vscode.postMessage(m);
   const signIn = SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE);
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-  const button = (text, cls, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; };
-  const row = (...kids) => { const r = el('div', 'row'); r.append(...kids); return r; };
-  const input = (type, name, placeholder) => {
-    const i = el('input'); i.type = type; i.name = name; i.spellcheck = false; i.autocomplete = 'off';
-    if (placeholder) i.placeholder = placeholder;
-    return i;
-  };
-  const field = (label, inp) => { const l = el('label', '', label); const f = el('div', 'field'); f.append(l, inp); return f; };
-  const onEnter = (inp, btn) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
-  const toolPost = (type, id, extra) => post({ type: 'tool', message: Object.assign({ type, id }, extra || {}) });
+  const { el, button, row, input, field, onEnter, toolPost } = PageHelpers(post);
 
   let state = null, rows = [];
   const views = new Map();     // step id → { root, body, update(state), ... }, kept across states
@@ -289,6 +279,7 @@ ${STEP_PAGE_CSS}</style></head>
   </div>
 <script nonce="${nonce}">
 ${toolsRowsScript()}
+${pageHelpersScript()}
 ${signInControlsScript()}
 ${GetStarted.toString()}
 GetStarted(acquireVsCodeApi(), ToolsList, SignInControls, ${JSON.stringify(JIRA_TOKEN_PAGE)});

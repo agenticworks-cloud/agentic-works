@@ -62,13 +62,10 @@ const STEP_PAGE_CSS = `  :root { color-scheme: light dark; }
   [hidden] { display: none !important; }
 `;
 
-// Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
-// `post(m)`: a message to the host; `ToolsList` (src/toolsRows.js): a tools row's list; `JIRA_TOKEN_PAGE`: where to create a token.
-// Returns { build(id, body), show(state) }: build puts the control `id` (github, claude, teams or jira) into the element
-// `body` and returns what the page calls on it ({ rows, onFirstOpen, reply, replied, agentsError, jiraError }, those it
-// has; null for another id); show gives every control built the state, and a control built later at once.
-function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE) {
-  const agents = (request) => post({ type: 'agents', request });
+// The small helpers every page of this look builds its elements with: written as a real function and sent to the page as
+// its source (pageHelpersScript), ahead of the page's own function and SignInControls, which each take them from it.
+// `post(m)`: a message to the host; toolPost is what a tools row (src/toolsRows.js) posts with.
+function PageHelpers(post) {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const button = (text, cls, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; };
   const row = (...kids) => { const r = el('div', 'row'); r.append(...kids); return r; };
@@ -80,6 +77,17 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE) {
   const field = (label, inp) => { const l = el('label', '', label); const f = el('div', 'field'); f.append(l, inp); return f; };
   const onEnter = (inp, btn) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
   const toolPost = (type, id, extra) => post({ type: 'tool', message: Object.assign({ type, id }, extra || {}) });
+  return { el, button, row, input, field, onEnter, toolPost };
+}
+
+// Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
+// `post(m)`: a message to the host; `ToolsList` (src/toolsRows.js): a tools row's list; `JIRA_TOKEN_PAGE`: where to create a token.
+// Returns { build(id, body), show(state) }: build puts the control `id` (github, claude, teams or jira) into the element
+// `body` and returns what the page calls on it ({ rows, onFirstOpen, reply, replied, agentsError, jiraError }, those it
+// has; null for another id); show gives every control built the state, and a control built later at once.
+function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE) {
+  const agents = (request) => post({ type: 'agents', request });
+  const { el, button, row, input, field, onEnter, toolPost } = PageHelpers(post);
 
   let state = null, rows = [];
   const built = new Map();   // id -> the control, kept to show it each state
@@ -419,8 +427,12 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE) {
   };
 }
 
+function pageHelpersScript() {
+  return PageHelpers.toString();
+}
+
 function signInControlsScript() {
   return SignInControls.toString();
 }
 
-module.exports = { STEP_PAGE_CSS, signInControlsScript, JIRA_TOKEN_PAGE };
+module.exports = { STEP_PAGE_CSS, pageHelpersScript, signInControlsScript, JIRA_TOKEN_PAGE };
