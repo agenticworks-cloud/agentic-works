@@ -398,7 +398,7 @@ async function until(what, ok) {
     await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, saved);
     return { inst, panel };
   }
-  for (const saved of [{ repo: 'acme/widgets', number: 45 }, { repo: 'acme/widgets', number: 45, url: 'https://evil.example/x', account: 'lee' }]) {
+  for (const saved of [{ repo: 'acme/widgets', number: 45 }]) {
     const { inst, panel } = await restore(saved);
     await until('the restored PR', () => posts(panel).length > 0 && body(panel).kind === 'pull');
     assert.deepStrictEqual(posts(panel)[0].view, { header: HEADER, links: null, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } });
@@ -410,7 +410,8 @@ async function until(what, ok) {
     inst.dispose();
   }
   for (const saved of [undefined, null, 'acme/widgets', {}, { repo: '../x' }, { repo: 'acme/widgets/x' }, { repo: 'a<b>/c' },
-    { repo: 'acme/widgets', number: '45' }, { repo: 'acme/widgets', number: null }, { repo: 'acme/widgets', number: -1 }]) {
+    { repo: 'acme/widgets', number: '45' }, { repo: 'acme/widgets', number: null }, { repo: 'acme/widgets', number: -1 },
+    { repo: 'acme/widgets', number: 45, url: 'https://evil.example/x', account: 'lee' }]) {   // other keys close the tab
     const { inst, panel } = await restore(saved);
     await tick();
     assert.ok(panel.disposed, JSON.stringify(saved));
@@ -1103,6 +1104,29 @@ async function until(what, ok) {
     assert.deepStrictEqual(rec.opened, []);
     inst.dispose(); p.dispose();
   }
+  // a commit's answer that comes late is not drawn; a second commit from a commit page reads again (reading… first)
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    let release;
+    gh.getCommit = (o, r, sha) => new Promise((res) => { release = () => res({ ...COMMIT, sha }); });
+    const held = send(p, { type: 'commit', sha: SHA });
+    await until('the held commit', () => typeof release === 'function');
+    await send(p, { type: 'commits' });
+    assert.strictEqual(body(p).kind, 'commits');
+    const n = posts(p).length;
+    release();
+    await held;
+    assert.deepStrictEqual([body(p).kind, posts(p).length], ['commits', n]);
+    gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha });
+    await send(p, { type: 'commit', sha: SHA });
+    const SHA2 = '9c8b7a6d5e4f0a1b2c3d4e5f60718293a4b5c6d';
+    const n2 = posts(p).length;
+    await send(p, { type: 'commit', sha: SHA2 });
+    assert.deepStrictEqual(posts(p).slice(n2).map((x) => x.view.body.kind), ['reading', 'commit']);
+    assert.strictEqual(body(p).commit.sha, SHA2);
+    inst.dispose(); p.dispose();
+  }
   // a commit that cannot be read: why, under ← Commits
   {
     const { inst, p } = await onDevelop();
@@ -1119,7 +1143,7 @@ async function until(what, ok) {
     await until('the commit', () => body(r.panel).kind === 'commit');
     assert.deepStrictEqual([lastView(r.panel).want, lastView(r.panel).links], [{ kind: 'commit', sha: SHA }, null]);
     r.inst.dispose(); r.panel.dispose();
-    for (const saved of [{ repo: 'acme/widgets', sha: 'zz' }, { repo: 'acme/widgets', sha: SHA, number: 4 }, { repo: 'acme/widgets', view: 'settings' }, { repo: 'acme/widgets', sha: SHA, view: 'commits' }]) {
+    for (const saved of [{ repo: 'acme/widgets', sha: 'zz' }, { repo: 'acme/widgets', sha: SHA, number: 4 }, { repo: 'acme/widgets', view: 'settings' }, { repo: 'acme/widgets', foo: 1 }, { repo: 'acme/widgets', sha: SHA, view: 'commits' }]) {
       const { inst, panel } = await restore(saved);
       await tick();
       assert.ok(panel.disposed, JSON.stringify(saved));

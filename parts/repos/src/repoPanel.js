@@ -4,8 +4,8 @@
 // picked (branchStore.js). It reads the open PRs into that branch and one PR's page from the PRs part, through that
 // part's commands, cleans GitHub's text (clean.js) and draws them with media/repo.js. The page says what was clicked;
 // the host acts on the PR it last drew, and picks only a branch it offered. After a reload VS Code hands back what the
-// page saved: the host takes the repo's name and a PR's number or a commit's hash from it, each checked to be just that, and reads with
-// the account it kept for the repo. Nothing else is used.
+// page saved: the host takes the repo's name and a PR's number or a commit's hash from it, each checked to be just
+// that, and reads with the account it kept for the repo. Nothing else is used.
 const crypto = require('crypto');
 const { cleanHtml } = require('./clean');
 const { branchOf } = require('./localRepos');
@@ -524,7 +524,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       const sha = saved && typeof saved === 'object' ? saved.sha : undefined;
       const view = saved && typeof saved === 'object' ? saved.view : undefined;
       const given = [number, sha, view].filter((x) => x !== undefined).length;
-      if (stopped || !isRepo(repo) || given > 1 || (number !== undefined && !isNumber(number)) || (sha !== undefined && !isSha(sha))
+      const odd = saved && typeof saved === 'object' && Object.keys(saved).some((k) => !['repo', 'number', 'sha', 'view'].includes(k));
+      if (stopped || !isRepo(repo) || odd || given > 1 || (number !== undefined && !isNumber(number)) || (sha !== undefined && !isSha(sha))
         || (view !== undefined && view !== 'commits') || tabs.has(repo.toLowerCase())) { panel.dispose(); return; }
       const first = number !== undefined ? { kind: 'pull', number } : sha !== undefined ? { kind: 'commit', sha } : view === 'commits' ? COMMITS : LIST;
       read(attach(panel, repo, keptAccount(repo.toLowerCase())), first, { waitMs: restoreWaitMs, settle: true });

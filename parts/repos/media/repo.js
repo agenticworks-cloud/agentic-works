@@ -199,6 +199,8 @@
       + commitLine + earlier + timeline;
   }
 
+  const commitsTop = (rest) => '<div class="top">' + button('data-act="commits"', '← Commits') + (rest || '') + '</div>';
+
   /** One commit, GitHub's page of it simplified: its message, and its files with what each changed. */
   function commitHtml(body, now) {
     const b = body || {};
@@ -209,12 +211,12 @@
       + `<span class="counts">+${count(f.additions)} −${count(f.deletions)}</span></div>`);
     const left = total - files.length;
     if (left > 0) rows.push(`<div class="line more" data-act="github" data-what="commit" role="button" tabindex="0">and ${left} more ${left === 1 ? 'file' : 'files'} on GitHub ↗</div>`);
-    const top = '<div class="top">' + button('data-act="commits"', '← Commits') + '<span class="fill"></span>'
+    const top = commitsTop('<span class="fill"></span>'
       + (b.pr && Number.isInteger(b.pr.number) ? button(`data-act="pull" data-number="${esc(b.pr.number)}"`, `#${esc(b.pr.number)}`) + '<span class="sep">·</span>' : '')
-      + button('data-act="github" data-what="commit"', 'Open on GitHub ↗') + '</div>';
+      + button('data-act="github" data-what="commit"', 'Open on GitHub ↗'));
     return top + `<h1 class="ptitle">${esc(c.headline)} <span class="num">${esc(String(c.sha || '').slice(0, 7))}</span></h1>`
-      + `<div class="meta">${author(c, b.login)} committed to ${esc(b.branch)} ${esc(ago(c.at, now))}`
-      + ` · +${count(c.additions)} −${count(c.deletions)} in ${count(c.filesTotal)}${c.filesMore ? '+' : ''} ${count(c.filesTotal) === 1 ? 'file' : 'files'}</div>`
+      + `<div class="meta">${author(c, b.login)} committed${b.branch ? ` to ${esc(b.branch)}` : ''} ${esc(ago(c.at, now))}`
+      + ` · +${count(c.additions)} −${count(c.deletions)} in ${total}${c.filesMore ? '+' : ''} ${total === 1 ? 'file' : 'files'}</div>`
       + (c.rest ? `<pre class="message">${esc(c.rest)}</pre>` : '') + (rows.length ? `<div class="files">${rows.join('')}</div>` : '');
   }
 
@@ -224,7 +226,7 @@
     const message = esc(e.message || 'Something went wrong.').replace(/`([^`]+)`/g, '<code>$1</code>');
     const github = e.kind === 'sso' && typeof e.url === 'string' && /^https:\/\//i.test(e.url)
       ? ` <a class="link" href="${esc(e.url)}">Open on GitHub ↗</a>` : '';
-    const top = typeof sha === 'string' ? '<div class="top">' + button('data-act="commits"', '← Commits') + '</div>' : Number.isInteger(number) ? topRow(false) : '';
+    const top = typeof sha === 'string' ? commitsTop() : Number.isInteger(number) ? topRow(false) : '';
     return top + `<div class="problem"><span>${message}</span> ${button('data-act="refresh"', 'Try again')}${github}</div>`;
   }
 

@@ -182,6 +182,11 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       { Link: `<https://api.github.com/repos/acme/widgets/commits/${SHA}?page=2>; rel="next"` }));
     const d = await createClient({ fetch: g, token: async () => TOKEN }).getCommit('acme', 'widgets', SHA);
     assert.deepStrictEqual([d.filesMore, d.rest, d.login, d.files, d.additions, d.deletions], [true, '', null, [], 0, 0]);
+    const crlf = fakeFetch(() => response(200, { ...api, commit: { ...api.commit, message: 'Head\r\n\r\nBody one\r\nBody two\r\n' } }));
+    const cc = await createClient({ fetch: crlf, token: async () => TOKEN }).getCommit('acme', 'widgets', SHA);
+    assert.deepStrictEqual([cc.headline, cc.rest.replace(/\r/g, '')], ['Head', 'Body one\nBody two']);
+    const crlfList = fakeFetch(() => response(200, [{ sha: SHA, commit: { message: 'Head\r\nmore' } }]));
+    assert.strictEqual((await createClient({ fetch: crlfList, token: async () => TOKEN }).listCommits('acme', 'widgets', 'develop'))[0].headline, 'Head');
     const h = fakeFetch(() => response(200, [{ number: 47, html_url: 'https://github.com/acme/widgets/pull/47', merged_at: '2026-11-29T11:00:00Z', base: { ref: 'develop' } }, { number: 52, html_url: 'u', merged_at: null, base: { ref: 'main' } }]));
     const pulls = await createClient({ fetch: h, token: async () => TOKEN }).commitPulls('acme', 'widgets', SHA);
     assert.strictEqual(h.calls[0].url, `https://api.github.com/repos/acme/widgets/commits/${SHA}/pulls`);

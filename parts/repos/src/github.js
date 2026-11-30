@@ -103,7 +103,7 @@ function createClient({ fetch, token }) {
     async listCommits(owner, repo, branch, { perPage = 30 } = {}) {
       const list = await (await get(`${repoUrl(owner, repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=${perPage}`)).json();
       return list.map((c) => ({
-        sha: c.sha, headline: String((c.commit && c.commit.message) || '').split('\n')[0],
+        sha: c.sha, headline: String((c.commit && c.commit.message) || '').split(/\r?\n/)[0],
         login: (c.author && c.author.login) || null, name: (c.commit && c.commit.author && c.commit.author.name) || '',
         at: c.commit && c.commit.committer && c.commit.committer.date, url: c.html_url,
       }));
@@ -116,7 +116,7 @@ function createClient({ fetch, token }) {
     async getCommit(owner, repo, sha) {
       const res = await get(`${repoUrl(owner, repo)}/commits/${encodeURIComponent(sha)}`);
       const c = await res.json();
-      const lines = String((c.commit && c.commit.message) || '').split('\n');
+      const lines = String((c.commit && c.commit.message) || '').split(/\r?\n/);
       const num = (n) => (Number.isFinite(n) ? n : 0);
       return {
         sha: c.sha, headline: lines[0], rest: lines.slice(1).join('\n').replace(/^\s*\n/, '').trimEnd(),
