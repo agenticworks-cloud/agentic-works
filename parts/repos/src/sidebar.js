@@ -8,10 +8,16 @@ const { pageHtml } = require('./page.js');
 
 const PRS_SWITCH = 'agenticWorks.pullRequests.enabled';
 const AGENTS_SWITCH = 'agenticWorks.agents.enabled';
+const CONNECTIONS = 'agenticWorks.connections';   // the root's Connections page (note 110); this part never requires the root
 
 class GannetSidebar {
-  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null }) {
-    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName });
+  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null, lost = () => false }) {
+    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName, lost });
+    // whether the root lists the Connections command: asked once and kept, asked again after the extensions change
+    this.commands = null;
+    this.shownLink = false;   // whether the page was last told to show the link
+    const ext = vscode.extensions;
+    this.extSub = ext && typeof ext.onDidChange === 'function' ? ext.onDidChange(() => { this.commands = null; this.update(); }) : null;
     this.store = createRowStore(tree);
     this.view = null;
     tree.onDidChangeTreeData(() => { this.store.clear(); this.post({ type: 'reset' }); });
@@ -26,11 +32,30 @@ class GannetSidebar {
   /** What the page draws beyond the tree's own rows: whether the PRs part is on (the repo line's button names PRs and Commits, or only Commits), whether the Agents part is on (the workspace line's shield). */
   features() {
     const get = (k) => this.vscode.workspace.getConfiguration('agenticWorks').get(k, true) !== false;
-    return { type: 'features', prs: get('pullRequests.enabled'), agents: get('agents.enabled') };
+    // connections: the GitHub section's link to the Connections page, while an account is in error or there is none
+    return { type: 'features', prs: get('pullRequests.enabled'), agents: get('agents.enabled'), connections: !!(this.commands && this.commands.has(CONNECTIONS) && this.lost()) };
   }
-  postFeatures() { this.post(this.features()); }
+  postFeatures() { const f = this.features(); this.shownLink = f.connections; this.post(f); }
 
-  dispose() { if (this.configSub) this.configSub.dispose(); this.configSub = null; }
+  async hasConnections() {
+    if (this.commands === null) {
+      try { this.commands = new Set(await this.vscode.commands.getCommands(true)); } catch { this.commands = new Set(); }
+    }
+    return this.commands.has(CONNECTIONS);
+  }
+
+  /** The connection's state changed, or the extensions did: the page is told whether to show its link. */
+  async update() {
+    await this.hasConnections();
+    if (this.features().connections !== this.shownLink) this.postFeatures();
+  }
+
+  dispose() {
+    if (this.configSub) this.configSub.dispose();
+    this.configSub = null;
+    if (this.extSub) this.extSub.dispose();
+    this.extSub = null;
+  }
 
   resolveWebviewView(view) {
     const vs = this.vscode;
@@ -70,12 +95,16 @@ class GannetSidebar {
     const cmd = (id, ...args) => this.vscode.commands.executeCommand(id, ...args);
     switch (m.type) {
       case 'ready': {
+        await this.hasConnections();
         this.postFeatures();   // first, so the first rows drawn have their buttons
         this.refreshWorkspaces();
         const rows = await this.store.root();
         if (rows) this.post({ type: 'rows', parent: null, rows });
         return;
       }
+      case 'connections':
+        if (await this.hasConnections()) await cmd(CONNECTIONS, { row: 'github' });
+        return;
       case 'expand': {
         const rows = await this.store.children(m.id);
         if (rows) this.post({ type: 'rows', parent: m.id, rows });

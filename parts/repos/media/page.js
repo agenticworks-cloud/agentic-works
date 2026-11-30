@@ -177,7 +177,11 @@
   /** The tree before its first rows: a spinning row, so a slow GitHub shows as loading, not as nothing. */
   const loadingHtml = () => `<div class="row" style="padding-left: 4px"><span class="tw"><span class="spin">${ICONS.loading}</span></span><span class="label desc">Loading repos…</span></div>`;
 
-  const api = { esc, ICONS, loadingHtml, rowHtml, workspacesHtml, visible, stickyChain, move, canDrop, placeOf };
+  /** The GitHub section's link to the Connections page: there only while the host says a connection is lost. */
+  const connectionsHtml = (features = {}) => (features.connections === true
+    ? '<div class="ws conn" data-act="connections" title="Open the Connections page" role="link" tabindex="0"><span class="lead"></span><span class="label">All connections…</span></div>' : '');
+
+  const api = { esc, ICONS, loadingHtml, rowHtml, workspacesHtml, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -185,7 +189,7 @@
   const saved = vscode.getState() || {};
   const openState = saved.open || {};          // id -> true/false, set by the user; else the row's own default
   let roots = [], kids = new Map(), byId = new Map(), asked = new Set(), loading = new Set(), wsItems = [], naming = null, rootsIn = false, wsIn = false, focus = saved.focus || null;
-  const $ws = document.getElementById('ws'), $tree = document.getElementById('tree'), $sticky = document.getElementById('sticky');
+  const $ws = document.getElementById('ws'), $tree = document.getElementById('tree'), $conn = document.getElementById('conn'), $sticky = document.getElementById('sticky');
   let shownList = [], stickyKey = '', stickyRaf = 0;
   let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether a workspace's line has the shield
 
@@ -206,6 +210,7 @@
 
   function render() {
     drawWs();
+    $conn.innerHTML = connectionsHtml(features);
     const open = openSet();
     const list = visible(roots, kids, open);
     if (!rootsIn) { $tree.innerHTML = loadingHtml(); return list; }
@@ -253,7 +258,7 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'features') { features = { prs: m.prs !== false, agents: m.agents === true }; render(); }
+    if (m.type === 'features') { features = { prs: m.prs !== false, agents: m.agents === true, connections: m.connections === true }; render(); }
     else if (m.type === 'workspaces') { wsItems = m.items || []; wsIn = true; render(); }
     else if (m.type === 'ownerChoices') {
       if (naming && naming.step === 'owner') { naming.owners = m.items || []; naming.sel = 0; drawWs(); }
@@ -320,6 +325,9 @@
     dragId = null;
   });
   $tree.addEventListener('dragend', () => { dragId = null; clearDrop(); });
+
+  $conn.addEventListener('click', () => vscode.postMessage({ type: 'connections' }));
+  $conn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'connections' }); } });
 
   $ws.addEventListener('click', (e) => {
     const pick = e.target.closest('.ws.pick');
