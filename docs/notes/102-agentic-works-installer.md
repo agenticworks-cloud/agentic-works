@@ -276,7 +276,7 @@ account counts as not an administrator when the up-front `sudo -v` fails.)
 Design: note 107. On Linux every run sets Agentic Works up in a VS Code of its own; macOS is as above.
 
 - **Folders.** `${XDG_DATA_HOME:-~/.local/share}/agentic-works/<slug>/` with `data` (`--user-data-dir`), `extensions`
-  (`--extensions-dir`), `shared` (`--shared-data-dir`), `bin/code` and `icon.png`. The slug is `--name`'s in
+  (`--extensions-dir`), `shared` (`--shared-data-dir`), `bin/code` and `icon.png` (or `icon.svg`). The slug is `--name`'s in
   lowercase, each run of other characters a dash; "Agentic Works" without `--name`. Every `code` call goes through
   `code_argv`, which adds the three folders; a test fails on a `"$CODE"` used anywhere else. The helper gets
   `AGENTIC_WORKS_VSCODE_USER_DIR`, `AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR` and `AGENTIC_WORKS_TERMINAL_BIN`.
@@ -286,18 +286,25 @@ Design: note 107. On Linux every run sets Agentic Works up in a VS Code of its o
   (`vscode-running` on its own `code.lock`).
 - **Launcher** (after Agentic Works): `~/.local/bin/<slug>`, with the `code` found written in (else the first non-Cursor
   `code` on the PATH, never its own `bin/code`; else "VS Code isn't installed"), `--print-folders` (`data=`,
-  `extensions=`, `shared=`); `<root>/bin/code`, which runs it; the desktop entry
-  `~/.local/share/applications/<slug>.desktop`, its icon `--icon`'s PNG, else Agentic Works' own from its newest
-  installed extension, else `vscode`. `~/.local/bin` goes on the PATH as for Claude. A `~/.local/bin/<slug>` the installer
-  didn't write is left alone: `✗ Launcher: … is another command; run the installer with another --name`. No
-  `…/agentic-works/*/bin/code` is ever taken for VS Code. Files are written only when they
-  differ: `✓ Launcher (<slug> and its icon)` or `(already)`.
-- **Settings** also adds `terminal.integrated.env.linux` with `<root>/bin` first on the PATH, so `code` in its
-  terminals opens in it.
+  `extensions=`, `shared=`), and VS Code started with `SNAP_INSTANCE_NAME=<slug>` (the dock, note 107: its windows'
+  class is then `<slug>_code`); `<root>/bin/code`, which runs it; the desktop entry
+  `~/.local/share/applications/<slug>.desktop`, with `StartupWMClass=<slug>_code`, its icon `--icon`'s PNG or SVG
+  (copied in as `icon.png` or `icon.svg`; the other kind is removed after the entry is written), else Agentic Works'
+  own from its newest installed extension, else `vscode`. `~/.local/bin` goes on the PATH as for Claude. A
+  `~/.local/bin/<slug>` the installer didn't write is left alone: `✗ Launcher: … is another command; run the
+  installer with another --name`. No `…/agentic-works/*/bin/code` is ever taken for VS Code. Files are written only
+  when they differ: `✓ Launcher (<slug> and its icon)` or `(already)`. When it replaces a launcher without
+  `SNAP_INSTANCE_NAME` (1.1.19 to 1.1.21's) while its VS Code runs, the run ends `Quit <name> and start it again, to
+  use Agentic Works <version> with its windows under its own icon in the dock.` in place of the reload line.
+- **Settings** also adds `terminal.integrated.env.linux`: `<root>/bin` first on the PATH, so `code` in its terminals
+  opens in it, and `"CHROME_DESKTOP": null`, so an Electron program started from one doesn't take its windows' class
+  (VS Code takes `SNAP_INSTANCE_NAME` out of a terminal itself). The value 1.1.19 to 1.1.21's installer wrote (PATH
+  alone, exactly) is replaced; any other is the user's and is kept.
 - **Open:** on a first install only, through the launcher (`--disable-workspace-trust` with `--trust-folder`, then
   `--folder`); a rerun opens nothing. As root: "Running as root, so VS Code is not opened. To start it: <launcher>
   --no-sandbox".
-- Flags: `--name <name>` (the profile-name rule) and `--icon <file.png>` (a PNG; made absolute). `--folder` and
+- Flags: `--name <name>` (the profile-name rule) and `--icon <file>` (a PNG, or an SVG: an `<svg` element in it; made
+  absolute). `--folder` and
   `--trust-folder` work without `--profile`.
 
 ## How it is built

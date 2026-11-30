@@ -1107,6 +1107,46 @@ class TestOwnVSCode(_Served):
         self.assertIn(self.RELOAD, out)
         self.assertIn(f"python3 {HELPER} vscode-running --code-version 1.129.1", self.stub_log())
 
+    QUIT = f"Quit Acme Works and start it again, to use Agentic Works {VERSION} with its windows under its own icon in the dock."
+
+    def test_quit_and_start_again_when_its_launcher_is_from_before_the_dock(self) -> None:
+        """The dock (note 107): a VS Code that a launcher from before it started keeps VS Code's window class until it
+        is started again; a reload isn't enough. The line names the app to quit."""
+        name = ("--name", "Acme Works")
+        rc, out = self.run_pipe(self.own_env(), "--no-open", *name)
+        self.assertEqual(rc, 0, out)
+        launcher = self.launcher("acme-works")
+        old = "".join(l for l in launcher.read_text().splitlines(keepends=True) if "SNAP_INSTANCE_NAME" not in l)
+        for running, said in (("0", True), ("2", False)):
+            with self.subTest(running=running):
+                launcher.write_text(old)
+                rc, out = self.run_pipe(self.upgrade_env(running), "--no-open", *name)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.QUIT in out, said, out)
+                self.assertNotIn(self.RELOAD, out)
+        # its launcher already names its windows: a reload, as before
+        rc, out = self.run_pipe(self.upgrade_env("0"), "--no-open", *name)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.QUIT, out)
+        self.assertIn(self.RELOAD, out)
+
+    def test_no_quit_line_when_the_new_launcher_could_not_be_written(self) -> None:
+        """The quit line promises the dock after a restart: only once the launcher that gives it is written."""
+        name = ("--name", "Acme Works")
+        rc, out = self.run_pipe(self.own_env(), "--no-open", *name)
+        self.assertEqual(rc, 0, out)
+        launcher = self.launcher("acme-works")
+        launcher.write_text("".join(l for l in launcher.read_text().splitlines(keepends=True)
+                                    if "SNAP_INSTANCE_NAME" not in l))
+        launcher.chmod(0o555)  # it can't be written
+        try:
+            rc, out = self.run_pipe(self.upgrade_env("0"), "--no-open", *name)
+        finally:
+            launcher.chmod(0o755)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"couldn't write {launcher}", out)
+        self.assertNotIn(self.QUIT, out)
+
     # ---- the launcher step (Task 3 of note 107's Linux build)
 
     PNG = b"\x89PNG\r\n\x1a\n fake"
@@ -1139,6 +1179,26 @@ class TestOwnVSCode(_Served):
             self.assertIn(line, entry)
         lines = out.splitlines()
         self.assertLess(_index(lines, "✓ Agentic Works"), _index(lines, "✓ Launcher"))
+
+    def test_launcher_names_its_windows(self) -> None:
+        """The dock (note 107): the launcher starts VS Code with SNAP_INSTANCE_NAME, its slug, so VS Code names its
+        windows' class <slug>_code; one already set (another launcher's, say) is replaced."""
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+        envs = (self.own_env(), self.own_env(SNAP_INSTANCE_NAME="other-works"))  # each writes the stubs again: first
+        (self.tmp / "stubs" / "code").write_text('#!/bin/sh\nprintf "%s\\n" "code ${SNAP_INSTANCE_NAME-unset}" >> "$STUB_LOG"\n')
+        self.log.write_text("")
+        for env in envs:
+            rc, out = self.run_launcher(env, "x", slug="acme-works")
+            self.assertEqual(rc, 0, out)
+        self.assertEqual(self.raw_log(), ["code acme-works", "code acme-works"])
+
+    def test_desktop_entry_claims_its_windows(self) -> None:
+        """The dock (note 107): GNOME's dock shows a window under the desktop entry whose StartupWMClass is the window's
+        class, so its windows show under its icon, apart from the user's own VS Code's."""
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("StartupWMClass=acme-works_code", self.desktop("acme-works").read_text().splitlines())
 
     def test_print_folders(self) -> None:
         rc, out = self.run_pipe(self.own_env(), "--no-open")
@@ -1234,6 +1294,66 @@ class TestOwnVSCode(_Served):
         self.assertEqual((self.own_root() / "icon.png").read_bytes(), b"\x89PNG new")
         self.assertIn(f"Icon={self.own_root()}/icon.png", self.desktop().read_text().splitlines())
 
+    SVG = b'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"/>\n'
+
+    def test_svg_icon(self) -> None:
+        """--icon takes an SVG too (a company's mark, drawn as one): it is copied in as icon.svg, and a PNG one goes."""
+        png, svg = self.tmp / "mine.png", self.tmp / "mark.svg"
+        png.write_bytes(self.PNG)
+        svg.write_bytes(self.SVG)
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(png))
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(svg))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (agentic-works and its icon)", out)
+        self.assertEqual((self.own_root() / "icon.svg").read_bytes(), self.SVG)
+        self.assertFalse((self.own_root() / "icon.png").exists())
+        self.assertIn(f"Icon={self.own_root()}/icon.svg", self.desktop().read_text().splitlines())
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(svg))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (already)", out)
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(png))
+        self.assertEqual(rc, 0, out)
+        self.assertFalse((self.own_root() / "icon.svg").exists())
+        self.assertIn(f"Icon={self.own_root()}/icon.png", self.desktop().read_text().splitlines())
+        # an SVG, then no --icon: Agentic Works' own PNG, and the SVG goes
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(svg))
+        self.assertEqual(rc, 0, out)
+        media = self.own_root() / "extensions" / "agenticworks.agentic-works-1.1.22" / "media"
+        media.mkdir(parents=True)
+        (media / "icon.png").write_bytes(b"\x89PNG own")
+        rc, out = self.run_pipe(self.own_env(), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.own_root() / "icon.png").read_bytes(), b"\x89PNG own")
+        self.assertFalse((self.own_root() / "icon.svg").exists())
+        self.assertIn(f"Icon={self.own_root()}/icon.png", self.desktop().read_text().splitlines())
+
+    def test_a_failed_launcher_step_keeps_the_icon_its_entry_shows(self) -> None:
+        """The other kind's icon goes only once the desktop entry no longer shows it."""
+        png, svg = self.tmp / "mine.png", self.tmp / "mark.svg"
+        png.write_bytes(self.PNG)
+        svg.write_bytes(self.SVG)
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(png))
+        self.assertEqual(rc, 0, out)
+        self.launcher().write_text("#!/bin/sh\necho mine\n")  # another command where its launcher was
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--icon", str(svg))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("is another command", out)
+        self.assertIn(f"Icon={self.own_root()}/icon.png", self.desktop().read_text().splitlines())
+        self.assertEqual((self.own_root() / "icon.png").read_bytes(), self.PNG)
+
+    def test_svg_file(self) -> None:
+        """What --icon takes as an SVG: an <svg element in it, whatever comes before; nothing else."""
+        for text, ok in (('<svg xmlns="http://www.w3.org/2000/svg"/>', True),
+                         ('<?xml version="1.0"?>\n<!-- a mark -->\n<svg\n  viewBox="0 0 1 1"/>\n', True),
+                         ("<svg>", True), ("<svg/>", True), ("text", False), ("<svgfoo/>", False),
+                         ("<html>text</html>", False), ("", False)):
+            with self.subTest(text=text):
+                f = self.tmp / "f.svg"
+                f.write_text(text)
+                rc, out = self.run_sourced(self.own_env(), 'if svg_file "$1"; then echo yes; else echo no; fi', str(f))
+                self.assertEqual((rc, out), (0, "yes\n" if ok else "no\n"))
+
     def test_rerun_already(self) -> None:
         env = self.own_env()
         rc, out = self.run_pipe(env, "--no-open")
@@ -1282,8 +1402,9 @@ class TestOwnVSCode(_Served):
 
     def test_bad_name_and_icon(self) -> None:
         (self.tmp / "not.png").write_text("text")
+        (self.tmp / "not.svg").write_text("<html>text</html>")
         for args in (("--name", ""), ("--name", "a/b"), ("--name", "_"), ("--name", ". -"), ("--icon", str(self.tmp / "not.png")),
-                     ("--icon", str(self.tmp / "missing.png"))):
+                     ("--icon", str(self.tmp / "not.svg")), ("--icon", str(self.tmp / "missing.png"))):
             with self.subTest(args=args):
                 rc, out = self.run_pipe(self.own_env(), *args)
                 self.assertEqual(rc, 2, out)

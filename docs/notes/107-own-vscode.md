@@ -5,6 +5,9 @@ its own settings folder and its own extensions folder. The user's own VS Code (i
 settings and profiles) is not touched. **Built on Linux** (1.1.19); macOS is not
 built: there the installer is as in 1.1.18. The installer's note is 102 (*Linux: a VS Code of its own*).
 
+**The dock** (Linux, built 2026-11-29): its windows show under its own icon in the dock, apart from VS Code's, with no
+copy of the program: *The dock*, after *Built*.
+
 **Follow-up, designed and parked:** a copy of the VS Code program on Linux, so that its title bar and empty editor
 could show its own picture (AW, or a company's logo) instead of VS Code's logo. A copy breaks the agent tabs' own
 sandboxes on Ubuntu, so VS Code keeps its logo: *Its own picture*, at the end.
@@ -127,9 +130,9 @@ Settled while writing this note (Claude's calls, for Sean to check):
   rather than a rule to remember. The VS Code step itself only installs the program, as today, and changes no data.
 - **`code` by path.** The launcher runs the `code` the installer found (an absolute path, written into it), and finds
   it again if that one is gone; it says so plainly when there is no VS Code at all.
-- **What a company gets.** The installer takes `--name NAME` and `--icon FILE` (a PNG; the installer makes the Mac's
-  icns from it). It doesn't read the company file itself; the extension still does. The launcher answers
-  `--print-folders` with the two folders, so a company's steps write into the same ones.
+- **What a company gets.** The installer takes `--name NAME` and `--icon FILE` (a PNG, from which the installer makes
+  the Mac's icns; on Linux since the dock an SVG too). It doesn't read the company file itself; the extension still does. The
+  launcher answers `--print-folders` with the two folders, so a company's steps write into the same ones.
 - **A failed step.** As today: the checklist says which, the run goes on, the exit status is 1, and a company's steps
   still run after it. A rerun fills in what is missing, including half-filled folders.
 - **Standalone extensions in the user's VS Code** are fine beside it: they are not in Agentic Works' extensions
@@ -145,8 +148,8 @@ Settled while writing this note (Claude's calls, for Sean to check):
   that isn't Cursor's, else says VS Code isn't installed. `--print-folders` prints `data=`, `extensions=` and
   `shared=` lines.
 - **The icon on Linux** is a desktop entry, `~/.local/share/applications/<slug>.desktop`. Its picture is `--icon`'s
-  PNG, else Agentic Works' own from its installed extension, else VS Code's (`vscode`). Its windows still group under
-  VS Code's class (accepted).
+  PNG or SVG, else Agentic Works' own from its installed extension, else VS Code's (`vscode`). Its windows grouped
+  under VS Code's class (accepted then); since the dock they have one of their own: *The dock*.
 - **On Linux the profile and standalone steps aren't shown.** `--skip profile` and `--skip standalone` are still
   accepted and do nothing. `--profile` exits 2 and says to update the command that ran it. `--folder` and
   `--trust-folder` work without it.
@@ -180,15 +183,15 @@ Settled while writing this note (Claude's calls, for Sean to check):
   open, `code` with the three folders started a second instance beside it, and a later call with the same folders
   opened its window in that second instance, not in a third or in the user's. Both instances' windows have the same
   window class (`com.microsoft.vscode`); `--class` is ignored, so on Linux their windows group under VS Code's icon,
-  as on a Mac's Dock (accepted). `code` in a terminal of the second instance opened in the user's VS Code (a task
-  run in its terminal, the same environment); with `<root>/bin/code` first on its terminals' PATH (above) it opens in
-  its own (rechecked the same way).
+  as on a Mac's Dock (accepted then; *The dock* gives them a class of their own). `code` in a terminal of the second
+  instance opened in the user's VS Code (a task run in its terminal, the same environment); with `<root>/bin/code`
+  first on its terminals' PATH (above) it opens in its own (rechecked the same way).
 - **To check in a real VS Code before relying on it**, on macOS (on Linux all done):
   - a `code` with another `--user-data-dir` starts a second instance beside a running one, and later calls with the
     same folders reach that instance, not the user's;
   - `code` typed in an Agentic Works terminal goes to Agentic Works' instance;
-  - on macOS the second instance's Dock tile (a plain second VS Code tile is accepted); on Linux, whether its
-    windows group under the desktop entry's icon (the window class);
+  - on macOS the second instance's Dock tile (a plain second VS Code tile is accepted); on Linux they didn't group
+    under the desktop entry's icon until *The dock*;
   - what a VS Code update does with both running (macOS replaces the app and restarts one);
   - sign-ins: gh is shared (good); what of VS Code's own secret storage and Settings Sync (off is fine).
 - What moves out of a company's own installer: its Dock app and its window logic move to the installer's
@@ -204,6 +207,115 @@ Settled while writing this note (Claude's calls, for Sean to check):
 
 Linux: PR #3, last commit with the plan 2c1e1d7 (`docs/superpowers/plans/2026-11-29-own-vscode-linux.md`).
 How to run the installer: [README](../../README.md); its steps: note 102.
+
+## The dock (Linux)
+
+*Asked and built 2026-11-29 (branch `feat/dock-icon`; the release that has it: note 101).*
+
+### Asked
+
+*(Sean, 2026-11-29)*
+
+- Of a screenshot of Ubuntu's dock, a company's VS Code of its own open and one VS Code icon in the dock: "is it
+  possible to show AW icon on the dock, on linux?", "or [the company's] icon if it's [the company's]".
+- "so, we will have vscode and [the company's] icons seperately on dock?" Shown that on his screen (a desktop entry
+  of its own, a VS Code started with the name below): "yes" to building it, the company's mark its icon in the dock
+  and in the app grid.
+
+### What it is for
+
+GNOME's dock shows a window under the desktop entry whose `StartupWMClass` is the window's class (X11's `WM_CLASS`).
+Every VS Code window had VS Code's class, `com.microsoft.VSCode`, so Agentic Works' windows showed under VS Code's
+icon: one dock item for both VS Codes, and its own icon never showed while it ran.
+
+### How it works
+
+```
+ user       launcher                   VS Code (its instance)             GNOME's dock              its entry
+   |            |                                 |                             |                       |
+   |-- icon --->|                                 |                             |                       |
+   |            |-- SNAP_INSTANCE_NAME=<slug> --->|                             |                       |
+   |            |                                 |-- a window: <slug>_code --->|                       |
+   |            |                                 |                             |-- StartupWMClass? --->|
+   |            |                                 |                             |<-- <slug>_code -------|
+   |<-- a dock item of its own: its name and icon, beside VS Code's ------------|                       |
+   |            |                                 |-- the extension host drops both names; then the parts start
+   |            |                                 |-- its terminals: "CHROME_DESKTOP": null (VS Code drops SNAP_*)
+```
+
+- **The class.** VS Code 1.148 names its windows' class `<SNAP_INSTANCE_NAME>_<applicationName>` when
+  `SNAP_INSTANCE_NAME` is set, as a snap's VS Code is (to match the snap's entry, `code_code.desktop`); else
+  `linuxDesktopName`, `com.microsoft.VSCode`. VS Code's `applicationName` is `code` (the launcher runs only `code`,
+  never `code-insiders`). It does so through Electron's desktop name, which Electron keeps in `CHROME_DESKTOP` in
+  VS Code's main process: `<slug>_code.desktop`.
+- **The launcher** exports `SNAP_INSTANCE_NAME=<slug>`, in place of any value, before it runs VS Code, and the desktop
+  entry says `StartupWMClass=<slug>_code`. "Acme Works": `acme-works_code`.
+- **Only an instance's start counts.** A launcher call that a running instance answers changes nothing, and Reload
+  Window keeps the class. The installer's first open goes through the launcher. A company's command that starts
+  VS Code itself, not through the launcher, sets the variable itself. An installer that replaces a launcher from
+  before the dock (1.1.19 to 1.1.21) while its VS Code runs says `Quit <name> and start it again, to use Agentic
+  Works <version> with its windows under its own icon in the dock.` in place of the reload line.
+- **Nothing else gets them.** What VS Code starts inherits both. A VS Code started with `SNAP_INSTANCE_NAME` (the
+  user's own, say, started from Agentic Works' terminal) would take the class. Electron takes its windows' class from
+  `CHROME_DESKTOP`, so an Electron program that doesn't set a desktop name of its own (a VS Code or Cursor with no
+  entry in `/usr/share/applications`, say) would too (from Electron's code; not checked with such a program). Either
+  way its windows would show under Agentic Works' icon. So:
+  - **its terminals:** VS Code takes `SNAP*` out of a terminal's environment itself, and the settings step's
+    `terminal.integrated.env.linux` has `"CHROME_DESKTOP": null` beside the PATH (VS Code takes a variable set to
+    null out). The value 1.1.19 to 1.1.21's installer wrote, PATH alone and exactly, is replaced; any other is the
+    user's;
+  - **the extension host:** Agentic Works takes out `SNAP_INSTANCE_NAME`, and the `CHROME_DESKTOP` made of it, first
+    when it starts (`src/windowClass.js`), before it starts any part, so the agents, the helpers and git don't get
+    them. One with `SNAP` beside it is a snap's, and stays; a `CHROME_DESKTOP` of another name stays.
+- **Its icon** is the desktop entry's: `--icon` takes an SVG as well as a PNG (a company's mark, drawn as it wants
+  its icon), copied in as `<root>/icon.svg`. The picture of the other kind is removed once the entry no longer shows
+  it, so a failed step leaves the entry's picture in place.
+
+### Checked
+
+*(2026-11-29, Ubuntu 24.04, VS Code 1.148 from Microsoft's deb)*
+
+- **The class follows the variable.** On a virtual display, a VS Code on folders of its own: no variable,
+  `com.microsoft.vscode`, `com.microsoft.VSCode`; `SNAP_INSTANCE_NAME=<name>`, `<name>_code` for both.
+- **The dock follows the class.** On Sean's screen (GNOME on X11), such a VS Code and a desktop entry with that
+  `StartupWMClass`: a dock item of its own, with the entry's name and icon, beside VS Code's.
+- **Who gets them.** On a virtual display, a VS Code started with `SNAP_INSTANCE_NAME=probe-works`: its extension
+  host (a probe extension) had both it and `CHROME_DESKTOP=probe-works_code.desktop`; its terminal (a task) had
+  `CHROME_DESKTOP` but no `SNAP_INSTANCE_NAME`; with `"CHROME_DESKTOP": null` in the terminal setting, neither.
+- **Who reads `SNAP_INSTANCE_NAME`.** GLib and GIO, GTK 3 and 4, GDK, xdg-utils and Chrome don't. Firefox does, only
+  when it names Firefox (Mozilla bug 1791442); Ubuntu's Firefox is a snap, and snapd sets its own.
+- **Chrome and `CHROME_DESKTOP`.** Chrome started with `CHROME_DESKTOP=probe-works_code.desktop` kept its own class,
+  `google-chrome`.
+
+### Not covered
+
+- **What VS Code's own main process starts** besides its terminals and the extension host, such as the browser a link
+  opens (`xdg-open`), still gets both (harmless for the browser: Chrome and Firefox above).
+- **Another extension** that starts a program before Agentic Works starts (once VS Code's start-up is done) gives it
+  both; after that, the extension host's environment no longer has them.
+- **VS Code as a snap** (`/snap/bin/code`): snapd sets the variable, so its windows still go under the snap's icon.
+- **Wayland:** unchecked. GNOME matches a Wayland window's app ID against `StartupWMClass` the same way.
+- **An instance started before this**, by 1.1.19 to 1.1.21's launcher: VS Code's class until it is quit and started
+  again. The installer run that replaces the launcher says so once; a later run doesn't know which launcher started
+  the instance that runs, and says nothing more.
+
+### The builder's calls
+
+*(Claude's, for Sean to check)*
+
+- **`SNAP_INSTANCE_NAME`**, a snap's variable, is the one way VS Code gives that needs no root and no copy: `--class`
+  is ignored, and `linuxDesktopName` counts only with its entry in `/usr/share/applications` (*Its own picture*,
+  Checked). Being a snap's, it is taken back out of what Agentic Works starts.
+- **`code` written in,** not read from the program's `product.json`: the launcher only runs a `code`, VS Code's.
+- **An SVG the company draws:** the installer copies it as it is; drawing a one-color logo on the tile (*Its own
+  picture*) isn't built.
+- **The desktop entry keeps its name,** `<slug>.desktop`, and claims the class with `StartupWMClass`, rather than
+  being renamed `<slug>_code.desktop` after the class (the final review's thought): a new name would drop the
+  user's pin of it in the dock, and GNOME matches by `StartupWMClass`.
+- **The terminal setting stays, for `CHROME_DESKTOP`.** VS Code takes `SNAP*` out of its terminals itself; the final
+  review found `CHROME_DESKTOP` gets through, which the checks above bore out.
+- **The quit line** is said only once the new launcher is written and only while its VS Code runs; it takes the
+  reload line's place, as a quit and start does what a reload would.
 
 ## Its own picture: a copy of the program (Linux)
 
@@ -282,7 +394,8 @@ VS Code, can carry pictures of its own: AW without a company, or a company's log
   stays for root only, as today.
 - **Not:** the dock and the taskbar. Its windows still group under VS Code's (accepted above). VS Code names its
   windows' class after a desktop entry only if that entry is in `/usr/share/applications`, which needs root. The
-  window's own icon (`resources/linux/code.png`) isn't changed either: GNOME shows the desktop entry's.
+  window's own icon (`resources/linux/code.png`) isn't changed either: GNOME shows the desktop entry's. *(Since built
+  without a copy, through another name VS Code reads: The dock, above.)*
 - **Not:** macOS. VS Code's title bar there has no app icon, and the copy stays an anti-goal there (above); its
   empty editor keeps VS Code's watermark.
 - **Not:** any file VS Code's own check covers (`product.json`'s `checksums`). Only image files change, so VS Code

@@ -18,6 +18,7 @@ const { getToolsHtml } = require('./toolsPage');
 const { watchContexts } = require('./contextWatch');
 const { GetStarted } = require('./getStarted');
 const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
+const { dropWindowClassName } = require('./windowClass');
 
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
@@ -553,6 +554,7 @@ function defaultGhLogins() {
 }
 
 function activate(context, options = {}) {
+  dropWindowClassName();  // the dock: the launcher's name for its windows, gone before Agentic Works starts anything
   const output = vscode.window.createOutputChannel('Agentic Works');
   context.subscriptions.push(output);
   const r = new AgenticWorks(context, readParts(context.extensionPath), output, options);
