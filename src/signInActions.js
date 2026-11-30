@@ -12,9 +12,10 @@
 // With `again` (the Connections page, docs/notes/110-connections.md call 29): Teams' and Jira's controls show their own
 // Sign In even when a tools row keeps the part's token file (<part>.signIn.tokenFile): the tool's Connect stays in the
 // page's tools row, not in the control. That Sign In, with such a row, runs the part's own refresh first (chirp.refresh,
-// jay.refresh); then, if the part is still signed out (chirp.signedIn, jay.signedIn) AGAIN_MS later, the tool's sign-in,
-// even when the tool's check passes. Without such a row, the Sign In is Get started's. And the Teams code shows whenever
-// one waits (chirp.signInCodeWaiting), whoever started the sign-in.
+// jay.refresh, with { signIn: true }: the part first clears a Sign Out made in its view and heeds its file again, as its
+// view's Sign In does); then, if the part is still signed out (chirp.signedIn, jay.signedIn) AGAIN_MS after the press,
+// the tool's sign-in, even when the tool's check passes. Without such a row, the Sign In is Get started's. And the Teams
+// code shows whenever one waits (chirp.signInCodeWaiting), whoever started the sign-in.
 const { httpsUrl } = require('./stepDetails');
 const { companyEmail, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { startCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
@@ -196,8 +197,9 @@ class SignInActions {
     return true;
   }
 
-  // `again`'s Sign In (call 29): the part's own refresh first; then, if it is still signed out AGAIN_MS later, the
-  // tool's sign-in, even when its check passes (force). Pressed again while it waits, the same wait.
+  // `again`'s Sign In (call 29): the part's own refresh first, asked to clear a Sign Out made in its view ({ signIn:
+  // true }); then, if it is still signed out AGAIN_MS later, the tool's sign-in, even when its check passes (force).
+  // Pressed again while it waits, the same wait.
   async signInAgain(section) {
     const a = AGAIN[section];
     if (this.againWaits[section]) return;
@@ -208,7 +210,7 @@ class SignInActions {
         .then(() => this.agenticWorks.toolSignIn(section, a.fallback, { panel: false, args: a.args, force: true, reveal: this.reveal }))
         .catch((err) => this.log(`${this.label}: ${section}: ${errorMessage(err)}`));
     }, AGAIN_MS);
-    if (this.running(section)) await this.vscode.commands.executeCommand(a.refresh);
+    if (this.running(section)) await this.vscode.commands.executeCommand(a.refresh, { signIn: true });
   }
 
   async agents(m, post, run) {

@@ -504,7 +504,7 @@ test("Jira's Sign In with a token file refreshes first, then signs in with the t
   assert.strictEqual((await m.row('teams')).details.does, "Refreshes Teams, then runs Acme 365's sign-in if Teams is still signed out. Teams comes back once it has written its file.");
   await q.receive({ type: 'teamsSignIn' });
   await m.time.advance(5000);
-  assert.deepStrictEqual([teamsRan, m.toolCalls('connect')], [[['chirp.refresh']], [['connectMcpTool', 'acme365']]]);
+  assert.deepStrictEqual([teamsRan, m.toolCalls('connect')], [[['chirp.refresh', { signIn: true }]], [['connectMcpTool', 'acme365']]], 'its refresh clears a Sign Out made in its view first');
   await m.extension.deactivate();
   // no token file: the page's Sign In is Get started's, the part's own sign-in at once
   const n = await pageSetup();

@@ -96,13 +96,19 @@ test("with again (the Connections page), a tools row keeping Teams' and Jira's t
   assert.deepStrictEqual([page.teams.rowId, page.jira.rowId], ['', ''], 'the Connections page: no tools row in either');
   assert.strictEqual(page.jira.form, false, 'nor a Jira form, with a token file: its Sign In shows');
   assert.deepStrictEqual([getStarted.teams.rowId, getStarted.jira.rowId], ['acme365', 'acme365'], "Get started: the tool's row");
-  // the Sign In they show
+  // the Sign In they show: the part's refresh, asked to clear a Sign Out made in its view first (R36)
   await a.handle({ type: 'teamsSignIn' });
   await a.handle({ type: 'jiraSignIn' });
-  assert.deepStrictEqual([f.calls.map((c) => c[0]), waits.map((w) => w.ms), signIns], [['chirp.refresh', 'jay.refresh'], [5000, 5000], []]);
+  assert.deepStrictEqual([f.calls, waits.map((w) => w.ms), signIns], [[['chirp.refresh', { signIn: true }], ['jay.refresh', { signIn: true }]], [5000, 5000], []]);
   for (const w of waits) w.fn();
   await tick();
   assert.deepStrictEqual(signIns, [['teams', 'chirp.signIn', true], ['jira', 'jay.signIn', true]], "still signed out: the tool's sign-in");
+  // Get started's Sign In: the tool's sign-in at once, and no refresh, with or without the argument
+  f.calls.length = 0; signIns.length = 0;
+  const gs = actions(f, { timers }).a;
+  await gs.handle({ type: 'teamsSignIn' });
+  await gs.handle({ type: 'jiraSignIn' });
+  assert.deepStrictEqual([f.calls.filter((c) => c[0].endsWith('.refresh')), signIns], [[], [['teams', 'chirp.signIn', undefined], ['jira', 'jay.signIn', undefined]]]);
 });
 
 (async () => {

@@ -2119,6 +2119,30 @@ test("after the view's Sign Out, fresh asks nothing and stays signed out", async
   assert.strictEqual((await ask({ fresh: true })).state, 'signedOut');
 });
 
+test("jay.refresh { signIn: true } (the Connections page's Sign In) clears a Sign Out made in the view, so the token file brings Jira back; a plain refresh keeps it", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tfo-'));
+  const file = tokenFile(home, EXPIRED());
+  const h = start({ home, config: { 'jira.signIn.tokenFile': file } });
+  await settle();
+  assert.strictEqual(lastState(h.view).error, 'Sign in again with the tool that writes the token file');
+  await ui.commands['jay.signOut'](); await settle();
+  assert.strictEqual((await ask()).reason, 'Signed out from the Jira view.');
+  // the view's own Refresh, then the tool writes a good file: the Sign Out stands
+  await ui.commands['jay.refresh'](); await settle();
+  rewrite(file, JWT({ sub: 'fresh' }));
+  ui.watchers.at(-1).changed.fire({}); h.timers.fire(); await settle();
+  assert.deepStrictEqual([(await ask()).reason, lastState(h.view).signedIn, h.gs.get('jay.signedOut')], ['Signed out from the Jira view.', false, true], 'a plain refresh keeps the Sign Out');
+  // the page's Sign In, before the tool has written a good file: the Sign Out goes, and the file is heeded again
+  rewrite(file, EXPIRED(), 10000);
+  await ui.commands['jay.refresh']({ signIn: true }); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.reason, h.gs.get('jay.signedOut')], ['signedOut', 'Sign in again with the tool that writes the token file', undefined], "the file's word, not the view's Sign Out");
+  assert.deepStrictEqual(h.timers.delays(), [30000], 'the file is checked again');
+  rewrite(file, JWT({ sub: 'fresh' }), 15000);
+  ui.watchers.at(-1).changed.fire({}); await settle();
+  assert.deepStrictEqual([lastState(h.view).signedIn, (await ask()).state], [true, 'connected'], 'the tool wrote its file: Jira is back');
+});
+
 test('a plain ask with an old asOf kicks the pollers without waiting', async () => {
   const h = startLee(); await settle();
   const polls = () => h.fetch.calls.filter((c) => c.url.endsWith('/search/jql')).length;

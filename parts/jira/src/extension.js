@@ -409,11 +409,16 @@ function activate(context, deps = {}) {
     watcher.onDidChange(changed); watcher.onDidCreate(changed);
   }
 
+  /** A Sign Out made in the view, cleared: the token file is heeded again (its watch and its 30 s check). Done by a sign-in
+   *  checked good, and by the root's Connections page before the token file's tool signs in (jay.refresh { signIn: true };
+   *  note 110, calls 28 and 29). */
+  const clearSignOut = () => store.update(SIGNED_OUT, undefined);
+
   /** Checks a sign-in with myself(); on success clears the signed-out flag. Returns null, or why it failed (never the token). */
   async function check(auth) {
     try { await createApi(createHttp({ auth, fetch: fetchFn }), auth).myself(); }
     catch (e) { return signInFailure(e); }
-    await store.update(SIGNED_OUT, undefined);
+    await clearSignOut();
     return null;
   }
 
@@ -652,7 +657,10 @@ function activate(context, deps = {}) {
     conf.settings(e);
   }
 
-  async function refresh() {
+  /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with
+   *  a tools row that keeps the token file) first clears a Sign Out made in the view, so the restart reads the file. */
+  async function refresh(opts) {
+    if (opts && opts.signIn === true) await clearSignOut();
     if (!s.running) { if (!userOut()) await restart(); return; }
     s.projectsStale = true; periods.markStale();
     for (const p of pollers) p.kick();
@@ -705,7 +713,8 @@ function activate(context, deps = {}) {
     // Sign Out in another window deletes the shared secrets after setting the flag
     secrets.onDidChange((e) => { if (e && (e.key === 'jay.email' || e.key === 'jay.apiToken')) signedOutElsewhere(); }),
     vscode.extensions.onDidChange(() => { showConnectionsLink().catch(log); }),
-    vscode.commands.registerCommand('jay.refresh', () => refresh()),
+    // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, above)
+    vscode.commands.registerCommand('jay.refresh', (opts) => refresh(opts)),
     // for the Connections page in Agentic Works: one row, never throwing; { fresh: true } asks Jira first
     vscode.commands.registerCommand('jay.connectionState', (opts) => connectionState(opts)),
     vscode.commands.registerCommand('jay.signIn', () => signIn()),

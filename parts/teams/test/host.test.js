@@ -1651,6 +1651,26 @@ test("after a Sign Out, the view's Sign In with the root watches the file", asyn
   assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
 });
 
+test("chirp.refresh { signIn: true } (the Connections page's Sign In) clears a Sign Out made in the view and watches the file again; a plain refresh keeps it", async () => {
+  const h = start({ chats: [] }, { accessToken: LEE_TOKEN });
+  ui.resolveSidebar(); await settle();
+  const file = path.join(h.dir, 'token.json');
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length], [true, 0]);
+  // the view's own Refresh, the file still there: the Sign Out stands
+  await ui.commands['chirp.refresh'](); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length, h.context.globalState.get('chirp.userSignedOut')], [true, 0, true], 'a plain refresh keeps the Sign Out');
+  assert.strictEqual((await ask()).state, 'signedOut');
+  // the page's Sign In, before the tool has written the file: the Sign Out goes, and the file is watched
+  fs.rmSync(file);
+  await ui.commands['chirp.refresh']({ signIn: true }); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length, h.context.globalState.get('chirp.userSignedOut')], [true, 1, undefined], 'cleared, and watching');
+  fs.writeFileSync(file, JSON.stringify({ access_token: LEE_TOKEN, refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  h.watched[0](); await settle();
+  assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
+  assert.strictEqual((await ask()).state, 'connected');
+});
+
 // the loop guard: where routing applies (a token file, method auto or tokenFile, the root's command listed), the view's
 // button runs the root's sign-in, and chirp.signIn, which the root falls back to, never does
 for (const method of ['auto', 'tokenFile']) {

@@ -280,6 +280,13 @@ function activate(context, deps = {}) {
     return rootCommands.has(id);
   };
   const showConnectionsLink = async () => { rootCommands = null; sidebar.update({ connections: await rootHas('agenticWorks.connections') }); };
+  /** A Sign Out made in the view, cleared, and the watch for a sign-in armed again (the file, and the 5 s retry): before a
+   *  sign-in the user asked for that the token file's tool completes, from the view's Sign In or the root's Connections
+   *  page (chirp.refresh { signIn: true }; note 110, calls 28 and 29). */
+  async function clearSignOut() {
+    await context.globalState.update(USER_SIGNED_OUT, undefined);
+    if (s.signedOut) { stopWatching(); watchForSignIn(); }
+  }
   /**
    * The view's Sign In. With a token file kept by another tool and the root there, the tool's own sign-in runs, through the
    * root (force: its row may read connected while Teams is signed out), and the file is watched for what it writes. Else
@@ -288,8 +295,7 @@ function activate(context, deps = {}) {
   async function viewSignIn() {
     const method = cfg('signIn.method') || 'auto';
     if (tokenFile && (method === 'auto' || method === 'tokenFile') && await rootHas('agenticWorks.teamsSignIn')) {
-      await context.globalState.update(USER_SIGNED_OUT, undefined);
-      if (s.signedOut) { stopWatching(); watchForSignIn(); }
+      await clearSignOut();
       return vscode.commands.executeCommand('agenticWorks.teamsSignIn', { force: true });
     }
     return vscode.commands.executeCommand('chirp.signIn');
@@ -489,7 +495,8 @@ function activate(context, deps = {}) {
       if (e.affectsConfiguration('teams.agentFiles') && cfg('agentFiles') === false) mirror.clearAll();   // off means the plain-text chats go too
     }),
     vscode.commands.registerCommand('chirp.activeConversationFile', () => conversations.activeConversationFile()),
-    vscode.commands.registerCommand('chirp.refresh', () => refresh()),
+    // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, below)
+    vscode.commands.registerCommand('chirp.refresh', (opts) => refresh(opts)),
     // for Agentic Works' Connections page; not in package.json, so not in the palette
     vscode.commands.registerCommand('chirp.connectionState', (opts) => connectionState(opts)),
     vscode.commands.registerCommand('chirp.focusFilter', () => sidebar.focusFilter()),
@@ -610,7 +617,10 @@ function activate(context, deps = {}) {
     try { return { rows: [connectionRow()] }; } catch (e) { log(e); return { rows: [{ id: 'teams', state: 'unchecked' }] }; }
   }
 
-  async function refresh() {
+  /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with
+   *  a tools row that keeps the token file) first clears a Sign Out made in the view, as the view's Sign In does. */
+  async function refresh(opts) {
+    if (opts && opts.signIn === true) await clearSignOut();
     if (s.signedOut) { if (userOut()) return; try { await auth.accessToken(); await authenticated(); } catch (_) { return; } return; }
     try { await guarded(pollChats)(); } catch (_) { /* shown as a status; the poller backs off */ }
   }
