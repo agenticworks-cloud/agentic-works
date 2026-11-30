@@ -5,12 +5,15 @@
 // part's commands, cleans GitHub's text (clean.js) and draws them with media/repo.js. The page says what was clicked;
 // the host acts on the PR it last drew, and picks only a branch it offered. After a reload VS Code hands back what the
 // page saved: the host takes the repo's name and a PR's number or a commit's hash from it, each checked to be just
-// that, and reads with the account it kept for the repo. Nothing else is used.
+// that, and reads with the account it kept for the repo. Nothing else is used. A PR's or a commit's page, once drawn,
+// is written to a file for the chat (pageFiles.js; note 109, "What the chat is told"), named while its tab is the one
+// last in front, on screen and on that page; the Agents part is told whenever that changes.
 const crypto = require('crypto');
 const { cleanHtml } = require('./clean');
 const { branchOf } = require('./localRepos');
 const { wordsOf, encodePath } = require('./github');
 const { readCommits, readCommit, isSha } = require('./repoCommits');
+const { pageName, commitText, pullText } = require('./pageFiles');
 const repoBranch = require('./repoBranch');
 
 const VIEW_TYPE = 'gannet.repo';
@@ -92,16 +95,19 @@ function errorOf(e) {
  * @param o.local           the checkouts (createLocalRepos), for the header's place and the copy chooser
  * @param o.clientFor       login → the Repos part's GitHub client (github.js): the repo's branches, read for the tab
  * @param o.branches        the branch kept for each repo (createBranchStore): { get(repo), set(repo, branch) }
+ * @param o.pages           the pages' files for the chat (createPageFiles): { write(name, text) }; without it, none
  * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part to start
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  * @param o.settleMs        how soon a PR whose merge state GitHub has not yet worked out is read again
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
   const tabs = new Map();   // repo in lower case → its tab
   let stopped = false;
+  let front = null;   // the tab last in front (note 109, call 25), until it closes
+  let told = null;    // the path the Agents part was last told of, or null for none
   // the PRs part's switch: while it is off, where open PRs go is neither asked nor waited for (note 109, call 17)
   const prsOn = () => vscode.workspace.getConfiguration('agenticWorks').get('pullRequests.enabled', true) !== false;
 
@@ -147,13 +153,51 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     return { repo: tab.repo, place: dir ? [dir, branchOf(dir)].filter(Boolean).join(' · ') : 'only on GitHub', copies, copy };
   }
 
-  /** What the tab wants, and on a list the row of links with the tab's branch and what it offers, over `body`. */
+  /** The page for the chat: the file of the tab last in front, while it is open, on screen and on a page with its file. */
+  function activePageFile() {
+    const tab = front;
+    if (!tab || tab.disposed || !tab.panel.visible || !tab.pageFile) return null;
+    return { path: tab.pageFile.path, label: tab.pageFile.label };
+  }
+
+  /** The Agents part told (perch.frontChanged) when what activePageFile() answers has changed; a refusal is ignored. */
+  function tell() {
+    const now = activePageFile();
+    const file = now ? now.path : null;
+    if (file === told) return;
+    told = file;
+    try { Promise.resolve(vscode.commands.executeCommand('perch.frontChanged')).catch(() => {}); } catch (_) { /* no one to tell */ }
+  }
+
+  /**
+   * What the tab wants, and on a list the row of links with the tab's branch and what it offers, over `body`. What is
+   * no page drops the page's file: a move draws reading… or a list at once, so leaving a page drops it then.
+   */
   function draw(tab, body) {
     if (tab.disposed) return;
+    if (body.kind !== 'pull' && body.kind !== 'commit') tab.pageFile = null;
     const want = { ...tab.want };
     const shown = SHOWN[want.kind];
     tab.view = { header: headerOf(tab), links: shown ? { shown, branch: tab.branch, choices: tab.choices } : null, want, body };
     try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view })).catch(() => {}); } catch (_) { /* closing */ }
+    tell();
+  }
+
+  /**
+   * A page just drawn, written for the chat from what was drawn (pageFiles.js), so nothing is asked again; past the
+   * reading's live(). A file that cannot be written leaves no page named.
+   */
+  function writePage(tab, want, body) {
+    const commit = body.kind === 'commit';
+    let file = null;
+    if (pages) {
+      try {
+        file = pages.write(pageName(tab.repo, want), commit
+          ? commitText({ repo: tab.repo, branch: body.branch, commit: body.commit, pr: body.pr }) : pullText({ repo: tab.repo, page: body.page }));
+      } catch (_) { /* no file */ }
+    }
+    tab.pageFile = typeof file === 'string' ? { path: file, label: commit ? 'commit' : 'PR' } : null;
+    tell();
   }
 
   /** The PRs part's answer, or GONE when the part is not there. An answer the tab cannot read (`shape` says) is as good as none. */
@@ -265,6 +309,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       }
       tab.readAt = Date.now();
       draw(tab, body);
+      if (body.kind === 'pull' || body.kind === 'commit') writePage(tab, want, body);
       settleNext(tab, settling);
     } catch (_) { /* a reading never breaks the tab */ } finally { tab.reading--; }
   }
@@ -447,18 +492,26 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       reading: 0, readAt: null, settles: 0, settleTimer: null, settleDue: false,
       // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
       branch: null, choices: [], missing: false, branchError: null, settled: false,
+      pageFile: null,   // the page drawn, as a file for the chat: { path, label }
     };
     tabs.set(tab.key, tab);
+    if (panel.active) { front = tab; tell(); }
     retitle();
     panel.iconPath = icon;
     panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
     panel.webview.html = htmlFor(panel.webview);
     panel.webview.onDidReceiveMessage((m) => onMessage(tab, m));
-    panel.onDidChangeViewState(() => { if (panel.visible) refreshIfStale(tab); });
+    panel.onDidChangeViewState(() => {
+      if (panel.active) front = tab;
+      tell();
+      if (panel.visible) refreshIfStale(tab);
+    });
     panel.onDidDispose(() => {
       tab.disposed = true;
       clearTimeout(tab.settleTimer);
       if (tabs.get(tab.key) === tab) tabs.delete(tab.key);
+      if (front === tab) front = null;
+      tell();
       if (!stopped) { forget(tab.key); retitle(); }   // closed by hand; a tab that goes with the window comes back after a reload
     });
     return tab;
@@ -552,6 +605,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   let switchingOff = false;
   return {
     open,
+    /** For gannet.activeRepoPageFile: { path, label: 'commit' | 'PR' } for the page in front, or null. */
+    activePageFile,
     /** Switched off with the window open (the part's confirmStop said yes): the stop that follows closes the tabs. */
     switchOff() { switchingOff = true; },
     /**

@@ -14,6 +14,7 @@ const rec = vs._rec;
 const { createRepoPanels, pickColumn } = require('../src/repoPanel.js');
 const { createLocalRepos } = require('../src/localRepos.js');
 const { createBranchStore } = require('../src/branchStore.js');
+const { createPageFiles, commitText, pullText } = require('../src/pageFiles.js');
 const { GitHubError } = require('../src/github.js');
 
 // acme/widgets has two copies, the first in a folder named as the design's /git/widgets
@@ -953,12 +954,13 @@ async function until(what, ok) {
   }
 
   // ---- Commits (note 109, call 20): the branch's commits, read by this part, whatever the PRs part does
-  // a tab on develop, settled there (where open PRs go: develop, 12), and what each view reads
-  const onDevelop = async () => {
+  // a tab on develop, settled there (where open PRs go: develop, 12), and what each view reads; with `pages`, the
+  // pages' files for the chat
+  const onDevelop = async (o = {}) => {
     fs.rmSync(BRANCHES, { force: true });
     reset(); calls.length = 0; ghCalls.length = 0;
     answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages });
     await inst.open({ repo: 'acme/widgets', account: 'lee' });
     const p = rec.panels.at(-1);
     await until('develop\'s list', () => body(p).kind === 'list' && body(p).branch === 'develop');
@@ -1172,6 +1174,179 @@ async function until(what, ok) {
       assert.deepStrictEqual(body(p), { kind: 'error', error: NOT_RUNNING });
       inst.dispose(); p.dispose();
     } finally { await aw.update('pullRequests.enabled', true); prsPart(true); }
+  }
+
+  // ---- the page in front, for the chat (note 109, calls 24 and 25): a PR's or a commit's page, written to a file that
+  // is named while its tab is the one last in front, on screen and on that page; the Agents part told when that changes
+  const PAGES = path.join(root, 'cache', 'repo-pages');
+  const pages = createPageFiles({ dir: PAGES });
+  const told = [];
+  vs.commands.registerCommand('perch.frontChanged', () => { told.push(true); });
+  const FILE = path.join(PAGES, 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
+
+  // a commit's page is named once drawn, its file written from what was drawn; leaving it drops the file at once, while
+  // the next page is read; an answer for a page already left is dropped: no file, no word
+  {
+    const SHA2 = '9c8b7a6d5e4f0a1b2c3d4e5f60718293a4b5c6d';
+    const COMMIT2 = { ...COMMIT, sha: SHA2, headline: 'Read the gears once' };
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commits' });
+    told.length = 0;
+    send(p, { type: 'commit', sha: SHA }); await until('the page', () => body(p).kind === 'commit');
+    const file = path.join(PAGES, 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
+    await until('named', () => inst.activePageFile() !== null);
+    assert.deepStrictEqual(inst.activePageFile(), { path: file, label: 'commit' });
+    assert.ok(told.length >= 1, 'the Agents part was told');
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), commitText({ repo: 'acme/widgets', branch: 'develop', commit: body(p).commit, pr: body(p).pr }));
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+    // another commit, slow: the first page's file is dropped at once, while the next is read
+    let release; gh.getCommit = (o, r, sha) => (sha === SHA2 ? new Promise((res) => { release = () => res(COMMIT2); }) : COMMIT);
+    const t = told.length;
+    send(p, { type: 'commit', sha: SHA2 }); await until('asked', () => release);
+    assert.strictEqual(inst.activePageFile(), null);
+    assert.ok(told.length > t);
+    // left before its answer came: dropped, no file, no word
+    send(p, { type: 'commits' }); await until('the list', () => body(p).kind === 'commits');
+    const t2 = told.length; release(); await tick();
+    assert.strictEqual(inst.activePageFile(), null);
+    assert.strictEqual(fs.existsSync(path.join(PAGES, 'acme', 'widgets', `commit-${SHA2.slice(0, 12)}.md`)), false);
+    assert.strictEqual(told.length, t2);
+    inst.dispose(); p.dispose();
+  }
+
+  // a PR's page is named, written from the page drawn: GitHub's HTML as the tab cleaned it, and the PRs part asked once
+  {
+    const { inst, p } = await onDevelop({ pages });
+    calls.length = 0;
+    await send(p, { type: 'pull', number: 45 });
+    const file = path.join(PAGES, 'acme', 'widgets', 'pr-45.md');
+    assert.deepStrictEqual(inst.activePageFile(), { path: file, label: 'PR' });
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(text.startsWith('# PR #45 in acme/widgets: Cache the token per account\n'), text);
+    assert.ok(text.includes('<p>Caches the token.</p>') && !/<script/i.test(text), text);
+    assert.strictEqual(text, pullText({ repo: 'acme/widgets', page: body(p).page }));
+    assert.deepStrictEqual(calls.map(([name]) => name), ['pullPage']);
+    inst.dispose(); p.dispose();
+  }
+
+  // lists are not told: the PR list and Commits name no page, at once when the tab goes back to one drawn from memory;
+  // nor does a page read again that could not be read
+  {
+    const { inst, p } = await onDevelop({ pages });
+    assert.strictEqual(inst.activePageFile(), null, 'the PR list');
+    await send(p, { type: 'commits' });
+    assert.strictEqual(inst.activePageFile(), null, 'Commits');
+    await send(p, { type: 'commit', sha: SHA });
+    assert.strictEqual(inst.activePageFile().label, 'commit');
+    ghCalls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), ghCalls.length], ['commits', null, 0], '← Commits, from memory');
+    await send(p, { type: 'pull', number: 45 });
+    assert.strictEqual(inst.activePageFile().label, 'PR');
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), calls.length], ['list', null, 0], '← PRs, from memory');
+    await send(p, { type: 'pull', number: 45 });
+    answers.pullPage = async () => ({ ok: false, error: { kind: 'other', message: 'acme/widgets has no PR #45.' } });
+    const t = told.length;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), told.length], ['error', null, t + 1], 'read again, and failing');
+    inst.dispose(); p.dispose();
+  }
+
+  // off screen: not told; on screen again, the file again
+  {
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const t = told.length;
+    p._setVisible(false);
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 1]);
+    p._setVisible(true);
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [{ path: FILE, label: 'commit' }, t + 2]);
+    inst.dispose(); p.dispose();
+  }
+
+  // two repo tabs: the one last in front counts, and the Agents part is told as each comes in front; closed, it names
+  // nothing
+  {
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const t = told.length;
+    await inst.open({ repo: 'acme/gears', account: 'lee' });
+    const g = rec.panels.at(-1);
+    await until('the gears list', () => posts(g).length && body(g).kind === 'list');
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 1], 'gears in front, on its list');
+    p._setVisible(true);   // widgets in front again
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [{ path: FILE, label: 'commit' }, t + 2]);
+    g.dispose();
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [{ path: FILE, label: 'commit' }, t + 2], 'the other tab closed');
+    p.dispose();
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 3], 'closed');
+    inst.dispose();
+  }
+
+  // after a reload: a tab VS Code brings back in front names its page; one brought back behind it takes nothing
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset();
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'lee' } }), local, clientFor, branches, pages });
+    const panel = vs._makePanel('gannet.repo', 'widgets');
+    await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, { repo: 'acme/widgets', sha: SHA });
+    await until('the commit', () => posts(panel).length && body(panel).kind === 'commit');
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const behind = vs._makePanel('gannet.repo', 'gears');
+    behind.active = false;
+    await rec.serializers['gannet.repo'].deserializeWebviewPanel(behind, { repo: 'acme/gears' });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' }, 'brought back behind: not in front');
+    inst.dispose(); panel.dispose(); behind.dispose();
+  }
+
+  // a file that cannot be written: no page named, and nothing to tell; the page is drawn all the same
+  {
+    const plain = path.join(root, 'plain-pages');
+    fs.writeFileSync(plain, 'a file, where the folder would be');
+    const { inst, p } = await onDevelop({ pages: createPageFiles({ dir: path.join(plain, 'repo-pages') }) });
+    const t = told.length;
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile()], ['commit', null]);
+    await send(p, { type: 'pull', number: 45 });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile()], ['pull', null]);
+    assert.strictEqual(told.length, t);
+    inst.dispose(); p.dispose();
+  }
+  // the page read again: its file written again, and no word, since the answer is the same. Written once, then not: the
+  // page read again names none, rather than the file of the reading before
+  {
+    let fail = false;
+    const writes = [];
+    const { inst, p } = await onDevelop({ pages: { write: (name, text) => { writes.push(name); return fail ? null : pages.write(name, text); } } });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    let t = told.length;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), told.length, writes.length], ['commit', { path: FILE, label: 'commit' }, t, 2]);
+    fail = true;
+    t = told.length;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), told.length], ['commit', null, t + 1]);
+    inst.dispose(); p.dispose();
+  }
+
+  // the Agents part not there: the word to it fails, and nothing breaks
+  {
+    const was = rec.commands.get('perch.frontChanged');
+    rec.commands.set('perch.frontChanged', async () => { throw new Error("command 'perch.frontChanged' not found"); });
+    try {
+      const { inst, p } = await onDevelop({ pages });
+      await send(p, { type: 'commit', sha: SHA });
+      assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+      await send(p, { type: 'commits' });
+      assert.strictEqual(inst.activePageFile(), null);
+      await tick();   // a refusal let through would end the test here
+      inst.dispose(); p.dispose();
+    } finally { rec.commands.set('perch.frontChanged', was); }
   }
 
   fs.rmSync(root, { recursive: true, force: true });
