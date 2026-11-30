@@ -219,8 +219,10 @@ const WEBVIEW_FILES = [
   { viewType: 'react', command: 'jay.activeIssueFile', label: 'Jira ticket' },
   // a Confluence page jay shows: jay names its agent file, or null when no page of its own is in front
   { viewType: 'jay.page', command: 'jay.activePageFile', label: 'Confluence page' },
+  // a repo tab's commit or PR page (the Repos part): a { path, label } answer, the label 'commit' or 'PR'
+  { viewType: 'gannet.repo', command: 'gannet.activeRepoPageFile', label: 'GitHub page' },
 ];
-let front = null, frontFile = null;   // the WEBVIEW_FILES entry in front, and the file it answered
+let front = null, frontFile = null, frontLabel = null;   // the WEBVIEW_FILES entry in front, the file it answered, and its label
 // A file can also be shown by a custom editor, which is no text editor either: a Markdown file opened rendered (VS Code's
 // preview as the tab's editor), an image. Its tab names the file, so it is the active file from the time its tab is in
 // front, while its group still shows that tab. It has no cursor and no selection.
@@ -236,7 +238,7 @@ function siteOrigin(v) {
   try { const u = new URL(String(v)); return typeof v === 'string' && u.protocol === 'https:' && !u.username && !u.password ? u.origin : null; } catch (e) { return null; }
 }
 function watchEditors(context) {
-  const note = (ed) => { if (ed && ed.document && ed.document.uri.scheme === 'file') { lastFile = ed.document.uri.fsPath; front = null; frontFile = null; shownFile = null; } };
+  const note = (ed) => { if (ed && ed.document && ed.document.uri.scheme === 'file') { lastFile = ed.document.uri.fsPath; front = null; frontFile = null; frontLabel = null; shownFile = null; } };
   note(vscode.window.activeTextEditor);
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(note));
   const tg = vscode.window.tabGroups;
@@ -246,18 +248,27 @@ function watchEditors(context) {
   const tabs = () => {
     const g = tg && tg.activeTabGroup, t = g && g.activeTab, vt = t && t.input && t.input.viewType;
     const shown = customFile(t);
-    if (shown) { shownFile = shown; front = null; frontFile = null; }
+    if (shown) { shownFile = shown; front = null; frontFile = null; frontLabel = null; }
     // no longer the tab any group shows (another tab in front of it, or closed): off the screen, as a text file can be
     else if (shownFile && !((tg && tg.all) || []).some((x) => customFile(x.activeTab) === shownFile)) shownFile = null;
     // a viewType is reported with a prefix (mainThreadWebview-jay.ticket), hence endsWith
     const hit = vt && WEBVIEW_FILES.find((w) => String(vt).endsWith(w.viewType));
-    if (hit && hit !== front) { front = hit; frontFile = null; }
+    if (hit && hit !== front) { front = hit; frontFile = null; frontLabel = null; }
     if (!front) return;
     const asked = front;
     // asked again on every change while it is in front: the extension answers null once its tab is closed or off screen
-    const set = (p) => { if (front === asked) frontFile = typeof p === 'string' && p ? p : null; };
+    // the answer is a path, or { path, label }; a path holding a control character (a newline) could carry text into the
+    // prompt, so it is no file, and a label is used only when it is a plain word or two
+    const set = (a) => {
+      if (front !== asked) return;
+      const p = a && typeof a === 'object' ? a.path : a, l = a && typeof a === 'object' ? a.label : null;
+      frontFile = typeof p === 'string' && p && !/[\x00-\x1f\x7f]/.test(p) ? p : null;
+      frontLabel = frontFile && typeof l === 'string' && /^[A-Za-z][A-Za-z ]{0,39}$/.test(l) ? l : null;
+    };
     Promise.resolve(vscode.commands.executeCommand(asked.command)).then(set, () => set(null));
   };
+  // the Repos part tells when its answer changed (a move within its tab): asked again as on a change of tabs
+  context.subscriptions.push(vscode.commands.registerCommand('perch.frontChanged', tabs));
   if (tg && tg.onDidChangeTabs) context.subscriptions.push(tg.onDidChangeTabs(tabs));
   if (tg && tg.onDidChangeTabGroups) context.subscriptions.push(tg.onDidChangeTabGroups(tabs));
 }
@@ -272,7 +283,7 @@ function contextEditor() {
 function ideContext(base = cwd()) {
   const path = require('path');
   if (front && frontFile) {
-    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile) };
+    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile) };
   }
   const within = (abs) => { const r = path.relative(base, abs); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : abs; };
   if (shownFile) {
@@ -3619,7 +3630,7 @@ async function confirmStop() {
 // in the same process (Agentic Works switching Perch on again) starts as after a reload.
 function deactivate() {
   current = null;
-  lastFile = null; front = null; frontFile = null; shownFile = null;
+  lastFile = null; front = null; frontFile = null; frontLabel = null; shownFile = null;
 }
 
 module.exports = { activate, deactivate, confirmStop };

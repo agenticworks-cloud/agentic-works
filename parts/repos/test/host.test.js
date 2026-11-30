@@ -607,6 +607,41 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(ext._state().local.checkoutsOf('x/gone'), []);
       await ext.deactivate();
     }
+
+    // a repo tab's branch (note 109) is read with the part's GitHub client, and a pick is kept under the home the part
+    // was started with, never the real one; so is the file of the page in front, for the chat
+    {
+      const hR = path.join(t, 'hR');
+      fs.mkdirSync(hR);
+      const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+      const runR = async (cmd, args) => (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com'
+        ? { code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' } : run(cmd, args));
+      const fetchR = async (url) => ({ status: 200, ok: true, headers: { get: () => null },
+        json: async () => (url === 'https://api.github.com/repos/acme/widgets' ? { full_name: 'acme/widgets', default_branch: 'main' }
+          : url === 'https://api.github.com/repos/acme/widgets/branches/main' ? { name: 'main' }
+            : url === `https://api.github.com/repos/acme/widgets/commits/${SHA}` ? { sha: SHA, author: { login: 'lee' }, html_url: `https://github.com/acme/widgets/commit/${SHA}`,
+              commit: { message: 'Cache the token per account', author: { name: 'Lee' }, committer: { date: '2026-11-29T08:00:00Z' } }, stats: { additions: 1, deletions: 0 }, files: [] }
+              : []) });
+      const c = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, 'store-r')), extensionPath: path.join(__dirname, '..') };
+      await ext.activateWith(c, { run: runR, fetch: fetchR, home: hR });
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'acme/widgets', account: 'lee' }), 'shown');
+      const tab = rec.panels.at(-1);
+      const links = () => tab.webview.posted.at(-1).view.links;
+      for (let i = 0; i < 500 && !(links() && links().branch === 'main'); i++) await new Promise((r) => setTimeout(r, 2));
+      assert.deepStrictEqual(links(), { shown: 'prs', branch: 'main', choices: [{ name: 'main', count: 0 }] }, 'GitHub\'s default, which it has');
+      await tab.webview._send({ type: 'branch', name: 'main' });
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(hR, '.config', 'agentic-works', 'repo-branches.json'), 'utf8')), { 'acme/widgets': 'main' });
+      // the page in front, named by a command for the Agents part that no manifest declares
+      assert.ok(rec.commands.has('gannet.activeRepoPageFile'), 'registered gannet.activeRepoPageFile');
+      assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.activeRepoPageFile'), 'not in the manifest');
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.activeRepoPageFile'), null, 'a list: no page');
+      await tab.webview._send({ type: 'commit', sha: SHA });
+      const file = path.join(hR, '.cache', 'agentic-works', 'repo-pages', 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
+      assert.deepStrictEqual(await vscode.commands.executeCommand('gannet.activeRepoPageFile'), { path: file, label: 'commit' });
+      assert.ok(fs.readFileSync(file, 'utf8').startsWith('# Commit 4e2f9a1 in acme/widgets: Cache the token per account\n'));
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+    }
     console.log('HOST OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

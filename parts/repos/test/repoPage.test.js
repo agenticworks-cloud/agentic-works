@@ -224,6 +224,106 @@ assert.strictEqual(R.clickMessage({ act: 'nope' }), null);
 assert.strictEqual(R.clickMessage({}), null);
 assert.strictEqual(R.clickMessage({}, ''), null);
 
+// ---- the row of links under the header, and the branch the list is of (note 109, "The tab's branch", "The links")
+const HEAD = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: 0 };
+const links = { shown: 'prs', branch: 'develop', choices: [{ name: 'main', count: 1 }, { name: 'develop', count: 12 }, { name: 'fix/"q"&<x>', count: 0 }] };
+const l = R.linksHtml(links);
+assert.ok(/<span class="on">PRs<\/span>/.test(l));
+assert.ok(/into <select class="branch" data-act="branch"/.test(l));
+assert.ok(l.includes('<option value="develop" selected>develop</option>'));
+assert.ok(l.includes('<option value="main">main · 1 PR</option>'));
+assert.ok(l.includes('<option value="fix/&quot;q&quot;&amp;&lt;x&gt;">fix/&quot;q&quot;&amp;&lt;x&gt;</option>'), 'escaped');
+assert.ok(l.endsWith('<option value="">Another branch…</option></select></nav>'));
+assert.ok(R.linksHtml({ ...links, branch: 'main' }).includes('<option value="develop">develop · 12 PRs</option>'), 'the branch shown alone has no count');
+assert.ok(!R.linksHtml({ shown: 'prs', branch: null, choices: [] }).includes('<select'), 'no branch: no chooser');
+assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' }, NOW).includes('No open PRs into develop.'));
+assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee', branch: '<b>' }, NOW).includes('No open PRs into &lt;b&gt;.'));
+assert.ok(R.missingHtml({ kind: 'missing', branch: 'develop' }).includes("develop isn't on GitHub."));
+assert.ok(!R.missingHtml({ kind: 'missing', branch: '<b>' }).includes('<b>'), 'escaped');
+assert.deepStrictEqual(R.clickMessage({ act: 'branch', name: 'release/2026.1' }), { type: 'branch', name: 'release/2026.1' });
+assert.deepStrictEqual(R.clickMessage({ act: 'branch', name: '' }), { type: 'otherBranch' });
+assert.strictEqual(R.clickMessage({ act: 'branch' }), null);
+const v = { header: HEAD, links, want: { kind: 'list' }, body: { kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' } };
+assert.ok(R.viewHtml(v, NOW).includes('<nav class="links">'));
+assert.ok(!R.viewHtml({ ...v, links: null }, NOW).includes('<nav class="links">'));
+assert.ok(R.viewHtml({ ...v, body: { kind: 'missing', branch: 'develop' } }, NOW).includes("develop isn't on GitHub."), 'in the list\'s place');
+assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } }), { repo: 'acme/widgets', number: 45 });
+assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
+
+// ---- Commits (note 109, call 20)
+{
+  const c = R.linksHtml({ ...links, shown: 'commits' });
+  assert.ok(c.includes('<span class="on">Commits</span>'), c);
+  assert.ok(c.includes('data-act="list"') && !c.includes('data-act="commits"'), 'PRs a link, Commits the one shown');
+  assert.ok(/on <select class="branch"/.test(c) && !/into <select/.test(c));
+  assert.ok(l.includes('data-act="commits"') && /into <select/.test(l), 'on PRs: Commits a link, and into');
+  const sha = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+  const commits = [
+    { sha, headline: 'Cache the <token>', login: 'lee', name: 'Lee', at: new Date(NOW - 7.2e6).toISOString(), url: 'https://github.com/acme/widgets/commit/' + sha },
+    { sha: '9c8b7a6d5e4f', headline: 'Read once', login: 'mina', name: 'Mina', at: new Date(NOW - 1.08e7).toISOString(), url: 'x' },
+  ];
+  const h = R.commitsHtml({ kind: 'commits', commits, full: false, login: 'lee', branch: 'develop' }, NOW);
+  assert.strictEqual((h.match(/class="line commit"/g) || []).length, 2);
+  assert.ok(h.includes(`data-act="commit" data-sha="${sha}" role="button" tabindex="0"`), h);
+  assert.ok(h.includes('<span class="sha">4e2f9a1</span>') && h.includes('<span class="title">Cache the &lt;token&gt;</span>'), h);
+  assert.ok(/<span class="who">you · 2 hours ago<\/span>/.test(h) && h.includes('mina · 3 hours ago'), h);
+  assert.ok(!h.includes('More commits on GitHub'));
+  // an author with no GitHub login is named by the commit's own name, escaped; never ghost
+  const anon = R.commitsHtml({ kind: 'commits', commits: [{ sha, headline: 'x', login: null, name: 'Lee', at: new Date(NOW).toISOString() }, { sha, headline: 'y', login: null, name: '<b>Al</b>', at: new Date(NOW).toISOString() }], full: false, login: 'lee', branch: 'develop' }, NOW);
+  assert.ok(anon.includes('<span class="who">Lee · just now</span>') && anon.includes('&lt;b&gt;Al&lt;/b&gt; · ') && !anon.includes('ghost') && !anon.includes('<b>'), anon);
+  const full = R.commitsHtml({ kind: 'commits', commits, full: true, login: 'lee', branch: 'develop' }, NOW);
+  assert.ok(full.includes('data-act="github" data-what="commits"') && full.includes('More commits on GitHub ↗'));
+  assert.ok(full.trimEnd().endsWith('More commits on GitHub ↗</div></div>'), 'the last line');
+  assert.ok(R.commitsHtml({ kind: 'commits', commits: [], full: false, login: 'lee', branch: 'develop' }, NOW).includes('No commits on develop.'));
+  assert.ok(R.viewHtml({ ...v, links: { ...links, shown: 'commits' }, want: { kind: 'commits' }, body: { kind: 'commits', commits, full: false, login: 'lee', branch: 'develop' } }, NOW).includes('line commit'));
+  assert.strictEqual(R.clickMessage({ act: 'commit', sha: 'zz' }), null);
+  assert.strictEqual(R.clickMessage({ act: 'commit', sha: '4E2F9A1' }), null);
+  assert.strictEqual(R.clickMessage({ act: 'commit' }), null);
+  assert.deepStrictEqual(R.clickMessage({ act: 'commit', sha }), { type: 'commit', sha });
+  assert.deepStrictEqual(R.clickMessage({ act: 'commits' }), { type: 'commits' });
+  assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commits' }), { type: 'github', what: 'commits' });
+  assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'commits' } }), { repo: 'acme/widgets', view: 'commits' });
+  // a commit's page (note 109, call 21)
+  {
+    const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+    const COMMIT_BODY = { kind: 'commit', login: 'mina', branch: 'develop', pr: { number: 47 }, commit: {
+      sha: SHA, headline: 'Cache the token per account (#47)', rest: 'Each account keeps its own token.\nRead once.', login: 'lee', name: 'Lee',
+      at: new Date(NOW - 7.2e6).toISOString(), url: 'u', additions: 84, deletions: 12,
+      files: [{ path: 'src/token.js', additions: 60, deletions: 8 }, { path: 'src/a.js', additions: 20, deletions: 4 }, { path: 'test/<x>.js', additions: 4, deletions: 0 }], filesTotal: 3, filesMore: false } };
+    const c = R.commitHtml(COMMIT_BODY, NOW);
+    assert.ok(c.includes('data-act="commits">← Commits</button>'));
+    assert.ok(c.includes('data-act="pull" data-number="47">#47</button>'));
+    assert.ok(c.includes('data-act="github" data-what="commit">Open on GitHub ↗</button>'));
+    assert.ok(/<h1 class="ptitle">Cache the token per account \(#47\) <span class="num">4e2f9a1<\/span><\/h1>/.test(c));
+    assert.ok(c.includes('lee committed to develop 2 hours ago · +84 −12 in 3 files'), c);
+    assert.ok(c.includes('<pre class="message">Each account keeps its own token.\nRead once.</pre>'));
+    assert.ok(/src\/token\.js<\/span><span class="counts">\+60 −8</.test(c));
+    assert.ok(c.includes('test/&lt;x&gt;.js') && !c.includes('<x>'), 'paths escaped');
+    assert.ok(!R.commitHtml({ ...COMMIT_BODY, pr: null }, NOW).includes('data-number'), 'no PR read: no #47');
+    const fifty = Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.js`, additions: 1, deletions: 0 }));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 62 } }, NOW).includes('>and 12 more files on GitHub ↗</div>'), 'one page of files: how many more, exactly');
+    assert.ok(!c.includes('more file'), 'all drawn: no more line');
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, filesTotal: 300, filesMore: true } }, NOW).includes('in 300+ files'));
+    // more than one page of files on GitHub: the last line counts them as the size does, with a + (note 109, call 41)
+    const pages = R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 300, filesMore: true } }, NOW);
+    assert.ok(pages.includes('in 300+ files') && pages.includes('>and 250+ more files on GitHub ↗</div>'), pages);
+    assert.ok(R.errorHtml({ kind: 'other', message: 'x' }, undefined, SHA).includes('← Commits'));
+    assert.ok(!R.errorHtml({ kind: 'other', message: 'x' }, undefined, undefined).includes('← Commits'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, rest: '<b>x</b>' } }, NOW).includes('&lt;b&gt;x&lt;/b&gt;'), 'escaped');
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, login: null, name: 'Lee' } }, NOW).includes('Lee committed to develop'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, login: 'lee' }, NOW).includes('you committed to develop'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, filesTotal: undefined } }, NOW).includes('in 3 files'), 'no total: the files drawn');
+    const bare = R.commitHtml({ ...COMMIT_BODY, branch: undefined }, NOW);
+    assert.ok(bare.includes('lee committed 2 hours ago') && !bare.includes('committed to'), 'no branch: no "to"');
+    assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commit' }), { type: 'github', what: 'commit' });
+    assert.deepStrictEqual(R.stateOf({ ...v, links: null, want: { kind: 'commit', sha: SHA } }), { repo: 'acme/widgets', sha: SHA });
+    const page = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: COMMIT_BODY }, NOW);
+    assert.ok(page.includes('class="ptitle"') && !page.includes('data-what="repo"'), 'a page: no repo link in the header');
+    const err = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: { kind: 'error', error: { kind: 'other', message: 'x' }, sha: SHA } }, NOW);
+    assert.ok(err.includes('← Commits') && !err.includes('data-what="repo"'));
+  }
+}
+
 // ---- in the webview: draws on `draw`, keeps where it is with setState, and posts what a click means
 {
   const posted = [], saved = [], rootOn = {}, winOn = {};
@@ -237,17 +337,23 @@ assert.strictEqual(R.clickMessage({}, ''), null);
   });
   assert.deepStrictEqual(posted, [{ type: 'ready' }]);
   const header = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: 0 };
-  const draw = (body) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header, body } } }));
+  const LIST = { kind: 'list' }, PR45 = { kind: 'pull', number: 45 };
+  const draw = (body, want = LIST) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header, links: want === LIST ? links : null, want, body } } }));
   draw({ kind: 'reading' });
   assert.ok(root.innerHTML.includes('acme/widgets') && root.innerHTML.includes('reading…'));
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets' });
-  draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null });
-  assert.ok(root.innerHTML.includes('Cache the token per account') && !root.innerHTML.includes('data-what="repo"'));
+  // what is kept is what the tab wants: a PR still being read comes back as that PR after a reload
+  draw({ kind: 'reading' }, PR45);
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
-  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee' });
+  draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null }, PR45);
+  assert.ok(root.innerHTML.includes('Cache the token per account') && !root.innerHTML.includes('data-what="repo"'));
+  assert.ok(!root.innerHTML.includes('<nav class="links">'), 'a page has its back link instead');
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
+  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee', branch: 'develop' });
   assert.ok(root.innerHTML.includes('data-number="48"') && root.innerHTML.includes('data-what="repo"'));
+  assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'the row of links, on its branch');
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets' });
-  draw({ kind: 'error', error: { kind: 'other', message: 'It failed.' }, number: 45 });
+  draw({ kind: 'error', error: { kind: 'other', message: 'It failed.' }, number: 45 }, PR45);
   assert.ok(root.innerHTML.includes('It failed.') && root.innerHTML.includes('← PRs'));
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
   winOn.message.forEach((f) => f({ data: { type: 'other' } }));
@@ -267,8 +373,19 @@ assert.strictEqual(R.clickMessage({}, ''), null);
   click(el('DIV', { act: 'pull', number: 'x' }));
   assert.deepStrictEqual(posted, [{ type: 'pull', number: 48 }, { type: 'link', url: 'https://github.com/mina' }, { type: 'act', which: 'action' }]);
   posted.length = 0;
-  rootOn.change.forEach((f) => f({ target: { closest: () => ({ value: '1' }) } }));
+  const change = (s) => rootOn.change.forEach((f) => f({ target: { closest: () => s } }));
+  change({ value: '1', dataset: { act: 'copy' } });
   assert.deepStrictEqual(posted, [{ type: 'copy', index: 1 }]);
+  // the branch chooser: a branch it offers, or Another branch…, after which it shows the tab's branch again until the
+  // host draws
+  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee', branch: 'develop' });
+  posted.length = 0;
+  change({ value: 'main', dataset: { act: 'branch' } });
+  assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }]);
+  root.innerHTML = '';
+  change({ value: '', dataset: { act: 'branch' } });
+  assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }, { type: 'otherBranch' }]);
+  assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'drawn again, on the tab\'s branch');
 }
 
 console.log('REPO PAGE OK');

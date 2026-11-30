@@ -1,7 +1,8 @@
-// The repo tab's page (note 106, "The buttons and the panel", "The PR list", "The PR page"): a header, then the repo's
-// open PRs or one PR's page. The host sends what to draw; the page says what was clicked, never which PR to act on.
-// Everything from GitHub is escaped here except PR text, which the host has cleaned (src/clean.js) and which is drawn
-// as given. Under Node (tests) it only exports its pure parts.
+// The repo tab's page (note 106, "The buttons and the panel", "The PR list", "The PR page"; note 109, "The links"): a
+// header, the row of links with the tab's branch, then the open PRs into it or one PR's page. The host sends what to
+// draw; the page says what was clicked, never which PR to act on. Everything from GitHub is escaped here except PR
+// text, which the host has cleaned (src/clean.js) and which is drawn as given. Under Node (tests) it only exports its
+// pure parts.
 (function () {
   'use strict';
 
@@ -56,11 +57,33 @@
       + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</header>';
   }
 
-  /** The repo's open PRs, a line each; a click anywhere on a line opens the PR. */
+  /**
+   * Under the header: what the tab shows, then at the right the branch it is shown for, and a chooser of the branches
+   * the tab offers, each with the open PRs into it; the branch shown reads as its name alone. With no branch, no chooser.
+   */
+  function linksHtml(links) {
+    const l = links || {};
+    const commits = l.shown === 'commits';
+    const view = (on, label, act) => (on ? `<span class="on">${label}</span>` : button(`data-act="${act}"`, label));
+    const row = `${view(!commits, 'PRs', 'list')}<span class="sep">·</span>${view(commits, 'Commits', 'commits')}<span class="fill"></span>`;
+    if (typeof l.branch !== 'string' || !l.branch) return `<nav class="links">${row}</nav>`;
+    const options = (Array.isArray(l.choices) ? l.choices : []).filter((c) => c && typeof c.name === 'string').map((c) => {
+      const shown = c.name === l.branch;
+      const n = count(c.count);
+      const label = shown || !n ? esc(c.name) : `${esc(c.name)} · ${plural(n, 'PR', 'PRs')}`;
+      return `<option value="${esc(c.name)}"${shown ? ' selected' : ''}>${label}</option>`;
+    });
+    return `<nav class="links">${row}${commits ? 'on' : 'into'} <select class="branch" data-act="branch">${options.join('')}`
+      + '<option value="">Another branch…</option></select></nav>';
+  }
+
+  /** The open PRs into the tab's branch, a line each; a click anywhere on a line opens the PR. */
   function listHtml(body, now) {
     const b = body || {};
     const pulls = (Array.isArray(b.pulls) ? b.pulls : []).filter(Boolean);
-    if (!pulls.length) return '<div class="empty">No open PRs.</div>';
+    if (!pulls.length) {
+      return `<div class="empty">${typeof b.branch === 'string' && b.branch ? `No open PRs into ${esc(b.branch)}.` : 'No open PRs.'}</div>`;
+    }
     const lines = pulls.map((p) => {
       const s = p.state || {};
       return `<div class="line" data-act="pull" data-number="${esc(p.number)}" role="button" tabindex="0">`
@@ -75,6 +98,25 @@
     }
     return `<div class="list">${lines.join('')}</div>`;
   }
+
+  // a commit's author: the login (you, for the tab's); without one, the commit's own name, never ghost: the email is not
+  // linked to a GitHub account
+  const author = (c, me) => (c.login ? who(c.login, me) : esc(c.name || 'unknown'));
+
+  /** The branch's commits, newest first, a line each; a click anywhere on a line opens the commit. */
+  function commitsHtml(body, now) {
+    const b = body || {};
+    const commits = (Array.isArray(b.commits) ? b.commits : []).filter(Boolean);
+    if (!commits.length) return `<div class="empty">${typeof b.branch === 'string' && b.branch ? `No commits on ${esc(b.branch)}.` : 'No commits.'}</div>`;
+    const lines = commits.map((c) => `<div class="line commit" data-act="commit" data-sha="${esc(c.sha)}" role="button" tabindex="0">`
+      + `<span class="sha">${esc(String(c.sha || '').slice(0, 7))}</span><span class="title">${esc(c.headline)}</span>`
+      + `<span class="who">${author(c, b.login)} · ${esc(ago(c.at, now))}</span></div>`);
+    if (b.full) lines.push('<div class="line more" data-act="github" data-what="commits" role="button" tabindex="0">More commits on GitHub ↗</div>');
+    return `<div class="list">${lines.join('')}</div>`;
+  }
+
+  /** A branch GitHub no longer has, in the list's place: the tab stays on it, and the chooser picks another. */
+  const missingHtml = (body) => `<div class="empty">${esc((body || {}).branch)} isn't on GitHub.</div>`;
 
   // a PR's top row: back to the list, its chat when Perch found it here, the PR on GitHub
   const topRow = (chat) => '<div class="top">' + button('data-act="list"', '← PRs') + '<span class="fill"></span>'
@@ -157,27 +199,54 @@
       + commitLine + earlier + timeline;
   }
 
-  /** What could not be read, in the list's place, with Try again; on a PR's page, under the PR's top row. */
-  function errorHtml(error, number) {
+  const commitsTop = (rest) => '<div class="top">' + button('data-act="commits"', '← Commits') + (rest || '') + '</div>';
+
+  /** One commit, GitHub's page of it simplified: its message, and its files with what each changed. */
+  function commitHtml(body, now) {
+    const b = body || {};
+    const c = b.commit || {};
+    const files = (Array.isArray(c.files) ? c.files : []).filter(Boolean);
+    const total = Math.max(count(c.filesTotal), files.length);
+    const rows = files.map((f) => `<div class="file"><span class="path">${esc(f.path)}</span>`
+      + `<span class="counts">+${count(f.additions)} −${count(f.deletions)}</span></div>`);
+    const left = total - files.length;   // with more pages of files on GitHub, that many and more, as the size says
+    if (left > 0) rows.push(`<div class="line more" data-act="github" data-what="commit" role="button" tabindex="0">and ${left}${c.filesMore ? '+' : ''} more ${left === 1 ? 'file' : 'files'} on GitHub ↗</div>`);
+    const top = commitsTop('<span class="fill"></span>'
+      + (b.pr && Number.isInteger(b.pr.number) ? button(`data-act="pull" data-number="${esc(b.pr.number)}"`, `#${esc(b.pr.number)}`) + '<span class="sep">·</span>' : '')
+      + button('data-act="github" data-what="commit"', 'Open on GitHub ↗'));
+    return top + `<h1 class="ptitle">${esc(c.headline)} <span class="num">${esc(String(c.sha || '').slice(0, 7))}</span></h1>`
+      + `<div class="meta">${author(c, b.login)} committed${b.branch ? ` to ${esc(b.branch)}` : ''} ${esc(ago(c.at, now))}`
+      + ` · +${count(c.additions)} −${count(c.deletions)} in ${total}${c.filesMore ? '+' : ''} ${total === 1 ? 'file' : 'files'}</div>`
+      + (c.rest ? `<pre class="message">${esc(c.rest)}</pre>` : '') + (rows.length ? `<div class="files">${rows.join('')}</div>` : '');
+  }
+
+  /** What could not be read, in the list's place, with Try again; on a PR's or a commit's page, under its top row. */
+  function errorHtml(error, number, sha) {
     const e = error || {};
     const message = esc(e.message || 'Something went wrong.').replace(/`([^`]+)`/g, '<code>$1</code>');
     const github = e.kind === 'sso' && typeof e.url === 'string' && /^https:\/\//i.test(e.url)
       ? ` <a class="link" href="${esc(e.url)}">Open on GitHub ↗</a>` : '';
-    return (Number.isInteger(number) ? topRow(false) : '')
-      + `<div class="problem"><span>${message}</span> ${button('data-act="refresh"', 'Try again')}${github}</div>`;
+    const top = typeof sha === 'string' ? commitsTop() : Number.isInteger(number) ? topRow(false) : '';
+    return top + `<div class="problem"><span>${message}</span> ${button('data-act="refresh"', 'Try again')}${github}</div>`;
   }
 
   const WHICH = ['action', 'extra'];
-  const WHAT = ['repo', 'pull', 'pulls'];
-  const PLAIN = ['refresh', 'list', 'chat'];
+  const WHAT = ['repo', 'pull', 'pulls', 'commits', 'commit'];
+  const PLAIN = ['refresh', 'list', 'commits', 'chat'];
+  const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
 
-  /** What a click on an element with these data- attributes means to the host; a link inside PR text has an href. */
+  /**
+   * What a click on an element with these data- attributes means to the host; a link inside PR text has an href. A
+   * chooser speaks with its value: a branch by name, or '' for Another branch….
+   */
   function clickMessage(dataset, href) {
     const d = dataset || {};
     const act = d.act;
     if (act === 'pull') { const n = whole(d.number); return n >= 1 ? { type: 'pull', number: n } : null; }
+    if (act === 'commit') return typeof d.sha === 'string' && SHA.test(d.sha) ? { type: 'commit', sha: d.sha } : null;
     if (act === 'copy') { const i = whole(d.index); return i >= 0 ? { type: 'copy', index: i } : null; }
+    if (act === 'branch') return typeof d.name !== 'string' ? null : d.name ? { type: 'branch', name: d.name } : { type: 'otherBranch' };
     if (act === 'act') return WHICH.includes(d.which) ? { type: 'act', which: d.which } : null;
     if (act === 'github') return WHAT.includes(d.what) ? { type: 'github', what: d.what } : null;
     if (PLAIN.includes(act)) return { type: act };
@@ -187,13 +256,23 @@
 
   function viewHtml(view, now) {
     const b = view.body || {};
-    const onPr = b.kind === 'pull' || (b.kind === 'error' && Number.isInteger(b.number));
-    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now)
-      : b.kind === 'error' ? errorHtml(b.error, b.number) : '<div class="empty">reading…</div>';
-    return headerHtml(view.header, onPr) + `<main>${main}</main>`;
+    const onPr = b.kind === 'pull' || b.kind === 'commit' || (b.kind === 'error' && (Number.isInteger(b.number) || typeof b.sha === 'string'));
+    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now) : b.kind === 'commits' ? commitsHtml(b, now)
+      : b.kind === 'commit' ? commitHtml(b, now) : b.kind === 'error' ? errorHtml(b.error, b.number, b.sha) : b.kind === 'missing' ? missingHtml(b) : '<div class="empty">reading…</div>';
+    return headerHtml(view.header, onPr) + (view.links ? linksHtml(view.links) : '') + `<main>${main}</main>`;
   }
 
-  const api = { esc, ago, headerHtml, listHtml, pullHtml, reviewLine, errorHtml, clickMessage, viewHtml };
+  /** All a tab back after a reload needs, from what the tab wants: the repo, and on a PR the PR's number. */
+  function stateOf(view) {
+    const v = view || {};
+    const repo = v.header && v.header.repo;
+    const w = v.want || {};
+    if (w.kind === 'commits') return { repo, view: 'commits' };
+    if (w.kind === 'commit' && typeof w.sha === 'string' && SHA.test(w.sha)) return { repo, sha: w.sha };
+    return w.kind === 'pull' && Number.isInteger(w.number) ? { repo, number: w.number } : { repo };
+  }
+
+  const api = { esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, commitHtml, reviewLine, errorHtml, clickMessage, viewHtml, stateOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -203,13 +282,14 @@
   document.body.append(root);
   const post = (m) => { if (m) vscode.postMessage(m); };
 
-  // Each draw keeps the repo, and on a PR's page or its error the PR's number: all a tab back after a reload needs.
+  // Each draw keeps what stateOf says, for after a reload; the view drawn last is drawn again when the branch chooser
+  // is left on Another branch….
+  let last = null;
   function draw(view) {
     if (!view || !view.header || !view.body) return;
-    const b = view.body;
-    const number = b.kind === 'pull' ? b.page && b.page.number : b.kind === 'error' ? b.number : null;
+    last = view;
     root.innerHTML = viewHtml(view, Date.now());
-    vscode.setState(Number.isInteger(number) ? { repo: view.header.repo, number } : { repo: view.header.repo });
+    vscode.setState(stateOf(view));
   }
 
   window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); });
@@ -222,8 +302,13 @@
     post(clickMessage(t.dataset, link ? t.getAttribute('href') : null));
   });
   root.addEventListener('change', (e) => {
-    const s = e.target && e.target.closest && e.target.closest('select[data-act="copy"]');
-    if (s) post(clickMessage({ act: 'copy', index: s.value }));
+    const s = e.target && e.target.closest && e.target.closest('select[data-act]');
+    if (!s || !s.dataset) return;
+    if (s.dataset.act === 'copy') post(clickMessage({ act: 'copy', index: s.value }));
+    else if (s.dataset.act === 'branch') {
+      post(clickMessage({ act: 'branch', name: s.value }));
+      if (s.value === '') draw(last);   // Another branch…: the chooser shows the tab's branch until the host draws
+    }
   });
   // a line is a button to the keyboard too
   root.addEventListener('keydown', (e) => {

@@ -43,10 +43,16 @@ REPOS                                [+ account] [⟳]
   opening fetches it again. To put a repo in Recent, drag it from under **...** onto its owner, or use its pin; to
   take one out, drag it onto **...**, or use its crossed-out pin. A repo taken out stays out until you open or
   check it out in Gannet again.
-- **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window: its open
-  PRs, the one changed last first. A click on one shows the PR, simplified, with **Open its chat** when the chat
-  that made it is on this machine, and **Open on GitHub ↗**. The button needs the PRs part, and shows unless that
-  part is switched off. The design: [note 106](../../docs/notes/106-repo-panel.md).
+- **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window. A row of
+  links, **PRs** and **Commits**, has the tab's branch at its right: the PRs into it, the one changed last first,
+  or its commits as GitHub has them. The branch is the one most open PRs go into until you pick another, with
+  **Another branch…** for any of the repo's, and the pick is kept for the repo in
+  `~/.config/agentic-works/repo-branches.json`; it never touches the folder. A click on a PR shows it,
+  simplified, with **Open its chat** when the chat that made it is on this machine, and **Open on GitHub ↗**; a
+  click on a commit shows its page, with its message and files. A PR's page or a commit's page is also what a chat
+  is told you are looking at. The button is **PRs and Commits**, or **Commits** with the PRs part switched off.
+  The design: [note 106](../../docs/notes/106-repo-panel.md) and
+  [note 109](../../docs/notes/109-repo-branch-and-commits.md).
 - **Checked out.** A repo checked out on this machine has a green Octocat, and lists where its checkouts are. One
   checkout expands to its files on disk; several expand to one row per checkout. Hovering shows each checkout's
   path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.

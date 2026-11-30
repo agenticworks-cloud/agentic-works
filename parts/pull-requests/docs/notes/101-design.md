@@ -444,8 +444,13 @@ transcript path and when it was recorded. A local find says "Found on this machi
 **Opening the chat** calls `perch.openPrSession({ url, session, cwd, transcript })`. Since 2026-11-28 a click on the
 line (outside its links) opens the PR's page through the Repos part's `gannet.openRepoPanel`, and **Open its chat**
 on that page does this; the click does it only when the Repos part does not show the tab (not running, failing, or
-answering anything but `'shown'`). For that page the PRs part answers `kestrel.repoPulls`, `kestrel.pullPage`,
+answering anything but `'shown'`). For that page the PRs part answers `kestrel.repoPulls`, `kestrel.repoBases`, `kestrel.pullPage`,
 `kestrel.pullAct` and `kestrel.openPullChat` ([note 106](../../../../docs/notes/106-repo-panel.md)).
+`kestrel.repoPulls` takes an optional `base`, a branch name, and then lists the repo's open PRs into that branch;
+without it, all open PRs, as before. `kestrel.repoBases` says which branches the repo's 100 most recently updated
+open PRs go into, each with its count, so that the tab can start on the branch most of them go into
+([note 109](../../../../docs/notes/109-repo-branch-and-commits.md)). Both are internal, declared in no
+package.json, and refuse a name that is no branch.
 - perch switches to the tab holding that session, or resumes the session in a new tab in its own folder;
 - nothing is sent;
 - if this machine doesn't have the chat (it was made on the other machine, or never in Claude), or perch

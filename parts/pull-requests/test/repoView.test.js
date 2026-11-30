@@ -26,7 +26,7 @@ const CR = (url, ref = 'acme/widgets#45') => `check only the blocking review com
  * A repo view over a real tracker and the real panel, with GitHub, gh and Perch faked. `tracked` rows are applied under
  * lee; `pages` answers pullPage by number; `found` answers Perch's search by url.
  */
-function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, found = {}, local = {}, tokenFails = false } = {}) {
+function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, bases = { bases: [], total: 0 }, found = {}, local = {}, tokenFails = false } = {}) {
   const { vscode, ui } = install();
   delete require.cache[require.resolve('../src/panel')];
   delete require.cache[require.resolve('../src/repoView')];
@@ -34,9 +34,10 @@ function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, found =
   const { createRepoView } = require('../src/repoView');
   const tracker = createTracker({ now: () => NOW });
   tracker.apply('lee', tracked.map((p) => ({ ...p, account: 'lee' })));
-  const calls = { tokens: [], list: [], page: [], find: [], open: [], sent: [], merged: [], act: [] };
+  const calls = { tokens: [], list: [], bases: [], page: [], find: [], open: [], sent: [], merged: [], act: [] };
   const client = {
     repoPulls: async (token, spec) => { calls.list.push([token, spec]); if (list instanceof Error) throw list; return list; },
+    repoBases: async (token, spec) => { calls.bases.push([token, spec]); if (bases instanceof Error) throw bases; return bases; },
     pullPage: async (token, spec) => {
       calls.page.push([token, spec]);
       const p = pages[spec.number];
@@ -321,4 +322,37 @@ test('nothing it is asked throws', async () => {
   assert.strictEqual((await broken.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' })).ok, false);
   assert.strictEqual(await broken.pullAct({ repo: 'acme/widgets', number: 45, which: 'action' }), false);
   assert.strictEqual(await broken.openPullChat({ repo: 'acme/widgets', number: 45 }), 'none');
+});
+
+test('repoPulls passes a base on, and refuses one that is no branch', async () => {
+  const { view, calls } = setup({ list: { prs: [], total: 0 } });
+  const bad = ['', null, 7, 'a'.repeat(256), 'a\x20b', 'a\x01b', 'a\x7fb', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b',
+    'a..b', 'a@{b', 'a//b', '-a', '/a', 'a/', 'a.', 'a/.b', '.a', 'a/b.lock'];
+  for (const base of bad) {
+    assert.strictEqual((await view.repoPulls({ repo: 'acme/widgets', account: 'lee', base })).ok, false, JSON.stringify(base));
+  }
+  assert.deepStrictEqual(calls.list, [], 'nothing is read for a bad base');
+  const good = ['a'.repeat(255), 'release/2026.1', 'feature/x', 'a\u00a0b'];   // a no-break space is no "space"; only the ASCII one is refused
+  for (const base of good) {
+    assert.strictEqual((await view.repoPulls({ repo: 'acme/widgets', account: 'lee', base })).ok, true, JSON.stringify(base));
+  }
+  assert.deepStrictEqual(calls.list.map((c) => c[1].base), good);
+});
+
+test('repoBases says where open PRs go, read with the account given', async () => {
+  const { view, calls } = setup({ bases: { bases: [{ name: 'develop', count: 12 }, { name: 'a b', count: 2 }, { name: 'main', count: 1 }], total: 15 } });
+  assert.deepStrictEqual(await view.repoBases({ repo: 'acme/widgets', account: 'lee' }),
+    { ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 15 });
+  assert.deepStrictEqual(calls.bases, [['tok-lee', { owner: 'acme', name: 'widgets' }]]);
+});
+
+test('repoBases refuses a bad repo or account without reading', async () => {
+  const { view, calls } = setup();
+  for (const spec of [null, { repo: 'widgets', account: 'lee' }, { repo: 'acme/widgets', account: '-lee' }, { repo: 'acme/widgets' }]) {
+    const r = await view.repoBases(spec);
+    assert.strictEqual(r.ok, false, JSON.stringify(spec));
+    assert.match(r.error.message, /cannot be on GitHub/);
+  }
+  assert.deepStrictEqual(calls.tokens, []);
+  assert.deepStrictEqual(calls.bases, []);
 });

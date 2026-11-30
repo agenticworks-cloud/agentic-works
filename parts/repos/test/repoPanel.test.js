@@ -1,6 +1,7 @@
 'use strict';
-// The repo tab's host (note 106, "The buttons and the panel"): one tab per repo, where it opens, what it reads from the
-// PRs part and draws, what the page's messages may make it do, and what it takes back after a reload.
+// The repo tab's host (note 106, "The buttons and the panel"; note 109, "The tab's branch"): one tab per repo, where it
+// opens, the branch it is on, what it reads from the PRs part and draws, what the page's messages may make it do, and
+// what it takes back after a reload.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -12,6 +13,9 @@ installVscode(vs);
 const rec = vs._rec;
 const { createRepoPanels, pickColumn } = require('../src/repoPanel.js');
 const { createLocalRepos } = require('../src/localRepos.js');
+const { createBranchStore } = require('../src/branchStore.js');
+const { createPageFiles, commitText, pullText } = require('../src/pageFiles.js');
+const { GitHubError } = require('../src/github.js');
 
 // acme/widgets has two copies, the first in a folder named as the design's /git/widgets
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-panel-'));
@@ -30,11 +34,37 @@ const extensionUri = Uri.file('/ext/repos');
 const CHAT = 'mainThreadWebview-perch.session';
 const NOT_RUNNING = { kind: 'notRunning', message: 'The PRs part is not running.' };
 
+// the Repos part's own GitHub client, faked: each method answers from `gh`, and every call is kept in `ghCalls` with
+// the login it was made for
+const ghCalls = [];
+const gh = {};
+const clientFor = (login) => new Proxy({}, { get: (_, m) => (...a) => { ghCalls.push([m, login, ...a]); return gh[m](...a); } });
+const resetGh = () => {
+  gh.getRepo = async () => ({ defaultBranch: 'main' });
+  gh.hasBranch = async (owner, repo, name) => ['main', 'develop', 'release/2026.1'].includes(name);
+  gh.listBranches = async () => ['develop', 'main', 'release/2026.1'];
+  gh.listCommits = async () => COMMITS;
+  gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha });
+  gh.commitPulls = async () => [{ number: 47, url: 'p', merged: true, base: 'develop' }];
+};
+const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+const COMMITS = [
+  { sha: SHA, headline: 'Cache the token per account', login: 'lee', name: 'Lee', at: new Date(Date.now() - 7.2e6).toISOString(), url: `https://github.com/acme/widgets/commit/${SHA}` },
+  { sha: '9c8b7a6d5e4f0a1b2c3d4e5f60718293a4b5c6d', headline: 'Read the gears once', login: 'mina', name: 'Mina', at: new Date(Date.now() - 1.08e7).toISOString(), url: 'x' },
+  { sha: '1111111222222233333334444444555555566666', headline: 'Start', login: null, name: 'Ghost', at: new Date(Date.now() - 2e8).toISOString(), url: 'y' },
+];
+const COMMIT = { ...COMMITS[0], rest: 'Each account keeps its own token.', additions: 3, deletions: 1, files: [{ path: 'src/token.js', additions: 3, deletions: 1 }], filesMore: false };
+// the file each repo's branch is kept in: shared by every block below, so a block that wants nothing kept clears it
+const BRANCHES = path.join(root, 'conf', 'repo-branches.json');
+const branches = createBranchStore({ file: BRANCHES });
+// what a tab on acme/widgets offers with nothing kept: main and develop, which GitHub has, the two PRs going into main
+const ON_MAIN = [{ name: 'main', count: 2 }, { name: 'develop', count: 0 }];
+
 // the PRs part's commands, faked: each answer comes from `answers`, and every call is kept in `calls`
 const calls = [];
 const answers = {};
 function prsPart(on) {
-  for (const name of ['repoPulls', 'pullPage', 'pullAct', 'openPullChat']) {
+  for (const name of ['repoPulls', 'repoBases', 'pullPage', 'pullAct', 'openPullChat']) {
     if (on) vs.commands.registerCommand(`kestrel.${name}`, (spec) => { calls.push([name, spec]); return answers[name](spec); });
     else rec.commands.delete(`kestrel.${name}`);
   }
@@ -76,9 +106,11 @@ const pageOf = (spec) => ({
 });
 const reset = () => {
   answers.repoPulls = async () => PULLS;
+  answers.repoBases = async () => ({ ok: true, bases: [{ name: 'main', count: 2 }], total: 2 });
   answers.pullPage = async (spec) => pageOf(spec);
   answers.pullAct = async () => true;
   answers.openPullChat = async () => 'tab';
+  resetGh();
 };
 
 const posts = (p) => p.webview.posted;
@@ -104,7 +136,7 @@ async function until(what, ok) {
 
   // a repo's tab: one panel, beside the files, with the repo's name and cat
   const state = makeMemento();
-  const panels = createRepoPanels({ vscode: vs, extensionUri, workspaceState: state, local });
+  const panels = createRepoPanels({ vscode: vs, extensionUri, workspaceState: state, local, clientFor, branches });
   assert.ok(rec.serializers['gannet.repo'], 'a tab comes back after a reload');
   vs.window.tabGroups.all = [
     { viewColumn: 1, isActive: false, tabs: [{ input: { uri: Uri.file(path.join(WIDGETS, 'README.md')) } }] },
@@ -130,12 +162,16 @@ async function until(what, ok) {
   assert.ok(script[2].endsWith('/ext/repos/media/repo.js'), script[2]);
   assert.strictEqual(html.match(/<script/g).length, 1);
 
-  // reading…, then the list, read with the row's account; the header shows the first copy as the tree does
+  // reading…, then the list, read with the row's account; the header shows the first copy as the tree does. Until its
+  // branch is settled the tab names none; then, with nothing kept, the branch most open PRs go into, and the PRs into it
   await until('the list', () => posts(p).length >= 2);
   assert.ok(HEADER.place.endsWith('/git/widgets · main'), HEADER.place);
-  assert.deepStrictEqual(posts(p)[0], { type: 'draw', view: { header: HEADER, body: { kind: 'reading' } } });
-  assert.deepStrictEqual(posts(p)[1], { type: 'draw', view: { header: HEADER, body: { kind: 'list', pulls: PULLS.pulls, total: 2, login: 'lee' } } });
-  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+  assert.deepStrictEqual(posts(p)[0], { type: 'draw', view: { header: HEADER, links: { shown: 'prs', branch: null, choices: [] }, want: { kind: 'list' }, body: { kind: 'reading' } } });
+  assert.deepStrictEqual(posts(p)[1], { type: 'draw', view: { header: HEADER, links: { shown: 'prs', branch: 'main', choices: ON_MAIN }, want: { kind: 'list' },
+    body: { kind: 'list', pulls: PULLS.pulls, total: 2, login: 'lee', branch: 'main' } } });
+  assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
+  assert.ok(ghCalls.length > 0 && ghCalls.every(([, login, owner, name]) => login === 'lee' && owner === 'acme' && name === 'widgets'), JSON.stringify(ghCalls));
+  ghCalls.length = 0;
   assert.deepStrictEqual(state.get('gannet.repoTabs.v1'), { 'acme/widgets': 'lee' });
 
   // a page that loads again is drawn what it showed
@@ -152,7 +188,9 @@ async function until(what, ok) {
   assert.deepStrictEqual(calls, []);
   assert.strictEqual(await panels.open({ repo: 'acme/widgets', account: 'mina' }), 'shown');
   await until('the list with mina', () => body(p).login === 'mina');
-  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'mina' }]]);
+  assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'mina' }], ['repoPulls', { repo: 'acme/widgets', account: 'mina', base: 'main' }]]);
+  assert.ok(ghCalls.length > 0 && ghCalls.every(([, login]) => login === 'mina'), 'GitHub read again, with that account');
+  ghCalls.length = 0;
   assert.strictEqual(rec.panels.length, 1);
   assert.deepStrictEqual(state.get('gannet.repoTabs.v1'), { 'acme/widgets': 'mina' });
 
@@ -176,11 +214,13 @@ async function until(what, ok) {
   await tick();
   assert.deepStrictEqual(calls, []);
 
-  // a PR's page, read with the account, with every piece of PR text cleaned
+  // a PR's page, read with the account (lee again, so the branch is settled again first), with every piece of PR text
+  // cleaned; a page has no row of links, its own back link instead
   await panels.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
   await until('PR 45', () => body(p).kind === 'pull');
-  assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]]);
-  assert.deepStrictEqual(posts(p)[posts(p).length - 2].view.body, { kind: 'reading' });
+  assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]]);
+  assert.deepStrictEqual(posts(p)[posts(p).length - 2].view, { header: HEADER, links: null, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } });
+  assert.deepStrictEqual([lastView(p).links, lastView(p).want], [null, { kind: 'pull', number: 45 }]);
   assert.strictEqual(body(p).login, 'lee');
   assert.strictEqual(body(p).busy, null);
   const drawn = JSON.stringify(posts(p).at(-1));
@@ -241,14 +281,15 @@ async function until(what, ok) {
   await send(p, { type: 'pull', number: 45 });
   assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]]);
 
-  // GitHub: the repo, the PR on screen, the repo's PRs; nothing else
+  // GitHub: the repo, the PR on screen, the repo's open PRs into the tab's branch; nothing else
   rec.opened.length = 0;
   for (const what of ['repo', 'pull', 'pulls', 'issues', undefined]) await send(p, { type: 'github', what });
-  assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets', 'https://github.com/acme/widgets/pull/45', 'https://github.com/acme/widgets/pulls']);
+  assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets', 'https://github.com/acme/widgets/pull/45',
+    `https://github.com/acme/widgets/pulls?q=${encodeURIComponent('is:pr is:open base:main')}`]);
 
   // ← PRs reads the list again only when the last reading is over a minute old
   await send(p, { type: 'list' });
-  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
   const listView = lastView(p);
   await send(p, { type: 'pull', number: 45 });
   calls.length = 0;
@@ -261,7 +302,7 @@ async function until(what, ok) {
     await send(p, { type: 'pull', number: 45 });
     calls.length = 0;
     await send(p, { type: 'list' });
-    assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+    assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
   } finally { Date.now = realNow; }
 
   // on the list there is no PR to open, act on or chat about
@@ -270,9 +311,11 @@ async function until(what, ok) {
   assert.deepStrictEqual(rec.opened, []);
   assert.deepStrictEqual(calls, []);
 
-  // the refresh button reads now
+  // the refresh button reads now, and settles the branch again: GitHub is asked whether it still has main
   await send(p, { type: 'refresh' });
-  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+  assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
+  assert.ok(ghCalls.some(([m, , , , name]) => m === 'hasBranch' && name === 'main'), JSON.stringify(ghCalls));
+  ghCalls.length = 0;
 
   // the copy chooser: another copy's place, over what the tab shows
   n = posts(p).length;
@@ -349,18 +392,18 @@ async function until(what, ok) {
   // after a reload: the repo's name and the PR's number, checked, and the account kept for the repo; nothing else
   async function restore(saved, o = {}) {
     const workspaceState = makeMemento({ 'gannet.repoTabs.v1': o.kept === undefined ? { 'acme/widgets': 'mina' } : o.kept });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, restoreWaitMs: o.restoreWaitMs });
-    if (o.open) { await inst.open(o.open); await until('the open tab', () => calls.length > 0); }
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, clientFor, branches, restoreWaitMs: o.restoreWaitMs });
+    if (o.open) { await inst.open(o.open); await until('the open tab', () => calls.some(([name]) => name === 'repoPulls')); }
     const panel = vs._makePanel('gannet.repo', 'acme/widgets');
     calls.length = 0;
     await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, saved);
     return { inst, panel };
   }
-  for (const saved of [{ repo: 'acme/widgets', number: 45 }, { repo: 'acme/widgets', number: 45, url: 'https://evil.example/x', account: 'lee' }]) {
+  for (const saved of [{ repo: 'acme/widgets', number: 45 }]) {
     const { inst, panel } = await restore(saved);
     await until('the restored PR', () => posts(panel).length > 0 && body(panel).kind === 'pull');
-    assert.deepStrictEqual(posts(panel)[0].view, { header: HEADER, body: { kind: 'reading' } });
-    assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'mina' }]]);
+    assert.deepStrictEqual(posts(panel)[0].view, { header: HEADER, links: null, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } });
+    assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'mina' }], ['pullPage', { repo: 'acme/widgets', number: 45, account: 'mina' }]]);
     assert.ok(/<script nonce="[A-Za-z0-9]+" src="[^"]+\/media\/repo\.js"><\/script>/.test(panel.webview.html));
     rec.opened.length = 0;
     await send(panel, { type: 'github', what: 'pull' });
@@ -368,7 +411,8 @@ async function until(what, ok) {
     inst.dispose();
   }
   for (const saved of [undefined, null, 'acme/widgets', {}, { repo: '../x' }, { repo: 'acme/widgets/x' }, { repo: 'a<b>/c' },
-    { repo: 'acme/widgets', number: '45' }, { repo: 'acme/widgets', number: null }, { repo: 'acme/widgets', number: -1 }]) {
+    { repo: 'acme/widgets', number: '45' }, { repo: 'acme/widgets', number: null }, { repo: 'acme/widgets', number: -1 },
+    { repo: 'acme/widgets', number: 45, url: 'https://evil.example/x', account: 'lee' }]) {   // other keys close the tab
     const { inst, panel } = await restore(saved);
     await tick();
     assert.ok(panel.disposed, JSON.stringify(saved));
@@ -387,6 +431,10 @@ async function until(what, ok) {
     await tick();
     assert.deepStrictEqual(body(panel), { kind: 'error', error: { kind: 'other', message: "Open this repo's panel again from Repos or the PRs panel." } });
     assert.deepStrictEqual(calls, []);
+    const picks = rec.quickPicks.length;
+    ghCalls.length = 0;
+    await send(panel, { type: 'otherBranch' });
+    assert.deepStrictEqual([rec.quickPicks.length, ghCalls], [picks, []], 'no account: no branches to read');
     inst.dispose();
   }
 
@@ -394,7 +442,7 @@ async function until(what, ok) {
   // owner too, as VS Code names two files of the same name
   {
     const workspaceState = makeMemento();
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, clientFor, branches });
     await inst.open({ repo: 'acme/widgets', account: 'lee' });
     const a = rec.panels.at(-1);
     assert.strictEqual(a.title, 'widgets');
@@ -405,7 +453,7 @@ async function until(what, ok) {
     b.dispose();
     assert.strictEqual(a.title, 'widgets', 'the other one closed');
     inst.dispose(); a.dispose();
-    const another = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'lee/widgets': 'lee' } }), local });
+    const another = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'lee/widgets': 'lee' } }), local, clientFor, branches });
     await another.open({ repo: 'acme/widgets', account: 'lee' });
     assert.strictEqual(rec.panels.at(-1).title, 'acme/widgets', 'one kept for after a reload counts');
     await tick();
@@ -417,7 +465,7 @@ async function until(what, ok) {
   // tab is known by its title: the repo's name alone, which tells the repo when only one kept has it, or with its owner
   {
     const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina', 'acme/gears': 'lee', 'lee/gears': 'lee' } });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, clientFor, branches });
     const tab = (label) => ({ label, input: { viewType: 'mainThreadWebview-gannet.repo' } });
     vs._closeTabs([tab('Widgets'), tab('gears')]);
     await tick();
@@ -426,7 +474,7 @@ async function until(what, ok) {
   }
   {
     const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina', 'acme/gears': 'lee' } });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, clientFor, branches });
     const kept = () => workspaceState.get('gannet.repoTabs.v1');
     const tab = (label, viewType = 'mainThreadWebview-gannet.repo') => ({ label, input: { viewType } });
     vs._closeTabs([tab('acme/gears', CHAT), tab('Acme/Widgets'), tab('acme/elsewhere'), { label: 'acme/gears' }]);
@@ -447,7 +495,7 @@ async function until(what, ok) {
   // per repo"). The old tab is named as tabs are now, or with the owner, as they were before.
   for (const label of ['Widgets', 'Acme/Widgets']) {
     const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina' } });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, clientFor, branches });
     const repoTab = (l) => ({ label: l, input: { viewType: 'mainThreadWebview-gannet.repo' } });
     const unshown = repoTab(label), gears = repoTab('acme/gears');
     vs.window.tabGroups.all = [
@@ -475,7 +523,7 @@ async function until(what, ok) {
   // switched off with the window open (the part's confirmStop): the stop closes the tabs, forgotten as if closed by hand
   {
     const workspaceState = makeMemento();
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState, local, clientFor, branches });
     assert.strictEqual(await inst.open({ repo: 'acme/widgets', account: 'lee' }), 'shown');
     const tab = rec.panels.at(-1);
     assert.deepStrictEqual(workspaceState.get('gannet.repoTabs.v1'), { 'acme/widgets': 'lee' });
@@ -487,7 +535,8 @@ async function until(what, ok) {
     assert.strictEqual(rec.serializers['gannet.repo'], undefined);
   }
 
-  // the PRs part late: reading… while it tries again, then the not-running line; or the PR, once the part is there
+  // the PRs part late: reading… while it tries again, then the not-running line; or the PR, once the part is there.
+  // The wait is one for the whole reading: where open PRs go takes it all here, and the page is asked once, at its end
   prsPart(false);
   tries.length = 0;
   {
@@ -495,7 +544,8 @@ async function until(what, ok) {
     assert.deepStrictEqual(posts(panel)[0].view.body, { kind: 'reading' });
     await until('the not-running line', () => body(panel).kind === 'error');
     assert.deepStrictEqual(body(panel), { kind: 'error', error: NOT_RUNNING, number: 45 });
-    assert.ok(tries.length >= 2, `tried ${tries.length} times`);
+    assert.ok(tries.filter((id) => id === 'kestrel.repoBases').length >= 2, `tried ${tries.join(', ')}`);
+    assert.deepStrictEqual(tries.filter((id) => id !== 'kestrel.repoBases'), ['kestrel.pullPage'], 'no wait left for the page');
     assert.strictEqual(posts(panel).length, 2);
     inst.dispose();
   }
@@ -505,7 +555,7 @@ async function until(what, ok) {
     await until('a first try', () => tries.length >= 1);
     prsPart(true);
     await until('the PR', () => body(panel).kind === 'pull');
-    assert.deepStrictEqual(calls.splice(0), [['pullPage', { repo: 'acme/widgets', number: 45, account: 'mina' }]]);
+    assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'mina' }], ['pullPage', { repo: 'acme/widgets', number: 45, account: 'mina' }]]);
     inst.dispose();
   }
 
@@ -520,7 +570,7 @@ async function until(what, ok) {
     try {
       // shown again, and the repo's button: with no poll to speak of
       reset(); calls.length = 0;
-      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, pollMs: 1e9 });
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pollMs: 1e9 });
       const made = rec.panels.length;
       await inst.open({ repo: 'acme/widgets', account: 'lee' });
       const p = rec.panels[made];
@@ -535,17 +585,17 @@ async function until(what, ok) {
       p._setVisible(true);
       await until('read on being shown', () => calls.length === 1);
       await until('#45 gone', () => body(p).pulls.length === 1);
-      assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]]);
+      assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]], 'the branch not settled again');
       later += 61000;
       await inst.open({ repo: 'acme/widgets', account: 'lee' });
       await until('read on its button', () => calls.length >= 1);
       await tick();
-      assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee' }]], 'once, though the button also shows it');
+      assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]], 'once, though the button also shows it');
       inst.dispose(); p.dispose();
 
       // every minute while in view, a PR's page as well as the list; not while hidden, and not once the part stops
       reset(); calls.length = 0;
-      const polled = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, pollMs: 10 });
+      const polled = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pollMs: 10 });
       const at = rec.panels.length;
       await polled.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
       const q = rec.panels[at];
@@ -573,7 +623,7 @@ async function until(what, ok) {
     const SETTLING = { text: 'waiting for GitHub', dot: 'running', settling: true };
     const listOf = (state) => ({ ok: true, total: 1, pulls: [{ ...PULLS.pulls[1], state }] });
     const pageWith = (spec, o) => { const r = pageOf(spec); r.page = { ...r.page, ...o }; return r; };
-    const fresh = () => createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, pollMs: 1e9, settleMs: 20 });
+    const fresh = () => createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pollMs: 1e9, settleMs: 20 });
     async function opened(inst) {
       const made = rec.panels.length;
       await inst.open({ repo: 'acme/widgets', account: 'lee' });
@@ -590,17 +640,17 @@ async function until(what, ok) {
     let p = await opened(inst);
     await until('settled', () => body(p).pulls[0].state.text === 'update branch');
     await wait(80);
-    assert.strictEqual(calls.length, 2, 'settled: not read again');
+    assert.deepStrictEqual(calls.map(([name]) => name), ['repoBases', 'repoPulls', 'repoPulls'], 'settled: not read again');
     inst.dispose(); p.dispose();
 
-    // never settled: three more readings, then none till the minute
+    // never settled: three more readings, then none till the minute; the branch is settled once, as the tab opens
     reset(); calls.length = 0;
     answers.repoPulls = async () => listOf(SETTLING);
     inst = fresh();
     p = await opened(inst);
-    await until('three more readings', () => calls.length === 4);
+    await until('three more readings', () => calls.length === 5);
     await wait(80);
-    assert.strictEqual(calls.length, 4, 'three times running, then left to the minute');
+    assert.deepStrictEqual(calls.map(([name]) => name), ['repoBases', ...Array(4).fill('repoPulls')], 'three times running, then left to the minute');
 
     // another view counts again: a PR's page, and of a PR the panel tracks, the panel's line, which is what it shows
     const pageReads = async (number, o, many) => {
@@ -638,6 +688,738 @@ async function until(what, ok) {
     inst.dispose(); calls.length = 0; await wait(80);
     assert.deepStrictEqual(calls, [], 'stopped: not read');
     p.dispose();
+
+    // another branch counts again too: three times running on it, though the last branch had used its three up
+    reset(); calls.length = 0;
+    answers.repoPulls = async () => listOf(SETTLING);
+    inst = fresh();
+    p = await opened(inst);
+    await until('three more readings', () => calls.length === 5);
+    await wait(80);
+    calls.length = 0;
+    send(p, { type: 'branch', name: 'develop' });
+    await until('develop read, then three more', () => calls.length === 5);
+    await wait(80);
+    assert.deepStrictEqual(calls.map(([name, spec]) => (spec.base ? `${name} ${spec.base}` : name)), ['repoBases', ...Array(4).fill('repoPulls develop')]);
+    inst.dispose(); p.dispose();
+    fs.rmSync(BRANCHES, { force: true });   // nothing kept for the blocks below
+  }
+
+  // ---- the tab's branch (note 109). BRANCHES is shared by every block, so a block that wants nothing kept for its repo
+  // clears it first
+
+  // none kept: on the branch most open PRs go into, its PRs listed; nothing written until a pick
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0;
+    const panels = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
+    await panels.open({ repo: 'acme/widgets', account: 'lee' }); const p = rec.panels.at(-1);
+    await until('the list', () => body(p).kind === 'list');
+    assert.deepStrictEqual(lastView(p).links, { shown: 'prs', branch: 'develop', choices: [{ name: 'main', count: 1 }, { name: 'develop', count: 12 }] });
+    assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'develop' }]]);
+    assert.strictEqual(fs.existsSync(BRANCHES), false);
+    // a pick: kept for the repo, its PRs read; the header as it was, the folder untouched. At once, reading… under the
+    // pick's name: the other branch's PRs never stand under it while its own are read
+    const k = posts(p).length;
+    send(p, { type: 'branch', name: 'main' });
+    assert.deepStrictEqual([posts(p)[k].view.links.branch, posts(p)[k].view.body], ['main', { kind: 'reading' }]);
+    await until('main', () => body(p).kind === 'list' && body(p).branch === 'main');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(BRANCHES, 'utf8')), { 'acme/widgets': 'main' });
+    assert.deepStrictEqual(lastView(p).header, HEADER);
+    assert.strictEqual(fs.readFileSync(path.join(WIDGETS, '.git', 'HEAD'), 'utf8'), 'ref: refs/heads/main\n');
+    // what the tab did not offer is ignored
+    const n = calls.length; send(p, { type: 'branch', name: 'evil' }); send(p, { type: 'branch', name: 'a b' }); await tick();
+    assert.strictEqual(calls.length, n);
+    // a pick while a reading is out: the late answer is never drawn
+    let release; answers.repoPulls = (spec) => (spec.base === 'develop' ? new Promise((r) => { release = () => r(PULLS); }) : PULLS);
+    send(p, { type: 'branch', name: 'develop' }); await until('asked', () => release);
+    send(p, { type: 'branch', name: 'main' }); await until('main again', () => body(p).branch === 'main');
+    const drawn = posts(p).length;
+    release(); await tick();
+    assert.strictEqual(body(p).branch, 'main');
+    assert.strictEqual(posts(p).length, drawn, 'nothing drawn for it');
+    answers.repoPulls = async () => PULLS;
+    // the same while the pick's branch is being settled: where open PRs go, or GitHub, answering late is never taken
+    for (const late of ['repoBases', 'getRepo']) {
+      const was = late === 'repoBases' ? answers.repoBases : gh.getRepo;
+      let answer;
+      const held = (...a) => new Promise((r) => { answer = () => r(was(...a)); });
+      if (late === 'repoBases') answers.repoBases = held; else gh.getRepo = held;
+      send(p, { type: 'branch', name: 'develop' }); await until(`${late} asked`, () => answer);
+      if (late === 'repoBases') answers.repoBases = was; else gh.getRepo = was;
+      send(p, { type: 'branch', name: 'main' }); await until('main again', () => body(p).kind === 'list' && body(p).branch === 'main');
+      const before = posts(p).length, read = ghCalls.length, asked = calls.length;
+      answer(); await tick();
+      assert.strictEqual(posts(p).length, before, `${late} late: nothing drawn`);
+      assert.strictEqual(ghCalls.length, read, `${late} late: GitHub not read for it`);
+      assert.strictEqual(calls.length, asked, `${late} late: nor the PRs part asked`);
+      await send(p, { type: 'ready' });   // drawn again from what the tab holds
+      assert.deepStrictEqual([lastView(p).links.branch, body(p).branch], ['main', 'main'], `${late} late: the tab still on main`);
+    }
+    assert.ok(!posts(p).some((m) => m.view.links && m.view.body.branch && m.view.links.branch !== m.view.body.branch), 'never one branch named, another shown');
+    // the more line: the open PRs into the branch on GitHub
+    rec.opened.length = 0; send(p, { type: 'github', what: 'pulls' }); await tick();
+    assert.deepStrictEqual(rec.opened, [`https://github.com/acme/widgets/pulls?q=${encodeURIComponent('is:pr is:open base:main')}`]);
+    panels.dispose(); p.dispose();
+  }
+
+  // ← PRs draws the list in memory only while it is the tab's branch's: a pick cut short before its PRs came, by a PR
+  // opened from the PRs panel say, has them read then, never the other branch's drawn under its name
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0;
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('main\'s list', () => body(p).kind === 'list' && body(p).branch === 'main');
+    let answer;
+    answers.repoBases = () => new Promise((r) => { answer = () => r({ ok: true, bases: [{ name: 'main', count: 2 }], total: 2 }); });
+    send(p, { type: 'branch', name: 'develop' }); await until('develop being settled', () => answer);
+    reset();
+    await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+    await until('the page', () => body(p).kind === 'pull');
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.branch], ['list', 'develop', 'develop']);
+    assert.deepStrictEqual(calls, [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'develop' }]]);
+    answer(); await tick();
+    assert.strictEqual(body(p).branch, 'develop');
+    assert.ok(!posts(p).some((m) => m.view.links && m.view.body.branch && m.view.links.branch !== m.view.body.branch), 'never one branch named, another shown');
+    inst.dispose(); p.dispose();
+  }
+
+  // a kept branch GitHub no longer has: the tab stays on it and says so in the list's place, with no PRs read into it;
+  // the chooser picks another
+  {
+    fs.mkdirSync(path.dirname(BRANCHES), { recursive: true });
+    fs.writeFileSync(BRANCHES, JSON.stringify({ 'acme/gears': 'gone' }));
+    reset(); calls.length = 0; ghCalls.length = 0;
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    await inst.open({ repo: 'acme/gears', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('the missing line', () => body(p).kind === 'missing');
+    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'gone' });
+    assert.strictEqual(lastView(p).links.branch, 'gone');
+    assert.ok(lastView(p).links.choices.some((c) => c.name === 'gone'), JSON.stringify(lastView(p).links.choices));
+    assert.ok(ghCalls.some(([m, login, owner, name, branch]) => m === 'hasBranch' && login === 'lee' && owner === 'acme' && name === 'gears' && branch === 'gone'));
+    assert.ok(!calls.some(([name, spec]) => name === 'repoPulls' && spec.repo === 'acme/gears'), JSON.stringify(calls));
+    await send(p, { type: 'branch', name: 'develop' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.branch], ['list', 'develop', 'develop']);
+    // gone from GitHub while a PR's page is shown: ← PRs then says so, rather than draw develop's list from memory (a
+    // branch other than the default, which GitHub lets no one delete and the tab never calls missing, call 39)
+    await send(p, { type: 'pull', number: 45 });
+    gh.hasBranch = async (owner, repo, name) => name === 'main';
+    await send(p, { type: 'refresh' });
+    assert.strictEqual(body(p).kind, 'pull');
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'develop' });
+    inst.dispose(); p.dispose();
+  }
+
+  // the counts unread: the default; the default unread too: no branch, why, Try again
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0;
+    answers.repoBases = async () => ({ ok: false, error: { kind: 'other', message: 'x' } });
+    gh.getRepo = async () => { throw new GitHubError('other', 0, 'Could not reach GitHub: down'); };
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('the reason', () => body(p).kind === 'error');
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'other', message: 'Could not reach GitHub: down' } });
+    assert.strictEqual(lastView(p).links.branch, null);
+    assert.deepStrictEqual(calls, [['repoBases', { repo: 'acme/widgets', account: 'lee' }]], 'nothing listed');
+    rec.opened.length = 0;
+    await send(p, { type: 'github', what: 'pulls' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/pulls'], 'no branch: the repo\'s PRs');
+    // a repo GitHub answers for with no default branch: still a reason to give
+    gh.getRepo = async () => ({ defaultBranch: null });
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'other', message: 'GitHub could not be read.' } });
+    gh.getRepo = async () => ({ defaultBranch: 'trunk' });
+    gh.hasBranch = async (owner, repo, name) => name === 'trunk';
+    calls.length = 0;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch], ['list', 'trunk']);
+    assert.deepStrictEqual(lastView(p).links, { shown: 'prs', branch: 'trunk', choices: [{ name: 'trunk', count: 0 }] });
+    assert.deepStrictEqual(calls, [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'trunk' }]]);
+    inst.dispose(); p.dispose();
+  }
+
+  // Another branch…: VS Code's quick pick over the repo's branches on GitHub; one that cannot read them says why, and
+  // picking that changes nothing
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0;
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('the list', () => body(p).kind === 'list');
+    const showQuickPick = vs.window.showQuickPick;
+    const asked = [];
+    let answer = (items) => items.find((i) => i.label === 'release/2026.1');
+    // the items come as a promise, which VS Code shows busy until it settles: seen before it is awaited, and asserted
+    // after the message, since an assert in here would end in the tab's own catch
+    vs.window.showQuickPick = async (items, o) => {
+      const promised = !!items && typeof items.then === 'function';
+      const its = await items;
+      asked.push({ promised, items: its, opts: o });
+      return answer(its);
+    };
+    try {
+      calls.length = 0;
+      const k = posts(p).length;
+      await send(p, { type: 'otherBranch' });
+      assert.ok(asked[0].promised, 'the items as a promise, so VS Code shows it busy');
+      assert.strictEqual(asked[0].opts.placeHolder, 'Which branch of acme/widgets?');
+      assert.deepStrictEqual(asked[0].items.map((i) => i.label), ['develop', 'main', 'release/2026.1']);
+      // at once, reading… under the pick, which the chooser offers, so that it shows the pick and not another branch
+      assert.deepStrictEqual([posts(p)[k].view.body, posts(p)[k].view.links.branch], [{ kind: 'reading' }, 'release/2026.1']);
+      assert.ok(posts(p)[k].view.links.choices.some((c) => c.name === 'release/2026.1'), JSON.stringify(posts(p)[k].view.links));
+      assert.deepStrictEqual([body(p).kind, body(p).branch], ['list', 'release/2026.1']);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(BRANCHES, 'utf8')), { 'acme/widgets': 'release/2026.1' });
+      assert.ok(lastView(p).links.choices.some((c) => c.name === 'release/2026.1'));
+      assert.ok(calls.some(([name, spec]) => name === 'repoPulls' && spec.base === 'release/2026.1'), JSON.stringify(calls));
+      rec.opened.length = 0;
+      await send(p, { type: 'github', what: 'pulls' });
+      assert.deepStrictEqual(rec.opened, [`https://github.com/acme/widgets/pulls?q=${encodeURIComponent('is:pr is:open base:release/2026.1')}`]);
+      // GitHub can't list them
+      gh.listBranches = async () => { throw new GitHubError('other', 0, 'Could not reach GitHub: down'); };
+      answer = (items) => items[0];
+      const m = posts(p).length;
+      calls.length = 0;
+      await send(p, { type: 'otherBranch' });
+      assert.deepStrictEqual(asked[1].items.map((i) => [i.label, i.detail]), [["Couldn't read acme/widgets's branches", 'Could not reach GitHub: down']]);
+      assert.strictEqual(body(p).branch, 'release/2026.1');
+      assert.deepStrictEqual([posts(p).length, calls], [m, []], 'nothing drawn or read');
+      // answered once the tab is closed: nothing kept
+      resetGh();
+      answer = (items) => { p.dispose(); return items.find((i) => i.label === 'develop'); };
+      await send(p, { type: 'otherBranch' });
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(BRANCHES, 'utf8')), { 'acme/widgets': 'release/2026.1' });
+    } finally { vs.window.showQuickPick = showQuickPick; }
+    inst.dispose(); p.dispose();
+  }
+
+  // a first reading cut short by another, a PR asked for from the PRs panel say: that one settles the branch
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0;
+    let answer;
+    answers.repoBases = () => new Promise((r) => { answer = () => r({ ok: true, bases: [{ name: 'main', count: 2 }], total: 2 }); });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+    const p = rec.panels.at(-1);
+    await until('where open PRs go asked', () => answer);
+    answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }], total: 12 });
+    await inst.open({ repo: 'acme/widgets', account: 'lee', number: 46 });
+    await until('PR 46', () => body(p).kind === 'pull' && body(p).page.number === 46);
+    answer(); await tick();
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.branch], ['list', 'develop', 'develop']);
+    inst.dispose(); p.dispose();
+  }
+
+  // a file that cannot be written: the pick holds for this tab alone, and nothing is shown for it
+  {
+    const plain = path.join(root, 'plain');
+    fs.writeFileSync(plain, 'a file, where the folder would be');
+    const stuck = createBranchStore({ file: path.join(plain, 'repo-branches.json') });
+    reset(); calls.length = 0;
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches: stuck });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('the list', () => body(p).kind === 'list');
+    await send(p, { type: 'branch', name: 'develop' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch], ['list', 'develop']);
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch], ['list', 'develop'], 'still the pick');
+    assert.ok(!posts(p).some((m) => m.view.body.kind === 'error'), 'no error drawn');
+    inst.dispose(); p.dispose();
+  }
+
+  // after a reload, the PRs part a moment late: still where most open PRs go, not the default branch
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset();
+    answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
+    prsPart(false);
+    const { inst, panel } = await restore({ repo: 'acme/widgets' }, { restoreWaitMs: 500 });
+    await new Promise((r) => setTimeout(r, 50));
+    prsPart(true);
+    await until('the list', () => body(panel).kind === 'list');
+    assert.deepStrictEqual([lastView(panel).links.branch, body(panel).branch], ['develop', 'develop']);
+    assert.deepStrictEqual(calls.find(([name]) => name === 'repoPulls'), ['repoPulls', { repo: 'acme/widgets', account: 'mina', base: 'develop' }]);
+    inst.dispose(); panel.dispose();
+  }
+
+  // ---- Commits (note 109, call 20): the branch's commits, read by this part, whatever the PRs part does
+  // a tab on develop, settled there (where open PRs go: develop, 12), and what each view reads; with `pages`, the
+  // pages' files for the chat
+  const onDevelop = async (o = {}) => {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0; ghCalls.length = 0;
+    answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('develop\'s list', () => body(p).kind === 'list' && body(p).branch === 'develop');
+    return { inst, p };
+  };
+
+  // Commits lists the branch's commits and reads that GitHub still has the branch
+  {
+    const { inst, p } = await onDevelop();
+    ghCalls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, body(p).full, body(p).login, body(p).commits.length], ['commits', 'develop', false, 'lee', 3]);
+    assert.deepStrictEqual([lastView(p).links.shown, lastView(p).links.branch, lastView(p).want], ['commits', 'develop', { kind: 'commits' }]);
+    assert.ok(ghCalls.some((c) => JSON.stringify(c) === JSON.stringify(['listCommits', 'lee', 'acme', 'widgets', 'develop', { perPage: 30 }])), JSON.stringify(ghCalls));
+    assert.ok(ghCalls.some((c) => JSON.stringify(c) === JSON.stringify(['hasBranch', 'lee', 'acme', 'widgets', 'develop'])), JSON.stringify(ghCalls));
+    inst.dispose(); p.dispose();
+  }
+
+  // a branch gone from GitHub, on Commits: both views say so, and the PRs list is dropped
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    gh.hasBranch = async (owner, repo, name) => name !== 'develop' && ['main', 'release/2026.1'].includes(name);
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'develop' });
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p), calls], [{ kind: 'missing', branch: 'develop' }, []], 'the PRs of a branch GitHub no longer has are not read');
+    inst.dispose(); p.dispose();
+  }
+  // the branch found missing by the commits reading alone (settled earlier, then deleted): the list agrees
+  {
+    const { inst, p } = await onDevelop();
+    gh.hasBranch = async () => false;
+    gh.listCommits = async () => { throw new GitHubError('notFound', 404, 'No commit found'); };
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'develop' });
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p), calls], [{ kind: 'missing', branch: 'develop' }, []]);
+    inst.dispose(); p.dispose();
+  }
+
+  // an SSO error on Commits carries its link; an account that cannot read the repo is told so, not that the branch is gone
+  {
+    const { inst, p } = await onDevelop();
+    const ssoUrl = 'https://github.com/orgs/acme/sso?authorization_request=1';
+    gh.listCommits = async () => { throw new GitHubError('sso', 403, 'x', { ssoUrl }); };
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'sso', message: 'acme needs SSO authorization.', url: ssoUrl } });
+    const nf = async () => { throw new GitHubError('notFound', 404, 'Not Found'); };
+    gh.getRepo = nf; gh.listCommits = nf; gh.hasBranch = async () => false;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' } });
+    inst.dispose(); p.dispose();
+  }
+
+  // an empty repo (note 109, call 39): GitHub reads it, its default branch main, but answers 404 for every branch and
+  // 409 "Git Repository is empty." for its commits. The tab says there are no open PRs into main and no commits yet, on
+  // opening and again on a refresh or Try again, and never that main isn't on GitHub: with nothing kept, with main
+  // kept, and after a reload on Commits
+  {
+    const R = require('../media/repo.js');
+    // what the page shows a person for the view drawn last
+    const shown = (p) => R.viewHtml(lastView(p), Date.now()).replace(/<[^>]*>/g, ' ').replace(/&#39;/g, '\'').replace(/\s+/g, ' ');
+    const says = (p, words) => { const s = shown(p); assert.ok(s.includes(words) && !s.includes('isn\'t on GitHub'), s); };
+    const emptyRepo = () => {
+      reset(); calls.length = 0;
+      answers.repoBases = async () => ({ ok: true, bases: [], total: 0 });
+      answers.repoPulls = async () => ({ ok: true, pulls: [], total: 0 });
+      gh.hasBranch = async () => false;
+      gh.listCommits = async () => { throw new GitHubError('empty', 409, 'Git Repository is empty.'); };
+    };
+    for (const kept of [null, 'main']) {
+      fs.rmSync(BRANCHES, { force: true });
+      if (kept) assert.strictEqual(branches.set('acme/widgets', kept), true);
+      emptyRepo();
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+      await inst.open({ repo: 'acme/widgets', account: 'lee' });
+      const p = rec.panels.at(-1);
+      await until('the first reading', () => body(p).kind !== 'reading');
+      says(p, 'No open PRs into main.');
+      await send(p, { type: 'refresh' });
+      says(p, 'No open PRs into main.');
+      await send(p, { type: 'commits' });
+      says(p, 'acme/widgets has no commits yet.');
+      assert.ok(R.viewHtml(lastView(p), Date.now()).includes('data-act="refresh">Try again</button>'), 'with Try again');
+      await send(p, R.clickMessage({ act: 'refresh' }));   // Try again
+      says(p, 'acme/widgets has no commits yet.');
+      await send(p, { type: 'list' });
+      says(p, 'No open PRs into main.');
+      inst.dispose(); p.dispose();
+    }
+    emptyRepo();
+    const r = await restore({ repo: 'acme/widgets', view: 'commits' });
+    await until('the commits read', () => body(r.panel).kind !== 'reading');
+    says(r.panel, 'acme/widgets has no commits yet.');
+    r.inst.dispose(); r.panel.dispose();
+  }
+
+  // ← PRs and Commits use what was read less than a minute ago; a pick or another account drops both
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    await send(p, { type: 'list' });
+    ghCalls.length = 0; calls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, ghCalls.filter(([m]) => m === 'listCommits').length, calls.length], ['commits', 0, 0]);
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p).kind, calls.length], ['list', 0]);
+    // a pick reads the want the tab is on, of the other branch
+    await send(p, { type: 'commits' });
+    ghCalls.length = 0;
+    await send(p, { type: 'branch', name: 'main' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.shown], ['commits', 'main', 'commits']);
+    assert.deepStrictEqual(ghCalls.find(([m]) => m === 'listCommits'), ['listCommits', 'lee', 'acme', 'widgets', 'main', { perPage: 30 }]);
+    // another account reads again with it
+    ghCalls.length = 0;
+    await send(p, { type: 'list' }); await send(p, { type: 'commits' });
+    await inst.open({ repo: 'acme/widgets', account: 'mina' });
+    await until('mina\'s commits', () => ghCalls.some(([m, login]) => m === 'listCommits' && login === 'mina'));
+    await until('drawn', () => body(p).kind === 'commits' && body(p).login === 'mina');
+    inst.dispose(); p.dispose();
+  }
+  // old readings: a stale minute reads again
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61000;
+    try {
+      await send(p, { type: 'list' });
+      ghCalls.length = 0;
+      await send(p, { type: 'commits' });
+      assert.ok(ghCalls.some(([m]) => m === 'listCommits'));
+    } finally { Date.now = realNow; }
+    inst.dispose(); p.dispose();
+  }
+
+  // Commits after a reload; "More commits on GitHub ↗" opens the branch's commits, its name encoded
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    rec.opened.length = 0;
+    await send(p, { type: 'github', what: 'commits' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/commits/develop']);
+    inst.dispose(); p.dispose();
+    fs.rmSync(BRANCHES, { force: true });
+    fs.mkdirSync(path.dirname(BRANCHES), { recursive: true });
+    fs.writeFileSync(BRANCHES, JSON.stringify({ 'acme/widgets': 'release/2026.1' }));
+    reset(); ghCalls.length = 0;
+    const r = await restore({ repo: 'acme/widgets', view: 'commits' });
+    await until('the commits', () => body(r.panel).kind === 'commits');
+    assert.deepStrictEqual([lastView(r.panel).want, lastView(r.panel).links.shown, body(r.panel).branch], [{ kind: 'commits' }, 'commits', 'release/2026.1']);
+    rec.opened.length = 0;
+    await send(r.panel, { type: 'github', what: 'commits' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/commits/release/2026.1']);
+    r.inst.dispose(); r.panel.dispose();
+  }
+
+  // a commit's page (note 109, call 21): opened from Commits, ← Commits draws the cached list, #47 opens that PR
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    ghCalls.length = 0;
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual([body(p).kind, lastView(p).links, lastView(p).want], ['commit', null, { kind: 'commit', sha: SHA }]);
+    assert.deepStrictEqual([body(p).pr, body(p).branch, body(p).login, body(p).commit.filesTotal, body(p).commit.sha], [{ number: 47 }, 'develop', 'lee', 1, SHA]);
+    assert.deepStrictEqual(ghCalls.filter(([m]) => m === 'getCommit'), [['getCommit', 'lee', 'acme', 'widgets', SHA]]);
+    rec.opened.length = 0;
+    await send(p, { type: 'github', what: 'commit' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/commit/' + SHA]);
+    await send(p, { type: 'pull', number: 47 });
+    assert.strictEqual(body(p).kind, 'pull');
+    await send(p, { type: 'commit', sha: SHA });
+    ghCalls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, ghCalls.filter(([m]) => m === 'listCommits').length], ['commits', 0]);
+    // a hash that is no hash is ignored
+    ghCalls.length = 0;
+    for (const sha of ['xyz', 'ZZZZZZZ', '4E2F9A1', undefined, 4, null, '4e2f9a1/../x']) await send(p, { type: 'commit', sha });
+    assert.deepStrictEqual([body(p).kind, ghCalls.filter(([m]) => m === 'getCommit').length], ['commits', 0]);
+    // no commit page on screen: no commit link
+    rec.opened.length = 0;
+    await send(p, { type: 'github', what: 'commit' });
+    assert.deepStrictEqual(rec.opened, []);
+    inst.dispose(); p.dispose();
+  }
+  // a commit's answer that comes late is not drawn; a second commit from a commit page reads again (reading… first)
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    let release;
+    gh.getCommit = (o, r, sha) => new Promise((res) => { release = () => res({ ...COMMIT, sha }); });
+    const held = send(p, { type: 'commit', sha: SHA });
+    await until('the held commit', () => typeof release === 'function');
+    await send(p, { type: 'commits' });
+    assert.strictEqual(body(p).kind, 'commits');
+    const n = posts(p).length;
+    release();
+    await held;
+    assert.deepStrictEqual([body(p).kind, posts(p).length], ['commits', n]);
+    gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha });
+    await send(p, { type: 'commit', sha: SHA });
+    const SHA2 = '9c8b7a6d5e4f0a1b2c3d4e5f60718293a4b5c6d';
+    const n2 = posts(p).length;
+    await send(p, { type: 'commit', sha: SHA2 });
+    assert.deepStrictEqual(posts(p).slice(n2).map((x) => x.view.body.kind), ['reading', 'commit']);
+    assert.strictEqual(body(p).commit.sha, SHA2);
+    inst.dispose(); p.dispose();
+  }
+  // a commit that cannot be read: why, under ← Commits
+  {
+    const { inst, p } = await onDevelop();
+    gh.getCommit = async () => { throw new GitHubError('notFound', 404, 'No commit found'); };
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' }, sha: SHA });
+    inst.dispose(); p.dispose();
+  }
+  // a commit after a reload, and the saved states that close the tab
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); ghCalls.length = 0;
+    const r = await restore({ repo: 'acme/widgets', sha: SHA });
+    await until('the commit', () => body(r.panel).kind === 'commit');
+    assert.deepStrictEqual([lastView(r.panel).want, lastView(r.panel).links], [{ kind: 'commit', sha: SHA }, null]);
+    r.inst.dispose(); r.panel.dispose();
+    for (const saved of [{ repo: 'acme/widgets', sha: 'zz' }, { repo: 'acme/widgets', sha: SHA, number: 4 }, { repo: 'acme/widgets', view: 'settings' }, { repo: 'acme/widgets', foo: 1 }, { repo: 'acme/widgets', sha: SHA, view: 'commits' }]) {
+      const { inst, panel } = await restore(saved);
+      await tick();
+      assert.ok(panel.disposed, JSON.stringify(saved));
+      inst.dispose();
+    }
+  }
+  // the PRs part switched off: where open PRs go is not asked, nor waited for; a new tab opens on Commits, on the
+  // default branch
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0; tries.length = 0;
+    answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }], total: 12 });   // were it asked
+    const aw = vs.workspace.getConfiguration('agenticWorks');
+    await aw.update('pullRequests.enabled', false);
+    prsPart(false);
+    try {
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+      await inst.open({ repo: 'acme/widgets', account: 'lee' });
+      const p = rec.panels.at(-1);
+      await until('the commits', () => body(p).kind === 'commits');
+      assert.deepStrictEqual(lastView(p).want, { kind: 'commits' });
+      assert.strictEqual(lastView(p).links.branch, 'main');
+      assert.ok(!calls.some(([name]) => name === 'repoBases') && !tries.includes('kestrel.repoBases'), JSON.stringify([calls, tries]));
+      // the PRs list stays reachable, and says the part is not running
+      await send(p, { type: 'list' });
+      assert.deepStrictEqual(body(p), { kind: 'error', error: NOT_RUNNING });
+      inst.dispose(); p.dispose();
+    } finally { await aw.update('pullRequests.enabled', true); prsPart(true); }
+  }
+
+  // ---- the page in front, for the chat (note 109, calls 24 and 25): a PR's or a commit's page, written to a file that
+  // is named while its tab is the one last in front, on screen and on that page; the Agents part told when that changes
+  const PAGES = path.join(root, 'cache', 'repo-pages');
+  const pages = createPageFiles({ dir: PAGES });
+  const told = [];
+  vs.commands.registerCommand('perch.frontChanged', () => { told.push(true); });
+  const FILE = path.join(PAGES, 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
+
+  // a commit's page is named once drawn, its file written from what was drawn; leaving it drops the file at once, while
+  // the next page is read; an answer for a page already left is dropped: no file, no word
+  {
+    const SHA2 = '9c8b7a6d5e4f0a1b2c3d4e5f60718293a4b5c6d';
+    const COMMIT2 = { ...COMMIT, sha: SHA2, headline: 'Read the gears once' };
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commits' });
+    told.length = 0;
+    send(p, { type: 'commit', sha: SHA }); await until('the page', () => body(p).kind === 'commit');
+    const file = path.join(PAGES, 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
+    await until('named', () => inst.activePageFile() !== null);
+    assert.deepStrictEqual(inst.activePageFile(), { path: file, label: 'commit' });
+    assert.ok(told.length >= 1, 'the Agents part was told');
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), commitText({ repo: 'acme/widgets', branch: 'develop', commit: body(p).commit, pr: body(p).pr }));
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+    // another commit, slow: the first page's file is dropped at once, while the next is read
+    let release; gh.getCommit = (o, r, sha) => (sha === SHA2 ? new Promise((res) => { release = () => res(COMMIT2); }) : COMMIT);
+    const t = told.length;
+    send(p, { type: 'commit', sha: SHA2 }); await until('asked', () => release);
+    assert.strictEqual(inst.activePageFile(), null);
+    assert.ok(told.length > t);
+    // left before its answer came: dropped, no file, no word
+    send(p, { type: 'commits' }); await until('the list', () => body(p).kind === 'commits');
+    const t2 = told.length; release(); await tick();
+    assert.strictEqual(inst.activePageFile(), null);
+    assert.strictEqual(fs.existsSync(path.join(PAGES, 'acme', 'widgets', `commit-${SHA2.slice(0, 12)}.md`)), false);
+    assert.strictEqual(told.length, t2);
+    inst.dispose(); p.dispose();
+  }
+
+  // a commit asked for by a short hash: its file is named from the hash GitHub gave, by its first 12 as any commit's,
+  // so that one commit has one file. An answer whose hash is no hash is drawn, and names no file
+  {
+    const { inst, p } = await onDevelop({ pages });
+    gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha: SHA.startsWith(sha) ? SHA : sha });   // as GitHub answers a prefix
+    await send(p, { type: 'commit', sha: SHA.slice(0, 7) });
+    assert.deepStrictEqual([body(p).kind, body(p).commit.sha], ['commit', SHA]);
+    assert.deepStrictEqual(inst.activePageFile(), { path: path.join(PAGES, 'acme', 'widgets', `commit-${SHA.slice(0, 12)}.md`), label: 'commit' });
+    assert.strictEqual(fs.existsSync(path.join(PAGES, 'acme', 'widgets', `commit-${SHA.slice(0, 7)}.md`)), false);
+    gh.getCommit = async () => ({ ...COMMIT, sha: '../../x' });
+    await send(p, { type: 'commit', sha: COMMITS[1].sha });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile()], ['commit', null], 'no hash, no file');
+    assert.strictEqual(fs.existsSync(path.join(PAGES, 'acme', 'widgets', 'x.md')), false);
+    inst.dispose(); p.dispose();
+  }
+
+  // a PR's page is named, written from the page drawn: GitHub's HTML as the tab cleaned it, and the PRs part asked once
+  {
+    const { inst, p } = await onDevelop({ pages });
+    calls.length = 0;
+    await send(p, { type: 'pull', number: 45 });
+    const file = path.join(PAGES, 'acme', 'widgets', 'pr-45.md');
+    assert.deepStrictEqual(inst.activePageFile(), { path: file, label: 'PR' });
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(text.startsWith('# PR #45 in acme/widgets: Cache the token per account\n'), text);
+    assert.ok(text.includes('<p>Caches the token.</p>') && !/<script/i.test(text), text);
+    assert.strictEqual(text, pullText({ repo: 'acme/widgets', page: body(p).page }));
+    assert.deepStrictEqual(calls.map(([name]) => name), ['pullPage']);
+    inst.dispose(); p.dispose();
+  }
+
+  // lists are not told: the PR list and Commits name no page, at once when the tab goes back to one drawn from memory;
+  // nor does a page read again that could not be read
+  {
+    const { inst, p } = await onDevelop({ pages });
+    assert.strictEqual(inst.activePageFile(), null, 'the PR list');
+    await send(p, { type: 'commits' });
+    assert.strictEqual(inst.activePageFile(), null, 'Commits');
+    await send(p, { type: 'commit', sha: SHA });
+    assert.strictEqual(inst.activePageFile().label, 'commit');
+    ghCalls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), ghCalls.length], ['commits', null, 0], '← Commits, from memory');
+    await send(p, { type: 'pull', number: 45 });
+    assert.strictEqual(inst.activePageFile().label, 'PR');
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), calls.length], ['list', null, 0], '← PRs, from memory');
+    await send(p, { type: 'pull', number: 45 });
+    answers.pullPage = async () => ({ ok: false, error: { kind: 'other', message: 'acme/widgets has no PR #45.' } });
+    const t = told.length;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), told.length], ['error', null, t + 1], 'read again, and failing');
+    inst.dispose(); p.dispose();
+  }
+
+  // off screen: not told; on screen again, the file again
+  {
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const t = told.length;
+    p._setVisible(false);
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 1]);
+    p._setVisible(true);
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [{ path: FILE, label: 'commit' }, t + 2]);
+    inst.dispose(); p.dispose();
+  }
+
+  // two repo tabs: the one last in front counts, and the Agents part is told as each comes in front; closed, it names
+  // nothing
+  {
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const t = told.length;
+    await inst.open({ repo: 'acme/gears', account: 'lee' });
+    const g = rec.panels.at(-1);
+    await until('the gears list', () => posts(g).length && body(g).kind === 'list');
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 1], 'gears in front, on its list');
+    p._setVisible(true);   // widgets in front again
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [{ path: FILE, label: 'commit' }, t + 2]);
+    g.dispose();
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [{ path: FILE, label: 'commit' }, t + 2], 'the other tab closed');
+    p.dispose();
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 3], 'closed');
+    inst.dispose();
+  }
+
+  // the part switched off with a page in front: the stop closes its tab, so the page is named no more, and the Agents
+  // part is told
+  {
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const t = told.length;
+    inst.switchOff();
+    inst.dispose();
+    assert.ok(p.disposed, 'the stop closes the tab');
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 1]);
+  }
+
+  // after a reload: a tab VS Code brings back in front names its page; one brought back behind it takes nothing
+  {
+    fs.rmSync(BRANCHES, { force: true });
+    reset();
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'lee' } }), local, clientFor, branches, pages });
+    const panel = vs._makePanel('gannet.repo', 'widgets');
+    await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, { repo: 'acme/widgets', sha: SHA });
+    await until('the commit', () => posts(panel).length && body(panel).kind === 'commit');
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const behind = vs._makePanel('gannet.repo', 'gears');
+    behind.active = false;
+    await rec.serializers['gannet.repo'].deserializeWebviewPanel(behind, { repo: 'acme/gears' });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' }, 'brought back behind: not in front');
+    inst.dispose(); panel.dispose(); behind.dispose();
+  }
+
+  // a file that cannot be written: no page named, and nothing to tell; the page is drawn all the same
+  {
+    const plain = path.join(root, 'plain-pages');
+    fs.writeFileSync(plain, 'a file, where the folder would be');
+    const { inst, p } = await onDevelop({ pages: createPageFiles({ dir: path.join(plain, 'repo-pages') }) });
+    const t = told.length;
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile()], ['commit', null]);
+    await send(p, { type: 'pull', number: 45 });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile()], ['pull', null]);
+    assert.strictEqual(told.length, t);
+    inst.dispose(); p.dispose();
+  }
+  // the page read again: its file written again, and no word, since the answer is the same. Written once, then not: the
+  // page read again names none, rather than the file of the reading before
+  {
+    let fail = false;
+    const writes = [];
+    const { inst, p } = await onDevelop({ pages: { write: (name, text) => { writes.push(name); return fail ? null : pages.write(name, text); } } });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    let t = told.length;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), told.length, writes.length], ['commit', { path: FILE, label: 'commit' }, t, 2]);
+    fail = true;
+    t = told.length;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile(), told.length], ['commit', null, t + 1]);
+    inst.dispose(); p.dispose();
+  }
+
+  // the Agents part not there: the word to it fails, and nothing breaks
+  {
+    const was = rec.commands.get('perch.frontChanged');
+    rec.commands.set('perch.frontChanged', async () => { throw new Error("command 'perch.frontChanged' not found"); });
+    try {
+      const { inst, p } = await onDevelop({ pages });
+      await send(p, { type: 'commit', sha: SHA });
+      assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+      await send(p, { type: 'commits' });
+      assert.strictEqual(inst.activePageFile(), null);
+      await tick();   // a refusal let through would end the test here
+      inst.dispose(); p.dispose();
+    } finally { rec.commands.set('perch.frontChanged', was); }
   }
 
   fs.rmSync(root, { recursive: true, force: true });

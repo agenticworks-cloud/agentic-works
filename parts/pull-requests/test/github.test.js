@@ -247,6 +247,23 @@ test("pullPage carries the PR's text, branches, size and who merged it", async (
   assert.strictEqual((await createClient({ request: g.request }).pullPage('tok', { ...WIDGETS, number: 45 })).mergedBy, null);
 });
 
+test('repoPulls with a base asks for the open PRs into it alone', async () => {
+  const f = fake(ok({ data: { repository: { pullRequests: { totalCount: 0, nodes: [] } }, rateLimit: RL } }));
+  await createClient({ request: f.request }).repoPulls('tok', { ...WIDGETS, base: 'release/2026.1' });
+  assert.deepStrictEqual(f.calls[0].body.variables, { owner: 'acme', name: 'widgets', base: 'release/2026.1' });
+  assert.match(f.calls[0].body.query, /\$base: String\)/);
+  assert.match(f.calls[0].body.query, /baseRefName: \$base/);
+});
+
+test('repoBases counts where the 100 most recently updated open PRs go, the most first', async () => {
+  const nodes = ['develop', 'release', 'main', 'develop', 'release', 'develop', 'main', 'alpha'].map((b) => ({ baseRefName: b }));
+  const f = fake(ok({ data: { repository: { pullRequests: { totalCount: 140, nodes } }, rateLimit: RL } }));
+  const r = await createClient({ request: f.request }).repoBases('tok', WIDGETS);
+  assert.deepStrictEqual(f.calls[0].body.variables, { owner: 'acme', name: 'widgets' });
+  assert.match(f.calls[0].body.query, /pullRequests\(states: OPEN, first: 100, orderBy: \{ field: UPDATED_AT, direction: DESC \}\)/);
+  assert.deepStrictEqual(r, { bases: [{ name: 'develop', count: 3 }, { name: 'main', count: 2 }, { name: 'release', count: 2 }, { name: 'alpha', count: 1 }], total: 140 });
+});
+
 test('pullPage keeps the latest 30 comments and reviews together, oldest first', async () => {
   const comments = Array.from({ length: 25 }, (_, i) => ({ author: { login: 'mina' }, createdAt: at(i * 2), bodyHTML: `<p>comment ${i}</p>` }));
   const reviews = Array.from({ length: 10 }, (_, i) => ({ author: { login: 'lee' }, state: 'COMMENTED',

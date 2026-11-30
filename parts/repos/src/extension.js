@@ -20,6 +20,8 @@ const { GannetSidebar } = require('./sidebar.js');
 const { createRepoCache } = require('./repoCache.js');
 const { createNewFolders, checkName } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
+const { createBranchStore } = require('./branchStore.js');
+const { createPageFiles } = require('./pageFiles.js');
 const { createPermissionsPanels } = require('./permissionsPanel.js');
 
 let state = null;
@@ -49,8 +51,14 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // 0.2.0's workspaces, and the checkout folder setting 0.3.0 retires, become the list of directories, once
   await W.migrate({ memento: machine, home, checkoutFolder: vscode.workspace.getConfiguration('gannet').get('checkoutFolder') });
   const local = createLocalRepos({ memento: machine, home });
-  // a repo's tab (note 106): made before the slow starts below, so a tab VS Code brings back gets its page sooner
-  const panels = createRepoPanels({ vscode, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), workspaceState: context.workspaceState, local });
+  // a repo's tab (note 106): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
+  // branch is read with this part's GitHub client and kept per repo under home, and the page it shows is written there
+  // for the chat (note 109)
+  const panels = createRepoPanels({
+    vscode, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), workspaceState: context.workspaceState, local,
+    clientFor, branches: createBranchStore({ file: path.join(home, '.config', 'agentic-works', 'repo-branches.json') }),
+    pages: createPageFiles({ dir: path.join(home, '.cache', 'agentic-works', 'repo-pages') }),
+  });
   context.subscriptions.push(panels);
   const workspaces = W.createWorkspaces({ memento: machine, home });
   const listed = () => workspaces.list().filter(W.exists);
@@ -356,6 +364,8 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     'gannet.openUrl': (url) => url && vscode.env.openExternal(vscode.Uri.parse(String(url))),
     // for the repo line's button and the PRs part: { repo, account, number? }, checked by the panels
     'gannet.openRepoPanel': (spec) => panels.open(spec),
+    // for the Agents part: the file of the repo tab's page in front, { path, label }, or null
+    'gannet.activeRepoPageFile': () => panels.activePageFile(),
     // the listed workspaces that exist, for the Agents part; and the shield's tab: { path }, checked by the panels
     'gannet.workspaces': () => listed(),
     'gannet.openPermissions': (spec) => permissions.open(spec),
