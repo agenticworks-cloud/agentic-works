@@ -72,9 +72,9 @@
     recent: `<button class="act" data-act="removeRecent" title="Remove from Recent">${ICONS.unpin}</button>`,
   })[placeOf(id)] || '';
 
-  /** features: what the host says the page may draw beyond the rows; `panel`, the PRs button on a repo's line. */
+  /** features: what the host says the page may draw beyond the rows; `prs`, whether the PRs part is on: the repo line's button is titled PRs and Commits, or Commits when `prs` is false. */
   function rowHtml(row, depth, { open = false, loading = false, focused = false } = {}, features = {}) {
-    const panelButton = features.panel === true ? `<button class="act" data-act="panel" title="PRs">${ICONS.panel}</button>` : '';
+    const panelButton = `<button class="act" data-act="panel" title="${features.prs === false ? 'Commits' : 'PRs and Commits'}">${ICONS.panel}</button>`;
     const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
       : row.hasChildren ? `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`
@@ -181,7 +181,7 @@
   let roots = [], kids = new Map(), byId = new Map(), asked = new Set(), loading = new Set(), wsItems = [], naming = null, rootsIn = false, wsIn = false, focus = saved.focus || null;
   const $ws = document.getElementById('ws'), $tree = document.getElementById('tree'), $sticky = document.getElementById('sticky');
   let shownList = [], stickyKey = '', stickyRaf = 0;
-  let features = {};   // from the host, before the rows: whether a repo's line has the PRs button, a workspace's the shield
+  let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether a workspace's line has the shield
 
   const isOpen = (row) => (row.id in openState ? openState[row.id] : !!row.expanded);
   const openSet = () => { const s = new Set(); for (const r of byId.values()) if (r.hasChildren && isOpen(r)) s.add(r.id); return s; };
@@ -247,7 +247,7 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'features') { features = { panel: m.panel === true, agents: m.agents === true }; render(); }
+    if (m.type === 'features') { features = { prs: m.prs !== false, agents: m.agents === true }; render(); }
     else if (m.type === 'workspaces') { wsItems = m.items || []; wsIn = true; render(); }
     else if (m.type === 'ownerChoices') {
       if (naming && naming.step === 'owner') { naming.owners = m.items || []; naming.sel = 0; drawWs(); }

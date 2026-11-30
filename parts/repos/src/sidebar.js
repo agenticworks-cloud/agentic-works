@@ -22,10 +22,10 @@ class GannetSidebar {
       ? ws.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(PRS_SWITCH) || e.affectsConfiguration(AGENTS_SWITCH)) this.postFeatures(); }) : null;
   }
 
-  /** What the page draws beyond the tree's own rows: the repo line's PRs button while the PRs part is on, the workspace line's shield while the Agents part is. */
+  /** What the page draws beyond the tree's own rows: whether the PRs part is on (the repo line's button names PRs and Commits, or only Commits), whether the Agents part is on (the workspace line's shield). */
   features() {
     const get = (k) => this.vscode.workspace.getConfiguration('agenticWorks').get(k, true) !== false;
-    return { type: 'features', panel: get('pullRequests.enabled'), agents: get('agents.enabled') };
+    return { type: 'features', prs: get('pullRequests.enabled'), agents: get('agents.enabled') };
   }
   postFeatures() { this.post(this.features()); }
 
