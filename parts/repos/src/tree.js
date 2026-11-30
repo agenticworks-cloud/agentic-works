@@ -252,7 +252,9 @@ class GannetTree {
     const account = node && node.account;
     const n = { kind: 'error', error: e, account };
     const owner = node && ((node.repo && node.repo.owner) || (node.owner !== undefined && !node.own && node.owner));
-    if (account && e && ['auth', 'sso', 'rate', 'other'].includes(e.kind)) this.noteProblem(account.login, e, owner);
+    // one repo's or folder's error stays on its node; it marks the account only when the account itself is in question:
+    // signed out, SSO, rate limited, or GitHub not reached at all (status 0)
+    if (account && e && (['auth', 'sso', 'rate'].includes(e.kind) || (e.kind === 'other' && e.status === 0))) this.noteProblem(account.login, e, owner);
     if (e && e.kind === 'auth') {
       if (account && this.accounts.forget) this.accounts.forget(account.login);   // read afresh next time
       n.label = 'Signed out';

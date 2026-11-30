@@ -680,6 +680,26 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual((await ask({ fresh: true })).rows[0].asOf, 2000, 'a fresh ask reads the accounts again');
       await settle();
       assert.strictEqual(raised().length, before + 2, 'as-of is part of the answer');
+      // one repo's or folder's error stays on its node; only failing to reach GitHub at all marks the account
+      {
+        const { GitHubError } = require('../src/github.js');
+        const tr = ext._state().tree, lee = { login: 'lee', source: 'gh' }, widgets = { owner: 'acme', name: 'widgets' };
+        const node = tr.errorNode(new GitHubError('other', 403, 'Repository access blocked'), { account: lee, repo: widgets });
+        assert.strictEqual(node.label, 'Repository access blocked', 'it shows on its node');
+        tr.errorNode(new GitHubError('other', 503, 'Service Unavailable'), { account: lee, repo: widgets });
+        await settle();
+        a = await ask();
+        assert.strictEqual(a.rows[0].state, 'connected', 'a 403 or 5xx on one repo leaves the row connected');
+        assert.ok(a.rows[0].accounts.every((x) => x.state === 'connected') && !a.rows[0].stopped);
+        assert.strictEqual(ext._state().sidebar.features().connections, false, 'no link');
+        tr.errorNode(new GitHubError('other', 0, 'Could not reach GitHub: getaddrinfo ENOTFOUND'), { account: lee, repo: widgets });
+        a = await ask();
+        assert.deepStrictEqual(a.rows[0].accounts[0], { login: 'lee', via: 'gh', state: 'unreachable', reason: 'Could not reach GitHub: getaddrinfo ENOTFOUND' });
+        assert.strictEqual(a.rows[0].state, 'unreachable');
+        tr.noteProblem('lee', null);
+        await settle();
+      }
+      const base = raised().length;
       // mina signed out of VS Code: the tree's read meets a 401, and the row is signedOut with her reason
       clock = 3000;
       delete vscode.tokens.mina;
@@ -692,7 +712,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         id: 'github', state: 'signedOut', who: 'lee, mina', reason: 'Signed out', stopped: "Repos' GitHub rows.", since: 3000, asOf: 3000,
         accounts: [{ login: 'lee', via: 'gh', state: 'connected' }, { login: 'mina', via: 'vscode', state: 'signedOut', reason: 'Signed out' }],
       });
-      assert.strictEqual(raised().length, before + 3, 'the change raised the key once');
+      assert.strictEqual(raised().length, base + 1, 'the change raised the key once');
       // no account in gh or VS Code
       ghOn = false;
       vscode.accounts.length = 0;
