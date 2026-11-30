@@ -357,4 +357,4 @@ class SignInActions {
   }
 }
 
-module.exports = { SignInActions };
+module.exports = { SignInActions, HANDLED };

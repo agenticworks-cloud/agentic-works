@@ -13,14 +13,15 @@
 // it is kept (cleanAnswer): nothing else a part sends reaches the page. The tools rows never checked are checked when
 // the page is made.
 //
-// The page's messages are taken only for what it was sent (a GitHub account of the row it drew) and a link only when
-// it is https (call 35); the sign-in controls' go to src/signInActions.js, made with `again` (call 29), and a tools
-// row's to Connect Your Tools' host.
+// The page's messages are taken only for what it was sent (a GitHub account of the row it drew, a sign-in control's
+// message while its row is drawn) and a link only when it is https (call 35); a message of a sign-in flow that runs
+// (a code, Copy code & open, Cancel) is taken whenever the flow runs, so the user can always stop it. The sign-in
+// controls' go to src/signInActions.js, made with `again` (call 29), and a tools row's to Connect Your Tools' host.
 const { randomBytes } = require('node:crypto');
 const { connectionsHtml } = require('./connectionsPage');
 const { cleanAnswer, pageRows, clock } = require('./connectionRows');
 const { httpsUrl } = require('./stepDetails');
-const { SignInActions } = require('./signInActions');
+const { SignInActions, HANDLED } = require('./signInActions');
 
 const VIEW_TYPE = 'agenticWorks.connections';
 const PLAIN_MS = 2000;
@@ -29,6 +30,11 @@ const FRESH_MS = 10000;   // Check all's limit, for each part and for the tools
 const PREFIX = { agents: 'perch', jira: 'jay', teams: 'chirp', pullRequests: 'kestrel', repos: 'gannet' };
 const PART_IDS = Object.keys(PREFIX);
 const SIGNAL_OF = new Map(PART_IDS.map((id) => [`${PREFIX[id]}.connection`, id]));
+// the sign-in controls' messages (src/signInActions.js's HANDLED), by the row whose control sends them (call 35)
+const CONTROL_ROW = {
+  agents: 'claude', jiraForm: 'jira', jiraSignIn: 'jira', github: 'github', githubCopyCode: 'github', githubOpenPage: 'github',
+  githubCancel: 'github', teamsSignIn: 'teams', teamsCopyCode: 'teams', teamsCancel: 'teams',
+};
 /** The parts' change signals: context keys Agentic Works watches (src/extension.js) for this page alone. */
 const CONNECTION_KEYS = [...SIGNAL_OF.keys()];
 // a configuration change of these draws the page again: the parts' switches, Jira's site and token file, Teams' token file
@@ -324,6 +330,7 @@ class Connections {
   async onMessage(m) {
     if (!isObject(m) || typeof m.type !== 'string') return;
     const panel = this.panel;
+    if (!this.takes(m)) return;
     // the sign-in controls' messages are answered there, the reply going to the page they came from
     if (await this.signIn.handle(m, (r) => this.post(r, panel))) return;
     try {
@@ -351,6 +358,22 @@ class Connections {
   }
 
   drew(id) { return this.drawn.some((r) => r.id === id && r.state !== 'notRunning'); }
+
+  // A sign-in control's message is taken while the row it belongs to is drawn (call 35). One of a flow that runs is
+  // taken whenever the flow runs, drawn or not, so the user can always stop it: GitHub's Copy code & open, Open GitHub
+  // and Cancel while its sign-in runs; Teams' Copy code & open and Cancel while a Teams sign-in waits; Get a key's
+  // Cancel while a key is being fetched. Any other message is the page's own (onMessage's switch).
+  takes(m) {
+    if (!HANDLED.includes(m.type)) return true;
+    if (this.drew(CONTROL_ROW[m.type])) return true;
+    const s = this.signIn;
+    switch (m.type) {
+      case 'githubCopyCode': case 'githubOpenPage': case 'githubCancel': return s.waiting('github');
+      case 'teamsCopyCode': case 'teamsCancel': return s.waiting('teams') || s.ctx('chirp.signInCodeWaiting');
+      case 'agents': return isObject(m.request) && m.request.type === 'cancelKey' && s.waiting('key');
+      default: return false;
+    }
+  }
 
   // An account's Sign In, for an account of the GitHub row the page was sent: gh's is Agentic Works' own sign-in, a VS
   // Code account's Repos' (gannet.signIn)

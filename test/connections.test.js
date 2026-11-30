@@ -18,10 +18,11 @@ process.env.HOME = home;   // before anything reads os.homedir(): the company's 
 
 const { JSDOM, VirtualConsole } = require(require.resolve('jsdom', { paths: [path.join(__dirname, '..', 'parts', 'agents')] }));
 const stub = require('./vscodeStub');
-const { fakeSpawn } = require('./fakeGh');
+const { fakeSpawn, CODE_TEXT } = require('./fakeGh');
 const { LOGIN_ARGS } = require('../src/githubSignIn');
 const { STEP_IDS } = require('../src/getStarted');
 const { CONNECTION_KEYS } = require('../src/connections');
+const { HANDLED } = require('../src/signInActions');
 
 const src = path.join(__dirname, '..', 'src');
 const tests = [];
@@ -482,6 +483,79 @@ test("a select or githubAccount for something it didn't draw, or a link that isn
   await p.receive({ type: 'codexLogin', device: 'yes' });
   await p.receive({ type: 'codexLogin' });
   assert.deepStrictEqual(ran.slice(1), [['perch.codexLogin', { device: true }], ['perch.codexLogin', { device: false }], ['perch.codexLogin', { device: false }]]);
+  await s.extension.deactivate();
+});
+
+test("a sign-in control's message is taken only while its row is drawn, and one of a flow that runs whenever it runs (call 35)", async () => {
+  const s = await pageSetup({ config: { 'agenticWorks.pullRequests.enabled': false, 'agenticWorks.repos.enabled': false } });
+  const ran = [];
+  for (const id of ['perch.connectClaude.request', 'jay.signInWith', 'jay.signIn', 'jay.refresh', 'chirp.signIn', 'chirp.refresh', 'chirp.copyCode', 'chirp.cancelSignIn']) {
+    s.ui.commands[id] = (...a) => { ran.push(id); return id === 'perch.connectClaude.request' ? [] : undefined; };
+  }
+  for (const part of ['agents', 'teams', 'jira']) s.parts.answers[part] = () => { throw new Error(`${part} broke`); };
+  const p = await s.open();
+  const st = await s.stateOf();
+  assert.deepStrictEqual(st.rows.filter((r) => r.id !== 'tools').map((r) => [r.id, r.state]), [['claude', 'notRunning'], ['teams', 'notRunning'], ['jira', 'notRunning'], ['codex', 'notRunning']],
+    'no GitHub row (Pull Requests and Repos off), and the others drawn not running');
+  // every message of the sign-in controls, for rows it didn't draw (or drew with no controls)
+  const messages = {
+    agents: { type: 'agents', request: { type: 'gatewaySave', baseUrl: '', token: 'sk-typed', models: {}, force: false } },
+    jiraForm: { type: 'jiraForm', site: 'https://acme.atlassian.net', email: 'lee@acme.example', token: 'tok-typed' },
+    jiraSignIn: { type: 'jiraSignIn' }, github: { type: 'github' }, githubCopyCode: { type: 'githubCopyCode' }, githubOpenPage: { type: 'githubOpenPage' },
+    githubCancel: { type: 'githubCancel' }, teamsSignIn: { type: 'teamsSignIn' }, teamsCopyCode: { type: 'teamsCopyCode' }, teamsCancel: { type: 'teamsCancel' },
+  };
+  assert.deepStrictEqual(Object.keys(messages).sort(), [...HANDLED].sort(), 'each of them');
+  const sent = p.posted.length;
+  for (const m of Object.values(messages)) await p.receive(m);
+  await s.time.advance(5000);
+  assert.deepStrictEqual([ran, s.gh.calls.length, s.toolCalls('connect'), s.ui.opened, p.posted.length], [[], 0, [], [], sent], 'nothing run, signed in, opened or sent');
+  // a flow that runs, its row not drawn: its code and its Cancel are taken, so it can always be stopped
+  s.agenticWorks.startGithubSignIn();
+  await settle();
+  const gh = s.gh.calls[0].child;
+  gh.out(CODE_TEXT);
+  await settle();
+  await p.receive({ type: 'githubCopyCode' });
+  assert.deepStrictEqual([s.ui.clipboard, s.ui.opened], [['AB12-CD34'], ['https://github.com/login/device']], "GitHub's Copy code & open");
+  await p.receive({ type: 'githubCancel' });
+  await settle();
+  assert.strictEqual(gh.killed, true, "GitHub's Cancel");
+  s.ui.commands['chirp.signInCode'] = async () => ({ userCode: 'K7Q4-M2XP', verificationUri: 'https://microsoft.com/devicelogin' });
+  await s.run('setContext', 'chirp.signInCodeWaiting', true);
+  await settle();
+  await p.receive({ type: 'teamsCopyCode' });
+  await p.receive({ type: 'teamsCancel' });
+  await p.receive({ type: 'teamsSignIn' });
+  assert.deepStrictEqual(ran, ['chirp.copyCode', 'chirp.cancelSignIn'], "Teams' Copy code & open and Cancel while its code waits; not a new sign-in");
+  await s.extension.deactivate();
+  // with its row drawn, a message is taken as before: GitHub's Sign In runs gh
+  const d = await pageSetup();
+  const q = await d.open();
+  assert.ok((await d.row('github')).state === 'connected');
+  await q.receive({ type: 'github' });
+  await settle();
+  assert.deepStrictEqual(d.gh.calls.map((c) => c.args), [LOGIN_ARGS], "GitHub's row drawn: its Sign In runs gh");
+  await d.extension.deactivate();
+});
+
+test("Get a key's Cancel is taken while a key is being fetched, though Claude's row no longer is drawn", async () => {
+  const s = await pageSetup({ company: { ...ACME, gateway: { ...ACME.gateway, keyCommand: ['/opt/acme/acme-get-key'] } } });
+  const asked = [];
+  const key = deferred();
+  // (keyStatus, the page's own poll of the helper while it runs, is not the user's)
+  s.ui.commands['perch.connectClaude.request'] = (req) => { if (req.type !== 'keyStatus') asked.push(req.type); return req.type === 'getKey' ? key.promise : []; };
+  const p = await s.open();
+  const getting = p.receive({ type: 'agents', request: { type: 'getKey' } });
+  await settle();
+  assert.strictEqual((await s.stateOf()).controls.claude.keyRunning, true);
+  s.parts.answers.agents = () => { throw new Error('perch broke'); };
+  await s.run('setContext', 'perch.connection', 1);
+  assert.strictEqual((await s.row('claude')).state, 'notRunning');
+  await p.receive({ type: 'agents', request: { type: 'gatewaySave', baseUrl: '', token: 'sk-typed', models: {}, force: false } });
+  await p.receive({ type: 'agents', request: { type: 'cancelKey' } });
+  assert.deepStrictEqual(asked, ['getKey', 'cancelKey'], 'its Cancel, and nothing else of the form');
+  key.resolve([]);
+  await getting;
   await s.extension.deactivate();
 });
 
