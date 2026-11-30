@@ -133,10 +133,10 @@ function githubView(answers, titles) {
   const answered = parts.map((p) => answers[p].rows).filter(Boolean);
   const stopped = (parts.length ? parts : ['pullRequests', 'repos']).map((p) => STOPPED[p]).join(' ');
   if (!answered.length) {
-    const first = answers.pullRequests !== undefined ? 'pullRequests' : 'repos';
-    const name = nameOf(first);
-    const errors = parts.map((p) => answers[p].error);
-    if (!parts.length || errors.includes('notRunning') || !errors.includes('timeout')) return { state: 'notRunning', name, stopped };
+    // the worse of the two errors (not running before a timeout), named by the first part that has it
+    const bad = parts.find((p) => answers[p].error !== 'timeout') || parts[0] || 'repos';
+    const name = nameOf(bad);
+    if (!parts.length || answers[bad].error !== 'timeout') return { state: 'notRunning', name, stopped };
     return { state: 'unchecked', reason: `${name} didn't answer in time.`, stopped };
   }
   const rows = answered.flatMap((list) => list.filter((r) => r.id === 'github'));

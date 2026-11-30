@@ -104,7 +104,11 @@ test('the GitHub row shows what answered, and is not running only when neither p
   let r = one('github', { answers: live });
   assert.deepStrictEqual([r.state, r.line], ['connected', 'Signed in as lee']);
   r = one('github', { answers: { pullRequests: { error: 'timeout' }, repos: { error: 'notRunning' } } });
-  assert.deepStrictEqual([r.state, r.line], ['notRunning', "Pull Requests isn't running."]);
+  assert.deepStrictEqual([r.state, r.line], ['notRunning', "Repos isn't running."]);
+  r = one('github', { answers: { pullRequests: { error: 'notRunning' }, repos: { error: 'timeout' } } });
+  assert.strictEqual(r.line, "Pull Requests isn't running.");
+  r = one('github', { answers: { pullRequests: { error: 'notRunning' }, repos: { error: 'notRunning' } } });
+  assert.strictEqual(r.line, "Pull Requests isn't running.");
   r = one('github', { answers: { pullRequests: { error: 'timeout' }, repos: { error: 'timeout' } } });
   assert.deepStrictEqual([r.state, r.line, r.reason], ['unchecked', 'Not checked yet', "Pull Requests didn't answer in time."]);
   r = one('github', { answers: { repos: { error: 'notRunning' } } });
