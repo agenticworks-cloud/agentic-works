@@ -9,8 +9,9 @@
 // (chirp.cancelSignIn), and is never logged. A key or token a page sends goes to the command only: nothing posted holds
 // one, and only a message's type and an error's text are logged, under the page's name (`label`).
 //
-// With `again` (the Connections page, docs/notes/110-connections.md call 29): Teams' and Jira's Sign In, when a tools
-// row keeps the part's token file (<part>.signIn.tokenFile), run the part's own refresh first (chirp.refresh,
+// With `again` (the Connections page, docs/notes/110-connections.md call 29): Teams' and Jira's controls show their own
+// Sign In even when a tools row keeps the part's token file (<part>.signIn.tokenFile): the tool's Connect stays in the
+// page's tools row, not in the control. That Sign In, with such a row, runs the part's own refresh first (chirp.refresh,
 // jay.refresh); then, if the part is still signed out (chirp.signedIn, jay.signedIn) AGAIN_MS later, the tool's sign-in,
 // even when the tool's check passes. Without such a row, the Sign In is Get started's. And the Teams code shows whenever
 // one waits (chirp.signInCodeWaiting), whoever started the sign-in.
@@ -113,11 +114,14 @@ class SignInActions {
     const userSite = (jira.inspect('site') || {}).globalValue;
     const jiraSite = str(userSite) || str(c && c.jira && c.jira.site);
     const saved = this.email();
+    // the tools row keeping Teams' or Jira's token file, which Get started's control shows in place of its Sign In;
+    // with `again`, none: the control's own Sign In shows (signInAgain), and the tool's Connect stays in the tools row
+    const rowId = (section) => (this.again ? '' : this.rowFor(section));
     return {
       claude: { companyGateway: gwName, keyCommand: !!(c && c.gateway && c.gateway.keyCommand), keyRunning: this.waits.key > 0, refused: this.refusal() },
       github: { logins: [...this.logins], running: !!gh, phase: gh ? gh.phase : '', code: gh && gh.code ? { ...gh.code } : null, note: this.notes.github },
-      teams: { rowId: this.rowFor('teams'), note: teamsSigned ? '' : this.notes.teams, code: teamsCode ? { ...teamsCode } : null },
-      jira: { rowId: this.rowFor('jira'), site: jiraSite, email: saved || str(c && c.jira && c.jira.email), form: !(typeof jiraFile === 'string' && jiraFile) },
+      teams: { rowId: rowId('teams'), note: teamsSigned ? '' : this.notes.teams, code: teamsCode ? { ...teamsCode } : null },
+      jira: { rowId: rowId('jira'), site: jiraSite, email: saved || str(c && c.jira && c.jira.email), form: !(typeof jiraFile === 'string' && jiraFile) },
     };
   }
 

@@ -3,7 +3,8 @@
 // started: the command and its one panel; the asks of the parts' <prefix>.connectionState, faked in ui.commands, on a
 // fake clock and fake timers; Check all; the parts' change signals; the page's messages, of which it takes only those
 // for what it drew; and Teams' and Jira's Sign In with a token file a tools row keeps. HOME is a throwaway folder, and
-// Tools and gh are fakes: nothing here reaches the real home. The page itself is test/connectionsPage.test.js's.
+// Tools and gh are fakes: nothing here reaches the real home. The page itself is test/connectionsPage.test.js's; a few
+// tests here run it too (jsdom from parts/agents), joined to its panel, where what matters is the two together.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -15,6 +16,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-connections-ho
 temps.push(home);
 process.env.HOME = home;   // before anything reads os.homedir(): the company's skills, Get started's request file
 
+const { JSDOM, VirtualConsole } = require(require.resolve('jsdom', { paths: [path.join(__dirname, '..', 'parts', 'agents')] }));
 const stub = require('./vscodeStub');
 const { fakeSpawn } = require('./fakeGh');
 const { LOGIN_ARGS } = require('../src/githubSignIn');
@@ -185,6 +187,28 @@ function fakeTools() {
     return t;
   };
   return { made, makeTools };
+}
+
+// The page itself (src/connectionsPage.js) in a DOM, joined to its panel as VS Code joins them: what the page posts goes
+// to the host (panel.receive), and sync() hands the page, once settled, what the host has posted since
+function livePage(panel) {
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', (e) => { throw new Error('PAGE SCRIPT ERROR: ' + ((e.detail && e.detail.message) || e.message)); });
+  const html = panel.webview.html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+  const dom = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(w) {
+    w.acquireVsCodeApi = () => ({ postMessage: (m) => { panel.receive(JSON.parse(JSON.stringify(m))); } });
+  } });
+  const w = dom.window, d = w.document;
+  const shown = (el) => { for (let e = el; e && e !== d.body; e = e.parentElement) if (e.hidden) return false; return true; };
+  let given = 0;
+  return {
+    sync: async () => {
+      await settle();
+      while (given < panel.posted.length) w.dispatchEvent(new w.MessageEvent('message', { data: panel.posted[given++] }));
+    },
+    row: (id) => d.querySelector(`.step[data-id="${id}"]`),
+    button: (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent === text && shown(b)),
+  };
 }
 
 // Agentic Works activated with a company file (ACME, or none), its first start and Get started done (so neither opens
@@ -446,7 +470,7 @@ test("Jira's Sign In with a token file refreshes first, then signs in with the t
   const p = await s.open();
   const t = s.tools();
   let st = await s.stateOf();
-  assert.strictEqual(st.controls.jira.rowId, 'acme365', "the tool keeps Jira's token file");
+  assert.strictEqual(st.controls.jira.rowId, '', "the tool keeps Jira's token file, and Jira's control shows its own Sign In");
   assert.strictEqual(st.rows.find((r) => r.id === 'jira').details.does, "Refreshes Jira, then runs Acme 365's sign-in if Jira is still signed out.");
   t.set('acme365', { state: 'connected', checkedAt: NOW });   // the tool's check passes; Jira is signed out all the same
   await p.receive({ type: 'jiraSignIn' });
@@ -491,6 +515,43 @@ test("Jira's Sign In with a token file refreshes first, then signs in with the t
   await n.time.advance(5000);
   assert.deepStrictEqual([own, n.toolCalls('connect')], [['jay.signIn'], []]);
   await n.extension.deactivate();
+});
+
+test("with a tools row keeping their token files, Teams and Jira show their own Sign In on the page; Get started keeps the tool's row", async () => {
+  const s = await pageSetup({ config: { 'teams.signIn.tokenFile': TOKEN_FILE, 'jira.signIn.tokenFile': TOKEN_FILE } });
+  const ran = [];
+  for (const id of ['chirp.refresh', 'jay.refresh', 'chirp.signIn', 'jay.signIn']) s.ui.commands[id] = () => { ran.push(id); };
+  s.parts.answers.teams = { rows: [{ id: 'teams', state: 'signedOut', asOf: NOW }] };
+  s.parts.answers.jira = { rows: [{ id: 'jira', state: 'signedOut', asOf: NOW }] };
+  const panel = await s.open();
+  const st = await s.stateOf();
+  assert.deepStrictEqual([st.controls.teams.rowId, st.controls.jira.rowId], ['', ''], 'no tools row in their controls');
+  // the page itself: each shows its own Sign In, and the tool's Connect stays in the tools row
+  const page = livePage(panel);
+  await page.sync();
+  for (const id of ['teams', 'jira']) assert.strictEqual(page.row(id).querySelectorAll('.tool').length, 0, `no tool's row in ${id}'s`);
+  assert.ok(page.button(page.row('tools'), 'Connect'), "the tool's own Connect, in the tools row");
+  page.button(page.row('teams'), 'Sign In to Teams').click();
+  await settle();
+  assert.deepStrictEqual([ran, s.toolCalls('connect')], [['chirp.refresh'], []], "Teams' Sign In: its refresh first");
+  await s.time.advance(5000);
+  assert.deepStrictEqual(s.toolCalls('connect'), [['connectMcpTool', 'acme365']], "5 s on, still signed out: the tool's sign-in");
+  page.button(page.row('jira'), 'Sign In').click();
+  await settle();
+  assert.deepStrictEqual(ran, ['chirp.refresh', 'jay.refresh'], "Jira's: its refresh first");
+  await s.time.advance(5000);
+  assert.deepStrictEqual(s.toolCalls('connect'), [['connectMcpTool', 'acme365'], ['connectMcpTool', 'acme365']], 'then the tool\'s');
+  page.button(page.row('tools'), 'Connect').click();
+  await settle();
+  assert.strictEqual(s.toolCalls('connect').length, 3, "the tools row's Connect signs the tool in at once");
+  // Get started, in the same window, keeps the tool's row in its Teams and Jira steps
+  await s.run('agenticWorks.getStarted');
+  const getStarted = s.ui.panels.find((x) => x.viewType === 'agenticWorks.getStarted');
+  await getStarted.receive({ type: 'ready' });
+  await settle();
+  const gs = getStarted.posted.filter((m) => m.type === 'state').pop().state;
+  assert.deepStrictEqual([gs.teams.rowId, gs.jira.rowId], ['acme365', 'acme365']);
+  await s.extension.deactivate();
 });
 
 test('once closed, the page asks nothing', async () => {
@@ -581,7 +642,7 @@ test('closed while a Teams sign-in waits, and opened again, the row still waits,
 
 test('a part switched on while the page is open is asked; one switched off goes, with its answer', async () => {
   const s = await pageSetup();
-  await s.open();
+  const page = livePage(await s.open());
   const accounts = async () => (await s.row('github')).accounts.map((a) => `${a.login} · ${a.via}`);
   assert.deepStrictEqual(await accounts(), ['lee · gh', 'mina · vscode']);
   await setEnabled(s.ui, 'repos', false);
@@ -592,6 +653,8 @@ test('a part switched on while the page is open is asked; one switched off goes,
   // switched on and still starting: it isn't running until it has started, and is asked then
   await setEnabled(s.ui, 'teams', false);
   assert.strictEqual(await s.row('teams'), undefined, 'off: no row');
+  await page.sync();
+  assert.strictEqual(page.row('teams'), null, 'none on the page either');
   let started;
   fake.parts.teams = { activate: () => new Promise((r) => { started = r; }) };
   await setEnabled(s.ui, 'teams', true);
@@ -599,11 +662,14 @@ test('a part switched on while the page is open is asked; one switched off goes,
   started();
   await settle();
   assert.deepStrictEqual([(await s.row('teams')).line, s.parts.of('teams').length], ['Signed in as lee@acme.example', 2]);
-  // one that failed to start: it isn't running, and is not asked
+  // one that failed to start: turned on, it keeps its row, which isn't running, has no buttons, and is not asked
   await setEnabled(s.ui, 'jira', false);
   fake.parts.jira = { activate: () => { throw new Error('boom'); } };
   await setEnabled(s.ui, 'jira', true);
-  assert.deepStrictEqual([(await s.row('jira')).line, s.parts.of('jira').length], ["Jira & Confluence isn't running.", 1]);
+  const jira = await s.row('jira');
+  assert.deepStrictEqual([jira.state, jira.line, s.parts.of('jira').length], ['notRunning', "Jira & Confluence isn't running.", 1]);
+  await page.sync();
+  assert.deepStrictEqual([!!page.row('jira'), page.row('jira').querySelectorAll('button').length], [true, 0], 'its row, with no buttons');
   await s.extension.deactivate();
 });
 

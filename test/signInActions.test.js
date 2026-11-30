@@ -80,6 +80,31 @@ test('dispose stops a running Teams code helper', async () => {
   assert.strictEqual(stops.length, 1);
 });
 
+test("with again (the Connections page), a tools row keeping Teams' and Jira's token files isn't in their controls: their own Sign In shows, and runs the part's refresh, then the tool's sign-in", async () => {
+  const TOKEN_FILE = '/home/lee/.acme-365-token.json';
+  const f = fakes();
+  f.agenticWorks.hasTools = () => true;
+  f.agenticWorks.toolsNow = () => ({ rowForTokenFile: (file) => (file === TOKEN_FILE ? 'acme365' : null) });
+  const signIns = [];
+  f.agenticWorks.toolSignIn = async (section, fallback, opts) => { signIns.push([section, fallback, opts.force]); };
+  f.vscode.workspace.getConfiguration = () => ({ get: (k, d) => (k === 'signIn.tokenFile' ? TOKEN_FILE : d), inspect: () => ({}) });
+  const waits = [];
+  const timers = { set: (fn, ms) => { waits.push({ fn, ms }); return waits.length; }, clear: () => {} };
+  const { a } = actions(f, { again: true, timers });
+  const page = a.state();
+  const getStarted = actions(f).a.state();
+  assert.deepStrictEqual([page.teams.rowId, page.jira.rowId], ['', ''], 'the Connections page: no tools row in either');
+  assert.strictEqual(page.jira.form, false, 'nor a Jira form, with a token file: its Sign In shows');
+  assert.deepStrictEqual([getStarted.teams.rowId, getStarted.jira.rowId], ['acme365', 'acme365'], "Get started: the tool's row");
+  // the Sign In they show
+  await a.handle({ type: 'teamsSignIn' });
+  await a.handle({ type: 'jiraSignIn' });
+  assert.deepStrictEqual([f.calls.map((c) => c[0]), waits.map((w) => w.ms), signIns], [['chirp.refresh', 'jay.refresh'], [5000, 5000], []]);
+  for (const w of waits) w.fn();
+  await tick();
+  assert.deepStrictEqual(signIns, [['teams', 'chirp.signIn', true], ['jira', 'jay.signIn', true]], "still signed out: the tool's sign-in");
+});
+
 (async () => {
   let failed = 0;
   for (const { name, fn } of tests) {
