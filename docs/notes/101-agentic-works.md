@@ -1003,7 +1003,7 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   - *Where it shows:* the Agents part, wherever the kind's badge is (the New Claude Tab buttons, the + menu, the
     footer, the tab strip), as a mask of the light file tinted with the theme's text colour (a vendor's glyph keeps
     its own tint); the editor tabs and the past-sessions list get the light and dark files as they are.
-- **The company's mark on the AI activity bar — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "for
+- **The company's mark on the AI activity bar — Built (1.1.21)** *(Sean, 2026-11-29: "for
   [his company's] installer, can we change the perch icon on activity bar to [his company's] icon?")*.
   - *The file:* `icons.ai`, beside `claude` and `codex`: one file or `{ light, dark }`, an `.svg` only, since it is
     copied over an `.svg` file. A bad entry is dropped with a note, as theirs is.
@@ -1018,7 +1018,7 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     its first start shows the bird, and the mark comes back from the next. *(the approach Sean approved, 2026-11-29)*
   - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
     the light one is copied.
-- **Teams and Jira in outline on the Activity Bar — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "the
+- **Teams and Jira in outline on the Activity Bar — Built (1.1.21)** *(Sean, 2026-11-29: "the
   teams icon in activity bar, can we just do 2 persons, outline draw like other icons in activity bar, no fill inside?
   remove the T."; for Jira, "can we also do outlined 3 arrows? if it's risky legally, do 2 arrows")*.
   - *Teams:* two people, the one behind shorter, as in the Teams logo (Sean: "can we do right person a little
@@ -1027,7 +1027,7 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     not to alter its logos or make one that resembles them, so it has two.
   - *How they're drawn:* lines 1.5 wide in the theme's colour on a 24 square, nothing filled in, like VS Code's own
     icons; each part's manifest test checks that. Sean picked both in a throwaway VS Code.
-- **/tmp without asking — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "/tmp folder should be allowed
+- **/tmp without asking — Built (1.1.21)** *(Sean, 2026-11-29: "/tmp folder should be allowed
   without asking, right? where can i say that? can it be installed from the installers?")*. Claude tabs read, edit
   and create files in /tmp's folders without a card, as in a Repos workspace's folders. Files directly in /tmp, its
   dot folders, and commands in a tab working there still ask, and a link in it counts where it leads. A setting,
@@ -1197,6 +1197,23 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     another tab active, and does once its own is; the existing lock test's groups name their active tab, as VS Code's
     do. `make test` passes. Both changes ran in Sean's own window before the release, put in by hand.
   - **Also in this release:** note 108, a design for what agent tabs may do without asking, per folder (not built).
+- **Per-folder permissions for Claude tabs, and works2's side bar and tabs — Built (1.1.21).** *(Sean, 2026-11-29:
+  "can we rather release works and start from installing new version?")*
+  - **Permissions** ([note 108](108-permissions.md), stage 1, PR #4). A shield on each workspace line in the Repos side
+    bar opens that workspace's Permissions tab, one switch per kind of action; what the switches allow, a Claude tab
+    does without asking, and writes a line in the chat in place of a card. Since PR #4: a search of home asks, and a
+    search naming no folder is judged as one of the tab's own folder; a file tool's write in a repository's dot
+    folders asks; and /tmp's folders (*/tmp without asking*, above).
+  - **The side bar and tabs** (works2). The Agents side bar is titled AI, with no Stop or Sessions… on its title bar,
+    and each Claude backend keeps its own model and effort. Repos uses VS Code's own folder icons, a workspace's
+    Remove leads its row, and Hide Owner shows an open eye. A repo's tab is named for the repo alone, with its path and
+    branch on a line under the name, and reads again what it shows once that is over a minute old. The PRs part says
+    "waiting for GitHub" while GitHub works out a PR's merge state.
+  - **Also in this release:** the company's mark on the AI activity bar, Teams and Jira in outline, and /tmp without
+    asking (their entries, above); the installer hides the panel's Debug Console tab with the icons; note 109, a
+    design for a repo tab's branch and its commits (not built).
+  - **Checked.** `make test` and the installer's tests pass on the release commit. The code ran in Sean's own window
+    before the release, put in by hand.
 - **Its own icon, and on the Marketplace — Built (1.1.18).** *(Sean, 2026-11-29: "publish it"; of four drafts, "B")*
   The Marketplace refused 1.1.17: "The extension icon is too similar to an existing icon". Agentic Works used the
   Agents part's icon, which is Perch's, and Perch is listed there already.
