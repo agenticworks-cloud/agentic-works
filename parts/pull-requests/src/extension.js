@@ -82,6 +82,7 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('kestrel.watch', (url) => { if (sync.watch(url)) poller.kick(); }),
     // A repo's tab asks these (note 106): internal, as perch.insertText is, so not in package.json.
     vscode.commands.registerCommand('kestrel.repoPulls', (spec) => repoView.repoPulls(spec)),
+    vscode.commands.registerCommand('kestrel.repoBases', (spec) => repoView.repoBases(spec)),
     vscode.commands.registerCommand('kestrel.pullPage', (spec) => repoView.pullPage(spec)),
     vscode.commands.registerCommand('kestrel.pullAct', (spec) => repoView.pullAct(spec)),
     vscode.commands.registerCommand('kestrel.openPullChat', (spec) => repoView.openPullChat(spec)),

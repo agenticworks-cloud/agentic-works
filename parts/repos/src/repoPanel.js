@@ -1,12 +1,20 @@
 'use strict';
 // A repo's tab (note 106, "The buttons and the panel"): one per repo, where a file would open and never among the
-// chats. It reads the repo's open PRs and one PR's page from the PRs part, through that part's commands, cleans
-// GitHub's text (clean.js) and draws them with media/repo.js. The page says what was clicked; the host acts on the PR
-// it last drew. After a reload VS Code hands back what the page saved: the host takes the repo's name and a PR's number
-// from it, each checked to be just that, and reads with the account it kept for the repo. Nothing else is used.
+// chats. It is on a branch (note 109, "The tab's branch"), settled as it opens (repoBranch.js) and kept per repo once
+// picked (branchStore.js). It reads the open PRs into that branch and one PR's page from the PRs part, through that
+// part's commands, cleans GitHub's text (clean.js) and draws them with media/repo.js. The page says what was clicked;
+// the host acts on the PR it last drew, and picks only a branch it offered. After a reload VS Code hands back what the
+// page saved: the host takes the repo's name and a PR's number or a commit's hash from it, each checked to be just
+// that, and reads with the account it kept for the repo. Nothing else is used. A PR's or a commit's page, once drawn,
+// is written to a file for the chat (pageFiles.js; note 109, "What the chat is told"), named while its tab is the one
+// last in front, on screen and on that page; the Agents part is told whenever that changes.
 const crypto = require('crypto');
 const { cleanHtml } = require('./clean');
 const { branchOf } = require('./localRepos');
+const { wordsOf, encodePath } = require('./github');
+const { readCommits, readCommit, isSha } = require('./repoCommits');
+const { pageName, commitText, pullText } = require('./pageFiles');
+const repoBranch = require('./repoBranch');
 
 const VIEW_TYPE = 'gannet.repo';
 const KEY = 'gannet.repoTabs.v1';   // { [repo in lower case]: account }, for the tabs that come back after a reload
@@ -17,15 +25,22 @@ const FRESH_MS = 60 * 1000;   // ← PRs reads the list again when the last read
 const SETTLE_MS = 10 * 1000;   // ← how soon a tab reads again a PR whose merge state GitHub has not yet worked out
 const SETTLE_TRIES = 3;        // ← how many times running; then it is read by the minute
 const LIST = Object.freeze({ kind: 'list' });
+const COMMITS = Object.freeze({ kind: 'commits' });
 const READING = Object.freeze({ kind: 'reading' });
 const NOT_RUNNING = Object.freeze({ kind: 'notRunning', message: 'The PRs part is not running.' });
 const NO_ACCOUNT = Object.freeze({ kind: 'other', message: "Open this repo's panel again from Repos or the PRs panel." });
 const GONE = Object.freeze({ ok: false, notRunning: true, error: NOT_RUNNING });
+// what an answer of the PRs part's holds for the tab to read it
+const HAS_PULLS = (r) => Array.isArray(r.pulls);
+const HAS_PAGE = (r) => !!r.page && typeof r.page === 'object';
+const HAS_BASES = (r) => Array.isArray(r.bases);
+// what the row of links names as shown, for each want that is a list; a page has its own back link instead
+const SHOWN = Object.freeze({ list: 'prs', commits: 'commits' });
 
 const isRepo = (r) => typeof r === 'string' && REPO.test(r);
 const isAccount = (a) => typeof a === 'string' && ACCOUNT.test(a);
 const isNumber = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_NUMBER;
-const sameWant = (a, b) => a.kind === b.kind && a.number === b.number;
+const sameWant = (a, b) => a.kind === b.kind && a.number === b.number && a.sha === b.sha;
 const nameOf = (repo) => repo.slice(repo.indexOf('/') + 1);   // widgets, of acme/widgets
 
 /**
@@ -78,16 +93,23 @@ function errorOf(e) {
  * @param o.extensionUri    the Repos part's folder, for media/
  * @param o.workspaceState  where the account each tab reads with is kept, for after a reload
  * @param o.local           the checkouts (createLocalRepos), for the header's place and the copy chooser
+ * @param o.clientFor       login → the Repos part's GitHub client (github.js): the repo's branches, read for the tab
+ * @param o.branches        the branch kept for each repo (createBranchStore): { get(repo), set(repo, branch) }
+ * @param o.pages           the pages' files for the chat (createPageFiles): { write(name, text) }; without it, none
  * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part to start
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  * @param o.settleMs        how soon a PR whose merge state GitHub has not yet worked out is read again
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
   const tabs = new Map();   // repo in lower case → its tab
   let stopped = false;
+  let front = null;   // the tab last in front (note 109, call 25), until it closes
+  let told = null;    // the path the Agents part was last told of, or null for none
+  // the PRs part's switch: while it is off, where open PRs go is neither asked nor waited for (note 109, call 17)
+  const prsOn = () => vscode.workspace.getConfiguration('agenticWorks').get('pullRequests.enabled', true) !== false;
 
   const kept = () => { const v = workspaceState && workspaceState.get(KEY); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
   const save = (all) => { if (workspaceState) Promise.resolve(workspaceState.update(KEY, Object.keys(all).length ? all : undefined)).catch(() => {}); };
@@ -131,21 +153,64 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     return { repo: tab.repo, place: dir ? [dir, branchOf(dir)].filter(Boolean).join(' · ') : 'only on GitHub', copies, copy };
   }
 
-  function draw(tab, body) {
-    if (tab.disposed) return;
-    tab.view = { header: headerOf(tab), body };
-    try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view })).catch(() => {}); } catch (_) { /* closing */ }
+  /** The page for the chat: the file of the tab last in front, while it is open, on screen and on a page with its file. */
+  function activePageFile() {
+    const tab = front;
+    if (!tab || tab.disposed || !tab.panel.visible || !tab.pageFile) return null;
+    return { path: tab.pageFile.path, label: tab.pageFile.label };
   }
 
-  /** The PRs part's answer, or GONE when the part is not there. An answer the tab cannot read is as good as none. */
-  async function ask(id, spec, pull) {
+  /** The Agents part told (perch.frontChanged) when what activePageFile() answers has changed; a refusal is ignored. */
+  function tell() {
+    const now = activePageFile();
+    const file = now ? now.path : null;
+    if (file === told) return;
+    told = file;
+    try { Promise.resolve(vscode.commands.executeCommand('perch.frontChanged')).catch(() => {}); } catch (_) { /* no one to tell */ }
+  }
+
+  /**
+   * What the tab wants, and on a list the row of links with the tab's branch and what it offers, over `body`. What is
+   * no page drops the page's file: a move draws reading… or a list at once, so leaving a page drops it then.
+   */
+  function draw(tab, body) {
+    if (tab.disposed) return;
+    if (body.kind !== 'pull' && body.kind !== 'commit') tab.pageFile = null;
+    const want = { ...tab.want };
+    const shown = SHOWN[want.kind];
+    tab.view = { header: headerOf(tab), links: shown ? { shown, branch: tab.branch, choices: tab.choices } : null, want, body };
+    try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view })).catch(() => {}); } catch (_) { /* closing */ }
+    tell();
+  }
+
+  /**
+   * A page just drawn, written for the chat from what was drawn (pageFiles.js), so nothing is asked again; past the
+   * reading's live(). A commit's file is named from the hash GitHub gave, not the one asked for, which may be short,
+   * and only for what is a hash. A file that cannot be written leaves no page named.
+   */
+  function writePage(tab, want, body) {
+    const commit = body.kind === 'commit';
+    const page = commit ? { kind: 'commit', sha: body.commit && body.commit.sha } : want;
+    let file = null;
+    if (pages && (!commit || isSha(page.sha))) {
+      try {
+        file = pages.write(pageName(tab.repo, page), commit
+          ? commitText({ repo: tab.repo, branch: body.branch, commit: body.commit, pr: body.pr }) : pullText({ repo: tab.repo, page: body.page }));
+      } catch (_) { /* no file */ }
+    }
+    tab.pageFile = typeof file === 'string' ? { path: file, label: commit ? 'commit' : 'PR' } : null;
+    tell();
+  }
+
+  /** The PRs part's answer, or GONE when the part is not there. An answer the tab cannot read (`shape` says) is as good as none. */
+  async function ask(id, spec, shape) {
     let r;
     try { r = await vscode.commands.executeCommand(id, spec); } catch (e) {
       const message = String((e && e.message) || e);
       return message.includes(`command '${id}' not found`) ? GONE : { ok: false, error: { kind: 'other', message } };
     }
     if (r && r.ok === false && r.error && typeof r.error === 'object') return { ok: false, error: errorOf(r.error) };
-    if (r && r.ok === true && (pull ? r.page && typeof r.page === 'object' : Array.isArray(r.pulls))) return r;
+    if (r && r.ok === true && shape(r)) return r;
     return GONE;
   }
 
@@ -153,10 +218,39 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
   const busyFor = (tab, number) => (tab.acting && tab.acting.number === number ? tab.acting.words : null);
 
   /**
-   * Reads what `want` names and draws it, unless a later request came first. `reading…` stands while the tab changes
-   * what it shows; reading what it shows keeps that until the answer. waitMs: how long to wait for the PRs part.
+   * The tab's branch settled for a reading (repoBranch.js): where open PRs go, asked of the PRs part while it is
+   * switched on, then what GitHub says of the repo's branches. `askWaiting` is the reading's own ask, waiting for the PRs
+   * part within the reading's one wait; `live`, whether the reading is still the tab's latest. False once it is not,
+   * and then nothing is kept.
    */
-  async function read(tab, want, waitMs = 0) {
+  async function settleBranch(tab, askWaiting, live) {
+    let bases = null;   // unread: the PRs part switched off, not running, or failing
+    if (prsOn()) {
+      const r = await askWaiting('kestrel.repoBases', { repo: tab.repo, account: tab.account }, HAS_BASES);
+      if (!live()) return false;
+      if (r.ok) bases = r.bases;
+    }
+    const s = await repoBranch.settle({
+      client: clientFor(tab.account), repo: tab.repo, account: tab.account, kept: branches.get(tab.repo), current: tab.branch, bases,
+    });
+    if (!live()) return false;
+    tab.branch = s.branch;
+    tab.missing = s.missing;
+    tab.choices = s.choices;
+    tab.branchError = s.branch ? null : s.error || wordsOf(null, { repo: tab.repo, account: tab.account });
+    tab.settled = true;
+    if (tab.missing) tab.list = tab.commits = null;   // the PRs and commits of a branch GitHub no longer has
+    return true;
+  }
+
+  /**
+   * Reads what `want` names and draws it, unless a later request came first. `reading…` stands while the tab changes
+   * what it shows; reading what it shows keeps that until the answer. With `settle`, as on a tab's first reading, the
+   * tab's branch is settled first (settleBranch). The list is the open PRs into the branch; with none, the reason; with
+   * one GitHub no longer has, that, and nothing read. waitMs: how long to wait for the PRs part, one wait for the whole
+   * reading.
+   */
+  async function read(tab, want, { waitMs = 0, settle = false } = {}) {
     tab.reading++;
     try {
       const seq = ++tab.seq;
@@ -165,28 +259,101 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
       if (moved) tab.settles = 0;
       if (!tab.account) { draw(tab, { kind: 'error', error: NO_ACCOUNT }); return; }
       if (moved || !tab.view) draw(tab, READING);
-      const pull = want.kind === 'pull';
-      const id = pull ? 'kestrel.pullPage' : 'kestrel.repoPulls';
-      const spec = pull ? { repo: tab.repo, number: want.number, account: tab.account } : { repo: tab.repo, account: tab.account };
       const live = () => seq === tab.seq && !tab.disposed && !stopped;
-      let r = await ask(id, spec, pull);
-      for (let left = waitMs; r.notRunning && left > 0 && live(); left -= step) {
-        await new Promise((resolve) => { const t = setTimeout(resolve, step); if (t.unref) t.unref(); });
-        if (live()) r = await ask(id, spec, pull);
+      let left = waitMs;
+      // the PRs part's answer, asked again while the part is not running, for as long as the reading's wait has left
+      const askWaiting = async (id, spec, shape) => {
+        let r = await ask(id, spec, shape);
+        for (; r.notRunning && left > 0 && live(); left -= step) {
+          await new Promise((resolve) => { const t = setTimeout(resolve, step); if (t.unref) t.unref(); });
+          if (live()) r = await ask(id, spec, shape);
+        }
+        return r;
+      };
+      // a first reading cut short by a later one leaves the settling to that one
+      if ((settle || !tab.settled) && !(await settleBranch(tab, askWaiting, live))) return;
+      const pull = want.kind === 'pull';
+      const commit = want.kind === 'commit';   // a page, like a PR's: of no branch's list
+      const branch = tab.branch;
+      let body;
+      let settling = false;
+      if (!pull && !commit && !branch) body = { kind: 'error', error: tab.branchError };
+      else if (!pull && !commit && tab.missing) body = { kind: 'missing', branch };
+      else if (commit) {
+        const r = await readCommit({ client: clientFor(tab.account), repo: tab.repo, account: tab.account, branch, sha: want.sha });
+        if (!live()) return;
+        body = r.ok ? { kind: 'commit', commit: r.commit, pr: r.pr, branch, login: tab.account } : { kind: 'error', error: r.error, sha: want.sha };
+      } else if (want.kind === 'commits') {
+        // read by this part, with the tab's account: it works with the PRs part off
+        const r = await readCommits({ client: clientFor(tab.account), repo: tab.repo, account: tab.account, branch });
+        if (!live()) return;
+        if (r.ok) {
+          body = { kind: 'commits', commits: r.commits, full: r.full, login: tab.account, branch };
+          tab.commits = { body, at: Date.now() };
+        } else if (r.missing) {   // as settling a missing branch: both views say so
+          tab.missing = true;
+          tab.list = tab.commits = null;
+          body = { kind: 'missing', branch };
+        } else body = { kind: 'error', error: r.error };
+      } else {
+        const r = pull
+          ? await askWaiting('kestrel.pullPage', { repo: tab.repo, number: want.number, account: tab.account }, HAS_PAGE)
+          : await askWaiting('kestrel.repoPulls', { repo: tab.repo, account: tab.account, base: branch }, HAS_PULLS);
+        if (!live()) return;
+        settling = settlingIn(r, pull);
+        if (!r.ok) body = pull ? { kind: 'error', error: r.error, number: want.number } : { kind: 'error', error: r.error };
+        else if (pull) body = { kind: 'pull', page: cleanPage(r.page), login: tab.account, busy: busyFor(tab, want.number) };
+        else {
+          const pulls = r.pulls.filter((x) => x && typeof x === 'object');
+          body = { kind: 'list', pulls, total: Number.isFinite(r.total) ? r.total : pulls.length, login: tab.account, branch };
+          tab.list = { body, at: Date.now(), settling };
+        }
       }
-      if (!live()) return;
       tab.readAt = Date.now();
-      const settling = settlingIn(r, pull);
-      if (!r.ok) draw(tab, pull ? { kind: 'error', error: r.error, number: want.number } : { kind: 'error', error: r.error });
-      else if (pull) draw(tab, { kind: 'pull', page: cleanPage(r.page), login: tab.account, busy: busyFor(tab, want.number) });
-      else {
-        const pulls = r.pulls.filter((x) => x && typeof x === 'object');
-        const body = { kind: 'list', pulls, total: Number.isFinite(r.total) ? r.total : pulls.length, login: tab.account };
-        tab.list = { body, at: Date.now(), settling };
-        draw(tab, body);
-      }
+      draw(tab, body);
+      if (body.kind === 'pull' || body.kind === 'commit') writePage(tab, want, body);
       settleNext(tab, settling);
     } catch (_) { /* a reading never breaks the tab */ } finally { tab.reading--; }
+  }
+
+  /**
+   * A branch picked, on the chooser or by Another branch…: kept for the repo, and the PRs into it read with the branch
+   * settled again. A file that cannot be written leaves the pick to this tab alone, and nothing is shown for it. At
+   * once, reading… under the pick's name, which joins what the chooser offers so that it shows the pick: the other
+   * branch's PRs never stand under it. Nothing is awaited before the reading, whose seq drops any reading out.
+   */
+  function pickBranch(tab, name) {
+    tab.branch = name;
+    tab.missing = false;
+    tab.branchError = null;
+    tab.list = tab.commits = null;
+    tab.settles = 0;
+    if (!tab.choices.some((c) => c.name === name)) tab.choices = [...tab.choices, { name, count: 0 }];
+    branches.set(tab.repo, name);
+    const want = tab.want.kind === 'commits' ? COMMITS : LIST;
+    tab.want = want;
+    draw(tab, READING);
+    return read(tab, want, { settle: true });
+  }
+
+  /**
+   * Another branch…: VS Code's quick pick over the repo's branches on GitHub, busy while they are read. When they
+   * cannot be read it holds one line saying why, and picking that changes nothing; nor does picking none.
+   */
+  async function otherBranch(tab) {
+    if (!tab.account) return;
+    const { repo, account } = tab;
+    const [owner, name] = repo.split('/');
+    const failed = { label: `Couldn't read ${repo}'s branches` };
+    const items = (async () => {
+      try { return (await clientFor(account).listBranches(owner, name)).map((b) => ({ label: b })); } catch (e) {
+        failed.detail = wordsOf(e, { repo, account }).message;
+        return [failed];
+      }
+    })();
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: `Which branch of ${repo}?` });
+    if (stopped || tab.disposed || !picked || picked === failed) return;
+    await pickBranch(tab, picked.label);   // a name listBranches gave, so a branch
   }
 
   /**
@@ -215,6 +382,14 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     if (stopped || tab.disposed || !tab.panel.visible || tab.acting || tab.reading || tab.readAt === null) return;
     if (tab.settleDue || Date.now() - tab.readAt > FRESH_MS) read(tab, tab.want);
   }
+
+  /**
+   * A list read before, when it may be drawn in place of a reading: under a minute old, with no PR on it GitHub was
+   * still working out, and of the branch the tab is on, which GitHub still has. Whatever moves the tab off a branch
+   * drops it as well, as a pick does; it checks for itself all the same.
+   */
+  const fresh = (tab, cached) => !!cached && !cached.settling && Date.now() - cached.at <= FRESH_MS
+    && cached.body.branch === tab.branch && !tab.missing;
 
   /** The PR on screen, for the reason link and its chat: the one drawn, never one a message names. */
   const shownPull = (tab) => (tab.view && tab.view.body.kind === 'pull' && tab.want.kind === 'pull' ? tab.want.number : null);
@@ -245,12 +420,20 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     if (u.protocol === 'https:') await vscode.env.openExternal(vscode.Uri.parse(u.href));
   }
 
+  /** The repo, the PR on screen, or the open PRs into the tab's branch, on GitHub. */
   function githubUrl(tab, what) {
     const base = `https://github.com/${tab.repo}`;
     if (what === 'repo') return base;
-    if (what === 'pulls') return `${base}/pulls`;
+    if (what === 'pulls') return tab.branch ? `${base}/pulls?q=${encodeURIComponent(`is:pr is:open base:${tab.branch}`)}` : `${base}/pulls`;
+    if (what === 'commits' && tab.branch) return `${base}/commits/${encodePath(tab.branch)}`;
     if (what === 'pull' && tab.want.kind === 'pull') return `${base}/pull/${tab.want.number}`;
+    if (what === 'commit' && tab.want.kind === 'commit' && isSha(tab.want.sha)) return `${base}/commit/${tab.want.sha}`;
     return null;
+  }
+
+  /** The list or the commits as last read while it is fresh (← PRs, Commits), else read again. */
+  async function show(tab, want, cached) {
+    if (fresh(tab, cached)) { tab.seq++; tab.want = want; tab.readAt = cached.at; settleNext(tab, false); draw(tab, cached.body); } else await read(tab, want);
   }
 
   async function onMessage(tab, m) {
@@ -258,13 +441,15 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     try {
       switch (m.type) {
         case 'ready': if (tab.view) draw(tab, tab.view.body); else await read(tab, tab.want); return;
-        case 'refresh': await read(tab, tab.want); return;
-        case 'list':   // the list as last read, unless it is old or GitHub was still working out a PR on it
-          if (tab.list && !tab.list.settling && Date.now() - tab.list.at <= FRESH_MS) {
-            tab.seq++; tab.want = LIST; tab.readAt = tab.list.at; settleNext(tab, false); draw(tab, tab.list.body);
-          } else await read(tab, LIST);
+        case 'refresh': await read(tab, tab.want, { settle: true }); return;
+        case 'branch':   // only a branch the tab offered
+          if (typeof m.name === 'string' && tab.choices.some((c) => c.name === m.name)) await pickBranch(tab, m.name);
           return;
+        case 'otherBranch': await otherBranch(tab); return;
+        case 'list': await show(tab, LIST, tab.list); return;
+        case 'commits': await show(tab, COMMITS, tab.commits); return;
         case 'pull': if (isNumber(m.number)) await read(tab, { kind: 'pull', number: m.number }); return;
+        case 'commit': if (isSha(m.sha)) await read(tab, { kind: 'commit', sha: m.sha }); return;
         case 'act': await act(tab, m.which); return;
         case 'chat': {
           const number = shownPull(tab);
@@ -274,7 +459,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
         case 'link': await openLink(m.url); return;
         case 'github': {
           const url = githubUrl(tab, m.what);
-          if (url) await vscode.env.openExternal(vscode.Uri.parse(url));
+          // as a string, which VS Code opens as it is: a Uri is decoded and encoded again on its way to the browser,
+          // which a branch's &, + or # in the search would not survive
+          if (url) await vscode.env.openExternal(url);
           return;
         }
         case 'copy':
@@ -303,20 +490,30 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
 
   function attach(panel, repo, account) {
     const tab = {
-      key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, copy: 0, list: null, acting: null, disposed: false,
+      key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, copy: 0, list: null, commits: null, acting: null, disposed: false,
       reading: 0, readAt: null, settles: 0, settleTimer: null, settleDue: false,
+      // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
+      branch: null, choices: [], missing: false, branchError: null, settled: false,
+      pageFile: null,   // the page drawn, as a file for the chat: { path, label }
     };
     tabs.set(tab.key, tab);
+    if (panel.active) { front = tab; tell(); }
     retitle();
     panel.iconPath = icon;
     panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
     panel.webview.html = htmlFor(panel.webview);
     panel.webview.onDidReceiveMessage((m) => onMessage(tab, m));
-    panel.onDidChangeViewState(() => { if (panel.visible) refreshIfStale(tab); });
+    panel.onDidChangeViewState(() => {
+      if (panel.active) front = tab;
+      tell();
+      if (panel.visible) refreshIfStale(tab);
+    });
     panel.onDidDispose(() => {
       tab.disposed = true;
       clearTimeout(tab.settleTimer);
       if (tabs.get(tab.key) === tab) tabs.delete(tab.key);
+      if (front === tab) front = null;
+      tell();
       if (!stopped) { forget(tab.key); retitle(); }   // closed by hand; a tab that goes with the window comes back after a reload
     });
     return tab;
@@ -356,8 +553,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     const tab = tabs.get(key);
     if (tab) {
       const changed = tab.account !== spec.account;
-      if (changed) { tab.account = spec.account; tab.list = null; keep(key, spec.account); }
-      if (want || changed) read(tab, want || tab.want);
+      if (changed) { tab.account = spec.account; tab.list = tab.commits = null; keep(key, spec.account); }
+      if (want || changed) read(tab, want || tab.want, { settle: changed });   // another account: GitHub read again with it
       tab.panel.reveal();
       refreshIfStale(tab);   // VS Code may say nothing of a reveal of the tab in view
       return 'shown';
@@ -367,7 +564,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, titleOf(spec.repo), column === 'beside' ? vscode.ViewColumn.Beside : column,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
     keep(key, spec.account);
-    read(attach(panel, spec.repo, spec.account), want || LIST);
+    read(attach(panel, spec.repo, spec.account), want || (prsOn() ? LIST : COMMITS), { settle: true });
     // the new tab has a page by now, so the old one's closing keeps the account
     if (old.length && typeof vscode.window.tabGroups.close === 'function') {
       try { await vscode.window.tabGroups.close(old.map((o) => o.tab), true); } catch (_) { /* clicked, it closes itself */ }
@@ -379,8 +576,14 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
     async deserializeWebviewPanel(panel, saved) {
       const repo = saved && typeof saved === 'object' ? saved.repo : undefined;
       const number = saved && typeof saved === 'object' ? saved.number : undefined;
-      if (stopped || !isRepo(repo) || (number !== undefined && !isNumber(number)) || tabs.has(repo.toLowerCase())) { panel.dispose(); return; }
-      read(attach(panel, repo, keptAccount(repo.toLowerCase())), number === undefined ? LIST : { kind: 'pull', number }, restoreWaitMs);
+      const sha = saved && typeof saved === 'object' ? saved.sha : undefined;
+      const view = saved && typeof saved === 'object' ? saved.view : undefined;
+      const given = [number, sha, view].filter((x) => x !== undefined).length;
+      const odd = saved && typeof saved === 'object' && Object.keys(saved).some((k) => !['repo', 'number', 'sha', 'view'].includes(k));
+      if (stopped || !isRepo(repo) || odd || given > 1 || (number !== undefined && !isNumber(number)) || (sha !== undefined && !isSha(sha))
+        || (view !== undefined && view !== 'commits') || tabs.has(repo.toLowerCase())) { panel.dispose(); return; }
+      const first = number !== undefined ? { kind: 'pull', number } : sha !== undefined ? { kind: 'commit', sha } : view === 'commits' ? COMMITS : LIST;
+      read(attach(panel, repo, keptAccount(repo.toLowerCase())), first, { waitMs: restoreWaitMs, settle: true });
     },
   });
 
@@ -404,6 +607,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, restore
   let switchingOff = false;
   return {
     open,
+    /** For gannet.activeRepoPageFile: { path, label: 'commit' | 'PR' } for the page in front, or null. */
+    activePageFile,
     /** Switched off with the window open (the part's confirmStop said yes): the stop that follows closes the tabs. */
     switchOff() { switchingOff = true; },
     /**

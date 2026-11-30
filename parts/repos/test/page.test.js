@@ -248,19 +248,22 @@ console.log('PAGE OK');
   assert.ok(/#sticky \{[^}]*position: sticky/.test(h) && /#sticky \{[^}]*top: 0/.test(h), 'pinned to the top as the page scrolls');
 }
 
-// the repo's tab (note 106): a button on a repo's line, after the Recent button and before the cloud, while the PRs
-// part is on; never on a checkout's line
+// the repo's tab (note 106, 109): a button on every repo's line, after the Recent button and before the cloud; it names
+// what the tab holds, PRs and Commits, or Commits with the PRs part off; never on a checkout's line
 {
-  const button = `<button class="act" data-act="panel" title="PRs">${P.ICONS.panel}</button>`;
+  const button = (title) => `<button class="act" data-act="panel" title="${title}">${P.ICONS.panel}</button>`;
   assert.ok(P.ICONS.panel.startsWith('<svg'), 'drawn as the other icons are');
   for (const contextValue of ['repo-remote', 'repo-local', 'repo-multi']) {
     const row = { id: 'o:acme:lee/r:acme/widgets', label: 'widgets', hasChildren: true, contextValue };
-    const h = P.rowHtml(row, 1, {}, { panel: true });
-    assert.ok(h.includes(button), contextValue);
+    const h = P.rowHtml(row, 1, {}, { prs: true });
+    assert.ok(h.includes(button('PRs and Commits')), contextValue);
     const at = h.indexOf('data-act="panel"');
-    assert.ok(h.indexOf('data-act="removeRecent"') < at && at < h.indexOf('data-act="checkout"'), contextValue + ': Recent, PRs, then the cloud');
-    assert.ok(!P.rowHtml(row, 1, {}).includes('data-act="panel"'), contextValue + ': no features given');
-    assert.ok(!P.rowHtml(row, 1, {}, { panel: false }).includes('data-act="panel"'), contextValue + ': the PRs part off');
+    assert.ok(h.indexOf('data-act="removeRecent"') < at && at < h.indexOf('data-act="checkout"'), contextValue + ': Recent, the tab, then the cloud');
+    assert.ok(P.rowHtml(row, 1, {}, { prs: false }).includes(button('Commits')), contextValue + ': the PRs part off');
+    assert.ok(P.rowHtml(row, 1, {}, {}).includes(button('PRs and Commits')), contextValue + ': before the host says');
+    assert.ok(P.rowHtml(row, 1, {}).includes(button('PRs and Commits')), contextValue + ': no features given');
   }
-  assert.ok(!P.rowHtml({ id: 'c', label: '/git/widgets', hasChildren: true, contextValue: 'checkout-local' }, 2, {}, { panel: true }).includes('data-act="panel"'));
+  for (const f of [{ prs: true }, { prs: false }, {}]) {
+    assert.ok(!P.rowHtml({ id: 'c', label: '/git/widgets', hasChildren: true, contextValue: 'checkout-local' }, 2, {}, f).includes('data-act="panel"'));
+  }
 }

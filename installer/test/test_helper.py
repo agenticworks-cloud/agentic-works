@@ -102,18 +102,34 @@ class SettingsTests(_Case):
                       "a value the user set is kept")
 
     def test_terminal_bin_puts_own_code_first_in_its_terminals(self) -> None:
-        """Agentic Works' own VS Code (note 107): `code` in its terminal is its own, through PATH."""
+        """Agentic Works' own VS Code (note 107): `code` in its terminal is its own, through PATH; and CHROME_DESKTOP,
+        which names its windows (the dock), is not in its terminals, so an Electron program started from one isn't
+        shown under its icon."""
         key = "terminal.integrated.env.linux"
         self.run_cli("vscode-settings")
         self.assertNotIn(key, json.loads((self.user / "settings.json").read_text()), "only when given")
         with mock.patch.dict("os.environ", {"AGENTIC_WORKS_TERMINAL_BIN": "/o/acme works/bin"}):
             self.assertEqual(self.run_cli("vscode-settings")[0], 0)
             self.assertEqual(json.loads((self.user / "settings.json").read_text())[key],
-                             {"PATH": "/o/acme works/bin:${env:PATH}"})
+                             {"PATH": "/o/acme works/bin:${env:PATH}", "CHROME_DESKTOP": None})
             (self.user / "settings.json").write_text(json.dumps({key: {"FOO": "1"}}))
             self.run_cli("vscode-settings")
             self.assertEqual(json.loads((self.user / "settings.json").read_text())[key], {"FOO": "1"},
                              "a value the user set is kept")
+
+    def test_terminal_env_an_earlier_installer_wrote_is_brought_up_to_date(self) -> None:
+        """1.1.19-1.1.21's installer wrote PATH alone: that value, exactly, is replaced; any other is the user's."""
+        key = "terminal.integrated.env.linux"
+        self.user.mkdir(parents=True, exist_ok=True)
+        with mock.patch.dict("os.environ", {"AGENTIC_WORKS_TERMINAL_BIN": "/o/acme works/bin"}):
+            (self.user / "settings.json").write_text(json.dumps({key: {"PATH": "/o/acme works/bin:${env:PATH}"}}))
+            self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+            self.assertEqual(json.loads((self.user / "settings.json").read_text())[key],
+                             {"PATH": "/o/acme works/bin:${env:PATH}", "CHROME_DESKTOP": None})
+            mine = {"PATH": "/o/acme works/bin:/mine:${env:PATH}"}
+            (self.user / "settings.json").write_text(json.dumps({key: mine}))
+            self.run_cli("vscode-settings")
+            self.assertEqual(json.loads((self.user / "settings.json").read_text())[key], mine, "the user's is kept")
 
     def test_codebase_search_added_only_when_asked_and_absent(self) -> None:
         code, out = self.run_cli("vscode-settings", "--codebase-search")

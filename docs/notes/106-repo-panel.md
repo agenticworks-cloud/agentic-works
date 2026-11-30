@@ -218,10 +218,11 @@ On hover, a repo's line shows, in this order: the pin, **New Chat Here**, the pa
 
 - The panel's button is titled **PRs and Settings** on a repo that is checked out and **PRs** on one that is not.
   With a part switched off the title names what the panel still holds, and a panel that would hold nothing has no
-  button ([Which part does what](#parts)). Until stage 2 brings Settings the button is **PRs** on every repo, drawn
-  while the PRs part is on *(builder's call)*. A switch that was never set counts as on, so the button shows also
-  when the PRs part failed to start, and its tab then says that the part is not running. The rows pinned at the top
-  while the list scrolls have it too *(builder's calls)*.
+  button ([Which part does what](#parts)). Until stage 2 brings Settings the button is **PRs and Commits** on every
+  repo, or **Commits** with the PRs part off, drawn then too, the tab opening on Commits (note
+  [109](109-repo-branch-and-commits.md), "The links") *(builder's call)*. A switch that was never set counts as on,
+  so the button shows also when the PRs part failed to start, and its tab then says that the part is not running.
+  The rows pinned at the top while the list scrolls have it too *(builder's calls)*.
 - **New Chat Here** shows only on a repo that is checked out. A copy's own line, under a repo with several copies,
   has **New Chat Here** too, for that copy.
 
@@ -238,8 +239,10 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 - **The header:** `acme/widgets`, then the checkout's path and branch, `/git/widgets · main`, or `only on GitHub` for
   a repo that is not checked out; at the right, a refresh button and **Open on GitHub ↗**, which opens the repo. On
   a PR's page the header has no **Open on GitHub ↗**, since the PR's own row has one *(builder's call)*.
-- **The links** under the header: **PRs** and **Settings** *(Sean)*. A repo that is not checked out has no row of
-  links: its panel is the PRs *(Sean: "there won't be tabs as it will be only PR tab")*.
+- **The links** under the header: **PRs**, **Commits** and **Settings** *(Sean)*. Every repo's tab has the row,
+  checked out or not, with a branch at its right; Settings joins it on a repo that is checked out in stage 2. This
+  replaces "a repo that is not checked out has no row of links" (note [109](109-repo-branch-and-commits.md),
+  "The links" and "The tab's branch").
 - **A repo checked out more than once** gets a small chooser in the header of which copy the path, the branch and
   the settings are for *(Sean, mockup)*. It stands in the path's place, with the branch after it, and starts on the
   first copy Repos keeps for the repo, as it does again when the copies change *(builder's call)*.
@@ -283,8 +286,9 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 - **At most 30 lines.** When the repo has more, a last line says how many and opens the repo's list on GitHub
   *(builder's call)*.
 - **When it is read:** when the tab opens, when **← PRs** comes back to it and the last reading is over a minute
-  old, and on the refresh button. What the tab shows, the list or a PR's page, is also read again once the last
-  reading is over a minute old: when the tab is shown again, when its repo's button is clicked, and every minute
+  old, and on the refresh button. What the tab shows, the list or a PR's page (or Commits or a commit's page, note
+  [109](109-repo-branch-and-commits.md), "Commits"), is also read again once the last reading is over a minute
+  old: when the tab is shown again, when its repo's button is clicked, and every minute
   while it is in view; a hidden tab is not read *(Sean, 2026-11-29: a merged PR stayed in the list, read before the
   merge; this replaces "it does not poll")*. "reading…" shows only when the tab moves to
   something else or has drawn nothing yet; a refresh keeps what is drawn until the answer comes *(builder's call)*.

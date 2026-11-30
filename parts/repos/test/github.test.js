@@ -1,7 +1,7 @@
 'use strict';
 // The GitHub REST client: paging, folder listings, raw files, and how GitHub's errors are told apart.
 const assert = require('assert');
-const { createClient, GitHubError, encodePath } = require('../src/github.js');
+const { createClient, GitHubError, encodePath, wordsOf } = require('../src/github.js');
 
 const TOKEN = 'ghp_secret_test_token';
 
@@ -122,6 +122,91 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.ok(fetch.calls[0].url.startsWith('https://api.github.com/user/orgs?per_page=100'), fetch.calls[0].url);
     const e = await rejects(createClient({ fetch: fakeFetch(() => response(401, { message: 'Bad credentials' })), token: async () => TOKEN }).listOrgs());
     assert.strictEqual(e.kind, 'auth');
+  }
+  {
+    const f = fakeFetch(() => response(200, apiRepo(1)));
+    assert.strictEqual((await createClient({ fetch: f, token: async () => TOKEN }).getRepo('acme', 'widgets')).defaultBranch, 'main');
+    assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets');
+  }
+  {
+    const f = fakeFetch((url) => (url.endsWith('/branches/release/2026.1') ? response(200, { name: 'release/2026.1' })
+      : url.endsWith('/branches/old') ? response(200, { name: 'trunk' }) : response(404, { message: 'Branch not found' })));
+    const c = createClient({ fetch: f, token: async () => TOKEN });
+    assert.strictEqual(await c.hasBranch('acme', 'widgets', 'release/2026.1'), true);
+    assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets/branches/release/2026.1', 'the slash kept');
+    assert.strictEqual(await c.hasBranch('acme', 'widgets', 'gone'), false);
+    assert.strictEqual(await c.hasBranch('acme', 'widgets', 'old'), false, 'renamed: GitHub answered with another branch');
+    assert.strictEqual((await rejects(createClient({ fetch: fakeFetch(() => response(500, { message: 'boom' })), token: async () => TOKEN })
+      .hasBranch('acme', 'widgets', 'main'))).kind, 'other');
+  }
+  // listBranches, behind Another branch…: every page, in GitHub's order, the names git accepts only, at most max
+  {
+    const page2 = 'https://api.github.com/repos/acme/widgets/branches?per_page=100&page=2';
+    const f = fakeFetch((url) => (url === page2 ? response(200, [{ name: 'release/2026.1' }, { name: 'trunk' }])
+      : response(200, [{ name: 'develop' }, { name: 'a b' }, { name: 'main' }], { Link: `<${page2}>; rel="next", <${page2}>; rel="last"` })));
+    assert.deepStrictEqual(await createClient({ fetch: f, token: async () => TOKEN }).listBranches('acme', 'widgets'),
+      ['develop', 'main', 'release/2026.1', 'trunk'], 'the slash kept; a name that is no branch dropped');
+    assert.deepStrictEqual(f.calls.map((c) => c.url), ['https://api.github.com/repos/acme/widgets/branches?per_page=100', page2]);
+    const capped = fakeFetch(() => response(200, [{ name: 'develop' }, { name: 'main' }, { name: 'release/2026.1' }], { Link: `<${page2}>; rel="next"` }));
+    assert.deepStrictEqual(await createClient({ fetch: capped, token: async () => TOKEN }).listBranches('acme', 'widgets', { max: 2 }), ['develop', 'main']);
+    assert.strictEqual(capped.calls.length, 1, 'no page read past max');
+    // with no max given, 1000: ten full pages, and not the eleventh
+    const endless = fakeFetch((url, opts, n) => response(200, Array.from({ length: 100 }, (_, i) => ({ name: `b${n}-${i}` })), { Link: `<${page2}>; rel="next"` }));
+    const all = await createClient({ fetch: endless, token: async () => TOKEN }).listBranches('acme', 'widgets');
+    assert.deepStrictEqual([all.length, all[999], endless.calls.length], [1000, 'b10-99', 10]);
+  }
+  // listCommits: the branch's newest commits, the first line of each message, the author's login or none
+  {
+    const api = (sha, message, author) => ({ sha, html_url: `https://github.com/acme/widgets/commit/${sha}`, author, commit: { message, author: { name: 'Lee Kim' }, committer: { date: '2026-11-29T10:00:00Z' } } });
+    const f = fakeFetch(() => response(200, [api('4e2f9a1b', 'Cache the token\n\nEach account keeps its own.', { login: 'lee' }), api('9c8b7a6d', 'Plain', null)]));
+    const out = await createClient({ fetch: f, token: async () => TOKEN }).listCommits('acme', 'widgets', 'release/2026.1');
+    assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets/commits?sha=release%2F2026.1&per_page=30');
+    assert.deepStrictEqual(out[0], { sha: '4e2f9a1b', headline: 'Cache the token', login: 'lee', name: 'Lee Kim', at: '2026-11-29T10:00:00Z', url: 'https://github.com/acme/widgets/commit/4e2f9a1b' });
+    assert.deepStrictEqual([out[1].login, out[1].name, out[1].headline], [null, 'Lee Kim', 'Plain']);
+    await createClient({ fetch: f, token: async () => TOKEN }).listCommits('acme', 'widgets', 'develop', { perPage: 5 });
+    assert.strictEqual(f.calls[1].url, 'https://api.github.com/repos/acme/widgets/commits?sha=develop&per_page=5');
+    // an empty repo: GitHub answers its commits 409 "Git Repository is empty.", the kind the tab words as empty
+    const empty = fakeFetch(() => response(409, { message: 'Git Repository is empty.' }));
+    const e = await rejects(createClient({ fetch: empty, token: async () => TOKEN }).listCommits('acme', 'widgets', 'main'));
+    assert.deepStrictEqual([e.kind, e.status, e.message], ['empty', 409, 'Git Repository is empty.']);
+    assert.deepStrictEqual(wordsOf(e, { repo: 'acme/widgets', account: 'lee' }), { kind: 'empty', message: 'acme/widgets has no commits yet.' });
+  }
+  // getCommit: one commit with its message split, its stats and the files of GitHub's first page
+  {
+    const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+    const api = { sha: SHA, html_url: `https://github.com/acme/widgets/commit/${SHA}`, author: { login: 'lee' },
+      commit: { message: 'Cache the token per account (#47)\n\nEach account keeps its own token.\nRead once.\n\n', author: { name: 'Lee Kim' }, committer: { date: '2026-11-29T10:00:00Z' } },
+      stats: { additions: 84, deletions: 12 }, files: [{ filename: 'src/token.js', additions: 60, deletions: 8, patch: 'x' }, { filename: 'a.js', additions: 24, deletions: 4 }] };
+    const f = fakeFetch(() => response(200, api));
+    const c = await createClient({ fetch: f, token: async () => TOKEN }).getCommit('acme', 'widgets', SHA);
+    assert.strictEqual(f.calls[0].url, `https://api.github.com/repos/acme/widgets/commits/${SHA}`);
+    assert.deepStrictEqual(c, { sha: SHA, headline: 'Cache the token per account (#47)', rest: 'Each account keeps its own token.\nRead once.', login: 'lee', name: 'Lee Kim',
+      at: '2026-11-29T10:00:00Z', url: `https://github.com/acme/widgets/commit/${SHA}`, additions: 84, deletions: 12,
+      files: [{ path: 'src/token.js', additions: 60, deletions: 8 }, { path: 'a.js', additions: 24, deletions: 4 }], filesMore: false });
+    const g = fakeFetch(() => response(200, { ...api, author: null, commit: { ...api.commit, message: 'Only' }, files: undefined, stats: undefined },
+      { Link: `<https://api.github.com/repos/acme/widgets/commits/${SHA}?page=2>; rel="next"` }));
+    const d = await createClient({ fetch: g, token: async () => TOKEN }).getCommit('acme', 'widgets', SHA);
+    assert.deepStrictEqual([d.filesMore, d.rest, d.login, d.files, d.additions, d.deletions], [true, '', null, [], 0, 0]);
+    const crlf = fakeFetch(() => response(200, { ...api, commit: { ...api.commit, message: 'Head\r\n\r\nBody one\r\nBody two\r\n' } }));
+    const cc = await createClient({ fetch: crlf, token: async () => TOKEN }).getCommit('acme', 'widgets', SHA);
+    assert.deepStrictEqual([cc.headline, cc.rest.replace(/\r/g, '')], ['Head', 'Body one\nBody two']);
+    const crlfList = fakeFetch(() => response(200, [{ sha: SHA, commit: { message: 'Head\r\nmore' } }]));
+    assert.strictEqual((await createClient({ fetch: crlfList, token: async () => TOKEN }).listCommits('acme', 'widgets', 'develop'))[0].headline, 'Head');
+    const h = fakeFetch(() => response(200, [{ number: 47, html_url: 'https://github.com/acme/widgets/pull/47', merged_at: '2026-11-29T11:00:00Z', base: { ref: 'develop' } }, { number: 52, html_url: 'u', merged_at: null, base: { ref: 'main' } }]));
+    const pulls = await createClient({ fetch: h, token: async () => TOKEN }).commitPulls('acme', 'widgets', SHA);
+    assert.strictEqual(h.calls[0].url, `https://api.github.com/repos/acme/widgets/commits/${SHA}/pulls`);
+    assert.deepStrictEqual(pulls, [{ number: 47, url: 'https://github.com/acme/widgets/pull/47', merged: true, base: 'develop' }, { number: 52, url: 'u', merged: false, base: 'main' }]);
+  }
+  {
+    const W = (e) => wordsOf(e, { repo: 'acme/widgets', account: 'lee' });
+    assert.deepStrictEqual(W(new GitHubError('auth', 401, 'x')), { kind: 'noLogin', message: 'This tab reads GitHub with gh. Sign in with `gh auth login` as lee.' });
+    const sso = 'https://github.com/orgs/acme/sso?authorization_request=1';
+    assert.deepStrictEqual(W(new GitHubError('sso', 403, 'x', { ssoUrl: sso })), { kind: 'sso', message: 'acme needs SSO authorization.', url: sso });
+    assert.match(W(new GitHubError('rate', 403, 'x', { retryAt: new Date(Date.now() + 3600e3) })).message, /^GitHub's limit is used up; it resets at \d{1,2}:\d{2}/);
+    assert.deepStrictEqual(W(new GitHubError('rate', 429, 'x')), { kind: 'rate', message: "GitHub's limit is used up; try again later." });
+    assert.deepStrictEqual(W(new GitHubError('empty', 409, 'x')), { kind: 'empty', message: 'acme/widgets has no commits yet.' });
+    assert.deepStrictEqual(W(new GitHubError('notFound', 404, 'x')), { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' });
+    assert.deepStrictEqual(W(new GitHubError('other', 0, 'Could not reach GitHub: down')), { kind: 'other', message: 'Could not reach GitHub: down' });
   }
   console.log('GITHUB OK');
 })().catch((e) => { console.error(e); process.exit(1); });

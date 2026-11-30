@@ -1,6 +1,7 @@
 'use strict';
-// GitHub's REST API, the few calls Gannet makes: the repos an account can reach, a folder's entries, a file's bytes.
-// Errors are sorted into kinds the tree can act on; none of them ever carries the token.
+// GitHub's REST API, the few calls Gannet makes: the repos an account can reach, a folder's entries, a file's bytes, a
+// repo's branches. Errors are sorted into kinds the tree can act on; none of them ever carries the token.
+const { isBranch } = require('./branchStore.js');
 
 const API = 'https://api.github.com';
 const LISTING_LIMIT = 1000;   // GitHub's contents API returns at most this many entries for a folder
@@ -70,7 +71,67 @@ function createClient({ fetch, token }) {
     return res;
   }
 
+  const repoUrl = (owner, repo) => `${API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
   return {
+    /** One repo, with its default branch. */
+    async getRepo(owner, repo) {
+      return mapRepo(await (await get(repoUrl(owner, repo))).json());
+    },
+    /** Whether the repo has a branch named exactly `name`: false on a 404, or when GitHub answers with another name (a rename). */
+    async hasBranch(owner, repo, name) {
+      try {
+        const body = await (await get(`${repoUrl(owner, repo)}/branches/${encodePath(name)}`)).json();
+        return !!body && body.name === name;
+      } catch (e) {
+        if (e.kind === 'notFound') return false;
+        throw e;
+      }
+    },
+    /** The repo's branches in GitHub's order, page after page up to `max`: the names git accepts only (isBranch). */
+    async listBranches(owner, repo, { max = 1000 } = {}) {
+      const out = [];
+      let url = `${repoUrl(owner, repo)}/branches?per_page=100`;
+      while (url && out.length < max) {
+        const res = await get(url);
+        for (const b of await res.json()) if (b && isBranch(b.name)) out.push(b.name);
+        url = nextLink(res);
+      }
+      return out.slice(0, max);
+    },
+    /** The branch's newest commits, newest first: { sha, headline (the message's first line), login (or null), name, at, url }. */
+    async listCommits(owner, repo, branch, { perPage = 30 } = {}) {
+      const list = await (await get(`${repoUrl(owner, repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=${perPage}`)).json();
+      return list.map((c) => ({
+        sha: c.sha, headline: String((c.commit && c.commit.message) || '').split(/\r?\n/)[0],
+        login: (c.author && c.author.login) || null, name: (c.commit && c.commit.author && c.commit.author.name) || '',
+        at: c.commit && c.commit.committer && c.commit.committer.date, url: c.html_url,
+      }));
+    },
+    /**
+     * One commit: { sha, headline, rest (the message after its first line, trimmed), login (or null), name, at, url,
+     * additions, deletions, files: [{ path, additions, deletions }], filesMore }. `files` is GitHub's first page of them,
+     * and `filesMore` says it has a next.
+     */
+    async getCommit(owner, repo, sha) {
+      const res = await get(`${repoUrl(owner, repo)}/commits/${encodeURIComponent(sha)}`);
+      const c = await res.json();
+      const lines = String((c.commit && c.commit.message) || '').split(/\r?\n/);
+      const num = (n) => (Number.isFinite(n) ? n : 0);
+      return {
+        sha: c.sha, headline: lines[0], rest: lines.slice(1).join('\n').replace(/^\s*\n/, '').trimEnd(),
+        login: (c.author && c.author.login) || null, name: (c.commit && c.commit.author && c.commit.author.name) || '',
+        at: c.commit && c.commit.committer && c.commit.committer.date, url: c.html_url,
+        additions: num(c.stats && c.stats.additions), deletions: num(c.stats && c.stats.deletions),
+        files: (Array.isArray(c.files) ? c.files : []).map((f) => ({ path: f.filename, additions: num(f.additions), deletions: num(f.deletions) })),
+        filesMore: !!nextLink(res),
+      };
+    },
+    /** The PRs a commit is in: [{ number, url, merged, base }]. */
+    async commitPulls(owner, repo, sha) {
+      const list = await (await get(`${repoUrl(owner, repo)}/commits/${encodeURIComponent(sha)}/pulls`)).json();
+      return list.map((p) => ({ number: p.number, url: p.html_url, merged: p.merged_at != null, base: p.base && p.base.ref }));
+    },
     async listRepos({ sort = 'full_name', max = Infinity } = {}) {
       const out = [];
       let url = `${API}/user/repos?affiliation=owner,collaborator,organization_member&per_page=100&sort=${sort}`;
@@ -113,4 +174,20 @@ function createClient({ fetch, token }) {
   };
 }
 
-module.exports = { createClient, GitHubError, encodePath, LISTING_LIMIT };
+/** A GitHub error in the words a tab shows: { kind, message, url? }. `repo` is 'owner/name'; `account` is the login reading it. */
+function wordsOf(e, { repo, account }) {
+  const owner = String(repo).split('/')[0];
+  switch (e && e.kind) {
+    case 'auth': return { kind: 'noLogin', message: `This tab reads GitHub with gh. Sign in with \`gh auth login\` as ${account}.` };
+    case 'sso': return { kind: 'sso', message: `${owner} needs SSO authorization.`, url: e.ssoUrl };
+    case 'rate': {
+      const at = e.retryAt instanceof Date && !isNaN(e.retryAt) ? e.retryAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+      return { kind: 'rate', message: at ? `GitHub's limit is used up; it resets at ${at}.` : "GitHub's limit is used up; try again later." };
+    }
+    case 'empty': return { kind: 'empty', message: `${repo} has no commits yet.` };
+    case 'notFound': return { kind: 'notFound', message: `GitHub has no ${repo} that ${account} can read.` };
+    default: return { kind: 'other', message: e && e.message ? String(e.message) : 'GitHub could not be read.' };
+  }
+}
+
+module.exports = { createClient, GitHubError, encodePath, wordsOf, LISTING_LIMIT };

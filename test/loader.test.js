@@ -109,6 +109,30 @@ test('enabled parts start, disabled do not', async () => {
   await extension.deactivate();
 });
 
+// The dock (docs/notes/107): the launcher's SNAP_INSTANCE_NAME, which names the windows' class, and the CHROME_DESKTOP
+// VS Code made of it are gone before a part starts, so nothing a part starts (an agent, a helper, an Electron program)
+// carries them.
+test("the launcher's SNAP_INSTANCE_NAME and its CHROME_DESKTOP are gone before any part starts", async () => {
+  const { extension, base } = setup();
+  const seen = [];
+  fake.parts.agents = { activate: () => { seen.push([process.env.SNAP_INSTANCE_NAME, process.env.CHROME_DESKTOP]); } };
+  const keys = ['SNAP', 'SNAP_INSTANCE_NAME', 'CHROME_DESKTOP'];
+  const before = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  delete process.env.SNAP;
+  Object.assign(process.env, { SNAP_INSTANCE_NAME: 'acme-works', CHROME_DESKTOP: 'acme-works_code.desktop' });
+  try {
+    await activate(extension, base);
+    assert.deepStrictEqual(seen, [[undefined, undefined]]);
+    assert.deepStrictEqual([process.env.SNAP_INSTANCE_NAME, process.env.CHROME_DESKTOP], [undefined, undefined]);
+  } finally {
+    for (const k of keys) {
+      if (before[k] === undefined) delete process.env[k];
+      else process.env[k] = before[k];
+    }
+  }
+  await extension.deactivate();
+});
+
 // Agentic Works' own settings are its parts' switches and nothing else: a read of any other agenticWorks.* key is a
 // setting the manifest never declares (the manifest test checks the switches are declared).
 test('every agenticWorks setting the host reads is a part switch', async () => {

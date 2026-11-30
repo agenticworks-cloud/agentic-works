@@ -1033,13 +1033,13 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   dot folders, and commands in a tab working there still ask, and a link in it counts where it leads. A setting,
   `agents.permissions.tmp`, on by default, turns it off. No installer writes anything for it: Claude Code's own
   settings are left as they are, so a `claude` in a terminal goes on as before ([note 108](108-permissions.md#tmp)).
-- **A working tab's icon spins — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "does vscode have a way to
+- **A working tab's icon spins — Built (1.1.22)** *(Sean, 2026-11-29: "does vscode have a way to
   indicate a tab is busy?", then "if spinning icon works, let's remove the ...")*. While a Claude or Codex tab's agent
   works, its icon is VS Code's own spinner (the theme icon `loading~spin`), and its vendor's or the company's icon
   comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
   has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
   webview tab, and the icon switching back and forth.
-- **A workspace line's icons, smaller and level — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "the
+- **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
   codicons at VS Code's own 16 px, bigger than the panel's other icons. They are now drawn at about 14 px. New
@@ -1047,7 +1047,7 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   icon is now centred on its own middle, so the two are level. The shield is now VS Code 1.148's too, so the two are
   drawn alike. In a throwaway VS Code 1.148 the folder went from 14×12 px to 12×10, the size of the GitHub rows'
   icons, and New Folder and the shield had the same middle.
-- **Confluence's section heads clear of their arrows — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29:
+- **Confluence's section heads clear of their arrows — Built (1.1.22)** *(Sean, 2026-11-29:
   "the confluence page list, the first 2 nodes are cut from left side")*. On the Confluence side of the Jira and
   Confluence view, My pages and the space's page tree each have a head with an expand arrow, as a row has. When jay
   0.2.9 moved the ticket key closer to the arrow (an 8 px box with -3 px after it, made up by the row's 6 px gap), a
@@ -1063,6 +1063,15 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   for every connection, in Get started's look, that a view or a Claude tab links to when a connection has dropped
   *(Sean, 2026-11-29: "do we want to have a single centralized page like the walk through page? for
   reconnecting/troubleshooting?")*.
+- **Its own icon in the dock — Built (1.1.22)** *(Sean, 2026-11-29: "is it possible to show AW
+  icon on the dock, on linux?", "or [the company's] icon"; then "yes" to building it)*. On Linux, Agentic Works' own
+  VS Code's windows showed under VS Code's icon in Ubuntu's dock. The launcher now starts VS Code with
+  `SNAP_INSTANCE_NAME` set to its name's slug, so VS Code gives its windows a class of their own, and the desktop
+  entry claims that class: the dock shows them under its own icon, apart from VS Code's. Agentic Works keeps the
+  variable, and the `CHROME_DESKTOP` VS Code makes of it, from what it starts (its extension host; its terminals
+  through VS Code and the installer's setting). An installer that replaces an older launcher while its VS Code runs
+  says to quit it and start it again, as a reload isn't enough. `--icon` takes an SVG too, for a company's mark.
+  Checked on Sean's screen with a trial entry; [note 107](107-own-vscode.md#the-dock-linux).
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with
@@ -1244,6 +1253,19 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     design for a repo tab's branch and its commits (not built).
   - **Checked.** `make test` and the installer's tests pass on the release commit. The code ran in Sean's own window
     before the release, put in by hand.
+- **A repo tab's branch and its commits, and its own icon in the dock — Built (1.1.22).** *(Sean, 2026-11-29: "merge
+  all to main, push, release")*
+  - **A repo tab's branch and its commits** ([note 109](109-repo-branch-and-commits.md), works2). A branch on a repo
+    tab's row of links, kept per repo, decides which PRs the tab lists (those into it) and which commits; a second
+    link, Commits, lists the branch's commits, each with a page like a PR's. The PR's or commit's page in front is
+    what a chat is told you are looking at. The repo line's button reads "PRs and Commits" ("Commits" with the PRs
+    part off).
+  - **Its own icon in the dock** (Linux; its entry, above). A VS Code of its own started by an older launcher shows
+    under VS Code's icon until it is quit and started again, and this release's installer says so.
+  - **Also in this release:** a working tab's icon spins, a workspace line's icons are smaller and level, and
+    Confluence's section heads stand clear of their arrows (their entries, above); note 107's design for its own
+    picture, a copy of the program (parked, not built).
+  - **Checked.** `make test`, the installer's tests and `make release-test` pass on the release commit.
 - **Its own icon, and on the Marketplace — Built (1.1.18).** *(Sean, 2026-11-29: "publish it"; of four drafts, "B")*
   The Marketplace refused 1.1.17: "The extension icon is too similar to an existing icon". Agentic Works used the
   Agents part's icon, which is Perch's, and Perch is listed there already.
