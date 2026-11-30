@@ -250,6 +250,101 @@ test('email: a step of its own after GitHub when the company file asks; saved, k
   await x.extension.deactivate();
 });
 
+test('email: with the company file\'s email.gitOrgs, a save has git commit as the address in their repos (src/gitIdentity.js), and a line says so', async () => {
+  const calls = [];
+  let answer = (orgs) => ({ ok: true, orgs, defaultSet: false, tooOld: false, version: 'git version 2.43.0' });
+  const gitAddress = async (address, orgs) => { calls.push([address, orgs]); return answer(orgs); };
+  const company = { ...EXAMPLE, email: { domain: 'example.com', gitOrgs: ['acme-co', 'acme-labs'] } };
+  const s = await pageSetup(company, {}, {}, { gitAddress });
+  const emails = () => s.page.posted.filter((m) => m.type === 'email');
+  await s.page.receive({ type: 'emailSave', email: 'me@other.com' });
+  assert.deepStrictEqual(calls, [], 'refused: git is left alone');
+  // the save is answered at once (the step ticks), then what git did
+  const before = emails().length;
+  await s.page.receive({ type: 'emailSave', email: ' Me.Name@Example.com' });
+  assert.deepStrictEqual(calls, [['me.name@example.com', ['acme-co', 'acme-labs']]]);
+  assert.deepStrictEqual(emails().slice(before), [{ type: 'email', error: null },
+    { type: 'email', git: 'Git: your commits in acme-co and acme-labs repos use me.name@example.com.' }]);
+  assert.strictEqual(s.store.get('agenticWorks.email'), 'me.name@example.com');
+  assert.strictEqual((await s.step('email')).done, true);
+  assert.strictEqual(s.store.get('agenticWorks.email.gitApplied'), 'me.name@example.com acme-co acme-labs', 'what git was set for');
+  // git failing, or the call throwing, doesn't stop the save; the line says why, and git is set again at the next
+  // start (a save of the same address may have stopped partway)
+  answer = () => ({ ok: false, error: 'git is not installed' });
+  await s.page.receive({ type: 'emailSave', email: 'me.name@example.com' });
+  assert.strictEqual(s.store.get('agenticWorks.email'), 'me.name@example.com');
+  assert.deepStrictEqual(emails().pop(), { type: 'email', git: "Git: your address isn't set for your company's repos (git is not installed)." });
+  assert.strictEqual(s.store.get('agenticWorks.email.gitApplied'), undefined);
+  answer = (orgs) => ({ ok: true, orgs, defaultSet: false, tooOld: false, version: 'git version 2.43.0', changed: false });
+  await s.page.receive({ type: 'emailSave', email: 'me.name@example.com' });
+  assert.strictEqual(s.store.get('agenticWorks.email.gitApplied'), 'me.name@example.com acme-co acme-labs');
+  answer = () => { throw new Error('no git here'); };
+  await s.page.receive({ type: 'emailSave', email: 'third.name@example.com' });
+  assert.strictEqual(s.store.get('agenticWorks.email'), 'third.name@example.com');
+  assert.deepStrictEqual(emails().pop(), { type: 'email', git: "Git: your address isn't set for your company's repos (no git here)." });
+  assert.strictEqual(s.store.get('agenticWorks.email.gitApplied'), undefined);
+  assert.ok(!s.ui.out.some((l) => /name@example\.com/i.test(l)), s.ui.out.join('\n'));
+  await s.extension.deactivate();
+  // no organizations: git is left alone, and no line
+  const n = await pageSetup({ ...EXAMPLE, email: { domain: 'example.com' } }, {}, {}, { gitAddress });
+  await n.page.receive({ type: 'emailSave', email: 'me.name@example.com' });
+  assert.strictEqual(calls.length, 4);
+  assert.deepStrictEqual(n.page.posted.filter((m) => m.type === 'email'), [{ type: 'email', error: null }]);
+  await n.extension.deactivate();
+});
+
+test('email: an address saved before git was set from it (or before the company file listed its organizations, or one more) gets git set once, at start; a message says what was set', async () => {
+  const KEY = 'agenticWorks.email.gitApplied';
+  const calls = [];
+  let answer = (orgs) => ({ ok: true, orgs, defaultSet: false, tooOld: false, version: 'git version 2.43.0', changed: true });
+  const gitAddress = async (address, orgs) => { calls.push([address, orgs]); return answer(orgs); };
+  const company = { ...EXAMPLE, email: { domain: 'example.com', gitOrgs: ['acme-co'] } };
+  const start = async (saved, c = company) => { const s = await pageSetup(c, {}, saved, { gitAddress }); await s.agenticWorks.gitApplied; return s; };
+  const me = { 'agenticWorks.email': 'me.name@example.com' };
+  const s = await start(me);
+  assert.deepStrictEqual(calls, [['me.name@example.com', ['acme-co']]]);
+  assert.deepStrictEqual(s.ui.infos, ['Git: your commits in acme-co repos use me.name@example.com.']);
+  assert.strictEqual(s.store.get(KEY), 'me.name@example.com acme-co');
+  await s.extension.deactivate();
+  // the next start: set already, so nothing to do (a person who undid it by hand isn't set again)
+  const n = await start({ ...me, [KEY]: 'me.name@example.com acme-co' });
+  assert.strictEqual(calls.length, 1);
+  assert.deepStrictEqual(n.ui.infos || [], []);
+  await n.extension.deactivate();
+  // one more organization in the company file: set again, for them all
+  const more = await start({ ...me, [KEY]: 'me.name@example.com acme-co' }, { ...EXAMPLE, email: { domain: 'example.com', gitOrgs: ['acme-co', 'Acme-Labs'] } });
+  assert.deepStrictEqual(calls[1], ['me.name@example.com', ['acme-co', 'Acme-Labs']]);
+  assert.strictEqual(more.store.get(KEY), 'me.name@example.com acme-co acme-labs');
+  await more.extension.deactivate();
+  // git as it should be already (another window set it at the same start): kept, and no message
+  answer = (orgs) => ({ ok: true, orgs, defaultSet: false, tooOld: false, version: 'git version 2.43.0', changed: false });
+  const other = await start({ 'agenticWorks.email': 'other.name@example.com' });
+  assert.strictEqual(other.store.get(KEY), 'other.name@example.com acme-co');
+  assert.deepStrictEqual(other.ui.infos || [], []);
+  await other.extension.deactivate();
+  // git failing: logged without the address, nothing kept (tried again at the next start), no message
+  answer = () => ({ ok: false, error: 'could not set me.name@example.com' });
+  const f = await start(me);
+  assert.strictEqual(f.store.get(KEY), undefined);
+  assert.deepStrictEqual(f.ui.infos || [], []);
+  assert.ok(f.ui.out.some((l) => /could not set/.test(l)), f.ui.out.join('\n'));
+  assert.ok(!f.ui.out.some((l) => /name@example\.com/i.test(l)), f.ui.out.join('\n'));
+  await f.extension.deactivate();
+  // nothing saved, or no organizations: git is left alone
+  const before = calls.length;
+  for (const [saved, c] of [[{}, company], [me, { ...EXAMPLE, email: { domain: 'example.com' } }]]) {
+    const x = await start(saved, c);
+    await x.extension.deactivate();
+  }
+  assert.strictEqual(calls.length, before);
+});
+
+test('under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, a gitAddress not stubbed refuses rather than change this machine\'s git config', async () => {
+  const env = setup();
+  const a = new env.extension.AgenticWorks(env.base, [], { appendLine: () => {} }, { ghLogins: async () => [] });
+  await assert.rejects(() => a.gitAddress('me.name@example.com', ['acme-co']), /tests must stub gitAddress/);
+});
+
 test('no company file: Agentic Works\' words and order', async () => {
   const s = await pageSetup(null);
   const st = await s.stateOf();

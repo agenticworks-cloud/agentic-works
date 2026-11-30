@@ -16,7 +16,8 @@
 //   (details: HTML the host rendered from media/getstarted/, src/stepDetails.js, every word escaped there; the page
 //   shows it as it is); rows {rows} (the tools rows, src/toolsRows.js); agents {replies, of}
 //   (perch.connectClaude.request's replies; of: the request's type) or agents {error}; jira {error} (null once signed in);
-//   email {error} (null once saved).
+//   email {error} (null once saved); email {git} (after a save, once git is done: what it does with the address, ''
+//   for nothing).
 // Page to host: ready; agents {request} (a Connect Claude or renamed gateway form message: getKey runs the company's
 //   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; newTab {kind}; openTab; teamsCopyCode; teamsCancel;
 //   notNow {step}; secretsOn; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
@@ -102,6 +103,12 @@ function GetStarted(vscode, ToolsList, JIRA_TOKEN_PAGE) {
       v.error = el('p', 'error'); v.error.hidden = true; v.error.setAttribute('role', 'alert');
       v.prefill = '';   // what the box was last filled with
       v.body.append(field('Email', v.box), row(v.save, button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'email' }))), v.error);
+      // what git does with the address, from the last save: under the step's body, so that it stays in sight when the
+      // step closes on turning done; always there, empty and taking no room until it has words, so that a screen
+      // reader reads them out
+      v.git = el('p', 'muted gitLine'); v.git.setAttribute('role', 'status');
+      v.root.append(v.git);
+      v.gitLine = (text) => { v.git.textContent = text || ''; };
       v.update = (s) => {
         const e = s.email || {};
         v.domain = typeof e.domain === 'string' ? e.domain : '';
@@ -577,7 +584,9 @@ function GetStarted(vscode, ToolsList, JIRA_TOKEN_PAGE) {
       if (v) v.jiraError(m.error ? String(m.error) : '');
     } else if (m.type === 'email') {
       const v = views.get('email');
-      if (v) v.emailError(m.error ? String(m.error) : '');
+      if (!v) return;
+      if (m.error !== undefined) v.emailError(m.error ? String(m.error) : '');
+      if (typeof m.git === 'string') v.gitLine(m.git);
     }
   });
   post({ type: 'ready' });
@@ -595,6 +604,7 @@ function getStartedHtml({ nonce, cspSource }) {
   h1 { font-size: 1.4em; font-weight: 600; margin: 0 0 12px; }
   p { line-height: 1.5; margin: 6px 0; }
   .muted { color: var(--vscode-descriptionForeground); }
+  .gitLine:empty { margin: 0; }
   .step { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
   .step.open { border-color: var(--vscode-focusBorder); }
   .step .head { font-size: 1.1em; font-weight: 600; margin: 0; display: flex; gap: 8px; align-items: center; }

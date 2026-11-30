@@ -332,7 +332,24 @@ host({ type: 'state', state: st({ email: { domain: 'example.com', value: '' }, s
   assert.ok(shown(e.querySelector('.error')) && e.textContent.includes('ending in @example.com'));
   host({ type: 'email', error: null });
   assert.ok(!shown(e.querySelector('.error')));
+  // what git does with the address: a line under the box, in sight once the step closes too, until the next save
+  const gitLine = () => e.querySelector('.gitLine');
+  // rendered and empty before a save, so that a screen reader reads it out once it has words
+  assert.ok(gitLine() && shown(gitLine()) && gitLine().textContent === '', 'no line before a save');
+  assert.strictEqual(gitLine().getAttribute('role'), 'status', 'read out when it changes');
+  host({ type: 'email', git: 'Git: your commits in acme-co repos use me.name@example.com.' });
+  assert.ok(shown(gitLine()));
+  assert.strictEqual(gitLine().textContent, 'Git: your commits in acme-co repos use me.name@example.com.');
   host({ type: 'state', state: st({ email: { domain: 'example.com', value: 'me.name@example.com' }, steps: [S('email', 'Your work email', true)] }) });
+  assert.ok(!open().includes('email') && shown(gitLine()), 'closed once done, the line still in sight');
+  host({ type: 'email', error: 'Enter your address ending in @example.com.' });
+  assert.ok(shown(gitLine()), 'an error leaves it');
+  // git's answer to an earlier save, coming after an error, leaves the error
+  host({ type: 'email', git: 'Git: your commits in acme-co repos use me.name@example.com.' });
+  assert.ok(!e.querySelector('.error').hidden && e.querySelector('.error').textContent.includes('ending in'), 'the error stays');
+  host({ type: 'email', git: '' });
+  assert.ok(shown(gitLine()) && gitLine().textContent === '', 'an empty line takes the words away');
+  host({ type: 'email', error: null });
   assert.strictEqual(box.value, 'me.name@example.com');
   box.blur();
   e.querySelector('.name').click();

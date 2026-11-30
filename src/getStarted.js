@@ -21,11 +21,15 @@
 // With the company file's email section (0.5.7), the email step after GitHub asks for the user's address on the
 // company's domain (emailSave), kept in globalState EMAIL_KEY, which Agentic Works' parts share: the Agents part gives it to
 // the gateway's key helper and Connect Your Tools to its sign-in commands, in the environment variable email.env. It
-// fills the Jira form's email too. It is never logged. Not Now ticks the step with nothing saved.
+// fills the Jira form's email too. It is never logged. Not Now ticks the step with nothing saved. With the email
+// section's gitOrgs, each save also has git commit as the address in those organizations' repos (src/gitIdentity.js),
+// and the page shows a line saying what git does with it; an address saved before that gets git set once, at a start
+// (applySavedGitAddress).
 const { randomBytes } = require('node:crypto');
 const { getStartedHtml } = require('./getStartedPage');
 const { stepDetails, httpsUrl } = require('./stepDetails');
 const { companyEmail, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { gitAddressLine } = require('./gitIdentity');
 const { startCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
 
 const VIEW_TYPE = 'agenticWorks.getStarted';
@@ -34,6 +38,10 @@ const DONE_KEY = 'agenticWorks.getStarted.done';
 const AUTO_TAB_KEY = 'agenticWorks.getStarted.autoTabOpened';
 // a failed open is tried again after these waits, while the page stays open
 const AUTO_TAB_RETRIES_MS = [1000, 3000, 10000];
+// what git was last set for from the saved address (src/gitIdentity.js): the address and the company's organizations,
+// in lower case and sorted, as one string; at a start, git is set again only when they aren't these
+const GIT_APPLIED_KEY = 'agenticWorks.email.gitApplied';
+const gitApplied = (address, orgs) => [address, ...orgs.map((o) => o.toLowerCase()).sort()].join(' ');
 const OPEN_GATEWAY_TAB = 'agenticWorks.newClaudeGatewayTab';
 const TAB_OPEN = ['opened', 'revealed'];   // perch.openGatewayTab's answers when a tab is there
 const ORDER_COMPANY = ['github', 'email', 'claude', 'agents', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
@@ -73,12 +81,14 @@ const errorMessage = (e) => (e && e.message) || String(e);
 const str = (v) => (typeof v === 'string' ? v : '');
 
 class GetStarted {
-  // `agenticWorks`: Agentic Works (src/extension.js); `store`: its globalState; `ghLogins`: the accounts gh is signed in to
-  constructor({ agenticWorks, vscode, store, ghLogins, log }) {
+  // `agenticWorks`: Agentic Works (src/extension.js); `store`: its globalState; `ghLogins`: the accounts gh is signed in to;
+  // `gitAddress`: src/gitIdentity.js's setCompanyGitAddress (a fake in tests)
+  constructor({ agenticWorks, vscode, store, ghLogins, log, gitAddress }) {
     this.agenticWorks = agenticWorks;
     this.vscode = vscode;
     this.store = store;
     this.ghLogins = ghLogins;
+    this.gitAddress = gitAddress;
     this.log = log;
     this.panel = null;
     this.logins = [];
@@ -270,6 +280,33 @@ class GetStarted {
   // the address the email step saved, while it is still one on the company's domain
   email() { return companyEmail(this.company(), this.store.get(EMAIL_KEY)); }
 
+  // An address saved before git was set from it (before Agentic Works did that, or before the company file listed its
+  // organizations, or one more of them): git is set for it once, at a start, as a save would. Not again until the
+  // address or the organizations change (GIT_APPLIED_KEY), so that git config the person changed by hand stays as they
+  // left it. A message says what was set when git changed (not in a window that found another had just set it); a
+  // failure is logged, without the address, and tried again at the next start.
+  async applySavedGitAddress() {
+    const c = this.company();
+    const orgs = c && c.email ? c.email.gitOrgs : [];
+    const address = this.email();
+    if (!address || !orgs.length || this.store.get(GIT_APPLIED_KEY) === gitApplied(address, orgs)) return;
+    const result = await Promise.resolve().then(() => this.gitAddress(address, orgs)).catch((err) => ({ ok: false, error: errorMessage(err) }));
+    if (!result || !result.ok) {
+      const why = str(result && result.error).split(address).join('your address') || 'no answer';
+      this.log(`Get started: git isn't set for your company's repos: ${why}`);
+      return;
+    }
+    await this.gitWasSet(gitApplied(address, orgs));
+    if (result.changed) Promise.resolve(this.vscode.window.showInformationMessage(gitAddressLine(result, address))).catch(() => {});
+  }
+
+  // what git was set for (gitApplied), so that a start doesn't set it again; undefined: git wasn't set, and the next
+  // start sets it
+  async gitWasSet(applied) {
+    await Promise.resolve(this.store.update(GIT_APPLIED_KEY, applied))
+      .catch((err) => this.log(`Get started: could not record whether git was set: ${errorMessage(err)}`));
+  }
+
   shown(id) {
     if (id === 'tools') return this.agenticWorks.hasTools();
     if (id === 'email') { const c = this.company(); return !!(c && c.email); }
@@ -429,6 +466,15 @@ class GetStarted {
           this.markDone('email');
           this.post({ type: 'email', error: null }, panel);
           this.refresh();
+          // with the company's GitHub organizations, git commits as the address in their repos; once git is done, the
+          // page says what it did
+          const orgs = c.email.gitOrgs;
+          if (orgs.length) {
+            const result = await Promise.resolve().then(() => this.gitAddress(value, orgs)).catch((err) => ({ ok: false, error: errorMessage(err) }));
+            this.post({ type: 'email', git: gitAddressLine(result, value) }, panel);
+            // kept when set; else forgotten, so that the next start sets it (a save may have stopped partway)
+            await this.gitWasSet(result && result.ok ? gitApplied(value, orgs) : undefined);
+          }
           break;
         }
         case 'notNow':

@@ -995,6 +995,85 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     get it in the environment variable `env`; a helper may use it to fill in the sign-in page.
   - *Later:* on a managed Mac the address may be known already (Intune or Platform SSO): to look at when the company
     install is tried there.
+- **The company's address in git — Built (unreleased)** *(Sean, 2026-11-29: "we already asked for [the company's]
+  email address during walk through. so we know it and we know that any repos on [the company's GitHub organization]
+  should use [that] email address, then, the rest of repos should be personal, right?"; for someone with only the
+  company's address, "use [that] one"; "we can configure the .gitconfig during walkthrough, right?")*.
+  - *The file:* `email.gitOrgs`, the company's GitHub organizations (`src/company.js`; each kept as written, once in
+    any case, as GitHub's names are; a name GitHub wouldn't take is left out with a note, and a field that isn't a
+    list is ignored with one). Agentic Works' own code names no company.
+  - *When:* each Save in the email step, with `gitOrgs` (`src/getStarted.js`, then `src/gitIdentity.js`). Not Now, or
+    no `gitOrgs`, leaves git alone. The save is answered first (the step ticks), then git is set. And once at a start,
+    for an address saved before git was set from it: before this release, before the company file listed its
+    organizations, or one more *(Sean, 2026-11-30, on applying it at a start: "do whatever you suggest")*.
+    `agenticWorks.email.gitApplied` keeps what git was set for (the address and the organizations), and a start sets
+    git only when they changed. So git config the person changed by hand stays as they left it, from one start to
+    the next. A Save that failed forgets it, so the next start tries again.
+  - *What it writes:* the address, in a file of Agentic Works' own, `~/.config/agentic-works/company.gitconfig`,
+    rewritten at each save *(my call: a new address rewrites only that file)*; and at the end of the global config
+    git writes (`git config --global`: `~/.gitconfig`, or `$XDG_CONFIG_HOME/git/config` when only that one
+    exists), once, a rule for each organization and form of remote that includes that file: `[includeIf
+    "hasconfig:remote.*.url:<pattern>"]`, the organization's name in any case (`[aA][cC][mM][eE]-[cC][oO]` for
+    `acme-co`, as GitHub takes it in any). The forms: `https://github.com/<org>/**` and `https://*@github.com/<org>/**`
+    (a user or a token before the host), `ssh://*/<org>/**` and `*:<org>/**` (ssh as `ssh://` or `git@host:`, on
+    any host, so that an alias such as `github.com-work` counts; the cost: an organization of that name on another
+    host, say GitLab, counts too, as an alias can't be told from it). Nothing else there changes, so every other
+    repo keeps git's default; saving again writes nothing there.
+  - *The rules stay last:* the last address git reads wins, so a save moves the rules to the end again when
+    something that may set an address has come after them: a `user.email` (a `git config --global user.email` puts
+    a new `[user]` at the end when there is none above, after the person took theirs out, say, or with git's default
+    written there) or an include (their own `includeIf`). Until that save, what came after wins in the company's
+    repos. What the person wrote stays as it is; removing a rule's lines takes its emptied section out, but for one
+    case: a comment beside or inside the section keeps its header, and git puts the line back under it, so the rule
+    can't move (the line then says so).
+  - *Two at once:* one save at a time on the machine, as two windows may start at once: a lock file of Agentic Works'
+    own beside its file (`company.gitconfig.saving`, holding the window's pid), waited on for up to 10 seconds before
+    the save goes ahead anyway. One older than 30 seconds (by its own time, a link's too; or one dated in the
+    future, the clock set back since) is from a window that stopped mid-save, and is taken over. A save lets go of
+    the lock only while it is still its own, as one that ran past 30 seconds may have lost it to another window. Two
+    windows taking over the same old lock at once may both go ahead: a rule written twice, made one by the next save.
+    A config another git holds locked is written again a moment later (up to three times). A save that stopped
+    partway (a rule taken out to be moved, but not added back) is put right by the next.
+  - *Git's default:* when git has no address at all (none in its config, no `EMAIL`), the saved one becomes it too
+    *(my call, from "use [that] one")*, and it follows a later save while it is still the address saved before.
+    Someone with an address of their own keeps it. So does anyone whose git config includes other files, anywhere
+    git reads it (`--global` reads only the one file it writes, so both are read): an `includeIf "gitdir:~/work/"`,
+    say, applies in some repos only, and a default at the end of the global config would override it in all. No
+    default is set for them, even when those files hold no address *(my call: the safe side)*; nor for someone who
+    wants none (`user.useConfigOnly`).
+  - *The line:* under the email box, and in sight once the step closes on turning done *(my call)*: "Git: your
+    commits in <org> repos use <address>.", with "Git has no other address of yours, so your other repos use it
+    too." when it became the default; on git before 2.36, which ignores the rules (written anyway, for when git is
+    updated), "Git <version> is too old to tell repos apart by their remote: from git 2.36, your commits in …". Git
+    is then asked what a commit in each organization's repos carries (`git -c remote.origin.url=… config
+    user.email`): when a setting git reads after its config files wins (from the environment, say), the line says
+    "Git: your commits in <org> repos still use <other>: another git setting wins over the rule." When a rule
+    couldn't be moved after what came after it, the line says so, and to move the sections to the end of that file
+    by hand; that comes before the shadowed line, as what came after the rule is what git's answer then shows (on a
+    git before 2.36, which ignores the rules, the too-old line comes before both). When git couldn't be
+    set, it says why. A line that doesn't name the address ends "Git's default is <address> now." when it became
+    the default. The line is there from the start, empty, so that a screen reader reads it out. A save goes through
+    either way, and the address is never logged. At a start, the same line comes as a notification, once, and only
+    when git changed: not in a window that found another had just set it *(my call)*. A failure at a start is
+    logged, with the address taken out, and tells the person nothing *(my call: they didn't ask for anything just
+    then)*.
+  - *Where it does nothing:* git before 2.36 (Ubuntu 22.04's own is 2.34), and a Dev Container, which copies
+    `~/.gitconfig` but not the file it includes (git skips a missing include), so the company's repos there commit
+    as the default. A repo's own `user.email` (in its `.git/config`) still wins there, as git reads it after the
+    global config. So do `author.email` and `committer.email`, or `GIT_AUTHOR_EMAIL` and `GIT_COMMITTER_EMAIL`, which
+    win over `user.email`; the line doesn't see those, as git is asked for `user.email` only.
+  - *Undoing it:* delete the `[includeIf "hasconfig:remote.*.url:…"]` sections whose `path` is
+    `~/.config/agentic-works/company.gitconfig`, and that file; and, if the line said git's default became the
+    address, the `user.email` in `[user]`. An organization taken out of `gitOrgs` keeps its rules until then. A
+    start doesn't put back what was undone, unless the address or the organizations change; a Save does.
+  - *Tests:* `test/gitIdentity.test.js` runs the real git in homes of its own (`HOME`, `XDG_CONFIG_HOME`, no system
+    config) and asks git what a repo with each form of remote commits as (on a git before 2.36, only what is
+    written); two processes saving at once write each rule once; the lock is waited on while held, and taken over
+    when old, dated in the future or a link to nothing, and a save too slow to keep it leaves the next window's
+    alone. The Get started tests stub it (`activate(base, {
+    gitAddress })`), at a Save and at a start; under `AGENTIC_WORKS_TEST_HARNESS_STRICT_GH` an unstubbed one refuses.
+  - *Left:* a git whose messages are in another language words "could not lock config file" its own way, so a
+    config another git holds locked isn't waited on there: the save fails, says why, and the next one sets it.
 - **The company's mark in place of Claude's — Built (1.0.2)** *(Sean, 2026-11-27: "the new claude tab button, can we show [the company's] icon
   instead of claude?"; all Claude badges, not only that button)*.
   - *The file:* `icons: { claude | codex: "<file>" | { light, dark } }`, an `.svg` or `.png` beside the company file

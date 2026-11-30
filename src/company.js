@@ -245,13 +245,17 @@ function jira(j, notes) {
 }
 
 // email: the Get started page asks for the user's address on the company's domain, and the company's tools get it in
-// the environment variable named here (never on a command line): { domain, env, example }, env and example optional.
-// example is the name part the box shows in grey before @<domain> (the company's own format, such as first.last;
-// Agentic Works' page shows your.name without one): a bad one is ignored with a note. A bad domain or env drops the
-// section with a note: no email step then.
+// the environment variable named here (never on a command line): { domain, env, example, gitOrgs }, all but domain
+// optional. example is the name part the box shows in grey before @<domain> (the company's own format, such as
+// first.last; Agentic Works' page shows your.name without one): a bad one is ignored with a note. gitOrgs: the
+// company's GitHub organizations, whose repos commit as the saved address (src/gitIdentity.js writes the git rule when
+// the step saves it); each is kept as written, once in any case (as GitHub's names are), a name GitHub would not take
+// (letters and digits, single hyphens inside, up to 39 characters) is left out with a note, and anything but a list
+// is ignored with one. A bad domain or env drops the section with a note: no email step then.
 const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 const EXAMPLE_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const GITHUB_ORG = /^[A-Za-z0-9](-?[A-Za-z0-9])*$/;
 const RESERVED_ENV = /^(PATH|HOME|SHELL|USER|LOGNAME|TMPDIR|NODE_OPTIONS|NODE_PATH|PYTHONPATH|LD_.*|DYLD_.*)$/;
 function email(e, notes) {
   if (e === undefined || e === null) return null;
@@ -271,7 +275,17 @@ function email(e, notes) {
     if (isString(e.example) && EXAMPLE_NAME.test(e.example)) example = e.example;
     else notes.push('email.example: must be the part of an address before the @, such as first.last; it is ignored');
   }
-  return { domain, env, example };
+  const gitOrgs = [];
+  if (e.gitOrgs !== undefined) {
+    if (!Array.isArray(e.gitOrgs)) notes.push('email.gitOrgs: must be a list of GitHub organization names; it is ignored');
+    else {
+      for (const o of e.gitOrgs) {
+        if (!isString(o) || o.length > 39 || !GITHUB_ORG.test(o)) notes.push(`email.gitOrgs: ${JSON.stringify(o)} is not a GitHub organization name; it is left out`);
+        else if (!gitOrgs.some((g) => g.toLowerCase() === o.toLowerCase())) gitOrgs.push(o);
+      }
+    }
+  }
+  return { domain, env, example, gitOrgs };
 }
 
 // teams: codeCommand, the company's program that opens Microsoft's page for Teams' sign-in code, in a browser its other

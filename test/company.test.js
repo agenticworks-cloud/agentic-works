@@ -83,16 +83,32 @@ assert.deepStrictEqual(min.notes, []);
 {
   const em = read({ name: 'E', email: { domain: 'Example.com', env: 'EXAMPLE_EMAIL' }, steps: { email: 'Your work email' } });
   assert.strictEqual(em.ok, true, em.error);
-  assert.deepStrictEqual(em.company.email, { domain: 'example.com', env: 'EXAMPLE_EMAIL', example: '' });
+  assert.deepStrictEqual(em.company.email, { domain: 'example.com', env: 'EXAMPLE_EMAIL', example: '', gitOrgs: [] });
   assert.strictEqual(em.company.steps.email, 'Your work email');
   assert.deepStrictEqual(em.notes, []);
-  assert.deepStrictEqual(read({ name: 'E', email: { domain: 'example.com' } }).company.email, { domain: 'example.com', env: '', example: '' });
+  assert.deepStrictEqual(read({ name: 'E', email: { domain: 'example.com' } }).company.email, { domain: 'example.com', env: '', example: '', gitOrgs: [] });
   // example: the name part the box shows in grey before @<domain> (the company's own format, such as first.last)
-  assert.deepStrictEqual(read({ name: 'E', email: { domain: 'example.com', example: 'first.last' } }).company.email, { domain: 'example.com', env: '', example: 'first.last' });
+  assert.deepStrictEqual(read({ name: 'E', email: { domain: 'example.com', example: 'first.last' } }).company.email, { domain: 'example.com', env: '', example: 'first.last', gitOrgs: [] });
   for (const example of ['', 'a@b', 'has space', 'x'.repeat(65), 7]) {
     const r = read({ name: 'E', email: { domain: 'example.com', example } });
-    assert.deepStrictEqual([r.company.email, r.notes.length], [{ domain: 'example.com', env: '', example: '' }, 1], JSON.stringify(example));
+    assert.deepStrictEqual([r.company.email, r.notes.length], [{ domain: 'example.com', env: '', example: '', gitOrgs: [] }, 1], JSON.stringify(example));
     assert.ok(r.notes[0].startsWith('email.example:'), r.notes[0]);
+  }
+  // gitOrgs: the company's GitHub organizations, whose repos commit as the saved address (src/gitIdentity.js); each kept
+  // as written, once, in any case (GitHub's names are one in any)
+  assert.deepStrictEqual(read({ name: 'E', email: { domain: 'example.com', gitOrgs: ['acme-co', 'Acme-Labs', 'acme-co', 'ACME-CO', 'acme-labs', 'a'.repeat(39)] } }).company.email,
+    { domain: 'example.com', env: '', example: '', gitOrgs: ['acme-co', 'Acme-Labs', 'a'.repeat(39)] });
+  // a name GitHub wouldn't take is left out with a note; the rest of the list stays
+  for (const org of ['', '-acme', 'acme-', 'ac--me', 'ac me', 'acme/co', 'a'.repeat(40), 7]) {
+    const r = read({ name: 'E', email: { domain: 'example.com', gitOrgs: ['acme-co', org] } });
+    assert.deepStrictEqual([r.company.email.gitOrgs, r.notes.length], [['acme-co'], 1], JSON.stringify(org));
+    assert.ok(r.notes[0].startsWith('email.gitOrgs:'), r.notes[0]);
+  }
+  // not a list: ignored with a note, and the email step stays
+  for (const gitOrgs of ['acme-co', { 'acme-co': true }, 7]) {
+    const r = read({ name: 'E', email: { domain: 'example.com', gitOrgs } });
+    assert.deepStrictEqual([r.company.email.gitOrgs, r.notes.length], [[], 1], JSON.stringify(gitOrgs));
+    assert.ok(r.notes[0].startsWith('email.gitOrgs:'), r.notes[0]);
   }
   invalid({ name: 'E', steps: { email: '' } }, 'steps.email');
   // a bad section is dropped with a note: no email step
