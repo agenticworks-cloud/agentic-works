@@ -155,6 +155,15 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     const all = await createClient({ fetch: endless, token: async () => TOKEN }).listBranches('acme', 'widgets');
     assert.deepStrictEqual([all.length, all[999], endless.calls.length], [1000, 'b10-99', 10]);
   }
+  // listCommits: the branch's newest commits, the first line of each message, the author's login or none
+  {
+    const api = (sha, message, author) => ({ sha, html_url: `https://github.com/acme/widgets/commit/${sha}`, author, commit: { message, author: { name: 'Lee Kim' }, committer: { date: '2026-11-29T10:00:00Z' } } });
+    const f = fakeFetch(() => response(200, [api('4e2f9a1b', 'Cache the token\n\nEach account keeps its own.', { login: 'lee' }), api('9c8b7a6d', 'Plain', null)]));
+    const out = await createClient({ fetch: f, token: async () => TOKEN }).listCommits('acme', 'widgets', 'release/2026.1');
+    assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets/commits?sha=release%2F2026.1&per_page=30');
+    assert.deepStrictEqual(out[0], { sha: '4e2f9a1b', headline: 'Cache the token', login: 'lee', name: 'Lee Kim', at: '2026-11-29T10:00:00Z', url: 'https://github.com/acme/widgets/commit/4e2f9a1b' });
+    assert.deepStrictEqual([out[1].login, out[1].name, out[1].headline], [null, 'Lee Kim', 'Plain']);
+  }
   {
     const W = (e) => wordsOf(e, { repo: 'acme/widgets', account: 'lee' });
     assert.deepStrictEqual(W(new GitHubError('auth', 401, 'x')), { kind: 'noLogin', message: 'This tab reads GitHub with gh. Sign in with `gh auth login` as lee.' });

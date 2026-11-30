@@ -42,7 +42,14 @@ const resetGh = () => {
   gh.getRepo = async () => ({ defaultBranch: 'main' });
   gh.hasBranch = async (owner, repo, name) => ['main', 'develop', 'release/2026.1'].includes(name);
   gh.listBranches = async () => ['develop', 'main', 'release/2026.1'];
+  gh.listCommits = async () => COMMITS;
 };
+const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+const COMMITS = [
+  { sha: SHA, headline: 'Cache the token per account', login: 'lee', name: 'Lee', at: new Date(Date.now() - 7.2e6).toISOString(), url: `https://github.com/acme/widgets/commit/${SHA}` },
+  { sha: '9c8b7a6d5e4f0a1b2c3d4e5f60718293a4b5c6d', headline: 'Read the gears once', login: 'mina', name: 'Mina', at: new Date(Date.now() - 1.08e7).toISOString(), url: 'x' },
+  { sha: '1111111222222233333334444444555555566666', headline: 'Start', login: null, name: 'Ghost', at: new Date(Date.now() - 2e8).toISOString(), url: 'y' },
+];
 // the file each repo's branch is kept in: shared by every block below, so a block that wants nothing kept clears it
 const BRANCHES = path.join(root, 'conf', 'repo-branches.json');
 const branches = createBranchStore({ file: BRANCHES });
@@ -941,22 +948,152 @@ async function until(what, ok) {
     inst.dispose(); panel.dispose();
   }
 
-  // the PRs part switched off: where open PRs go is not asked, nor waited for; the tab starts on the default branch
+  // ---- Commits (note 109, call 20): the branch's commits, read by this part, whatever the PRs part does
+  // a tab on develop, settled there (where open PRs go: develop, 12), and what each view reads
+  const onDevelop = async () => {
+    fs.rmSync(BRANCHES, { force: true });
+    reset(); calls.length = 0; ghCalls.length = 0;
+    answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const p = rec.panels.at(-1);
+    await until('develop\'s list', () => body(p).kind === 'list' && body(p).branch === 'develop');
+    return { inst, p };
+  };
+
+  // Commits lists the branch's commits and reads that GitHub still has the branch
+  {
+    const { inst, p } = await onDevelop();
+    ghCalls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, body(p).full, body(p).login, body(p).commits.length], ['commits', 'develop', false, 'lee', 3]);
+    assert.deepStrictEqual([lastView(p).links.shown, lastView(p).links.branch, lastView(p).want], ['commits', 'develop', { kind: 'commits' }]);
+    assert.ok(ghCalls.some((c) => JSON.stringify(c) === JSON.stringify(['listCommits', 'lee', 'acme', 'widgets', 'develop', { perPage: 30 }])), JSON.stringify(ghCalls));
+    assert.ok(ghCalls.some((c) => JSON.stringify(c) === JSON.stringify(['hasBranch', 'lee', 'acme', 'widgets', 'develop'])), JSON.stringify(ghCalls));
+    // a click on a commit does nothing yet
+    await send(p, { type: 'commit', sha: SHA }); await tick();
+    assert.strictEqual(body(p).kind, 'commits');
+    inst.dispose(); p.dispose();
+  }
+
+  // a branch gone from GitHub, on Commits: both views say so, and the PRs list is dropped
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    gh.hasBranch = async (owner, repo, name) => name !== 'develop' && ['main', 'release/2026.1'].includes(name);
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'develop' });
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p), calls], [{ kind: 'missing', branch: 'develop' }, []], 'the PRs of a branch GitHub no longer has are not read');
+    inst.dispose(); p.dispose();
+  }
+  // the branch found missing by the commits reading alone (settled earlier, then deleted): the list agrees
+  {
+    const { inst, p } = await onDevelop();
+    gh.hasBranch = async () => false;
+    gh.listCommits = async () => { throw new GitHubError('notFound', 404, 'No commit found'); };
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'develop' });
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p), calls], [{ kind: 'missing', branch: 'develop' }, []]);
+    inst.dispose(); p.dispose();
+  }
+
+  // an SSO error on Commits carries its link; an account that cannot read the repo is told so, not that the branch is gone
+  {
+    const { inst, p } = await onDevelop();
+    const ssoUrl = 'https://github.com/orgs/acme/sso?authorization_request=1';
+    gh.listCommits = async () => { throw new GitHubError('sso', 403, 'x', { ssoUrl }); };
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'sso', message: 'acme needs SSO authorization.', url: ssoUrl } });
+    const nf = async () => { throw new GitHubError('notFound', 404, 'Not Found'); };
+    gh.getRepo = nf; gh.listCommits = nf; gh.hasBranch = async () => false;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' } });
+    inst.dispose(); p.dispose();
+  }
+
+  // ← PRs and Commits use what was read less than a minute ago; a pick or another account drops both
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    await send(p, { type: 'list' });
+    ghCalls.length = 0; calls.length = 0;
+    await send(p, { type: 'commits' });
+    assert.deepStrictEqual([body(p).kind, ghCalls.filter(([m]) => m === 'listCommits').length, calls.length], ['commits', 0, 0]);
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([body(p).kind, calls.length], ['list', 0]);
+    // a pick reads the want the tab is on, of the other branch
+    await send(p, { type: 'commits' });
+    ghCalls.length = 0;
+    await send(p, { type: 'branch', name: 'main' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.shown], ['commits', 'main', 'commits']);
+    assert.deepStrictEqual(ghCalls.find(([m]) => m === 'listCommits'), ['listCommits', 'lee', 'acme', 'widgets', 'main', { perPage: 30 }]);
+    // another account reads again with it
+    ghCalls.length = 0;
+    await send(p, { type: 'list' }); await send(p, { type: 'commits' });
+    await inst.open({ repo: 'acme/widgets', account: 'mina' });
+    await until('mina\'s commits', () => ghCalls.some(([m, login]) => m === 'listCommits' && login === 'mina'));
+    await until('drawn', () => body(p).kind === 'commits' && body(p).login === 'mina');
+    inst.dispose(); p.dispose();
+  }
+  // old readings: a stale minute reads again
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61000;
+    try {
+      await send(p, { type: 'list' });
+      ghCalls.length = 0;
+      await send(p, { type: 'commits' });
+      assert.ok(ghCalls.some(([m]) => m === 'listCommits'));
+    } finally { Date.now = realNow; }
+    inst.dispose(); p.dispose();
+  }
+
+  // Commits after a reload; "More commits on GitHub ↗" opens the branch's commits, its name encoded
+  {
+    const { inst, p } = await onDevelop();
+    await send(p, { type: 'commits' });
+    rec.opened.length = 0;
+    await send(p, { type: 'github', what: 'commits' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/commits/develop']);
+    inst.dispose(); p.dispose();
+    fs.rmSync(BRANCHES, { force: true });
+    fs.mkdirSync(path.dirname(BRANCHES), { recursive: true });
+    fs.writeFileSync(BRANCHES, JSON.stringify({ 'acme/widgets': 'release/2026.1' }));
+    reset(); ghCalls.length = 0;
+    const r = await restore({ repo: 'acme/widgets', view: 'commits' });
+    await until('the commits', () => body(r.panel).kind === 'commits');
+    assert.deepStrictEqual([lastView(r.panel).want, lastView(r.panel).links.shown, body(r.panel).branch], [{ kind: 'commits' }, 'commits', 'release/2026.1']);
+    rec.opened.length = 0;
+    await send(r.panel, { type: 'github', what: 'commits' });
+    assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/commits/release/2026.1']);
+    r.inst.dispose(); r.panel.dispose();
+  }
+
+  // the PRs part switched off: where open PRs go is not asked, nor waited for; a new tab opens on Commits, on the
+  // default branch
   {
     fs.rmSync(BRANCHES, { force: true });
-    reset(); calls.length = 0;
+    reset(); calls.length = 0; tries.length = 0;
     answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }], total: 12 });   // were it asked
     const aw = vs.workspace.getConfiguration('agenticWorks');
     await aw.update('pullRequests.enabled', false);
+    prsPart(false);
     try {
       const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
       await inst.open({ repo: 'acme/widgets', account: 'lee' });
       const p = rec.panels.at(-1);
-      await until('the list', () => body(p).kind === 'list');
+      await until('the commits', () => body(p).kind === 'commits');
+      assert.deepStrictEqual(lastView(p).want, { kind: 'commits' });
       assert.strictEqual(lastView(p).links.branch, 'main');
-      assert.ok(!calls.some(([name]) => name === 'repoBases'), JSON.stringify(calls));
+      assert.ok(!calls.some(([name]) => name === 'repoBases') && !tries.includes('kestrel.repoBases'), JSON.stringify([calls, tries]));
       inst.dispose(); p.dispose();
-    } finally { await aw.update('pullRequests.enabled', true); }
+    } finally { await aw.update('pullRequests.enabled', true); prsPart(true); }
   }
 
   fs.rmSync(root, { recursive: true, force: true });

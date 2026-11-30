@@ -63,7 +63,9 @@
    */
   function linksHtml(links) {
     const l = links || {};
-    const row = '<span class="on">PRs</span><span class="fill"></span>';
+    const commits = l.shown === 'commits';
+    const view = (on, label, act) => (on ? `<span class="on">${label}</span>` : button(`data-act="${act}"`, label));
+    const row = `${view(!commits, 'PRs', 'list')}<span class="sep">·</span>${view(commits, 'Commits', 'commits')}<span class="fill"></span>`;
     if (typeof l.branch !== 'string' || !l.branch) return `<nav class="links">${row}</nav>`;
     const options = (Array.isArray(l.choices) ? l.choices : []).filter((c) => c && typeof c.name === 'string').map((c) => {
       const shown = c.name === l.branch;
@@ -71,7 +73,7 @@
       const label = shown || !n ? esc(c.name) : `${esc(c.name)} · ${plural(n, 'PR', 'PRs')}`;
       return `<option value="${esc(c.name)}"${shown ? ' selected' : ''}>${label}</option>`;
     });
-    return `<nav class="links">${row}into <select class="branch" data-act="branch">${options.join('')}`
+    return `<nav class="links">${row}${commits ? 'on' : 'into'} <select class="branch" data-act="branch">${options.join('')}`
       + '<option value="">Another branch…</option></select></nav>';
   }
 
@@ -94,6 +96,18 @@
       lines.push(`<div class="line more" data-act="github" data-what="pulls" role="button" tabindex="0">`
         + `${more} more open ${more === 1 ? 'PR' : 'PRs'} on GitHub ↗</div>`);
     }
+    return `<div class="list">${lines.join('')}</div>`;
+  }
+
+  /** The branch's commits, newest first, a line each; a click anywhere on a line opens the commit. */
+  function commitsHtml(body, now) {
+    const b = body || {};
+    const commits = (Array.isArray(b.commits) ? b.commits : []).filter(Boolean);
+    if (!commits.length) return `<div class="empty">${typeof b.branch === 'string' && b.branch ? `No commits on ${esc(b.branch)}.` : 'No commits.'}</div>`;
+    const lines = commits.map((c) => `<div class="line commit" data-act="commit" data-sha="${esc(c.sha)}" role="button" tabindex="0">`
+      + `<span class="sha">${esc(String(c.sha || '').slice(0, 7))}</span><span class="title">${esc(c.headline)}</span>`
+      + `<span class="who">${who(c.login, b.login)} · ${esc(ago(c.at, now))}</span></div>`);
+    if (b.full) lines.push('<div class="line more" data-act="github" data-what="commits" role="button" tabindex="0">More commits on GitHub ↗</div>');
     return `<div class="list">${lines.join('')}</div>`;
   }
 
@@ -192,8 +206,9 @@
   }
 
   const WHICH = ['action', 'extra'];
-  const WHAT = ['repo', 'pull', 'pulls'];
-  const PLAIN = ['refresh', 'list', 'chat'];
+  const WHAT = ['repo', 'pull', 'pulls', 'commits'];
+  const PLAIN = ['refresh', 'list', 'commits', 'chat'];
+const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
 
   /**
@@ -204,6 +219,7 @@
     const d = dataset || {};
     const act = d.act;
     if (act === 'pull') { const n = whole(d.number); return n >= 1 ? { type: 'pull', number: n } : null; }
+    if (act === 'commit') return typeof d.sha === 'string' && SHA.test(d.sha) ? { type: 'commit', sha: d.sha } : null;
     if (act === 'copy') { const i = whole(d.index); return i >= 0 ? { type: 'copy', index: i } : null; }
     if (act === 'branch') return typeof d.name !== 'string' ? null : d.name ? { type: 'branch', name: d.name } : { type: 'otherBranch' };
     if (act === 'act') return WHICH.includes(d.which) ? { type: 'act', which: d.which } : null;
@@ -216,7 +232,7 @@
   function viewHtml(view, now) {
     const b = view.body || {};
     const onPr = b.kind === 'pull' || (b.kind === 'error' && Number.isInteger(b.number));
-    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now)
+    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now) : b.kind === 'commits' ? commitsHtml(b, now)
       : b.kind === 'error' ? errorHtml(b.error, b.number) : b.kind === 'missing' ? missingHtml(b) : '<div class="empty">reading…</div>';
     return headerHtml(view.header, onPr) + (view.links ? linksHtml(view.links) : '') + `<main>${main}</main>`;
   }
@@ -226,10 +242,11 @@
     const v = view || {};
     const repo = v.header && v.header.repo;
     const w = v.want || {};
+    if (w.kind === 'commits') return { repo, view: 'commits' };
     return w.kind === 'pull' && Number.isInteger(w.number) ? { repo, number: w.number } : { repo };
   }
 
-  const api = { esc, ago, headerHtml, linksHtml, listHtml, missingHtml, pullHtml, reviewLine, errorHtml, clickMessage, viewHtml, stateOf };
+  const api = { esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, reviewLine, errorHtml, clickMessage, viewHtml, stateOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----

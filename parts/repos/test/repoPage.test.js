@@ -250,6 +250,38 @@ assert.ok(R.viewHtml({ ...v, body: { kind: 'missing', branch: 'develop' } }, NOW
 assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } }), { repo: 'acme/widgets', number: 45 });
 assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
 
+// ---- Commits (note 109, call 20)
+{
+  const c = R.linksHtml({ ...links, shown: 'commits' });
+  assert.ok(c.includes('<span class="on">Commits</span>'), c);
+  assert.ok(c.includes('data-act="list"') && !c.includes('data-act="commits"'), 'PRs a link, Commits the one shown');
+  assert.ok(/on <select class="branch"/.test(c) && !/into <select/.test(c));
+  assert.ok(l.includes('data-act="commits"') && /into <select/.test(l), 'on PRs: Commits a link, and into');
+  const sha = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+  const commits = [
+    { sha, headline: 'Cache the <token>', login: 'lee', name: 'Lee', at: new Date(NOW - 7.2e6).toISOString(), url: 'https://github.com/acme/widgets/commit/' + sha },
+    { sha: '9c8b7a6d5e4f', headline: 'Read once', login: 'mina', name: 'Mina', at: new Date(NOW - 1.08e7).toISOString(), url: 'x' },
+  ];
+  const h = R.commitsHtml({ kind: 'commits', commits, full: false, login: 'lee', branch: 'develop' }, NOW);
+  assert.strictEqual((h.match(/class="line commit"/g) || []).length, 2);
+  assert.ok(h.includes(`data-act="commit" data-sha="${sha}" role="button" tabindex="0"`), h);
+  assert.ok(h.includes('<span class="sha">4e2f9a1</span>') && h.includes('<span class="title">Cache the &lt;token&gt;</span>'), h);
+  assert.ok(/<span class="who">you · 2 hours ago<\/span>/.test(h) && h.includes('mina · 3 hours ago'), h);
+  assert.ok(!h.includes('More commits on GitHub'));
+  const full = R.commitsHtml({ kind: 'commits', commits, full: true, login: 'lee', branch: 'develop' }, NOW);
+  assert.ok(full.includes('data-act="github" data-what="commits"') && full.includes('More commits on GitHub ↗'));
+  assert.ok(full.trimEnd().endsWith('More commits on GitHub ↗</div></div>'), 'the last line');
+  assert.ok(R.commitsHtml({ kind: 'commits', commits: [], full: false, login: 'lee', branch: 'develop' }, NOW).includes('No commits on develop.'));
+  assert.ok(R.viewHtml({ ...v, links: { ...links, shown: 'commits' }, want: { kind: 'commits' }, body: { kind: 'commits', commits, full: false, login: 'lee', branch: 'develop' } }, NOW).includes('line commit'));
+  assert.strictEqual(R.clickMessage({ act: 'commit', sha: 'zz' }), null);
+  assert.strictEqual(R.clickMessage({ act: 'commit', sha: '4E2F9A1' }), null);
+  assert.strictEqual(R.clickMessage({ act: 'commit' }), null);
+  assert.deepStrictEqual(R.clickMessage({ act: 'commit', sha }), { type: 'commit', sha });
+  assert.deepStrictEqual(R.clickMessage({ act: 'commits' }), { type: 'commits' });
+  assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commits' }), { type: 'github', what: 'commits' });
+  assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'commits' } }), { repo: 'acme/widgets', view: 'commits' });
+}
+
 // ---- in the webview: draws on `draw`, keeps where it is with setState, and posts what a click means
 {
   const posted = [], saved = [], rootOn = {}, winOn = {};

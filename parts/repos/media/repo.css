@@ -28,6 +28,8 @@ select.copy, .links select { font: inherit; color: var(--vscode-dropdown-foregro
 .line:hover { background: var(--vscode-list-hoverBackground); }
 .line .state, .line .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .line .num, .line .who { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.line.commit { grid-template-columns: 5em minmax(0, 1fr) auto; }
+.line .sha { font-family: var(--vscode-editor-font-family, monospace); color: var(--vscode-descriptionForeground); }
 .line.more { display: block; color: var(--vscode-textLink-foreground); }
 
 /* the state's dot, in the PRs panel's colours */

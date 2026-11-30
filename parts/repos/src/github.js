@@ -99,6 +99,15 @@ function createClient({ fetch, token }) {
       }
       return out.slice(0, max);
     },
+    /** The branch's newest commits, newest first: { sha, headline (the message's first line), login (or null), name, at, url }. */
+    async listCommits(owner, repo, branch, { perPage = 30 } = {}) {
+      const list = await (await get(`${repoUrl(owner, repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=${perPage}`)).json();
+      return list.map((c) => ({
+        sha: c.sha, headline: String((c.commit && c.commit.message) || '').split('\n')[0],
+        login: (c.author && c.author.login) || null, name: (c.commit && c.commit.author && c.commit.author.name) || '',
+        at: c.commit && c.commit.committer && c.commit.committer.date, url: c.html_url,
+      }));
+    },
     async listRepos({ sort = 'full_name', max = Infinity } = {}) {
       const out = [];
       let url = `${API}/user/repos?affiliation=owner,collaborator,organization_member&per_page=100&sort=${sort}`;
