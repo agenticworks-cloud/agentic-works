@@ -229,6 +229,14 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    "VS Code is running" means the VS Code of this user data directory: its `code.lock` names a live process. A scan
    for any `code` process skipped the step whenever another VS Code was open, as in every test run beside one's own
    (2026-11-24).
+   Then, on every run and any VS Code, **the company's mark on the AI activity bar** (note 101): when a company file
+   (`~/.config/agentic-works/company.json`, or `AGENTIC_WORKS_COMPANY_FILE`) names one in `icons.ai`, the helper's
+   `ai-icon` copies its light file over each installed Agentic Works' `parts/agents/media/ai.svg` (on Linux, in
+   Agentic Works' own extensions folder), so VS Code's first start shows it. Agentic Works does the same as it starts.
+   Its line is `✓ AI icon (the company's mark, <file>)`, `(already)`, `– AI icon: <why>` (a bad entry, no Agentic
+   Works, or one too old for it) or `✗` with the log. There is no line without a company file, or with one that names
+   no mark. `--skip icons` leaves it out too. Without python3 it is left to Agentic Works, whose second start shows
+   the mark. A company's own installer writes its company file before it runs this one. *(2026-11-29)*
 7. **Open VS Code** (not when run as root, not with `--dry-run`). Agentic Works' first start opens the PRs tab and its
    Get started walkthrough (note 101, *First start*). With `--profile`, it opens in that profile (`code --profile
    <name>`), and not at all when the Profile step already opened a window (step 2a).

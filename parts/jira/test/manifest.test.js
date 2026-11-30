@@ -37,6 +37,17 @@ test('manifest', () => {
   }
 });
 
+// VS Code's own Activity Bar icons are outlines, and so is jay's: two chevrons, not the Jira logo (Sean, 2026-11-29)
+test("the Activity Bar icon is drawn in outline, like VS Code's own", () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const p = require('../package.json');
+  const svg = fs.readFileSync(path.join(__dirname, '..', p.contributes.viewsContainers.activitybar[0].icon), 'utf8');
+  const top = svg.match(/<svg\b[^>]*>/)[0];
+  assert.match(top, /\bfill="none"/, 'nothing filled in');
+  assert.match(top, /\bstroke="currentColor"/, "lines in the theme's colour");
+  assert.doesNotMatch(svg.slice(top.length), /\b(fill|fill-rule|opacity)=/, 'no shape filled in or faded');
+});
+
 test('prosemirror bundle', () => {
   const fs = require('node:fs'); const path = require('node:path');
   const { JSDOM } = require('jsdom');

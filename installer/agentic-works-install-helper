@@ -649,6 +649,73 @@ def cmd_vscode_no_onboarding(_args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+# The company's own mark on the AI activity bar (note 101): VS Code takes that icon from Agentic Works' manifest, as this
+# file in its folder (the bird as shipped), and reads it as a window starts. Agentic Works copies its company file's
+# icons.ai over it as it starts, shown from the start after; the installer does it before the first.
+AGENTIC_WORKS_FOLDERS = "agenticworks.agentic-works-*"  # an installed Agentic Works, as VS Code names its folder
+AI_ICON = Path("parts", "agents", "media", "ai.svg")
+BAD_AI_ICON = "the company file's icons.ai isn't an .svg file beside it, or { light, dark } of them"
+
+
+def company_file() -> Path:
+    """The company file, where Agentic Works looks for it (src/company.js)."""
+    override = os.environ.get("AGENTIC_WORKS_COMPANY_FILE")
+    return Path(override) if override else Path.home() / ".config" / "agentic-works" / "company.json"
+
+
+def company_ai_icon() -> Tuple[Optional[Path], bool]:
+    """The light file of the company file's icons.ai, as Agentic Works reads it (src/company.js): an .svg named from the
+    company file's folder (or a ~/ path), one file or { light, dark }, both there. (None, False) when there's no company
+    file Agentic Works reads (a JSON object with a name) or no icons.ai in it; (None, True) when icons.ai is bad."""
+    path = company_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # absent or unreadable; not UTF-8 or not JSON (both ValueErrors)
+        return None, False
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+        return None, False
+    icons = data.get("icons")
+    if not isinstance(icons, dict) or "ai" not in icons:
+        return None, False
+    folder = Path(os.path.abspath(str(path))).parent  # as path.resolve has it: a symlink is not followed
+
+    def svg(name: object) -> Optional[Path]:
+        if not isinstance(name, str) or not name.lower().endswith(".svg"):
+            return None
+        found = Path.home() / name[2:] if name.startswith("~/") else folder / name  # an absolute name is itself
+        return found if found.is_file() else None
+
+    entry = icons["ai"]
+    light = svg(entry.get("light") if isinstance(entry, dict) else entry)
+    dark = svg(entry.get("dark") if isinstance(entry, dict) else entry)
+    return (light, False) if light and dark else (None, True)
+
+
+def cmd_ai_icon(_args: argparse.Namespace) -> int:
+    """The company's mark as each installed Agentic Works' AI activity bar icon, before VS Code starts. Prints nothing
+    when the company file names none."""
+    mark, bad = company_ai_icon()
+    if bad:
+        print(BAD_AI_ICON)
+        return EXIT_SKIPPED
+    if mark is None:
+        return EXIT_DONE
+    folders = sorted(extensions_dir().glob(AGENTIC_WORKS_FOLDERS))
+    if not folders:
+        print(f"Agentic Works isn't installed in {extensions_dir()}")
+        return EXIT_SKIPPED
+    icons = [folder / AI_ICON for folder in folders if (folder / AI_ICON).is_file()]
+    if not icons:  # one older than the company's icon: its manifest shows the bird's own file, which stays the bird
+        print("the Agentic Works installed here is too old to show it")
+        return EXIT_SKIPPED
+    want = mark.read_bytes()
+    changed = [icon for icon in icons if icon.read_bytes() != want]
+    for icon in changed:
+        _write_atomic(icon, want)
+    print(f"the company's mark, {mark.name}" if changed else "already set")
+    return EXIT_DONE
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentic-works-install-helper", description=__doc__)
     parser.add_argument("--profile", metavar="NAME", help="the VS Code profile the settings and layout go into")
@@ -667,6 +734,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("vscode-no-onboarding", help="turn VS Code's first-launch welcome off in the user's own settings.json"
                    ).set_defaults(func=cmd_vscode_no_onboarding)
+    sub.add_parser("ai-icon", help="copy the company file's icons.ai over each installed Agentic Works' AI activity bar "
+                   "icon").set_defaults(func=cmd_ai_icon)
     running = sub.add_parser("vscode-running",
                              help="done when a `code` run now opens a window in a VS Code already running, skipped when not")
     running.add_argument("--code-version", required=True, metavar="VERSION",

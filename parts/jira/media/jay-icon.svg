@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-  <!-- two offset chevrons forming a diamond: a ticket-flow mark drawn for jay (not the Jira logo) -->
-  <path d="M12 2.5 21.5 12 12 21.5 9.6 19.1 16.7 12 9.6 4.9z"/>
-  <path d="M7.2 7.3 11.9 12 7.2 16.7 2.5 12z" opacity=".75"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+  <!-- two chevrons in outline pointing up and right, drawn for jay: not the Jira logo, whose brand rules forbid look-alikes -->
+  <path d="M20.5 3.5v12l-4-4v-4h-4l-4-4z"/>
+  <path d="M14.5 9.5v12l-4-4v-4h-4l-4-4z"/>
 </svg>

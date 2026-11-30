@@ -18,6 +18,9 @@ const ROWS = [
   { id: 'agents', label: 'Start sub-agents' },
 ];
 const DEFAULTS = Object.fromEntries(ROWS.map(r => [r.id, r.id !== 'mcpChange']));
+// /tmp's folders, beyond the Repos list, when the host is told to cover them: reading and editing there, nothing else
+const TMP = '/tmp';
+const TMP_VALUES = Object.fromEntries(ROWS.map(r => [r.id, r.id === 'read' || r.id === 'edit']));
 
 /**
  * Real path of p; a path not there yet is its nearest existing ancestor's real path plus the rest. Null when p, or a
@@ -212,8 +215,11 @@ function describeAllowed(tool, input, from, home) {
 const STALE_MS = 10000;
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The switches kept per workspace and the workspaces Repos lists; nothing here waits on Repos (note 108). */
-function createPermissionsHost({ memento, run, title, now = Date.now }) {
+/**
+ * The switches kept per workspace and the workspaces Repos lists; nothing here waits on Repos (note 108). tmp says, at
+ * each question, whether /tmp's folders are covered too.
+ */
+function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () => false }) {
   const KEY = 'perch.permissions';
   let list = [], answeredAt = null, inflight = null;
   // what is kept, or null when it cannot be read (not an object of objects of booleans)
@@ -261,7 +267,10 @@ function createPermissionsHost({ memento, run, title, now = Date.now }) {
   }
   function decide(req) {
     if (kept() === null) return null;
-    return module.exports.decide(req, { workspaces: workspaces(), valuesOf });
+    const listed = workspaces();
+    // /tmp's folders too, unless Repos lists /tmp itself: that workspace's own switches decide then
+    if (!tmp() || listed.includes(TMP)) return module.exports.decide(req, { workspaces: listed, valuesOf });
+    return module.exports.decide(req, { workspaces: [...listed, TMP], valuesOf: w => w === TMP ? TMP_VALUES : valuesOf(w) });
   }
   return { valuesOf, set, view, workspaces, refresh, decide };
 }

@@ -22,6 +22,7 @@ const KeyCommand = require('./keyCommand');
 const KEY_ALREADY_RUNNING = 'A key is already being fetched; wait for it to finish.';
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { syncBarIcon } = require('./barIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
@@ -1379,7 +1380,8 @@ class Session {
 class PerchView {
   constructor(context) {
     this.context = context;
-    this.permissions = createPermissionsHost({ memento: context.globalState, run: (id, ...a) => vscode.commands.executeCommand(id, ...a), title: () => (this.companyGateway() || {}).name || 'Claude' });
+    this.permissions = createPermissionsHost({ memento: context.globalState, run: (id, ...a) => vscode.commands.executeCommand(id, ...a), title: () => (this.companyGateway() || {}).name || 'Claude',
+      tmp: () => cfg('permissions.tmp') !== false });   // read at each question, so a change counts from the next
     this.permissions.refresh();   // the Repos part's workspaces; a question never waits for it
     this.out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Perch') : null;   // View › Output › Perch
     this.spawnClaude = require('child_process').spawn;   // notePrMerged's headless run; a test puts a fake in its place
@@ -3511,6 +3513,8 @@ class PerchView {
 function activate(context) {
   watchEditors(context);
   const perch = new PerchView(context);
+  // the AI activity bar icon, from VS Code's next start: the company's mark (icons.ai), else the bird
+  syncBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
   // perch.* settings were renamed agents.* (Agentic Works): the user's old values, once, at the scopes they were set at
   carryOverSettings(vscode, context.globalState, { from: 'perch', to: 'agents', keys: settingKeys(require('../package.json'), 'agents'), log: (l) => perch.trace(l) })
     .catch((e) => perch.trace(`settings: carry-over failed: ${(e && e.message) || e}`));

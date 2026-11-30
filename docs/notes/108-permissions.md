@@ -12,6 +12,7 @@ on but one, sending, posting or changing in Jira, Confluence, Teams and the like
 | [Goals, and what it is not](#goals) | |
 | [What it stands on](#today) | The code as it is today |
 | [Which folders a workspace covers](#cover) | |
+| [/tmp's folders](#tmp) | Reading and editing there too |
 | [The switches](#switches) | The rows, for Claude and for Codex |
 | [Where they are set](#ui) | A workspace's tab; a checkout's Settings |
 | [How a tab follows them](#apply) | Claude's callback; Codex's sandbox |
@@ -45,6 +46,10 @@ checked out at `/git/widgets`.
   start with a dot" *(Sean)*.
 - "only Agentic Works' own Claude and Codex tabs" *(Sean)*: Claude Code's own settings, and a `claude` started in a
   terminal, are left as they are.
+- "/tmp folder should be allowed without asking, right? where can i say that? can it be installed from the
+  installers?" *(Sean, 2026-11-29)*. To the suggestion that the switches cover /tmp's folders, reading and editing
+  on, with a switch to turn it off, rather than an installer writing Claude Code's settings: "ok do your 2 step
+  suggestion" *(Sean)*. See [/tmp's folders](#tmp).
 
 <a id="why"></a>
 
@@ -64,7 +69,8 @@ Allow without reading.
   sending, posting or changing in Jira, Confluence, Teams and the like, which asks.
 - **Not:** Claude Code's own permission settings (`~/.claude/settings.json`, a repository's `.claude/settings.json`),
   which Agentic Works neither reads nor writes for this; Claude Code's own panel; a `claude` or `codex` started in a
-  terminal *(Sean)*. Codex's own `~/.codex/config.toml`. Folders that are not in a workspace and not checkouts.
+  terminal *(Sean)*. Codex's own `~/.codex/config.toml`. Folders that are not in a workspace and not checkouts, but
+  for /tmp's ([/tmp's folders](#tmp)).
 - **A failure, even if it works:** a dot folder of a workspace (`~/.ssh`, `~/.claude`, `~/.config`) written to
   without a card *(Sean: "not ~/.ssh")*; a file tool, or "Run shell commands", read off while the tab goes ahead
   anyway; Plan mode or a read-only Codex tab made able to write by a switch. (Delete, commit and push are found in a
@@ -146,6 +152,33 @@ Allow without reading.
   working in a workspace folder itself, `/git` or `~`, as in that workspace: the rule about dot folders and loose
   files is about the paths a tool names, and a tab in `/git` works across its repositories *(builder's call)*. A tab
   working in a dot folder of a workspace, or outside every workspace and checkout, asks for those rows as today.
+
+<a id="tmp"></a>
+
+## /tmp's folders
+
+Scratch work goes to /tmp: a draft, a preview, a throwaway checkout. It is in no workspace, so every file a tab
+wrote there asked, one card at a time ([Asked](#asked)).
+
+- **/tmp's folders are covered as a workspace's are** *(Sean agreed)*: each folder directly in /tmp whose name does
+  not start with a dot, and everything inside it, a folder made later as soon as it exists. Files directly in /tmp,
+  where other programs leave theirs, and its dot folders (`/tmp/.X11-unix`) still ask. Paths are compared made real,
+  so a link in /tmp counts where it leads, never as /tmp's, and a Mac's /tmp, a link to /private/tmp, needs nothing
+  more.
+- **Only reading and editing** *(Sean agreed)*: "Read files and search them" and "Edit and create files". The rows
+  that go by the tab's working folder (commands, the web, MCP tools, sub-agents) ask in a tab working in /tmp, as
+  outside every workspace. A search of all /tmp asks, as a search of a workspace does.
+- **The switch** is a setting, `agents.permissions.tmp`, on by default and read at each question; off, /tmp's
+  folders ask as before *(builder's call: /tmp is not a Repos workspace, so it has no shield and no tab)*.
+- **The Repos part listing /tmp itself** as a workspace: that workspace's own switches decide, every row of them
+  *(builder's call)*.
+- **Without the Repos part**, off or not answering yet, /tmp's folders are still covered: their switch is the Agents
+  part's own *(builder's call)*.
+- **Only /tmp**, not a Mac's per-user temp folder (`$TMPDIR`, under `/var/folders`): /tmp is the one asked about,
+  and a temp folder set to home or `/` would cover far more *(builder's call)*.
+- **A yes** is the line every switch writes: `Write /tmp/drafts/a.svg — allowed (/tmp)`.
+- **Nothing is written to Claude Code's settings**, as for every switch: a `claude` in a terminal goes on as
+  before. Codex tabs get nothing from it before stage 2 ([Still open](#open)).
 
 <a id="switches"></a>
 
@@ -318,9 +351,9 @@ The parts' READMEs say how it reads for a user: [the Agents README](../../parts/
 
 - **Where the switches are kept** *(builder's call)*: by the Agents part, per machine as the workspaces are, keyed by
   the folder's path. Only values that differ from the default are kept, so "everything on" is no entry at all.
-- **With the Repos part off** there is no list of workspaces, so nothing is covered: every tab asks as it does today,
-  and Codex gets no extra folders and no network. **With the Agents part off** there are no tabs, and the shield
-  button and the section are not drawn.
+- **With the Repos part off** there is no list of workspaces, so nothing is covered but /tmp's folders: elsewhere
+  every tab asks as it does today, and Codex gets no extra folders and no network. **With the Agents part off**
+  there are no tabs, and the shield button and the section are not drawn.
 - When the Repos part does not answer, the Agents part takes its last answer, or none before the first. When its
   command is not there, the part switched off while the window runs or not started yet, the answer is none
   *(builder's calls)*.
@@ -353,7 +386,8 @@ background; a question never waits for it.
   repository; a search reaches a listed workspace or home; the tab is in Plan; the store cannot be read]
      |                     |<-- ask -------------|                  |                  |
      |                     |-- the card, as today ------------------------------------>|
- [the Repos part has never answered, or is off] nothing is covered: ask
+ [the Repos part has never answered, or is off] no workspace is covered: ask
+ [the path is in a folder in /tmp that no workspace holds] /tmp decides: reading and editing; every other row asks
  [Bash] sorted by its words; every kind it is needs its switch on, decided by the tab's working folder
  [Claude Code says it is in Plan, or routes the ask to a person] the switches are not asked: the card
  [a tool not in the table, or AskUserQuestion] the card, as today
@@ -486,12 +520,16 @@ background; a question never waits for it.
    in yet, this stage builds the links row and the page, with the Permissions section only; search by meaning's
    section comes with 106's stage 2 *(builder's call)*.
 
+**/tmp's folders**, beside the stages: built 2026-11-29, after stage 1, and in no release yet ([/tmp's
+folders](#tmp)).
+
 <a id="open"></a>
 
 ## Still open
 
 | What | Why it is open |
 | --- | --- |
+| Codex and /tmp | Whether a Codex tab gets /tmp's folders among the folders it may write is stage 2's to settle. |
 | Codex's MCP tools | Whether Codex can be told, per server or per tool, to run MCP tools without approval is not known. If it can, its column gets the same two rows, reading on and changing off. Until then, both cells show `—` and Codex does what its own settings say. |
 | A shell command's folder | A command is decided by the tab's working folder, not by what it touches: `rm -rf /git/other` in a tab working in `/git/widgets` follows `/git/widgets`. Reading the paths out of a command is not attempted. |
 | `.git` in Codex's extra folders | Codex's sandbox may keep a writable folder's `.git` read-only. If it does, a Codex tab cannot commit in a covered folder other than its own, whatever "write in this folder" says, and the cell says so. The builder checks it first. |
@@ -576,3 +614,7 @@ Every *(builder's call)* above, gathered, for Sean to check:
     the folders holding it (`.worktrees/x`) do not; a folder that cannot be looked at holds no `.git`; a file named
     `.git`, in any case, asks; the path a write is held up on is judged as a write; shell commands follow their own
     switch.
+47. /tmp's switch is a setting, `agents.permissions.tmp`, on by default, read at each question.
+48. The Repos part listing /tmp itself: that workspace's own switches decide, every row of them.
+49. /tmp's folders are covered with or without the Repos part.
+50. Only /tmp, not a Mac's per-user temp folder.

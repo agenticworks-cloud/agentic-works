@@ -57,9 +57,11 @@ class _Case(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.user = self.tmp / "User"
         self.exts = self.tmp / "extensions"
+        self.company = self.tmp / "company" / "company.json"  # none unless a test writes it: never the developer's own
         env = mock.patch.dict(
             "os.environ",
-            {"AGENTIC_WORKS_VSCODE_USER_DIR": str(self.user), "AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR": str(self.exts)},
+            {"AGENTIC_WORKS_VSCODE_USER_DIR": str(self.user), "AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR": str(self.exts),
+             "AGENTIC_WORKS_COMPANY_FILE": str(self.company)},
         )
         env.start()
         self.addCleanup(env.stop)
@@ -637,6 +639,99 @@ class NoOnboardingTests(_Case):
         code, _ = self.run_cli("vscode-no-onboarding")
         self.assertNotEqual(code, 0)
         self.assertEqual((self.user / "settings.json").read_text(), '{ // mine\n}\n')
+
+
+class AiIconTests(_Case):
+    """`ai-icon`: the company's own mark on the AI activity bar (note 101). Its company file's icons.ai is copied over
+    each installed Agentic Works' parts/agents/media/ai.svg before VS Code starts, as Agentic Works does at each start;
+    nothing is printed when the company names none, so the installer shows no line for it."""
+
+    BIRD = b"<svg><!-- the bird --></svg>\n"
+    BLACK, WHITE = b"<svg>black</svg>", b"<svg>white</svg>"
+    BAD = "the company file's icons.ai isn't an .svg file beside it, or { light, dark } of them\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.company.parent.mkdir(parents=True)
+        (self.company.parent / "mark-black.svg").write_bytes(self.BLACK)
+        (self.company.parent / "mark-white.svg").write_bytes(self.WHITE)
+        (self.company.parent / "mark.png").write_bytes(b"\x89PNG")
+
+    def installed(self, version: str) -> Path:
+        """An installed Agentic Works of that version, its AI icon the bird it ships."""
+        icon = self.exts / ("agenticworks.agentic-works-" + version) / "parts" / "agents" / "media" / "ai.svg"
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(self.BIRD)
+        return icon
+
+    def write_company(self, **fields: object) -> None:
+        self.company.write_text(json.dumps({"name": "Acme Works", **fields}))
+
+    def test_the_light_file_over_each_installed_icon(self) -> None:
+        old, new = self.installed("1.2.2"), self.installed("1.2.3-linux-x64")
+        new.chmod(0o644)
+        self.write_company(icons={"ai": {"light": "mark-black.svg", "dark": "mark-white.svg"}})
+        self.assertEqual(self.run_cli("ai-icon"), (0, "the company's mark, mark-black.svg\n"))
+        self.assertEqual([old.read_bytes(), new.read_bytes()], [self.BLACK, self.BLACK])
+        self.assertEqual(new.stat().st_mode & 0o777, 0o644, "the file's mode is kept")
+        self.assertEqual(self.run_cli("ai-icon"), (0, "already set\n"))
+
+    def test_one_file_a_home_path_or_a_full_one(self) -> None:
+        icon = self.installed("1.2.3")
+        home = self.tmp / "home"
+        (home / "marks").mkdir(parents=True)
+        (home / "marks" / "mine.svg").write_bytes(b"<svg>home</svg>")
+        with mock.patch.dict("os.environ", {"HOME": str(home)}):
+            self.write_company(icons={"ai": "~/marks/mine.svg"})
+            self.assertEqual(self.run_cli("ai-icon"), (0, "the company's mark, mine.svg\n"))
+        self.assertEqual(icon.read_bytes(), b"<svg>home</svg>")
+        self.write_company(icons={"ai": str(self.company.parent / "mark-white.svg")})
+        self.assertEqual(self.run_cli("ai-icon")[0], 0)
+        self.assertEqual(icon.read_bytes(), self.WHITE)
+
+    def test_nothing_named_says_nothing(self) -> None:
+        """No company file, one Agentic Works doesn't read (no JSON object with a name), or no icons.ai in it."""
+        icon = self.installed("1.2.3")
+        self.assertEqual(self.run_cli("ai-icon"), (0, ""))
+        for text in ("not JSON", '["a list"]', '{"icons": {"ai": "mark-black.svg"}}', '{"name": "Acme Works"}',
+                     '{"name": "Acme Works", "icons": {"claude": "mark-black.svg"}}'):
+            self.company.write_text(text)
+            self.assertEqual(self.run_cli("ai-icon"), (0, ""), text)
+        self.assertEqual(icon.read_bytes(), self.BIRD)
+
+    def test_a_bad_entry_is_skipped_with_why(self) -> None:
+        """What Agentic Works drops (src/company.js): an .svg only, both files there."""
+        icon = self.installed("1.2.3")
+        for ai in ("mark.png", "missing.svg", "", 7, {"light": "mark-black.svg"},
+                   {"light": "mark-black.svg", "dark": "mark.png"}):
+            self.write_company(icons={"ai": ai})
+            self.assertEqual(self.run_cli("ai-icon"), (2, self.BAD), ai)
+        self.assertEqual(icon.read_bytes(), self.BIRD)
+
+    def test_no_agentic_works_to_put_it_in(self) -> None:
+        """None installed, or only one older than the company's icon (no ai.svg), which is left as it is."""
+        self.write_company(icons={"ai": "mark-black.svg"})
+        self.assertEqual(self.run_cli("ai-icon"), (2, f"Agentic Works isn't installed in {self.exts}\n"))
+        old = self.exts / "agenticworks.agentic-works-1.2.1" / "parts" / "agents" / "media"
+        old.mkdir(parents=True)
+        (old / "perch.svg").write_bytes(self.BIRD)
+        self.assertEqual(self.run_cli("ai-icon"), (2, "the Agentic Works installed here is too old to show it\n"))
+        new = self.installed("1.2.3")
+        self.assertEqual(self.run_cli("ai-icon")[0], 0)
+        self.assertEqual(new.read_bytes(), self.BLACK)
+        self.assertFalse((old / "ai.svg").exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes into a read-only folder all the same")
+    def test_a_folder_it_cannot_write_is_an_error(self) -> None:
+        icon = self.installed("1.2.3")
+        self.write_company(icons={"ai": "mark-black.svg"})
+        icon.parent.chmod(0o555)
+        self.addCleanup(icon.parent.chmod, 0o755)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_cli("ai-icon")[0], 1)
+        self.assertIn("ai.svg", err.getvalue())
+        self.assertEqual(icon.read_bytes(), self.BIRD)
 
 
 class ProfileTests(_Case):

@@ -108,7 +108,8 @@ class FakeAgent {
 }
 
 // commandAnswers: what other extensions' commands answer, by id, from activation on (ui.commandAnswers, which a test may change)
-function install(state, { extensions, config, catalogs, meter, globals, voice, audio, remote, past, workspaceFolders, codeIndex, commandAnswers, company } = {}) {
+// context: more of the extension context the part is activated with (its extensionPath and extensionMode, say)
+function install(state, { extensions, config, catalogs, meter, globals, voice, audio, remote, past, workspaceFolders, codeIndex, commandAnswers, company, context: contextFields } = {}) {
   // the company file (src/company.js): a test's own, else none, so the developer's own company.json never reaches the tests
   process.env.AGENTIC_WORKS_COMPANY_FILE = company || '/nonexistent/perch-test/company.json';
   // the agents' own records of past sessions: what they list, and every name written to them
@@ -259,6 +260,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     get version() { return ui.version || '1.129.1'; },
     TabInputTerminal: class {},
     ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 },
+    ExtensionMode: { Production: 1, Development: 2, Test: 3 },
     ThemeColor: class { constructor(id) { this.id = id; } },
     CancellationTokenSource: class { constructor() { const subs = []; this.token = { isCancellationRequested: false, onCancellationRequested: (f) => { subs.push(f); return { dispose() {} }; } }; this._subs = subs; } cancel() { if (this.token.isCancellationRequested) return; this.token.isCancellationRequested = true; for (const f of this._subs) f(); } dispose() {} },
     ThemeIcon: class { constructor(id) { this.id = id; } },
@@ -299,7 +301,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const globalState = makeMemento(globals);
   const secrets = Object.assign(new Map(), { get: async function (k) { return this.has(k) ? Map.prototype.get.call(this, k) : undefined; }, store: async function (k, v) { Map.prototype.set.call(this, k, v); }, delete: async function (k) { Map.prototype.delete.call(this, k); } });
   if (meter && meter.secrets) for (const [k, v] of Object.entries(meter.secrets)) Map.prototype.set.call(secrets, k, v);
-  const context = { subscriptions: [], workspaceState: memento, globalState, secrets, extensionUri: { path: '/ext/fennets.perch' }, globalStorageUri: { fsPath: storageDir() } };
+  const context = { subscriptions: [], workspaceState: memento, globalState, secrets, extensionUri: { path: '/ext/fennets.perch' }, globalStorageUri: { fsPath: storageDir() }, ...contextFields };
   const perch = ext.activate(context);
   const changeConfig = (patch) => { Object.assign(cfgBox, patch); for (const f of ui.listeners.config) f({ affectsConfiguration: (sec) => Object.keys(patch).some((k) => ('agents.' + k).startsWith(sec)) }); };
   const waitingTab = (label) => { const t = { label, input: { viewType: 'mainThreadWebview-perch.session' } }; ui.waiting.push(t); return t; };
