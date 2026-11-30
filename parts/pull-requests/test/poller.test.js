@@ -162,3 +162,21 @@ test('a local wait (no gh) does not hold kick, and shows no poll note', async ()
   assert.deepStrictEqual(notes, []);
   p.stop();
 });
+
+test('holding() is true after a throttled, offline or rate-limited round until the wait passes, false after a good one', async () => {
+  for (const err of [
+    new GitHubError('throttle', 'slow', { retryAfterMs: 7000 }),
+    new GitHubError('offline', 'no network'),
+    Object.assign(new Error('GitHub rate limit, resuming at 09:05'), { kind: 'rate', retryAfterMs: 90000 }),
+    null,
+  ]) {
+    const clock = { t: 1000 };
+    const timers = fakeTimers();
+    const p = createPoller({ run: async () => { if (err) throw err; }, interval: () => 5000, timers, now: () => clock.t });
+    assert.strictEqual(p.holding(), false, 'before it starts');
+    p.start(); await settle();
+    assert.strictEqual(p.holding(), !!err, err ? `${err.kind}: holds` : 'a good round does not hold');
+    if (err) { clock.t += timers.delays[0]; assert.strictEqual(p.holding(), false, `${err.kind}: until the wait passes`); }
+    p.stop();
+  }
+});

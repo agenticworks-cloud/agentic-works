@@ -434,3 +434,26 @@ test('the panel links to Connections when the root has it, and the link runs it 
   assert.strictEqual(ui.resolveView().webview.posted.slice(-1)[0].connections, false);
   ext.deactivate();
 });
+
+test('a fresh ask while GitHub holds answers at once, from the last round, and still relists', async () => {
+  for (const [kind, state, note] of [['throttle', 'throttled', THROTTLE_NOTE], ['offline', 'offline', 'Offline, retrying']]) {
+    const w = world();
+    ui.out.length = 0; ui.commands = {}; ui.config = {}; ui.executed.length = 0; ui.extraCommands = [];
+    w.client.listPrs = async () => { throw new GitHubError(kind, 'x', { retryAfterMs: 60000 }); };
+    ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+    await settle(); await settle(); await settle();
+    const statuses = () => w.ghCalls.filter((a) => a[1] === 'status').length;
+    const before = statuses();
+    const realSet = global.setTimeout; const waits = [];
+    global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms, ...a); };
+    let row;
+    try { row = await askGh({ fresh: true }); } finally { global.setTimeout = realSet; }
+    assert.deepStrictEqual([row.state, row.reason], [state, note], kind);
+    assert.ok(!waits.includes(10000), `${kind}: no 10 s wait was set`);
+    assert.strictEqual(statuses(), before, `${kind}: no round ran during the hold`);
+    w.now += 61000;
+    await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+    assert.ok(statuses() > before, `${kind}: the next round reads the accounts again`);
+    ext.deactivate();
+  }
+});

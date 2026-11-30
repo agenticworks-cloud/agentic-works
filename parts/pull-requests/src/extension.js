@@ -114,10 +114,13 @@ function activate(context, deps = {}) {
   async function connectionState(opts) {
     try {
       if (opts && opts.fresh === true) {
-        let timer;
-        const ended = new Promise((r) => { conn.waiters.push(r); });
-        sync.relist(); poller.kick();
-        await Promise.race([ended, new Promise((r) => { timer = setTimeout(r, FRESH_MS); })]).finally(() => clearTimeout(timer));
+        sync.relist();
+        if (!poller.holding()) {   // a hold (GitHub throttling, offline, a rate limit) runs no round: answer from the last one
+          let timer;
+          const ended = new Promise((r) => { conn.waiters.push(r); });
+          poller.kick();
+          await Promise.race([ended, new Promise((r) => { timer = setTimeout(r, FRESH_MS); })]).finally(() => clearTimeout(timer));
+        }
       } else if (conn.asOf === null || now() - conn.asOf > IDLE_MS) poller.kick();
     } catch (e) { log(describe(e)); }
     try { return { rows: [connectionRow()] }; } catch (e) { log(describe(e)); return { rows: [{ id: 'github', state: 'unchecked' }] }; }

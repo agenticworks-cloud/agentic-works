@@ -64,6 +64,8 @@ function createPoller({ run, interval, timers = realTimers, now = Date.now, onNo
   return {
     start() { if (!stopped) return; stopped = false; tick(); },
     stop() { stopped = true; if (timer !== null) { timers.clear(timer); timer = null; } },
+    /** True while a throttle, offline or rate wait holds: kick() does nothing, so no round is coming. */
+    holding() { return now() < holdUntil; },
     /** Run now, unless a run is in flight or a backoff / rate wait holds. */
     kick() { if (stopped || running || now() < holdUntil) return; if (timer !== null) { timers.clear(timer); timer = null; } tick(); },
   };
