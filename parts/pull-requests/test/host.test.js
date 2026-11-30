@@ -244,6 +244,7 @@ test('merging a watched PR unwatches it', async () => {
 test('a PR merged on GitHub leaves the list and perch is told; a closed one is not', async () => {
   const { w } = await boot();
   ui.extraCommands = ['perch.notePrMerged'];
+  ui.extensionsChanged.fire();   // perch arrives: the cached command set is read again
   const noted = [];
   ui.extraHandlers['perch.notePrMerged'] = (url) => { noted.push(url); return { result: 'background' }; };
   const merged = lists['tok-octo-dev'][0];
@@ -290,4 +291,146 @@ test('kestrel.pullAct on a tracked PR that can merge asks the merge dialog first
     ui.answer = () => undefined;
     ext.deactivate();
   }
+});
+
+// ---- the connection's answer for Agentic Works' Connections page (note 110)
+const LEE_STATUS = 'github.com\n  ✓ Logged in to github.com account lee (keyring)\n  ✓ Logged in to github.com account mina (keyring)\n';
+const connKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'kestrel.connection').map((c) => c[2]);
+const askGh = async (opts) => (await ui.commands['kestrel.connectionState'](opts)).rows[0];
+async function bootGh(o = {}) {
+  ui.out.length = 0; ui.commands = {}; ui.config = {}; ui.executed.length = 0; ui.extraCommands = o.root ? ['agenticWorks.connections'] : [];
+  const w = world();
+  w.expired = new Set(o.expired || []);
+  w.run = async (args) => {
+    w.ghCalls.push(args);
+    if (w.noGh) return { code: 127, stdout: '', stderr: 'gh: not found' };
+    if (args[1] === 'status') return { code: 0, stdout: LEE_STATUS, stderr: '' };
+    const login = args[args.indexOf('--user') + 1];
+    if (w.expired.has(login)) return { code: 1, stdout: '', stderr: 'no token' };
+    return { code: 0, stdout: `tok-${login}\n`, stderr: '' };
+  };
+  if (o.noGh) w.noGh = true;
+  if (o.offline) w.client.listPrs = async () => { throw new GitHubError('offline', 'down'); };
+  const api = ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle(); await settle();
+  return { w, api };
+}
+
+test('connectionState: connected, with lee and mina through gh', async () => {
+  await bootGh();
+  const answer = await ui.commands['kestrel.connectionState']();
+  assert.strictEqual(answer.rows.length, 1);
+  const row = answer.rows[0];
+  assert.deepStrictEqual(Object.keys(row).sort(), ['accounts', 'asOf', 'id', 'since', 'state', 'who']);
+  assert.deepStrictEqual([row.id, row.state, row.who], ['github', 'connected', 'lee, mina']);
+  assert.deepStrictEqual(row.accounts, [{ login: 'lee', via: 'gh', state: 'connected' }, { login: 'mina', via: 'gh', state: 'connected' }]);
+  assert.strictEqual(row.stopped, undefined);
+  assert.ok(!/tok-/.test(JSON.stringify(answer)), 'never a token');
+  ext.deactivate();
+});
+
+test('connectionState: an expired mina is signedOut, lee stays connected', async () => {
+  await bootGh({ expired: ['mina'] });
+  const row = await askGh();
+  assert.deepStrictEqual(row.accounts, [
+    { login: 'lee', via: 'gh', state: 'connected' },
+    { login: 'mina', via: 'gh', state: 'signedOut', reason: 'mina: gh login expired, run `gh auth login`' },
+  ]);
+  assert.strictEqual(row.state, 'connected');
+  ext.deactivate();
+});
+
+test('connectionState: every login expired is signedOut, with what stopped', async () => {
+  await bootGh({ expired: ['lee', 'mina'] });
+  const row = await askGh();
+  assert.deepStrictEqual([row.state, row.stopped], ['signedOut', 'The Pull Requests list.']);
+  assert.strictEqual(row.reason, 'lee: gh login expired, run `gh auth login`');
+  ext.deactivate();
+});
+
+test('connectionState: no gh is signedOut with how to sign in', async () => {
+  await bootGh({ noGh: true });
+  const row = await askGh();
+  assert.deepStrictEqual([row.state, row.reason, row.stopped], ['signedOut', 'Sign in with `gh auth login`', 'The Pull Requests list.']);
+  assert.deepStrictEqual(row.accounts || [], []);
+  ext.deactivate();
+});
+
+test('connectionState: offline, and the throttle and the rate limit', async () => {
+  await bootGh({ offline: true });
+  let row = await askGh();
+  assert.deepStrictEqual([row.state, row.reason, row.stopped], ['offline', 'Offline, retrying', 'The Pull Requests list.']);
+  ext.deactivate();
+  ui.out.length = 0; ui.commands = {};
+  const w = world();
+  w.client.listPrs = async () => { throw new GitHubError('throttle', 'slow'); };
+  ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle(); await settle();
+  row = await askGh();
+  assert.deepStrictEqual([row.state, row.reason], ['throttled', THROTTLE_NOTE]);
+  ext.deactivate();
+  ui.out.length = 0; ui.commands = {};
+  const v = world();
+  v.client.listPrs = async () => ({ items: [], rateLimit: { remaining: 3, resetAt: '2099-01-01T09:30:00Z', cost: 1 } });
+  ext.activate(context(), { run: v.run, client: v.client, timers: v.timers, now: () => v.now });
+  await settle(); await settle(); await settle();
+  row = await askGh();
+  assert.strictEqual(row.state, 'throttled');
+  assert.ok(/^GitHub rate limit, resuming at \d\d:\d\d$/.test(row.reason), row.reason);
+  ext.deactivate();
+});
+
+test('connectionState fresh runs gh auth status again, and waits for the round', async () => {
+  const { w } = await bootGh();
+  const statuses = () => w.ghCalls.filter((a) => a[1] === 'status').length;
+  const before = statuses();
+  await askGh(); await settle();
+  assert.strictEqual(statuses(), before, 'a plain ask with a recent round runs nothing');
+  w.now += 5000;
+  const row = await askGh({ fresh: true });
+  assert.strictEqual(statuses(), before + 1);
+  assert.strictEqual(row.asOf, w.now, 'as of the round that just ended');
+  ext.deactivate();
+});
+
+test('a plain ask with an asOf older than 60 s kicks the poller', async () => {
+  const { w } = await bootGh();
+  const listed = w.listed.length;
+  w.now += 61000;
+  await askGh(); await settle(); await settle();
+  assert.ok(w.listed.length > listed);
+  ext.deactivate();
+});
+
+test('kestrel.connection rises only when the answer changes', async () => {
+  const { w } = await bootGh();
+  const first = connKey();
+  assert.ok(first.length >= 1);
+  assert.deepStrictEqual(first, first.map((_, i) => i + 1), 'a rising number');
+  await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+  assert.deepStrictEqual(connKey(), first, 'a round with the same answer and the same clock raises nothing');
+  w.now += 5000;
+  await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+  assert.strictEqual(connKey().length, first.length + 1, 'the as-of moved: one raise');
+  w.expired.add('mina');
+  w.now += 5000;
+  await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+  assert.ok(connKey().length > first.length + 1, 'mina expired: raised again');
+  ext.deactivate();
+});
+
+test('the panel links to Connections when the root has it, and the link runs it for the github row', async () => {
+  await bootGh({ root: true });
+  const view = ui.resolveView();
+  const last = () => view.webview.posted[view.webview.posted.length - 1];
+  assert.strictEqual(last().connections, true);
+  ui.executed.length = 0;
+  ui.commands['agenticWorks.connections'] = async () => undefined;
+  view.webview._receive({ type: 'connections' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.filter((c) => c[0] === 'agenticWorks.connections'), [['agenticWorks.connections', { row: 'github' }]]);
+  ext.deactivate();
+  await bootGh();
+  assert.strictEqual(ui.resolveView().webview.posted.slice(-1)[0].connections, false);
+  ext.deactivate();
 });

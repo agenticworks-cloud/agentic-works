@@ -50,7 +50,7 @@ function createHandoff(vscode) {
   /** Whether perch can open a PR's chat (and fill its box), so a reason link can go there. */
   const canOpenSessions = () => has('perch.openPrSession');
 
-  return { send, noteMerged, findSession, openSession, canOpenSessions };
+  return { has, send, noteMerged, findSession, openSession, canOpenSessions };
 }
 
 module.exports = { createHandoff };

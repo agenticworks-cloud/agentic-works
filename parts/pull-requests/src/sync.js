@@ -28,6 +28,8 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
   let fastUntil = 0;
   let logins = [];            // the account list, reused until a relist
   let relist = true;          // list accounts before the next round: start, Refresh, settings, after a drop or no gh
+  let noGh = false;           // the last listing found no gh, or no login
+  const expiredLogins = new Set();   // listed logins whose token gh could not give, or GitHub refused
 
   const cacheFor = (login) => { if (!caches.has(login)) caches.set(login, new Map()); return caches.get(login); };
 
@@ -60,7 +62,7 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
     return { items: listed.items, prs, rates };
   }
 
-  const dropExpired = (login) => { tracker.drop(login, expired(login)); relist = true; };
+  const dropExpired = (login) => { expiredLogins.add(login); tracker.drop(login, expired(login)); relist = true; };
 
   /** One account's round; null when it failed (the tracker has been told), throws on throttle/offline. */
   async function syncAccount(login) {
@@ -68,7 +70,9 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
     try { token = await accounts.token(login); } catch (_) { dropExpired(login); return null; }
     for (let attempt = 0; ; attempt++) {
       try {
-        return await fetchAccount(login, token);
+        const r = await fetchAccount(login, token);
+        expiredLogins.delete(login);
+        return r;
       } catch (e) {
         const kind = e && e.kind;
         if (kind === 'auth') {
@@ -87,15 +91,17 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
   async function listAccounts() {
     let next;
     try { next = await accounts.list(); } catch (e) {
-      if (e instanceof NoGhError) { onSignedIn(false); tracker.setGlobalNote(e.message); throw rateError(e.message, NO_GH_RETRY_MS, true); }
+      if (e instanceof NoGhError) { noGh = true; onSignedIn(false); tracker.setGlobalNote(e.message); throw rateError(e.message, NO_GH_RETRY_MS, true); }
       throw e;
     }
+    noGh = false;
     tracker.setGlobalNote(null);
     for (const l of logins) {
       if (next.includes(l)) continue;
       if (!accounts.isAllowed || accounts.isAllowed(l)) tracker.drop(l, expired(l)); else tracker.drop(l, '');
     }
     logins = next;
+    for (const l of [...expiredLogins]) if (!next.includes(l)) expiredLogins.delete(l);
     relist = false;
     onSignedIn(next.length > 0);
   }
@@ -198,6 +204,8 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
     fast() { fastUntil = now() + FAST_WINDOW_MS; },
     fastUntil: () => fastUntil,
     tokenFor: (login) => accounts.token(login),
+    /** What the Connections page asks (note 110): gh's logins, which of them expired, and whether gh has none. */
+    status: () => ({ noGh, logins: noGh ? [] : [...logins], expired: new Set(expiredLogins) }),
   };
 }
 
