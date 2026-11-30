@@ -285,4 +285,4 @@ MIT. See [LICENSE](LICENSE).
 
 [docs/notes/101-agentic-works.md](docs/notes/101-agentic-works.md): what Agentic Works is, how it was built, and what was verified.
 
-[docs/notes/110-connections.md](docs/notes/110-connections.md): when a connection is lost, what each service does and how to get it back, and the design of the Connections page.
+[docs/notes/110-connections.md](docs/notes/110-connections.md): when a connection is lost, and the Connections page.

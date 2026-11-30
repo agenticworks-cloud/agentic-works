@@ -31,7 +31,7 @@ works3. How it reads for a user: [README](../../README.md#first-start), "First s
 | [One Microsoft sign-in](#design-shared) | The Teams view and the Teams tool Claude calls, signed in once |
 | [Stages](#design-stages) | The page and the parts first (built), then the tabs |
 | [The flows](#design-flows) | Three diagrams |
-| [The builder's calls](#design-calls) | Every decision in the design that is not Sean's, for him to check; 20 to 49 are stage 1's |
+| [The builder's calls](#design-calls) | Every decision that is not Sean's, for him to check; 20 to 49 are stage 1's |
 | [Found on the way](#example-server) | The example company's server in `~/.claude.json` |
 
 <a id="asked"></a>
@@ -855,16 +855,16 @@ Each opens the one page (one at a time, like Get started), brought to the front 
 ### The page
 
 ```
- Connections for <title>                          Checked 14:05  [Check all]
- ✗ Sign in to Teams     Signed out             as of 14:05          | Sign in to Teams
-     Signed out: expired                                            | Now: Signed out, since 14:02
-     [Sign In to Teams]                                             | Why: Signed out: expired
-     the code · Copy code & open · Cancel                           | What it stopped: The Teams view's chats and channels.
- ✓ Sign in to GitHub    Signed in as lee       as of 14:05          | What Sign In does: Opens Microsoft's sign-in in your
- ✓ Connect <gateway>    Connected with <gateway>   as of 14:04      |     browser. The row ticks once Teams is back.
- ✓ Connect Jira and Confluence   Signed in as lee@acme.example on acme.atlassian.net
- ✗ Connect your tools   Signed out             as of 09:12
- ✓ Codex                Connected with ChatGPT as of 14:05
+ Connections for <title>                       Checked 14:05  [Check all]
+ ✗ Sign in to Teams   Signed out        as of 14:05       | Sign in to Teams
+     Signed out: expired                                  | Now: Signed out, since 14:02
+     [Sign In to Teams]                                   | Why: Signed out: expired
+     the code · Copy code & open · Cancel                 | What it stopped: The Teams view's chats
+ ✓ Sign in to GitHub  Signed in as lee  as of 14:05       |     and channels.
+ ✓ Connect <gateway>  Connected with <gateway>            | What Sign In does: Opens Microsoft's
+ ✓ Connect Jira and Confluence  Signed in as lee          |     sign-in in your browser. The row
+ ✗ Connect your tools  Signed out       as of 09:12       |     ticks once Teams is back.
+ ✓ Codex              Connected with ChatGPT
 ```
 
 - **Its look** is Get started's *(Sean: "it will look similar to the [his company's] walk through page")*: an
@@ -1205,10 +1205,10 @@ Stage 1's calls, made while planning it (20 to 37) and as it was built (38 to 49
 21. **A part's answer:** per row, its state (connected, signed out, offline, throttled, refused, can't reach, not
     checked yet, checking, waiting for a sign-in), who, the reason in the part's own words, since, as of, and what it
     stopped. Throttled is kept apart from offline, as the parts' own words are. What reaches the page is cut to those
-    fields: a reason to 300 characters, at most 20 accounts and 5 notes, and no time later than a minute from now.
-    Your tools' rows keep Connect Your Tools' own states: not connected shows as signed out, with its reason;
-    connecting as waiting for a sign-in; a row never checked as not checked yet. The row over them shows the worst
-    (✗, then !, then …), as of its oldest check.
+    fields: a reason to 300 characters, at most 20 accounts and 5 notes in a part's answer, and no time later than a
+    minute from now. Your tools' rows keep Connect Your Tools' own states: not connected shows as signed out, with
+    its reason; connecting as waiting for a sign-in; a row never checked as not checked yet. The row over them shows
+    the worst (✗, then !, then …), as of its oldest check.
 22. **A row's words:** `Signed in as <who>` (or `Connected`), and for Claude and Codex, whose who is a way in rather
     than an account, `Connected with <who>` (`Connected with your Claude subscription`); `Signed out`, `Offline,
     retrying`, `Throttled, retrying`, `Refused`, `Can't reach`, `Not checked yet`, `Checking…`, `Waiting for a
@@ -1265,7 +1265,8 @@ Stage 1's calls, made while planning it (20 to 37) and as it was built (38 to 49
     and the tickets and pages open in tabs.`; `The Pull Requests list.` and `Repos' GitHub rows.`; `New messages in
     Claude tabs.`; `New messages in Codex tabs.`; `Claude's use of these tools.` What Sign In does: Teams `Opens
     Microsoft's sign-in in your browser. The row ticks once Teams is back.`, or with a shared file `Refreshes Teams,
-    then runs <tool>'s sign-in if Teams is still signed out. Teams comes back once it has written its file.`; Jira `Signs in with your site, email and API token.`,
+    then runs <tool>'s sign-in if Teams is still signed out. Teams comes back once it has written its file.`;
+    Jira `Signs in with your site, email and API token.`,
     or with a token file `Refreshes Jira, then runs <tool>'s sign-in if Jira is still signed out.`; GitHub `Signs in
     with gh in your browser, then refreshes Pull Requests and Repos.`, and a VS Code account `Opens VS Code's GitHub
     sign-in.`; Claude `Connect Claude's ways in, as on Get started.`; Codex `Runs Codex's login: Log In in your
@@ -1285,8 +1286,9 @@ Stage 1's calls, made while planning it (20 to 37) and as it was built (38 to 49
     open row, else the first row. A new open at a row (a view's `All connections…`, the Command Palette) counts as
     opening it: the host's state carries `pickSeq`, a number that goes up with each open at a row, and when the page
     sees it change, the picked row becomes the selected one and opens, even if the user had closed it. The page keeps
-    its own selection otherwise; the host's `select` message is taken and does nothing. Why: leaving the details on
-    an older row would hide the row the user came for. If wrong: the details jump to the row a view pointed at.
+    its own selection otherwise; the page's `select` message is taken by the host, which does nothing with it. Why:
+    leaving the details on an older row would hide the row the user came for. If wrong: the details jump to the row a
+    view pointed at.
 37. **The parts' own states, mapped:** a sign-in waiting (while signed out) is waiting: Teams' (Jira's sign-in is a
     form, and its row has no waiting); a rate limit (Pull Requests, Repos) is throttled; a Repos account refused for
     SSO is refused, and one refused with a 401 signed out; Claude's gateway is its key check (works, refused, can't
@@ -1295,6 +1297,8 @@ Stage 1's calls, made while planning it (20 to 37) and as it was built (38 to 49
     refused. Teams signed in, with a sign-in step running (the channels step), stays connected, with its who. Why:
     waiting is a sign-in bringing a lost connection back, and a row must not say a working connection stopped. If
     wrong: the channels step's pending sign-in doesn't show on the page (the Teams view shows it).
+
+From stage 1's build:
 
 38. **The GitHub row joins its two parts.** Pull Requests and Repos each report accounts. An account both report
     (the same login, the same way in, gh or VS Code) shows once, with the worse state and that state's reason. When
@@ -1383,12 +1387,12 @@ backups in `~/.claude/backups/` show what each write changed, not which process 
 (19:54 to 19:58) began with the server again, as had a Claude session still running from the morning. By the same
 reasoning, the removal at 20:04 holds only once those are restarted too *(inferred)*.
 
-**A fourth return,** after the removal at 20:04. The backups from 08:45 on 2026-11-30 hold the docs server again, with the
-plugin-usage stamp 20:11:01.202 of the trivialpowers plugin. That is a skill used (the session that built stage 1
-invoked one about then), not a compaction: there was none at 20:11. So what brings the server back is any write that
-carries a plugin-usage stamp, a compaction being one, not only a compaction *(inferred, as above)*. Two sessions that
-started with the server are still running: the one that built stage 1 (started at about 19:55) and one started at 09:20 on the 29th.
-The removal holds only once both are restarted.
+**A fourth return,** after the removal at 20:04. The backups from 08:45 on 2026-11-30 hold the docs server again,
+with the plugin-usage stamp 20:11:01.202 of the trivialpowers plugin. That is a skill used (the session that built
+stage 1 invoked one about then), not a compaction: there was none at 20:11. So what brings the server back is any
+write that carries a plugin-usage stamp, a compaction being one, not only a compaction *(inferred, as above)*. Two
+sessions that started with the server are still running: the one that built stage 1 (started at about 19:55) and one
+started at 09:20 on the 29th. The removal holds only once both are restarted.
 
 **How it first got there** isn't known. Not from the survey's own runs: the builder check only read the file, and
 the root's tests run Connect Your Tools with a throwaway home or a fake `Tools`. Perhaps a run against the example
