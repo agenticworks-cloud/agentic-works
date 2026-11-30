@@ -166,7 +166,8 @@ class Connections {
   }
 
   // The part's request command, within its limit: the answer is kept cleaned; past the limit the ask ends with a
-  // timeout, and an answer after that is dropped. Never rejects.
+  // timeout, and an answer after that is dropped. A command that throws, or an answer that can't be cleaned, is a part
+  // not running. Never rejects.
   askOnce(id, fresh) {
     const command = `${PREFIX[id]}.connectionState`;
     return new Promise((resolve) => {
@@ -185,7 +186,8 @@ class Connections {
       this.limits.add(timer);
       Promise.resolve()
         .then(() => (fresh ? this.vscode.commands.executeCommand(command, { fresh: true }) : this.vscode.commands.executeCommand(command)))
-        .then((raw) => end(this.cleaned(raw)), (err) => {
+        .then((raw) => this.cleaned(raw))
+        .then(end, (err) => {
           if (!ended) this.log(`Connections: ${command}: ${errorMessage(err)}`);
           end({ error: 'notRunning' });
         });

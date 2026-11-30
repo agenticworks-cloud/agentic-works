@@ -398,6 +398,28 @@ test("a part that throws or has no command isn't running; one past the limit did
   await s.extension.deactivate();
 });
 
+test("an answer that can't be cleaned isn't running, at once and logged, with nothing left unhandled", async () => {
+  const s = await pageSetup();
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    s.parts.answers.teams = { rows: [{ get id() { throw new Error('a row that throws'); } }] };
+    await s.open();
+    await settle();
+    const row = await s.row('teams');
+    assert.deepStrictEqual([row.state, row.line], ['notRunning', "Teams isn't running."], 'at once, not at the 2 s limit');
+    assert.ok(s.ui.out.includes('Connections: chirp.connectionState: a row that throws'), "logged as the part's");
+    await s.time.advance(2000);
+    assert.strictEqual((await s.row('teams')).state, 'notRunning', 'and no timeout after');
+    await settle();
+    assert.deepStrictEqual(unhandled.map((e) => (e && e.message) || String(e)), [], 'no unhandled rejection');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  await s.extension.deactivate();
+});
+
 test('fifty change signals make one more ask, not fifty', async () => {
   assert.deepStrictEqual(CONNECTION_KEYS, ['perch.connection', 'jay.connection', 'chirp.connection', 'kestrel.connection', 'gannet.connection']);
   const s = await pageSetup();
