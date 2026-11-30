@@ -446,6 +446,85 @@ test('fifty change signals make one more ask, not fifty', async () => {
   await s.extension.deactivate();
 });
 
+test('Check all pressed again while one is out asks nothing more, with a slow plain ask out and a change signal waiting', async () => {
+  const s = await pageSetup();
+  const slow = [];
+  s.parts.answers.teams = () => { const d = deferred(); slow.push(d); return d.promise; };
+  const p = await s.open();
+  assert.strictEqual(slow.length, 1, "Teams' plain ask is out");
+  await s.run('setContext', 'chirp.connection', 1);   // a change signal: one more ask waits behind it
+  await settle();
+  await p.receive({ type: 'checkAll' });
+  await settle();
+  await p.receive({ type: 'checkAll' });               // pressed again while the first is out
+  await settle();
+  assert.strictEqual((await s.stateOf()).checking, true, 'the first is out: Teams has not answered');
+  for (const part of ['agents', 'jira', 'pullRequests', 'repos']) assert.deepStrictEqual(s.parts.of(part), [[], [{ fresh: true }]], `${part}: once plainly, then once fresh`);
+  assert.deepStrictEqual(s.tools().calls.filter((c) => c[0] === 'checkAll'), [['checkAll']], 'the tools checked once');
+  assert.deepStrictEqual(s.parts.of('teams'), [[]], 'Teams: still the one out');
+  slow[0].resolve(answersNow().teams);
+  await settle();
+  slow[1].resolve(answersNow().teams);
+  await settle();
+  assert.deepStrictEqual([(await s.stateOf()).checking, s.parts.of('teams').length], [false, 2], 'it ends once Teams has answered both');
+  await p.receive({ type: 'checkAll' });   // pressed once it has ended: a Check all again
+  await settle();
+  assert.deepStrictEqual([s.parts.of('jira').length, s.tools().calls.filter((c) => c[0] === 'checkAll').length], [3, 2]);
+  await s.extension.deactivate();
+});
+
+test('a fresh ask joins the plain ask waiting behind the one out and makes it fresh, and Check all waits for it', async () => {
+  const s = await pageSetup();
+  const slow = [];
+  s.parts.answers.teams = () => { const d = deferred(); slow.push(d); return d.promise; };
+  const p = await s.open();
+  await s.run('setContext', 'chirp.connection', 1);   // a plain ask waits behind the one out
+  await settle();
+  await p.receive({ type: 'checkAll' });               // Check all's fresh ask joins the one waiting
+  await settle();
+  assert.deepStrictEqual(s.parts.of('teams'), [[]], 'still the one out');
+  slow[0].resolve(answersNow().teams);
+  await settle();
+  assert.deepStrictEqual(s.parts.of('teams'), [[], [{ fresh: true }]], 'the one that waited, made fresh: one ask, not two');
+  assert.strictEqual((await s.stateOf()).checking, true, 'Check all waits for it');
+  slow[1].resolve({ rows: [{ id: 'teams', state: 'signedOut', asOf: NOW }] });
+  await settle();
+  const st = await s.stateOf();
+  assert.deepStrictEqual([st.checking, st.rows.find((r) => r.id === 'teams').state], [false, 'signedOut'], 'and ends with its answer');
+  await s.time.advance(10 * MIN);
+  assert.strictEqual(s.parts.of('teams').length, 2, 'and asks no more');
+  await s.extension.deactivate();
+});
+
+test('codexLogin runs only while a Codex row is drawn running and Agents runs', async () => {
+  const s = await pageSetup();
+  const ran = [];
+  s.ui.commands['perch.codexLogin'] = (...a) => { ran.push(a); };
+  // Agents runs, but its answer throws: the Codex row is drawn not running, with no buttons
+  s.parts.answers.agents = () => { throw new Error('perch broke'); };
+  const p = await s.open();
+  assert.strictEqual((await s.row('codex')).state, 'notRunning');
+  await p.receive({ type: 'codexLogin', device: false });
+  assert.deepStrictEqual(ran, [], 'no Codex row drawn running: nothing');
+  // drawn connected, and Agents not running: as between a part's stop and the page's next state
+  s.parts.answers.agents = answersNow().agents;
+  await s.run('setContext', 'perch.connection', 1);
+  assert.strictEqual((await s.row('codex')).state, 'connected');
+  const agents = s.agenticWorks.entry('agents');
+  agents.state = 'off';
+  try { await p.receive({ type: 'codexLogin', device: true }); } finally { agents.state = 'on'; }
+  assert.deepStrictEqual(ran, [], 'Agents not running: nothing');
+  // both: it runs
+  await p.receive({ type: 'codexLogin', device: true });
+  assert.deepStrictEqual(ran, [[{ device: true }]]);
+  // Agents switched off: no Codex row at all
+  await setEnabled(s.ui, 'agents', false);
+  assert.strictEqual(await s.row('codex'), undefined);
+  await p.receive({ type: 'codexLogin', device: false });
+  assert.deepStrictEqual(ran, [[{ device: true }]], 'no Codex row: nothing');
+  await s.extension.deactivate();
+});
+
 test("a select or githubAccount for something it didn't draw, or a link that isn't https, does nothing", async () => {
   const s = await pageSetup();
   const ran = [];
