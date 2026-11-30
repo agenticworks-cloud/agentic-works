@@ -1053,6 +1053,15 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   0.2.9 moved the ticket key closer to the arrow (an 8 px box with -3 px after it, made up by the row's 6 px gap), a
   head, which had no gap, began its name on its own arrow. A head now has the row's gap, so its arrow stands clear
   and its name starts where a top-level page's title does, as a throwaway VS Code 1.148 showed.
+- **Its own icon in the dock — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "is it possible to show AW
+  icon on the dock, on linux?", "or [the company's] icon"; then "yes" to building it)*. On Linux, Agentic Works' own
+  VS Code's windows showed under VS Code's icon in Ubuntu's dock. The launcher now starts VS Code with
+  `SNAP_INSTANCE_NAME` set to its name's slug, so VS Code gives its windows a class of their own, and the desktop
+  entry claims that class: the dock shows them under its own icon, apart from VS Code's. Agentic Works keeps the
+  variable, and the `CHROME_DESKTOP` VS Code makes of it, from what it starts (its extension host; its terminals
+  through VS Code and the installer's setting). An installer that replaces an older launcher while its VS Code runs
+  says to quit it and start it again, as a reload isn't enough. `--icon` takes an SVG too, for a company's mark.
+  Checked on Sean's screen with a trial entry; [note 107](107-own-vscode.md#the-dock-linux).
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with

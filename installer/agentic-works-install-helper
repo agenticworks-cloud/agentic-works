@@ -312,10 +312,11 @@ def extensions_dir() -> Path:
     return Path(override) if override else Path.home() / ".vscode" / "extensions"
 
 
-def merge_settings(text: str, wanted: dict) -> Optional[str]:
-    """Add the wanted keys that are absent; None when the text is not plain JSON (JSONC).
+def merge_settings(text: str, wanted: dict, upgrade: Optional[dict] = None) -> Optional[str]:
+    """Add the wanted keys that are absent, and put the wanted value in place of one an earlier installer wrote
+    (upgrade: key -> that value, exactly; any other value is the user's); None when the text is not plain JSON (JSONC).
 
-    When nothing is absent the text is returned unchanged, so callers can detect a no-op by equality.
+    When nothing changes the text is returned unchanged, so callers can detect a no-op by equality.
     """
     if text.strip():
         try:
@@ -326,7 +327,8 @@ def merge_settings(text: str, wanted: dict) -> Optional[str]:
             return None
     else:
         data = {}
-    missing = {k: v for k, v in wanted.items() if k not in data}
+    old = upgrade or {}
+    missing = {k: v for k, v in wanted.items() if k not in data or (k in old and data[k] == old[k])}
     if not missing and text.strip():
         return text
     data.update(missing)
@@ -392,10 +394,17 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
     if args.codebase_search:
         wanted.update(CODEBASE_SEARCH)
     terminal_bin = os.environ.get("AGENTIC_WORKS_TERMINAL_BIN")
+    upgrade = {}  # type: Dict[str, dict]
     if terminal_bin:
         # Agentic Works' own VS Code (note 107): a local VS Code gives `code` in its terminal no way to find the
-        # instance it runs in, so `code` would open in the user's; the installer's <root>/bin/code is the launcher
-        wanted[TERMINAL_ENV_KEY] = {"PATH": terminal_bin + ":${env:PATH}"}
+        # instance it runs in, so `code` would open in the user's; the installer's <root>/bin/code is the launcher.
+        # And the CHROME_DESKTOP that VS Code made of the launcher's SNAP_INSTANCE_NAME (the dock) is taken out: an
+        # Electron program started from one of its terminals would put its windows under this one's icon (VS Code
+        # takes SNAP_* out of its terminals itself). An earlier installer wrote PATH alone; that value is brought up
+        # to date.
+        path_first = terminal_bin + ":${env:PATH}"
+        wanted[TERMINAL_ENV_KEY] = {"PATH": path_first, "CHROME_DESKTOP": None}
+        upgrade[TERMINAL_ENV_KEY] = {"PATH": path_first}
     pair = {}  # type: Dict[str, str]
     if args.teams_app:
         try:
@@ -411,7 +420,7 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
         # the two go together: either already set keeps both as they are, so an app never meets another's tenant
         if pair and not _has_any(text, TEAMS_APP_KEYS):
             wanted.update(pair)
-        merged = merge_settings(text, wanted)
+        merged = merge_settings(text, wanted, upgrade)
     except UnicodeDecodeError:
         merged = None
     if merged is None:

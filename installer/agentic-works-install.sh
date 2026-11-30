@@ -65,7 +65,7 @@ WINDOW_AT=0  # $SECONDS when that window was open: the settings step writes sett
 WINDOW_MARK=""  # --window-mark FILE: made when this run opened a VS Code window, so a setup run around it doesn't open another
 PROFILE=""  # --profile NAME (macOS): the VS Code profile the extensions, settings and icons go into; else the user's own
 NAME="Agentic Works"  # --name NAME: on Linux, whose VS Code of its own this is (its folders, launcher and icon); note 107
-ICON_FILE=""  # --icon FILE: on Linux, the PNG the desktop entry shows
+ICON_FILE=""  # --icon FILE: on Linux, the PNG or SVG the desktop entry shows
 OWN=0  # 1 on Linux: Agentic Works' own VS Code, on the folders below; the user's own VS Code is never called
 SLUG="" OWN_ROOT="" OWN_DATA="" OWN_EXT="" OWN_SHARED=""
 CODEBASE_SEARCH=0  # --codebase-search: agents.codebaseIndex.enabled true in the settings step; else the walkthrough offers it
@@ -81,6 +81,7 @@ TTY_OPEN=0
 CLASH=""  # why Agentic Works can't go in beside the standalone five; when set, Agentic Works fails and the steps after it stay out
 AGENTIC_WORKS_FRESH=0  # 1 when this run installs Agentic Works where there was none: then VS Code is opened
 RELOAD_VSCODE=0  # VS Code was open while Agentic Works came or changed: say to reload its local windows
+DOCK_RESTART=0  # its own VS Code runs, started by a launcher from before the dock: say to quit it and start it again
 VSIX_DIR=""  # the .vsix download's temp dir while it exists; cleanup removes it on an interrupt too
 INLINED_HELPER=""  # the released script's own copy of the helper, written to a private temp file at start
 HOMEBREW_STATE=""  # planned (a dry run printed its install) or failed, so a second step doesn't repeat it
@@ -301,6 +302,10 @@ png_file() {  # $1 = a file: true when it starts as a PNG does (\x89 then PNG)
   local sig=""
   LC_ALL=C IFS= read -r -n 4 sig < "$1" 2> /dev/null
   [ "${sig#?}" = PNG ]
+}
+
+svg_file() {  # $1 = a file: true when an <svg element starts anywhere in it (as near to "an SVG" as a grep can tell)
+  LC_ALL=C grep -Eq '<svg([[:space:]/>]|$)' "$1" 2> /dev/null
 }
 
 slug_of() {  # $1 = a name: lowercase, each run of other characters than a-z and 0-9 one dash, none at either end
@@ -1052,6 +1057,7 @@ launcher_text() {  # the launcher script: the code found now, written in; if tha
   printf "# %s: Agentic Works' own VS Code, on folders of its own (written by agentic-works-install; note 107)\n" "$NAME"
   printf 'code=%q\ndata=%q\next=%q\nshared=%q\n' "$CODE" "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
   printf 'own=%q\n' "$OWN_HOME"  # its bin/code, and any other name's, runs a launcher: never taken for VS Code
+  printf 'slug=%q\n' "$SLUG"
   cat <<'EOF_LAUNCHER'
 if [ "${1:-}" = --print-folders ]; then
   printf 'data=%s\nextensions=%s\nshared=%s\n' "$data" "$ext" "$shared"
@@ -1074,17 +1080,20 @@ EOF_CODE
     exit 1
   fi
 fi
+# The dock: VS Code started with this names its windows' class "$slug"_code, the desktop entry's StartupWMClass, so
+# they show under its icon, apart from the user's own VS Code's. Agentic Works keeps it from what it starts.
+export SNAP_INSTANCE_NAME=$slug
 exec "$code" --user-data-dir "$data" --extensions-dir "$ext" --shared-data-dir "$shared" "$@"
 EOF_LAUNCHER
 }
 
-desktop_text() {  # $1 = the Icon= value
+desktop_text() {  # $1 = the Icon= value; StartupWMClass, the class the launcher's VS Code gives its windows (code: its applicationName)
   printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec="%s" %%F\nIcon=%s\nTerminal=false\n' \
     "$NAME" "Agentic Works' own VS Code" "$LAUNCHER" "$1"
-  printf 'Categories=Development;IDE;\n'
+  printf 'StartupWMClass=%s_code\nCategories=Development;IDE;\n' "$SLUG"
 }
 
-icon_source() {  # prints the PNG the icon shows: --icon's, else the newest installed Agentic Works' own; false when none
+icon_source() {  # prints the picture the icon shows: --icon's (a PNG or an SVG), else the newest installed Agentic Works' own PNG; false when none
   local f best="" best_v="" v
   [ -z "$ICON_FILE" ] || { printf '%s\n' "$ICON_FILE"; return 0; }
   for f in "$OWN_EXT"/"$AGENTIC_WORKS_ID"-*/media/icon.png; do
@@ -1100,7 +1109,7 @@ file_sum() {  # $1 = a file: its SHA-256, or nothing
 }
 
 ensure_launcher() {
-  local label="Launcher" icon_src icon="vscode" launcher_now desktop_now shim_now changed=0
+  local label="Launcher" icon_src icon="vscode" kind other stale="" launcher_now desktop_now shim_now changed=0 restart=0
   [ "$OWN" = 1 ] || return 0
   skipped launcher "$label" && return 0
   LAUNCHER="$HOME/.local/bin/$SLUG"
@@ -1114,11 +1123,15 @@ ensure_launcher() {
     return 0
   fi
   if icon_src=$(icon_source); then
-    icon="$OWN_ROOT/icon.png"
+    kind=png other=svg
+    png_file "$icon_src" || { kind=svg other=png; }
+    icon="$OWN_ROOT/icon.$kind"
     if [ "$(file_sum "$icon_src")" != "$(file_sum "$icon")" ]; then
       cat "$icon_src" > "$icon" 2>> "$LOG" || { step_end failed "couldn't write $icon"; return 0; }
       changed=1
     fi
+    # the picture it showed before, of the other kind: removed once the desktop entry no longer shows it
+    [ ! -e "$OWN_ROOT/icon.$other" ] || stale="$OWN_ROOT/icon.$other"
   fi
   if [ -e "$LAUNCHER" ] && ! grep -q "written by agentic-works-install" "$LAUNCHER" 2> /dev/null; then
     step_end failed "$LAUNCHER is another command; run the installer with another --name"
@@ -1127,8 +1140,12 @@ ensure_launcher() {
   launcher_now=$(launcher_text)
   desktop_now=$(desktop_text "$icon")
   if [ "$(cat "$LAUNCHER" 2> /dev/null)" != "$launcher_now" ]; then
+    # the dock (note 107): a VS Code that a launcher from before it started shows under VS Code's icon until it is
+    # started again; a reload doesn't do it
+    if [ -f "$LAUNCHER" ] && ! grep -q SNAP_INSTANCE_NAME "$LAUNCHER" 2> /dev/null && own_running; then restart=1; fi
     { mkdir -p "${LAUNCHER%/*}" && printf '%s\n' "$launcher_now" > "$LAUNCHER" && chmod 755 "$LAUNCHER"; } 2>> "$LOG" ||
       { step_end failed "couldn't write $LAUNCHER"; return 0; }
+    DOCK_RESTART=$restart  # once the launcher that gives it is there
     changed=1
   fi
   # <root>/bin/code runs the launcher; the settings step puts it first on the PATH of its own terminals (note 107)
@@ -1141,6 +1158,10 @@ ensure_launcher() {
   if [ "$(cat "$DESKTOP" 2> /dev/null)" != "$desktop_now" ]; then
     { mkdir -p "${DESKTOP%/*}" && printf '%s\n' "$desktop_now" > "$DESKTOP"; } 2>> "$LOG" ||
       { step_end failed "couldn't write $DESKTOP"; return 0; }
+    changed=1
+  fi
+  if [ -n "$stale" ]; then
+    rm -f "$stale" 2>> "$LOG" || { step_end failed "couldn't remove $stale"; return 0; }
     changed=1
   fi
   if ! ensure_claude_path; then
@@ -1750,7 +1771,7 @@ Options:
   --codebase-search
                  turn codebase search on in Claude and Codex tabs (off otherwise; Agentic Works' walkthrough offers it)
   --name <name>  Linux: the name of Agentic Works' own VS Code (its folders, command and icon); Agentic Works if not given
-  --icon <png>   Linux: the picture its icon shows
+  --icon <file>  Linux: the picture its icon shows, a PNG or an SVG
   --profile <name>
                  macOS: install into the VS Code profile of that name, made when there is none (your settings, keybindings
                  and snippets copied in); your own profile is left as it is
@@ -1800,8 +1821,8 @@ parse_args() {
         NAME=$2
         shift ;;
       --icon)
-        [ $# -ge 2 ] && [ -f "$2" ] && png_file "$2" || {
-          printf 'agentic-works-install: --icon needs a PNG file that is there\n' >&2
+        [ $# -ge 2 ] && [ -f "$2" ] && { png_file "$2" || svg_file "$2"; } || {
+          printf 'agentic-works-install: --icon needs a PNG or SVG file that is there\n' >&2
           exit 2
         }
         case $2 in /*) ICON_FILE=$2 ;; *) ICON_FILE="$PWD/$2" ;; esac
@@ -1861,6 +1882,11 @@ cleanup() {  # on exit: the log is kept, and named, only when a step failed and 
 finish() {
   printf '\n'
   tally
+  if [ "$DOCK_RESTART" = 1 ]; then  # a reload isn't enough (note 107's dock)
+    printf 'Quit %s and start it again, to use Agentic Works %s with its windows under its own icon in the dock.\n' \
+      "$NAME" "$AGENTIC_WORKS_VERSION"
+    return 0
+  fi
   if [ "$RELOAD_VSCODE" = 1 ] && [ "$OWN" = 1 ]; then
     printf "Reload Agentic Works' windows to use Agentic Works %s.\n" "$AGENTIC_WORKS_VERSION"
     return 0
