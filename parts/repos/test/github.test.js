@@ -163,6 +163,8 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets/commits?sha=release%2F2026.1&per_page=30');
     assert.deepStrictEqual(out[0], { sha: '4e2f9a1b', headline: 'Cache the token', login: 'lee', name: 'Lee Kim', at: '2026-11-29T10:00:00Z', url: 'https://github.com/acme/widgets/commit/4e2f9a1b' });
     assert.deepStrictEqual([out[1].login, out[1].name, out[1].headline], [null, 'Lee Kim', 'Plain']);
+    await createClient({ fetch: f, token: async () => TOKEN }).listCommits('acme', 'widgets', 'develop', { perPage: 5 });
+    assert.strictEqual(f.calls[1].url, 'https://api.github.com/repos/acme/widgets/commits?sha=develop&per_page=5');
   }
   {
     const W = (e) => wordsOf(e, { repo: 'acme/widgets', account: 'lee' });

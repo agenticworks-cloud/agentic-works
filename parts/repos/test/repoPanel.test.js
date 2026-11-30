@@ -1092,6 +1092,9 @@ async function until(what, ok) {
       assert.deepStrictEqual(lastView(p).want, { kind: 'commits' });
       assert.strictEqual(lastView(p).links.branch, 'main');
       assert.ok(!calls.some(([name]) => name === 'repoBases') && !tries.includes('kestrel.repoBases'), JSON.stringify([calls, tries]));
+      // the PRs list stays reachable, and says the part is not running
+      await send(p, { type: 'list' });
+      assert.deepStrictEqual(body(p), { kind: 'error', error: NOT_RUNNING });
       inst.dispose(); p.dispose();
     } finally { await aw.update('pullRequests.enabled', true); prsPart(true); }
   }

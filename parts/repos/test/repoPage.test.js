@@ -268,6 +268,9 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   assert.ok(h.includes('<span class="sha">4e2f9a1</span>') && h.includes('<span class="title">Cache the &lt;token&gt;</span>'), h);
   assert.ok(/<span class="who">you · 2 hours ago<\/span>/.test(h) && h.includes('mina · 3 hours ago'), h);
   assert.ok(!h.includes('More commits on GitHub'));
+  // an author with no GitHub login is named by the commit's own name, escaped; never ghost
+  const anon = R.commitsHtml({ kind: 'commits', commits: [{ sha, headline: 'x', login: null, name: 'Lee', at: new Date(NOW).toISOString() }, { sha, headline: 'y', login: null, name: '<b>Al</b>', at: new Date(NOW).toISOString() }], full: false, login: 'lee', branch: 'develop' }, NOW);
+  assert.ok(anon.includes('<span class="who">Lee · just now</span>') && anon.includes('&lt;b&gt;Al&lt;/b&gt; · ') && !anon.includes('ghost') && !anon.includes('<b>'), anon);
   const full = R.commitsHtml({ kind: 'commits', commits, full: true, login: 'lee', branch: 'develop' }, NOW);
   assert.ok(full.includes('data-act="github" data-what="commits"') && full.includes('More commits on GitHub ↗'));
   assert.ok(full.trimEnd().endsWith('More commits on GitHub ↗</div></div>'), 'the last line');

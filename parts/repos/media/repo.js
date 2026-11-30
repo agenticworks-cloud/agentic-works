@@ -99,6 +99,10 @@
     return `<div class="list">${lines.join('')}</div>`;
   }
 
+  // a commit's author: the login (you, for the tab's); without one, the commit's own name, never ghost: the email is not
+  // linked to a GitHub account
+  const author = (c, me) => (c.login ? who(c.login, me) : esc(c.name || 'unknown'));
+
   /** The branch's commits, newest first, a line each; a click anywhere on a line opens the commit. */
   function commitsHtml(body, now) {
     const b = body || {};
@@ -106,7 +110,7 @@
     if (!commits.length) return `<div class="empty">${typeof b.branch === 'string' && b.branch ? `No commits on ${esc(b.branch)}.` : 'No commits.'}</div>`;
     const lines = commits.map((c) => `<div class="line commit" data-act="commit" data-sha="${esc(c.sha)}" role="button" tabindex="0">`
       + `<span class="sha">${esc(String(c.sha || '').slice(0, 7))}</span><span class="title">${esc(c.headline)}</span>`
-      + `<span class="who">${who(c.login, b.login)} · ${esc(ago(c.at, now))}</span></div>`);
+      + `<span class="who">${author(c, b.login)} · ${esc(ago(c.at, now))}</span></div>`);
     if (b.full) lines.push('<div class="line more" data-act="github" data-what="commits" role="button" tabindex="0">More commits on GitHub ↗</div>');
     return `<div class="list">${lines.join('')}</div>`;
   }
@@ -208,7 +212,7 @@
   const WHICH = ['action', 'extra'];
   const WHAT = ['repo', 'pull', 'pulls', 'commits'];
   const PLAIN = ['refresh', 'list', 'commits', 'chat'];
-const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
+  const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
 
   /**

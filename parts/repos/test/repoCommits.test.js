@@ -23,6 +23,24 @@ const fake = (o = {}) => {
 (async () => {
   assert.strictEqual(COMMITS_SHOWN, 30);
 
+  // more than 30 given: 30 shown, and there may be more
+  {
+    const r = await readCommits({ client: fake({ listCommits: async () => many(35) }).client, ...REPO });
+    assert.deepStrictEqual([r.ok, r.commits.length, r.full], [true, 30, true]);
+  }
+  // the three readings start together: both others are asked while the list is still out
+  {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const { client, calls } = fake({ listCommits: () => held.then(() => many(3)) });
+    const reading = readCommits({ client, ...REPO });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(calls.map(([m]) => m).sort(), ['getRepo', 'hasBranch', 'listCommits']);
+    assert.deepStrictEqual(calls.find(([m]) => m === 'getRepo'), ['getRepo', 'acme', 'widgets']);
+    release();
+    assert.strictEqual((await reading).ok, true);
+  }
+
   // full: GitHub gave all 30
   {
     const { client, calls } = fake({ listCommits: async () => many(30) });
