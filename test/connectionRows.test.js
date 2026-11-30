@@ -121,7 +121,7 @@ test('a part and its tool disagree', () => {
   assert.strictEqual(r.state, 'signedOut');
   assert.ok(r.notes.includes('Acme 365: Connected'), r.notes.join('|'));
   assert.strictEqual(r.tool.id, 'acme365');
-  assert.strictEqual(r.details.does, "Runs Acme 365's sign-in. Teams comes back once it has written its file.");
+  assert.strictEqual(r.details.does, "Refreshes Teams, then runs Acme 365's sign-in if Teams is still signed out. Teams comes back once it has written its file.");
   assert.strictEqual(one('jira', { company: ACME, tools, tokenFiles: { teams: FILE } }).tool, null);
 });
 

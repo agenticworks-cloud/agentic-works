@@ -501,7 +501,7 @@ test("Jira's Sign In with a token file refreshes first, then signs in with the t
   const teamsRan = [];
   for (const id of ['chirp.refresh', 'chirp.signIn']) m.ui.commands[id] = (...a) => { teamsRan.push([id, ...a]); };
   const q = await m.open();
-  assert.strictEqual((await m.row('teams')).details.does, "Runs Acme 365's sign-in. Teams comes back once it has written its file.");
+  assert.strictEqual((await m.row('teams')).details.does, "Refreshes Teams, then runs Acme 365's sign-in if Teams is still signed out. Teams comes back once it has written its file.");
   await q.receive({ type: 'teamsSignIn' });
   await m.time.advance(5000);
   assert.deepStrictEqual([teamsRan, m.toolCalls('connect')], [[['chirp.refresh']], [['connectMcpTool', 'acme365']]]);

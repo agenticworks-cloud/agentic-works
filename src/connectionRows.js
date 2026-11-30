@@ -201,7 +201,8 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
         if (toolState !== v.state && v.state !== 'notRunning') v.notes = [...(v.notes || []).slice(0, MAX_NOTES - 1), `${tool.name}: ${LINES[toolState]}`];
       }
     }
-    const does = id === 'teams' && tool ? `Runs ${tool.name}'s sign-in. Teams comes back once it has written its file.`
+    const does = id === 'teams' && tool
+      ? `Refreshes Teams, then runs ${tool.name}'s sign-in if Teams is still signed out. Teams comes back once it has written its file.`
       : id === 'jira' && tool ? `Refreshes Jira, then runs ${tool.name}'s sign-in if Jira is still signed out.` : DOES[id];
     const line = lineOf(id, v);
     return {
