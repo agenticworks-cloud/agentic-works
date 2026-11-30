@@ -811,7 +811,7 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
   VS Code is not opened, as in the company installer.
 - The icon layout also hides every activity-bar container of an installed `openai.chatgpt` (its Codex views).
 
-Built: branch feat/installer; the plan's last commit: 8985c57.
+Built: branch feat/installer; the plan's last commit: da560f2.
 
 ## Left to the builder (settled)
 

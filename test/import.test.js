@@ -8,6 +8,10 @@ const root = path.join(__dirname, '..');
 const read = (p) => JSON.parse(fs.readFileSync(path.join(root, p), 'utf8'));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
+// The history rewrite of 2026-11-29 took the company's name out of one subject that came from perch; perch keeps the
+// old one. That commit is matched by its author date alone.
+const REWORDED = new Set(['1793055834']);
+
 // Each folder under parts/, and the repo it was imported from (as parts/<repo>, then renamed).
 const parts = {
   agents: { repo: 'perch', id: 'agents', title: 'Agents (Claude Code and Codex)', file: 'src/extension.js' },
@@ -44,7 +48,9 @@ for (const [dir, want] of Object.entries(parts)) {
   assert.ok(source, `${dir}: the imported commit (${imported}) is in /git/${repo}`);
   const orig = log(`/git/${repo}`, source.slice(0, 40), '--', want.file);
   assert.ok(orig.length > 1, `${dir}: source history exists`);
-  const missing = orig.filter((c) => !mine.has(c));
+  const date = (c) => c.split(' ')[0];
+  const dates = new Set([...mine].map(date));
+  const missing = orig.filter((c) => !mine.has(c) && !(REWORDED.has(date(c)) && dates.has(date(c))));
   assert.deepStrictEqual(missing, [], `${dir}/${want.file}: source commits missing from Agentic Works`);
 }
 

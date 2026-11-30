@@ -6,23 +6,23 @@ commits (its own, from GitHub) the tab shows, and is kept per repo; a second lin
 commits, each with a page like a PR's; and a PR's page or a commit's page is what a chat is told you are looking at,
 so a chat can be asked what it is about. None of it touches the folder a repo is checked out in.
 
-**Built on works2, 2026-11-29,** in 17 commits, 50f2198 to b3c98dd, one or two for each of the build's tasks:
+**Built on works2, 2026-11-29,** in 17 commits, 5494733 to 55bed1b, one or two for each of the build's tasks:
 
-- the PRs part's `kestrel.repoPulls` with a `base`, and `kestrel.repoBases`: 50f2198; its branch rule: 257f72b;
-- the Repos part's branch names and the file that keeps each repo's branch: 748f1f1, 9467bb4;
-- which branch a tab starts on and which it offers: b149f6a, 1e3bb0a;
-- the branch on the links row: 44fd3a1, d815b3c;
-- Commits: bb1e2d5, 239b6a9;
-- a commit's page: dd50c5a, 7a73ae3;
-- the repo line's button: 96b8cef;
-- the pages' files for the chat: 24af56b, 48707b6;
-- the Agents part's repo tab: cea21f9, b3c98dd.
+- the PRs part's `kestrel.repoPulls` with a `base`, and `kestrel.repoBases`: 5494733; its branch rule: 9f9d9c9;
+- the Repos part's branch names and the file that keeps each repo's branch: f212977, 0d7e163;
+- which branch a tab starts on and which it offers: 3283074, 6c70de0;
+- the branch on the links row: 79a204b, 41e54be;
+- Commits: 6082995, 48874be;
+- a commit's page: c69bbcf, bc619a8;
+- the repo line's button: fffb67c;
+- the pages' files for the chat: ee2e566, e131b8d;
+- the Agents part's repo tab: 52d8945, 55bed1b.
 
-The last commit that still holds the build plan is b3c98dd. After it:
+The last commit that still holds the build plan is 55bed1b. After it:
 
-- the closing commit, a8fea1c, deletes the plan, and this note says what was built;
-- 4b36db6 names the repo tab in the Agents part's architecture note;
-- the commit after 4b36db6 makes the fixes from the review of the whole branch: an empty repo reads as empty, the
+- the closing commit, c86da5c, deletes the plan, and this note says what was built;
+- 7ebb354 names the repo tab in the Agents part's architecture note;
+- the commit after 7ebb354 makes the fixes from the review of the whole branch: an empty repo reads as empty, the
   folder made for the branch file is the user's alone, and calls 39 to 42.
 
 There is no PR: another session merges works2. The Repos part's own README says what it does now:
