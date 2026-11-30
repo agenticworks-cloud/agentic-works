@@ -47,6 +47,9 @@ const ACCOUNT_DOES = { gh: DOES.github, vscode: "Opens VS Code's GitHub sign-in.
 const TOOL_STATES = { connected: 'connected', notConnected: 'signedOut', connecting: 'waiting', checking: 'checking', unknown: 'unchecked' };
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+// a row that says what it stopped: one neither connected nor unchecked (a working connection stopped nothing, and one
+// not checked yet isn't known to have; note 110, call 40)
+const lost = (state) => state !== 'connected' && state !== 'unchecked';
 const cut = (s) => (s.length > MAX_REASON ? s.slice(0, MAX_REASON - 1) + '…' : s);
 const text = (v) => (typeof v === 'string' && v ? cut(v) : '');
 const known = (s) => (STATES.includes(s) ? s : 'unchecked');
@@ -219,7 +222,7 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
       notes: v.notes || [],
       accounts: v.accounts || [],
       tool,
-      details: { now: finite(v.since) ? `${line}, since ${clock(v.since, now)}` : line, why: v.reason || '', stopped: v.stopped || '', does },
+      details: { now: finite(v.since) ? `${line}, since ${clock(v.since, now)}` : line, why: v.reason || '', stopped: lost(v.state) ? v.stopped || '' : '', does },
     };
   });
 }

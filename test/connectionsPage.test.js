@@ -122,9 +122,9 @@ test('the row picked is open, and its details show', () => {
   assert.strictEqual(details.querySelector('.detailsTitle').textContent, 'Connect Jira and Confluence');
   const jira = rowsOf(ANSWERS).find((r) => r.id === 'jira').details;
   const labels = [...details.querySelectorAll('.detailsText h3')].map((h) => h.textContent);
-  assert.deepStrictEqual(labels, ['Now', 'What it stopped', 'What Sign In does'], 'a label with no text is left out');
+  assert.deepStrictEqual(labels, ['Now', 'What Sign In does'], 'a label with no text is left out');
   const text = details.textContent;
-  assert.ok(text.includes(jira.now) && text.includes(jira.stopped) && text.includes(jira.does) && !jira.why);
+  assert.ok(text.includes(jira.now) && text.includes(jira.does) && !jira.why && !jira.stopped);
   // the row last selected comes first; then the pick
   p.row('teams').querySelector('.name').click();
   assert.strictEqual(details.querySelector('.detailsTitle').textContent, 'Sign in to Teams');
@@ -136,6 +136,28 @@ test('the row picked is open, and its details show', () => {
   assert.strictEqual(q.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub');
   q.state(stateOf({ rows: rowsOf({}, { shown: { claude: true } }).map((r) => ({ ...r, open: false })) }));
   assert.strictEqual(q.details().querySelector('.detailsTitle').textContent, 'Connect Acme AI Gateway', 'else the first row');
+});
+
+test("What it stopped shows only for a row that isn't connected and isn't unchecked (R34)", () => {
+  const labels = (answers, pick, over) => {
+    const p = page();
+    p.state(stateOf({ rows: rowsOf(answers, over), pick }));
+    assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, rowsOf(answers, over).find((r) => r.id === pick).name);
+    return [...p.details().querySelectorAll('.detailsText h3')].map((h) => h.textContent);
+  };
+  const plain = ['Now', 'What Sign In does'];
+  // connected: Claude, Jira, GitHub, and the tools row
+  assert.deepStrictEqual(labels(ANSWERS, 'claude'), plain);
+  assert.deepStrictEqual(labels(ANSWERS, 'jira'), plain);
+  assert.deepStrictEqual(labels({ ...ANSWERS, pullRequests: { rows: [{ id: 'github', state: 'connected', accounts: [{ login: 'lee', via: 'gh', state: 'connected' }] }] } }, 'github'), plain);
+  assert.deepStrictEqual(labels(ANSWERS, 'tools', { tools: [{ ...TOOL, state: 'connected' }] }), plain);
+  // unchecked: by the part's answer, and by no answer in time
+  assert.deepStrictEqual(labels({ ...ANSWERS, jira: { rows: [{ id: 'jira', state: 'unchecked', stopped: 'The Jira view.' }] } }, 'jira'), plain);
+  assert.deepStrictEqual(labels({ ...ANSWERS, teams: { error: 'timeout' } }, 'teams'), ['Now', 'Why', 'What Sign In does']);
+  // not running, and signed out: what it stopped
+  assert.deepStrictEqual(labels({ ...ANSWERS, teams: { error: 'notRunning' } }, 'teams'), ['Now', 'What it stopped', 'What Sign In does']);
+  assert.deepStrictEqual(labels(ANSWERS, 'teams'), ['Now', 'Why', 'What it stopped', 'What Sign In does']);
+  assert.deepStrictEqual(labels(ANSWERS, 'tools'), ['Now', 'What it stopped', 'What Sign In does']);
 });
 
 test('Check all posts checkAll, and reads Checking all… until a state with checking false', () => {

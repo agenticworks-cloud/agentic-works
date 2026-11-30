@@ -144,7 +144,7 @@ test('the details', () => {
   const r = one('teams', { answers: { teams: { rows: [{ id: 'teams', state: 'signedOut', reason: 'The token expired.', since, stopped: "The Teams view's chats and channels." }] } } });
   assert.deepStrictEqual(r.details, { now: 'Signed out, since 14:02', why: 'The token expired.', stopped: "The Teams view's chats and channels.",
     does: "Opens Microsoft's sign-in in your browser. The row ticks once Teams is back." });
-  assert.strictEqual(one('tools', { company: ACME, tools: [] }).details.stopped, "Claude's use of these tools.");
+  assert.strictEqual(one('tools', { company: ACME, tools: [{ id: 'acme365', name: 'Acme 365', state: 'notConnected' }] }).details.stopped, "Claude's use of these tools.");
   const does = Object.fromEntries(rowsOf({ company: ACME }).map((x) => [x.id, x.details.does]));
   assert.deepStrictEqual(does, {
     github: 'Signs in with gh in your browser, then refreshes Pull Requests and Repos.',
@@ -161,6 +161,34 @@ test('the details', () => {
   assert.strictEqual(stopped.codex, 'New messages in Codex tabs.');
   assert.strictEqual(stopped.jira, 'The Jira and Confluence views, and the tickets and pages open in tabs.');
   assert.strictEqual(stopped.github, 'The Pull Requests list. Repos\' GitHub rows.');
+});
+
+test("a row says what it stopped only when it isn't connected and isn't unchecked (R34)", () => {
+  const stopped = (id, over) => one(id, over).details.stopped;
+  const TEAMS = "The Teams view's chats and channels.";
+  // connected, even with the part's own words; unchecked by its answer, by no row, and by no answer in time: none
+  assert.strictEqual(stopped('teams', { answers: { teams: { rows: [ok('teams', { stopped: TEAMS })] } } }), '');
+  assert.strictEqual(stopped('jira', { answers: { jira: { rows: [ok('jira')] } } }), '');
+  assert.strictEqual(stopped('teams', { answers: { teams: { rows: [{ id: 'teams', state: 'unchecked', stopped: TEAMS }] } } }), '');
+  assert.strictEqual(stopped('teams', { answers: { teams: { rows: [] } } }), '');
+  assert.strictEqual(stopped('claude', { answers: { agents: { error: 'timeout' } } }), '');
+  // not running, and signed out: what it stopped
+  assert.strictEqual(stopped('teams', { answers: { teams: { error: 'notRunning' } } }), TEAMS);
+  assert.strictEqual(stopped('teams', { answers: { teams: { rows: [{ id: 'teams', state: 'signedOut' }] } } }), TEAMS);
+  assert.strictEqual(stopped('teams', { answers: { teams: { rows: [{ id: 'teams', state: 'offline', stopped: 'The Teams view.' }] } } }), 'The Teams view.');
+  // the GitHub row: the same, by its parts' words or the page's
+  const both = { pullRequests: github(gh('lee', 'connected')), repos: github(gh('lee', 'connected')) };
+  assert.strictEqual(stopped('github', { answers: both }), '');
+  assert.strictEqual(stopped('github', { answers: { pullRequests: { rows: [{ id: 'github', state: 'connected', stopped: 'The Pull Requests list.', accounts: [gh('lee', 'connected')] }] } } }), '');
+  assert.strictEqual(stopped('github', { answers: { pullRequests: { error: 'timeout' }, repos: { error: 'timeout' } } }), '');
+  assert.strictEqual(stopped('github', { answers: { pullRequests: { error: 'notRunning' }, repos: { error: 'notRunning' } } }), "The Pull Requests list. Repos' GitHub rows.");
+  assert.strictEqual(stopped('github', { answers: { pullRequests: github(gh('lee', 'signedOut')) } }), 'The Pull Requests list.');
+  // the tools row: connected, or not checked yet (no tools either), says none
+  const tool = (state) => [{ id: 'acme365', name: 'Acme 365', state, checkedAt: NOW, doneWhen: { file: FILE } }];
+  assert.strictEqual(stopped('tools', { company: ACME, tools: tool('connected') }), '');
+  assert.strictEqual(stopped('tools', { company: ACME, tools: tool('unknown') }), '');
+  assert.strictEqual(stopped('tools', { company: ACME, tools: [] }), '');
+  assert.strictEqual(stopped('tools', { company: ACME, tools: tool('notConnected') }), "Claude's use of these tools.");
 });
 
 test('as of', () => {

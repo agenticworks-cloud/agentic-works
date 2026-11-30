@@ -647,7 +647,11 @@ test('a part switched on while the page is open is asked; one switched off goes,
   assert.deepStrictEqual(await accounts(), ['lee · gh', 'mina · vscode']);
   await setEnabled(s.ui, 'repos', false);
   assert.deepStrictEqual(await accounts(), ['lee · gh'], 'Repos off: its account goes with it');
-  assert.strictEqual((await s.row('github')).details.stopped, 'The Pull Requests list.', 'and the row is no longer Repos\' too');
+  s.parts.answers.pullRequests = { rows: [{ id: 'github', state: 'signedOut', accounts: [{ login: 'lee', via: 'gh', state: 'signedOut' }], asOf: NOW }] };
+  await s.run('setContext', 'kestrel.connection', 1);
+  assert.strictEqual((await s.row('github')).details.stopped, 'The Pull Requests list.', 'signed out, and the row is no longer Repos\' too');
+  s.parts.answers.pullRequests = answersNow().pullRequests;
+  await s.run('setContext', 'kestrel.connection', 2);
   await setEnabled(s.ui, 'repos', true);
   assert.deepStrictEqual([s.parts.of('repos').length, await accounts()], [2, ['lee · gh', 'mina · vscode']], 'on again: asked at once');
   // switched on and still starting: it isn't running until it has started, and is asked then
