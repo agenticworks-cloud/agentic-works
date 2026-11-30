@@ -5365,6 +5365,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       if (token === 'sk-down') throw new Error('offline');
       if (token === 'sk-hold') { await gate; if (holdBad) return { ok: false, status: 401, json: async () => ({ error: { message: 'Authentication Error, Key is blocked.' } }), text: async () => '' }; }
       if (token === 'sk-bad') return { ok: false, status: 401, json: async () => ({ error: { message: 'Authentication Error, Key is blocked. Ask an admin.' } }), text: async () => '' };
+      if (token === 'sk-5xx') return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
       return { ok: true, status: 200, json: async () => ({ data: [{ id: 'router' }] }), text: async () => '' };
     };
     const mk = async (o = {}) => {
@@ -5449,6 +5450,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         m = await mk({ way: 'gateway', gw: true });
         c = (await rowsOf(m))[0];
         assert.deepStrictEqual(pick(c, 'state', 'reason'), ['unreachable', "Can't reach gw.acme.example: on the VPN?"]);
+        m.perch.dispose();
+        // the gateway answered, with an error: what it answered, not the VPN
+        writeGw('sk-5xx');
+        m = await mk({ way: 'gateway', gw: true, company });
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['unreachable', 'Acme AI Gateway answered 503.', 'New messages in Claude tabs.']);
         m.perch.dispose();
         writeGw('sk-ok');
         m = await mk({ way: 'gateway', gw: true });

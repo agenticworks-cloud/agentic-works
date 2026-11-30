@@ -1870,6 +1870,7 @@ class PerchView {
       if (seq !== this.keyCheckSeq || this.closing) return;
       this.keyAsking = null;
       this.keyCheck = { print, result: r.result, message: r.message, at: this.now() };
+      if (typeof r.status === 'number') this.keyCheck.status = r.status;   // an 'unreachable' the gateway answered
       this.syncGatewayContext();
     }, () => { /* checkGatewayKey does not throw */ });
   }
@@ -2402,7 +2403,8 @@ class PerchView {
         if (k.result === 'checking') return row({ id: 'claude', state: 'checking' }, null);
         if (k.result === 'ok') return row({ id: 'claude', state: 'connected', who: name }, k.at);
         if (k.result === 'refused') return row({ id: 'claude', state: 'refused', reason: k.message || `${name} refused the key.` }, k.at);
-        return row({ id: 'claude', state: 'unreachable', reason: `Can't reach ${name}: on the VPN?` }, k.at);
+        // the gateway answered with an error: what it answered; no answer at all: the VPN, most often
+        return row({ id: 'claude', state: 'unreachable', reason: typeof k.status === 'number' ? `${name} answered ${k.status}.` : `Can't reach ${name}: on the VPN?` }, k.at);
       }
       case 'subscription': {
         const m = this.meter, err = m.error;
