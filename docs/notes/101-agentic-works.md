@@ -1039,6 +1039,14 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
   has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
   webview tab, and the icon switching back and forth.
+- **A workspace line's icons, smaller and level — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "the
+  workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
+  aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
+  codicons at VS Code's own 16 px, bigger than the panel's other icons. They are now drawn at about 14 px. New
+  Folder's plus reaches its glyph's bottom right corner, which drew it a pixel lower than the shield beside it; each
+  icon is now centred on its own middle, so the two are level. The shield is now VS Code 1.148's too, so the two are
+  drawn alike. In a throwaway VS Code 1.148 the folder went from 14×12 px to 12×10, the size of the GitHub rows'
+  icons, and New Folder and the shield had the same middle.
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with

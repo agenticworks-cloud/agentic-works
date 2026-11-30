@@ -183,9 +183,39 @@ console.log('PAGE OK');
   // Remove leads the row (its own slot, shown on hover); the shield is beside New Folder, in the buttons always shown
   assert.ok(/<span class="keep"><button class="act" data-act="newFolder"[^>]*>.*?<\/button><button class="act" data-act="permissions" title="Permissions">/.test(on), 'right after New Folder, in the always-shown buttons');
   assert.ok(on.indexOf('data-act="remove"') < on.indexOf('<span class="keep">'), 'not after Remove: Remove leads the row');
-  assert.ok(P.ICONS.shield.includes('M8.246 14.713') && P.ICONS.shield.includes('fill="currentColor"'));
+  assert.ok(P.ICONS.shield.includes('fill="currentColor"'));
   assert.ok(!P.workspacesHtml(items, null, { agents: false }).includes('data-act="permissions"'));
   assert.ok(!P.workspacesHtml(items).includes('data-act="permissions"'), 'off until the host says so');
+}
+
+// A workspace line's icons are drawn at the size of the panel's other icons, not at VS Code's 16 px, and each sits in
+// the middle of its box, so New Folder is level with the shield beside it (Sean, 2026-11-29: "the icons look big on
+// the workspace lines, and the create new.../permission icons do not look aligned properly"). The shield is VS Code
+// 1.148's, as New Folder is, so the two are drawn alike
+{
+  // where a glyph is drawn in its 16 px box: the points of its path (absolute commands; these glyphs' curves stay
+  // inside their control points) seen through the svg's viewBox
+  const drawn = (svg) => {
+    const [vx, vy, vw, vh] = svg.match(/viewBox="([^"]+)"/)[1].split(/[ ,]+/).map(Number);
+    const xs = [], ys = [];
+    for (const [, d] of svg.matchAll(/ d="([^"]+)"/g)) {
+      assert.ok(!/[a-z]/.test(d), 'absolute commands only: ' + d.slice(0, 40));
+      for (const [, c, args] of d.matchAll(/([MLHVQZ])([^MLHVQZ]*)/g)) {
+        const n = args.trim() ? args.trim().split(/[ ,]+/).map(Number) : [];
+        if (c === 'H') xs.push(...n); else if (c === 'V') ys.push(...n); else n.forEach((v, i) => (i % 2 ? ys : xs).push(v));
+      }
+    }
+    const x0 = (Math.min(...xs) - vx) * 16 / vw, x1 = (Math.max(...xs) - vx) * 16 / vw;
+    const y0 = (Math.min(...ys) - vy) * 16 / vh, y1 = (Math.max(...ys) - vy) * 16 / vh;
+    return { w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+  };
+  assert.ok(P.ICONS.shield.includes('M9.23 7.25Q9.23 7.63') && !P.ICONS.shield.includes('M8.246 14.713'), "VS Code 1.148's shield, not the older codicon");
+  for (const name of ['folder', 'new-folder', 'shield']) {
+    const b = drawn(P.ICONS[name]);
+    // the panel's widest icon, the organization's two people, is 13.5 px across
+    assert.ok(Math.max(b.w, b.h) <= 13.5, `${name} at most 13.5 px: ${b.w.toFixed(2)} x ${b.h.toFixed(2)}`);
+    assert.ok(Math.abs(b.cx - 8) <= 0.1 && Math.abs(b.cy - 8) <= 0.1, `${name} in the middle of its box: ${b.cx.toFixed(2)}, ${b.cy.toFixed(2)}`);
+  }
 }
 
 // the activity-bar cat is drawn a little smaller than its box (Sean, 2026-11-28: "can we make it a little smaller?")
