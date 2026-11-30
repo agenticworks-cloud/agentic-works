@@ -393,6 +393,19 @@ test('connectionState fresh runs gh auth status again, and waits for the round',
   ext.deactivate();
 });
 
+test("connectionState fresh gives up on a round after 8 s, below the root's 10 s, and answers from the last one", async (tt) => {
+  const { w } = await bootGh();
+  w.client.listPrs = () => new Promise(() => {});   // a round that never ends
+  const realSet = global.setTimeout; const waits = [];
+  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...a); };
+  tt.after(() => { global.setTimeout = realSet; });
+  let row;
+  try { row = await askGh({ fresh: true }); } finally { global.setTimeout = realSet; }
+  assert.ok(waits.includes(8000), 'an 8 s limit');
+  assert.deepStrictEqual([row.state, row.who], ['connected', 'lee, mina'], 'from the last round');
+  ext.deactivate();
+});
+
 test('a plain ask with an asOf older than 60 s kicks the poller', async () => {
   const { w } = await bootGh();
   const listed = w.listed.length;
@@ -449,7 +462,7 @@ test('a fresh ask while GitHub holds answers at once, from the last round, and s
     let row;
     try { row = await askGh({ fresh: true }); } finally { global.setTimeout = realSet; }
     assert.deepStrictEqual([row.state, row.reason], [state, note], kind);
-    assert.ok(!waits.includes(10000), `${kind}: no 10 s wait was set`);
+    assert.ok(!waits.includes(8000), `${kind}: no 8 s wait was set`);
     assert.strictEqual(statuses(), before, `${kind}: no round ran during the hold`);
     w.now += 61000;
     await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();

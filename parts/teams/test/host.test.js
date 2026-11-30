@@ -1509,6 +1509,20 @@ test('connectionState fresh asks Microsoft once and waits for it', async () => {
   assert.strictEqual(row.state, 'connected');
 });
 
+test("connectionState fresh gives up after 8 s, below the root's 10 s, and answers with what it has", async (tt) => {
+  const world = { chats: [] };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const g = gate();
+  world.fail = async (p) => { if (p === '/me') await g.p; };
+  const realSet = global.setTimeout; const waits = [];
+  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...a); };
+  tt.after(() => { global.setTimeout = realSet; g.open(); });
+  const row = await ask({ fresh: true });
+  global.setTimeout = realSet;
+  assert.ok(waits.includes(8000), 'an 8 s limit');
+  assert.strictEqual(row.state, 'connected', 'from what it last heard');
+});
+
 test("after the view's Sign Out, fresh asks nothing and stays signed out", async () => {
   const h = start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
   await ui.commands['chirp.signOut'](); await settle();

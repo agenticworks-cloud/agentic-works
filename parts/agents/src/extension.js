@@ -53,7 +53,7 @@ const STATE_KEY = 'perch.sessions.v1';
 const GATEWAY_DEFAULT_KEY = 'perch.claude.newTabsOnGateway';   // true once the gateway was chosen for a tab, until the subscription or API / Bedrock is; new Claude tabs follow it
 const REFUSED_LOGIN_KEY = 'perch.codex.refusedLogin';   // the authStamp of the Codex login Codex last refused here, until auth.json holds another
 const CONNECTION_CONTEXT = 'perch.connection';   // a number that goes up whenever the answer of perch.connectionState changes (Agentic Works' Connections page, note 110)
-const CONNECTION_FRESH_MS = 10000;   // a fresh ask waits for its checks this long at most
+const CONNECTION_FRESH_MS = 8000;   // a fresh ask waits for its checks this long at most: below the root's 10 s (note 110, call 47)
 const CONNECTION_STALE_MS = 300000;  // a plain ask starts a check again when its answer is older than this
 const UNSANDBOXED_KEY = 'perch.codex.unsandboxed';   // { hostname: true } for machines where Codex's sandbox cannot start
 const PANEL_TYPE = 'perch.session';   // the webview panel type of an editor tab
@@ -2462,7 +2462,7 @@ class PerchView {
 
   /**
    * The answer to perch.connectionState: { rows: [claude, codex] }. { fresh: true } runs the checks of the way Claude is
-   * connected by, and Codex's login read again, together, and waits for them (conn.freshMs, 10 s at most). A plain ask starts
+   * connected by, and Codex's login read again, together, and waits for them (conn.freshMs, 8 s at most). A plain ask starts
    * those whose time is more than five minutes old, without waiting. Answers with what is known; never throws.
    */
   async connectionState(opts) {

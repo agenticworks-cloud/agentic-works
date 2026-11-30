@@ -5545,8 +5545,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         await until(() => asked === n + 1);
         assert.strictEqual(asked, n + 1, 'a plain ask with an old as-of starts the key check');
         await until(() => m.perch.keyCheck.result === 'ok' && m.perch.keyCheck.at === t);
-        // a key check that does not answer is waited for 10 s at most (here shortened)
+        // a key check that does not answer is waited for 8 s at most, below the root's 10 s Check all limit (here shortened)
         writeGw('sk-hold'); let release; gate = new Promise((r) => { release = r; });
+        assert.strictEqual(m.perch.conn.freshMs, 8000, "a fresh ask waits 8 s at most: its answer reaches the root before the root's 10 s");
         m.perch.conn.freshMs = 40;
         const slow = await within(rowsOf(m, { fresh: true }), 1000);
         assert.notStrictEqual(slow, 'timed out');

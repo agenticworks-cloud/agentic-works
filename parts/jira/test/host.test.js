@@ -2096,16 +2096,16 @@ test('connectionState fresh asks Jira once with myself, and waits for it', async
   assert.strictEqual(row.state, 'connected');
 });
 
-test('connectionState fresh gives up after 10 s', async (tt) => {
+test("connectionState fresh gives up after 8 s, below the root's 10 s", async (tt) => {
   const g = gate();
   const h = startLee(); await settle();
   h.world.hold = { '/rest/api/3/myself': g.p };
   const realSet = global.setTimeout; const waits = [];
-  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 10000 ? 0 : ms, ...a); };
+  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...a); };
   tt.after(() => { global.setTimeout = realSet; g.release(); });
   const row = await ask({ fresh: true });
   global.setTimeout = realSet;
-  assert.ok(waits.includes(10000));
+  assert.ok(waits.includes(8000), 'an 8 s limit');
   assert.strictEqual(row.state, 'connected');
 });
 

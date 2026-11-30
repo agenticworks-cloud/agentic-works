@@ -28,7 +28,7 @@ const UNREACHABLE = "Couldn't reach Microsoft. Check the connection and sign in 
 const TEAMS_MS = 1800000;
 const MENTIONS_MS = 60000;
 const OFFLINE = 'Offline, retrying';
-const FRESH_MS = 10000;   // a fresh connection answer waits this long for Microsoft (note 110, call 23)
+const FRESH_MS = 8000;   // a fresh connection answer waits this long for Microsoft: below the root's 10 s (note 110, calls 23, 47)
 const STOPPED = "The Teams view's chats and channels.";
 const chatKey = (id) => 'chat:' + id;
 // a sign-in that ended this way may have met Microsoft's "Need admin approval" page, which chirp can't see on either path

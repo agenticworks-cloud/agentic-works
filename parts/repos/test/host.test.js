@@ -652,9 +652,9 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       vscode.accounts.push({ id: 'm', label: 'mina' });
       vscode.tokens.mina = 'tok-mina';
       const others = vscode._sessionsChanged.listeners.splice(0);   // earlier tests' windows are not listening here
-      let ghOn = true;
+      let ghOn = true, ghHold = null;   // ghHold: gh auth status answers only once it resolves
       const runC = async (cmd, args) => (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com'
-        ? { code: 0, stdout: ghOn ? 'Logged in to github.com account lee (keyring)\n' : '', stderr: '' }
+        ? ghHold || { code: 0, stdout: ghOn ? 'Logged in to github.com account lee (keyring)\n' : '', stderr: '' }
         : cmd === 'gh' && args[1] === 'token' ? { code: 0, stdout: 'gho_lee\n', stderr: '' } : run(cmd, args));
       let clock = 1000;
       const c = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, 'store-c')), extensionPath: path.join(__dirname, '..') };
@@ -680,6 +680,20 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual((await ask({ fresh: true })).rows[0].asOf, 2000, 'a fresh ask reads the accounts again');
       await settle();
       assert.strictEqual(raised().length, before + 2, 'as-of is part of the answer');
+      // a read that takes too long: a fresh ask gives up after 8 s, below the root's 10 s, and answers from the last read
+      {
+        let release;
+        ghHold = new Promise((r) => { release = r; });
+        const realSet = global.setTimeout; const waits = [];
+        global.setTimeout = (fn, ms, ...x) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...x); };
+        let slow;
+        try { slow = await ask({ fresh: true }); } finally { global.setTimeout = realSet; }
+        assert.ok(waits.includes(8000), 'an 8 s limit');
+        assert.deepStrictEqual([slow.rows[0].state, slow.rows[0].asOf], ['connected', 2000], 'from the last read');
+        ghHold = null;
+        release({ code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' });
+        await settle(); await settle();
+      }
       // one repo's or folder's error stays on its node; only failing to reach GitHub at all marks the account
       {
         const { GitHubError } = require('../src/github.js');

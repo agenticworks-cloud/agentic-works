@@ -30,7 +30,7 @@ const OFFLINE = 'Offline, retrying';
 const THROTTLED = 'Jira is throttling, retrying';
 const SIGNED_OUT_HERE = 'Signed out from the Jira view.';
 const STOPPED = 'The Jira and Confluence views, and the tickets and pages open in tabs.';
-const FRESH_MS = 10000;   // how long a fresh ask for the Connections page waits for Jira
+const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for Jira: below the root's 10 s (note 110, call 47)
 const MODES = new Set(['mine', 'all']);
 const SIGNED_OUT = 'jay.signedOut';   // set by Sign Out, cleared by Sign In: a token file alone doesn't sign jay back in
 // { fingerprint, accountId, displayName, emailAddress, projects: [{ key, name }] }: who the last sign-in was, and its project
@@ -681,7 +681,7 @@ function activate(context, deps = {}) {
       if (e && e.name === 'Offline') setNote('tree', 'offline', OFFLINE); else markAnswer();   // Jira answered, if badly
     }
   }
-  /** The answer to jay.connectionState: { fresh: true } asks Jira first (up to 10 s); a plain ask answers from what jay last heard,
+  /** The answer to jay.connectionState: { fresh: true } asks Jira first (up to 8 s); a plain ask answers from what jay last heard,
    *  and kicks the pollers (not waited for) when that is older than their poll. Never throws. */
   async function connectionState(opts) {
     try {

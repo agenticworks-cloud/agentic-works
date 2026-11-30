@@ -17,7 +17,7 @@ const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 
 let current = null;
 
-const FRESH_MS = 10000;   // how long a fresh ask for the Connections page waits for a round
+const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for a round: below the root's 10 s (note 110, call 47)
 const STOPPED = 'The Pull Requests list.';
 const NO_GH = 'Sign in with `gh auth login`';
 
@@ -109,7 +109,7 @@ function activate(context, deps = {}) {
   let panel = null;
   // whether the root has the Connections page; the command set is handoff's cached one, cleared when extensions change
   const showConnectionsLink = () => handoff.has('agenticWorks.connections').then((has) => { panel.connections = has; panel.render(); });
-  /** The answer to kestrel.connectionState: { fresh: true } runs a round first (up to 10 s); a plain ask answers from the last
+  /** The answer to kestrel.connectionState: { fresh: true } runs a round first (up to 8 s); a plain ask answers from the last
    *  round, and kicks the poller (not waited for) when that is older than its poll. Never throws. */
   async function connectionState(opts) {
     try {

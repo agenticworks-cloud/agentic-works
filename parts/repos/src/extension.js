@@ -31,7 +31,7 @@ const { carryOverSettings, settingKeys } = require('./settingsCarryOver.js');
 
 const PENDING = 'gannet.pending';
 
-const FRESH_MS = 10000;   // how long a fresh ask for the Connections page waits for a read of the accounts
+const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for a read of the accounts: below the root's 10 s (note 110, call 47)
 const STOPPED = "Repos' GitHub rows.";
 const NO_ACCOUNT = 'No GitHub account in gh or VS Code.';
 // the worst state first, as the page's marks go: ✗ signedOut, refused, unreachable; ! throttled; ✓ connected
@@ -154,7 +154,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const noteAccounts = (list) => { conn.accounts = list; conn.asOf = now(); signalConnection(); };
   /** The accounts read again; the tree's errors stay as they are until it reads them again. */
   const readAccounts = async () => { noteAccounts(await accounts.list()); };
-  /** The answer to gannet.connectionState: { fresh: true } reads the accounts again, up to 10 s; a plain ask answers from the
+  /** The answer to gannet.connectionState: { fresh: true } reads the accounts again, up to 8 s; a plain ask answers from the
    *  last read, and reads once if there was none. Never throws. */
   async function connectionState(opts) {
     try {
