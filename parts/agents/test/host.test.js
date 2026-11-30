@@ -5320,12 +5320,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const GW_URL = 'https://gw.acme.example/llm-api';
     const writeGw = (token) => fs.writeFileSync(gwFile, `export ANTHROPIC_BASE_URL=${GW_URL}\nexport ANTHROPIC_AUTH_TOKEN=${token}\n`, { mode: 0o600 });
     fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', gateway: { name: 'Acme AI Gateway', baseUrls: [GW_URL], keyPage: 'https://ai.acme.example/keys' } }));
-    let asked = 0, gate = null;
+    let asked = 0, gate = null, holdBad = false;
     globalThis.fetch = async (url, init) => {
       const token = String(init.headers.Authorization).replace('Bearer ', '');
       if (url.endsWith('/v1/models')) asked++;
       if (token === 'sk-down') throw new Error('offline');
-      if (token === 'sk-hold') await gate;
+      if (token === 'sk-hold') { await gate; if (holdBad) return { ok: false, status: 401, json: async () => ({ error: { message: 'Authentication Error, Key is blocked.' } }), text: async () => '' }; }
       if (token === 'sk-bad') return { ok: false, status: 401, json: async () => ({ error: { message: 'Authentication Error, Key is blocked. Ask an admin.' } }), text: async () => '' };
       return { ok: true, status: 200, json: async () => ({ data: [{ id: 'router' }] }), text: async () => '' };
     };
@@ -5596,6 +5596,62 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         m.perch.dispose();
       }
 
+      // since: when the row's state last changed, kept per row; it moves only when the state does
+      {
+        const m = await mk({ way: 'subscription' });
+        let t = Date.now() + 1000; m.perch.now = () => t;
+        let rows = await rowsOf(m);
+        const [s0, x0] = rows.map((r) => r.since);
+        assert(typeof s0 === 'number' && typeof x0 === 'number', 'each row has since');
+        t += 5000; rows = await rowsOf(m, { fresh: true });
+        assert.deepStrictEqual(rows.map((r) => r.since), [s0, x0], 'the same while the state is the same, whatever the as-of');
+        m.box.usage = { limits: null, error: 'no-credentials' };
+        await m.perch.meter.poll();
+        rows = await rowsOf(m);
+        assert.deepStrictEqual([rows[0].state, rows[0].since, rows[1].since], ['signedOut', t, x0], 'the state changed: since is the clock\'s time; the other row keeps its own');
+        t += 5000; m.box.codexLoggedIn = false;
+        rows = await rowsOf(m);
+        assert.deepStrictEqual([rows[0].since, rows[1].state, rows[1].since], [t - 5000, 'signedOut', t]);
+        m.perch.dispose();
+      }
+
+      // a re-check the page starts keeps the last answer in place until the new one comes; a key never checked shows checking
+      {
+        writeGw('sk-hold'); let release; gate = new Promise((r) => { release = r; }); holdBad = false;
+        const m = install(undefined, { globals: { 'perch.claude.connection': 'gateway' }, config: { 'claude.gatewayEnv': gwFile }, company }); await flush();
+        assert.strictEqual((await rowsOf(m))[0].state, 'checking', 'never checked: checking while the first check runs');
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        const ctx = (k) => m.ui.contexts.filter((c) => c[0] === k).map((c) => c[1]);
+        const [ready, refused, connected] = ['perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected'].map(ctx);
+        assert.deepStrictEqual([ready.pop(), refused.pop() || false, connected.pop()], [true, false, true]);
+        const marks = ['perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected'].map((k) => ctx(k).length);
+        gate = new Promise((r) => { release = r; }); holdBad = true;
+        const n = asked;
+        const pending = rowsOf(m, { fresh: true });
+        await until(() => asked === n + 1); await flush();
+        assert.strictEqual(m.perch.keyCheck.result, 'ok', 'the last answer stays while the new check is out');
+        assert.strictEqual((await rowsOf(m))[0].state, 'connected', 'and the row reads connected');
+        m.perch.syncGatewayContext(); await flush();
+        assert.strictEqual(m.perch.gatewayUsable(m.perch.gateway()), true, 'not "not ready" meanwhile');
+        assert.deepStrictEqual(['perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected'].map((k) => ctx(k).length), marks, 'no context changes meanwhile');
+        assert.strictEqual(asked, n + 1, 'a plain ask meanwhile does not start another');
+        release();
+        const row = (await pending)[0];
+        assert.deepStrictEqual(pick(row, 'state', 'reason'), ['refused', 'Key is blocked'], 'the answer replaces it when it comes');
+        assert.strictEqual(ctx('perch.gatewayRefused').pop(), 'Key is blocked');
+        // a tab's refusal re-check is not quiet: not ready while it is asked
+        writeGw('sk-ok'); m.perch.syncGatewayContext(); await until(() => m.perch.keyCheck.result === 'ok');
+        gate = new Promise((r) => { release = r; }); writeGw('sk-hold'); holdBad = false;
+        m.perch.syncGatewayContext(); await until(() => m.perch.keyCheck.result === 'checking');
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        gate = new Promise((r) => { release = r; });
+        m.perch.checkGatewayKey(m.perch.gateway(), { again: true });
+        assert.strictEqual(m.perch.keyCheck.result, 'checking');
+        assert.strictEqual(m.perch.gatewayUsable(m.perch.gateway()), false, 'a tab\'s refusal: not ready while asked');
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        m.perch.dispose();
+      }
+
       // perch.codexLogin: what the note's Log In and Device Code do
       {
         const m = await mk();
@@ -5606,7 +5662,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         m.box.codexLoggedIn = true; m.ui.infos.length = 0;
         m.commands['perch.codexLogin']({ device: true });
         assert.deepStrictEqual(ran, ['Device Code', 'Log In', 'Log In'], 'logged in already: no new login');
-        assert.deepStrictEqual(m.ui.infos, ['Perch: Codex is logged in. Send your message again.']);
+        assert.deepStrictEqual(m.ui.infos, ['Perch: Codex is logged in.'], 'the page\'s wording: no message to send again');
         const pkg = require('../package.json');
         assert(!JSON.stringify(pkg.contributes.commands).includes('perch.connectionState') && !JSON.stringify(pkg.contributes.commands).includes('perch.codexLogin'), 'hidden: not in package.json');
         m.perch.dispose();
