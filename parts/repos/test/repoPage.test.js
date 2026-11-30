@@ -301,9 +301,12 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
     assert.ok(c.includes('test/&lt;x&gt;.js') && !c.includes('<x>'), 'paths escaped');
     assert.ok(!R.commitHtml({ ...COMMIT_BODY, pr: null }, NOW).includes('data-number'), 'no PR read: no #47');
     const fifty = Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.js`, additions: 1, deletions: 0 }));
-    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 62 } }, NOW).includes('and 12 more files on GitHub ↗'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 62 } }, NOW).includes('>and 12 more files on GitHub ↗</div>'), 'one page of files: how many more, exactly');
     assert.ok(!c.includes('more file'), 'all drawn: no more line');
     assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, filesTotal: 300, filesMore: true } }, NOW).includes('in 300+ files'));
+    // more than one page of files on GitHub: the last line counts them as the size does, with a + (note 109, call 41)
+    const pages = R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 300, filesMore: true } }, NOW);
+    assert.ok(pages.includes('in 300+ files') && pages.includes('>and 250+ more files on GitHub ↗</div>'), pages);
     assert.ok(R.errorHtml({ kind: 'other', message: 'x' }, undefined, SHA).includes('← Commits'));
     assert.ok(!R.errorHtml({ kind: 'other', message: 'x' }, undefined, undefined).includes('← Commits'));
     assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, rest: '<b>x</b>' } }, NOW).includes('&lt;b&gt;x&lt;/b&gt;'), 'escaped');

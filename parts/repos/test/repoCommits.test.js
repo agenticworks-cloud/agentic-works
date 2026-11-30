@@ -66,6 +66,13 @@ const fake = (o = {}) => {
     assert.deepStrictEqual(await readCommits({ client, ...REPO }),
       { ok: false, error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' } });
   }
+  // an empty repo: GitHub reads the repo, its default branch main, but has no branch at all and answers the list 409
+  // "Git Repository is empty.": the words of an empty repo, never those of a missing branch (note 109, call 39)
+  {
+    const { client } = fake({ hasBranch: async () => false, listCommits: async () => { throw new GitHubError('empty', 409, 'Git Repository is empty.'); } });
+    assert.deepStrictEqual(await readCommits({ client, ...REPO, branch: 'main' }),
+      { ok: false, error: { kind: 'empty', message: 'acme/widgets has no commits yet.' } });
+  }
   // an SSO failure carries GitHub's link
   {
     const url = 'https://github.com/orgs/acme/sso?authorization_request=1';

@@ -51,5 +51,23 @@ fs.chmodSync(stale, 0o644);
 assert.strictEqual(s.set('acme/widgets', 'main'), true);
 assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600, 'a stale temporary file does not lend its mode');
 assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['repo-branches.json'], 'no temporary file left');
+// the folders a pick makes on a fresh home are the user's alone (0700), as the other writers of ~/.config/agentic-works
+// make them, under a umask of 002 too; a folder already there is left as it is, since those writers share it
+{
+  const umask = process.umask(0o002);
+  try {
+    const home = path.join(dir, 'home');
+    const conf = path.join(home, '.config');
+    const ours = path.join(conf, 'agentic-works');
+    fs.mkdirSync(home);
+    assert.strictEqual(createBranchStore({ file: path.join(ours, 'repo-branches.json') }).set('acme/widgets', 'develop'), true);
+    assert.deepStrictEqual([fs.statSync(conf).mode & 0o777, fs.statSync(ours).mode & 0o777], [0o700, 0o700], 'a fresh home');
+    const shared = path.join(dir, 'home2', '.config', 'agentic-works');
+    fs.mkdirSync(shared, { recursive: true });
+    fs.chmodSync(shared, 0o755);
+    assert.strictEqual(createBranchStore({ file: path.join(shared, 'repo-branches.json') }).set('acme/widgets', 'develop'), true);
+    assert.strictEqual(fs.statSync(shared).mode & 0o777, 0o755, 'a folder already there is left as it is');
+  } finally { process.umask(umask); }
+}
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('BRANCH STORE OK');

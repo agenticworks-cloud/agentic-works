@@ -447,8 +447,8 @@ on that page does this; the click does it only when the Repos part does not show
 answering anything but `'shown'`). For that page the PRs part answers `kestrel.repoPulls`, `kestrel.repoBases`, `kestrel.pullPage`,
 `kestrel.pullAct` and `kestrel.openPullChat` ([note 106](../../../../docs/notes/106-repo-panel.md)).
 `kestrel.repoPulls` takes an optional `base`, a branch name, and then lists the repo's open PRs into that branch;
-without it, all open PRs, as before. `kestrel.repoBases` says which branches the repo's newest 100 open PRs go
-into, each with its count, so that the tab can start on the branch most of them go into
+without it, all open PRs, as before. `kestrel.repoBases` says which branches the repo's 100 most recently updated
+open PRs go into, each with its count, so that the tab can start on the branch most of them go into
 ([note 109](../../../../docs/notes/109-repo-branch-and-commits.md)). Both are internal, declared in no
 package.json, and refuse a name that is no branch.
 - perch switches to the tab holding that session, or resumes the session in a new tab in its own folder;

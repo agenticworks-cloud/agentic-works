@@ -165,6 +165,11 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.deepStrictEqual([out[1].login, out[1].name, out[1].headline], [null, 'Lee Kim', 'Plain']);
     await createClient({ fetch: f, token: async () => TOKEN }).listCommits('acme', 'widgets', 'develop', { perPage: 5 });
     assert.strictEqual(f.calls[1].url, 'https://api.github.com/repos/acme/widgets/commits?sha=develop&per_page=5');
+    // an empty repo: GitHub answers its commits 409 "Git Repository is empty.", the kind the tab words as empty
+    const empty = fakeFetch(() => response(409, { message: 'Git Repository is empty.' }));
+    const e = await rejects(createClient({ fetch: empty, token: async () => TOKEN }).listCommits('acme', 'widgets', 'main'));
+    assert.deepStrictEqual([e.kind, e.status, e.message], ['empty', 409, 'Git Repository is empty.']);
+    assert.deepStrictEqual(wordsOf(e, { repo: 'acme/widgets', account: 'lee' }), { kind: 'empty', message: 'acme/widgets has no commits yet.' });
   }
   // getCommit: one commit with its message split, its stats and the files of GitHub's first page
   {

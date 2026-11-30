@@ -11,9 +11,10 @@ const isSha = (s) => typeof s === 'string' && /^[0-9a-f]{7,40}$/.test(s);
 
 /**
  * The branch's newest commits, with whether GitHub gave all COMMITS_SHOWN (so that there may be more). The branch is
- * checked alongside: a branch GitHub says it no longer has answers { ok: false, missing: true } over any failed list,
+ * checked alongside: a branch GitHub says it no longer has answers { ok: false, missing: true } over a failed list,
  * but only while the repo itself can be read (an unreadable repo answers 404 to everything, and that is the words of
- * a repo, not of a branch). Any other failure is { ok: false, error } in wordsOf's words.
+ * a repo, not of a branch), and never for an empty repo, whose list is wordsOf's 'empty' (note 109, call 39). Any
+ * other failure is { ok: false, error } in wordsOf's words.
  */
 async function readCommits({ client, repo, account, branch }) {
   const [owner, name] = repo.split('/');
@@ -26,6 +27,8 @@ async function readCommits({ client, repo, account, branch }) {
     const commits = list.value.slice(0, COMMITS_SHOWN);
     return { ok: true, commits, full: commits.length >= COMMITS_SHOWN };
   }
+  // an empty repo answers its list 409 and every branch 404: it has no commits yet, and no branch of it is missing
+  if (list.reason && list.reason.kind === 'empty') return { ok: false, error: wordsOf(list.reason, { repo, account }) };
   if (has.status === 'fulfilled' && has.value === false && info.status === 'fulfilled') return { ok: false, missing: true };
   return { ok: false, error: wordsOf(list.reason, { repo, account }) };
 }

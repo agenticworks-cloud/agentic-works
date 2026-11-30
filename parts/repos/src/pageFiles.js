@@ -79,7 +79,8 @@ function commitText({ repo, branch, commit, pr }) {
     '', '## Message', '', message || '(none)',
     '', '## Files', '',
     ...(files.length ? files.map((f) => `- ${oneLine(f.path)} +${count(f.additions)} −${count(f.deletions)}`) : ['(none)']),
-    ...(left > 0 ? [`- and ${left} more ${left === 1 ? 'file' : 'files'} on GitHub`] : []),
+    // with more pages of files on GitHub, that many and more, as the size says
+    ...(left > 0 ? [`- and ${left}${c.filesMore ? '+' : ''} more ${left === 1 ? 'file' : 'files'} on GitHub`] : []),
   ].join('\n')}\n`;
 }
 

@@ -255,7 +255,7 @@ test('repoPulls with a base asks for the open PRs into it alone', async () => {
   assert.match(f.calls[0].body.query, /baseRefName: \$base/);
 });
 
-test('repoBases counts where the newest 100 open PRs go, the most first', async () => {
+test('repoBases counts where the 100 most recently updated open PRs go, the most first', async () => {
   const nodes = ['develop', 'release', 'main', 'develop', 'release', 'develop', 'main', 'alpha'].map((b) => ({ baseRefName: b }));
   const f = fake(ok({ data: { repository: { pullRequests: { totalCount: 140, nodes } }, rateLimit: RL } }));
   const r = await createClient({ request: f.request }).repoBases('tok', WIDGETS);

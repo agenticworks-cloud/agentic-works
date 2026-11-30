@@ -61,7 +61,7 @@ const REPO_PULLS_QUERY = `query($owner: String!, $name: String!, $base: String) 
   ${RATE}
 }`;
 
-// Where a repo's open PRs go: the base of the newest 100, and how many are open in all.
+// Where a repo's open PRs go: the base of the 100 most recently updated, and how many are open in all.
 const REPO_BASES_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) {
@@ -336,7 +336,7 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
       return { prs: nodesOf(open).filter((n) => n && n.id).map((n) => toPr(n)), total: open.totalCount || 0 };
     },
 
-    /** Where a repo's open PRs go: the branches the newest 100 go into, the most first (ties by name), and how many are open. */
+    /** Where a repo's open PRs go: the branches the 100 most recently updated go into, the most first (ties by name), and how many are open. */
     async repoBases(token, { owner, name }) {
       const data = await send(token, { query: REPO_BASES_QUERY, variables: { owner, name } }, 'partial', { sso: true });
       const open = (data.repository && data.repository.pullRequests) || {};

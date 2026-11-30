@@ -18,8 +18,14 @@ so a chat can be asked what it is about. None of it touches the folder a repo is
 - the pages' files for the chat: 24af56b, 48707b6;
 - the Agents part's repo tab: cea21f9, b3c98dd.
 
-The last commit that still holds the build plan is b3c98dd; the closing commit deletes it, and this note says what
-was built. There is no PR: another session merges works2. The Repos part's own README says what it does now:
+The last commit that still holds the build plan is b3c98dd. After it:
+
+- the closing commit, a8fea1c, deletes the plan, and this note says what was built;
+- 4b36db6 names the repo tab in the Agents part's architecture note;
+- the commit after 4b36db6 makes the fixes from the review of the whole branch: an empty repo reads as empty, the
+  folder made for the branch file is the user's alone, and calls 39 to 42.
+
+There is no PR: another session merges works2. The Repos part's own README says what it does now:
 [README](../../parts/repos/README.md).
 
 | | |
@@ -27,7 +33,7 @@ was built. There is no PR: another session merges works2. The Repos part's own R
 | [Asked](#asked) | Sean's words, in order |
 | [What it is for](#why) | |
 | [Goals, and what it is not](#goals) | |
-| [What it stands on](#today) | The code as it is today |
+| [What it stands on](#today) | The code as it was before this build |
 | [The tab's branch](#branch) | |
 | [The links](#links) | |
 | [The PR list](#list) | |
@@ -123,6 +129,8 @@ part: it may be on any branch, an agent's feature branch say, and the header say
 
 ## What it stands on
 
+The code as it was before this build:
+
 - **The way in** is the button on a repo's line in the Repos sidebar (note 106, "The buttons and the panel"), titled
   **PRs** and drawn while the PRs part is on, or a click on a line in the PRs panel. Note 106's rule for the button:
   its title names what the tab holds, and a tab that would hold nothing has no button.
@@ -144,8 +152,8 @@ part: it may be on any branch, an agent's feature branch say, and the header say
   carries `Active file: <path> (<label>)`, the label fixed for each kind. A Jira ticket, a Teams conversation and a
   Confluence page work this way; the repo's tab is not in the list. The command is asked when the tabs change, and
   answers for its tab while that is open and on screen. With no file named, a message carries the file last in front
-  that is still on screen, if any: a text file, or one shown rendered. A repo tab that moves from its list to a page is no change of tab, so it would not be
-  asked.
+  that is still on screen, if any: a text file, or one shown rendered. A repo tab that moves from its list to a page
+  is no change of tab, so it would not be asked.
 - **Agentic Works' own files** are kept in `~/.config/agentic-works/`: the company file, the API key.
 - **Note 106 planned a row of links** under the header, `PRs   Settings`, on a repo that is checked out, and none on
   one that is not *(Sean then: "there won't be tabs as it will be only PR tab")*. Settings is its stage 2, not built.
@@ -187,7 +195,10 @@ part: it may be on any branch, an agent's feature branch say, and the header say
   GitHub." in place of the list, and the chooser picks another. The Repos part reads that GitHub still has it when
   the tab opens, on the refresh button and with each reading of Commits *(builder's calls)*. It says so only when
   the repo itself was read in the same moment: a repo the account can't read answers "not found" for every
-  branch, and then the tab gives that reason instead *(builder's call)*.
+  branch, and then the tab gives that reason instead *(builder's call)*. Nor does it ever say so of the repo's
+  default branch, which GitHub does not let anyone delete: an empty repo, with no commits yet, answers "not found"
+  for every branch, its default too, and its tab says "No open PRs into main." and, on Commits, "acme/widgets has
+  no commits yet." *(builder's call)*.
 - **A file that cannot be read or written:** the tab works as without it, and a pick holds for that tab alone.
   Nothing is shown for it *(builder's call)*.
 
@@ -284,8 +295,8 @@ part: it may be on any branch, an agent's feature branch say, and the header say
   of webview tabs gets the repo's tab. For a commit: the repo, the hash, its address on GitHub, who and when, the
   branch, the message, the files with their counts, its PR. For a PR: what its page shows, written from the page the
   tab drew, so the PRs part is not asked again. That is a line for each thing the page shows, the checks, the
-  reviewers and who merged it among them, and the count of earlier comments when the timeline is cut. The agent reads the diff itself when it needs it *(Sean, "looks
-  good")*.
+  reviewers and who merged it among them, and the count of earlier comments when the timeline is cut. The agent
+  reads the diff itself when it needs it *(Sean, "looks good")*.
 - **A move within the tab counts:** from the list to a page, from one page to another, and back. No tab changes
   then, so the Repos part tells the Agents part, which asks again as it does when the tabs change *(builder's
   call)*. Leaving a page drops its file at once, while the next view is still being read, so a message sent in
@@ -464,7 +475,7 @@ Made while planning the build, for the same check:
     - A key in another case is still that repo's, and an entry that is no branch is passed over.
     - A file that is there but is not a JSON object keeps nothing, and it is never written over.
 17. **Counting where open PRs go:**
-    - The count is over the newest 100 open PRs.
+    - The count is over the 100 most recently updated open PRs (call 40).
     - A tie goes to GitHub's default branch, then to the name that comes first in order.
     - With the PRs part switched off, nothing is counted and nothing is waited for.
     - After a reload, the tab waits for the PRs part to start, as its PR list does. Both waits share the one wait.
@@ -486,9 +497,9 @@ Made while planning the build, for the same check:
       the reason. Picking it changes nothing.
 19. **When a branch isn't on GitHub:** only when GitHub says so, either that it has no branch by that name or that the
     branch was renamed, and only when the repo itself was read in the same moment. A reading that fails says nothing
-    about it, and a repo the account can't read gives its own reason, not "isn't on GitHub." Commits are read the
-    same way. A pick reads again which branches GitHub has, as
-    the refresh button does.
+    about it, and a repo the account can't read gives its own reason, not "isn't on GitHub." Nor is the repo's
+    default branch ever said not to be on GitHub (call 39). Commits are read the same way. A pick reads again which
+    branches GitHub has, as the refresh button does.
 20. **Commits:**
     - 30 lines, newest first, as GitHub gives them.
     - When GitHub gave 30, a last line, **More commits on GitHub ↗**, opens the branch's commits there.
@@ -497,7 +508,8 @@ Made while planning the build, for the same check:
 21. **A commit's page:**
     - **The files** are those GitHub lists on its first page, at most 300. The first 50 are shown, then "and 12 more
       files on GitHub ↗", the number being the files GitHub listed less those shown.
-    - **The size:** when GitHub has more pages of files, it reads "300+ files".
+    - **The size:** when GitHub has more pages of files, it reads "300+ files", and the last line "and 250+ more files
+      on GitHub ↗" (call 41).
     - **Its PR:** of the PRs GitHub links to the commit, the merged one into the tab's branch; failing that, the first
       merged one; with none merged, there is no `#47`. For a commit off its default branch, GitHub links open PRs
       too, a release PR say. An open PR is never taken for the commit's own.
@@ -506,7 +518,8 @@ Made while planning the build, for the same check:
     - behind SSO: "acme needs SSO authorization.", with GitHub's link.
     - out of requests: "GitHub's limit is used up; it resets at 3:45 PM.", or "…; try again later." when GitHub gives
       no time.
-    - an empty repo: "acme/widgets has no commits yet."
+    - an empty repo: "acme/widgets has no commits yet.", on Commits, while its PR list says "No open PRs into main.";
+      neither says that its branch isn't on GitHub (call 39).
     - not found: "GitHub has no acme/widgets that lee can read."
     - anything else: GitHub's own words.
 
@@ -549,14 +562,16 @@ Made during the build, for the same check:
 31. **A branch counts as missing only when the repo was read in the same moment.** GitHub answers "not found" for
     any branch of a repo the account can't read, and kept branches are per repo, not per account. Without this, a
     kept branch of a repo no longer readable would say "develop isn't on GitHub." where the PR or commit reading
-    has the real reason. A branch gone from a readable repo is still reported.
+    has the real reason. A branch other than the default that is gone from a readable repo is still reported; the
+    default never counts as missing, since an empty repo answers "not found" for it too (call 39).
 32. **A pick, from the chooser or from the quick pick, adds its name to the chooser's options before the tab draws.**
     A quick pick can name a branch the chooser doesn't list, and a select with no matching option shows its first
     one, which names another branch. The next drawing would include it anyway, so there is no cost.
 33. **Commits read the repo beside the branch and the list,** for call 31's rule. They say "isn't on GitHub." only
-    when GitHub has no such branch and the repo was read. Otherwise a failed list gives its reason in the words of
-    call 22. This matters more with the PRs part off, when a tab opens on Commits. The cost is one more GitHub
-    request for each reading of Commits.
+    when GitHub has no such branch, the repo was read, and the list did not fail for the repo being empty: an empty
+    repo's list gives "acme/widgets has no commits yet." first (call 39). Otherwise a failed list gives its reason in
+    the words of call 22. This matters more with the PRs part off, when a tab opens on Commits. The cost is one more
+    GitHub request for each reading of Commits.
 34. **The tab hands GitHub addresses to VS Code's `openExternal` as strings,** where the rest of the part passes a
     `Uri`. A `Uri` is encoded again, which breaks `=`, `&`, `+` and `#` in the PRs search address and in branch
     names; VS Code 1.148.0 keeps a string as given. The cost, if a later VS Code refused strings, is links that
@@ -578,3 +593,28 @@ Made during the build, for the same check:
     address, state, author, size and commits, that is the checks, the reviewers and who merged it, each when the
     page shows it, and "N earlier comments on GitHub" when the timeline is cut. Without the count, an agent reading
     the file would take a cut timeline for the whole one. The cost is a few more lines in each PR's file.
+
+Made in the review of the whole branch, for the same check:
+
+39. **An empty repo reads as empty, never as a missing branch.** GitHub reads a repo with no commits, and gives its
+    default branch, but answers "not found" for every branch and "Git Repository is empty." for its commits. So the
+    default branch never counts as missing, and Commits give the list's own reason, "acme/widgets has no commits
+    yet.", whatever GitHub says of the branch; the PR list says "No open PRs into main." Call 22's words were
+    written for this case. Without this, a new repo would read as though its branch was deleted, and the tab would
+    say one thing as it opens and another on a refresh. The cost is that a readable repo whose default branch is
+    gone for some other reason does not say it "isn't on GitHub"; but GitHub does not let anyone delete the default
+    branch, and a renamed one changes what GitHub gives as the default.
+40. **Where open PRs go is counted over the 100 most recently updated open PRs,** as the PRs part's query orders
+    them; this note, the PRs part's note and its code's comments called them the newest before. The count follows
+    the PRs people are working on: the words were wrong, not the code. The cost, on a repo with more than 100 open
+    PRs, is that the counts come from the PRs updated last, not those opened last.
+41. **With more than one page of files on GitHub, a commit's page ends "and 250+ more files on GitHub ↗",** and its
+    file "and 250+ more files on GitHub", as the size reads "300+ files". "and 250 more" would undercount whenever
+    GitHub has more than 300. A commit with one page of files still reads "and 12 more files on GitHub ↗". The cost
+    is one character of copy.
+42. **The branch chooser stays a native select that picks on `change`.** In Chromium, Up and Down on a closed select
+    fire `change`, so each press picks a branch, and the drawing that follows drops the focus. Opening the list
+    first, with Alt+Down or Space, browses without picking. That is the native control's own way; a pick put off
+    until the list closes, or a control of our own, is beyond this build and could break picking with the mouse. The
+    cost is that a keyboard user arrowing through the closed chooser picks each branch in turn and loses the focus
+    after the first, and that arrowing onto **Another branch…** opens its quick pick.

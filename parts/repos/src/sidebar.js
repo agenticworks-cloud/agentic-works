@@ -15,8 +15,9 @@ class GannetSidebar {
     this.store = createRowStore(tree);
     this.view = null;
     tree.onDidChangeTreeData(() => { this.store.clear(); this.post({ type: 'reset' }); });
-    // the PRs part's switch says whether a repo's line has the button that opens its tab (note 106); the Agents part's,
-    // whether a workspace's line has the shield that opens its Permissions tab (note 108)
+    // the PRs part's switch sets the title of the button on every repo's line that opens its tab, PRs and Commits or
+    // Commits (note 109); the Agents part's, whether a workspace's line has the shield that opens its Permissions tab
+    // (note 108)
     const ws = vscode.workspace;
     this.configSub = ws && typeof ws.onDidChangeConfiguration === 'function'
       ? ws.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(PRS_SWITCH) || e.affectsConfiguration(AGENTS_SWITCH)) this.postFeatures(); }) : null;

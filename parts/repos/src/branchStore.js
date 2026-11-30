@@ -57,7 +57,9 @@ function createBranchStore({ file = DEFAULT_FILE, fs = require('fs') } = {}) {
         const next = {};
         for (const k of Object.keys(data)) if (k.toLowerCase() !== want) next[k] = data[k];
         next[want] = branch;
-        fs.mkdirSync(path.dirname(file), { recursive: true });
+        // the folders it makes are the user's alone, as the other writers of ~/.config/agentic-works make them; one
+        // already there is theirs too, and left as it is
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
         fs.rmSync(tmp, { force: true });   // a stale one from a crashed process keeps its old mode otherwise
         fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
         try {

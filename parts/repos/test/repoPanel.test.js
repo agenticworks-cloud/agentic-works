@@ -804,15 +804,16 @@ async function until(what, ok) {
     assert.ok(lastView(p).links.choices.some((c) => c.name === 'gone'), JSON.stringify(lastView(p).links.choices));
     assert.ok(ghCalls.some(([m, login, owner, name, branch]) => m === 'hasBranch' && login === 'lee' && owner === 'acme' && name === 'gears' && branch === 'gone'));
     assert.ok(!calls.some(([name, spec]) => name === 'repoPulls' && spec.repo === 'acme/gears'), JSON.stringify(calls));
-    await send(p, { type: 'branch', name: 'main' });
-    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.branch], ['list', 'main', 'main']);
-    // gone from GitHub while a PR's page is shown: ← PRs then says so, rather than draw main's list from memory
+    await send(p, { type: 'branch', name: 'develop' });
+    assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.branch], ['list', 'develop', 'develop']);
+    // gone from GitHub while a PR's page is shown: ← PRs then says so, rather than draw develop's list from memory (a
+    // branch other than the default, which GitHub lets no one delete and the tab never calls missing, call 39)
     await send(p, { type: 'pull', number: 45 });
-    gh.hasBranch = async (owner, repo, name) => name === 'develop';
+    gh.hasBranch = async (owner, repo, name) => name === 'main';
     await send(p, { type: 'refresh' });
     assert.strictEqual(body(p).kind, 'pull');
     await send(p, { type: 'list' });
-    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'main' });
+    assert.deepStrictEqual(body(p), { kind: 'missing', branch: 'develop' });
     inst.dispose(); p.dispose();
   }
 
@@ -1016,6 +1017,49 @@ async function until(what, ok) {
     await send(p, { type: 'commits' });
     assert.deepStrictEqual(body(p), { kind: 'error', error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' } });
     inst.dispose(); p.dispose();
+  }
+
+  // an empty repo (note 109, call 39): GitHub reads it, its default branch main, but answers 404 for every branch and
+  // 409 "Git Repository is empty." for its commits. The tab says there are no open PRs into main and no commits yet, on
+  // opening and again on a refresh or Try again, and never that main isn't on GitHub: with nothing kept, with main
+  // kept, and after a reload on Commits
+  {
+    const R = require('../media/repo.js');
+    // what the page shows a person for the view drawn last
+    const shown = (p) => R.viewHtml(lastView(p), Date.now()).replace(/<[^>]*>/g, ' ').replace(/&#39;/g, '\'').replace(/\s+/g, ' ');
+    const says = (p, words) => { const s = shown(p); assert.ok(s.includes(words) && !s.includes('isn\'t on GitHub'), s); };
+    const emptyRepo = () => {
+      reset(); calls.length = 0;
+      answers.repoBases = async () => ({ ok: true, bases: [], total: 0 });
+      answers.repoPulls = async () => ({ ok: true, pulls: [], total: 0 });
+      gh.hasBranch = async () => false;
+      gh.listCommits = async () => { throw new GitHubError('empty', 409, 'Git Repository is empty.'); };
+    };
+    for (const kept of [null, 'main']) {
+      fs.rmSync(BRANCHES, { force: true });
+      if (kept) assert.strictEqual(branches.set('acme/widgets', kept), true);
+      emptyRepo();
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches });
+      await inst.open({ repo: 'acme/widgets', account: 'lee' });
+      const p = rec.panels.at(-1);
+      await until('the first reading', () => body(p).kind !== 'reading');
+      says(p, 'No open PRs into main.');
+      await send(p, { type: 'refresh' });
+      says(p, 'No open PRs into main.');
+      await send(p, { type: 'commits' });
+      says(p, 'acme/widgets has no commits yet.');
+      assert.ok(R.viewHtml(lastView(p), Date.now()).includes('data-act="refresh">Try again</button>'), 'with Try again');
+      await send(p, R.clickMessage({ act: 'refresh' }));   // Try again
+      says(p, 'acme/widgets has no commits yet.');
+      await send(p, { type: 'list' });
+      says(p, 'No open PRs into main.');
+      inst.dispose(); p.dispose();
+    }
+    emptyRepo();
+    const r = await restore({ repo: 'acme/widgets', view: 'commits' });
+    await until('the commits read', () => body(r.panel).kind !== 'reading');
+    says(r.panel, 'acme/widgets has no commits yet.');
+    r.inst.dispose(); r.panel.dispose();
   }
 
   // ← PRs and Commits use what was read less than a minute ago; a pick or another account drops both

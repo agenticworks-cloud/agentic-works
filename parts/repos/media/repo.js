@@ -209,8 +209,8 @@
     const total = Math.max(count(c.filesTotal), files.length);
     const rows = files.map((f) => `<div class="file"><span class="path">${esc(f.path)}</span>`
       + `<span class="counts">+${count(f.additions)} −${count(f.deletions)}</span></div>`);
-    const left = total - files.length;
-    if (left > 0) rows.push(`<div class="line more" data-act="github" data-what="commit" role="button" tabindex="0">and ${left} more ${left === 1 ? 'file' : 'files'} on GitHub ↗</div>`);
+    const left = total - files.length;   // with more pages of files on GitHub, that many and more, as the size says
+    if (left > 0) rows.push(`<div class="line more" data-act="github" data-what="commit" role="button" tabindex="0">and ${left}${c.filesMore ? '+' : ''} more ${left === 1 ? 'file' : 'files'} on GitHub ↗</div>`);
     const top = commitsTop('<span class="fill"></span>'
       + (b.pr && Number.isInteger(b.pr.number) ? button(`data-act="pull" data-number="${esc(b.pr.number)}"`, `#${esc(b.pr.number)}`) + '<span class="sep">·</span>' : '')
       + button('data-act="github" data-what="commit"', 'Open on GitHub ↗'));

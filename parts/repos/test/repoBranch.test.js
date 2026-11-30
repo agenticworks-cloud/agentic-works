@@ -35,6 +35,15 @@ const { GitHubError } = require('../src/github.js');
   assert.strictEqual((await S(fake({ has: { develop: new GitHubError('other', 0, 'down') } }), { kept: 'develop' })).missing, false, 'a failed reading is not missing');
   assert.deepStrictEqual(await S(fake({ repo: new GitHubError('notFound', 404, 'Not Found') }), { kept: 'develop' }),
     { branch: 'develop', missing: false, choices: [{ name: 'develop', count: 0 }], error: null }, 'the repo unreadable: its kept branch is not called missing');
+  // an empty repo: GitHub reads it, its default branch main, but answers 404 for every branch. The default is never
+  // called missing, on opening (main kept) or on a refresh (main shown); a kept branch that is not the default still is
+  const empty = fake({ repo: { defaultBranch: 'main' }, has: {} });
+  const onMain = { branch: 'main', missing: false, choices: [{ name: 'main', count: 0 }], error: null };
+  assert.deepStrictEqual(await S(empty, { kept: 'main' }), onMain, 'an empty repo, opening with main kept');
+  assert.deepStrictEqual(await S(empty, { kept: 'main', current: 'main' }), onMain, 'an empty repo, a refresh with main kept');
+  assert.deepStrictEqual(await S(empty, { current: 'main' }), onMain, 'an empty repo, a refresh with nothing kept');
+  assert.deepStrictEqual(await S(empty, { kept: 'develop' }),
+    { branch: 'develop', missing: true, choices: [{ name: 'main', count: 0 }, { name: 'develop', count: 0 }], error: null }, 'an empty repo, develop kept');
   assert.strictEqual((await S(fake({ has: { main: true, hotfix: true } }), { kept: 'main', current: 'hotfix', bases: [{ name: 'main', count: 9 }] })).branch, 'hotfix');
   assert.deepStrictEqual(await S(fake({ repo: { defaultBranch: 'trunk' } }), {}), { branch: 'trunk', missing: false, choices: [{ name: 'trunk', count: 0 }], error: null });
   assert.deepStrictEqual(await S(fake({ repo: new GitHubError('other', 0, 'Could not reach GitHub: down') }), { bases: null }),

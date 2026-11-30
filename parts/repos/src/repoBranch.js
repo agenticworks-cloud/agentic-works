@@ -47,8 +47,10 @@ async function settle({ client, repo, account, kept, current, bases }) {
   const defaultBranch = info ? info.defaultBranch : null;
 
   const branch = current || startBranch({ kept, bases, defaultBranch });
-  // missing only when GitHub says so: a reading that fails says nothing, and neither does a repo that can't be read (it answers 404 to everything)
-  const missing = !!info && isBranch(chosen) && branch === chosen && has.get(chosen) === false;
+  // missing only when GitHub says so: a reading that fails says nothing, and neither does a repo that can't be read (it
+  // answers 404 to everything). Nor is the default branch ever missing: an empty repo answers 404 for every branch, its
+  // default too (note 109, call 39)
+  const missing = !!info && isBranch(chosen) && branch === chosen && chosen !== defaultBranch && has.get(chosen) === false;
   const choices = choicesOf({ present: THREE.filter((n) => has.get(n) === true), bases, defaultBranch, kept, current });
   const error = branch === null && repoRead.status === 'rejected' ? wordsOf(repoRead.reason, { repo, account }) : null;
   return { branch, missing, choices, error };

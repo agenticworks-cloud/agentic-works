@@ -103,8 +103,18 @@ assert.strictEqual(text, [
   assert.ok(!/ghost|\byou\b/.test(t), t);
   assert.ok(!lines.some((l) => l.startsWith('- PR:') || l.startsWith('- Branch:')), t);
   assert.ok(lines.includes('- Size: +84 −12 in 62+ files'), t);
-  assert.ok(t.endsWith('- test/token.test.js +12 −0\n- and 59 more files on GitHub\n'), t);
+  assert.ok(t.endsWith('- test/token.test.js +12 −0\n- and 59+ more files on GitHub\n'), t);
   assert.ok(t.includes('## Message\n\nCache the token per account (#47)\n\n## Files'), 'a message of one line');
+}
+// the files cut at the page's 50: with one page of them on GitHub, how many more, exactly; with more pages, that many
+// and more, as the size says (note 109, call 41)
+{
+  const fifty = Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.js`, additions: 1, deletions: 0 }));
+  const cut = (o) => commitText({ repo: 'acme/widgets', branch: 'develop', pr: null, commit: { ...COMMIT, files: fifty, ...o } }).split('\n');
+  const one = cut({ filesTotal: 62, filesMore: false });
+  assert.ok(one.includes('- Size: +84 −12 in 62 files') && one.includes('- and 12 more files on GitHub'), one.join('\n'));
+  const pages = cut({ filesTotal: 300, filesMore: true });
+  assert.ok(pages.includes('- Size: +84 −12 in 300+ files') && pages.includes('- and 250+ more files on GitHub'), pages.join('\n'));
 }
 // what comes from GitHub on one line stays on one line
 assert.ok(commitText({ repo: 'acme/widgets', branch: 'develop', pr: null, commit: { ...COMMIT, files: [{ path: 'a\nb.js', additions: 1, deletions: 0 }], filesTotal: 1 } })
