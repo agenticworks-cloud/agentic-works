@@ -1082,16 +1082,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   0.2.9 moved the ticket key closer to the arrow (an 8 px box with -3 px after it, made up by the row's 6 px gap), a
   head, which had no gap, began its name on its own arrow. A head now has the row's gap, so its arrow stands clear
   and its name starts where a top-level page's title does, as a throwaway VS Code 1.148 showed.
-- **When a connection is lost — Surveyed, 2026-11-29; nothing changed yet** *(Sean, 2026-11-29: "now per service
-  that needs connection, when a connection is lost, what's the behavior? do we have an easy way to reconnect?")*.
+- **When a connection is lost — Surveyed, 2026-11-29; Stage 1 built (in no release yet)**
+  *(Sean, 2026-11-29: "now per service that needs connection, when a connection is lost, what's the behavior? do we
+  have an easy way to reconnect?")*.
   [Note 110](110-connections.md) holds, for each service, what happens when the network goes or a sign-in stops
   working, how to get it back by hand, and forty gaps. In short: Jira, Confluence, Teams and Pull Requests try again
   by themselves once the network is back, and Repos doesn't; each view's ⟳ is its own way back; nothing shows every
   service's state at once. The worst gaps: a Claude tab whose process has ended stays at Working… for good, and a
-  Claude turn that failed says done. The same note holds a design, agreed from two mockups and not built: one page
-  for every connection, in Get started's look, that a view or a Claude tab links to when a connection has dropped
-  *(Sean, 2026-11-29: "do we want to have a single centralized page like the walk through page? for
-  reconnecting/troubleshooting?")*.
+  Claude turn that failed says done. The same note holds a design, agreed from two mockups: one page for every
+  connection, in Get started's look, that a view or a Claude tab links to when a connection has dropped *(Sean,
+  2026-11-29: "do we want to have a single centralized page like the walk through page?
+  for reconnecting/troubleshooting?")*. Stage 1 is built, on works3: **Agentic Works: Connections** shows a row for
+  each connection, with its state, why, what it stopped and what Sign In does, and **Check all**; the Teams, Jira,
+  Pull Requests and Repos views link to it with **All connections…** while a connection is lost; each part answers
+  the page's questions and signals a change. Gap 31 is fixed with it: a GitHub sign-in refreshes Repos. Stage 2, the
+  Claude tabs' notes and link, and a tab picking a connection up again, is as designed and not built. The other gaps
+  are as surveyed.
 - **Its own icon in the dock — Built (1.1.22)** *(Sean, 2026-11-29: "is it possible to show AW
   icon on the dock, on linux?", "or [the company's] icon"; then "yes" to building it)*. On Linux, Agentic Works' own
   VS Code's windows showed under VS Code's icon in Ubuntu's dock. The launcher now starts VS Code with

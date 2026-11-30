@@ -104,6 +104,13 @@ While the page is open, a step you complete shows its part in the side bar: Sign
 Claude and Talk show Perch, Teams and Jira their own. Not Now doesn't, nor does a step done before the page opened.
 When the last step is done the side bar shows Repos. The page keeps the keyboard.
 
+**Agentic Works: Connections**, also in the Command Palette, is the page to come back to when a connection has dropped.
+It shows a row for each connection of the parts that are on (GitHub, Claude, your tools, Teams, Jira and Confluence,
+Codex). A row says how that connection is now, why when it isn't connected, what it stopped, and what its Sign In
+does, and has its sign-in controls in place. **Check all** asks every service now, and the top line says when the page
+last checked. The Teams, Jira and Confluence, Pull Requests and Repos views link to it with **All connections…**
+while their connection is lost. Its design: [note 110](docs/notes/110-connections.md).
+
 ## For a company's installer
 
 A company can set Agentic Works up for its people by writing one file, `~/.config/agentic-works/company.json` (the
@@ -277,3 +284,5 @@ MIT. See [LICENSE](LICENSE).
 ## Design
 
 [docs/notes/101-agentic-works.md](docs/notes/101-agentic-works.md): what Agentic Works is, how it was built, and what was verified.
+
+[docs/notes/110-connections.md](docs/notes/110-connections.md): when a connection is lost, what each service does and how to get it back, and the design of the Connections page.

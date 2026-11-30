@@ -6,8 +6,13 @@ gaps. Each part's own notes hold its design; this note holds how the code behave
 
 Then, the same day, a design: [one page for every connection](#design), like Get started, that the views and the
 Claude tabs link to when a connection has dropped. Sean agreed its ways in and its look from two mockups; the rest is
-marked as my calls, for him to check; he answered the two questions the builder check raised. Nothing of it is
-built, and the gaps stay as they are until their own fixes, but for the three its flows need.
+marked as my calls, for him to check; he answered the two questions the builder check raised.
+
+**Stage 1 of the design is built** on works3, 2026-11-29 to 30, in no release yet: the page, its rows and checks, each
+part's state and change signal, and the views' link ([Stages](#design-stages)). Its sections and calls 20 to 49 say
+what was built; stage 2, the Claude tabs, is as designed. The gaps stay as they are until their own fixes, but for
+the three the flows need (gap 31 is fixed; gaps 3 and 11 wait for stage 2). There is no PR: the works session merges
+works3. How it reads for a user: [README](../../README.md#first-start), "First start".
 
 | | |
 | --- | --- |
@@ -24,9 +29,9 @@ built, and the gaps stay as they are until their own fixes, but for the three it
 | [Notes that disagree with the code](#notes) | |
 | [A page for every connection](#design) | The design: what it is for, the ways in, the page, the parts, a Claude tab |
 | [One Microsoft sign-in](#design-shared) | The Teams view and the Teams tool Claude calls, signed in once |
-| [Stages](#design-stages) | The page and the parts first, then the tabs |
+| [Stages](#design-stages) | The page and the parts first (built), then the tabs |
 | [The flows](#design-flows) | Three diagrams |
-| [The builder's calls](#design-calls) | Every decision in the design that is not Sean's, for him to check |
+| [The builder's calls](#design-calls) | Every decision in the design that is not Sean's, for him to check; 20 to 49 are stage 1's |
 | [Found on the way](#example-server) | The example company's server in `~/.claude.json` |
 
 <a id="asked"></a>
@@ -760,7 +765,8 @@ Paths start at `parts/teams/`.
 
 A design, 2026-11-29, from the conversation in [Asked](#asked). Sean agreed its ways in and its look from two
 mockups, and answered the builder check's two questions; what he didn't say is marked *(my call)*, and gathered in
-[The builder's calls](#design-calls). Paths start at the repo's root.
+[The builder's calls](#design-calls). Paths start at the repo's root. Stage 1 is built, and its sections say what
+was built; stage 2, the Claude tabs, says what is designed ([Stages](#design-stages)).
 
 <a id="design-why"></a>
 
@@ -802,6 +808,9 @@ now and can be brought back, and where the views and the Claude tabs send you wh
   controls, a details column beside them (`src/stepDetails.js`, `media/getstarted/*.md`), and the tools rows shared
   with Connect Your Tools (`src/toolsRows.js`). Its controls reach the parts through request commands
   (`perch.connectClaude.request`, `jay.signInWith`, `chirp.signIn` with `{ inPlace: true }`, `chirp.signInCode`).
+  Stage 1 moved the sign-in controls out of it, so both pages share them: the page's half is `src/signInControls.js`
+  (with the small DOM helpers and `JIRA_TOKEN_PAGE`), the host's half `src/signInActions.js`. What Get started shows
+  and does is the same.
 - **What the parts say today.** Get started learns that a part is signed in by watching the parts' `setContext`
   calls: `kestrel.signedIn`, `perch.gatewayReady`, `perch.claudeConnected`, `chirp.signedIn`, `jay.signedIn`. They
   say yes or no, and nothing else: no reason, no time, no "offline, retrying". Each part's own view knows more (this
@@ -811,7 +820,7 @@ now and can be brought back, and where the views and the Claude tabs send you wh
 - **A sign-in kept by another tool.** When `teams.signIn.tokenFile` or `jira.signIn.tokenFile` names a file that a
   tool keeps, the part uses only that file (parts/teams/src/auth.js:103-104), and its own Sign In only reads the file
   again. Bringing it back is that tool's sign-in, which Get started runs when the company file lists the tool as a
-  row whose `doneWhen` file is that file (note 101's table of steps; `toolSignIn`, `src/extension.js`:388-396).
+  row whose `doneWhen` file is that file (note 101's table of steps; `toolSignIn`, `src/extension.js`:448-461).
 - **What a Claude tab knows.** What is in front is named by the part that shows it: a Teams conversation
   (`chirp.activeConversationFile`), a Jira ticket (`jay.activeIssueFile`) or a Confluence page (`jay.activePageFile`)
   is a file the part keeps for agents (parts/agents/src/extension.js:216-222). Those files stay as they were when the
@@ -847,15 +856,15 @@ Each opens the one page (one at a time, like Get started), brought to the front 
 
 ```
  Connections for <title>                          Checked 14:05  [Check all]
- ✗ Sign in to Teams       Signed out: expired  |  Sign in to Teams
-     [Sign In to Teams]                        |  Now: signed out since 14:02; Teams tries its
-     the code · Copy code & open · Cancel      |       saved sign-in every 5 s
- ✓ Sign in to GitHub      2 accounts, with gh  |  Why: Microsoft refused to renew it
- ✓ Connect <gateway>      your key works       |  What it stopped: the Teams view's chats; a
- ✓ Connect Jira and Confluence    signed in    |       Claude tab, at 14:04
- ! Connect your tools     as of 09:12          |  What Sign In does: opens Microsoft's
- ✓ Codex                  logged in            |       sign-in in your browser
- · Google Cloud · Azure · AWS          (later) |
+ ✗ Sign in to Teams     Signed out             as of 14:05          | Sign in to Teams
+     Signed out: expired                                            | Now: Signed out, since 14:02
+     [Sign In to Teams]                                             | Why: Signed out: expired
+     the code · Copy code & open · Cancel                           | What it stopped: The Teams view's chats and channels.
+ ✓ Sign in to GitHub    Signed in as lee       as of 14:05          | What Sign In does: Opens Microsoft's sign-in in your
+ ✓ Connect <gateway>    Connected with <gateway>   as of 14:04      |     browser. The row ticks once Teams is back.
+ ✓ Connect Jira and Confluence   Signed in as lee@acme.example on acme.atlassian.net
+ ✗ Connect your tools   Signed out             as of 09:12
+ ✓ Codex                Connected with ChatGPT as of 14:05
 ```
 
 - **Its look** is Get started's *(Sean: "it will look similar to the [his company's] walk through page")*: an
@@ -863,28 +872,36 @@ Each opens the one page (one at a time, like Get started), brought to the front 
   and step names, as Get started does *(my call)*.
 - **Its rows** are Get started's sign-in steps, with their names and their controls in place: Sign in to GitHub,
   Connect Claude (or the company's `steps.gateway`), Connect your tools (a row per company tool, as there), Sign in to
-  Teams, Connect Jira and Confluence. Codex, which has no step, gets one *(my guess, agreed)*. A part that is off has
-  no row, as on Get started. Get started's other steps (Talk to…, Search your code, Choose your parts) aren't
-  connections and have none *(my call)*.
+  Teams, Connect Jira and Confluence. Codex, which has no step, gets one *(my guess, agreed)*, named `Codex`, with
+  Log In and Device Code. In Get started's order ([call 25](#design-calls)). A part that is off has no row, as on
+  Get started. Get started's other steps (Talk to…, Search your code, Choose your parts) aren't connections and have
+  none *(my call)*.
 - **A part and the tool that keeps its sign-in** (Jira and a company `command` row, say) can disagree: the Jira part
-  signed out while the row's check still passes. The row then shows the part's state, with the tool's under it. Its
-  button is the part's own one-click way back first (Jira: Refresh, which signs in again with what is stored), then
-  the tool row's sign-in, run even when its check passes *(my call)*. Get started's Connect Jira is unchanged.
+  signed out while the row's check still passes. The row then shows the part's state, with the tool's under it, as a
+  note. Its button is the part's own one-click way back first (Teams and Jira: Refresh, which signs in again with what
+  is stored), then, 5 s after the press if the part is still signed out, the tool row's sign-in, run even when its
+  check passes *(my call)*. The page shows that Sign In even when a tools row keeps the file; the tool's own Connect
+  stays in the tools row ([call 29](#design-calls)). Get started's Connect Jira is unchanged.
 - **The GitHub row** shows while Pull Requests or Repos is on. It covers gh's logins and the VS Code accounts Repos
-  uses, each with its own Sign In; a sign-in from the page refreshes both Pull Requests and Repos *(my call)*.
+  uses, each with its own Sign In; a sign-in from the page refreshes both Pull Requests and Repos *(my call)*. An
+  account both parts report shows once ([call 38](#design-calls)).
 - **Each row says how it is now** *(my guess, agreed)*, in one of: connected, with who (an account, a site); signed
   out; offline, retrying; refused (a key or a login); can't reach (the gateway, off the VPN); not checked yet;
   checking; waiting for a sign-in. With the part's reason when it gives one *(the words: my call)*.
 - **Open and closed:** a row that isn't connected is open, with its buttons and, while a sign-in waits, its code; a
-  connected row is closed, with its tick *(my guess, agreed)*. Any row can be opened.
+  connected row is closed, with its tick *(my guess, agreed)*. Any row can be opened, and one opened or closed by hand
+  stays so as the states change. A part that isn't running has no buttons.
 - **Checks:** when the page opens and each time it comes to the front, it asks every part how its rows are *(my
   guess, agreed)*. A part answers from what it last heard from its service, and when, and asks the service again
   only when that is older than its own poll; so bringing the page forward never runs a refresh command, starts a tool
-  server or rebuilds Repos' tree. **Check all** has every part ask its service now, each with a time limit. Each row
-  says when its part last heard ("as of 09:12"), and the page when it last asked *(my call)*.
-- **The details column,** for the row last opened: now (the state, and since when), why (the part's reason), what it
-  stopped (the view; a Claude tab, when one needed it), and what the button does *(my guess, agreed: the
-  troubleshooting half)*.
+  server or rebuilds Repos' tree. **Check all** has every part ask its service now, each with a time limit, and
+  checks the tools rows too. Each row says when its part last heard (`as of 09:12`), and the page when it last
+  asked: `Checked 14:05` *(my call)*. The button reads `Checking all…` until every part has answered or run out of
+  its time, and that can be up to about 12 s: a fresh ask queued behind a plain ask still out waits up to 2 s for
+  it, then has its own 10 s ([calls 23 and 47](#design-calls)).
+- **The details column,** for the row last opened: `Now` (the state, and since when), `Why` (the part's reason),
+  `What it stopped` (the view; a Claude tab, when one needed it), and `What Sign In does` *(my guess, agreed: the
+  troubleshooting half)*. A row opened from outside, a view's link, counts as opened ([call 36](#design-calls)).
 - **A row a Claude tab needed** is picked out and open *(my guess, agreed)*.
 - **Get started is left as it is:** its ticks, and when it opens *(my call)*.
 
@@ -912,17 +929,18 @@ So either can expire without the other, and nothing in Agentic Works sees the to
 
 Then one sign-in brings both back:
 
-- **the page's Teams row:** its Sign In is the tool's login, as Get started's Sign in to Teams already is when the
-  token file is a tools row's (`toolSignIn`, src/extension.js:388-396). The tool's own row, under Connect your tools,
+- **the page's Teams row:** its Sign In refreshes the Teams part first, then, if Teams is still signed out 5 s after
+  the press, runs the tool's login, as Get started's Sign in to Teams runs it when the token file is a tools row's
+  (`toolSignIn`, src/extension.js:448-461; [call 29](#design-calls)). The tool's own row, under Connect your tools,
   ticks with it;
 - **a Claude tab's note** for the tool points at the Teams row, the part whose token file it is ([A Claude
   tab](#design-tab));
 - **the Teams view** says "Sign in with the tool that keeps <file>", and comes back by itself within 5 s of the file
   being written (parts/teams/src/extension.js:219, 225). Its Sign In button runs the tool's sign-in through Agentic
-  Works (`agenticWorks.teamsSignIn`, src/extension.js:598) when Agentic Works is there, so the button that brought
+  Works (`agenticWorks.teamsSignIn`, src/extension.js:672) when Agentic Works is there, so the button that brought
   Teams back still does; without Agentic Works, it reads the file again, as today *(my call)*;
 - **the tool's code** opens with the company's code helper (`teams.codeCommand`), as Teams' own code does on Get
-  started (src/getStarted.js:622-633) *(my call)*.
+  started and on the page (`openTeamsCodePage`, src/signInActions.js:321) *(my call)*.
 
 The company's changes are its own (its company file and its settings), not Agentic Works'. Whether the tool reads
 the file again before it refreshes, as the Teams part does, is the builder's to check: if it keeps its own copy, the
@@ -947,6 +965,13 @@ and a change signal, so an open page follows *(my call; the names and the shape 
 
 Where a part only logs a failure today (Jira's and Teams' timeouts and most server errors, gaps 15 and 21), its row
 shows what the part does report until the part reports more *(my call)*.
+
+**Built:** each part has a request command, `<prefix>.connectionState`, hidden from the palette, and a change signal,
+the number in the context key `<prefix>.connection`. The prefixes: `perch` (Agents), `jay` (Jira), `chirp` (Teams),
+`kestrel` (Pull Requests), `gannet` (Repos). The command answers `{ rows: [...] }`: Agents two rows, `claude` and
+`codex`; Teams `teams`; Jira `jira`; Pull Requests and Repos each a `github` row with its accounts. A plain ask
+answers from what the part knows. `{ fresh: true }` asks the service now. Calls 21 to 24 and 38 to 49 say what a
+row carries and how each part reaches it.
 
 <a id="design-tab"></a>
 
@@ -1011,8 +1036,9 @@ guess, agreed)*. Agentic Works lists these rows itself, not the company file *(S
 
 ### Which part does what
 
-- **Agentic Works' root:** the page (its host and webview), **Agentic Works: Connections**, the rows' order and
-  look, the checks, the company file's words; built from Get started's pieces.
+- **Agentic Works' root:** the page (its host `src/connections.js` and webview `src/connectionsPage.js`),
+  **Agentic Works: Connections**, the rows' order and look (`src/connectionRows.js`), the checks, the company file's
+  words; built from Get started's pieces.
 - **Each part** (Teams, Jira, Repos, Pull Requests, Agents): its state when asked, and a change signal; its view's
   link; its controls, as Get started already calls them. A part still never requires the root's `src/`; without
   Agentic Works it shows no link.
@@ -1028,6 +1054,7 @@ Built in two stages, each with a plan of its own, written when the stage before 
 1. **The page and what the parts tell it:** the page, its rows and checks, **Agentic Works: Connections**, each
    part's state and change signal, the views' link, the Teams view's button with a shared sign-in, and the GitHub
    row's refresh of Repos (gap 31). It works on its own, from the Command Palette and from the views.
+   **Stage 1 built; its plan is deleted, and was last in eaf36b3.** There is no PR: the works session merges works3.
 2. **The tabs:** a tab's notes and link, the rows a tab reports, the link in the notes the tabs already show, and a
    tab picking a connection up again at its next message (gaps 3 and 11).
 
@@ -1172,7 +1199,7 @@ Every decision in the design that is not Sean's, for him to check:
     there. Why: it is the button that brought Teams back. If wrong: the view can only say which tool to sign in with.
 19. **The tool's code** opens with the company's code helper, as Teams' own code does.
 
-From stage 1's plan:
+Stage 1's calls, made while planning it (20 to 37) and as it was built (38 to 49):
 
 20. **Two stages** ([Stages](#design-stages)), the page and the parts before the tabs.
 21. **A part's answer:** per row, its state (connected, signed out, offline, throttled, refused, can't reach, not
@@ -1191,17 +1218,23 @@ From stage 1's plan:
     `HH:MM`, with the day (`28 Nov`) before it when not today. The whos: Teams' account; Jira's `<email> on
     <site>`; GitHub's logins; Claude's the gateway's name, `your Claude subscription`, `your Anthropic API key` or
     `Bedrock, <region>`; Codex's `ChatGPT`, `your OpenAI API key` or `Bedrock, <region>`.
-23. **The limits:** a plain ask waits 2 s, Check all 10 s for each part. A part asks its service again, in the
-    background, when what it last heard is older than its own poll: Teams 30 s, Jira 60 s, Pull Requests 60 s,
-    Agents 5 min (the usage poll). Repos has no poll, and answers from its last read. Check all is one request to
-    each service, waited for, and never signs back in a part you signed out of in its view. The page has at most one
-    ask out to a part, and one more waiting behind it, however often the part signals; and none while the page is
-    closed.
+23. **The limits:** a plain ask waits 2 s, Check all 10 s for each part, and 10 s for the tools' check. A part asks
+    its service again, in the background, when what it last heard is older than its own poll: Teams 30 s, Jira 60 s,
+    Pull Requests 60 s, Agents 5 min (the usage poll). Repos has no poll, and answers from its last read. Check all
+    is one request to each service, waited for, and never signs back in a part you signed out of in its view. The
+    page has at most one ask out to a part, and one more waiting behind it, however often the part signals; and none
+    while the page is closed. A fresh ask that joins the one waiting makes it fresh. So Check all can read `Checking
+    all…` for up to about 12 s: a fresh ask queued behind a plain ask that is still out waits up to 2 s for it, then
+    has its own 10 s.
 24. **The change signal** is a number each part raises whenever its answer changes, its as-of time included, in a
-    context key the root watches as Get started watches the parts' sign-ins.
+    context key (`<prefix>.connection`) the root watches as Get started watches the parts' sign-ins. Get started's own
+    listener skips these five keys. Why: the design leaves Get started as it is, and a re-render at every part's poll
+    could interrupt typing in its Jira form. If wrong: Get started refreshes less often than the keys change, and
+    shows none of them.
 25. **The rows' order and names** are Get started's: with a company file GitHub, Claude, your tools, Teams, Jira;
     without one Claude, Teams, Jira, GitHub. Then Codex, named `Codex`. GitHub's accounts read `<login> · gh` or
-    `<login> · VS Code`, each with its Sign In; connected, the row reads `Signed in as <logins>`.
+    `<login> · VS Code`, then the account's state and its reason, each with its Sign In; connected, the row reads
+    `Signed in as <logins>`.
 26. **The tools rows** are checked when the page is made, if they never were, as Get started checks them; not when
     it comes to the front. Each keeps when it was last checked.
 27. **The views' link** shows only while the view shows a lost connection: the Teams view signed out; Jira's or
@@ -1211,17 +1244,28 @@ From stage 1's plan:
     so the root's fallback to `chirp.signIn` can't loop. It clears a Sign Out made in the view, so Teams comes back
     once the tool writes its file.
 29. **Teams' and Jira's Sign In on the page,** when the part signs in from a tool's file: the part's own refresh
-    first, then, if it is still signed out 5 s later, the tool's sign-in, even when the tool's check passes. Without a
-    token file, the page's Sign In is Get started's. A Teams code waiting shows on the page whoever started it.
+    first, then, if it is still signed out 5 s after the press, the tool's sign-in, even when the tool's check
+    passes. The 5 s count from the press, not from the end of the refresh. Pressed again while it waits, the same
+    wait. Without a token file, the page's Sign In is Get started's. A Teams code waiting shows on the page whoever
+    started it.
+    - **The button is the part's own,** on the page, even when a tools row keeps the file: it posts `teamsSignIn` or
+      `jiraSignIn`, and the sign-in controls' host half, made for this page, runs the refresh and then the tool's
+      sign-in. The tool's own Connect stays in the tools row. Get started is unchanged: it shows the tool's Connect
+      there. Why: the shared controls hide Sign In whenever a tools row keeps the file, so this call's button
+      couldn't be clicked. If wrong: the page's Teams and Jira rows show a Sign In where Get started shows the
+      tool's Connect.
+    - **Why from the press:** a refresh that hangs (Jira's waits for its restart) still leads to the tool's sign-in,
+      and Teams and Jira come back by themselves when the file changes, so a slow refresh that succeeds while the
+      part is signed out is rare. If wrong: one extra tool sign-in in that case.
 30. **Gap 31's fix** is in the root's GitHub sign-in itself, so a sign-in from Get started refreshes Repos too.
-31. **Get started's sign-in controls** become shared pieces of both pages; what Get started shows and does doesn't
-    change.
+31. **Get started's sign-in controls** become shared pieces of both pages (`src/signInControls.js` for the page,
+    `src/signInActions.js` for the host); what Get started shows and does doesn't change.
 32. **The Codex row's buttons** are its tab note's: Log In and Device Code.
 33. **The details' words.** What it stopped: `The Teams view's chats and channels.`; `The Jira and Confluence views,
     and the tickets and pages open in tabs.`; `The Pull Requests list.` and `Repos' GitHub rows.`; `New messages in
     Claude tabs.`; `New messages in Codex tabs.`; `Claude's use of these tools.` What Sign In does: Teams `Opens
-    Microsoft's sign-in in your browser. The row ticks once Teams is back.`, or with a shared file `Runs <tool>'s
-    sign-in. Teams comes back once it has written its file.`; Jira `Signs in with your site, email and API token.`,
+    Microsoft's sign-in in your browser. The row ticks once Teams is back.`, or with a shared file `Refreshes Teams,
+    then runs <tool>'s sign-in if Teams is still signed out. Teams comes back once it has written its file.`; Jira `Signs in with your site, email and API token.`,
     or with a token file `Refreshes Jira, then runs <tool>'s sign-in if Jira is still signed out.`; GitHub `Signs in
     with gh in your browser, then refreshes Pull Requests and Repos.`, and a VS Code account `Opens VS Code's GitHub
     sign-in.`; Claude `Connect Claude's ways in, as on Get started.`; Codex `Runs Codex's login: Log In in your
@@ -1232,14 +1276,92 @@ From stage 1's plan:
     the usage meter's, as a sentence, and API or Bedrock with no credentials is the first sentence of the tab's own
     note.
 35. **The page takes a message only for what it drew:** a row or a GitHub account it sent, and a link only to
-    `https:`. Why: the page shows a part's words, and nothing it is sent should steer the host.
+    `https:`. Why: the page shows a part's words, and nothing it is sent should steer the host. The page draws a
+    part's words (a reason, a note, a name, a login) as text only, never as a link; a click on any link it holds goes
+    to the host as `openLink`, with its default stopped, as on Get started. The one link it holds is the Jira form's
+    `Create one`. If wrong: the Jira token page opens through the host's `https:` check instead of the webview's own
+    link handling.
 36. **The details column** is for the row last opened; before any is, the row the page was opened at, else the first
-    open row, else the first row.
-37. **The parts' own states, mapped:** a sign-in waiting (Teams, Jira) is waiting; a rate limit (Pull Requests,
-    Repos) is throttled; a Repos account refused for SSO is refused, and one refused with a 401 signed out; Claude's
-    gateway is its key check (works, refused, can't reach, checking); Claude's subscription is the usage meter's
-    error (not logged in or expired: signed out; no network: can't reach; rate limited: throttled); a Codex login
-    Codex refused is refused.
+    open row, else the first row. A new open at a row (a view's `All connections…`, the Command Palette) counts as
+    opening it: the host's state carries `pickSeq`, a number that goes up with each open at a row, and when the page
+    sees it change, the picked row becomes the selected one and opens, even if the user had closed it. The page keeps
+    its own selection otherwise; the host's `select` message is taken and does nothing. Why: leaving the details on
+    an older row would hide the row the user came for. If wrong: the details jump to the row a view pointed at.
+37. **The parts' own states, mapped:** a sign-in waiting (while signed out) is waiting: Teams' (Jira's sign-in is a
+    form, and its row has no waiting); a rate limit (Pull Requests, Repos) is throttled; a Repos account refused for
+    SSO is refused, and one refused with a 401 signed out; Claude's gateway is its key check (works, refused, can't
+    reach, checking); Claude's subscription is the usage meter's error (not logged in or expired: signed out; no
+    network: can't reach; rate limited: throttled; any other error: not checked yet); a Codex login Codex refused is
+    refused. Teams signed in, with a sign-in step running (the channels step), stays connected, with its who. Why:
+    waiting is a sign-in bringing a lost connection back, and a row must not say a working connection stopped. If
+    wrong: the channels step's pending sign-in doesn't show on the page (the Teams view shows it).
+
+38. **The GitHub row joins its two parts.** Pull Requests and Repos each report accounts. An account both report
+    (the same login, the same way in, gh or VS Code) shows once, with the worse state and that state's reason. When
+    neither part answered, the row shows the worse of their two errors (`<Name> isn't running.` before `<Name>
+    didn't answer in time.`), named for the part that has it; on the same error, Pull Requests' title when it is on,
+    else Repos'. Why: call 25 has one line per account, and two lines for one gh login read as two accounts. If
+    wrong: an account line shows one part's view only, or a rare row's wording is off.
+39. **A GitHub account's Sign In** carries its way in's words as its title (`Signs in with gh in your browser, then
+    refreshes Pull Requests and Repos.`, or `Opens VS Code's GitHub sign-in.`). The details' `What Sign In does`
+    stays the row's. If wrong: a tooltip.
+40. **What a row stopped:** a part's answer carries `stopped` on every row that is neither connected nor not checked
+    yet. Offline and throttled rows carry it: the views stop updating, and writes wait. The page puts its own words
+    (call 33) on a row that carries none. Why: offline and throttled are lost connections, unlike a working one
+    (signed in, its service answering: call 37). If wrong: an offline row's details say its views stopped when they
+    only stopped updating.
+41. **A fresh ask of Pull Requests while its poller holds** (GitHub throttling, offline, or GitHub's rate limit)
+    answers at once from the last round, and lists its accounts again. Why: during a hold a kick runs no round, so
+    waiting would end at Check all's own limit and read `Pull Requests didn't answer in time.` where the part knows
+    `Throttled, retrying`; the hold exists so nothing hits GitHub early. If wrong: Check all during a hold shows the
+    held state without a new attempt, which `retrying` already says.
+42. **Repos' row, when its accounts differ,** takes the worst account's state and its reason: signed out, refused,
+    can't reach (✗), then throttled (!), then connected (✓). Why: the root's GitHub row takes the worst of the rows
+    and accounts anyway, so Repos' own row agrees with what the page shows. If wrong: Repos' row alone reads worse
+    than Pull Requests' for the same accounts; the page is unchanged.
+43. **What marks a Repos account:** a read of a repo or a folder marks its account only for an auth failure (signed
+    out), SSO (refused), a rate limit (throttled), or a failure to reach GitHub at all (can't reach); any other error
+    stays on its node in the tree. A read of an account's owners (their pushed repos and organizations) marks the
+    account for every kind of error. Why: `Can't reach` is about reaching GitHub, not one repo answering 403. If
+    wrong: a GitHub outage seen only below the owners shows on the tree's nodes but not on the page until the next
+    owners read.
+44. **Agents' two rows,** `claude` and `codex`, as the part knows them:
+    - a row whose state comes from a check is not checked yet before any: the gateway with no key check for the
+      file's key, the subscription with no reading and no error;
+    - the usage meter's other errors (a bad response, the cost scan, any other) give not checked yet, with the
+      meter's words as a sentence;
+    - the gateway's name is the company file's, else the host of the file's `ANTHROPIC_BASE_URL`;
+    - `asOf` is kept by the part and set only by checks: the key check's answer, the meter's poll ending, and, for
+      rows read from files and settings (an API key, Bedrock, no way chosen, Codex), the reads a fresh ask, a stale
+      plain ask or start-up makes. Building a row sets no time, so no ask changes the answer by itself and no ask
+      raises the signal;
+    - both rows carry `since`, kept in memory, moving only when the row's state does, as in every part (call 21).
+
+    Why: the as-of rule keeps the signal from looping (ask, new as-of, raise, ask). If wrong: as-of for rows read
+    from files lags the read by up to 5 min; and without `since`, the page's `Now` for Claude and Codex reads
+    without it.
+45. **A key re-check the page starts** (a fresh ask, or a plain ask older than 5 min) keeps the last answer for the
+    same key in place until the new one arrives, so the Claude row and the contexts Get started reads
+    (`perch.gatewayReady`, `perch.claudeConnected`, `perch.gatewayRefused`) don't flicker each time the page comes to
+    the front. Only a key never checked shows
+    `Checking…`. A tab's refusal re-check is unchanged: not ready while asked. If wrong: a key revoked moments ago
+    reads connected for up to 10 s more.
+46. **Codex's Log In from the page,** with Codex already logged in, says `Perch: Codex is logged in.`, without the
+    tab note's `Send your message again.` If wrong: a word.
+47. **At a part's limit** (2 s plain, 10 s fresh) the ask ends: the row reads `<Name> didn't answer in time.`, the
+    part's slot frees, and a late answer is dropped; the part raises its change signal when its round ends, so its
+    news comes through the next ask. Check all says `Checking all…` until every part's ask has ended and the tools'
+    check is done or out of its 10 s, which can take up to about 12 s (call 23); the host then always sends a state
+    with checking off, even when a check failed. Why: keeping late answers would let an old answer land after a newer
+    one. If wrong: a row reads `didn't answer in time` until the part's next signal.
+48. **`Checked HH:MM`** is when the page last asked every part: on opening, on coming to the front, on Check all; not
+    a single part's ask on its change signal. Before the first ask it is blank (the page asks as it opens), and its
+    clock is the rows' (24-hour, with the day before it when not today). If wrong: the header's time moves less
+    often.
+49. **A part that is on but failed to start** keeps its row, reading `<Name> isn't running.` with no buttons; only a
+    part turned off has no row. Why: the design's "a part that is off has no row" and call 22's "a part that doesn't
+    answer reads `<Name> isn't running.`" side with showing it. If wrong: a failed part shows a row with no buttons
+    instead of none.
 
 <a id="example-server"></a>
 
@@ -1248,7 +1370,7 @@ From stage 1's plan:
 On the machine this was surveyed on, `~/.claude.json` held a `docs` MCP server at `https://mcp.example.com/mcp`: the
 address of the docs server in the root's test fixture, test/fixtures/exampleCompany.js. Every Claude session there
 started with it failing (ENOTFOUND). Sean had it removed the same day (`claude mcp remove docs -s user`). It came
-back three times, and was removed again each time (19:03, 19:12, 20:04).
+back three times, and was removed again each time (19:03, 19:12, 20:04); a fourth return is below.
 
 **Why it comes back.** Each return came in a write that also carried the plugin-usage stamp of a Claude Code
 session's compaction (18:29:32, 19:05:55 and 19:11:27, each a few milliseconds before that session's compaction
@@ -1260,6 +1382,13 @@ backups in `~/.claude/backups/` show what each write changed, not which process 
 **A restart too late.** VS Code was restarted at about 19:54, after the third return, so the sessions it started
 (19:54 to 19:58) began with the server again, as had a Claude session still running from the morning. By the same
 reasoning, the removal at 20:04 holds only once those are restarted too *(inferred)*.
+
+**A fourth return,** after the removal at 20:04. The backups from 08:45 on 2026-11-30 hold the docs server again, with the
+plugin-usage stamp 20:11:01.202 of the trivialpowers plugin. That is a skill used (the session that built stage 1
+invoked one about then), not a compaction: there was none at 20:11. So what brings the server back is any write that
+carries a plugin-usage stamp, a compaction being one, not only a compaction *(inferred, as above)*. Two sessions that
+started with the server are still running: the one that built stage 1 (started at about 19:55) and one started at 09:20 on the 29th.
+The removal holds only once both are restarted.
 
 **How it first got there** isn't known. Not from the survey's own runs: the builder check only read the file, and
 the root's tests run Connect Your Tools with a throwaway home or a fake `Tools`. Perhaps a run against the example
