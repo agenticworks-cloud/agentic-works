@@ -19,7 +19,8 @@ let current = null;
 
 const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for a round: below the root's 10 s (note 110, call 47)
 const STOPPED = 'The Pull Requests list.';
-const NO_GH = 'Sign in with `gh auth login`';
+// the row's words are plain text on the Connections page (the panel's own notes keep theirs: accounts.js, sync.js)
+const NO_GH = 'Sign in with gh auth login';
 
 function activate(context, deps = {}) {
   const now = deps.now || Date.now;
@@ -55,7 +56,7 @@ function activate(context, deps = {}) {
   function connectionRow() {
     const st = sync.status();
     const accountRows = st.logins.map((login) => (st.expired.has(login)
-      ? { login, via: 'gh', state: 'signedOut', reason: `${login}: gh login expired, run \`gh auth login\`` }
+      ? { login, via: 'gh', state: 'signedOut', reason: `${login}: gh login expired, run gh auth login` }
       : { login, via: 'gh', state: 'connected' }));
     const note = conn.pollNote;
     let state = 'unchecked', reason;

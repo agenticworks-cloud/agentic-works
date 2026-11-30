@@ -334,7 +334,7 @@ test('connectionState: an expired mina is signedOut, lee stays connected', async
   const row = await askGh();
   assert.deepStrictEqual(row.accounts, [
     { login: 'lee', via: 'gh', state: 'connected' },
-    { login: 'mina', via: 'gh', state: 'signedOut', reason: 'mina: gh login expired, run `gh auth login`' },
+    { login: 'mina', via: 'gh', state: 'signedOut', reason: 'mina: gh login expired, run gh auth login' },
   ]);
   assert.strictEqual(row.state, 'connected');
   ext.deactivate();
@@ -344,14 +344,14 @@ test('connectionState: every login expired is signedOut, with what stopped', asy
   await bootGh({ expired: ['lee', 'mina'] });
   const row = await askGh();
   assert.deepStrictEqual([row.state, row.stopped], ['signedOut', 'The Pull Requests list.']);
-  assert.strictEqual(row.reason, 'lee: gh login expired, run `gh auth login`');
+  assert.strictEqual(row.reason, 'lee: gh login expired, run gh auth login', 'plain words: the page shows text, not Markdown');
   ext.deactivate();
 });
 
 test('connectionState: no gh is signedOut with how to sign in', async () => {
   await bootGh({ noGh: true });
   const row = await askGh();
-  assert.deepStrictEqual([row.state, row.reason, row.stopped], ['signedOut', 'Sign in with `gh auth login`', 'The Pull Requests list.']);
+  assert.deepStrictEqual([row.state, row.reason, row.stopped], ['signedOut', 'Sign in with gh auth login', 'The Pull Requests list.']);
   assert.deepStrictEqual(row.accounts || [], []);
   ext.deactivate();
 });
