@@ -792,12 +792,10 @@ so a provider would not have reached it either.
 
 ### Commands for other extensions
 
-What a message is told you are looking at includes a repo's tab from the Repos part (`gannet.repo`) while it shows
-a PR's page or a commit's page: the extension's `gannet.activeRepoPageFile` names a file with what the page shows,
-and the message carries `Active file: <path> (PR)` or `(commit)`, the label coming with the answer when it is 1 to
-40 letters and spaces, else `GitHub page`. A path with a control character is never used. The Repos part runs
-`perch.frontChanged` when the page in front changes without any tab changing, and perch asks again; the command
-is in no package.json and not in the palette ([note 109](../../../../docs/notes/109-repo-branch-and-commits.md)).
+`perch.frontChanged()` is run by the Repos part when the page its repo tab shows changes with no tab changing, a
+PR's page to the list say, and perch then asks again which file to name to a chat
+([IDE context](104-architecture.md#n108); [note 109](../../../../docs/notes/109-repo-branch-and-commits.md)). It
+is declared in no package.json and is not in the palette.
 
 `perch.insertText(text)` puts `text` at the end of the active tab's input box (after a space if the draft doesn't end in one; it replaces nothing already typed, unlike dictation, which inserts at the cursor) and shows that tab, without sending it; it returns `false` with no tab or no text. Not in the palette.
 

@@ -508,13 +508,28 @@ const b = 2;
   `Active file: <path> (Jira ticket)`. Perch asks the extension as tabs
   change (`chirp.activeConversationFile`, `jay.activeIssueFile`; the tab
   is matched by viewType `chirp.conversation` / `jay.ticket`), so the
-  context stays synchronous. If both have been in front, the most recent
-  wins; a file focused after either clears it. Perch's own tabs don't
+  context stays synchronous. If several have been in front, the most
+  recent wins; a file focused after either clears it. Perch's own tabs don't
   count as a change, and without the extension installed nothing changes.
   jay opens tickets in the Atlassian extension's issue page by default, a
   webview of type `react` titled with the key. Perch asks jay about that
   tab too, and jay answers only for a key it opened, so other `react`
   webviews leave the context unchanged.
+- A repo's tab from the Repos part is a webview of type `gannet.repo`. While
+  it shows a PR's page or a commit's page, the message carries that page's
+  file the same way: `Active file: <path> (PR)` or `(commit)`. Perch asks
+  `gannet.activeRepoPageFile`, which names a file the Repos part wrote with
+  what the page shows, and answers for the tab while it is open and on
+  screen. The label comes with the answer when it is 1 to 40 letters and
+  spaces; otherwise it is `GitHub page`. A move within the tab, from its
+  list to a page or from one page to another, changes no tab, so the Repos
+  part runs `perch.frontChanged` and perch asks again. The lists are not
+  told: with the list in front, or a page still being read, the message
+  names what it would with any other tab. For every kind of tab an answer's
+  path counts only when it is a non-empty string with no control character,
+  since it goes into the message inside `<ide_context>`. Added 2026-11-29;
+  the design is
+  [note 109](../../../../docs/notes/109-repo-branch-and-commits.md).
 
 **Ticket keys open through jay.** The host asks jay for the Jira projects
 it knows (`jay.projectKeys`, a list such as `["DEMO","PLAT"]`) at

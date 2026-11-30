@@ -6,14 +6,21 @@ commits (its own, from GitHub) the tab shows, and is kept per repo; a second lin
 commits, each with a page like a PR's; and a PR's page or a commit's page is what a chat is told you are looking at,
 so a chat can be asked what it is about. None of it touches the folder a repo is checked out in.
 
-**Built on works2, 2026-11-29,** in 17 commits, 50f2198 to b3c98dd, one or two for each of the build's ten tasks:
-the PRs part's `kestrel.repoPulls` with a `base`, and `kestrel.repoBases` (50f2198), and its branch rule (257f72b);
-the Repos part's branch names and the file that keeps each repo's branch (748f1f1, 9467bb4), and which branch a tab
-starts on and which it offers (b149f6a, 1e3bb0a); the branch on the links row (44fd3a1, d815b3c); Commits (bb1e2d5,
-239b6a9); a commit's page (dd50c5a, 7a73ae3); the repo line's button (96b8cef); the pages' files for the chat (24af56b,
-48707b6); and the Agents part's repo tab (cea21f9, b3c98dd). The last commit that still holds the build plan is
-b3c98dd; the closing commit deletes it, and this note says what was built. There is no PR: another session merges
-works2. The Repos part's own README says what it does now: [README](../../parts/repos/README.md).
+**Built on works2, 2026-11-29,** in 17 commits, 50f2198 to b3c98dd, one or two for each of the build's tasks:
+
+- the PRs part's `kestrel.repoPulls` with a `base`, and `kestrel.repoBases`: 50f2198; its branch rule: 257f72b;
+- the Repos part's branch names and the file that keeps each repo's branch: 748f1f1, 9467bb4;
+- which branch a tab starts on and which it offers: b149f6a, 1e3bb0a;
+- the branch on the links row: 44fd3a1, d815b3c;
+- Commits: bb1e2d5, 239b6a9;
+- a commit's page: dd50c5a, 7a73ae3;
+- the repo line's button: 96b8cef;
+- the pages' files for the chat: 24af56b, 48707b6;
+- the Agents part's repo tab: cea21f9, b3c98dd.
+
+The last commit that still holds the build plan is b3c98dd; the closing commit deletes it, and this note says what
+was built. There is no PR: another session merges works2. The Repos part's own README says what it does now:
+[README](../../parts/repos/README.md).
 
 | | |
 | --- | --- |
