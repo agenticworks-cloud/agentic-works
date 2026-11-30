@@ -12,7 +12,7 @@ const { randomBytes } = require('node:crypto');
 const vscode = require('vscode');
 const { readParts, partContext } = require('./parts');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
-const { syncSkills } = require('./skills');
+const skills = require('./skills');
 const { Tools } = require('./tools');
 const { getToolsHtml } = require('./toolsPage');
 const { watchContexts } = require('./contextWatch');
@@ -27,13 +27,17 @@ const FIRST_START_KEY = 'agenticWorks.firstStart.done';
 const GITHUB_NO_CODE = "Agentic Works couldn't read the sign-in code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal.";
 // A company's installer asks for Get started once, whatever the steps' state, by leaving this file (its first run on a
 // laptop opens a new window for it). The first window to start claims it by renaming it away, so only one shows the page.
+// Under the test harness (AGENTIC_WORKS_TEST_HARNESS_STRICT_GH), none but one a test names: a test never claims the
+// home's (an installer's, waiting for the next window).
 function getStartedRequestFile(env = process.env, home = os.homedir()) {
-  return env.AGENTIC_WORKS_GET_STARTED_REQUEST || path.join(home, '.config', 'agentic-works', 'open-get-started');
+  if (env.AGENTIC_WORKS_GET_STARTED_REQUEST) return env.AGENTIC_WORKS_GET_STARTED_REQUEST;
+  return env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? null : path.join(home, '.config', 'agentic-works', 'open-get-started');
 }
 // The file may hold {"terminalCwd": "<absolute folder>"}: the folder the installer was run in, where the terminal opens.
 // Returns false (no request), or the request: { terminalCwd } when it names a folder that is there, else {}.
 function claimGetStartedRequest() {
   const file = getStartedRequestFile();
+  if (!file) return false;
   const claimed = `${file}.${process.pid}.${randomBytes(4).toString('hex')}`;
   try { fs.renameSync(file, claimed); } catch (_) { return false; }
   let request = {};
@@ -63,7 +67,9 @@ class AgenticWorks {
   // signed in to (tests never run this machine's gh: under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, set by the test stubs and
   // `make test`, an Agentic Works made without one throws; the name is one nobody sets by accident)
   // `spawnGh`: child_process.spawn for GitHub's sign-in (a fake in tests; under the same flag, the real one throws)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh } = {}) {
+  // `syncSkills`: src/skills.js's pass, which copies the company's skills into the home at each start (a fake in tests;
+  // under the same flag, none runs: a test's company file, with no skills, would remove the home's)
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, syncSkills } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
@@ -72,6 +78,7 @@ class AgenticWorks {
     this.spawnGh = spawnGh || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
       ? () => { throw new Error('Agentic Works: tests must stub spawnGh (activate(base, { spawnGh }))'); }
       : require('node:child_process').spawn);
+    this.syncSkills = syncSkills || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : skills.syncSkills);
     this.github = null;                // GitHub's sign-in while it runs: { flow, done, asked } (startGithubSignIn)
     this.getStarted = null;            // the Get started page's host (src/getStarted.js), made once startAll has begun
     this.tools = null;                 // made the first time Connect Your Tools (or a sign-in that uses it) needs it
@@ -665,7 +672,7 @@ function activate(context, options = {}) {
   // changes none (one briefly absent mustn't remove them)
   if (r.company.ok) {
     try {
-      r.skills = syncSkills(r.company.company.skills, { log: (l) => r.log(l) });
+      r.skills = r.syncSkills(r.company.company.skills, { log: (l) => r.log(l) });
     } catch (err) {
       r.log(`Skills: the pass failed: ${errorText(err)}`);
     }
@@ -688,4 +695,4 @@ async function deactivate() {
   await r.stopAll();
 }
 
-module.exports = { activate, deactivate, AgenticWorks };
+module.exports = { activate, deactivate, AgenticWorks, getStartedRequestFile };
