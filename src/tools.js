@@ -84,8 +84,9 @@ const lastLine = (s) => String(s || '').split(/\r?\n/).map((l) => l.trim()).filt
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Tools {
-  constructor({ company, home = os.homedir(), fetch = globalThis.fetch, spawn = childProcess.spawn, run = defaultRun, claudeJson, onChange = () => {}, platform = platformKey(), tmpDir = os.tmpdir() }) {
+  constructor({ company, home = os.homedir(), fetch = globalThis.fetch, spawn = childProcess.spawn, run = defaultRun, claudeJson, onChange = () => {}, platform = platformKey(), tmpDir = os.tmpdir(), now = Date.now }) {
     this.home = home;
+    this.now = now;
     this.platform = platform;
     this.tmpDir = tmpDir;
     this.fetch = fetch;
@@ -98,7 +99,7 @@ class Tools {
     this.servers = new Map(((company && company.mcpServers) || []).map((s) => [s.id, s]));
     this.state = new Map([...this.servers.values()].map((s) => [s.id, {
       id: s.id, name: s.name, about: s.about, kind: s.connect.kind, page: s.connect.page || '', button: s.connect.button || '',
-      state: 'unknown', reason: '', prompt: null, conflict: false, signedIn: false, action: '', notYet: false,
+      state: 'unknown', reason: '', prompt: null, conflict: false, signedIn: false, action: '', notYet: false, checkedAt: null,   // checkedAt: ms when the last check or sign-in ended
     }]));
     this.clients = new Set();
     this.disposed = false;
@@ -242,6 +243,8 @@ class Tools {
     if (patch.state !== undefined && patch.action === undefined) patch = { ...patch, action: '' };
     // notYet: nothing has been tried yet (not installed, no token, not signed in): the row says so plainly, not as a fault
     if (patch.state !== undefined && patch.notYet === undefined) patch = { ...patch, notYet: false };
+    // a check or a sign-in ended: the row is connected or not
+    if (patch.state === 'connected' || patch.state === 'notConnected') patch = { ...patch, checkedAt: this.now() };
     Object.assign(row, patch);
     if (!this.disposed) { try { this.onChange(this.rows()); } catch (_) { /* a listener's error isn't ours */ } }
     return { ...row };

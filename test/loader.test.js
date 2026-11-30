@@ -1244,6 +1244,112 @@ test('agenticWorks.teamsSignIn runs the tools row whose doneWhen file is teams.s
   }
 });
 
+// A company file whose acme365 row (an mcpTool) writes the token file teams.signIn.tokenFile names, as Teams' own sign-in does
+const ACME_TOKEN = '/home/lee/.acme-365-token.json';
+const ACME = { ...EXAMPLE, name: 'Acme Works', teams: { codeCommand: ['/opt/acme/code-page'] },
+  mcpServers: [{ ...EXAMPLE.mcpServers[1], id: 'acme365', name: 'Acme 365', connect: { ...EXAMPLE.mcpServers[1].connect, doneWhen: { file: ACME_TOKEN } } }] };
+const ACME_CONFIG = { 'teams.signIn.tokenFile': ACME_TOKEN };
+
+test('teamsSignIn with force signs in a connected row again', async () => {
+  const s = await toolsSetup(ACME, ACME_CONFIG);
+  await s.run('agenticWorks.connectTools');
+  const [t] = s.fakes.made;
+  t.set('acme365', { state: 'connected' });
+  t.calls.length = 0;
+  await s.run('agenticWorks.teamsSignIn', { force: true });
+  assert.deepStrictEqual(t.calls, [['connectMcpTool', 'acme365', 'function']], "the row's login tool is called");
+  assert.deepStrictEqual(s.signIns, []);
+  await s.extension.deactivate();
+});
+
+test('without force, a connected row is left alone', async () => {
+  const s = await toolsSetup(ACME, ACME_CONFIG);
+  await s.run('agenticWorks.connectTools');
+  const [t] = s.fakes.made;
+  t.set('acme365', { state: 'connected' });
+  t.calls.length = 0;
+  await s.run('agenticWorks.teamsSignIn');
+  await s.run('agenticWorks.teamsSignIn', { force: 'yes' });   // only true is force
+  assert.deepStrictEqual(t.calls, []);
+  assert.deepStrictEqual(s.signIns, []);
+  await s.extension.deactivate();
+});
+
+test('with force and no tools row for the file, it falls back to chirp.signIn, once', async () => {
+  const s = await toolsSetup(ACME, { 'teams.signIn.tokenFile': '/home/lee/.other-token.json' });
+  await s.run('agenticWorks.teamsSignIn', { force: true });
+  assert.deepStrictEqual(s.signIns, ['chirp']);
+  assert.deepStrictEqual(s.ui.panels, []);
+  await s.extension.deactivate();
+});
+
+test('toolSignIn with reveal brings that page forward, in place of Get started', async () => {
+  const s = await toolsSetup(ACME, ACME_CONFIG);
+  let revealed = 0;
+  const calls = [];
+  await s.agenticWorks.openTools();
+  s.fakes.made[0].connectMcpTool = async (id, opts) => { calls.push(opts.onPrompt); return {}; };
+  await s.agenticWorks.toolSignIn('teams', 'chirp.signIn', { panel: false, reveal: () => { revealed++; } });
+  calls[0]();
+  assert.strictEqual(revealed, 1);
+  await s.extension.deactivate();
+});
+
+test('the GitHub sign-in refreshes Repos as well as Pull Requests', async () => {
+  for (const reposRuns of [true, false]) {
+    const { ui, extension, base, root } = setup({});
+    if (reposRuns) {
+      const dir = path.join(root, 'parts', 'repos');
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'part.json'), JSON.stringify({ id: 'repos', title: 'Repos', entry: 'src/extension.js', needs: [] }));
+      fs.writeFileSync(path.join(dir, 'src', 'extension.js'), 'module.exports = { activate() {}, deactivate() {} };\n');
+    }
+    const gh = fakeSpawn();
+    await (await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn })).firstStarted;
+    const executed = [];
+    for (const id of ['kestrel.refresh', 'gannet.refresh']) ui.commands[id] = () => { executed.push(id); };
+    const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
+    await tick();
+    gh.calls[0].child.err(CODE_TEXT);
+    await tick();
+    gh.calls[0].child.exit(0);
+    await tick();
+    gh.calls[1].child.exit(0);
+    await within(command);
+    assert.deepStrictEqual(executed, reposRuns ? ['kestrel.refresh', 'gannet.refresh'] : ['kestrel.refresh'], `Repos ${reposRuns ? 'runs' : 'is off'}`);
+    await extension.deactivate();
+  }
+});
+
+test("a shared Teams row's Copy code & open runs the company's code helper", async () => {
+  const started = [];
+  const stops = [];
+  const startCodeCommand = (argv, { env }) => { started.push({ argv, code: env.AGENTIC_WORKS_DEVICE_CODE }); return { done: new Promise(() => {}), stop: () => stops.push(argv) }; };
+  const env = withCompanyFile(ACME);
+  Object.assign(env.ui.config, ACME_CONFIG);
+  const allDone = Object.fromEntries(['github', 'email', 'claude', 'agents', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
+  const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': allDone };
+  env.base.globalState = { get: (k) => state[k], update: async () => {} };
+  const fakes = fakeTools();
+  const aw = await env.extension.activate(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: fakeSpawn().spawn, startCodeCommand });
+  await aw.ready;
+  await aw.firstStarted;
+  await env.ui.vscode.commands.executeCommand('agenticWorks.connectTools');
+  const [t] = fakes.made;
+  const prompt = { text: 'Open https://microsoft.com/devicelogin, code K7Q4M2XP', code: 'K7Q4M2XP', url: 'https://microsoft.com/devicelogin' };
+  t.set('acme365', { state: 'connecting', prompt });
+  await env.ui.panels[0].receive({ type: 'copyAndOpen', id: 'acme365' });
+  assert.deepStrictEqual(started, [{ argv: ['/opt/acme/code-page', 'https://microsoft.com/devicelogin'], code: 'K7Q4M2XP' }]);
+  assert.deepStrictEqual(env.ui.clipboard, ['K7Q4M2XP']);
+  assert.deepStrictEqual(env.ui.opened || [], [], 'the helper opens the page, not the browser');
+  await env.ui.panels[0].receive({ type: 'copyAndOpen', id: 'acme365' });
+  assert.strictEqual(started.length, 1, 'one helper for one code');
+  assert.deepStrictEqual(stops, []);
+  t.set('acme365', { state: 'connected', prompt: null });
+  assert.strictEqual(stops.length, 1, 'stopped when the row leaves connecting');
+  await env.extension.deactivate();
+});
+
 test('agenticWorks.jiraSignIn likewise, with jira.signIn.tokenFile, else jay.signIn', async () => {
   let s = await toolsSetup(EXAMPLE, { 'jira.signIn.tokenFile': '~/.t/credentials.json' });
   await s.run('agenticWorks.jiraSignIn');
