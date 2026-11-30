@@ -215,7 +215,9 @@ What kestrel is for and the decisions behind it:
 [docs/notes/101-design.md](docs/notes/101-design.md), and how it was built
 in [docs/notes/201-build.md](docs/notes/201-build.md). The PR's page that a
 click on a row opens, in its repo's tab, and the commands kestrel answers
-for it: [note 106](../../docs/notes/106-repo-panel.md).
+for it: [note 106](../../docs/notes/106-repo-panel.md). Of those, `kestrel.repoPulls` takes a `base` branch
+to list the open PRs into, and `kestrel.repoBases` counts where a repo's open PRs go, for the tab's branch:
+[note 109](../../docs/notes/109-repo-branch-and-commits.md).
 
 ## License
 

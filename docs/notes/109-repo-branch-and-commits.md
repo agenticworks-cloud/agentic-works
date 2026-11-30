@@ -1,10 +1,19 @@
 # 109 — A repo tab's branch, and its commits
 
-A design, 2026-11-29, on the works2 branch. Sean approved it the same day; nothing of it is built yet. It adds to the repo's tab
+A design, 2026-11-29, on the works2 branch. Sean approved it the same day, and it is built. It adds to the repo's tab
 of note [106](106-repo-panel.md): a branch on the tab's row of links decides which PRs (those into it) and which
 commits (its own, from GitHub) the tab shows, and is kept per repo; a second link, **Commits**, lists the branch's
 commits, each with a page like a PR's; and a PR's page or a commit's page is what a chat is told you are looking at,
 so a chat can be asked what it is about. None of it touches the folder a repo is checked out in.
+
+**Built on works2, 2026-11-29,** in 17 commits, 50f2198 to b3c98dd, one or two for each of the build's ten tasks:
+the PRs part's `kestrel.repoPulls` with a `base`, and `kestrel.repoBases` (50f2198), and its branch rule (257f72b);
+the Repos part's branch names and the file that keeps each repo's branch (748f1f1, 9467bb4), and which branch a tab
+starts on and which it offers (b149f6a, 1e3bb0a); the branch on the links row (44fd3a1, d815b3c); Commits (bb1e2d5,
+239b6a9); a commit's page (dd50c5a, 7a73ae3); the repo line's button (96b8cef); the pages' files for the chat (24af56b,
+48707b6); and the Agents part's repo tab (cea21f9, b3c98dd). The last commit that still holds the build plan is
+b3c98dd; the closing commit deletes it, and this note says what was built. There is no PR: another session merges
+works2. The Repos part's own README says what it does now: [README](../../parts/repos/README.md).
 
 | | |
 | --- | --- |
@@ -169,7 +178,9 @@ part: it may be on any branch, an agent's feature branch say, and the header say
   was. The folder's branch is not offered for being the folder's *(Sean: "no effect on drop down")*.
 - **A kept branch GitHub no longer has,** deleted after a release say: the tab stays on it, says "develop isn't on
   GitHub." in place of the list, and the chooser picks another. The Repos part reads that GitHub still has it when
-  the tab opens, on the refresh button and with each reading of Commits *(builder's calls)*.
+  the tab opens, on the refresh button and with each reading of Commits *(builder's calls)*. It says so only when
+  the repo itself was read in the same moment: a repo the account can't read answers "not found" for every
+  branch, and then the tab gives that reason instead *(builder's call)*.
 - **A file that cannot be read or written:** the tab works as without it, and a pick holds for that tab alone.
   Nothing is shown for it *(builder's call)*.
 
@@ -219,7 +230,8 @@ part: it may be on any branch, an agent's feature branch say, and the header say
 - **A click anywhere on a line opens the commit's page** *(Sean: "click on a commit to go in the the commit page
   just like PR")*. To the keyboard a line is a button, as in the PR list.
 - **Who:** the author's GitHub login when GitHub knows it, else the name in the commit; "you" for the account the
-  tab reads with *(builder's call)*.
+  tab reads with *(builder's call)*. The page's file for a chat never says "you": it writes the login as it is,
+  since the chat's agent reads it, not the tab's user *(builder's call)*.
 - Read again as the PR list is: when opened, on the refresh button, by the minute while in view *(builder's call)*.
 
 <a id="commit"></a>
@@ -264,7 +276,8 @@ part: it may be on any branch, an agent's feature branch say, and the header say
 - **The Repos part writes what the page shows into a file** and names it through a command; the Agents part's list
   of webview tabs gets the repo's tab. For a commit: the repo, the hash, its address on GitHub, who and when, the
   branch, the message, the files with their counts, its PR. For a PR: what its page shows, written from the page the
-  tab drew, so the PRs part is not asked again. The agent reads the diff itself when it needs it *(Sean, "looks
+  tab drew, so the PRs part is not asked again. That is a line for each thing the page shows, the checks, the
+  reviewers and who merged it among them, and the count of earlier comments when the timeline is cut. The agent reads the diff itself when it needs it *(Sean, "looks
   good")*.
 - **A move within the tab counts:** from the list to a page, from one page to another, and back. No tab changes
   then, so the Repos part tells the Agents part, which asks again as it does when the tabs change *(builder's
@@ -276,6 +289,9 @@ part: it may be on any branch, an agent's feature branch say, and the header say
   name, the list in front, a page still being read or a file that could not be written, is told what it would be
   with any other tab in front: the file last in front that is still on screen, if any, and never a page that is not
   the one shown *(builder's call)*.
+- **A path with a control character is never named to a chat.** The path goes into the chat's message inside
+  `<ide_context>`, so an answer's path counts only when it is a non-empty string with none of `\x00`–`\x1f` and
+  `\x7f`, as the label is checked *(builder's call)*.
 - **Two repo tabs on pages,** in two groups: the one last in front counts, as among the other tabs a chat is told of
   *(builder's call)*.
 - The files are kept under `~/.cache/agentic-works/repo-pages/`, readable by the user alone, one per page, written
@@ -407,7 +423,8 @@ Every decision here that is not Sean's, for him to check:
    opening the tab on Commits.
 7. On a page, the row of links, and the branch with it, gives way to the back link.
 8. "No open PRs into …" and "… isn't on GitHub." for the empty cases.
-9. Who, on a commit: the GitHub login, else the name in the commit; "you" for the tab's account.
+9. Who, on a commit: the GitHub login, else the name in the commit, never "ghost"; "you" for the tab's account. The
+   page's file for the chat writes the login as it is, never "you".
 10. Commits are read again as the PR list is.
 11. A commit's page leaves out comments, parents and the signature; a long list of files is cut, with a count; its
     branch is the tab's; a commit read without its PRs has no `#47`.
@@ -425,7 +442,8 @@ Made while planning the build, for the same check:
 
 15. **What a branch name is:** one git allows. That means:
     - 1 to 255 characters;
-    - no space, no control character, and none of `~ ^ : ? * [ \`;
+    - no space (the ASCII one; other whitespace is allowed, as git allows it), no control character, and none of
+      `~ ^ : ? * [ \`;
     - no `..`, `@{` or `//`;
     - not beginning with `-` or `/`;
     - no part beginning with `.` or ending with `.lock`;
@@ -460,7 +478,9 @@ Made while planning the build, for the same check:
     - **When the branches can't be read,** the quick pick has one line, "Couldn't read acme/widgets's branches", with
       the reason. Picking it changes nothing.
 19. **When a branch isn't on GitHub:** only when GitHub says so, either that it has no branch by that name or that the
-    branch was renamed. A reading that fails says nothing about it. A pick reads again which branches GitHub has, as
+    branch was renamed, and only when the repo itself was read in the same moment. A reading that fails says nothing
+    about it, and a repo the account can't read gives its own reason, not "isn't on GitHub." Commits are read the
+    same way. A pick reads again which branches GitHub has, as
     the refresh button does.
 20. **Commits:**
     - 30 lines, newest first, as GitHub gives them.
@@ -469,7 +489,7 @@ Made while planning the build, for the same check:
     - A line's time is when the commit was committed. Who it names is the author.
 21. **A commit's page:**
     - **The files** are those GitHub lists on its first page, at most 300. The first 50 are shown, then "and 12 more
-      files on GitHub ↗".
+      files on GitHub ↗", the number being the files GitHub listed less those shown.
     - **The size:** when GitHub has more pages of files, it reads "300+ files".
     - **Its PR:** of the PRs GitHub links to the commit, the merged one into the tab's branch; failing that, the first
       merged one; with none merged, there is no `#47`. For a commit off its default branch, GitHub links open PRs
@@ -493,9 +513,61 @@ Made while planning the build, for the same check:
     - **How they are written:** each goes to a temporary file, which is then renamed over the old one. A name that
       would land outside the folder is refused.
     - **What they hold:** Markdown. A title line, then a line for each thing the page shows. Then, for a commit, the
-      message and the files. For a PR, the description and comments, as the cleaned HTML the tab drew.
+      message and the files, with "and N more files" when the page cuts them. For a PR, a line each for its address,
+      state, author, size and commits, and for its checks, its reviewers and who merged it, each when the page shows
+      it, and "N earlier comments on GitHub" when the timeline is cut; then the description and comments, as the
+      cleaned HTML the tab drew. The author is written as the login, never "you".
 25. **The chat:**
     - The label is the one in the Repos part's answer when that is 1 to 40 letters and spaces. Otherwise it is the
       repo tab's own label, "GitHub page".
     - The Repos part tells the Agents part (`perch.frontChanged`) whenever its answer would change, including when
       another repo tab comes in front.
+
+Made during the build, for the same check:
+
+26. **The branch rule is written twice,** in the Repos part (`branchStore.js`) and in the PRs part (`repoView.js`),
+    the same rule each time, each copy's comment naming the other. The parts share no code. The cost is two copies
+    to keep in step.
+27. **The Repos part's files go under the `home` its activation is given,** which is the user's home by default:
+    `.config/agentic-works/repo-branches.json` and `.cache/agentic-works/repo-pages`. Its tests pass a home of their
+    own and so never touch the real one.
+28. **A pick draws "reading…" at once,** with the new branch in the row of links, before it reads. Otherwise the old
+    branch's list would stand under the new branch's name, which is this note's failure "a tab that names one branch
+    and shows another's PRs". The cost is a brief "reading…" on each pick.
+29. **On a commit's page, "and N more files" counts the files GitHub listed less those drawn.** The page is cut at
+    50, so with 62 listed it reads 12.
+30. **"No space" in a branch name is the ASCII space,** as in git's own check. A tab, a newline and the like are
+    already control characters. Other Unicode whitespace is allowed, a no-break space say, since git and GitHub
+    accept it. Both copies agree. The cost is that a name with such a space can be kept and picked.
+31. **A branch counts as missing only when the repo was read in the same moment.** GitHub answers "not found" for
+    any branch of a repo the account can't read, and kept branches are per repo, not per account. Without this, a
+    kept branch of a repo no longer readable would say "develop isn't on GitHub." where the PR or commit reading
+    has the real reason. A branch gone from a readable repo is still reported.
+32. **A pick, from the chooser or from the quick pick, adds its name to the chooser's options before the tab draws.**
+    A quick pick can name a branch the chooser doesn't list, and a select with no matching option shows its first
+    one, which names another branch. The next drawing would include it anyway, so there is no cost.
+33. **Commits read the repo beside the branch and the list,** for call 31's rule. They say "isn't on GitHub." only
+    when GitHub has no such branch and the repo was read. Otherwise a failed list gives its reason in the words of
+    call 22. This matters more with the PRs part off, when a tab opens on Commits. The cost is one more GitHub
+    request for each reading of Commits.
+34. **The tab hands GitHub addresses to VS Code's `openExternal` as strings,** where the rest of the part passes a
+    `Uri`. A `Uri` is encoded again, which breaks `=`, `&`, `+` and `#` in the PRs search address and in branch
+    names; VS Code 1.148.0 keeps a string as given. The cost, if a later VS Code refused strings, is links that
+    fail, which the tests' stubs would not show.
+35. **A tab that never settled its branch settles on its next reading,** even one nobody asked for. A first reading
+    cut short by a pick or a move would otherwise leave the tab with no branch for good. The cost is one more
+    settling on some later reading.
+36. **A commit names its author** by GitHub login, or "you" for the tab's account, and otherwise by the name in the
+    commit, never "ghost". A commit with no login is one by an email not linked to GitHub, not by a deleted user. This
+    holds for the Commits lines, the commit's page and the page's file, whose By line writes the login as it is,
+    never "you", since the chat's agent reads it. PR lines are as before. The cost is that a commit by a deleted
+    account shows its git name.
+37. **An answer's path is used only when it is a non-empty string with no control character** (`\x00`–`\x1f`,
+    `\x7f`), whatever the kind of tab. The path goes into the agent's message inside `<ide_context>`, where one with
+    a line break and a closing tag could put in text of its own; it is the reason the label is checked too. The
+    existing kinds' paths were not checked before. The cost is that a file whose path has a control character is
+    not named to a chat, and no real path has one.
+38. **A PR's file has a line for each thing its page shows,** as call 24 says, and not only five. Besides the
+    address, state, author, size and commits, that is the checks, the reviewers and who merged it, each when the
+    page shows it, and "N earlier comments on GitHub" when the timeline is cut. Without the count, an agent reading
+    the file would take a cut timeline for the whole one. The cost is a few more lines in each PR's file.

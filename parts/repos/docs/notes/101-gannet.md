@@ -407,9 +407,13 @@ GITHUB                               [+ account] [⟳]
   with the next free folder name and Other folder…. *(Sean: "even if the repo is already checked out, the checkout
   icon should show up to checkout as a different folder"; 0.4.0 first had it only on repos not checked out)*
 - **PRs** (a small window, 2026-11-28) shows on hover on every repo row, the rows pinned at the top included, unless
-  the PRs part's switch is off. It opens the repo's tab in the main window: the repo's open PRs, and a page for
-  reading one. *(Sean: "on repo line, can we add one more icon"; the tab, its rules and its later stages are in note
-  [106](../../../../docs/notes/106-repo-panel.md))*
+  the PRs part's switch is off. It opens the repo's tab in the main window: a row of links, **PRs** and
+  **Commits**, with the tab's branch at its right (kept per repo in `~/.config/agentic-works/repo-branches.json`);
+  the open PRs into that branch or its commits, and a page for reading a PR or a commit. The button is titled
+  **PRs and Commits**, or **Commits** with the PRs part off, and shows then too. A PR's page or a commit's page is
+  what a chat is told you are looking at. *(Sean: "on repo line, can we add one more icon"; the tab, its rules and
+  its later stages are in note [106](../../../../docs/notes/106-repo-panel.md); the branch and Commits, 2026-11-29,
+  in note [109](../../../../docs/notes/109-repo-branch-and-commits.md))*
 - **Hide Owner** (an open-eye button on hover, *Sean: "can we have an eye icon instead?"*; it was a closed eye until
   *Sean, 2026-11-29: "the icon shows as a closed eye, use open eye"*: the eye says what the row is, as the PRs
   panel's do; or right-click; on an
