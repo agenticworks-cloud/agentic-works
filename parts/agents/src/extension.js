@@ -1380,7 +1380,8 @@ class Session {
 class PerchView {
   constructor(context) {
     this.context = context;
-    this.permissions = createPermissionsHost({ memento: context.globalState, run: (id, ...a) => vscode.commands.executeCommand(id, ...a), title: () => (this.companyGateway() || {}).name || 'Claude' });
+    this.permissions = createPermissionsHost({ memento: context.globalState, run: (id, ...a) => vscode.commands.executeCommand(id, ...a), title: () => (this.companyGateway() || {}).name || 'Claude',
+      tmp: () => cfg('permissions.tmp') !== false });   // read at each question, so a change counts from the next
     this.permissions.refresh();   // the Repos part's workspaces; a question never waits for it
     this.out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Perch') : null;   // View › Output › Perch
     this.spawnClaude = require('child_process').spawn;   // notePrMerged's headless run; a test puts a fake in its place

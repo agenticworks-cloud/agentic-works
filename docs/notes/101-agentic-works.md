@@ -1027,6 +1027,12 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
     not to alter its logos or make one that resembles them, so it has two.
   - *How they're drawn:* lines 1.5 wide in the theme's colour on a 24 square, nothing filled in, like VS Code's own
     icons; each part's manifest test checks that. Sean picked both in a throwaway VS Code.
+- **/tmp without asking — Built, 2026-11-29; in no release yet** *(Sean, 2026-11-29: "/tmp folder should be allowed
+  without asking, right? where can i say that? can it be installed from the installers?")*. Claude tabs read, edit
+  and create files in /tmp's folders without a card, as in a Repos workspace's folders. Files directly in /tmp, its
+  dot folders, and commands in a tab working there still ask, and a link in it counts where it leads. A setting,
+  `agents.permissions.tmp`, on by default, turns it off. No installer writes anything for it: Claude Code's own
+  settings are left as they are, so a `claude` in a terminal goes on as before ([note 108](108-permissions.md#tmp)).
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with

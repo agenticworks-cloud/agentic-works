@@ -5171,6 +5171,23 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // /tmp's folders: a Claude tab reads and edits there without asking while agents.permissions.tmp is on, its default
+  // (Sean, 2026-11-29: "/tmp folder should be allowed without asking, right?")
+  {
+    const fs = require('fs'), path = require('path');
+    const scratch = fs.mkdtempSync('/tmp/acme-scratch-');
+    process.on('exit', () => { fs.rmSync(scratch, { recursive: true, force: true }); });   // a failed run too
+    const m = install(undefined, { commandAnswers: { 'gannet.workspaces': () => [] } }); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().tabs[0].id;
+    v.fire({ type: 'send', sid: c, text: 'go' }); await flush();
+    const agent = created[created.length - 1], draft = path.join(scratch, 'drafts', 'a.svg');
+    assert.deepStrictEqual(agent.o.autoAllow('Write', { file_path: draft }), { from: '/tmp', rows: ['edit'] }, 'by default: allowed, by /tmp');
+    m.changeConfig({ 'permissions.tmp': false });
+    assert.strictEqual(agent.o.autoAllow('Write', { file_path: draft }), null, 'switched off: asks, from the next question');
+    m.perch.dispose();
+  }
+
   // ---- a model and effort for each backend (Sean, 2026-11-29: "when switching between sub/api/gw, atm the model and effort
   // stays with the old mode"): a Claude tab moved to another backend takes what it last had there; on one it was never
   // on, what was last chosen there in any tab; else that backend's default. Kept with the tab, across a reload

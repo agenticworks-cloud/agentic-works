@@ -1447,6 +1447,11 @@
             "default": "default",
             "description": "Claude Code permission mode for new tabs. bypassPermissions skips all prompts."
           },
+          "agents.permissions.tmp": {
+            "type": "boolean",
+            "default": true,
+            "description": "Let Claude tabs read, edit and create files in the folders in /tmp without asking. Files directly in /tmp, its dot folders, and commands run in a tab working there still ask. Off: they ask, as anywhere outside the Repos workspaces."
+          },
           "agents.claude.model": {
             "type": "string",
             "default": "",

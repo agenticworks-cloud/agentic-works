@@ -509,6 +509,9 @@ Each workspace of the Repos sidebar also has switches for what a Claude tab may 
 (edit, run commands, commit, push and the like); they start on, except sending, posting or changing through MCP tools, which keep asking.
 They are set from the shield on a workspace line in the Repos sidebar; see
 [note 108](../../docs/notes/108-permissions.md).
+The folders in `/tmp` are covered too, for reading and editing only, while `agents.permissions.tmp` is on, as it is
+by default: files directly in `/tmp` and its dot folders still ask, and so do commands in a tab working there
+([note 108](../../docs/notes/108-permissions.md#tmp)).
 
 Codex: the SDK runs `codex exec`, which is non-interactive. Approvals
 resolve by policy (`agents.codex.approvalPolicy`) and the sandbox

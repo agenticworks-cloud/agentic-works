@@ -230,4 +230,37 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
   assert.deepStrictEqual(off.workspaces(), [], 'the Repos part switched off: nothing is covered');
   t = 12000; off.workspaces(); assert.strictEqual(m, 2, 'not asked again before that answer is stale');
   t = 16000; off.workspaces(); assert.strictEqual(m, 3, 'asked again once it is'); await off.refresh();
+
+  // /tmp's folders, beyond the Repos list: reading and editing there without asking, nothing else (Sean, 2026-11-29:
+  // "/tmp folder should be allowed without asking, right?")
+  const inTmp = fs.mkdtempSync('/tmp/perm-scratch-');   // named as a tab names it: on a Mac /tmp is a link to /private/tmp
+  process.on('exit', () => { fs.rmSync(inTmp, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(inTmp, 'drafts')); fs.symlinkSync('/usr', path.join(inTmp, 'usr'));
+  let tmpOn = true;
+  const scratch = P.createPermissionsHost({ memento: memOf(), run: async () => [], title: () => 'Claude', tmp: () => tmpOn });
+  await scratch.refresh();
+  const inScratch = (tool, input, more = {}) => scratch.decide({ tool, input, mode: 'default', workdir: '/git/a', ...more });
+  const draft = path.join(inTmp, 'drafts', 'a.svg');
+  assert.deepStrictEqual(inScratch('Write', { file_path: draft }), { from: '/tmp', rows: ['edit'] }, 'a file in a folder in /tmp');
+  assert.deepStrictEqual(inScratch('Edit', { file_path: `${inTmp}-new/b.js` }), { from: '/tmp', rows: ['edit'] }, 'in a folder of /tmp not made yet');
+  assert.deepStrictEqual(inScratch('Read', { file_path: draft }), { from: '/tmp', rows: ['read'] });
+  assert.deepStrictEqual(inScratch('Grep', { pattern: 'x', path: inTmp }), { from: '/tmp', rows: ['read'] }, 'a search of a folder in /tmp');
+  assert.deepStrictEqual(inScratch('Write', { file_path: draft }, { blockedPath: draft }), { from: '/tmp', rows: ['edit'] }, 'held up on it, outside the working folders');
+  assert.strictEqual(inScratch('Grep', { pattern: 'x', path: '/tmp' }), null, 'a search of all /tmp asks');
+  assert.strictEqual(inScratch('Write', { file_path: `${inTmp}.txt` }), null, 'a file directly in /tmp asks');
+  assert.strictEqual(inScratch('Write', { file_path: '/tmp/.perm-dot/x' }), null, 'a dot folder of /tmp asks');
+  assert.strictEqual(inScratch('Write', { file_path: path.join(inTmp, 'usr', 'x', 'y') }), null, 'a link out of /tmp asks');
+  assert.strictEqual(inScratch('Bash', { command: 'ls' }, { workdir: path.join(inTmp, 'drafts') }), null, 'a tab working in /tmp: its commands ask');
+  assert.strictEqual(inScratch('WebFetch', { url: 'https://example.com' }, { workdir: path.join(inTmp, 'drafts') }), null, 'and its web fetches');
+  assert.strictEqual(inScratch('Write', { file_path: draft }, { mode: 'plan' }), null, 'Plan');
+  tmpOn = false;
+  assert.strictEqual(inScratch('Write', { file_path: draft }), null, 'switched off: asks, from the next question');
+  const plain = P.createPermissionsHost({ memento: memOf(), run: async () => [], title: () => 'Claude' });
+  await plain.refresh();
+  assert.strictEqual(plain.decide({ tool: 'Write', input: { file_path: draft }, mode: 'default', workdir: '/git/a' }), null, 'a host not told: not covered');
+  // the Repos part listing /tmp itself: that workspace's own switches decide, every row of them
+  const listedTmp = P.createPermissionsHost({ memento: memOf({ 'perch.permissions': { '/tmp': { edit: false } } }), run: async () => ['/tmp'], title: () => 'Claude', tmp: () => true });
+  await listedTmp.refresh();
+  assert.strictEqual(listedTmp.decide({ tool: 'Write', input: { file_path: draft }, mode: 'default', workdir: '/git/a' }), null, 'its edit switch, off');
+  assert.deepStrictEqual(listedTmp.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: path.join(inTmp, 'drafts') }), { from: '/tmp', rows: ['shell'] }, 'its shell switch, on');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });
