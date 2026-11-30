@@ -18,6 +18,7 @@ const { startCodeCommand: realStartCodeCommand, DEVICE_CODE_ENV } = require('./c
 const { getToolsHtml } = require('./toolsPage');
 const { watchContexts } = require('./contextWatch');
 const { GetStarted } = require('./getStarted');
+const { Connections, CONNECTION_KEYS } = require('./connections');
 const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
 const { dropWindowClassName } = require('./windowClass');
 
@@ -46,9 +47,10 @@ function claimGetStartedRequest() {
   return request;
 }
 // The parts' context keys the Get started page ticks on: VS Code cannot read one back, so Agentic Works notes their setContext
-// (and perch.sessionOpen, whether a Perch tab is open, and chirp.signInCodeWaiting, a Teams code waiting, which it shows)
+// (and perch.sessionOpen, whether a Perch tab is open, and chirp.signInCodeWaiting, a Teams code waiting, which it shows;
+// and the parts' change signals, <prefix>.connection, on which the Connections page asks the part again)
 const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.gatewayAnswered', 'perch.claudeConnected', 'perch.messageSent', 'chirp.signedIn', 'jay.signedIn',
-  'perch.sessionOpen', 'chirp.signInCodeWaiting'];
+  'perch.sessionOpen', 'chirp.signInCodeWaiting', ...CONNECTION_KEYS];
 const PRS_VIEW_COMMAND = 'workbench.view.extension.kestrel';   // kestrel's panel view container id
 const AGENTS_VIEW_COMMAND = 'workbench.view.extension.perch';  // Perch's activity-bar container id: opens the side bar on it
 const isEnabled = (id) => vscode.workspace.getConfiguration('agenticWorks').get(`${id}.enabled`, true);
@@ -77,6 +79,7 @@ class AgenticWorks {
       : require('node:child_process').spawn);
     this.github = null;                // GitHub's sign-in while it runs: { flow, done, asked } (startGithubSignIn)
     this.getStarted = null;            // the Get started page's host (src/getStarted.js), made once startAll has begun
+    this.connections = null;           // the Connections page's host (src/connections.js), made with its command
     this.tools = null;                 // made the first time Connect Your Tools (or a sign-in that uses it) needs it
     this.toolsPanel = null;
     this.toolsChecked = Promise.resolve();
@@ -109,12 +112,18 @@ class AgenticWorks {
     return p;
   }
 
-  // A part started, stopped or failed: the Get started page shows its steps or hides them
+  // A part started, stopped or failed: the Get started page shows its steps or hides them, and the Connections page its
+  // rows (a part just started is asked)
   onPartsChanged() {
     try {
       if (this.getStarted) this.getStarted.refresh();
     } catch (err) {
       this.log(`Agentic Works could not refresh its Get started page: ${errorText(err)}`);
+    }
+    try {
+      if (this.connections) this.connections.changed();
+    } catch (err) {
+      this.log(`Agentic Works could not refresh its Connections page: ${errorText(err)}`);
     }
   }
 
@@ -281,6 +290,7 @@ class AgenticWorks {
       this.getStarted.rows(rows);
       this.getStarted.refresh();
     }
+    if (this.connections) this.connections.changed();
     const value = !!(this.tools && this.tools.allConnected());
     Promise.resolve(vscode.commands.executeCommand('setContext', 'agenticWorks.toolsConnected', value))
       .catch((err) => this.log(`agenticWorks.toolsConnected could not be set: ${errorText(err)}`));
@@ -463,6 +473,7 @@ class AgenticWorks {
           shown({ code: null });
         }
         if (this.getStarted) this.getStarted.refresh();
+        if (this.connections) this.connections.changed();
       },
     });
     const g = { flow, asked };
@@ -475,9 +486,11 @@ class AgenticWorks {
       Promise.resolve(vscode.commands.executeCommand('kestrel.refresh')).catch(() => { /* the PRs part is off */ });
       if (this.parts.has('repos') && this.state('repos') === 'on') Promise.resolve(vscode.commands.executeCommand('gannet.refresh')).catch(() => { /* Repos stopped */ });
       if (this.getStarted) this.getStarted.githubDone(r);
+      if (this.connections) this.connections.githubDone(r);
       return r;
     });
     if (this.getStarted) this.getStarted.refresh();
+    if (this.connections) this.connections.changed();
     return g;
   }
 
@@ -508,6 +521,8 @@ class AgenticWorks {
   async startAll() {
     this.trackSerializers();
     this.contexts = watchContexts(vscode.commands, WATCHED_CONTEXTS, { log: (l) => this.log(l) });
+    // the Connections page hears every key: a part's change signal asks that part again, a sign-in draws the page again
+    this.contexts.onChange((key) => { if (this.connections) this.connections.partChanged(key); });
     const keys = [...this.parts.values()].map((e) => this.setFailed(e, false));
     const starts = [];
     for (const [id, e] of this.parts) {
@@ -573,6 +588,7 @@ class AgenticWorks {
     this.closed = true;
     this.cancelGithubSignIn();
     if (this.getStarted) this.getStarted.dispose();
+    if (this.connections) this.connections.dispose();
     this.stopCodeHelper();
     if (this.tools) this.tools.dispose();
     if (this.toolsPanel) this.toolsPanel.dispose();
@@ -585,7 +601,8 @@ class AgenticWorks {
 
 let agenticWorks = null;
 
-// `options`: for tests, Agentic Works' constructor options (VS Code passes the context alone)
+// `options`: for tests, Agentic Works' constructor options, and the Connections page's clock and timers (`now`,
+// `timers`; VS Code passes the context alone)
 // The accounts gh is signed in to on github.com, from `gh auth status` (argv, no shell); [] when none or no gh.
 function defaultGhLogins() {
   return new Promise((resolve) => {
@@ -622,6 +639,10 @@ function activate(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')));
   // the Get started page (the walkthrough stays on VS Code's Welcome page)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', () => { r.getStarted.open(); }));
+  // Agentic Works: Connections (docs/notes/110-connections.md), at a row when a part's view links to one ({ row }); its
+  // host made with it, before the parts start: a part looks for the command when it first links to it
+  r.connections = new Connections({ agenticWorks: r, vscode, log: (l) => r.log(l), now: options.now, timers: options.timers });
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.connections', (opts) => { r.connections.open(opts); }));
   // the walkthrough's codebase-search step: on (never off, unlike Agents: Toggle Codebase Search), or left off
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.codebaseSearchOn', async () => {
     if (vscode.workspace.getConfiguration('agents').get('codebaseIndex.enabled') === true) {

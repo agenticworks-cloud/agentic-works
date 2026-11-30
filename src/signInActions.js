@@ -7,7 +7,13 @@
 // The Teams step's own sign-in is started in place ({ inPlace: true }): the device code (chirp.signInCode, read while
 // chirp.signInCodeWaiting) shows beside the control with Copy code & open (chirp.copyCode) and Cancel
 // (chirp.cancelSignIn), and is never logged. A key or token a page sends goes to the command only: nothing posted holds
-// one, and only a message's type and an error's text are logged.
+// one, and only a message's type and an error's text are logged, under the page's name (`label`).
+//
+// With `again` (the Connections page, docs/notes/110-connections.md call 29): Teams' and Jira's Sign In, when a tools
+// row keeps the part's token file (<part>.signIn.tokenFile), run the part's own refresh first (chirp.refresh,
+// jay.refresh); then, if the part is still signed out (chirp.signedIn, jay.signedIn) AGAIN_MS later, the tool's sign-in,
+// even when the tool's check passes. Without such a row, the Sign In is Get started's. And the Teams code shows whenever
+// one waits (chirp.signInCodeWaiting), whoever started the sign-in.
 const { httpsUrl } = require('./stepDetails');
 const { companyEmail, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { startCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
@@ -17,6 +23,13 @@ const TEAMS_NOT_SIGNED_IN = "Teams isn't signed in. Try again, or see the Teams 
 const GIT_NOT_SET_UP = "Signed in, but git isn't set up to use it: run gh auth setup-git in a terminal.";
 const HANDLED = ['agents', 'jiraForm', 'github', 'githubCopyCode', 'githubOpenPage', 'githubCancel', 'teamsSignIn',
   'teamsCopyCode', 'teamsCancel', 'jiraSignIn'];
+const AGAIN_MS = 5000;
+// `again`'s Sign In, by section: the part's refresh, its signed-in key, and its own sign-in (when no row keeps the file)
+const AGAIN = {
+  teams: { refresh: 'chirp.refresh', signedIn: 'chirp.signedIn', fallback: 'chirp.signIn', args: [{ inPlace: true }] },
+  jira: { refresh: 'jay.refresh', signedIn: 'jay.signedIn', fallback: 'jay.signIn', args: [] },
+};
+const TIMERS = { set: (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return t; }, clear: (t) => clearTimeout(t) };
 
 const errorMessage = (e) => (e && e.message) || String(e);
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -24,7 +37,9 @@ const str = (v) => (typeof v === 'string' ? v : '');
 class SignInActions {
   // `agenticWorks`: Agentic Works (src/extension.js); `post(m)`: to the page; `onChange()`: the state changed
   // `ghLogins()`: the accounts gh is signed in to (Agentic Works' own unless given)
-  constructor({ agenticWorks, vscode, post, onChange, log, deps = { startCodeCommand }, ghLogins }) {
+  // `label`: the page, in the log; `again`: Teams' and Jira's Sign In as on the Connections page (above); `reveal()`:
+  // the page a tool's sign-in prompt brings forward (else Agentic Works' choice); `timers`: { set(fn, ms), clear(id) }
+  constructor({ agenticWorks, vscode, post, onChange, log, deps = { startCodeCommand }, ghLogins, label = 'Get started', again = false, reveal, timers = TIMERS }) {
     this.agenticWorks = agenticWorks;
     this.vscode = vscode;
     this.post = post;
@@ -32,6 +47,12 @@ class SignInActions {
     this.log = log;
     this.deps = deps;
     this.ghLogins = ghLogins || (() => agenticWorks.ghLogins());
+    this.label = label;
+    this.again = again;
+    this.reveal = reveal;
+    this.timers = timers;
+    // again: the wait before a tool's sign-in, by section, while one runs
+    this.againWaits = { teams: null, jira: null };
     this.disposed = false;
     this.logins = [];
     // claude: how many subscription logins are out (perch.connectClaude.request answers only once one ends)
@@ -81,8 +102,8 @@ class SignInActions {
     const teamsSigned = this.ctx('chirp.signedIn');
     if (teamsSigned) this.waits.teams = false;
     const gwName = (c && c.gateway && c.gateway.name) || '';
-    // the code shows while the page's own sign-in waits on it, and goes once signed in or cancelled
-    const teamsCode = !teamsSigned && this.waits.teams && this.ctx('chirp.signInCodeWaiting') ? this.teamsCode : null;
+    // the code shows while the page's own sign-in waits on it (with `again`, any sign-in), and goes once signed in or cancelled
+    const teamsCode = !teamsSigned && (this.waits.teams || this.again) && this.ctx('chirp.signInCodeWaiting') ? this.teamsCode : null;
     const gh = this.agenticWorks.github ? this.agenticWorks.github.flow.state : null;
     const jira = this.vscode.workspace.getConfiguration('jira');
     const jiraFile = jira.get('signIn.tokenFile', '');
@@ -138,7 +159,7 @@ class SignInActions {
             const error = await run('jay.signInWith', { site: str(m.site), email: str(m.email), token: str(m.token) });
             reply = { type: 'jira', error: typeof error === 'string' && error ? error : null };
           } catch (err) {
-            this.log(`Get started: jiraForm: ${errorMessage(err)}`);
+            this.log(`${this.label}: jiraForm: ${errorMessage(err)}`);
             reply = notRunning;
           }
           post(reply);
@@ -159,13 +180,31 @@ class SignInActions {
         }
         case 'teamsCancel': if (this.running('teams')) await run('chirp.cancelSignIn'); break;
         case 'teamsSignIn': await this.teamsSignIn(); break;
-        case 'jiraSignIn': await this.agenticWorks.toolSignIn('jira', 'jay.signIn', { panel: false }); break;
+        case 'jiraSignIn':
+          if (this.again && this.rowFor('jira')) await this.signInAgain('jira');
+          else await this.agenticWorks.toolSignIn('jira', 'jay.signIn', { panel: false });
+          break;
         default: break;
       }
     } catch (err) {
-      this.log(`Get started: ${m.type}: ${errorMessage(err)}`);
+      this.log(`${this.label}: ${m.type}: ${errorMessage(err)}`);
     }
     return true;
+  }
+
+  // `again`'s Sign In (call 29): the part's own refresh first; then, if it is still signed out AGAIN_MS later, the
+  // tool's sign-in, even when its check passes (force). Pressed again while it waits, the same wait.
+  async signInAgain(section) {
+    const a = AGAIN[section];
+    if (this.againWaits[section]) return;
+    this.againWaits[section] = this.timers.set(() => {
+      this.againWaits[section] = null;
+      if (this.disposed || this.ctx(a.signedIn)) return;
+      Promise.resolve()
+        .then(() => this.agenticWorks.toolSignIn(section, a.fallback, { panel: false, args: a.args, force: true, reveal: this.reveal }))
+        .catch((err) => this.log(`${this.label}: ${section}: ${errorMessage(err)}`));
+    }, AGAIN_MS);
+    if (this.running(section)) await this.vscode.commands.executeCommand(a.refresh);
   }
 
   async agents(m, post, run) {
@@ -185,7 +224,7 @@ class SignInActions {
       const replies = await run('perch.connectClaude.request', m.request);
       reply = { type: 'agents', replies: Array.isArray(replies) ? replies : [], of };
     } catch (err) {
-      this.log(`Get started: agents: ${errorMessage(err)}`);
+      this.log(`${this.label}: agents: ${errorMessage(err)}`);
       reply = notRunning;
     } finally {
       if (waits) this.waits[waits]--;
@@ -230,11 +269,13 @@ class SignInActions {
 
   // ---- Teams
 
-  // With a tools row for teams.signIn.tokenFile, that row signs in in the page; else Teams' own sign-in in the
-  // browser, and the step waits until chirp.signedIn. chirp.signIn resolves quietly when the sign-in doesn't finish
-  // (cancelled, failed, offline, admin approval needed): then the waiting line goes and a short note says so.
+  // With a tools row for teams.signIn.tokenFile, that row signs in in the page (with `again`, Teams' refresh first);
+  // else Teams' own sign-in in the browser, and the step waits until chirp.signedIn. chirp.signIn resolves quietly when
+  // the sign-in doesn't finish (cancelled, failed, offline, admin approval needed): then the waiting line goes and a
+  // short note says so.
   async teamsSignIn() {
     const viaRow = !!this.rowFor('teams');
+    if (viaRow && this.again) { await this.signInAgain('teams'); return; }
     if (!viaRow) {
       this.waits.teams = true;
       this.notes.teams = '';
@@ -264,7 +305,7 @@ class SignInActions {
       this.teamsCode = ok ? { userCode: c.userCode, verificationUri: c.verificationUri } : null;
       if (this.teamsHelper && (!this.teamsCode || this.teamsCode.userCode !== this.teamsHelper.userCode)) this.stopTeamsHelper();
       this.onChange();
-    }, (err) => { if (gen === this.teamsCodeGen) { this.teamsCode = null; this.log(`Get started: the Teams code could not be read: ${errorMessage(err)}`); } });
+    }, (err) => { if (gen === this.teamsCodeGen) { this.teamsCode = null; this.log(`${this.label}: the Teams code could not be read: ${errorMessage(err)}`); } });
   }
 
   /**
@@ -283,7 +324,7 @@ class SignInActions {
     const run = this.deps.startCodeCommand([...c.teams.codeCommand, verificationUri], { env });
     const h = { userCode, stop: run.stop };
     this.teamsHelper = h;
-    this.log("Get started: Teams: the company's program opens Microsoft's sign-in code page");
+    this.log(`${this.label}: Teams: the company's program opens Microsoft's sign-in code page`);
     // not awaited: the program runs while the person signs in
     run.done.then((r) => this.teamsHelperEnded(h, r, verificationUri)).catch(() => { /* logged or nothing to do */ });
   }
@@ -291,7 +332,7 @@ class SignInActions {
   async teamsHelperEnded(h, r, verificationUri) {
     if (this.teamsHelper === h) this.teamsHelper = null;
     if (r.stopped || r.code === 0 || r.code === 2) return;
-    this.log(`Get started: Teams: the company's program for the code page ${r.error ? `could not be started (${r.error})` : `ended with ${r.signal || `code ${r.code}`}`}; Microsoft's page opens in the browser`);
+    this.log(`${this.label}: Teams: the company's program for the code page ${r.error ? `could not be started (${r.error})` : `ended with ${r.signal || `code ${r.code}`}`}; Microsoft's page opens in the browser`);
     if (this.disposed || !this.teamsCode || this.teamsCode.userCode !== h.userCode) return;
     try { await this.vscode.env.openExternal(this.vscode.Uri.parse(verificationUri)); } catch (_) { /* no browser: the code is on the clipboard */ }
   }
@@ -306,6 +347,7 @@ class SignInActions {
     this.disposed = true;
     this.stopTeamsHelper();
     clearTimeout(this.keyPollTimer); this.keyPollTimer = null;
+    for (const k of Object.keys(this.againWaits)) { if (this.againWaits[k]) this.timers.clear(this.againWaits[k]); this.againWaits[k] = null; }
   }
 }
 

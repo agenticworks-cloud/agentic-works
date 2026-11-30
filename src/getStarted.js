@@ -27,6 +27,7 @@ const { getStartedHtml } = require('./getStartedPage');
 const { stepDetails, httpsUrl } = require('./stepDetails');
 const { companyEmail, EMAIL_KEY } = require('./company');
 const { SignInActions } = require('./signInActions');
+const { CONNECTION_KEYS } = require('./connections');
 
 const VIEW_TYPE = 'agenticWorks.getStarted';
 const DONE_KEY = 'agenticWorks.getStarted.done';
@@ -85,7 +86,9 @@ class GetStarted {
     this.signIn = new SignInActions({ agenticWorks, vscode, post: (m) => this.post(m), onChange: () => this.refresh(), log,
       ghLogins: () => this.ghLogins() });
     this.subs = [];
+    // the parts' change signals are the Connections page's: each part's poll would draw this page again
     if (agenticWorks.contexts) this.subs.push(agenticWorks.contexts.onChange((key) => {
+      if (CONNECTION_KEYS.includes(key)) return;
       this.signIn.contextChanged(key);
       this.refresh();
     }));

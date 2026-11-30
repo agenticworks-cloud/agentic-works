@@ -1187,6 +1187,20 @@ test('openLink opens an https link in the browser; any other is ignored', async 
   await s.extension.deactivate();
 });
 
+test("a part's change signal (<prefix>.connection) is the Connections page's: Get started isn't drawn again for it", async () => {
+  const s = await pageSetup(null);
+  await s.stateOf();
+  const states = () => s.page.posted.filter((m) => m.type === 'state').length;
+  const before = states();
+  for (const key of ['perch.connection', 'jay.connection', 'chirp.connection', 'kestrel.connection', 'gannet.connection']) await s.run('setContext', key, 1);
+  await tick();
+  assert.strictEqual(states(), before, 'no state for them');
+  await s.run('setContext', 'jay.signedIn', true);
+  await tick();
+  assert.ok(states() > before, 'a sign-in still draws it again');
+  await s.extension.deactivate();
+});
+
 (async () => {
   let failed = 0;
   for (const { name, fn } of tests) {

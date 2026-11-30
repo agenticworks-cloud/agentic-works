@@ -93,6 +93,7 @@ const worst = (items) => items.reduce((w, x) => (w === null || rank(x.state) < r
 // ---- times
 
 const pad = (n) => String(n).padStart(2, '0');
+/** `09:12`, or `28 Nov 09:12` on another day than `now`'s: 24-hour, local time. */
 function clock(ms, now) {
   const d = new Date(ms);
   const t = new Date(now);
@@ -222,4 +223,4 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
   });
 }
 
-module.exports = { STATES, LINES, ACCOUNT_DOES, cleanAnswer, pageRows, asOfText };
+module.exports = { STATES, LINES, ACCOUNT_DOES, cleanAnswer, pageRows, asOfText, clock };
