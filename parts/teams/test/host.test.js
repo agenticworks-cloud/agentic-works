@@ -1446,6 +1446,16 @@ test('connectionState: offline, then back', async () => {
   assert.ok(back.since > off.since, 'since is when the new state began');
 });
 
+test('connectionState: before Microsoft has answered, the row is not checked yet and has stopped nothing', async () => {
+  const g = gate();
+  const world = { chats: [], fail: async () => { await g.p; } };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'unchecked');
+  assert.strictEqual(row.stopped, undefined, 'a connection not known to be lost has stopped nothing');
+  g.open(); await settle();
+});
+
 test('chirp.connection rises when the answer changes, and only then', async (tt) => {
   const clock = { offset: 0 };
   const real = Date.now;

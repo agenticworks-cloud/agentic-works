@@ -91,7 +91,7 @@ function activate(context, deps = {}) {
     else if (conn.asOf === null) state = 'unchecked';
     if (state !== conn.state) { conn.state = state; conn.since = Date.now(); }
     const row = { id: 'teams', state };
-    if (state === 'connected') { const a = accountRow(); if (a && a.username) row.who = a.username; } else row.stopped = STOPPED;
+    if (state === 'connected') { const a = accountRow(); if (a && a.username) row.who = a.username; } else if (state !== 'unchecked') row.stopped = STOPPED;
     if (reason) row.reason = reason;
     row.since = conn.since;
     if (conn.asOf !== null) row.asOf = conn.asOf;
