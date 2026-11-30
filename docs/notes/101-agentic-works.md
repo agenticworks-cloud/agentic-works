@@ -1059,7 +1059,10 @@ Built: the 0.1 branch; the plan's last commit: 6c40dd9. The plan
   working, how to get it back by hand, and forty gaps. In short: Jira, Confluence, Teams and Pull Requests try again
   by themselves once the network is back, and Repos doesn't; each view's ⟳ is its own way back; nothing shows every
   service's state at once. The worst gaps: a Claude tab whose process has ended stays at Working… for good, and a
-  Claude turn that failed says done.
+  Claude turn that failed says done. The same note holds a design, agreed from two mockups and not built: one page
+  for every connection, in Get started's look, that a view or a Claude tab links to when a connection has dropped
+  *(Sean, 2026-11-29: "do we want to have a single centralized page like the walk through page? for
+  reconnecting/troubleshooting?")*.
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with

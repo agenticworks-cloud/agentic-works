@@ -4,9 +4,14 @@ A survey, 2026-11-29, of main at a7292cb; nothing has been changed for it yet. F
 connects to: what happens today when the network goes or a sign-in stops working, how to get it back by hand, and the
 gaps. Each part's own notes hold its design; this note holds how the code behaves, so that a fix can start here.
 
+Then, the same day, a design: [one page for every connection](#design), like Get started, that the views and the
+Claude tabs link to when a connection has dropped. Sean agreed its ways in and its look from two mockups; the rest is
+marked as my calls, for him to check, and two questions are still his ([Still open](#design-open)). Nothing of it is
+built, and the gaps stay as they are until their own fixes, but for the three its flows need.
+
 | | |
 | --- | --- |
-| [Asked](#asked) | Sean's words |
+| [Asked](#asked) | Sean's words, in order |
 | [How it was surveyed](#method) | |
 | [In short](#summary) | Every service in one table, and whether there is an easy way to reconnect |
 | [Jira and Confluence](#jira) | |
@@ -17,6 +22,10 @@ gaps. Each part's own notes hold its design; this note holds how the code behave
 | [Get started and Connect Your Tools](#root) | And why there is no view of all services |
 | [Gaps](#gaps) | Forty, by area |
 | [Notes that disagree with the code](#notes) | |
+| [A page for every connection](#design) | The design: what it is for, the ways in, the page, the parts, a Claude tab |
+| [The flows](#design-flows) | Three diagrams |
+| [The builder's calls](#design-calls) | Every decision in the design that is not Sean's, for him to check |
+| [Still open, for Sean](#design-open) | The Teams tool Claude calls; who lists the cloud rows |
 | [Found on the way](#example-server) | The example company's server in `~/.claude.json` |
 
 <a id="asked"></a>
@@ -24,7 +33,23 @@ gaps. Each part's own notes hold its design; this note holds how the code behave
 ## Asked
 
 Sean, 2026-11-29: "now per service that needs connection, when a connection is lost, what's the behavior? do we have
-an easy way to reconnect?" Answered in chat; then "create a new doc under docs/notes with all these details".
+an easy way to reconnect?" Answered in chat; then "create a new doc under docs/notes with all these details". Then, for
+the design, in order:
+
+1. "i don't think we can fix these today. but, we have documented all these, right? then, let's discuss on this. do
+   we want to have a single centralized page like the walk through page? for reconnecting/troubleshooting?"
+2. Asked about the last time a connection dropped: "the teams was disconnected. the teams explorer showed connect
+   button"; then "i clicked the button and that made it work again. however, i'm wondering if we should have a link
+   that brings the centralized page where you can re-connect to teams. anohter concern is when the user tries to use
+   mcp server like "what's it about" with the central windows showing a chat. if the connection is gone like the
+   access token expires, that should somehow trigger showing up the central page"
+3. Shown a first mockup, the three ways in and a rough page, with the guesses marked: "looks good". Asked whether the
+   page should open by itself or the tab offer it: "tab offer it with a link".
+4. Asked what the page should tell you: "it will look similar to the [his company's] walk through page. later, we
+   will have handling gcloud, az or aws connections as well". Offered a look at how that page is built: "yes, read
+   notes/101 or 102".
+5. Shown a second mockup, the page in Get started's look with the step names of the company file installed on his
+   machine: "it looks good, update the doc with details".
 
 <a id="method"></a>
 
@@ -724,12 +749,389 @@ Paths start at `parts/teams/`.
 - parts/agents/docs/notes/110-features.md, line 175: the meter's "5xx → Retry" is a quick retry only while nothing is
   cached.
 
+<a id="design"></a>
+
+## A page for every connection (design)
+
+A design, 2026-11-29, from the conversation in [Asked](#asked). Sean agreed its ways in and its look from two
+mockups; what he didn't say is marked *(my call)*, and gathered in [The builder's calls](#design-calls); what only he
+can settle is in [Still open](#design-open). Paths start at the repo's root.
+
+<a id="design-why"></a>
+
+### What it is for
+
+Today a connection that drops is found, and brought back, in its own view: the Teams view showed its connect button,
+and that button brought Teams back *(Sean)*. Nothing shows every connection at once, Get started's ticks say only
+what was once done, and a Claude tab doesn't know when what it was asked about needs a connection that has gone
+([In short](#summary); gaps 9 to 11). The page is one place, like Get started, where each connection says how it is
+now and can be brought back, and where the views and the Claude tabs send you when one has dropped.
+
+### Goals, and what it is not
+
+- **Goals:**
+  - one page with every connection as it is now, each with its own way back, in Get started's look;
+  - a way to it from wherever a dropped connection shows: a view, a Claude tab, the Command Palette;
+  - room for the kinds of connection to come: gcloud, az and aws.
+- **Not:**
+  - the fixes of the [gaps](#gaps), but for the two its own flow needs: a Claude tab picking up a connection that is
+    back (gaps 3 and 11; [After a connection is back](#design-back)), and Repos noticing a sign-in made from the page
+    (gap 31). The page shows what the parts report; where a part says nothing today (gaps 15 and 21), its row can't
+    either until the part does ([What each part tells the page](#design-parts));
+  - a replacement for a view's own button: the Teams view's connect button stays *(Sean)*;
+  - a new Get started. Get started stays the first start's walkthrough, with its own ticks *(my call)*.
+- **What would make it a failure:**
+  - a page that opens by itself: a dropped connection offers the page and never takes the editor *(Sean: "tab offer
+    it with a link")*;
+  - a row that says connected when it isn't known: each row is checked when the page opens or comes to the front,
+    and the page says when it last checked *(my call)*;
+  - a secret on the page, or in the log: as Get started, a token, key or code goes to the part that needs it and
+    never back (note [101](101-agentic-works.md), "Secrets across the bridge").
+
+<a id="design-today"></a>
+
+### What it stands on
+
+- **Get started** (note 101, from "A Get started page of Agentic Works' own"): a webview editor tab, its host
+  `src/getStarted.js` and its page `src/getStartedPage.js`. One column of steps that open in place with their
+  controls, a details column beside them (`src/stepDetails.js`, `media/getstarted/*.md`), and the tools rows shared
+  with Connect Your Tools (`src/toolsRows.js`). Its controls reach the parts through request commands
+  (`perch.connectClaude.request`, `jay.signInWith`, `chirp.signIn` with `{ inPlace: true }`, `chirp.signInCode`).
+- **What the parts say today.** Get started learns that a part is signed in by watching the parts' `setContext`
+  calls: `kestrel.signedIn`, `perch.gatewayReady`, `perch.claudeConnected`, `chirp.signedIn`, `jay.signedIn`. They
+  say yes or no, and nothing else: no reason, no time, no "offline, retrying". Each part's own view knows more (this
+  note's sections on each).
+- **Connect Your Tools** checks a company tool and says "Not connected: <reason>" (`src/tools.js`); servers Claude
+  Code has from elsewhere aren't rows.
+- **A sign-in kept by another tool.** When `teams.signIn.tokenFile` or `jira.signIn.tokenFile` names a file that a
+  tool keeps, the part uses only that file (parts/teams/src/auth.js:103-104), and its own Sign In only reads the file
+  again. Bringing it back is that tool's sign-in, which Get started runs when the company file lists the tool as a
+  row whose `doneWhen` file is that file (note 101's table of steps; `toolSignIn`, `src/extension.js`:388-396).
+- **What a Claude tab knows.** What is in front is named by the part that shows it: a Teams conversation
+  (`chirp.activeConversationFile`), a Jira ticket (`jay.activeIssueFile`) or a Confluence page (`jay.activePageFile`)
+  is a file the part keeps for agents (parts/agents/src/extension.js:216-222). Those files stay as they were when the
+  part is signed out, with nothing in them to say so (parts/teams/src/mirror.js; gap 17). So in Sean's example, "what's
+  it about" with a Teams chat in front is answered from that file, not through a tool: a lost Teams sign-in fails
+  nothing, and the file is only out of date.
+- **A tab's tool servers.** A tab can ask its process how each of its tool servers is: connected, failed, needs-auth,
+  pending or disabled (parts/agents/src/claudeAgent.js:404-408; the SDK's `McpServerStatus`). A server that runs on
+  this machine and whose own token has expired probably still says connected, and only its tool's answer says it
+  couldn't sign in *(inferred)*. The SDK can start one server again in a running process (`reconnectMcpServer`).
+- **A tab's notes** can carry actions, shown as buttons, which run a host action or open a URL
+  (parts/agents/src/webview.js:1496-1499).
+
+<a id="design-ways"></a>
+
+### The ways in
+
+1. **From a view that has lost its connection.** Its own button stays, and beside it a link, **All connections…**,
+   opens the page *(Sean: "a link that brings the centralized page where you can re-connect to teams")*. The same
+   link is in every view that can lose its sign-in: Teams, Jira and Confluence, Repos, Pull Requests *(my guess,
+   agreed)*. A part runs as an extension of its own too, so its link shows only while Agentic Works' command is there
+   *(my call)*.
+2. **From a Claude tab,** when what was asked needs a connection that has gone. The tab's note says what happened and
+   links to the page; the page doesn't open by itself *(Sean)*. When it shows: [A Claude tab](#design-tab).
+3. **Any time:** **Agentic Works: Connections** in the Command Palette *(my guess, agreed)*.
+
+Each opens the one page (one at a time, like Get started), brought to the front if it is open, at the row it came for
+*(my call)*.
+
+<a id="design-page"></a>
+
+### The page
+
+```
+ Connections for <title>                          Checked 14:05  [Check all]
+ ✗ Sign in to Teams       Signed out: expired  |  Sign in to Teams
+     [Sign In to Teams]                        |  Now: signed out since 14:02; Teams tries its
+     the code · Copy code & open · Cancel      |       saved sign-in every 5 s
+ ✓ Sign in to GitHub      2 accounts, with gh  |  Why: Microsoft refused to renew it
+ ✓ Connect <gateway>      your key works       |  What it stopped: the Teams view's chats; a
+ ✓ Connect Jira and Confluence    signed in    |       Claude tab, at 14:04
+ ! Connect your tools     as of 09:12          |  What Sign In does: opens Microsoft's
+ ✓ Codex                  logged in            |       sign-in in your browser
+ · Google Cloud · Azure · AWS          (later) |
+```
+
+- **Its look** is Get started's *(Sean: "it will look similar to the [his company's] walk through page")*: an
+  editor tab, one column of rows, the details column beside them. With a company file it takes the file's `title`
+  and step names, as Get started does *(my call)*.
+- **Its rows** are Get started's sign-in steps, with their names and their controls in place: Sign in to GitHub,
+  Connect Claude (or the company's `steps.gateway`), Connect your tools (a row per company tool, as there), Sign in to
+  Teams, Connect Jira and Confluence. Codex, which has no step, gets one *(my guess, agreed)*. A part that is off has
+  no row, as on Get started. Get started's other steps (Talk to…, Search your code, Choose your parts) aren't
+  connections and have none *(my call)*.
+- **A part and the tool that keeps its sign-in** (Jira and a company `command` row, say) can disagree: the Jira part
+  signed out while the row's check still passes. The row then shows the part's state, with the tool's under it. Its
+  button is the part's own one-click way back first (Jira: Refresh, which signs in again with what is stored), then
+  the tool row's sign-in, run even when its check passes *(my call)*. Get started's Connect Jira is unchanged.
+- **The GitHub row** shows while Pull Requests or Repos is on. It covers gh's logins and the VS Code accounts Repos
+  uses, each with its own Sign In; a sign-in from the page refreshes both Pull Requests and Repos *(my call)*.
+- **Each row says how it is now** *(my guess, agreed)*, in one of: connected, with who (an account, a site); signed
+  out; offline, retrying; refused (a key or a login); can't reach (the gateway, off the VPN); not checked yet;
+  checking; waiting for a sign-in. With the part's reason when it gives one *(the words: my call)*.
+- **Open and closed:** a row that isn't connected is open, with its buttons and, while a sign-in waits, its code; a
+  connected row is closed, with its tick *(my guess, agreed)*. Any row can be opened.
+- **Checks:** when the page opens and each time it comes to the front, it asks every part how its rows are *(my
+  guess, agreed)*. A part answers from what it last heard from its service, and when, and asks the service again
+  only when that is older than its own poll; so bringing the page forward never runs a refresh command, starts a tool
+  server or rebuilds Repos' tree. **Check all** has every part ask its service now, each with a time limit. Each row
+  says when its part last heard ("as of 09:12"), and the page when it last asked *(my call)*.
+- **The details column,** for the row last opened: now (the state, and since when), why (the part's reason), what it
+  stopped (the view; a Claude tab, when one needed it), and what the button does *(my guess, agreed: the
+  troubleshooting half)*.
+- **A row a Claude tab needed** is picked out and open *(my guess, agreed)*.
+- **Get started is left as it is:** its ticks, and when it opens *(my call)*.
+
+<a id="design-parts"></a>
+
+### What each part tells the page
+
+For a row to say more than yes or no, the part that owns it answers, when asked: its state, the reason, since when,
+what it stopped, and which control brings it back. Through a request command of each part's, hidden from the
+palette, the pattern Get started already uses with the parts (note 101, "How the page reaches the parts' logic"),
+and a change signal, so an open page follows *(my call; the names and the shape are the builder's)*.
+
+- **Teams:** signed in (the account), signed out (with the Teams part's own words), offline or throttled.
+- **Jira and Confluence:** as Teams; and Confluence's "isn't available with this sign-in".
+- **GitHub:** gh's logins and the VS Code accounts Repos uses; whether Pull Requests' last round reached GitHub.
+- **Claude:** the backend, and its state: the subscription's login, an API key, Bedrock, or the gateway's key
+  (works, refused, can't reach).
+- **Codex:** its login, or a refused login.
+- **Your tools:** each row's state, as Connect Your Tools has it.
+
+Where a part only logs a failure today (Jira's and Teams' timeouts and most server errors, gaps 15 and 21), its row
+shows what the part does report until the part reports more *(my call)*.
+
+<a id="design-tab"></a>
+
+### A Claude tab
+
+The tab shows a note with the link in two cases *(my call, from Sean's example)*:
+
+- **The context is out of date.** A message is sent while what is in front comes from a part that is signed out: a
+  Teams conversation, a Jira ticket or a Confluence page. Since nothing fails in that case ([What it stands
+  on](#design-today)), the tab asks that part for its state as the message is sent, waiting a moment at most (about a
+  second; a part slower than that gives no note). The note comes before the answer: "Teams is signed out since
+  14:02, so this chat may be out of date." The message is still sent, and the agent answers from the file as it was.
+  With the file in front not attached (the tab's setting), there is no note. Codex tabs get this note too: a tab
+  names the file in front with its message on either backend (parts/agents/src/extension.js:1065).
+- **A tool couldn't sign in.** After a turn, for a server a tool call of that turn went to: its state is needs-auth
+  or failed, or its tool answered with an error whose words say a sign-in was refused or expired (a 401 or 403,
+  unauthorized, expired, sign in, log in). Which words each company tool uses is the builder's to find. Pending and
+  disabled don't count, nor a server the turn didn't call. In a Codex tab only the error's words count: Codex
+  reports each tool call's server and error (parts/agents/src/codexAgent.js:243-246), but no server states.
+
+One note per connection in a turn, whichever case or both (a Teams chat in front, and Claude calling a Teams tool,
+make one). The notes the tabs already show when a connection has gone (Claude's login, the gateway's key, Codex's
+login) get the link too *(my call)*.
+
+The note says what has gone and links to the page, at that row *(Sean: "tab offer it with a link")*. It is a link,
+not a button *(my call, from "with a link")*. Which row: a company tool's row by its id; a server whose token file is
+a part's (`teams.signIn.tokenFile`, `jira.signIn.tokenFile`), that part's row; any other server, a row of its own
+*(my call)*:
+
+- under Connect your tools (or under Claude's tools, without a company file), with what Claude Code says of it and
+  no sign-in of its own, since Agentic Works doesn't know how it signs in;
+- sent to the page by the tab when the note shows, so it is there before the link is clicked;
+- kept in the window's memory while a tab reports it: it goes when that tab reports it connected or closes, and on a
+  reload. With no tab open, it says how a tab last saw it, and when;
+- never for Agentic Works' own servers (the code search).
+
+A row is picked out only for the open that came from the tab.
+
+<a id="design-back"></a>
+
+### After a connection is back
+
+A tab picks it up from its next message, with no new tab *(my call)*:
+
+- **a tool server** is started again in the running process (the SDK's `reconnectMcpServer`), so the conversation and
+  its prompt cache go on;
+- **what lives in the process's environment** (the gateway's key) needs the process started again: after the turn,
+  keeping the conversation, as a backend switch does;
+- **the out-of-date context** needs nothing: the part writes its file again once it is back.
+
+The tab says so in one line: "Teams is back; this tab uses it from the next message."
+
+<a id="design-later"></a>
+
+### gcloud, az and aws, later
+
+*(Sean: "later, we will have handling gcloud, az or aws connections as well")*. Each is one more row: a check (is the
+CLI signed in, and as whom) and a sign-in (in the browser or a terminal), as a `command` tools row is today *(my
+guess, agreed)*. Who lists these rows, Agentic Works itself or the company file, is [still open](#design-open).
+
+<a id="design-who"></a>
+
+### Which part does what
+
+- **Agentic Works' root:** the page (its host and webview), **Agentic Works: Connections**, the rows' order and
+  look, the checks, the company file's words; built from Get started's pieces.
+- **Each part** (Teams, Jira, Repos, Pull Requests, Agents): its state when asked, and a change signal; its view's
+  link; its controls, as Get started already calls them. A part still never requires the root's `src/`; without
+  Agentic Works it shows no link.
+- **The Agents part:** the tab's note and link; the Claude and Codex rows' state.
+
+<a id="design-flows"></a>
+
+### The flows
+
+From the Teams view, signed out, through the page, to signed in again; and the sign-in cancelled or refused:
+
+```
+ You                         Teams view (Teams part)               Connections page (root)                   Microsoft
+  |                                     |                                     |                                     |
+  | [signed out: button and link]       |                                     |                                     |
+  |-- All connections… ---------------->|                                     |                                     |
+  |                                     |-- open, at Teams' row ------------->|                                     |
+  |                                     |<-- state? --------------------------|                                     |
+  |                                     |-- signed out; why; since; stopped ->|                                     |
+  |<-- the page: Teams' row open, its details beside it ----------------------|                                     |
+  |-- Sign In to Teams ------------------------------------------------------>|                                     |
+  |                                     |<-- sign in, in place ---------------|                                     |
+  |                                     | [a device code]                     |                                     |
+  |                                     |-- the code ------------------------>|                                     |
+  |<-- the code, Copy code & open --------------------------------------------|                                     |
+  |-- signs in, in the browser ------------------------------------------------------------------------------------>|
+  |                                     |<-- tokens ----------------------------------------------------------------|
+  |                                     |-- changed: signed in -------------->|                                     |
+  |<-- Teams' row ticks and closes -------------------------------------------|                                     |
+  |                                     | [cancelled, or refused]             |                                     |
+  |                                     |<-- state? --------------------------|                                     |
+  |                                     |-- not signed in; why -------------->|                                     |
+  |<-- the row stays open, with why ------------------------------------------|                                     |
+```
+
+Sean's example: "what's it about" in a Claude tab, with a Teams chat in front and Teams signed out:
+
+```
+ You                 Claude tab (Agents)             Teams part                  Claude Code      Connections (root)
+  |                           |                           |                           |                           |
+  | [a Teams chat in front]   |                           |                           |                           |
+  |-- what's it about ------->|                           |                           |                           |
+  |                           |-- state? ---------------->|                           |                           |
+  |                           |<-- signed out since 14:02 |                           |                           |
+  |<-- note: Teams is signed out, so this chat may be out of date · Open Connections  |                           |
+  |                           |-- the message; the file as context ------------------>|                           |
+  |                           |<-- the answer, from the file as it was ---------------|                           |
+  |<-- the answer, under the note                         |                           |                           |
+  |-- Open Connections ------>|                           |                           |                           |
+  |                           |-- open, at Teams' row, for this tab --------------------------------------------->|
+  |                           |                           |<-- state? --------------------------------------------|
+  |                           |                           |-- signed out; why; since; stopped ------------------->|
+  |<-- the page: Teams' row picked out, open ---------------------------------------------------------------------|
+```
+
+A tool that couldn't sign in, mid-turn: the failure that matters most, since nothing shows it today; and the tab
+picking the tool up again once its row is back:
+
+```
+ You                 Claude tab (Agents)             Claude Code                a tool server     Connections (root)
+  |                           |                           |                           |                           |
+  |-- a question ------------>|                           |                           |                           |
+  |                           |-- the message ----------->|                           |                           |
+  |                           |                           |-- a tool call ----------->|                           |
+  |                           |                           |<-- error: sign-in expired |                           |
+  |                           |<-- the answer, with the error                         |                           |
+  |                           |-- each server called? --->|                           |                           |
+  |                           |<-- needs-auth, failed … --|                           |                           |
+  |                           | [needs-auth or failed, or a sign-in error, for a server the turn called]          |
+  |                           |-- a row for the tool: why, since ------------------------------------------------>|
+  |<-- note: Claude's <tool> couldn't sign in · Open Connections                      |                           |
+  |                           | [the turn called no such server, or its error says nothing of a sign-in]          |
+  |<-- no note ---------------|                           |                           |                           |
+  |                           | [the next message, once the row is back]              |                           |
+  |                           |-- reconnect the server -->|                           |                           |
+  |                           |                           |-- starts it again ------->|                           |
+```
+
+Not drawn *(my calls)*:
+
+- **A sign-in already waiting,** begun from the Teams view or Get started: the row shows it waiting, with its code,
+  and its Sign In starts no second one (the Teams part doesn't: parts/teams/src/extension.js:261-266).
+- **The code expires** before the sign-in is done: the row stays open with that reason, and Sign In starts a new one.
+- **The page closed while a sign-in waits:** the sign-in goes on in the part; the page, opened again, shows it
+  waiting, or done.
+- **A part that is on but doesn't answer** (it failed to start, or hasn't yet): its row says "<part> isn't running",
+  with no button.
+
+<a id="design-needs"></a>
+
+### What it needs from the gaps
+
+Three gaps are fixed by the design itself, since its flows don't work without them: gaps 3 and 11 (a tab picks up a
+key or a tool server that is back: [After a connection is back](#design-back)), and gap 31 (a sign-in from the GitHub
+row refreshes Repos too). Gap 10's stale row is met on the page, not on Get started: the page checks when it comes to
+the front, and a row's sign-in runs even when its check passes ([The page](#design-page)).
+
+The page shows what the parts report, so other gaps make a row wrong until they are fixed: gaps 15 and 21 (silent
+timeouts and errors: a row stays connected while the part fails); gaps 1 and 2 (a Claude tab whose process has ended,
+or whose turn failed, says nothing a note could follow); gap 17 (the files agents read say nothing of a sign-out: the
+second flow asks the part instead). This is for ordering the work, not part of the design.
+
+<a id="design-calls"></a>
+
+### The builder's calls
+
+Every decision in the design that is not Sean's, for him to check:
+
+1. **A page of its own,** an editor tab titled Connections, one at a time; not a mode of Get started. Why: Get started
+   is the first start's walkthrough and keeps its ticks; this page is about now. If wrong: a second page to keep in
+   step with Get started's pieces.
+2. **Its heading** with a company file: "Connections for <title>", as Get started's "Get started with <title>".
+3. **The views' link** reads **All connections…** and shows only while Agentic Works' command is there.
+4. **The states** and their words, and **the time of the last check** on the page.
+5. **Get started's other steps** (Talk to…, Search your code, Choose your parts) have no row; Codex has one.
+6. **The mechanism:** a request command per part, hidden from the palette, and a change signal.
+7. **A Claude tab's two cases,** the out-of-date context among them, with the message still sent; one note per
+   connection in a turn; the existing login and key notes get the link too.
+8. **The note's link is a link,** not a button.
+9. **A server with no row** gets one under Connect your tools, with what Claude Code says and no sign-in of its own,
+   kept in the window's memory while a tab reports it.
+10. **Get started is left as it is.**
+11. **The checks:** a part answers from what it last heard unless that is older than its poll; only Check all asks
+    every service now. Why: bringing the page forward shouldn't run refreshes, start servers or rebuild Repos.
+12. **A part and its tool disagreeing:** the part's state shows, and its button is the part's own way back first,
+    then the tool's sign-in even when its check passes.
+13. **The GitHub row** covers gh and the VS Code accounts, and a sign-in from it refreshes Repos and Pull Requests.
+14. **What counts as a tool that couldn't sign in:** a server the turn called, needs-auth or failed, or a sign-in
+    error in its answer; pending and disabled don't. If wrong: notes for servers that never mattered to the turn.
+15. **Codex tabs** get both notes, the tool's from its error's words only, since Codex reports no server states.
+16. **A connection that is back** reaches an open tab at its next message: a tool server started again in the
+    process, a gateway key by starting the process again after the turn, keeping the conversation.
+17. **The cases not drawn** in [The flows](#design-flows): a sign-in already waiting, an expired code, the page
+    closed mid-wait, a part that doesn't answer.
+
+<a id="design-open"></a>
+
+### Still open, for Sean
+
+1. **Claude's own Teams tool.** With the company file this was designed against, the Teams part signs in with the
+   company's app, so the first flow holds. But the Teams tool Claude calls there is a server the company installs
+   outside Agentic Works, in `~/.claude.json`, with a sign-in of its own; the company file lists only the Jira tool.
+   So the page could show that server only as "a server with no row", with no sign-in. Should the company file list
+   it as a tools row (an `mcpTool` row with its login tool, and its `doneWhen` at its token file), as it lists Jira's?
+2. **The cloud rows** ([gcloud, az and aws, later](#design-later)): listed by Agentic Works itself, or by the
+   company file, as the tools are now?
+
 <a id="example-server"></a>
 
 ## Found on the way: the example company's server in ~/.claude.json
 
 On the machine this was surveyed on, `~/.claude.json` held a `docs` MCP server at `https://mcp.example.com/mcp`: the
 address of the docs server in the root's test fixture, test/fixtures/exampleCompany.js. Every Claude session there
-started with it failing (ENOTFOUND). How it got there isn't known: a test, or a run against the example company file,
-may have written to the real `~/.claude.json` rather than to a throwaway home. It is worth finding, since a test must
-never write there.
+started with it failing (ENOTFOUND). Sean had it removed the same day (`claude mcp remove docs -s user`). It came
+back twice, and was removed again each time (19:03, 19:12).
+
+**Why it comes back.** Each return came in a write that also carried the plugin-usage stamp of a Claude Code
+session's compaction (18:29:32 and 19:05:55, each a few milliseconds before that session's compaction record). Both
+sessions had started at about 17:15, before either removal, and other writes left the server out (19:06:55,
+19:12:27). So a session that started with the server can write it back, and the removal should hold once the
+sessions started before it have been restarted *(inferred: the backups in `~/.claude/backups/` show what each write
+changed, not which process wrote it)*.
+
+**How it first got there** isn't known. Not from the survey's own runs: the builder check only read the file, and
+the root's tests run Connect Your Tools with a throwaway home or a fake `Tools`. Perhaps a run against the example
+company file wrote to the real `~/.claude.json` rather than to a throwaway home. It is worth finding, since a test
+must never write there.
