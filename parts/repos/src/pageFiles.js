@@ -16,6 +16,8 @@ const esc = (x) => oneLine(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').repla
 const count = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
 const html = (h) => (typeof h === 'string' && h.trim() ? h : '');
 const objects = (list) => (Array.isArray(list) ? list.filter((x) => x && typeof x === 'object') : []);
+// people as the page lists them: a, b and c
+const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 /** A time GitHub gave, in ISO 8601; '' for what is no time. */
 const iso = (at) => { const t = Date.parse(at); return Number.isFinite(t) ? new Date(t).toISOString().replace('.000Z', 'Z') : ''; };
 
@@ -55,7 +57,8 @@ function createPageFiles({ dir = DEFAULT_DIR, fs = require('fs') } = {}) {
 
 /**
  * A commit's page (note 109, call 21) as Markdown: the title; its address, hash, branch, who and when, its PR and its
- * size; then the whole message as git keeps it, and the files the page lists, with how many more GitHub has.
+ * size; then its message, put back together as the headline, a blank line and the rest; and the files the page lists,
+ * with how many more GitHub has.
  */
 function commitText({ repo, branch, commit, pr }) {
   const c = commit || {};
@@ -82,8 +85,10 @@ function commitText({ repo, branch, commit, pr }) {
 
 /**
  * A PR's page (note 106, "The PR page") as Markdown, written from the page the tab drew, its HTML cleaned there
- * (clean.js): the title; its address, state, author and branches, size and commits; then the description, and a
- * section for each comment and review, with its comments on lines.
+ * (clean.js): the title; then a line for each thing the page shows, each only when it shows it (note 109, call 24):
+ * its address, state, author and branches, who merged it, when it was opened and last updated, its size and commits,
+ * the PRs panel's line, its checks, who asked for changes and who approved, and how many earlier comments are on
+ * GitHub alone; then the description, and a section for each comment and review, with its comments on lines.
  */
 function pullText({ repo, page }) {
   const p = page || {};
@@ -91,13 +96,43 @@ function pullText({ repo, page }) {
   const commits = count(p.commits && p.commits.total);
   const heads = (Array.isArray(p.commits && p.commits.headlines) ? p.commits.headlines : []).slice(0, 3).map(esc);
   const more = commits - heads.length;
+  const opened = iso(p.createdAt);
+  const updated = iso(p.updatedAt);
+  // the PRs panel's line in plain words, as the page writes it for a PR the panel does not track, with the extra the
+  // panel's row shows (unresolved comments, findings) for one it does; a merged or closed PR has none
+  const said = (p.line && p.line.text) || (p.tracked && p.tracked.text);
+  const extra = p.tracked && p.tracked.extraText;
+  // the checks, as the page counts them
+  const c = p.checks || {};
+  let checks = '';
+  if (count(c.total)) {
+    checks = `${count(c.passed)} of ${count(c.total)} passed`;
+    if (count(c.failed)) checks += `, ${count(c.failed)} failed`;
+    if (count(c.running)) checks += `, ${count(c.running)} running`;
+  }
+  // the reviews the page names: who asked for changes, and who approved
+  const reviewers = objects(p.reviewers);
+  const by = (s) => reviewers.filter((r) => r.state === s).map((r) => esc(r.login || 'ghost'));
+  const asked = by('CHANGES_REQUESTED');
+  const approved = by('APPROVED');
+  const reviews = [];
+  if (asked.length) reviews.push(`changes requested by ${names(asked)}`);
+  if (approved.length) reviews.push(`${names(approved)} approved`);
   const out = [
     `# PR #${esc(p.number)} in ${repo}: ${esc(p.title)}`, '',
     `- Address: https://github.com/${repo}/pull/${esc(p.number)}`,
     `- State: ${state}`,
     `- By: ${esc(p.author || 'ghost')}, into ${esc(p.base)} from ${esc(p.head)}`,
+    ...(p.mergedBy ? [`- Merged by: ${esc(p.mergedBy)}`] : []),
+    ...(opened ? [`- Opened: ${opened}`] : []),
+    ...(updated ? [`- Updated: ${updated}`] : []),
     `- Size: +${count(p.additions)} −${count(p.deletions)} in ${count(p.changedFiles)} ${count(p.changedFiles) === 1 ? 'file' : 'files'}`,
     `- Commits: ${commits}${heads.length ? ` (${heads.join(' · ')}${more > 0 ? ` · and ${more} more` : ''})` : ''}`,
+    ...(said ? [`- Status: ${esc(said)}${extra ? ` · ${esc(extra)}` : ''}`] : []),
+    ...(checks ? [`- Checks: ${checks}`] : []),
+    ...(reviews.length ? [`- Reviews: ${reviews.join(' · ')}`] : []),
+    // the timeline below is cut: the page says so, and so does the file
+    ...(count(p.earlier) ? [`- Earlier comments: ${count(p.earlier)} on GitHub, not in this file`] : []),
     '', '## Description', '', html(p.bodyHtml) || '(none)',
   ];
   for (const it of objects(p.timeline)) {

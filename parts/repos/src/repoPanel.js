@@ -185,14 +185,16 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 
   /**
    * A page just drawn, written for the chat from what was drawn (pageFiles.js), so nothing is asked again; past the
-   * reading's live(). A file that cannot be written leaves no page named.
+   * reading's live(). A commit's file is named from the hash GitHub gave, not the one asked for, which may be short,
+   * and only for what is a hash. A file that cannot be written leaves no page named.
    */
   function writePage(tab, want, body) {
     const commit = body.kind === 'commit';
+    const page = commit ? { kind: 'commit', sha: body.commit && body.commit.sha } : want;
     let file = null;
-    if (pages) {
+    if (pages && (!commit || isSha(page.sha))) {
       try {
-        file = pages.write(pageName(tab.repo, want), commit
+        file = pages.write(pageName(tab.repo, page), commit
           ? commitText({ repo: tab.repo, branch: body.branch, commit: body.commit, pr: body.pr }) : pullText({ repo: tab.repo, page: body.page }));
       } catch (_) { /* no file */ }
     }

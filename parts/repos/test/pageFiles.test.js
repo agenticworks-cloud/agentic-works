@@ -139,8 +139,13 @@ assert.strictEqual(pr, [
   '- Address: https://github.com/acme/widgets/pull/45',
   '- State: Open',
   '- By: lee, into main from token-cache',
+  '- Opened: 2026-11-27T09:00:00Z',
+  '- Updated: 2026-11-29T05:00:00Z',
   '- Size: +84 −12 in 5 files',
   '- Commits: 2 (Cache it · Test it)',
+  '- Status: changes requested',
+  '- Checks: 6 of 6 passed',
+  '- Reviews: changes requested by mina',
   '',
   '## Description',
   '',
@@ -169,9 +174,39 @@ assert.strictEqual(pr, [
   assert.ok(page({ commits: { headlines: ['Cache it', 'Test it', 'Fix it'], total: 5 } }).includes('- Commits: 5 (Cache it · Test it · Fix it · and 2 more)'));
   assert.ok(page({ commits: { headlines: [], total: 0 } }).includes('- Commits: 0'));
   assert.ok(page({ bodyHtml: '' }).join('\n').includes('## Description\n\n(none)\n'));
-  const odd = page({ title: 'Drop <script>alert(1)</script> & co', head: 'fix/"q"&<x>' }).join('\n');
+  const odd = page({
+    title: 'Drop <script>alert(1)</script> & co', head: 'fix/"q"&<x>', mergedBy: '<script>', line: { text: 'CI failed: <script>' },
+    reviewers: [{ login: '<script>', state: 'APPROVED' }],
+  }).join('\n');
   assert.ok(odd.startsWith('# PR #45 in acme/widgets: Drop &lt;script&gt;alert(1)&lt;/script&gt; &amp; co\n'), odd);
   assert.ok(odd.includes('\n- By: lee, into main from fix/"q"&amp;&lt;x&gt;\n'), odd);
+  assert.ok(odd.includes('\n- Status: CI failed: &lt;script&gt;\n'), odd);
   assert.ok(!/<script/i.test(odd), odd);
+}
+// a line for each other thing its page shows, and only when the page shows it (note 109, call 24): who merged it; when
+// it was opened and last updated; the PRs panel's line, in plain words, with the extra its row shows for a PR it
+// tracks; the checks; who asked for changes and who approved; and, the timeline being cut, how many earlier comments
+// are on GitHub alone
+{
+  const named = (o, name) => pullText({ repo: 'acme/widgets', page: { ...cleaned(PAGE), ...o } }).split('\n').filter((l) => l.startsWith(`- ${name}: `));
+  assert.deepStrictEqual(named({ state: 'MERGED', mergedBy: 'mina', line: null }, 'Merged by'), ['- Merged by: mina']);
+  assert.deepStrictEqual(named({}, 'Merged by'), [], 'open: nobody merged it');
+  assert.deepStrictEqual([named({}, 'Opened'), named({}, 'Updated')], [['- Opened: 2026-11-27T09:00:00Z'], ['- Updated: 2026-11-29T05:00:00Z']]);
+  assert.deepStrictEqual([named({ createdAt: null }, 'Opened'), named({ updatedAt: 'later' }, 'Updated')], [[], []], 'no time, no line');
+  assert.deepStrictEqual(named({ line: { text: 'can merge', dot: 'green' } }, 'Status'), ['- Status: can merge']);
+  assert.deepStrictEqual(named({
+    line: { text: 'can merge', dot: 'green' },
+    tracked: { text: 'merge', dot: 'green', actionKind: 'merge', extraText: '2 unresolved comments', busy: false, busyText: null, error: null },
+  }, 'Status'), ['- Status: can merge · 2 unresolved comments'], 'tracked by the PRs panel: its words as plain text, and its extra');
+  assert.deepStrictEqual(named({ state: 'MERGED', line: null }, 'Status'), [], 'merged or closed: the panel has no line for it');
+  assert.deepStrictEqual(named({ checks: { total: 6, passed: 3, failed: 1, running: 2 } }, 'Checks'), ['- Checks: 3 of 6 passed, 1 failed, 2 running']);
+  assert.deepStrictEqual([named({ checks: { total: 0, passed: 0, failed: 0, running: 0 } }, 'Checks'), named({ checks: null }, 'Checks')], [[], []], 'no checks');
+  assert.deepStrictEqual(named({ reviewers: [{ login: 'mina', state: 'CHANGES_REQUESTED' }, { login: 'lee', state: 'APPROVED' }] }, 'Reviews'),
+    ['- Reviews: changes requested by mina · lee approved']);
+  assert.deepStrictEqual(named({ reviewers: [{ login: 'mina', state: 'APPROVED' }, { login: 'lee', state: 'APPROVED' }] }, 'Reviews'), ['- Reviews: mina and lee approved']);
+  assert.deepStrictEqual([named({ reviewers: [] }, 'Reviews'), named({ reviewers: [{ login: 'mina', state: 'COMMENTED' }] }, 'Reviews')], [[], []],
+    'only a request for changes or an approval');
+  assert.deepStrictEqual(named({ earlier: 12 }, 'Earlier comments'), ['- Earlier comments: 12 on GitHub, not in this file']);
+  assert.deepStrictEqual(named({ earlier: 0 }, 'Earlier comments'), [], 'the whole timeline');
 }
 console.log('PAGE FILES OK');

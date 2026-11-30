@@ -1214,6 +1214,22 @@ async function until(what, ok) {
     inst.dispose(); p.dispose();
   }
 
+  // a commit asked for by a short hash: its file is named from the hash GitHub gave, by its first 12 as any commit's,
+  // so that one commit has one file. An answer whose hash is no hash is drawn, and names no file
+  {
+    const { inst, p } = await onDevelop({ pages });
+    gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha: SHA.startsWith(sha) ? SHA : sha });   // as GitHub answers a prefix
+    await send(p, { type: 'commit', sha: SHA.slice(0, 7) });
+    assert.deepStrictEqual([body(p).kind, body(p).commit.sha], ['commit', SHA]);
+    assert.deepStrictEqual(inst.activePageFile(), { path: path.join(PAGES, 'acme', 'widgets', `commit-${SHA.slice(0, 12)}.md`), label: 'commit' });
+    assert.strictEqual(fs.existsSync(path.join(PAGES, 'acme', 'widgets', `commit-${SHA.slice(0, 7)}.md`)), false);
+    gh.getCommit = async () => ({ ...COMMIT, sha: '../../x' });
+    await send(p, { type: 'commit', sha: COMMITS[1].sha });
+    assert.deepStrictEqual([body(p).kind, inst.activePageFile()], ['commit', null], 'no hash, no file');
+    assert.strictEqual(fs.existsSync(path.join(PAGES, 'acme', 'widgets', 'x.md')), false);
+    inst.dispose(); p.dispose();
+  }
+
   // a PR's page is named, written from the page drawn: GitHub's HTML as the tab cleaned it, and the PRs part asked once
   {
     const { inst, p } = await onDevelop({ pages });
@@ -1285,6 +1301,19 @@ async function until(what, ok) {
     p.dispose();
     assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 3], 'closed');
     inst.dispose();
+  }
+
+  // the part switched off with a page in front: the stop closes its tab, so the page is named no more, and the Agents
+  // part is told
+  {
+    const { inst, p } = await onDevelop({ pages });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+    const t = told.length;
+    inst.switchOff();
+    inst.dispose();
+    assert.ok(p.disposed, 'the stop closes the tab');
+    assert.deepStrictEqual([inst.activePageFile(), told.length], [null, t + 1]);
   }
 
   // after a reload: a tab VS Code brings back in front names its page; one brought back behind it takes nothing
