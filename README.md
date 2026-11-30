@@ -106,10 +106,10 @@ When the last step is done the side bar shows Repos. The page keeps the keyboard
 
 **Agentic Works: Connections**, also in the Command Palette, is the page to come back to when a connection has dropped.
 It shows a row for each connection of the parts that are on (GitHub, Claude, your tools, Teams, Jira and Confluence,
-Codex). A row says how that connection is now, why when it isn't connected, what it stopped, and what its Sign In
-does, and has its sign-in controls in place. **Check all** asks every service now, and the top line says when the page
-last checked. The Teams, Jira and Confluence, Pull Requests and Repos views link to it with **All connections…**
-while their connection is lost. Its design: [note 110](docs/notes/110-connections.md).
+Codex). A row says how that connection is now, why when it isn't connected, what it stopped when it is lost, and what
+its Sign In does, and has its sign-in controls in place. **Check all** asks every service now, and the top line says
+when the page last checked. The Teams, Jira and Confluence, Pull Requests and Repos views link to it with **All
+connections…** while their connection is lost. Its design: [note 110](docs/notes/110-connections.md).
 
 ## For a company's installer
 
