@@ -17,6 +17,11 @@ const test = (name, fn) => tests.push({ name, fn });
 const temps = [];
 process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
+// A home folder of its own: the real Connect Your Tools, started with the example company, registers its servers in
+// ~/.claude.json, and the engineer's own got a server at mcp.example.com that way (2026-12-01)
+process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-loader-home-'));
+temps.push(process.env.HOME);
+
 // The four folders and ids of the real parts; a fake part's activate/deactivate call into `fake.parts[id]`.
 const FOLDERS = { agents: ['agents', 'Agents (Claude Code and Codex)'], jira: ['jira', 'Jira & Confluence'], 'pull-requests': ['pullRequests', 'PRs'], teams: ['teams', 'Teams'] };
 const fake = { parts: {}, calls: [] };
