@@ -71,6 +71,21 @@ async function claudeWhere(api, id, dir) {
   return hit ? { dir } : {};
 }
 
+/** What a tab sent, without the IDE context block it adds after the message. */
+const withoutIde = (v) => String(v === undefined || v === null ? '' : v).split('<ide_context>')[0].trim();
+/**
+ * A Claude session's title from what the Agent SDK says of it (`summary`: the name, else the title Claude Code gives a
+ * session itself, else the first prompt), and whether it is a name the user gave. A name holding the context block a tab
+ * adds to what it sends is not one: /rename takes what follows it as the name, and a tab once added its block after a bare
+ * /rename, so the name was the block (2026-12-01). The record is then taken as having no name, which a named tab gives it
+ * again (syncTitle); every title is shown without the block, as a past message is (splitIde).
+ * @returns {{title: string, named: boolean}}
+ */
+function claudeTitle(s) {
+  const own = s.customTitle && !String(s.customTitle).includes('<ide_context>') ? s.customTitle : '';
+  return { title: cleanTitle(own || withoutIde(s.summary) || withoutIde(s.firstPrompt)), named: !!own };
+}
+
 /** @returns {Promise<object[]>} sessions of this directory, newest first */
 async function listClaude({ dir, limit = 100, sdk, claudeHome } = {}) {
   const api = sdk || await claudeSdk();
@@ -78,16 +93,16 @@ async function listClaude({ dir, limit = 100, sdk, claudeHome } = {}) {
   const out = [];
   const find = claudeFiles(claudeHome);
   for (const s of got || []) {
-    const title = cleanTitle(s.customTitle || s.summary || s.firstPrompt);
+    const { title, named } = claudeTitle(s);
     if (!s.sessionId || !title) continue;
-    out.push({ kind: 'claude', id: s.sessionId, title, named: !!s.customTitle, updatedAt: Number(s.lastModified) || 0, file: find(s.sessionId, s.cwd || dir) });
+    out.push({ kind: 'claude', id: s.sessionId, title, named, updatedAt: Number(s.lastModified) || 0, file: find(s.sessionId, s.cwd || dir) });
   }
   return out;
 }
 
 /**
  * One Claude session's title as Claude Code's record has it now: the user's name for it, else the title Claude Code gives a
- * session itself as the conversation goes on, else the first prompt. Null when there is no record yet.
+ * session itself as the conversation goes on, else the first prompt (claudeTitle). Null when there is no record yet.
  * @returns {Promise<{title: string, named: boolean}|null>}
  */
 async function titleOfClaude(id, { dir, sdk } = {}) {
@@ -95,8 +110,8 @@ async function titleOfClaude(id, { dir, sdk } = {}) {
   if (typeof api.getSessionInfo !== 'function') return null;
   // from the tab's folder, else from no folder (claudeWhere)
   const s = (dir ? await api.getSessionInfo(id, { dir }) : null) || await api.getSessionInfo(id, undefined);
-  const title = s ? cleanTitle(s.customTitle || s.summary || s.firstPrompt) : '';
-  return title ? { title, named: !!s.customTitle } : null;
+  const t = s ? claudeTitle(s) : null;
+  return t && t.title ? t : null;
 }
 
 async function renameClaude(id, title, { dir, sdk } = {}) {

@@ -204,6 +204,27 @@ function rollout(home, day, id, lines, mtime) {
     assert.strictEqual(await S.titleOf('claude', 'c-gone', { dir: '/u', sdk: moved }), null);
     await assert.rejects(S.renameSession('claude', 'c-gone', 'x', { dir: '/u', sdk: moved }), /not found/, 'no record anywhere: the SDK\'s own failure');
   }
+  // a name that holds the context block a tab adds to what it sends. Claude Code's /rename takes what follows it as the
+  // name, and a tab added its block after a bare /rename (Sean, 2026-12-01: the "tenant isolation" tab), so the record's
+  // name was the block. Such a name is not the user's: the title is the record's without the block, and a named tab gives
+  // its record its name again (syncTitle). A first prompt is shown without the block too.
+  {
+    const BLOCK = '<ide_context>\nActive file: notes/x.md (markdown)\nCursor: line 10\n</ide_context>';
+    const FLAT = 'auth work <ide_context> Active file: notes/x.md (markdown) Cursor: line 10 </ide_context>';   // newer Claude Code makes a name one line
+    const rows = {
+      'c-block': { customTitle: BLOCK, summary: BLOCK, firstPrompt: 'let\'s pick up the import\n\n' + BLOCK },
+      'c-after': { customTitle: FLAT, summary: FLAT, firstPrompt: 'hi' },
+      'c-clean': { customTitle: 'auth work', summary: 'auth work', firstPrompt: 'hi\n\n' + BLOCK },
+      'c-first': { summary: 'fix the import\n\n' + BLOCK, firstPrompt: 'fix the import\n\n' + BLOCK },
+    };
+    const sdk = {
+      getSessionInfo: async (id) => rows[id] && Object.assign({ sessionId: id }, rows[id]),
+      listSessions: async () => Object.keys(rows).map((id) => Object.assign({ sessionId: id, lastModified: NOW }, rows[id])),
+    };
+    const want = { 'c-block': ['let\'s pick up the import', false], 'c-after': ['auth work', false], 'c-clean': ['auth work', true], 'c-first': ['fix the import', false] };
+    for (const id of Object.keys(rows)) assert.deepStrictEqual(await S.titleOf('claude', id, { dir: '/w', sdk }), { title: want[id][0], named: want[id][1] }, id);
+    assert.deepStrictEqual((await S.listClaude({ dir: '/w', sdk, claudeHome: mk() })).map((r) => [r.id, r.title, r.named]), Object.keys(rows).map((id) => [id, ...want[id]]), 'the list says the same');
+  }
   // phase found beyond the shown transcript: the phase is the whole record's, read before the cut
   {
     const many = [A([{ type: 'tool_use', id: 'sk', name: 'Skill', input: { skill: 'x:writing-plans' } }]), U([{ type: 'tool_result', tool_use_id: 'sk', content: 'Launching skill', is_error: false }])];

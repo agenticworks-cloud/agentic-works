@@ -1,8 +1,9 @@
 # 103 — Perch: changes from 2026-11-28
 
-Built, 2026-11-28, on a branch cut from 1.1.11. Two changes came on 2026-12-01: a card Claude Code takes back, built
-on `fix/dropped-card`, cut from 1.1.27 and released in 1.1.28; and a session that moved into a worktree, built on
-`fix/relocated-session`, cut from 1.1.28 and released in 1.1.29. Perch is the Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
+Built, 2026-11-28, on a branch cut from 1.1.11. Three changes came on 2026-12-01: a card Claude Code takes back, built
+on `fix/dropped-card`, cut from 1.1.27 and released in 1.1.28; a session that moved into a worktree, built on
+`fix/relocated-session`, cut from 1.1.28 and released in 1.1.29; and a session named with a tab's IDE context, built
+on `fix/rename-ide-context`, cut from 1.1.29. Perch is the Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
 before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
 was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
 [104](104-gannet.md).
@@ -15,6 +16,7 @@ was asked, what was built and why, what was measured, and what is still open. Ga
 | [A file shown rendered is the active file](#rendered) | Not for itself: it follows from "i want it to show up as mark up by default" | `watchEditors`, `ideContext` in `src/extension.js` |
 | [A card Claude Code takes back is settled](#taken) | 2026-12-01: "why do i have dot in the tab title? the session has no question to answer" | `_ask` in `src/claudeAgent.js`, `takeBack` in `src/extension.js`, `taken_back` in `src/webview.js` |
 | [A session that moved into a worktree loads after a restart](#moved) | 2026-12-01: "when the sessin name has slash, it does not load up properly on restart of works" | `claudeWhere` in `src/sessionStore.js` |
+| [Claude Code's own commands go as typed, and IDE context is no name](#renamed) | 2026-12-01: not asked; found in a session's record, and built on his "yes" | `builtinCommand` in `src/models.js`, `send` in `src/extension.js`, `claudeTitle` in `src/sessionStore.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
@@ -253,6 +255,57 @@ stand-in for the SDK finds a session from a folder only under that folder. A mov
 rename, fork and delete are found from the tab's folder, and a session found from the tab's folder is still asked from
 there. Without `claudeWhere`, the moved session's transcript comes back empty.
 
+<a id="renamed"></a>
+
+## Claude Code's own commands go as typed, and IDE context is no name
+
+Not asked: found *(2026-12-01)* while looking into the session above. One of Sean's tabs on a remote machine was
+called "tenant isolation", but the name in Claude Code's record of the session was the tab's IDE context block:
+`<ide_context>`, the note he had open, `Cursor: line 10`, `</ide_context>`. The list of past sessions, and Claude
+Code's own `/resume`, showed the block. Told what it was, he said "yes" to both changes below.
+
+**What was wrong.** A tab adds its IDE context block after each message it sends, a slash command too. Claude Code's
+own commands take what follows the name as their argument, and `/rename` makes it the session's name. On 2026-11-06,
+a minute after a message about that work, a bare `/rename` went from the tab, and the block became the name. Nothing
+showed in the chat: Claude Code runs `/rename` itself, with no turn of the model. The record has the new name and a
+message queued that minute, but not what was typed, which that Claude Code (2.1.317) did not record. The tab never
+sends `/rename` on its own, and the name is the block with nothing before it, which only a bare `/rename` gives.
+
+A running Claude Code writes its session's name again after every turn, so the block stayed. The tab leaves alone a
+record named elsewhere since (`syncTitle`; *Persistence* in
+[note 108](../../parts/agents/docs/notes/104-architecture.md#n108)). The block looked like such a name, so the tab
+never gave the record its own again.
+
+**What was built.**
+
+- A message that starts with one of Claude Code's own commands goes as typed: no IDE context, and no file in its tag
+  (`send` in `src/extension.js`). Claude Code's command list marks its own (`builtin`) and gives their other names
+  (`aliases`). `normalizeCommands` in `src/models.js` keeps both, and of two rows with one name keeps Claude Code's,
+  as that is the one `/name` runs. `builtinCommand` reads them: a typed alias counts as the command it names, unless
+  a command has it as its own name. A skill started by its slash command still gets the context, as a message does.
+  A list that marks none, before it has come or from a Claude Code that does not mark them, cannot tell the two
+  apart, and then no slash command gets the context *(builder's call: a skill loses little without it, and one of
+  Claude Code's commands can do harm with it)*. Claude tabs only.
+- A name that holds the block is not taken for the user's (`claudeTitle` in `src/sessionStore.js`). The record counts
+  as having no name, so a named tab gives it its own again when a turn ends or the list is shown (`syncTitle`). Its
+  title is the record's without the block, else the first prompt. Every title is read without the block now, as a
+  past message is: a first prompt a tab sent ended with it.
+
+**Measured.** 2026-12-01.
+
+| Where | What came |
+| --- | --- |
+| The record on the remote machine | 1104 name entries: "tenant isolation" until 17:55 UTC on 2026-11-06, the block since. That minute, one message queued and no turn. No other session there or on this machine has such a name |
+| A sandbox through `ClaudeAgent` on Claude Code 2.1.321 (Agent SDK 0.3.321), Haiku, before the change | A bare `/rename` with the block after it: the name was the block, made one line. `/rename my tab name` with it: `my tab name <ide_context> …` |
+| The same, through the branch's code | Claude Code's list held 60 commands, 43 marked as its own. `rename`, `compact`, `model`, `clear`, and `review` (another name of `code-review`) counted as its own; `brainstorming`, the short name of a plugin's skill, did not. After a bare `/rename` with the block, the title read was the first prompt, and not a name. The name given through the process was still there a turn later, and `/rename auth work`, as typed, named the session "auth work" |
+
+**Tests.** `test/models.test.js`: the block that begins "Claude Code marks its own commands". `test/host.test.js`:
+the block that begins "Claude Code's own commands take what follows them". There, `/rename`, `/rename auth work` and
+an alias go as typed; a skill's command and a message carry the context; and a list that marks none gives it to no
+command. `test/sessionStore.test.js`: the block that begins "a name that holds the context block", with the name as
+Claude Code 2.1.317 kept it and as 2.1.321 makes it, one line. That a named tab writes its name back to a record
+with no user's name was tested already, in `test/host.test.js` (the "works" tab).
+
 <a id="stop"></a>
 
 ## What Stop stops
@@ -282,6 +335,8 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
 | **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
 | **A session that moved into a worktree is not in its folder's list of past sessions** | The list is the folder's records and its repository's worktrees', as the Agent SDK gives it, and as Claude Code's own list has it. The session [above](#moved) is listed from the repository's folder only (2026-12-01). An open tab on it is not affected |
 | **A restarted tab on a moved session has not run in a VS Code window** | The lookup ran against the real Agent SDK and Claude Code's real records, from the folder a tab asks from, but not through a reloaded window |
+| **A command going as typed has not run in a VS Code window** | The send is tested against a stand-in for VS Code. The command list, the title read and the name given again ran against the real Claude Code ([above](#renamed)) |
+| **The session on the remote machine still has the block for its name** | Until a release with this runs there. Then its tab gives the record its name at the tab's next turn, or when the list is shown. Renaming the tab, even to the same name, does it now |
 
 ## Verification
 
@@ -291,6 +346,8 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
   under [its own Measured](#taken).
 - 2026-12-01, for a session that moved into a worktree: the same, on the branch cut from 1.1.28; the runs are under
   [its Measured](#moved).
+- 2026-12-01, for Claude Code's own commands and IDE context as a name: the same, on the branch cut from 1.1.29; the
+  runs are under [its Measured](#renamed).
 
 ## Where the rest is
 
@@ -298,9 +355,9 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
   [107](../../parts/agents/docs/notes/104-architecture.md#n107) and
   [108](../../parts/agents/docs/notes/104-architecture.md#n108). Perch's own notes were changed only where they
   would otherwise be wrong: there, the `stop`, `permission` and `question` rows, new `open` and `taken_back` rows,
-  a sentence on the dock and the Claude agent's Stop, a bullet under *IDE context*, and a paragraph under
-  *Persistence*; the tab's sketch in
+  a sentence on the dock and the Claude agent's Stop, two bullets under *IDE context*, and a paragraph and a sentence
+  under *Persistence*; the tab's sketch in
   [note 401](../../parts/agents/docs/notes/401-perch-tab-ui.md); and a row of open work in
   [note 116](../../parts/agents/docs/notes/114-quality-and-open-work.md#n116).
 - How to use it: [parts/agents/README.md](../../parts/agents/README.md), *Permissions*, *Queueing* and
-  *IDE context*, the tab's `●` under *Where tabs live*, and *Sessions across reloads*.
+  *IDE context*, the tab's `●` under *Where tabs live*, *Sessions across reloads*, and *Names and past sessions*.

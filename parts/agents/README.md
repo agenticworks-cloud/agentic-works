@@ -264,7 +264,9 @@ and writes a name where that agent keeps names: for Claude, in the
 session's file under `~/.claude/projects/`, through the Agent SDK, which
 is where Claude Code's own `/rename` writes; for Codex, as a line added to
 `~/.codex/session_index.jsonl`. So a session named in Claude Code has that
-name here, and the reverse. A tab named before its first message has no
+name here, and the reverse. A name that is a tab's IDE context, left by a
+`/rename` an earlier version sent with it, is not taken for a name: a tab
+you have named gives the session its name again. A tab named before its first message has no
 record yet; its name is written when its first turn ends.
 
 Tabs do not share history. **Hand off** (`Agents: Hand Off Last Answer to
@@ -621,6 +623,10 @@ the active file and, if there is one, the selection with its line numbers,
 as the vendors' own panels do. The transcript shows your message with a
 small tag, the file's name and the lines if any, not the attachment itself. The context is read when you
 write the message, so a queued message keeps the file that was open then.
+A message that starts with one of Claude Code's own commands, such as
+`/rename` or `/compact`, goes as you typed it, without the context: those
+commands take what follows them as their argument. A skill you start with
+its slash command gets the context, as a message does.
 A Perch tab in the editor area takes the focus while you type, so the
 file attached is the one last focused, as long as it is still open on
 screen; the tag on your message says which. A file shown some other way
