@@ -41,12 +41,14 @@ const CSS = `
   .ws.naming:hover { background: none; }
   input.name { flex: 1; min-width: 0; height: 18px; box-sizing: border-box; font: inherit; color: var(--vscode-input-foreground);
     background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); outline: none; padding: 0 3px; user-select: text; }
-  .ws.pick { padding-left: 46px; }
+  .ws.pick { padding-left: 66px; }
   .ws.pick.sel { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
   .ws.pick.sel .desc { color: inherit; opacity: 0.8; }
   .ws .lic.dim { color: var(--vscode-descriptionForeground); opacity: 0.8; }
   .ws.pick.sel .lic.dim { color: inherit; }
-  .ws.more { padding-left: 40px; cursor: default; }
+  .ws.more { padding-left: 60px; cursor: default; }
+  .ws .keep .hov { display: none; }   /* Delete… on a workspace's line: on hover only */
+  .ws:hover .keep .hov { display: inline-flex; }
   .ws.more:hover { background: none; }
   input.name::placeholder { color: var(--vscode-input-placeholderForeground); }
   .hint { margin: 0 4px 2px 46px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }

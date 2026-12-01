@@ -503,7 +503,7 @@ GITHUB                               [+ account] [⟳]
   - **The folders already there are listed** under the name box, so you see what the directory holds before naming
     a new one *(Sean, 2026-12-01: "can we show the list of folder and allow entering new folder? so that the user
     knows what folder are already there?")*. Each row is a folder of the directory, dot folders left out: a clone
-    with the cat and its repo (`c3-e/c3securitytools`), one recorded under an owner with the dim cat and `not on
+    with the cat and its repo (`acme/devsecops`), one recorded under an owner with the dim cat and `not on
     GitHub yet · <owner>`, a plain one with the folder icon. Typing narrows the list to the names that hold what is
     typed, any case: the one named exactly first, then those it starts, then the rest; at most 10, with `N more: type
     to narrow` under them. Down and Up move through the list (Up from the first goes back to the name); Enter or a
@@ -614,6 +614,47 @@ Calls made while building it *(builder's calls)*:
 - The extension checks the typed name each time it changes (the page asks, the extension answers); an answer for a
   name no longer in the box is dropped. A command call without a name still asks in VS Code's input box.
 - ⟳ rescans every listed workspace for clones, so one made by hand since VS Code started shows without a reload.
+
+## A workspace's tree and Delete… (0.5.x)
+
+Sean, 2026-12-01: "i don't think i use folderd under isec on the jupyter pod any more. i use the git repos directly
+under the home directory. however, atm with my repos explorer, there's no way to delete the isec folder or a folder
+under isec folder, in the workspaces, each workspace, we can make it as tree structure? by default collaped? then on
+each node, we can add delete that deletes the folder/file, right?" And: "we prob need a confirmation dialog for the
+deletion act regardless if the folder holds changes that are not pushed or not. hopefully, the user will delete only
+the ~/isec/[a repo] instead of ~/isec."
+
+### What it is
+
+- Each workspace line gets an arrow after its ✕; a click on the line opens its tree, closed at first. The rows are
+  the GitHub tree's disk rows (folders first, any case, hidden ones too), indented under the workspace's arrow. A
+  folder with `.git` shows the cat, its origin's repo and `N changed` (from `git status`).
+- **Delete…**: a bin on hover on each row of the tree and on the workspace line (not on the home folder, nor a
+  missing one), and on a row's right-click menu. ✕ stays **Remove from List**, which deletes nothing.
+- It always asks, in VS Code's modal warning (`Delete ~/isec/research?`, one **Delete** button, Cancel). The lines
+  under the title say, in order: where it goes (to the Trash locally; "deleted for good" in a remote window, which has
+  no trash); a link is only the link; ⚠ each repo in it with uncommitted files or commits no remote branch has; ⚠ any
+  repo git could not answer for; then for one clean clone "A clone of X; nothing in it is uncommitted or unpushed",
+  else its size and repo count; and for a workspace, that it also leaves the list.
+- After it: a workspace leaves the list; New Folder records inside it are forgotten; checkouts gone from disk are
+  dropped; window folders inside it are taken out of the window; the sidebar redraws.
+
+### Rules
+
+- Only inside a listed workspace directory, or one itself (the page's message is checked by the sidebar, the path
+  again by the command). Never the home folder or a folder holding it; never a folder holding this extension or
+  `process.execPath` (the VS Code server on a remote machine); nothing not there.
+- The Trash failing is an error; it does not fall back to deleting for good.
+- git is read only: `git --no-optional-locks status --porcelain` and `rev-list --count --branches --not --remotes`.
+  Repos are looked for three folders down, not in `node_modules`, links not followed. The size walk stops after
+  300,000 entries or 3 s and says "over".
+
+Calls made while building it *(builder's calls)*:
+
+- The workspace tree's ids are `w:<path>/…`; the sidebar makes the root node when the page first asks for it, for a
+  listed directory only.
+- A workspace line's bin sits left of New Folder and shows on hover only, so the line looks as it did.
+- "Unpushed" counts commits on any local branch that no remote-tracking branch has, so a branch never pushed counts.
 
 ## Checkout
 

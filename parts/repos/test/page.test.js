@@ -78,9 +78,36 @@ assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
     assert.ok(!row.includes('<span class="acts">'), 'no hover buttons at the end any more');
   }
   assert.ok(rows[0].indexOf(P.ICONS.folder) < rows[0].indexOf('data-act="newFolder"'), 'New Folder stays at the end');
-  assert.ok(/^ add"[^>]*><span class="lead"><\/span><span class="lic">/.test(rows[2]), 'Add Workspace… lines up: ' + rows[2]);
+  assert.ok(/^ add"[^>]*><span class="lead"><\/span><span class="tw"><\/span><span class="lic">/.test(rows[2]), 'Add Workspace… lines up: ' + rows[2]);
   const named = P.workspacesHtml([{ path: '/git', label: '/git', missing: false }], { path: '/git', name: 'widgets' });
-  assert.ok(/<div class="ws naming"><span class="lead"><\/span><span class="lic">/.test(named), 'the name box lines up');
+  assert.ok(/<div class="ws naming"><span class="lead"><\/span><span class="tw"><\/span><span class="lic">/.test(named), 'the name box lines up');
+}
+// each workspace is a tree of its folders and files, closed at first, each row with Delete… (Sean, 2026-12-01: "each
+// workspace, we can make it as tree structure? by default collaped? then on each node, we can add delete")
+{
+  const items = [{ path: '/h/isec', label: '~/isec', missing: false, deletable: true }, { path: '/h', label: '~', missing: false, deletable: false }, { path: '/old', label: '~/old', missing: true, deletable: false }];
+  const closed = P.workspacesHtml(items);
+  assert.strictEqual((closed.match(/<span class="chev">/g) || []).length, 2, 'an arrow on each live one, closed');
+  assert.ok(closed.includes('aria-expanded="false"'));
+  assert.ok(!closed.includes('class="row'), 'no rows until opened');
+  assert.strictEqual((closed.match(/data-act="delete"/g) || []).length, 1, 'the bin: not on the home folder, not on a missing one');
+  assert.ok(closed.includes(`<button class="act hov" data-act="delete" title="Delete…">${P.ICONS.trash}</button>`), 'on hover');
+  assert.ok(closed.indexOf('data-act="remove"') < closed.indexOf('class="chev"'), 'Remove still leads; the arrow after it');
+  const id = P.WS + '/h/isec';
+  assert.ok(P.workspacesHtml(items, null, {}, { open: new Set([id]), kids: new Map(), loading: new Set() }).includes('Loading…'), 'while its rows come');
+  assert.ok(P.workspacesHtml(items, null, {}, { open: new Set([id]), kids: new Map([[id, []]]), loading: new Set() }).includes('Empty'));
+  const kids = new Map([[id, [
+    { id: id + '/d:research', label: 'research', description: '5 changed', hasChildren: true, contextValue: 'ws-dir' },
+    { id: id + '/d:a.txt', label: 'a.txt', hasChildren: false, contextValue: 'ws-file', icon: { id: 'file' } },
+  ]], [id + '/d:research', [{ id: id + '/d:research/d:x', label: 'x', hasChildren: false, contextValue: 'ws-file' }]]]);
+  const open = P.workspacesHtml(items, null, {}, { open: new Set([id, id + '/d:research']), kids, loading: new Set() });
+  assert.ok(open.includes('<span class="chev open">'), 'its arrow open');
+  assert.strictEqual((open.match(/class="row"/g) || []).length, 3, 'its rows, and an open folder\'s');
+  assert.strictEqual((open.match(/<button class="act" data-act="delete" title="Delete…">/g) || []).length, 3, 'Delete… on each row');
+  assert.ok(open.includes('padding-left: 32px') && open.includes('padding-left: 40px'), 'indented under the workspace\'s arrow');
+  assert.ok(open.indexOf('data-path="/h/isec"') < open.indexOf('research') && open.indexOf('a.txt') < open.indexOf('data-path="/h"'), 'under its own row');
+  assert.ok(open.includes('"viewItem":"ws-dir"') || open.includes('&quot;viewItem&quot;:&quot;ws-dir&quot;'), 'the right-click menu knows the row');
+  assert.ok(!P.rowHtml({ id: 'o:x', label: 'x', contextValue: 'owner', hasChildren: true }, 0).includes('data-act="delete"'), 'not on GitHub rows');
 }
 // the name is typed in place: an input under its workspace row, the check's message under it
 const two = [{ path: '/git', label: '/git', missing: false, reveal: true }, { path: '/w', label: '~/w', missing: false, reveal: true }];
@@ -106,11 +133,11 @@ assert.ok(P.workspacesHtml(two, { path: '/git', name: 'n', step: 'owner', owners
 // the folders already there are listed under the name box, to pick one instead (Sean, 2026-12-01: "show the list of
 // folder and allow entering new folder, so that the user knows what folder are already there")
 {
-  const fl = [{ name: 'agent', kind: 'plain' }, { name: 'c3securitytools', kind: 'clone', full: 'c3-e/c3securitytools' },
+  const fl = [{ name: 'agent', kind: 'plain' }, { name: 'devsecops', kind: 'clone', full: 'acme/devsecops' },
     { name: 'notes', kind: 'recorded', owner: 'co-e' }, { name: 'sec', kind: 'plain' }, { name: 'Tools', kind: 'clone', full: 'seanahn/tools' }];
   // what is typed narrows them, any case: the folder named exactly first, then those it starts, then the rest
-  assert.deepStrictEqual(P.folderMatches(fl, '').shown.map((f) => f.name), ['agent', 'c3securitytools', 'notes', 'sec', 'Tools'], 'all, before anything is typed');
-  assert.deepStrictEqual(P.folderMatches(fl, 'SEC').shown.map((f) => f.name), ['sec', 'c3securitytools'], 'starts before holds');
+  assert.deepStrictEqual(P.folderMatches(fl, '').shown.map((f) => f.name), ['agent', 'devsecops', 'notes', 'sec', 'Tools'], 'all, before anything is typed');
+  assert.deepStrictEqual(P.folderMatches(fl, 'SEC').shown.map((f) => f.name), ['sec', 'devsecops'], 'starts before holds');
   assert.strictEqual(P.folderMatches(fl, 'sec').exact.name, 'sec');
   assert.strictEqual(P.folderMatches(fl, 'Sec').exact, null, 'exact is the name as typed: a folder name, case and all');
   assert.deepStrictEqual(P.folderMatches(fl, 'zz'), { shown: [], more: 0, exact: null }, 'a new name lists none');
@@ -120,7 +147,7 @@ assert.ok(P.workspacesHtml(two, { path: '/git', name: 'n', step: 'owner', owners
   assert.strictEqual((html.match(/class="ws pick folder/g) || []).length, 5);
   assert.ok(html.includes('<div class="ws pick folder sel" data-f="1"'), 'Down moved to the second');
   assert.ok(html.indexOf('<input ') < html.indexOf('data-f="0"') && html.indexOf('data-f="4"') < html.indexOf('data-path="/w"'), 'under the box, before the next directory');
-  assert.ok(html.includes(`<span class="lic">${P.ICONS['github-alt']}</span><span class="label">c3securitytools</span><span class="desc">c3-e/c3securitytools</span>`), 'a clone: the cat and its repo');
+  assert.ok(html.includes(`<span class="lic">${P.ICONS['github-alt']}</span><span class="label">devsecops</span><span class="desc">acme/devsecops</span>`), 'a clone: the cat and its repo');
   assert.ok(html.includes(`<span class="lic dim">${P.ICONS['github-alt']}</span><span class="label">notes</span><span class="desc">not on GitHub yet · co-e</span>`), 'one under an owner: as its row');
   assert.ok(html.includes(`<span class="lic">${P.ICONS.folder}</span><span class="label">agent</span></div>`), 'a plain folder');
   assert.ok(html.includes('placeholder="New folder name, or pick one below"'));
@@ -129,8 +156,8 @@ assert.ok(P.workspacesHtml(two, { path: '/git', name: 'n', step: 'owner', owners
   assert.ok(!P.workspacesHtml(two, { path: '/git', name: 'sec', folders: fl, step: 'owner', owners, sel: 0 }).includes('pick folder'), 'not while the owner is picked');
   // the name of one there: what Enter does with it, over the check's message
   const said = (name, message = null, error = false) => P.workspacesHtml(two, { path: '/git', name, message, error, folders: fl, fsel: -1 });
-  assert.ok(said('c3securitytools', 'c3securitytools is already a clone of c3-e/c3securitytools; it shows under its owner.', true)
-    .includes('<div class="hint info">c3securitytools is a clone of c3-e/c3securitytools: Enter adds it to Recent if it isn&#39;t there</div>'));
+  assert.ok(said('devsecops', 'devsecops is already a clone of acme/devsecops; it shows under its owner.', true)
+    .includes('<div class="hint info">devsecops is a clone of acme/devsecops: Enter adds it to Recent if it isn&#39;t there</div>'));
   assert.ok(said('notes', 'notes is already under an owner.', true).includes('<div class="hint info">notes is under co-e already</div>'));
   assert.ok(said('agent', 'agent exists: it will be put under an owner').includes('<div class="hint info">agent exists: it will be put under an owner</div>'));
   assert.ok(said('newone', null).indexOf('class="hint') < 0, 'a new name: no message');

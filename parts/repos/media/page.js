@@ -43,6 +43,8 @@
     unpin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>'),
     // a repo's tab: a small window, a box with a bar under its top edge
     panel: svg('<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 5.5h12"/>'),
+    // Delete…: a bin, as Explorer's
+    trash: svg('<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v5M9.2 6.5v5"/>'),
   };
   // All repos: two of the codicon cats, one behind and above the other
   ICONS.repos = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">${CAT('9.5 1')}${CAT('0 9.5')}</svg>`;
@@ -80,7 +82,8 @@
   })[placeOf(id)] || '';
 
   /** features: what the host says the page may draw beyond the rows; `prs`, whether the PRs part is on: the repo line's button is titled PRs and Commits, or Commits when `prs` is false. */
-  function rowHtml(row, depth, { open = false, loading = false, focused = false } = {}, features = {}) {
+  /** `base`: the indent before depth 0's arrow; a workspace's rows start under the workspace's own arrow. */
+  function rowHtml(row, depth, { open = false, loading = false, focused = false, base = 4 } = {}, features = {}) {
     const panelButton = `<button class="act" data-act="panel" title="${features.prs === false ? 'Commits' : 'PRs and Commits'}">${ICONS.panel}</button>`;
     const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
@@ -90,13 +93,15 @@
       + `${row.hasChildren ? ` aria-expanded="${open}"` : ''} data-vscode-context='${ctx}' title="${esc(row.tooltip || '')}"`
       + (row.contextValue === 'newfolder' || placeOf(row.id) ? ' draggable="true"' : '')
       + (OWNER.test(row.contextValue || '') || row.contextValue === 'group-all' ? ' data-drop="1"' : '')
-      + ` style="padding-left: ${depth * 8 + 4}px">`
+      + ` style="padding-left: ${depth * 8 + base}px">`
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`
       + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
       // the eye says what the row is, as the PRs panel's: open on one shown (a click hides it), closed on one hidden
       + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS['eye-closed']}</button></span>` : '')
       + (row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS.eye}</button></span>` : '')
+      // a folder or file in a workspace's tree: Delete…, which asks first (Sean, 2026-12-01)
+      + (/^ws-(dir|file)$/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="delete" title="Delete…">${ICONS.trash}</button></span>` : '')
       + '</div>';
   }
 
@@ -122,7 +127,13 @@
   /** The workspace panel: one row per directory with New Folder… always shown and its hover buttons, then Add Workspace…. While a new folder is
    *  being named, its name box (and the check's message) sits under that directory's row, as Explorer's does, and under it the folders already
    *  in the directory, to pick one instead. */
-  function workspacesHtml(items, naming = null, features = {}) {
+  const WS = 'w:';   // a workspace directory's tree is under the row id w:<path>
+  /**
+   * `tree`: each workspace's own tree (Sean, 2026-12-01: "each workspace, we can make it as tree structure? by default
+   * collapsed?"): `open`, the open row ids (a workspace's is w:<path>); `kids`, rows by parent id; `loading`.
+   */
+  function workspacesHtml(items, naming = null, features = {}, tree = null) {
+    const t = tree || { open: new Set(), kids: new Map(), loading: new Set() };
     const picking = naming && naming.step === 'owner';
     const choices = () => (naming.owners == null ? '<div class="hint info">Loading owners…</div>'
       : !naming.owners.length ? '<div class="hint error">No GitHub owner to put it under: add an account first.</div>'
@@ -145,17 +156,31 @@
       return naming.message ? `<div class="hint ${naming.error ? 'error' : 'info'}">${esc(naming.message)}</div>` : '';
     };
     const box = (w) => (!naming || naming.path !== w.path ? ''
-      : `<div class="ws naming"><span class="lead"></span><span class="lic">${ICONS['new-folder']}</span><input class="name" type="text" spellcheck="false" value="${esc(naming.name)}"${picking ? ' readonly' : ''} placeholder="New folder name, or pick one below" aria-label="New folder name"></div>`
+      : `<div class="ws naming"><span class="lead"></span><span class="tw"></span><span class="lic">${ICONS['new-folder']}</span><input class="name" type="text" spellcheck="false" value="${esc(naming.name)}"${picking ? ' readonly' : ''} placeholder="New folder name, or pick one below" aria-label="New folder name"></div>`
         + (picking ? choices() : message() + folders()));
     // Remove leads the row, in a slot that is there when hidden, so the folder and its name sit indented as a GitHub row's
     // do after its arrow (Sean, 2026-11-29); the other rows keep the slot, empty, to line up
-    return items.map((w) => `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}">`
+    // its folders and files, under the name box, when open: rows as the GitHub tree's, each with Delete…
+    const inside = (w) => {
+      const id = WS + w.path;
+      if (w.missing || !t.open.has(id)) return '';
+      if (!t.kids.has(id)) return `<div class="row" style="padding-left: 32px"><span class="tw"><span class="spin">${ICONS.loading}</span></span><span class="label desc">Loading…</span></div>`;
+      if (!t.kids.get(id).length) return '<div class="row" style="padding-left: 32px"><span class="tw"></span><span class="label desc">Empty</span></div>';
+      return visible(t.kids.get(id), t.kids, t.open).map(({ row, depth }) => rowHtml(row, depth + 1, { open: t.open.has(row.id), loading: t.loading.has(row.id), base: 24 }, features)).join('');
+    };
+    // the arrow after Remove opens the directory's tree; Delete… (the bin) shows on hover, not for the home folder
+    return items.map((w) => {
+      const open = !w.missing && t.open.has(WS + w.path);
+      return `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}"${w.missing ? '' : ` aria-expanded="${open}"`}>`
       + `<span class="lead"><button class="act" data-act="remove" title="Remove from List">${ICONS.close}</button></span>`
+      + `<span class="tw">${w.missing ? '' : `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`}</span>`
       + `<span class="lic">${ICONS.folder}</span><span class="label">${esc(w.label)}</span>${w.missing ? '<span class="desc">Missing</span>' : ''}`
-      + (w.missing ? '' : `<span class="keep"><button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
+      + (w.missing ? '' : `<span class="keep">${w.deletable ? `<button class="act hov" data-act="delete" title="Delete…">${ICONS.trash}</button>` : ''}`
+        + `<button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
         + `${features.agents === true ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : ''}</span>`)
-      + '</div>' + box(w)).join('')
-      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
+      + '</div>' + box(w) + inside(w);
+    }).join('')
+      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="tw"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
   }
 
   /**
@@ -218,7 +243,7 @@
   const connectionsHtml = (features = {}) => (features.connections === true
     ? '<div class="ws conn" data-act="connections" title="Open the Connections page" role="link" tabindex="0"><span class="lead"></span><span class="label">All connections…</span></div>' : '');
 
-  const api = { esc, ICONS, FOLDER_ROWS, loadingHtml, rowHtml, workspacesHtml, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
+  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, rowHtml, workspacesHtml, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -231,7 +256,14 @@
   let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether a workspace's line has the shield
 
   const isOpen = (row) => (row.id in openState ? openState[row.id] : !!row.expanded);
-  const openSet = () => { const s = new Set(); for (const r of byId.values()) if (r.hasChildren && isOpen(r)) s.add(r.id); return s; };
+  const openSet = () => {
+    const s = new Set();
+    for (const r of byId.values()) if (r.hasChildren && isOpen(r)) s.add(r.id);
+    for (const w of wsItems) if (openState[WS + w.path] === true) s.add(WS + w.path);   // a workspace starts closed
+    return s;
+  };
+  // an open row without its children asks once (until a reset)
+  const ask = (id) => { if (!kids.has(id) && !asked.has(id)) { asked.add(id); loading.add(id); vscode.postMessage({ type: 'expand', id }); } };
   const save = () => vscode.setState({ open: openState, focus });
 
   // the name box survives redraws: the panel is redrawn whenever rows arrive, so the caret is put back
@@ -239,7 +271,14 @@
     const input = $ws.querySelector('input.name');
     const had = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
     if (naming && !wsItems.some((w) => w.path === naming.path && !w.missing)) naming = null;   // its directory went
-    $ws.innerHTML = wsIn ? workspacesHtml(wsItems, naming, features) : '';   // not a lone Add Workspace… before the list comes
+    const open = openSet();
+    $ws.innerHTML = wsIn ? workspacesHtml(wsItems, naming, features, { open, kids, loading }) : '';   // not a lone Add Workspace… before the list comes
+    for (const w of wsItems) {
+      const id = WS + w.path;
+      if (w.missing || !open.has(id)) continue;
+      ask(id);
+      if (kids.has(id)) for (const { row } of visible(kids.get(id), kids, open)) if (open.has(row.id)) ask(row.id);
+    }
     const box = $ws.querySelector('input.name');
     if (box && (had || naming.focus)) { box.focus(); if (had) box.setSelectionRange(had[0], had[1]); naming.focus = false; }
   }
@@ -253,12 +292,7 @@
     if (!rootsIn) { $tree.innerHTML = loadingHtml(); return list; }
     $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)).join('');
     shownList = list; stickyKey = null; drawSticky();
-    for (const { row } of list) {   // an open row without its children asks once per redraw
-      if (open.has(row.id) && !kids.has(row.id) && !asked.has(row.id)) {
-        asked.add(row.id); loading.add(row.id);
-        vscode.postMessage({ type: 'expand', id: row.id });
-      }
-    }
+    for (const { row } of list) if (open.has(row.id)) ask(row.id);
     const f = focus && $tree.querySelector(`[data-id="${CSS.escape(focus)}"]`);
     if (f && document.activeElement === $tree) f.scrollIntoView({ block: 'nearest' });
     return list;
@@ -370,12 +404,24 @@
   $conn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'connections' }); } });
 
   $ws.addEventListener('click', (e) => {
+    // a row of a workspace's tree: its bin, or open it as a GitHub row
+    const child = e.target.closest('.row[data-id]');
+    if (child) {
+      const act = e.target.closest('[data-act]');
+      if (act) { e.stopPropagation(); vscode.postMessage({ type: 'act', act: act.dataset.act, id: child.dataset.id }); return; }
+      activate(child.dataset.id);
+      return;
+    }
     const folder = e.target.closest('.ws.pick.folder');
     if (folder) { pickFolder(shownFolders()[Number(folder.dataset.f)]); return; }
     const pick = e.target.closest('.ws.pick');
     if (pick) { choose(Number(pick.dataset.i)); return; }
     const act = e.target.closest('[data-act]');
-    if (!act) return;
+    if (!act) {   // a workspace's row itself opens or closes its tree
+      const w = e.target.closest('.ws[data-path]:not(.missing)');
+      if (w) { const id = WS + w.dataset.path; openState[id] = openState[id] !== true; save(); render(); }
+      return;
+    }
     if (act.dataset.act === 'add') { vscode.postMessage({ type: 'ws', act: 'add' }); return; }
     const row = e.target.closest('.ws');
     if (act.dataset.act === 'newFolder') {

@@ -3,6 +3,7 @@
 // right-click was on.
 const assert = require('assert');
 const path = require('path');
+const fs = require('fs');
 const { fakeVscode, installVscode } = require('./stubs.js');
 const vscode = fakeVscode();
 installVscode(vscode);
@@ -24,7 +25,7 @@ const { GannetSidebar } = require('../src/sidebar.js');
     assert.ok(view.webview.html.includes('/ext/media/page.js'));
     await view._send({ type: 'ready' });
     assert.deepStrictEqual(view._posted[0], { type: 'features', prs: true, agents: true, connections: false }, 'first, so the first rows drawn have their buttons');
-    assert.deepStrictEqual(view._posted[1], { type: 'workspaces', items: [{ path: gh, label: '~/github', missing: false }, { path: gone, label: '~/gone', missing: true }] }, 'no reveal flag: the rows have no Reveal');
+    assert.deepStrictEqual(view._posted[1], { type: 'workspaces', items: [{ path: gh, label: '~/github', missing: false, deletable: true }, { path: gone, label: '~/gone', missing: true, deletable: false }] }, 'no reveal flag: the rows have no Reveal');
     assert.strictEqual(view._posted[2].type, 'rows');
     assert.strictEqual(view._posted[2].parent, null);
     const owner = view._posted[2].rows[0];
@@ -123,6 +124,34 @@ const { GannetSidebar } = require('../src/sidebar.js');
       const ran = rec.executed.length;
       for (const [p, name] of [[gh, '..'], [gh, '../x'], [gh, 'a/b'], [gh, ''], [gh, 3], ['/etc', 'passwd']]) await v._send({ type: 'ws', act: 'pin', path: p, name });
       assert.strictEqual(rec.executed.length, ran, 'nothing but one folder name in a listed directory');
+    }
+    // 2026-12-01: each workspace's own tree, asked for under w:<path>, for a listed directory only; Delete… on its rows
+    // and on a workspace's line, nothing else
+    {
+      fs.mkdirSync(path.join(gh, 'stuff', 'inner'), { recursive: true });
+      fs.writeFileSync(path.join(gh, 'stuff', 'f.txt'), 'x');
+      await view._send({ type: 'expand', id: 'w:' + gh });
+      const kids = view._posted.at(-1);
+      assert.strictEqual(kids.parent, 'w:' + gh);
+      const stuff = kids.rows.find((r) => r.label === 'stuff');
+      assert.ok(stuff && stuff.hasChildren && stuff.contextValue === 'ws-dir', JSON.stringify(kids.rows));
+      await view._send({ type: 'expand', id: stuff.id });
+      assert.deepStrictEqual(view._posted.at(-1).rows.map((r) => [r.label, r.contextValue]), [['inner', 'ws-dir'], ['f.txt', 'ws-file']]);
+      const n = view._posted.length;
+      for (const id of ['w:/etc', 'w:' + path.join(gh, 'stuff'), 'w:' + gone]) await view._send({ type: 'expand', id });
+      assert.strictEqual(view._posted.length, n, 'not a listed directory, or not there: nothing read');
+      await view._send({ type: 'act', act: 'delete', id: stuff.id });
+      assert.deepStrictEqual(rec.executed.at(-1).id, 'gannet.delete');
+      assert.strictEqual(rec.executed.at(-1).args[0].path, path.join(gh, 'stuff'));
+      const ran = rec.executed.length;
+      await view._send({ type: 'act', act: 'delete', id: view._posted.find((m) => m.type === 'rows' && m.parent == null).rows[0].id });
+      await view._send({ type: 'ws', act: 'delete', path: '/etc' });
+      assert.strictEqual(rec.executed.length, ran, 'not a GitHub row, not a directory not listed');
+      await view._send({ type: 'ws', act: 'delete', path: gh });
+      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.delete', args: [{ path: gh }] });
+      const items = sidebar.workspaceItems();
+      assert.ok(items.every((w) => w.deletable === (!w.missing && w.path !== fx.home)), JSON.stringify(items));
+      fs.rmSync(path.join(gh, 'stuff'), { recursive: true, force: true });
     }
     {
       const ownerA = { kind: 'owner', owner: 'co-e', account: { login: 'co-sahn' }, own: false };

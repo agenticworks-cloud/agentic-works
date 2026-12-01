@@ -11,6 +11,7 @@ const PRS_SWITCH = 'agenticWorks.pullRequests.enabled';
 const AGENTS_SWITCH = 'agenticWorks.agents.enabled';
 const CONNECTIONS = 'agenticWorks.connections';   // the root's Connections page (note 110); this part never requires the root
 // a folder name the page sends back: one name, not a path
+const WS_ID = 'w:';   // the id of a workspace directory's own tree: w:<path>
 const oneName = (n) => typeof n === 'string' && !!n.trim() && n !== '.' && n !== '..' && !/[/\\]/.test(n);
 
 class GannetSidebar {
@@ -77,9 +78,12 @@ class GannetSidebar {
   post(m) { if (this.view) this.view.webview.postMessage(m); }
 
   workspaceItems() {
+    // deletable: not the home folder nor one holding it (the host refuses those whatever the page sends)
+    const home = this.home && path.resolve(this.home);
+    const holdsHome = (p) => { if (!home) return false; const r = path.relative(path.resolve(p), home); return !r.startsWith('..') && !path.isAbsolute(r); };
     return this.workspaces.list().map((p) => {
       const missing = !W.exists(p);
-      return { path: p, label: W.tilde(p, this.home), missing };
+      return { path: p, label: W.tilde(p, this.home), missing, deletable: !missing && !holdsHome(p) };
     });
   }
 
@@ -112,6 +116,12 @@ class GannetSidebar {
         if (await this.hasConnections()) await cmd(CONNECTIONS, { row: 'github' });
         return;
       case 'expand': {
+        // a workspace directory's tree starts at `w:<path>`, for a listed directory only
+        if (typeof m.id === 'string' && m.id.startsWith(WS_ID) && !this.store.node(m.id)) {
+          const dir = m.id.slice(WS_ID.length);
+          if (!this.listedDir(dir) || !W.exists(dir)) return;
+          this.store.put(m.id, { kind: 'wsRoot', path: dir });
+        }
         const rows = await this.store.children(m.id);
         if (rows) this.post({ type: 'rows', parent: m.id, rows });
         return;
@@ -130,6 +140,7 @@ class GannetSidebar {
         else if (node && m.act === 'addRecent' && node.kind === 'repo' && node.place === 'all') await cmd('gannet.addToRecent', node);
         else if (node && m.act === 'removeRecent' && node.kind === 'repo' && node.place === 'recent') await cmd('gannet.removeFromRecent', node);
         else if (node && m.act === 'panel' && node.kind === 'repo' && node.repo && node.account) await cmd('gannet.openRepoPanel', { repo: node.repo.fullName, account: node.account.login });
+        else if (node && m.act === 'delete' && node.kind === 'disk' && node.ws) await cmd('gannet.delete', node);   // a workspace tree's row only
         return;
       }
       case 'ws':
@@ -141,6 +152,7 @@ class GannetSidebar {
           await cmd('gannet.newFolder', { path: m.path, name: m.name, ...to });
         }
         // a folder already there, picked from the list: one folder name in a listed directory, nothing else
+        else if (m.act === 'delete' && m.path && this.listedDir(m.path)) await cmd('gannet.delete', { path: m.path });   // the directory itself
         else if (m.act === 'pin' && m.path && oneName(m.name) && this.listedDir(m.path)) await cmd('gannet.pinFolder', { path: path.join(m.path, m.name) });
         return;
       case 'listFolders': {   // the folders already in the directory, listed under the name box

@@ -12,8 +12,10 @@ keep checkouts in, on top, and **GitHub**, your repos grouped by owner, below.
 ```
 REPOS                                [+ account] [⟳]
  WORKSPACES
-  (folder) /git                         [📁+] [✕]    (✕ shows on hover)
-  (folder) ~/github                     [📁+] [✕]
+  ✕ ▸ (folder) /git                     [🗑] [📁+]  (✕ and 🗑 show on hover)
+  ✕ ▾ (folder) ~/isec                   [🗑] [📁+]
+      ▸ (cat) research      acme/research · 5 changed
+        (file) notes.txt                [🗑]
   + Add Workspace…
  GITHUB
  ▾ (org) co-e                via co-sahn
@@ -82,6 +84,18 @@ and your home folder itself when none do or it holds a repo directly. The design
 Each workspace line also has a shield button (shown while the Agents part is on). It opens the workspace's
 **Permissions** tab, where you switch what Claude tabs may do in that workspace's folders without asking; see
 [note 108](../../docs/notes/108-permissions.md).
+
+Each workspace is also a tree of its folders and files, closed at first: click its line to open it. A clone in it
+shows with the cat, its repo and how many files are changed. **Delete…** (the bin on hover, or right-click) deletes
+a folder or file in it, or the workspace directory itself, which also takes it off the list. It always asks first,
+in VS Code's own dialog, and the dialog says:
+
+- where it goes: to the Trash on your own machine, or **for good** in a remote window, which has no trash;
+- any work in it that is on no remote: a repo's uncommitted files and commits no remote branch has;
+- its size and how many repos it holds, or, for one clean clone, that nothing in it is unpushed.
+
+It never deletes your home folder or a folder holding it, anything outside the listed workspaces, or the folder VS
+Code itself runs from.
 
 ## New folders
 
