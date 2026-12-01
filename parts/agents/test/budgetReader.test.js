@@ -46,8 +46,9 @@ function harness(kept) {
   h.globalState = { get: (k) => h.store.get(k), update: (k, v) => { h.store.set(k, v); return Promise.resolve(); } };
   h.run = (mode, { signal, onProgress }) => new Promise((resolve) => h.runs.push({ mode, at: h.t - T0, signal, onProgress, resolve }));
   /** Settle run `i` with `result`, and let the reader take it. */
-  h.finish = async (i, result) => { h.runs[i].resolve(result); await flush(); };
+  h.finish = async (i, result) => { h.runs[i].settled = true; h.runs[i].resolve(result); await flush(); };
   h.at = () => h.runs.map((r) => r.at);
+  h.open = () => h.runs.filter((r) => !r.settled).length;   // the runs going
   h.reader = new BudgetReader({
     run: h.run, store: h.globalState, onChange: () => h.changes.push(h.t - T0), now: () => h.t,
     setTimeout: h.setTimeout, clearTimeout: h.clearTimeout, log: (l) => h.logs.push(l),
@@ -264,6 +265,64 @@ function harness(kept) {
     h.reader.signIn(); await h.finish(1, TIMEOUT);
     h.reader.keyRunStarted(); h.reader.keyRunEnded(false);
     assert.deepStrictEqual([h.reader.state().signIn, h.reader.state().signInEnd], ['needed', { kind: 'timeout', reason: TIMEOUT.reason }]); }
+
+  // review fix 1: while a sign-in is needed, a tab coming into view while Get a key runs, or while a read goes, is
+  // dropped, not served when that ends (though the 5 minutes are up); a refresh meanwhile still is
+  { const h = harness();
+    h.reader.update({ active: true, inView: true }); await h.finish(0, SIGN_IN);
+    h.to(1 * MIN); h.reader.keyRunStarted();
+    h.to(7 * MIN); h.view();
+    h.to(8 * MIN); h.reader.keyRunEnded(false); h.advance(1 * MIN);
+    assert.deepStrictEqual(h.at(), [0]);
+    h.reader.keyRunStarted(); h.reader.refresh(); h.reader.keyRunEnded(false);
+    assert.deepStrictEqual(h.at(), [0, 9 * MIN]);
+    h.to(16 * MIN); h.view(); await h.finish(1, SIGN_IN);
+    assert.deepStrictEqual([h.at(), h.reader.state().signIn], [[0, 9 * MIN], 'needed']); }
+
+  // review fix 2: a run that resolves something other than a result is a failed run; a sign-in that does goes back to
+  // 'needed', and the next read that answers signIn starts no sign-in; a log that throws stops nothing
+  { const h = harness();
+    h.reader.update({ active: true, inView: false }); await h.finish(0, SIGN_IN);
+    h.reader.signIn(); await h.finish(1, undefined);
+    assert.deepStrictEqual([h.reader.signingIn, h.reader.state().signIn, h.reader.state().signInEnd],
+      [false, 'needed', { kind: 'failed', reason: 'the budget command gave no result' }]);
+    h.reader.refresh(); await h.finish(2, SIGN_IN);
+    assert.deepStrictEqual([h.runs.map((r) => r.mode), h.logs], [['read', 'signIn', 'read'], ['gateway budget: the signIn run gave no result']]);
+    const r = new BudgetReader({ run: h.run, store: h.globalState, onChange: () => { throw new Error('the page is gone'); },
+      log: () => { throw new Error('no log'); }, now: () => h.t, setTimeout: h.setTimeout, clearTimeout: h.clearTimeout });
+    r.update({ active: true, inView: false }); r.refresh(); await h.finish(3, OK);
+    assert.deepStrictEqual([h.runs.length, r.state().reading], [5, R]);
+    r.dispose(); }
+
+  // review fix 3: an onChange that calls back in never gets two runs going: a sign-in starts before anyone is told, so
+  // a refresh asked then waits for it
+  { const h = harness();
+    let again = false;
+    const r = new BudgetReader({ run: h.run, store: h.globalState, onChange: () => { if (again) { again = false; r.refresh(); } },
+      now: () => h.t, setTimeout: h.setTimeout, clearTimeout: h.clearTimeout });
+    r.update({ active: true, inView: false }); r.signIn();
+    again = true; await h.finish(0, OK);
+    assert.deepStrictEqual([h.runs.map((x) => x.mode), h.open()], [['read', 'signIn'], 1]);
+    await h.finish(1, OK);
+    assert.deepStrictEqual([h.runs.map((x) => x.mode), h.open()], [['read', 'signIn', 'read'], 1]);
+    await h.finish(2, SIGN_IN);
+    again = true; r.signIn();
+    assert.deepStrictEqual([h.runs.map((x) => x.mode).slice(3), h.open()], [['signIn'], 1]);
+    r.dispose(); }
+
+  // review fix 4: the read a sign-in waits for answers ok anyway: a cancelled sign-in after it goes back to 'none', not
+  // to 'needed' over the fresh reading
+  { const h = harness();
+    h.reader.update({ active: true, inView: false }); await h.finish(0, SIGN_IN);
+    h.reader.refresh(); h.reader.signIn(); await h.finish(1, OK);
+    assert.deepStrictEqual([h.runs[2].mode, h.reader.signingIn, h.reader.state().reading], ['signIn', true, R]);
+    await h.finish(2, CANCELLED);
+    assert.deepStrictEqual([h.reader.state().signIn, h.reader.signingIn], ['none', false]);
+    // and one that fails then, a sign-in needed: back to 'needed' with the read's failure as the reason, not an older one
+    h.reader.refresh(); await h.finish(3, SIGN_IN); h.reader.signIn(); await h.finish(4, TIMEOUT);
+    h.reader.refresh(); h.reader.signIn(); await h.finish(5, FAILED); await h.finish(6, CANCELLED);
+    assert.deepStrictEqual([h.runs.map((r) => r.mode).slice(3), h.reader.state().signIn, h.reader.state().signInEnd, h.reader.state().failure.reason],
+      [['read', 'signIn', 'read', 'signIn'], 'needed', null, FAILED.reason]); }
 
   // the reader's own trouble: a run that throws or rejects is a failed run, with its message on one line; an onChange
   // that throws and a store that refuses the reading are logged; the reader goes on

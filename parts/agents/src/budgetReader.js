@@ -17,9 +17,13 @@ const SIGN_IN_GAP_MS = 300000;                       // while a sign-in is neede
 const TICK_MS = 60000;                               // onChange this often while active, so the ages and italics keep up
 const STORE_KEY = 'agents.gatewayBudget';            // global state: { reading, readAt }
 const KEY_RUNNING = "Get a key is running; sign in when it's done";
+const NO_RESULT = 'the budget command gave no result';
 
 /** The wishes for an unattended read: a tab came into view, a turn ended (due then), the refresh button or Get a key. */
 const noWants = () => ({ view: false, turnAt: null, refresh: false });
+/** A BudgetResult as budgetCommand.js gives one. */
+const isResult = (r) => !!r && typeof r === 'object' && (r.ok === true ? !!r.reading && typeof r.reading === 'object'
+  : r.ok === false && ['signIn', 'timeout', 'cancelled', 'failed'].includes(r.kind) && typeof r.reason === 'string');
 /** An error as a reason: one line, masked as a helper's is, without a trailing period. */
 const reasonOf = (e) => maskReason((e && e.message) || String(e)).replace(/\.+$/, '');
 const unref = (t) => { if (t && typeof t.unref === 'function') t.unref(); return t; };
@@ -41,7 +45,7 @@ class BudgetReader {
     this.store = store;
     this.onChange = onChange || (() => {});
     this.now = now;
-    this.log = log || (() => {});
+    this.log = (line) => { try { if (log) log(line); } catch (_) { /* nowhere left to tell */ } };
     this.after = (ms, fn) => unref(setTimer(fn, ms));
     this.cancel = (timer) => clearTimer(timer);
     this.s = { reading: null, readAt: null, failure: null, signIn: 'none', signInEnd: null, progress: '' };   // what state() gives
@@ -50,7 +54,7 @@ class BudgetReader {
     this.active = false;          // a gateway tab is open
     this.inView = false;          // one is in view, and its window has focus
     this.want = noWants();
-    this.going = null;            // the run going: { mode, abort }
+    this.going = null;            // the run going: { mode, abort, thenSignIn } (thenSignIn: the person's sign-in waits for this read)
     this.lastStart = null;        // when the last run started
     this.failures = 0;            // failed reads in a row, the latest s.failure (both change only in finished())
     this.keyRun = false;          // Get a key is running
@@ -76,7 +80,10 @@ class BudgetReader {
       this.want = noWants();
       this.stopTimer('wake'); this.stopTimer('tick');
       // a sign-in waiting for a read to stop doesn't start; one already running finishes
-      if (this.signingIn && this.going && this.going.mode === 'read') this.set({ signIn: this.signInFrom, progress: '' });
+      if (this.going && this.going.thenSignIn) {
+        this.going.thenSignIn = false;
+        if (this.apply({ signIn: this.signInFrom, progress: '' })) this.changed();
+      }
       return;
     }
     if (!wasActive) this.ticking();
@@ -102,11 +109,15 @@ class BudgetReader {
   /** The person clicked sign in: a read going is stopped, and the sign-in runs once it has ended. */
   signIn() {
     if (this.disposed || !this.active || this.signingIn) return;
-    if (this.keyRun) { this.set({ signInEnd: { kind: 'failed', reason: KEY_RUNNING } }); return; }
+    if (this.keyRun) {
+      if (this.apply({ signInEnd: { kind: 'failed', reason: KEY_RUNNING } })) this.changed();
+      return;
+    }
     this.signInFrom = this.s.signIn;
-    this.set({ signIn: 'running', progress: '' });
-    if (this.going) this.going.abort.abort();
+    const changed = this.apply({ signIn: 'running', progress: '' });
+    if (this.going) { this.going.thenSignIn = true; this.going.abort.abort(); }
     else this.start('signIn');
+    if (changed) this.changed();
   }
 
   /** Get a key started: a read going is stopped, and nothing starts until it ends. */
@@ -126,8 +137,9 @@ class BudgetReader {
     if ((ok || this.keyStopped) && this.active) this.want.refresh = true;
     this.keyRun = false;
     this.keyStopped = false;
-    if (this.s.signInEnd && this.s.signInEnd.reason === KEY_RUNNING) this.set({ signInEnd: null });
+    const changed = !!this.s.signInEnd && this.s.signInEnd.reason === KEY_RUNNING && this.apply({ signInEnd: null });
     this.schedule();
+    if (changed) this.changed();
   }
 
   dispose() {
@@ -140,14 +152,20 @@ class BudgetReader {
   /** Start an unattended read if one is wanted and may start now; otherwise set the timer for when one may. */
   schedule() {
     this.stopTimer('wake');
-    if (this.disposed || !this.active || this.going || this.keyRun) return;
+    if (this.disposed || !this.active) return;
+    // while a sign-in is needed, only a tab coming into view reads, at that moment: one that can't start then (a run or
+    // Get a key going, the floor, a wait, the 5 minutes) is dropped, not held for later; turn-end and poll wants are
+    // dropped too. A refresh waits.
+    const needed = this.s.signIn === 'needed';
+    if (this.going || this.keyRun) {
+      if (needed) this.want = { ...noWants(), refresh: this.want.refresh };
+      return;
+    }
     const now = this.now(), w = this.want;
     if (w.refresh) return this.start('read');
     let notBefore = this.lastStart == null ? -Infinity : this.lastStart + FLOOR_MS;
     if (this.failures) notBefore = Math.max(notBefore, this.s.failure.at + BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length) - 1]);
-    if (this.s.signIn === 'needed') {
-      // only a tab coming into view reads, at that moment: one that can't start then is dropped, not held for later, and
-      // turn-end and poll wants are dropped too
+    if (needed) {
       const gap = this.lastStart == null ? -Infinity : this.lastStart + SIGN_IN_GAP_MS;
       if (w.view && now >= Math.max(notBefore, gap)) return this.start('read');
       this.want = noWants();
@@ -179,43 +197,59 @@ class BudgetReader {
         this.log(`gateway budget: the ${mode} run threw: ${reason}`);
         return { ok: false, kind: 'failed', reason };
       })
-      .then((r) => this.finished(cur, r));
+      .then((r) => this.finished(cur, r))
+      .catch((e) => this.log(`gateway budget: after the ${mode} run: ${reasonOf(e)}`));
   }
 
-  /** A run's result: what it changes, then the next run. */
-  finished(cur, r) {
+  /**
+   * A run's result: what it changes, then the next run, whatever happens. The next run starts before anyone is told,
+   * so an onChange that calls back in finds it going.
+   */
+  finished(cur, result) {
     if (this.disposed) return;
     this.going = null;
-    const s = this.s, at = this.now(), signIn = cur.mode === 'signIn';
-    const asked = !signIn && this.signingIn;   // the person clicked sign in while this read went
-    const patch = {};
-    if (r.ok) {
-      Object.assign(patch, { reading: r.reading, readAt: at, failure: null, signInEnd: null });
-      if (!asked) patch.signIn = 'none';
-      this.failures = 0;
-      this.keep(r.reading, at);
-    } else if (r.kind === 'cancelled') {
-      if (signIn) patch.signIn = this.signInFrom;   // nothing changes
-    } else if (signIn) {
-      Object.assign(patch, { signIn: 'needed', signInEnd: { kind: r.kind, reason: r.reason } });
-    } else if (r.kind === 'signIn') {
-      if (!asked) patch.signIn = 'needed';
-    } else {
-      patch.failure = { reason: r.reason, at };
-      if (s.signIn === 'needed') patch.signInEnd = null;   // the hover's reason is the latest one
-      this.failures++;
+    const asked = cur.thenSignIn === true;   // the person clicked sign in while this read went
+    let changed = false;
+    try {
+      let r = result;
+      if (!isResult(r)) {
+        this.log(`gateway budget: the ${cur.mode} run gave no result`);
+        r = { ok: false, kind: 'failed', reason: NO_RESULT };
+      }
+      const at = this.now(), signIn = cur.mode === 'signIn';
+      const was = asked ? this.signInFrom : this.s.signIn;   // the sign-in state this result applies to
+      const patch = {};
+      if (r.ok) {
+        Object.assign(patch, { reading: r.reading, readAt: at, failure: null, signInEnd: null, signIn: 'none' });
+        this.failures = 0;
+        this.keep(r.reading, at);
+      } else if (r.kind === 'cancelled') {
+        if (signIn) patch.signIn = this.signInFrom;   // nothing changes
+      } else if (signIn) {
+        Object.assign(patch, { signIn: 'needed', signInEnd: { kind: r.kind, reason: r.reason } });
+      } else if (r.kind === 'signIn') {
+        patch.signIn = 'needed';
+      } else {
+        patch.failure = { reason: r.reason, at };
+        if (was === 'needed') patch.signInEnd = null;   // the hover's reason is the latest one
+        this.failures++;
+      }
+      if (signIn) patch.progress = '';
+      // the sign-in waiting for this read still starts: what the read said is where that sign-in goes back to if stopped
+      if (asked && 'signIn' in patch) { this.signInFrom = patch.signIn; delete patch.signIn; }
+      changed = this.apply(patch);
+    } finally {
+      if (asked) this.start('signIn');
+      else this.schedule();
+      if (changed) this.changed();
     }
-    if (signIn) patch.progress = '';
-    this.set(patch);
-    if (asked) this.start('signIn');
-    else this.schedule();
   }
 
-  /** Change the state; onChange when anything in it changed. */
-  set(patch) {
+  /** Change the state; true when anything in it changed (the caller tells onChange, after starting any run). */
+  apply(patch) {
     let changed = false;
     for (const k of Object.keys(patch)) if (this.s[k] !== patch[k]) { this.s[k] = patch[k]; changed = true; }
-    if (changed) this.changed();
+    return changed;
   }
 
   changed() {
