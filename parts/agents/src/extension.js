@@ -2047,8 +2047,16 @@ class PerchView {
     if (value !== 'gateway' && value !== 'subscription' && value !== 'api') return;
     // the gateway sticks: the next new Claude tab starts where this one was put
     this.context.globalState.update(GATEWAY_DEFAULT_KEY, value === 'gateway');
-    // and Connect Claude's choice is let go: the user's later choice wins
-    if (this.context.globalState.get(Connections.CONNECTION_KEY) !== undefined) { this.context.globalState.update(Connections.CONNECTION_KEY, undefined); this.syncClaudeConnected(); }
+    // and Connect Claude's choice: the gateway picked is recorded as it (the user's later choice wins); another way lets the
+    // record go, but not a company gateway's, the company's only way in: then the pick is this tab's alone, and new tabs
+    // and the Connections page stay on the gateway (Sean, 2026-12-01: a tab's subscription pick had left the company
+    // gateway's row saying "Claude isn't connected yet" while every tab still ran on the gateway)
+    const recorded = this.context.globalState.get(Connections.CONNECTION_KEY);
+    if (value === 'gateway') {
+      if (recorded !== 'gateway') { this.context.globalState.update(Connections.CONNECTION_KEY, 'gateway'); this.syncClaudeConnected(); }
+    } else if (recorded !== undefined && !(recorded === 'gateway' && this.companyGateway())) {
+      this.context.globalState.update(Connections.CONNECTION_KEY, undefined); this.syncClaudeConnected();
+    }
     s.setBackendChoice(value);
   }
 

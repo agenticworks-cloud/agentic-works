@@ -2678,6 +2678,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(m.ui.external, [], 'the key page is not opened');
       assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'gateway');
 
+      // a company gateway's record stays through a tab's footer: another backend is that tab's alone (Sean, 2026-12-01)
+      {
+        const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+        const s = m.commands['perch.newClaude']();
+        assert.strictEqual(s.gateway, true, 'a new tab follows the recorded gateway');
+        v.fire({ type: 'setBackend', sid: s.id, value: 'subscription' }); await flush();
+        assert.deepStrictEqual([s.gateway, m.globalState._dump()['perch.claude.connection']], [false, 'gateway'], 'the tab moved, the record kept');
+        assert.strictEqual(m.commands['perch.newClaude']().gateway, true, 'the next new tab is on the gateway still');
+        // the gateway picked in a footer records it again, when something had let it go
+        await m.globalState.update('perch.claude.connection', undefined);
+        v.fire({ type: 'setBackend', sid: s.id, value: 'gateway' }); await flush();
+        assert.deepStrictEqual([s.gateway, m.globalState._dump()['perch.claude.connection']], [true, 'gateway']);
+      }
+
       // the company's email section: the address the Get started page saved goes to the helper in email.env only
       const withEmail = (email) => fs.writeFileSync(company, JSON.stringify({ name: 'Example Co', email, gateway: { name: 'Example Gateway', baseUrls: [PUBLIC], keyPage: KEY_PAGE, keyFiles: [keyFile], keyCommand: [process.execPath, FAKE, 'env', 'EXAMPLE_EMAIL'] } }));
       withEmail({ domain: 'example.com', env: 'EXAMPLE_EMAIL' });
