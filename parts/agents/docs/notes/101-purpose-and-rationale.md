@@ -44,6 +44,7 @@ Proposals:
 
 - [201 — Codebase indexing for Perch tabs](201-codebase-indexing.md)
 - [203 — The workflow phase pill, and settings an installer can set](203-workflow-phase-and-first-start.md)
+- [204 — The gateway budget in a gateway tab's footer](204-gateway-budget.md)
 
 Guides:
 
