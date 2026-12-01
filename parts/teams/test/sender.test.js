@@ -3,6 +3,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const { createSender } = require('../src/sender');
 const { GraphError, GraphTimeout } = require('../src/graph');
 const { Offline } = require('../src/tokenStore');
+const { textToHtml } = require('../src/html');
 
 const NOW = Date.parse('2026-11-18T16:00:00Z');
 const own = (id, at, html) => ({ id, createdDateTime: new Date(at).toISOString(), from: { user: { id: 'me' } }, body: { content: html } });
@@ -164,4 +165,11 @@ test('softDelete: a 503 without Retry-After waits 5 s; refusals and unknown outc
   for (const e of [new GraphTimeout(), new Offline(), new GraphError(500, 'x', 'boom'), new GraphError(503, 'x', 'busy', 0)]) {
     assert.deepStrictEqual(await sender(always(e)).softDelete(REF), { ok: false, unknown: true }, e.message);
   }
+});
+
+test('a timed-out send with tag-like text and an ampersand is found by its text', async () => {
+  const typed = 'use <b> for bold & stay';
+  const api = fakeApi({ send: async () => { throw new GraphTimeout(); }, list: async () => ({ messages: [own('f', NOW, textToHtml(typed))] }) });
+  const r = await sender(api).send(CHAT, typed);
+  assert.deepStrictEqual([r.ok, r.message.id], [true, 'f']);
 });

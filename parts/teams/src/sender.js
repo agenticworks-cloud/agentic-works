@@ -4,7 +4,7 @@
 // for this one before Retry is offered.
 const { GraphError, GraphTimeout } = require('./graph');
 const { Offline } = require('./tokenStore');
-const { textToHtml, htmlToText, sameText, withMentions, textWithoutQuote } = require('./html');
+const { textToHtml, sameText, withMentions, textWithoutQuote } = require('./html');
 const { quoteAttachment, quoteBody } = require('./quotes');
 
 const RETRY_AFTER_DEFAULT_MS = 5000;
@@ -28,7 +28,7 @@ function createSender({ api, g, meId, tenantId, now = Date.now, sleep = (ms) => 
   async function check(target, text, since) {
     try {
       return { found: (await latest(target)).find((m) => m.from && m.from.user && m.from.user.id === meId
-        && Date.parse(m.createdDateTime) >= since - SKEW_MS && sameText(htmlToText(textWithoutQuote(m.body && m.body.content)), text)) || null };
+        && Date.parse(m.createdDateTime) >= since - SKEW_MS && sameText(textWithoutQuote(m.body && m.body.content), text)) || null };
     } catch (_) { return { failed: true }; }
   }
   const unknown = (e) => e instanceof GraphTimeout || e instanceof Offline || (e instanceof GraphError && e.status >= 500 && e.status !== 503);
