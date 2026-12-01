@@ -397,10 +397,13 @@ committed) on 2026-12-01. Where a mockup showed a guess of mine rather
 than his choice, this section says so.
 
 Status: Sean approved this section, builder's calls included, on
-2026-12-01. Not built yet. It was planned the same day in
-`docs/superpowers/plans/2026-12-01-teams-more-options.md`, which is
-deleted once this is built. The calls made while planning are marked
-*(planning call)*.
+2026-12-01. It was built the same day on the branch `works3`. **Built;
+its plan is deleted, and was last in 73be946.** There is no PR: the
+works session merges works3. The calls made while planning are marked
+*(planning call)*, and those made during the build *(build call)*.
+The live checks of a quote into a chat and of a delete through chirp's
+own calls (see "Still to check") were still waiting for Sean's picks
+when it was built. By the gate there, the merge waits for them.
 
 ### What Sean sees
 
@@ -528,6 +531,14 @@ The page shows the change at once and tells the host, which calls Graph:
   the held copy. Once settled, the page gets the message, without
   "Restoring…" *(build call)*.
 
+- **Reactions** *(build call, found in the final review)*: a reaction's
+  answer builds on the message as the tab holds it when the answer
+  comes. So a late answer can't redraw a just-deleted message as not
+  deleted, or drop a reply a poll brought meanwhile. A reaction answered
+  after its tab closed posts nothing and writes no file. Without that,
+  signing out while a reaction was on its way could bring a removed
+  conversation file back.
+
 Failures *(builder's call)*:
 
 - **403 in a channel:** the message comes back as it was, with "chirp
@@ -601,7 +612,9 @@ against the message it already holds, never against what the page says.
 If chirp no longer holds the quoted message, or holds it deleted, when
 Enter is pressed, nothing is sent. The pending message shows "Not sent:
 the quoted message is gone." without Retry *(builder's call: chirp never
-sends something other than what Sean wrote)*. In a channel, chirp looks
+sends something other than what Sean wrote)*. A `quoteId` that is
+present but not a non-empty string counts as gone too: nothing is sent,
+and the page gets the same note *(build call)*. In a channel, chirp looks
 for the quoted message only in the post the reply goes to: the post
 itself or one of its replies *(planning call)*.
 
@@ -652,6 +665,14 @@ found in Sean's 15 most recent chats were in it.
     plausible time gives a card without a time *(builder's call)*.
     Plausible means 13 digits, between 2017-01-01 and a day from now
     *(planning call)*.
+- **The card's text,** in a box and on the pending message, reads as the
+  host's `messagePreview` *(build call)*.
+  - Lines are joined by spaces.
+  - The older Reply quote (`<blockquote
+    itemtype="http://schema.skype.com/Reply">`) is left out.
+  - Runs of whitespace become one space, and the text is cut to 120.
+  - Two differences remain: a mention reads "Name" where the preview
+    has "@Name", and list items have no "- ".
 - **The older form**, `<blockquote itemtype="http://schema.skype.com/Reply">`,
   was seen only in the self chat (below). Bodies already keep
   `<blockquote>`, which is styled like the card *(builder's call)*.
@@ -810,24 +831,46 @@ with the quoted id instead; Graph builds the quote.
   |                  |                               | [403: as in "Sending a reply from a channel card"]
 ```
 
+### Known gaps
+
+- A queued Undo whose tab closes before it runs is dropped, though the
+  Delete ahead of it completes in Teams. The window is one round trip,
+  longer while a 429 or 503 waits. Sean can reopen the tab and Undo
+  again.
+- Clicking ⋯ while its menu is open closes the menu and opens it again,
+  as the emoji picker's + does.
+- An open menu doesn't follow a redraw. Its items are fixed when it
+  opens, though the host still checks every request.
+- A Retry of a quoted send whose quoted message was deleted meanwhile
+  reports "not sent" without first checking whether the first attempt
+  went through.
+- When a poll re-fetches an older message, an Undo of it with an unknown
+  outcome that finishes during that fetch can be settled by the copy
+  fetched before it. This is narrow.
+- While one older message's re-fetch keeps timing out, every poll of
+  that tab waits for it, up to 30 s, so that tab's new messages arrive
+  late until the fetch answers or the tab is reopened. A cap of a few
+  tries per message would end it.
+- The card's text runs a heading, a code block or a table row into the
+  text after it ("Titlebody"), where the host's preview ends the line.
+  That joins the two differences named in "Reply with quote".
+
 ### Where the pieces go
 
 | File | What changes |
 | --- | --- |
 | `media/conversation.js`, `media/conversation.css` | ⋯ and its menu; deleted messages and Undo; the quote card in a box and in a message; "Link copied" |
-| `src/conversation.js` | deleted messages kept; delete, Undo and copy link from the page; the quote on send; the 30 s hold; what the page gets per message (deleted, its quote, its link) |
+| `src/conversation.js` | deleted messages kept; delete, Undo and copy link from the page; the quote on send; the 30 s hold; what the page gets per message (deleted, its quote, its link); the poll's settling of held messages it doesn't bring |
 | `src/api.js` | `softDelete` and `undoSoftDelete`; one chat message by id; `replyWithQuote`; channel sends with `attachments` |
-| `src/sender.js` | a chat quote through `replyWithQuote`; a channel quote's body and attachment; the double-post check with the quote left out |
+| `src/graph.js` | `action`, a POST with no body |
+| `src/sender.js` | a chat quote through `replyWithQuote`; a channel quote's body and attachment; `softDelete` with the same retry as sends; the double-post check with the quote left out |
+| `src/quotes.js` (new) | the quote's parts: a time from a message id, a received quote, and a channel quote's body and `messageReference` attachment |
+| `src/deletions.js` (new) | which deleted messages a tab keeps |
 | `src/html.js` | a quote's plain text; a body's text without its quote |
 | `src/mirror.js` | quote lines and `[deleted]` |
 | `src/model.js` | the preview of a deleted last message |
 
-This is where the pieces naturally fall; the split is left to the
-builder. Tests are as for the rest of chirp: Graph faked, and jsdom for
-the page.
-
-When this is built, the README's feature list gets a line about it, and
-the two v1 rulings named above are rewritten.
+Tests are as for the rest of chirp: Graph faked, and jsdom for the page.
 
 ## Diagrams
 
@@ -1044,18 +1087,23 @@ Each of these was made while building and checking with Sean on
   stale "1" on screen.
 - **Teams in the sidebar:** a collapsed team shows the `@` and pulse of a
   channel inside it that mentions Sean.
-- **Files skip some messages:** system events (such as "X was added") and
-  deleted messages aren't written to the files or drawn in tabs. A post's
-  subject is written as a `Subject:` line. *(For deleted messages, this
-  changes with "More options on a message": those someone deleted show,
-  marked.)*
+- **Files skip some messages:** system events (such as "X was added")
+  aren't written to the files or drawn in tabs. A post's subject is
+  written as a `Subject:` line. Deleted messages were skipped too in v1;
+  this changed on 2026-12-01 with "More options on a message". Now a
+  deleted message stays, marked, when Graph still gives its sender or
+  the tab holds it. A deleted post with a reply that isn't deleted stays
+  too, so its thread keeps its place. Other deleted messages stay hidden
+  (see "Which deleted messages show").
 - **Invisible characters in names:** characters such as the soft hyphen
   at the end of one "General" channel's name are left out of file names.
-- **Deleted messages:** a message deleted in Teams leaves the open tab and
-  its file at the next poll. Graph still lists it, with `deletedDateTime`
-  set and an empty body. *(This changes with "More options on a
-  message": a message someone deleted stays, as "This message has been
-  deleted.")*
+- **Deleted messages:** in v1, a message deleted in Teams left the open
+  tab and its file at the next poll. Graph still lists it, with
+  `deletedDateTime` set and an empty body. This changed on 2026-12-01
+  with "More options on a message". Now a message someone deleted stays,
+  as "This message has been deleted.", when Graph still gives its sender
+  or the tab holds it, and so does a deleted post that has a reply that
+  isn't deleted. Others stay hidden.
 - **Edits:** polls also redraw edited messages among the latest 50, and
   posts that got a new reply.
 - **Inline images:** they show as `[image]` text, not links, because
