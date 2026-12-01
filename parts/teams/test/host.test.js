@@ -729,12 +729,15 @@ test('conversation tabs carry the Teams icon', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
   const panel = await openTab(h, PLAT);
-  assert.ok(panel.iconPath && /media[\\/]teams-tab\.svg$/.test(panel.iconPath.fsPath), 'a chat tab');
+  // the Activity Bar's two people (Sean, 2026-12-01: "on the tabs in the main window, the icon still shows old one"),
+  // one file for light themes and one for dark, as VS Code doesn't recolour a tab's icon for the theme
+  const pair = (p) => !!(p && p.light && p.dark && /media[\\/]teams-tab-light\.svg$/.test(p.light.fsPath) && /media[\\/]teams-tab-dark\.svg$/.test(p.dark.fsPath));
+  assert.ok(pair(panel.iconPath), 'a chat tab');
   panel.dispose();                                     // a restored tab for a chat that already has one is closed
   const restored = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
   await ui.serializer.deserializeWebviewPanel(restored, { ref: { kind: 'chat', id: PLAT } });
-  assert.ok(restored.iconPath && /teams-tab\.svg$/.test(restored.iconPath.fsPath), 'a tab restored after a reload');
-  assert.ok(fs.existsSync(panel.iconPath.fsPath), 'the image exists');
+  assert.ok(pair(restored.iconPath), 'a tab restored after a reload');
+  assert.ok(fs.existsSync(panel.iconPath.light.fsPath) && fs.existsSync(panel.iconPath.dark.fsPath), 'the images exist');
 });
 
 // ---- @mentions from chirp's message box

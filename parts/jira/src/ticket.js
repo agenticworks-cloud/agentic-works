@@ -280,6 +280,9 @@ function createTickets(o) {
 
   function attach(panel, key) {
     panel.title = key;
+    // the Activity Bar's two chevrons, in each kind of theme's colour (a tab's icon isn't recoloured for the theme)
+    panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, 'media', 'ticket-tab-light.svg'),
+      dark: vscode.Uri.joinPath(extensionUri, 'media', 'ticket-tab-dark.svg') };
     panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] };
     const tab = new TicketTab(owner, key, {
       webview: panel.webview, onDidDispose: panel.onDidDispose, onDidChangeViewState: panel.onDidChangeViewState,

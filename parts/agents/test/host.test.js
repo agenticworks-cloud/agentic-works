@@ -271,8 +271,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
 
   // a company file's icons.working: while a tab showing the company's mark works, its icon is that file, the mark being
-  // drawn, as a copy of its own for each turn (VS Code runs one animation for each file, so a new one starts the drawing
-  // over) in the part's storage, removed when the turn ends; a tab showing a vendor's glyph keeps the spinner
+  // drawn, as a copy in the part's storage (VS Code runs one animation for each file, so a new one starts the drawing
+  // over): one for the window's drawing tabs, new each time a tab starts, removed when the last one stops, is closed or
+  // moves away; a tab showing a vendor's glyph keeps the spinner
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-working-'));
@@ -295,16 +296,61 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'the company\'s mark again once it is done');
       assert.ok(first.every((f) => !fs.existsSync(f)), 'and the turn\'s copy is gone');
       const second = await turn('hold it again');
-      assert.ok(second.every((f, i) => f !== first[i] && fs.existsSync(f)), 'each turn a copy of its own, so the drawing starts over');
+      assert.ok(second.every((f, i) => f !== first[i] && fs.existsSync(f)), 'a new turn, a new copy, so the drawing starts over');
+      // tabs working at once draw in step (Sean, 2026-12-01: "the animation is not synchronized between multiple of
+      // them"): a tab that starts working gives every working tab one new copy, the same, so they all start over together
+      const pRun = created[created.length - 1];
+      await w.commands['perch.newClaude']();
+      const r = w.ui.panels[w.ui.panels.length - 1], rid = w.perch.sessions[w.perch.sessions.length - 1].id;
+      r.fire({ type: 'ready' }); await flush();
+      r.fire({ type: 'send', sid: rid, text: 'hold alongside' }); await flush();
+      const rRun = created[created.length - 1];
+      const both = [r.iconPath.light.fsPath, r.iconPath.dark.fsPath];
+      assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], both, 'the tab already working shows the new copy too');
+      assert.ok(both.every((f, i) => f !== second[i] && fs.existsSync(f)), 'a new copy, so both start over');
+      assert.ok(second.every((f) => !fs.existsSync(f)), 'the copy before is removed');
+      // a tab already drawing whose icon is asked for again keeps the drawing: none starts over (vendorChanged asks here;
+      // nothing asks mid-turn today, since a working tab can't switch vendor)
+      w.perch.vendorChanged(w.perch.sessions.find((x) => x.id === rid)); await flush();
+      assert.deepStrictEqual([[p.iconPath.light.fsPath, p.iconPath.dark.fsPath], [r.iconPath.light.fsPath, r.iconPath.dark.fsPath]], [both, both], 'the same drawing, in step');
+      pRun.finish(); await flush();
+      assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'a tab done: the mark');
+      assert.deepStrictEqual([r.iconPath.light.fsPath, r.iconPath.dark.fsPath], both, 'the other tab draws on');
+      assert.ok(both.every((f) => fs.existsSync(f)), 'its copy stays while it works');
+      rRun.finish(); await flush();
+      assert.ok(both.every((f) => !fs.existsSync(f)), 'no tab working: the copy is gone');
+      const third = await turn('hold once more');
       // a Codex tab shows ChatGPT's glyph, not the company's mark: VS Code's spinner while it works
       await w.commands['perch.newCodex']();
-      const q = w.ui.panels[1], xid = w.perch.sessions[1].id;
+      const q = w.ui.panels[w.ui.panels.length - 1], xid = w.perch.sessions[w.perch.sessions.length - 1].id;
       q.fire({ type: 'ready' }); await flush();
       q.fire({ type: 'send', sid: xid, text: 'hold and spin' }); await flush();
       assert.strictEqual(q.iconPath.id, 'loading~spin');
+      assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], third, 'a spinning tab starts no drawing over');
+      const another = async (text) => {   // a new Claude tab, working
+        await w.commands['perch.newClaude']();
+        const t = w.ui.panels[w.ui.panels.length - 1], tid = w.perch.sessions[w.perch.sessions.length - 1].id;
+        t.fire({ type: 'ready' }); await flush();
+        t.fire({ type: 'send', sid: tid, text }); await flush();
+        return { t, tid, pair: [t.iconPath.light.fsPath, t.iconPath.dark.fsPath] };
+      };
+      // a drawing tab closed mid-turn draws no more: the others draw on, and the copy goes with the last one
+      const closed = await another('hold, then close');
+      assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], closed.pair, 'in step');
+      closed.t.dispose(); await flush();
+      assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], closed.pair, 'the tab left draws on, as it was');
+      assert.ok(closed.pair.every((f) => fs.existsSync(f)), 'its copy stays');
+      p.dispose(); await flush();
+      assert.ok(closed.pair.every((f) => !fs.existsSync(f)), 'the last drawing tab closed: its copy is gone');
+      // a drawing tab moved to the sidebar mid-turn is no tab: its copy goes too
+      const moved = await another('hold, then move');
+      w.perch.move(moved.tid, 'sidebar'); await flush();
+      assert.ok(moved.pair.every((f) => !fs.existsSync(f)), 'moved away: its copy is gone');
       // the window going away: no copy outlives it
+      const left = await another('hold to the end');
+      assert.ok(left.pair.every((f) => fs.existsSync(f)));
       w.perch.dispose();
-      assert.ok(second.every((f) => !fs.existsSync(f)), 'the copy of a tab still working is removed as the window closes');
+      assert.ok(left.pair.every((f) => !fs.existsSync(f)), 'the copy of a tab still working is removed as the window closes');
     } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
   }
 

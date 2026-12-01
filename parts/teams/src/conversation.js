@@ -120,7 +120,9 @@ class Conversations {
     this.tabs.set(key, tab);
     panel.title = this.titleFor(tab.ref);
     if (this.saved) this.saved.opened(key, tab.ref, panel.title);
-    panel.iconPath = vscode.Uri.joinPath(this.extensionUri, 'media', 'teams-tab.svg');
+    // the Activity Bar's two people, in each kind of theme's colour (a tab's icon isn't recoloured for the theme)
+    panel.iconPath = { light: vscode.Uri.joinPath(this.extensionUri, 'media', 'teams-tab-light.svg'),
+      dark: vscode.Uri.joinPath(this.extensionUri, 'media', 'teams-tab-dark.svg') };
     panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')] };
     panel.webview.html = this.html(panel.webview);
     panel.webview.onDidReceiveMessage((m) => this.receive(tab, m).catch((e) => this.log(e)));

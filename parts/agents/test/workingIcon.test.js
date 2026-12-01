@@ -1,7 +1,7 @@
 'use strict';
 // A working tab's icon (src/workingIcon.js): a copy of the company's working icon (the company file's icons.working)
-// for each turn, so its drawing starts over, in the Agents part's own storage; the turn's end removes it, and a window's
-// start removes the copies of windows that are gone.
+// each time a tab starts drawing, so the drawing starts over, in the Agents part's own storage; the last drawing tab's
+// stop removes it, and a window's start removes the copies of windows that are gone.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -20,7 +20,7 @@ let n = 0;
 /** A folder for the copies that isn't there yet, as in a first start. */
 const folder = () => path.join(tmp, `storage${n++}`, 'working-icons');
 
-// a turn gets a pair of its own, named for this process, in a folder made for them; a turn's end removes its pair
+// each copy is a new pair, named for this process, in a folder made for them; a pair dropped is removed
 {
   const dir = folder(), w = workingIcons({ dir, pid: 4242 });
   const a = w.copy(working), b = w.copy(working);
@@ -30,7 +30,7 @@ const folder = () => path.join(tmp, `storage${n++}`, 'working-icons');
     assert.ok(m, p.light);
     assert.strictEqual(path.basename(p.dark), `4242-${m[1]}-dark.svg`);
   }
-  assert.notStrictEqual(a.light, b.light, 'each turn a new name, so VS Code starts the drawing over');
+  assert.notStrictEqual(a.light, b.light, 'each copy a new name, so VS Code starts the drawing over');
   assert.deepStrictEqual([read(a.light), read(a.dark)], [LIGHT, DARK]);
   w.drop(a);
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(b.dark), path.basename(b.light)].sort());

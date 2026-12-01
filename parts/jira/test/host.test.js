@@ -1326,6 +1326,26 @@ test('tabs come back after off/on', async () => {
   assert.ok(h2.fetch.calls.some((c) => c.url.includes('/wiki/api/v2/pages/1001')), 'the page tab loads its page');
 });
 
+// Sean, 2026-12-01: "let's fix the icon for jira editor tab. show the 2 arrow icon that we built, leave confluence
+// page's icon as it is"
+test("a ticket tab shows the Activity Bar's two chevrons, made or restored; a Confluence page tab keeps VS Code's", async () => {
+  const ws = memento();
+  const h = start({ confluence: true, ws, restoreGraceMs: 20 }); await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const pair = (p) => !!(p && p.light && p.dark && /media[\\/]ticket-tab-light\.svg$/.test(p.light.fsPath) && /media[\\/]ticket-tab-dark\.svg$/.test(p.dark.fsPath));
+  const ticket = () => ui.panels.find((p) => !p.disposed && p.viewType === 'jay.ticket');
+  const page = () => ui.panels.find((p) => !p.disposed && p.viewType === 'jay.page');
+  assert.ok(pair(ticket().iconPath), 'a ticket tab');
+  assert.ok(fs.existsSync(ticket().iconPath.light.fsPath) && fs.existsSync(ticket().iconPath.dark.fsPath), 'the images exist');
+  assert.strictEqual(page().iconPath, undefined, 'a page tab: as it was');
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate(); running.length = 0;
+  start({ confluence: true, ws, restoreGraceMs: 20, home: h.home });
+  assert.ok(pair(ticket().iconPath), 'a ticket tab brought back');
+  assert.strictEqual(page().iconPath, undefined, 'a page tab brought back: as it was');
+});
+
 test('off at startup: a tab Agentic Works closed comes back when jay starts; one the user closed does not', async () => {
   const ws = memento();
   const h = start({ ws, restoreGraceMs: 20 }); await settle();

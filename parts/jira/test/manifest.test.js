@@ -48,6 +48,22 @@ test("the Activity Bar icon is drawn in outline, like VS Code's own", () => {
   assert.doesNotMatch(svg.slice(top.length), /\b(fill|fill-rule|opacity)=/, 'no shape filled in or faded');
 });
 
+// a ticket tab's icon is the same two chevrons (Sean, 2026-12-01), in a fixed colour for each kind of theme: a tab's
+// icon is an image, which VS Code doesn't recolour, so currentColor would draw black on a dark theme
+test("the ticket tabs' icons are the Activity Bar's two chevrons, in a light and a dark theme's colour", () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const p = require('../package.json');
+  const shapes = (svg) => svg.replace(/<!--[\s\S]*?-->/g, '').replace(/<svg\b[^>]*>/, '').replace(/\s+/g, ' ').trim();
+  const bar = fs.readFileSync(path.join(__dirname, '..', p.contributes.viewsContainers.activitybar[0].icon), 'utf8');
+  for (const [kind, colour] of [['light', '#424242'], ['dark', '#c5c5c5']]) {
+    const svg = fs.readFileSync(path.join(__dirname, '..', 'media', `ticket-tab-${kind}.svg`), 'utf8');
+    const top = svg.match(/<svg\b[^>]*>/)[0];
+    assert.match(top, /\bfill="none"/, `${kind}: nothing filled in`);
+    assert.match(top, new RegExp(`\\bstroke="${colour}"`), `${kind}: VS Code's own icon colour for the theme`);
+    assert.strictEqual(shapes(svg), shapes(bar), `${kind}: the Activity Bar icon's shapes`);
+  }
+});
+
 test('prosemirror bundle', () => {
   const fs = require('node:fs'); const path = require('node:path');
   const { JSDOM } = require('jsdom');

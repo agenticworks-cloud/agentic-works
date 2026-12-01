@@ -130,9 +130,11 @@ sidebar list once it has a message among the 50 most recent.
 ### A chat tab
 
 Clicking a chat opens it as an editor tab titled with the chat's name.
-Every chirp tab, chat or channel, carries the Teams-like icon in Teams
-purple (`media/teams-tab.svg`), because VS Code doesn't recolor tab
-icons for the theme.
+Every chirp tab, chat or channel, carries the Activity Bar's two people
+(Sean, 2026-12-01; before, a Teams-like icon in Teams purple). VS Code
+doesn't recolor tab icons for the theme, so there are two files, in VS
+Code's own icon grey for light and dark themes
+(`media/teams-tab-light.svg`, `media/teams-tab-dark.svg`).
 Opening a chat that already has a tab focuses that tab.
 
 - Header: chat name and the people in it.

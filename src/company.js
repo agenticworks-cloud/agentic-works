@@ -332,8 +332,8 @@ function stepNotes(n, notes) {
 // { light, dark } for light and dark themes (the pages tint the light one's shape in the theme's text colour). ai's is an
 // .svg only: VS Code takes that icon from the manifest, as an .svg file in Agentic Works' folder, which the light file is
 // copied over (parts/agents/src/barIcon.js); it draws the shape in the bar's colour. working's is an .svg only too, since
-// it moves: a tab gets a copy of it for each turn (parts/agents/src/workingIcon.js). A bad entry is dropped with a note;
-// the rest stay.
+// it moves: the tabs drawing it in a window show one copy of it, a new one each time a tab starts drawing, so that they
+// draw in step (parts/agents/src/workingIcon.js). A bad entry is dropped with a note; the rest stay.
 const ICON_KINDS = ['claude', 'codex', 'ai', 'working'];
 const SVG = /\.svg$/i, SVG_OR_PNG = /\.(svg|png)$/i;
 const ICON_FILES = { claude: SVG_OR_PNG, codex: SVG_OR_PNG, ai: SVG, working: SVG };

@@ -1107,7 +1107,16 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   teams icon in activity bar, can we just do 2 persons, outline draw like other icons in activity bar, no fill inside?
   remove the T."; for Jira, "can we also do outlined 3 arrows? if it's risky legally, do 2 arrows")*.
   - *Teams:* two people, the one behind shorter, as in the Teams logo (Sean: "can we do right person a little
-    shorter? just like ms teams?"), and no T. The editor tabs keep the Teams-like icon in Teams purple.
+    shorter? just like ms teams?"), and no T. The editor tabs kept the Teams-like icon in Teams purple until the
+    next entry.
+  - *The tabs too — Built (in no release yet)* *(Sean, 2026-12-01: "on the tabs in the main window, the icon still
+    shows old one"; then "let's fix the icon for jira editor tab. show the 2 arrow icon that we built, leave
+    confluence page's icon as it is")*. A Teams chat or channel tab shows the same two people, and a Jira ticket tab
+    the two chevrons, where it had VS Code's own icon; a Confluence page's tab keeps VS Code's. A tab's icon is an
+    image VS Code doesn't recolour for the theme, so each has two files, the lines in VS Code's own icon grey for each
+    kind of theme (`#424242` light, `#c5c5c5` dark, as Repos' tabs have); Teams' purple one is gone *(my call: grey,
+    like the other tabs' icons, not Teams purple)*. Each part's manifest test checks that they are its Activity Bar
+    icon's shapes.
   - *Jira:* two chevrons pointing up and right. Three would copy the Jira logo, and Atlassian's brand guidelines say
     not to alter its logos or make one that resembles them, so it has two.
   - *How they're drawn:* lines 1.5 wide in the theme's colour on a 24 square, nothing filled in, like VS Code's own
@@ -1134,19 +1143,28 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     company's mark, and only the company knows the order its strokes are written in.
   - *Which tabs:* one whose icon is the company's mark (`icons.claude`, or `icons.codex`). A tab showing a vendor's
     glyph, or any tab when the company names no working icon, keeps the spinner.
-  - *Each turn starts the drawing over* *(Sean: "yes", asked whether a tab that starts working should always begin with
-    the first letter)*. VS Code draws a tab's icon as an image and runs one animation for each file, shared by every tab
-    showing it; it drops a query on the file's link, so that is the same file. A tab that starts working would join the
-    animation halfway, perhaps in its pause, when it looks like the idle mark. So each turn gets a copy of its own under
-    a new name, in the Agents part's storage (`working-icons`), named after the window's extension host: the turn's end
-    removes it, a window's close removes the copies it made, and a window's start removes those of windows whose process
-    is gone (`parts/agents/src/workingIcon.js`).
+  - *A tab that starts working begins with the first letter* *(Sean: "yes", asked whether a tab that starts working
+    should always begin with the first letter)*. VS Code draws a tab's icon as an image and runs one animation for each
+    file, shared by every tab showing it; it drops a query on the file's link, so that is the same file. A tab that
+    starts working would join the animation halfway, perhaps in its pause, when it looks like the idle mark. So it gets
+    a new copy under a new name, in the Agents part's storage (`working-icons`), named after the window's extension
+    host. A window's close removes the copies it made, and a window's start removes those of windows whose process is
+    gone (`parts/agents/src/workingIcon.js`). In 1.1.23 each turn had a copy of its own, so two tabs drew out of step.
+  - *Tabs draw in step — Built (in no release yet)* *(Sean, 2026-12-01: "the animating [company's] icon on the chat
+    tabs, today the animation is not synchronized between multiple of them. synchronize them")*. The tabs drawing in a
+    window all show one copy, so VS Code runs one animation for them. A tab that starts working gives them all a new
+    copy, and they start over together with it *(my call: starting over keeps the first letter first for the new tab;
+    joining the others midway would not)*. The copy goes when the last of them stops, is closed or moves to the
+    sidebar. Tabs in two windows aren't in step: each window runs its own animations.
   - *Checked:* in a throwaway VS Code 1.148, an animated `.svg` played on a webview tab at 16 px, and a tab went from the
     still mark to the moving one and back. Two tabs on one file shared one animation, with or without a query on the
     link; a tab given its own copy started over.
   - *The look* is the company's file, not Agentic Works'. Of three mockups Sean picked the mark written over a faint copy
     of itself, its first letter then its second, a pause, a fade, about 5 seconds a round, so a tab still reads as the
-    mark midway. The orange ring on the chat's working line and the pulsing dot on the sidebar's tab strip stay.
+    mark midway. The orange ring on the chat's working line and the pulsing dot on the sidebar's tab strip stay. Then
+    the pause went *(Sean, 2026-12-01: "the icon stay too long, making it harder to [tell] from static ones, as soon as
+    the draw is complete, start fading away")*: the fade starts as the second letter ends, about 4 seconds a round. That
+    too is the company's file.
 - **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
