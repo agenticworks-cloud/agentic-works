@@ -961,6 +961,22 @@ test('a reaction removed while a poll brings the message again stays removed', a
   assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '❤️', count: 1, who: 'Ben Carter', mine: false }]);
 });
 
+test('a reaction answered after its tab closed, yes or no, posts nothing to it and writes no file', async () => {
+  for (const status of [204, 403]) {
+    const { h, panel } = await chatTab();
+    let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+    panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: true }); await settle();
+    const file = await ui.commands['chirp.activeConversationFile']();
+    panel.dispose();
+    fs.rmSync(file);   // as Sign Out leaves it: any write would bring it back
+    const mark = panel.webview.posted.length;
+    answer(status === 204 ? new Response(null, { status }) : new Response(JSON.stringify({ error: { code: 'Forbidden', message: 'no' } }), { status })); await settle();
+    assert.strictEqual(panel.webview.posted.length, mark, `${status}: nothing is posted to the closed tab`);
+    assert.ok(!fs.existsSync(file), `${status}: the file is not written again`);
+    h.api.dispose();
+  }
+});
+
 test('Copy link puts the message\'s Teams link on the clipboard; a message without one copies nothing', async () => {
   ui.focused = true; ui.panels.length = 0;
   const w = chatWorld(); w.messages[PLAT][0].webUrl = 'https://teams.microsoft.com/l/message/x/m2';

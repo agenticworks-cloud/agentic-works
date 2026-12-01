@@ -419,8 +419,8 @@ class Conversations {
     let failed = false, why;
     try { await this.api.react(this.g, ref, reactionType, on); } catch (e) { failed = true; why = e; }
     // the message as the tab holds it now: a Delete's answer or a poll may have replaced it while Teams answered
-    const now = this.locate(tab, m.id, m.replyTo);
-    if (!now) return;
+    const now = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
+    if (!now) return;   // closed meanwhile, or no longer held: nothing is sent or written
     if (failed) {
       send(now.post);   // first: it redraws the message, which the note then goes on
       tab.panel.webview.postMessage({ type: 'reactFailed', id: m.id, error: why && why.status === 403 ? 'Teams refused the reaction (403).' : String((why && why.message) || why) });
