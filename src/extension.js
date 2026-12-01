@@ -19,6 +19,7 @@ const { getToolsHtml } = require('./toolsPage');
 const { watchContexts } = require('./contextWatch');
 const { GetStarted } = require('./getStarted');
 const { Connections, CONNECTION_KEYS } = require('./connections');
+const { setCompanyGitAddress } = require('./gitIdentity');
 const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
 const { dropWindowClassName } = require('./windowClass');
 
@@ -72,7 +73,9 @@ class AgenticWorks {
   // `spawnGh`: child_process.spawn for GitHub's sign-in (a fake in tests; under the same flag, the real one throws)
   // `syncSkills`: src/skills.js's pass, which copies the company's skills into the home at each start (a fake in tests;
   // under the same flag, none runs: a test's company file, with no skills, would remove the home's)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills } = {}) {
+  // `gitAddress`: src/gitIdentity.js's setCompanyGitAddress, which writes to git's global config (a fake in tests; under
+  // the same flag, the real one refuses)
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
@@ -84,6 +87,9 @@ class AgenticWorks {
       ? () => { throw new Error('Agentic Works: tests must stub spawnGh (activate(base, { spawnGh }))'); }
       : require('node:child_process').spawn);
     this.syncSkills = syncSkills || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : skills.syncSkills);
+    this.gitAddress = gitAddress || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
+      ? async () => { throw new Error('Agentic Works: tests must stub gitAddress (activate(base, { gitAddress }))'); }
+      : setCompanyGitAddress);
     this.github = null;                // GitHub's sign-in while it runs: { flow, done, asked } (startGithubSignIn)
     this.getStarted = null;            // the Get started page's host (src/getStarted.js), made once startAll has begun
     this.connections = null;           // the Connections page's host (src/connections.js), made with its command
@@ -746,10 +752,13 @@ function activate(context, options = {}) {
   // not awaited: Agentic Works is active at once, whatever its parts do; `ready` is for tests
   const started = r.startAll();
   // made once startAll has begun: the watch on the parts' context keys (r.contexts) is in place from its first line
-  r.getStarted = new GetStarted({ agenticWorks: r, vscode, store: context.globalState, ghLogins: () => r.ghLogins(), log: (l) => r.log(l) });
+  r.getStarted = new GetStarted({ agenticWorks: r, vscode, store: context.globalState, ghLogins: () => r.ghLogins(), log: (l) => r.log(l),
+    gitAddress: (address, orgs) => r.gitAddress(address, orgs) });
   r.ready = Promise.all([companyKeys, started]).then(() => undefined).catch((err) => r.log(`Agentic Works could not start its parts: ${errorText(err)}`));
   // after the parts have started, and not awaited here: activation does not wait for it
   r.firstStarted = r.ready.then(() => r.firstStart()).catch((err) => r.log(`Agentic Works first start failed: ${errorText(err)}`));
+  // git set from an address saved before (src/getStarted.js), once; not awaited either, and `gitApplied` is for tests
+  r.gitApplied = r.ready.then(() => r.getStarted.applySavedGitAddress()).catch((err) => r.log(`Agentic Works could not set git from the saved address: ${errorText(err)}`));
   return r;
 }
 
