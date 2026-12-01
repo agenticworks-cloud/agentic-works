@@ -570,14 +570,19 @@ class Conversations {
 
   /**
    * The message at `ref` (from deleteRef) as Graph has it now; null when the fetch fails (logged) or answers another.
-   * Given `notFound`, a fetch answered 404 gives that instead of null.
+   * Given `notFound`, a fetch answered 404 gives that instead of null; given `noAnswer`, so does a fetch that may work
+   * when asked again: a timeout or a network error (no HTTP status), a 429 or a 5xx.
    */
-  async fetchAgain(ref, notFound = null) {
+  async fetchAgain(ref, notFound = null, noAnswer = null) {
     try {
       const m = ref.kind === 'chat' ? await this.api.chatMessage(this.g, ref.chatId, ref.id)
         : await this.api.channelMessage(this.g, ref.teamId, ref.channelId, ref.id, ref.postId);
       return m && m.id === ref.id ? m : null;
-    } catch (e) { this.log(e); return e && e.status === 404 ? notFound : null; }
+    } catch (e) {
+      this.log(e);
+      if (e && e.status === 404) return notFound;
+      return !e || e.status == null || e.status === 429 || e.status >= 500 ? noAnswer : null;
+    }
   }
 
   /**
@@ -645,10 +650,11 @@ class Conversations {
 
   /**
    * A poll reads only the newest page, so it never brings a message loaded with older ones, or a reply under an older
-   * post. Such a message whose last change had an unknown outcome, or whose restore's hold has run out, is fetched once:
-   * Teams' copy replaces the one held. A 404 counts as deleted, since Graph answers a deleted reply fetched alone so;
-   * any other failure leaves the held copy standing. Either way the page gets the message without "Restoring…". A
-   * delete's hold that has run out on such a message just ends.
+   * post. Such a message whose last change had an unknown outcome, or whose restore's hold has run out, is fetched:
+   * Teams' copy replaces the one held. A 404 counts as deleted, since Graph answers a deleted reply fetched alone so. A
+   * timeout, a network error, a 429 or a 5xx leaves the message as it is, with nothing sent or written, for the next
+   * poll to fetch again; any other failure leaves the held copy standing. Once settled, the page gets the message
+   * without "Restoring…". A delete's hold that has run out on such a message just ends.
    * @param items the poll's page, as Graph gave it
    */
   async settleUnbrought(tab, items, meId) {
@@ -667,12 +673,13 @@ class Conversations {
         else due.push({ key, id: target.id, replyTo, unsure, hold });
       }
     }
-    const notFound = {};   // the fetch's answer to a 404
+    const notFound = {}, noAnswer = {};   // the fetch's answers to a 404, and to a failure worth asking again
     for (const d of due) {
       if (!this.stillOpen(tab)) return;
       const at = this.locate(tab, d.id, d.replyTo);
       if (!at) continue;
-      const fetched = await this.fetchAgain(this.deleteRef(tab, at, meId), notFound);
+      const fetched = await this.fetchAgain(this.deleteRef(tab, at, meId), notFound, noAnswer);
+      if (fetched === noAnswer) continue;   // left as it is: the next poll fetches it again
       const held = this.stillOpen(tab) && this.locate(tab, d.id, d.replyTo);
       // only if the key is as it was before the fetch: a Delete or Undo that ran meanwhile wins
       const same = tab.unsure.has(d.key) === d.unsure && tab.deleteHolds.get(d.key) === d.hold && (d.unsure || d.hold.until < Date.now());

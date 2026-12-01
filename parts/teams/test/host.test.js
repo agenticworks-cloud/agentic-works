@@ -1099,6 +1099,62 @@ test('a reply under an older post whose restore Teams doesn\'t show after 30 s, 
   assert.deepStrictEqual(r2Sent(panel, after), [['p1', true, false]]);
 });
 
+const M1_GET = new RegExp(`^/chats/${PLAT.replace(/[.]/g, '\\.')}/messages/m1$`);
+/** world.fail for a delete of `x` that Teams carries out, though its answer is lost (504). */
+const lostDelete = (x) => (p) => {
+  if (!/\/softDelete$/.test(p)) return undefined;
+  Object.assign(x, { deletedDateTime: new Date().toISOString(), body: { contentType: 'html', content: '' } });
+  return new Response(JSON.stringify({ error: { code: 'x', message: 'no' } }), { status: 504 });
+};
+
+test('a poll\'s fetch answered 503 leaves the message as it is: nothing is sent, and the next poll fetches it again and gets Teams\' copy', async () => {
+  const { h, panel } = await longChatTab();
+  h.world.fail = lostDelete(h.world.messages[PLAT].find((x) => x.id === 'm1'));
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  h.world.fail = refuse(M1_GET, 503, 'GET');
+  const mark = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.slice(mark)], [1, []], 'fetched, and nothing sent');
+  delete h.world.fail;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(chatGets(h, 'm1'), 2, 'fetched again');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', true, false]], 'Teams\' copy: deleted');
+  const again = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.length], [2, again], 'settled');
+});
+
+test('a poll\'s fetch answered 429, or lost to the network, leaves the message for the next poll too', async () => {
+  for (const failure of [429, 'network']) {
+    const { h, panel } = await longChatTab();
+    h.world.fail = refuse(/\/softDelete$/, 504);
+    panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+    h.world.fail = failure === 'network' ? (p, init) => { if (init.method === 'GET' && M1_GET.test(p)) throw new TypeError('fetch failed'); }
+      : refuse(M1_GET, failure, 'GET');
+    const mark = panel.webview.posted.length;
+    await h.api.conversations.poll('chat:' + PLAT);
+    assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.slice(mark)], [1, []], `${failure}: nothing sent`);
+    delete h.world.fail;
+    await h.api.conversations.poll('chat:' + PLAT);
+    assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted])], [2, [['m1', false]]], `${failure}: fetched again`);
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test('a poll\'s fetch answered 403 settles on the held copy', async () => {
+  const { h, panel } = await longChatTab();
+  h.world.fail = lostDelete(h.world.messages[PLAT].find((x) => x.id === 'm1'));
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  h.world.fail = refuse(M1_GET, 403, 'GET');
+  const mark = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(chatGets(h, 'm1'), 1, 'fetched');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring, x.html]), [['m1', false, false, 'older']], 'the held copy, though Teams deleted it');
+  const again = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.length], [1, again], 'settled: not fetched again');
+});
+
 
 // ---- Reply with quote
 test('Reply with quote in a chat goes through replyWithQuote; the sent message carries the quote', async () => {
