@@ -30,7 +30,22 @@ async function channelMessages(g, teamId, channelId, { top = 20, next } = {}) {
 }
 
 const postChannelMessage = (g, teamId, channelId, content) => g.post(`${chan(teamId, channelId)}/messages`, html(content));
-const replyToPost = (g, teamId, channelId, postId, content) => g.post(`${chan(teamId, channelId)}/messages/${e(postId)}/replies`, html(content));
+/** A reply with attachments (a message reference, for a quote) goes in the body only when given. */
+const replyToPost = (g, teamId, channelId, postId, content, attachments) => g.post(`${chan(teamId, channelId)}/messages/${e(postId)}/replies`, attachments ? Object.assign(html(content), { attachments }) : html(content));
+
+/** One chat message, by id. */
+const chatMessage = (g, chatId, id) => g.get(`/chats/${e(chatId)}/messages/${e(id)}`);
+
+/** A chat reply that quotes `quotedId`. Mentions go in only when given. */
+const replyWithQuote = (g, chatId, quotedId, content, mentions) => g.post(`/chats/${e(chatId)}/messages/replyWithQuote`, { messageIds: [quotedId], replyMessage: mentions && mentions.length ? Object.assign(html(content), { mentions }) : html(content) });
+
+/** Soft-deletes a message, or restores it with `undo`. A chat message is deleted through its user; a channel post or reply through its team channel. */
+function softDelete(g, ref, { undo = false } = {}) {
+  const verb = undo ? 'undoSoftDelete' : 'softDelete';
+  const base = ref.kind === 'chat' ? `/users/${e(ref.userId)}/chats/${e(ref.chatId)}/messages/${e(ref.id)}`
+    : `${chan(ref.teamId, ref.channelId)}/messages/${e(ref.postId || ref.id)}` + (ref.postId ? `/replies/${e(ref.id)}` : '');
+  return g.action(`${base}/${verb}`);
+}
 
 /** Set or remove a reaction on a chat message, channel post, or channel reply. */
 function react(g, target, reactionType, on) {
@@ -72,4 +87,4 @@ function startChat(g, meId, userId) {
   return g.post('/chats', { chatType: 'oneOnOne', members: [member(meId), member(userId)] });
 }
 
-module.exports = { findPeople, startChat, me, listChats, chatMessages, markChatRead, sendChatMessage, joinedTeams, channels, channelMessages, postChannelMessage, replyToPost, channelMessage, postReplies, searchMessages, react };
+module.exports = { findPeople, startChat, me, listChats, chatMessages, markChatRead, sendChatMessage, joinedTeams, channels, channelMessages, postChannelMessage, replyToPost, channelMessage, postReplies, searchMessages, react, softDelete, chatMessage, replyWithQuote };
