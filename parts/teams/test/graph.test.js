@@ -28,6 +28,14 @@ test('post sends json, 204 is null', async () => {
   assert.strictEqual(fetch.calls[0].init.headers['Content-Type'], 'application/json');
 });
 
+test('action posts with no body', async () => {
+  const fetch = fakeFetch([new Response(null, { status: 204 })]);
+  const g = createGraph({ tokens: tokens(), fetch });
+  assert.strictEqual(await g.action('/x/softDelete'), null);
+  const { method, body, headers } = fetch.calls[0].init;
+  assert.deepStrictEqual([method, body, headers['Content-Type']], ['POST', undefined, undefined]);
+});
+
 test('401 refreshes once and retries', async () => {
   const tk = tokens();
   const fetch = fakeFetch([json(401, { error: { code: 'InvalidAuthenticationToken' } }), json(200, { ok: 1 })]);

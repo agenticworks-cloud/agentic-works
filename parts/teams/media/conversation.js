@@ -19,9 +19,12 @@
   const composer = el('div', 'composer');
   d.body.append(header, list, composer);
 
+  /** Teams HTML parsed into a document of its own, where nothing in it runs or loads. */
+  const inert = (html) => new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html').body;
   /** Teams HTML as safe DOM: allowlisted tags only, no attributes but an https href, mentions as span.mention. */
-  function sanitize(html) {
-    const src = new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html').body;
+  const sanitize = (html) => rebuild(inert(html));
+  /** An inert copy of Teams HTML (see inert) rebuilt as sanitize says. */
+  function rebuild(src) {
     const frag = d.createDocumentFragment();
     (function walk(from, to) {
       for (const n of [...from.childNodes]) {
@@ -62,15 +65,50 @@
     return b;
   }
 
+  const QUOTE_CHARS = 120;
+  const cut = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, QUOTE_CHARS);
+  /** A quote card, in a message or above a box; `onDrop` adds the × (only in a box). */
+  function quoteCard(q, onDrop) {
+    const card = el('div', 'quote');
+    const meta = el('div', 'quote-meta');
+    meta.append(el('span', 'sender', q.from || ''), el('span', 'time', q.time ? when(q.time) : ''));
+    card.append(meta, el('div', 'quote-text', cut(q.text)));
+    if (onDrop) {
+      const drop = el('button', 'drop', '\u00D7'); drop.title = 'Remove quote';
+      drop.addEventListener('click', () => { card.remove(); onDrop(); });
+      card.append(drop);
+    }
+    return card;
+  }
+
   function messageEl(m, replyTo) {
-    const box = el('div', 'msg' + (m.mine ? ' mine' : '') + (m.pending ? ' pending' : ''));
+    const box = el('div', 'msg' + (m.mine ? ' mine' : '') + (m.deleted ? ' deleted' : '') + (m.pending ? ' pending' : ''));
     box.dataset.id = m.id;
     if (replyTo) box.dataset.replyTo = replyTo;
     const meta = el('div', 'meta');
     meta.append(el('span', 'sender', m.from || ''), el('span', 'time', when(m.time)));
-    if (m.edited) meta.append(el('span', 'edited', 'Edited'));
+    if (m.edited && !m.deleted) meta.append(el('span', 'edited', 'Edited'));
     box.append(meta);
+    if (m.deleted) {
+      const b = el('div', 'body');
+      if (m.mine && m.restoring) b.append('Restoring…');
+      else {
+        b.append('This message has been deleted.');
+        if (m.mine) {
+          const undo = el('a', 'undo', 'Undo'); undo.href = '#';
+          undo.addEventListener('click', (e) => {
+            e.preventDefault();
+            update(m.id, replyTo, (v) => { v.restoring = true; });
+            vscode.postMessage(Object.assign({ type: 'undoDelete', id: m.id }, replyTo ? { replyTo } : {}));
+          });
+          b.append(' ', undo);
+        }
+      }
+      box.append(b);
+      return box;
+    }
     if (m.subject) box.append(el('div', 'subject', m.subject));
+    if (m.quote) box.append(quoteCard(m.quote));
     const b = body(m);
     box.append(b);
     if (b.classList.contains('clamped')) {
@@ -123,11 +161,30 @@
 
   const atBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 40;
 
+  // the last view of each chat message or channel post (a post carries its replies)
+  const views = new Map();
+  function viewFor(id, replyTo) {
+    const post = views.get(replyTo || id);
+    if (!replyTo) return post;
+    return post && (post.replies || []).find((r) => r.id === id);
+  }
+  /** Applies `change` to a copy of the view and redraws it. */
+  function update(id, replyTo, change) {
+    const old = viewFor(id, replyTo);
+    if (!old) return;
+    const v = Object.assign({}, old);
+    change(v);
+    if (!replyTo) { put([v], 'replace'); return; }
+    const post = views.get(replyTo);
+    put([Object.assign({}, post, { replies: post.replies.map((r) => (r.id === id ? v : r)) })], 'replace');
+  }
+
   function put(messages, where) {
     const stick = where === 'append' && atBottom();
     const before = list.scrollHeight;
     const fresh = [];
     for (const m of messages) {
+      views.set(m.id, m);
       const old = byId.get(m.id);
       if (old && old.isConnected && info && info.kind === 'channel' && old.classList.contains('card')) { cardEl(m, old); continue; }
       const node = nodeFor(m);
@@ -166,8 +223,6 @@
       if ('more' in m) more = !!m.more;
       put(m.messages || [], 'append');
       if (m.reset) list.scrollTop = list.scrollHeight;
-    } else if (m.type === 'removed') {
-      for (const id of m.ids || []) { const n = byId.get(id); if (n) n.remove(); byId.delete(id); }
     } else if (m.type === 'older') {
       loadingOlder = false; more = !!m.more;
       put(m.messages || [], 'prepend');
@@ -213,21 +268,25 @@
     const seen = new Set();
     return (picksOf.get(ta) || []).filter((p) => text.includes('@' + p.name) && !seen.has(p.userId) && seen.add(p.userId));
   }
-  const pendingText = new Map();   // pendingId -> { text, target }
+  const pendingText = new Map();   // pendingId -> { text, target, mentions, quote }
+  const quoteOf = new WeakMap();   // quote card in a box -> the quote
 
   function sendNow(pendingId) {
     const p = pendingText.get(pendingId);
-    vscode.postMessage(Object.assign({ type: 'send', text: p.text, pendingId, mentions: p.mentions || [] }, p.target ? { target: p.target } : {}));
+    vscode.postMessage(Object.assign({ type: 'send', text: p.text, pendingId, mentions: p.mentions || [] }, p.quote ? { quoteId: p.quote.id } : {}, p.target ? { target: p.target } : {}));
   }
   /** Shows the message at once, pending, and asks the host to send it. `target` names a channel post to reply to. */
   function submit(textarea, target, where) {
     const text = textarea.value;
     if (!text.trim()) return;
     const mentions = mentionsIn(textarea, text);
+    const card = textarea.previousElementSibling;
+    const quote = card && card.classList.contains('quote') ? quoteOf.get(card) : undefined;
+    if (quote) card.remove();
     textarea.value = ''; picksOf.delete(textarea); closePopup();
     const pendingId = 'pending-' + Date.now() + '-' + (++pendingSeq);
-    pendingText.set(pendingId, { text, target, mentions });
-    const node = messageEl({ id: pendingId, from: '', mine: true, pending: true, time: new Date().toISOString(), html: escapeHtml(text), reactions: [], attachments: [] });
+    pendingText.set(pendingId, { text, target, mentions, quote });
+    const node = messageEl(Object.assign({ id: pendingId, from: '', mine: true, pending: true, time: new Date().toISOString(), html: escapeHtml(text), reactions: [], attachments: [] }, quote ? { quote } : {}));
     byId.set(pendingId, node);
     (typeof where === 'function' ? where() : where || list).append(node);
     if (!where) list.scrollTop = list.scrollHeight;
@@ -260,10 +319,19 @@
     }
     else if (m.type === 'sent') {
       const old = byId.get(m.pendingId);
+      const target = (pendingText.get(m.pendingId) || {}).target;
       byId.delete(m.pendingId); pendingText.delete(m.pendingId);
       if (!old) return;
+      const post = target && views.get(target.postId);
+      if (post) {   // a reply: its card is redrawn from the post's view, with the reply added
+        old.remove();
+        const replies = post.replies || [];
+        put([replies.some((r) => r.id === m.message.id) ? post : Object.assign({}, post, { replies: replies.concat([m.message]) })], 'replace');
+        return;
+      }
       if (byId.has(m.message.id)) { old.remove(); return; }
-      const node = messageEl(m.message);
+      views.set(m.message.id, m.message);
+      const node = nodeFor(m.message);
       byId.set(m.message.id, node);
       old.replaceWith(node);
     } else if (m.type === 'failed') {
@@ -324,6 +392,9 @@
     const more = el('button', 'add', '+'); more.title = 'More reactions';
     more.addEventListener('click', (ev) => { ev.stopPropagation(); openPicker(box, more); });
     bar.append(more);
+    const opts = el('button', 'more-options', '⋯'); opts.title = 'More options';
+    opts.addEventListener('click', (ev) => { ev.stopPropagation(); openMenu(box, opts); });
+    bar.append(opts);
     return bar;
   }
 
@@ -339,6 +410,12 @@
     return emojiGroups;
   }
   const withTone = (x) => (x.toned && prefs.tone ? x.emoji.replace(/\uFE0F/g, '') + prefs.tone : x.emoji);
+  /** Below the button when it fits, else above it, always inside the window. */
+  function placeBy(node, from, W, H) {
+    const r = from.getBoundingClientRect(), vw = window.innerWidth || 800, vh = window.innerHeight || 600, M = 4;
+    node.style.left = Math.max(M, Math.min(r.right - W, vw - W - M)) + 'px';
+    node.style.top = (r.bottom + M + H <= vh - M ? r.bottom + M : Math.max(M, Math.min(r.top - M - H, vh - H - M))) + 'px';
+  }
   function closePicker() { if (picker) { picker.node.remove(); picker = null; } }
   function choose(box, emoji) {
     closePicker();
@@ -348,7 +425,7 @@
     if (!(x && x.mine)) react(box, emoji);
   }
   function openPicker(box, from) {
-    closePicker();
+    closePicker(); closeMenu();
     const node = el('div', 'emoji-picker');
     const search = el('input', 'search'); search.placeholder = 'Search emoji';
     const tones = el('div', 'tones');
@@ -383,11 +460,7 @@
     });
     node.append(search, tones, recent, grid);
     d.body.append(node);
-    const r = from.getBoundingClientRect(), vw = window.innerWidth || 800, vh = window.innerHeight || 600;
-    // below the + when it fits, else above it, always inside the window
-    const W = 320, H = 330, M = 4;
-    node.style.left = Math.max(M, Math.min(r.right - W, vw - W - M)) + 'px';
-    node.style.top = (r.bottom + M + H <= vh - M ? r.bottom + M : Math.max(M, Math.min(r.top - M - H, vh - H - M))) + 'px';
+    placeBy(node, from, 320, 330);
     picker = { node, box };
     search.focus();
   }
@@ -395,15 +468,116 @@
   d.addEventListener('mousedown', (e) => { if (picker && !picker.node.contains(e.target)) closePicker(); });
   list.addEventListener('scroll', () => closePicker());
 
+  // the More options menu: Copy link, Delete
+  let menu = null, deleteOff = null;   // deleteOff: why Delete is off, once the host has said
+  const withReply = (type, box) => Object.assign({ type, id: box.dataset.id }, box.dataset.replyTo ? { replyTo: box.dataset.replyTo } : {});
+  /** The box a quote of this message goes in, if it can send: the chat's, or the reply box of the post. */
+  function quoteBox(box) {
+    let ta;
+    if (info && info.kind === 'channel') {
+      const card = box.closest('.card');
+      ta = card && card.querySelector(':scope > .reply textarea');
+    } else ta = mainBox;
+    return ta && !ta.disabled ? ta : null;
+  }
+  /**
+   * A message's text for a quote card, read as the host reads it for a quote's preview: a <br>, or the end of a
+   * paragraph, div, list item or blockquote, parts its lines, and the older Reply blockquote is left out, as the host's
+   * textWithoutQuote leaves it. The changes are made to an inert copy, and only text comes out.
+   */
+  function quoteText(html) {
+    const src = inert(html);
+    for (const q of src.querySelectorAll('blockquote')) if (/^http:\/\/schema\.skype\.com\/Reply$/i.test(q.getAttribute('itemtype') || '')) q.remove();
+    for (const br of src.querySelectorAll('br')) br.replaceWith('\n');
+    for (const x of src.querySelectorAll('p, div, li, blockquote')) x.append('\n');
+    return rebuild(src).textContent;
+  }
+  function quoteInto(ta, v) {
+    const old = ta.previousElementSibling;
+    if (old && old.classList.contains('quote')) old.remove();
+    const q = { id: v.id, from: v.from || '', time: v.time || '', text: cut(quoteText(v.html)) };
+    const card = quoteCard(q, () => ta.focus());
+    quoteOf.set(card, q);
+    ta.before(card);
+    ta.focus();
+  }
+  function menuItems(box) {
+    const v = viewFor(box.dataset.id, box.dataset.replyTo) || {};
+    const items = [];
+    const target = quoteBox(box);
+    if (target) items.push({ label: 'Reply with quote', run: () => quoteInto(target, v) });
+    if (v.link) items.push({ label: 'Copy link', run: () => vscode.postMessage(withReply('copyLink', box)) });
+    if (v.mine) {
+      items.push({
+        label: 'Delete', danger: true, disabled: !!deleteOff, title: deleteOff || undefined,
+        run: () => {
+          update(box.dataset.id, box.dataset.replyTo, (x) => { Object.assign(x, { deleted: true, restoring: false, html: '', subject: '', reactions: [], attachments: [] }); delete x.quote; });
+          vscode.postMessage(withReply('delete', box));
+        },
+      });
+    }
+    return items;
+  }
+  function closeMenu() {
+    if (!menu) return;
+    menu.node.remove(); d.removeEventListener('keydown', menu.onKey, true); menu = null;
+  }
+  function selectItem(i) { menu.sel = i; menu.nodes.forEach((n, j) => n.classList.toggle('selected', j === i)); }
+  function openMenu(box, from) {
+    closeMenu(); closePicker();
+    const items = menuItems(box);
+    if (!items.length) return;
+    const node = el('div', 'menu');
+    const nodes = items.map((it) => {
+      const b = el('button', 'item' + (it.danger ? ' danger' : ''), it.label);
+      if (it.disabled) b.disabled = true;
+      if (it.title) b.title = it.title;
+      b.addEventListener('click', () => { closeMenu(); it.run(); });
+      node.append(b);
+      return b;
+    });
+    const enabled = items.map((it, i) => (it.disabled ? -1 : i)).filter((i) => i >= 0);
+    const onKey = (e) => {
+      if (e.key === 'Escape') closeMenu();
+      else if (e.key === 'Enter') { const it = items[menu.sel]; closeMenu(); if (it && !it.disabled) it.run(); }
+      else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && enabled.length) {
+        const at = enabled.indexOf(menu.sel), step = e.key === 'ArrowDown' ? 1 : -1;
+        selectItem(enabled[(at + step + enabled.length) % enabled.length]);
+      } else return;
+      e.preventDefault(); e.stopPropagation();
+    };
+    d.addEventListener('keydown', onKey, true);
+    d.body.append(node);
+    placeBy(node, from, 200, 8 + 28 * items.length);
+    menu = { node, nodes, onKey, sel: -1 };
+    if (enabled.length) selectItem(enabled[0]);
+  }
+  d.addEventListener('mousedown', (e) => { if (menu && !menu.node.contains(e.target)) closeMenu(); });
+  list.addEventListener('scroll', () => closeMenu());
+
+  /** A note on a message, for 8 s. */
+  function note(id, text) {
+    const box = [...d.querySelectorAll('.msg')].find((x) => x.dataset.id === id);
+    if (!box) return;
+    const err = el('div', 'error', text);
+    box.append(err);
+    setTimeout(() => err.remove(), 8000);
+  }
+
   window.addEventListener('message', (e) => {
     const m = e.data || {};
     if (m.type === 'init' && m.emoji) prefs = { recent: Array.isArray(m.emoji.recent) ? m.emoji.recent.slice(0, RECENT_MAX) : [], tone: TONES.includes(m.emoji.tone) ? m.emoji.tone : '' };
     else if (m.type === 'reactFailed') {
-      const box = [...d.querySelectorAll('.msg')].find((x) => x.dataset.id === m.id);
-      if (!box) return;
-      const err = el('div', 'error', m.error || 'The reaction was not saved');
-      box.append(err);
-      setTimeout(() => err.remove(), 8000);
+      note(m.id, m.error || 'The reaction was not saved');
+    } else if (m.type === 'note') note(m.id, m.text);
+    else if (m.type === 'deleteOff') deleteOff = m.reason || 'Delete is not available.';
+    else if (m.type === 'copied') {
+      const meta = [...d.querySelectorAll('.msg')].find((x) => x.dataset.id === m.id);
+      const at = meta && meta.querySelector(':scope > .meta');
+      if (!at) return;
+      const done = el('span', 'copied', 'Link copied');
+      at.append(done);
+      setTimeout(() => done.remove(), 2000);
     }
   });
 

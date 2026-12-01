@@ -3,6 +3,7 @@
 // a copy of the one most recently in front (design 101, "How the agent knows the open conversation").
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
 const { htmlToText } = require('./html');
+const { quoteOf } = require('./quotes');
 
 const HISTORY_CAP = 300;
 const SHORT_ID_LEN = 6;
@@ -25,13 +26,16 @@ const pad = (n) => String(n).padStart(2, '0');
 function stamp(iso) { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 const oneLine = (x) => String(x == null ? '' : x).replace(/[\r\n\u2028\u2029]+/g, ' ');
 const sender = (m) => (m.from && m.from.user && m.from.user.displayName) || (m.from && m.from.application && m.from.application.displayName) || 'Unknown';
-/** Real messages only: no system events, nothing deleted. */
-const shown = (m) => m && (m.messageType || 'message') === 'message' && !m.deletedDateTime;
+/** Real messages only: no system events. The tab decides which deleted ones it holds. */
+const shown = (m) => m && (m.messageType || 'message') === 'message';
 
 function block(m, indent) {
   // the text is indented under its header line, so a message can't pass for a header or for another sender's message
   const lines = [`[${stamp(m.createdDateTime)}] ${oneLine(sender(m))} (id ${m.id}):`];
+  if (m.deletedDateTime) return [...lines, '  [deleted]'].map((l) => indent + l).join('\n');
   if (m.subject) lines.push(`  Subject: ${oneLine(m.subject)}`);
+  const q = quoteOf(m);
+  if (q) lines.push(`  > ${oneLine(q.from)} (id ${oneLine(q.id)}): ${oneLine(q.text)}`);
   const text = htmlToText(m.body && m.body.content);
   if (text) lines.push(...text.split('\n').map((l) => '  ' + l));
   return lines.map((l) => indent + l).join('\n');

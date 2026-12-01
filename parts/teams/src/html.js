@@ -68,4 +68,12 @@ function withMentions(text, picks) {
   return { html: html + textToHtml(text.slice(pos)), mentions };
 }
 
-module.exports = { htmlToText, textToHtml, sameText, withMentions };
+/** Plain text of a body without its quote: Teams' <attachment> tag and the older Reply blockquote. */
+function textWithoutQuote(html) {
+  return htmlToText(String(html || '')
+    .replace(/<attachment\b[^>]*\/>/gi, '')
+    .replace(/<attachment\b[^>]*>[\s\S]*?<\/attachment>/gi, '')
+    .replace(/<blockquote\b[^>]*itemtype="http:\/\/schema\.skype\.com\/Reply"[^>]*>[\s\S]*?<\/blockquote>/gi, ''));
+}
+
+module.exports = { htmlToText, textToHtml, sameText, withMentions, textWithoutQuote };

@@ -36,8 +36,9 @@ reports chirp's open tab (see "How the agent knows the open conversation").
 ### Non-goals (first version)
 
 - Calls, meetings, presence, the calendar, files tabs, and app tabs.
-- Group chats started from chirp, adding people, or editing and deleting messages.
-  (A 1:1 can be started; see "Starting a 1:1".)
+- Group chats started from chirp, adding people, or editing messages.
+  (A 1:1 can be started; see "Starting a 1:1". Deleting messages came
+  later; see "More options on a message".)
 - Push delivery. chirp polls; a few seconds' delay is accepted.
 - Unread state for channels beyond mentions (see "Channels").
 - Any AI inside chirp. Summaries and drafted replies come from the agent.
@@ -161,6 +162,9 @@ Opening a chat that already has a tab focuses that tab.
     read-only over a reaction.
   - A reaction Teams stored under its old name (`like`, `heart`…) is taken
     back by that name. A new one must be a single emoji.
+- **More options** (Sean, 2026-12-01): **⋯** on the hover bar offers
+  Reply with quote, Copy link and, on Sean's own messages, Delete. See
+  "More options on a message".
 - Images and attachments show as named links that open in the browser;
   inline images are the builder's call.
   Clicking an attachment also says so in a notification: SharePoint
@@ -198,6 +202,8 @@ Clicking a channel opens it as an editor tab titled `Team › Channel`.
   and text.
 - Under each post, its last two replies; "N more replies" expands the rest.
 - Each card has a reply box that replies inside that post's thread.
+- Posts and replies have the same **⋯** as chat messages (see "More
+  options on a message").
 - A box at the bottom of the tab starts a new post.
 - Scrolling to the top loads older posts.
 
@@ -379,6 +385,498 @@ On failure *(builder's call)*:
   offering Retry, chirp fetches the latest messages and looks for one from
   Sean with the same text sent after the attempt. If found, it uses that
   and does not resend.
+
+## More options on a message
+
+Added 2026-12-01 at Sean's request: "ms teams, on more on the tooltip on
+each message has a lot more options including delete. can we add some of
+them to teams part?" The last time he had switched to Teams, it was to
+delete a message. From Teams' **More options** menu he chose **Delete**,
+**Reply with quote** and **Copy link**, in chats and in channels, with
+Delete done "the same" as Teams: at once, with Undo. He approved the
+mockups (`.superpowers/brainstorm/*/content/actions.html`, not
+committed) on 2026-12-01. Where a mockup showed a guess of mine rather
+than his choice, this section says so.
+
+Status: Sean approved this section, builder's calls included, on
+2026-12-01. It was built the same day on the branch `works3`. **Built;
+its plan is deleted, and was last in 73be946.** There is no PR: the
+works session merges works3. The calls made while planning are marked
+*(planning call)*, and those made during the build *(build call)*.
+The live checks of a quote into a chat and of a delete through chirp's
+own calls (see "Still to check") weren't run before the merge. On
+2026-12-01 Sean chose to merge without them and to check them himself
+once the code is released.
+
+### What Sean sees
+
+- **⋯ (More options)** is the last button on a message's hover bar,
+  after **+**. It's on every chat message and on every channel post and
+  reply. It opens a small menu under it (above it when there's no room),
+  kept inside the window like the emoji picker. The menu has **Reply with
+  quote**, **Copy link** and, on Sean's own messages only, **Delete** in
+  the error color. ↑/↓ move, Enter picks, and Escape, a click elsewhere or
+  scrolling closes it. Pending and deleted messages have no hover bar, so
+  no ⋯. (⋯ at the end of the bar, and only these three items: my guesses
+  in the mockups.)
+  - The menu opens with its first usable item selected. ↑/↓ skip a
+    dimmed item and wrap around, and while the menu is open the keys go
+    to it. The menu and the emoji picker close each other. It is 200 px
+    wide with 28 px rows, placed by the picker's rule *(planning call)*.
+  - Reply with quote is in the menu only when the box it would use can
+    send *(planning call)*, and Copy link only when the message has a
+    link (see "Copy link"). With nothing to offer, ⋯ opens nothing
+    *(planning call)*.
+  - A message just sent from the tab has ⋯ at once: a new channel post
+    shows as a card, and a new reply sits in its post's card *(planning
+    call; in v1 the page drew a new post as a plain message and a new
+    reply without its post, so a reaction on it went nowhere)*.
+- **Delete** happens at once, without asking, as in Teams. The message
+  keeps its sender and time. Its text becomes *This message has been
+  deleted.* with an **Undo** link, and Undo puts it back as it was. Every
+  deleted message of Sean's shows Undo, however old, as in Teams
+  *(builder's call: no time limit on Graph's undo was found)*.
+- **Other people's deleted messages** show the same line, without Undo.
+  In v1 they vanished from the tab (my guess in the mockups). A deleted
+  message shows no reactions, attachments, subject or hover bar, and no
+  quote or Edited mark either *(planning call)*.
+  Deleted messages that kept no sender, such as the many in old
+  channels, stay hidden as before (see "Which deleted messages show").
+- **A deleted channel post** keeps its card, its replies and its reply
+  box, as in Teams (my guess in the mockups).
+- **Reply with quote** puts a quote card above the message box. In a
+  chat that's the box at the bottom. In a channel it's the reply box of
+  the post the message belongs to: the post itself, or the post a reply
+  is under.
+  - The card shows the quoted message's sender, its time and the start of
+    its text (plain, on one line, cut to 120 characters *(planning
+    call)*), with **×** to drop the quote. Its title is `Remove quote`
+    *(planning call)*. The box gets the focus.
+  - Quoting another message replaces the card *(builder's call)*.
+  - Enter sends the text with the quote. A quote can't go out without
+    text, just as an empty message can't *(builder's call)*; Enter with
+    no text leaves the card in place *(planning call)*.
+  - The pending message shows the card, and so does the sent one. A
+    Retry sends the quote again.
+- **Quotes other people send** show as the same card above their text.
+  In v1 the tab dropped the quote and showed only the text (my guess in
+  the mockups).
+- **Copy link** copies Teams' own link to the message, which shows the
+  message in Teams when opened. "Link copied" shows beside the message for
+  about two seconds (my guess in the mockups): in its top line, beside
+  the time, for 2 s *(planning call)*.
+- **Refusals** come back as a note on the message, as they do for
+  reactions, and stay 8 s as those do *(planning call)*. Under a login that can't delete channel messages (see
+  "Permissions" below), Delete in a channel says "chirp can't delete
+  channel messages with this login." *(builder's call: worded like chirp's
+  other refusals; the mockup said "The Teams part can't…")*.
+
+Left out *(builder's call)*:
+
+- editing;
+- Teams' other menu items (forward, pin, save, mark unread, translate,
+  turn off notifications…);
+- deleting other people's messages, which Teams allows a team's owners;
+- a question before deleting;
+- jumping to the quoted message when its card is clicked;
+- quotes in a channel's new-post box.
+
+### Delete and Undo
+
+The page shows the change at once and tells the host, which calls Graph:
+
+| Message | Delete | Undo |
+| --- | --- | --- |
+| Chat message | `POST /users/{Sean's id}/chats/{chatId}/messages/{id}/softDelete` | the same path, ending in `undoSoftDelete` |
+| Channel post | `POST /teams/{t}/channels/{c}/messages/{id}/softDelete` | the same path, ending in `undoSoftDelete` |
+| Channel reply | `POST /teams/{t}/channels/{c}/messages/{postId}/replies/{id}/softDelete` | the same path, ending in `undoSoftDelete` |
+
+- Delete and Undo run one at a time per message, as reactions do. An Undo
+  clicked while the delete is still under way waits for it. If that
+  delete is then refused, the waiting Undo is dropped, since nothing was
+  deleted. If the delete's outcome is unknown, the Undo still goes.
+- The host acts only on what it holds. Delete goes ahead only for a
+  message of Sean's that isn't deleted, and never from a tab whose Delete
+  is off. Undo goes ahead only for a message of Sean's that it holds
+  deleted, or whose last change had an unknown outcome. Anything else the
+  page asks is not sent to Teams *(planning call)*. Instead the page gets
+  the message back as the host holds it, so its quick look doesn't stay.
+  A Delete asked while Delete is off also gets the note "chirp can't
+  delete channel messages with this login." *(build call)*.
+- After a delete, the host marks the message deleted in what it holds,
+  with the time Graph's 204 came back until a poll brings Graph's own
+  copy *(planning call)*. It rewrites the conversation's file, and sends
+  the page the message as it now is.
+- After an Undo, the host fetches the message again (a `GET` of the chat
+  message, the post or the reply). It keeps that copy, rewrites the file
+  and sends the message to the page. Until then the line reads
+  "Restoring…" *(builder's call)*.
+  - If the fetch fails, or Graph still says the message is deleted, chirp
+    uses the copy it held before the delete, if it has one: its copy
+    from just before its own delete *(planning call)*.
+  - Otherwise "Restoring…" stays until a poll brings the message back,
+    for at most the 30 s hold below. After that the message shows as
+    Teams has it, with Undo again if it's still deleted *(planning
+    call)*.
+- For a few seconds after a change, Graph can answer a poll with the
+  message as it was before; this was seen with reactions. So the change
+  is held over polled answers that don't show it yet, for up to 30 s, the
+  way `keepMyReactions` holds reactions.
+  - A deleted message stays deleted, and a restored one stays restored.
+  - Each change replaces the message's earlier hold, so the hold from a
+    delete can't undo an Undo that follows it.
+- A poll reads only the newest messages, so it doesn't bring a message
+  loaded with older ones, or a reply under an older post. When such a
+  message's last change had an unknown outcome, or its restore's 30 s
+  hold has run out, the next poll fetches it. Teams' copy replaces the
+  one held. A 404 counts as deleted, since Graph answers a deleted reply
+  fetched alone with 404. A timeout, a network error, a 429 or a 5xx
+  leaves it for the next poll to fetch again. Any other failure leaves
+  the held copy. Once settled, the page gets the message, without
+  "Restoring…" *(build call)*.
+
+- **Reactions** *(build call, found in the final review)*: a reaction's
+  answer builds on the message as the tab holds it when the answer
+  comes. So a late answer can't redraw a just-deleted message as not
+  deleted, or drop a reply a poll brought meanwhile. A reaction answered
+  after its tab closed posts nothing and writes no file. Without that,
+  signing out while a reaction was on its way could bring a removed
+  conversation file back.
+
+Failures *(builder's call)*:
+
+- **403 in a channel:** the message comes back as it was, with "chirp
+  can't delete channel messages with this login." From then on, that
+  tab's Delete is dimmed until the tab is closed, with that reason as its
+  tooltip. This is how a refused post already turns a channel tab
+  read-only.
+- **403 in a chat, or any other 4xx:** the message comes back as it was,
+  with "Teams refused the delete (<status>)."
+- **429 or 503:** chirp waits `Retry-After` (5 s if Graph doesn't say)
+  and tries once more, as sending does. Deleting or restoring twice is
+  harmless. If the second try fails too, a 4xx is a refusal as above (two
+  429s read "Teams refused the delete (429).") and anything else is an
+  unknown outcome *(planning call)*.
+- **A timeout, a network error or another 5xx:** the outcome is unknown.
+  The deleted look stays, with the note "Teams didn't answer. The next
+  check will show whether it went through." *(planning call: the words)*.
+  The 30 s
+  hold is dropped. The next poll sends the page the message as Teams has
+  it, even if that matches chirp's own copy.
+- **Undo** fails the same ways:
+  - A refusal leaves the message deleted, with "Teams refused to restore
+    it (<status>)."
+  - A 429 or 503 is tried once more.
+  - An unknown outcome leaves "Restoring…" in place until the next poll,
+    with the same note *(planning call)*.
+
+**Which deleted messages show.** In v1, chirp dropped deleted messages
+when it loaded a tab, when it loaded older messages, and from a post's
+replies, and a poll removed a message once it was deleted. (See the two
+v1 rulings, "Files skip some messages" and "Deleted messages", which
+this changes.)
+
+Now a deleted message shows, marked, when someone deleted it, which
+means Graph still gives its sender. A deleted post shows too if any of
+its replies isn't deleted, so the thread keeps its place; its line has
+no name if it has no sender. Other deleted messages stay hidden, as
+before *(builder's call, from the counts below)*. System events are
+still left out. A post's replies come out oldest first after this rule
+*(planning call)*.
+
+- Graph lists a deleted message with `deletedDateTime` set, an empty
+  body, and no attachments or reactions. A deleted post comes with its
+  replies (26 seen).
+- Messages people delete keep their sender. All 10 deleted messages in
+  Sean's 20 most recent chats did (all ten were his), and so did both
+  test messages.
+- Old channels are full of deleted messages that kept nothing.
+  - In 21 of the 40 channels checked, every one of the 20 newest posts
+    was deleted. 226 of those 230 posts had no sender, and neither did
+    any of the 64 deleted replies.
+  - They were deleted between 250 days and 6 years ago, most with a
+    deletion time equal to their posting time.
+  - Shown, they would fill those channels with empty lines.
+- If a deleted copy from a poll has no sender, chirp keeps the sender
+  from the copy it already held. So a message deleted while its tab is
+  open always shows *(builder's call)*. More generally, a message the tab
+  already holds always stays. The rule above decides only for messages
+  the tab doesn't hold yet: when it loads, when it loads older messages,
+  and when a poll brings a new one *(planning call)*.
+
+**The sidebar** *(builder's call)*: when Graph marks a chat's last
+message deleted (`lastMessagePreview.isDeleted`), the chat's preview reads
+"You: This message has been deleted." (or the sender's first name and the
+same text) instead of an empty line. Its tooltip says the same, with the
+full name *(planning call)*.
+
+### Reply with quote
+
+**What's sent.** The page sends the host the text, the quoted message's
+id and, for a channel reply, the post's id. The host checks the quote
+against the message it already holds, never against what the page says.
+If chirp no longer holds the quoted message, or holds it deleted, when
+Enter is pressed, nothing is sent. The pending message shows "Not sent:
+the quoted message is gone." without Retry *(builder's call: chirp never
+sends something other than what Sean wrote)*. A `quoteId` that is
+present but not a non-empty string counts as gone too: nothing is sent,
+and the page gets the same note *(build call)*. In a channel, chirp looks
+for the quoted message only in the post the reply goes to: the post
+itself or one of its replies *(planning call)*.
+
+The quote takes Teams' own form, the one its apps use. All 22 quotes
+found in Sean's 15 most recent chats were in it.
+
+- **In a chat**, chirp calls Graph's documented quote action:
+  `POST /chats/{chatId}/messages/replyWithQuote` with `{ messageIds:
+  [quoted id], replyMessage: { body, mentions } }`. The body and mentions
+  are as for any chat message.
+  - The action is in Graph v1.0, documented for chats only
+    (learn.microsoft.com/graph/api/chatmessage-replywithquote).
+  - It needs only `ChatMessage.Send`.
+  - Graph builds the quote itself. In Microsoft's example, the reply
+    comes back with an `<attachment id>` in its body and a
+    `messageReference` attachment.
+- **In a channel**, there is no such action, so chirp builds Teams' form
+  itself, as in the live check in chirp-test:
+  - The body: `<attachment id="{quoted id}"></attachment><p>{the text
+    as HTML}</p>`.
+  - `attachments`: a single item, `{ id: quoted id, contentType:
+    'messageReference', content: JSON.stringify({ messageId,
+    messagePreview, messageSender }) }`.
+    - `messagePreview`: the quoted message's plain text, cut to about
+      120 characters, as in the live check. Exactly: its text without its
+      own quote, runs of whitespace made one space, trimmed and cut to
+      120 characters *(planning call)*.
+    - `messageSender`: `{ application: null, device: null, user: {
+      userIdentityType: 'aadUser', tenantId, id, displayName } }`, from
+      the quoted message's `from.user`. `tenantId` is the sender's when
+      Graph gives it, and Sean's otherwise. For a message from an app,
+      `application` carries the app and `user` is null *(builder's call;
+      not seen live)*.
+- **Everything else** is the existing send path: the same rules against
+  double posts, the same Retry. After a timeout, the check for whether
+  the message went out compares the text with the quote left out.
+
+**Drawing quotes:**
+
+- **Teams' form.** An `<attachment id>` in the body whose id matches a
+  `messageReference` attachment becomes the card, drawn above the
+  message's text *(planning call: Teams puts the tag first, so in
+  practice that was always its place)*. The card's sender and text come
+  from the
+  attachment's content.
+  - Its time comes from the quoted id: Teams' message ids are their
+    creation times in milliseconds. An id that doesn't read as a
+    plausible time gives a card without a time *(builder's call)*.
+    Plausible means 13 digits, between 2017-01-01 and a day from now
+    *(planning call)*.
+- **The card's text,** in a box and on the pending message, reads as the
+  host's `messagePreview` *(build call)*.
+  - Lines are joined by spaces.
+  - The older Reply quote (`<blockquote
+    itemtype="http://schema.skype.com/Reply">`) is left out.
+  - Runs of whitespace become one space, and the text is cut to 120.
+  - Two differences remain: a mention reads "Name" where the preview
+    has "@Name", and list items have no "- ".
+- **The older form**, `<blockquote itemtype="http://schema.skype.com/Reply">`,
+  was seen only in the self chat (below). Bodies already keep
+  `<blockquote>`, which is styled like the card *(builder's call)*.
+- **Other attachments** are as before: files show as named links, and
+  anything else is left out.
+
+### The file
+
+*(builder's call)*
+
+```
+[2026-11-17 14:32] Sean Ahn (id 1794954742774):
+  > Jordan Lee (id 1794953943369): are you all ok to have a meeting about the Testing framework at 5 pm PT today?
+  @Jordan I'm out, so I can't make the 5 pm today. Go ahead without me.
+
+[2026-11-17 14:40] Jordan Lee (id 1794955201234):
+  [deleted]
+```
+
+- A quote is one `> Sender (id …): text` line above the message's text,
+  so the agent can find the quoted message.
+- A deleted message the tab shows is its header line and `[deleted]`,
+  so a deleted post keeps its replies beneath it. Deleted messages the
+  tab hides stay out of the file too.
+
+### Copy link
+
+- Graph gives every message a `webUrl`:
+  - chat messages:
+    `https://teams.microsoft.com/l/message/{chat id}/{message id}?context=…chat…&tenantId=…`;
+  - channel posts and replies:
+    `…?groupId=…&tenantId=…&createdTime=…&parentMessageId=…`.
+- The page asks the host, which puts the message's `webUrl` on the
+  clipboard with `vscode.env.clipboard` and answers. The page then shows
+  "Link copied".
+- A message without a `webUrl` has no Copy link *(builder's call)*, nor
+  does one whose `webUrl` isn't https *(planning call)*.
+
+### Permissions
+
+No new permission.
+
+- **Chats:** delete and Undo need `Chat.ReadWrite`. chirp's chat step
+  already asks for it (201), so chirp's own app can delete chat messages
+  however it signs in. A company's own app or a token file without it
+  gets "Teams refused the delete (403)."
+- **Channels:** delete and Undo need `ChannelMessage.ReadWrite`. Sean's
+  token file carries it.
+  - chirp's own app doesn't ask for it, so with chirp's own app a channel
+    delete is refused, as above. Asking for it would send every company
+    that approved the channel step back to its admins *(builder's
+    call)*.
+  - A company's own app gets whatever its admins granted.
+- **Quotes** go out under `ChatMessage.Send` (including
+  `replyWithQuote`) and `ChannelMessage.Send`, like other messages.
+- **Copy link** needs no permission.
+
+### Live checks
+
+On 2026-12-01, each with Sean's go:
+
+- **A quote in chirp-test:** a reply quoting another reply, in Teams'
+  form above. Teams showed a proper quote card, with sender, time and
+  text.
+- **A quote in Sean's self chat,** built by hand in the same form: Graph
+  turned the quote into a `<blockquote>` with nothing in it, and Teams
+  showed an empty quote box. The self chat isn't a regular chat (chirp
+  can't list it), and `replyWithQuote` was found only afterwards. That is
+  why chats use `replyWithQuote` rather than the hand-built form.
+- **Delete, Undo and delete again** on that chirp-test reply: each call
+  answered 204, and Undo brought the text back.
+  - Fetched alone, a deleted reply answers 404, but the post's replies
+    still list it, marked.
+- **Delete in the self chat** answered 204, and the message read back
+  deleted.
+- **Read-only checks:** every message has a `webUrl`, and lists keep
+  deleted messages as described in "Which deleted messages show", along
+  with the counts there.
+
+Both test messages are deleted.
+
+Still to check, by Sean in the released extension. These were planned
+as live steps during the build; on 2026-12-01 he chose to check them
+himself after release *(Sean's call)*:
+
+- **A quote sent with `replyWithQuote` into a regular chat,** one Sean
+  picks, shows as a card in Teams. Check also that the reply keeps its
+  @mentions. If it doesn't show as a card, Sean decides what chats get.
+- **A delete through chirp's own calls.** Delete and Undo go out with
+  no body, as in the live check, through a new no-body POST in chirp's
+  Graph client; its usual POST sends `{}` *(planning call)*. The check
+  confirms Teams takes a delete from chirp's own code.
+
+### Diagrams
+
+Deleting a channel reply, then Undo. A chat message or a post follows
+the same path with its own Graph paths.
+
+```
+ Sean            chirp tab                 chirp host                                  Graph
+  |                  |                          |                                         |
+  |-- ⋯ › Delete --->|                          |                                         |
+  |<-- "This message has been deleted.  Undo" (at once)                                   |
+  |                  |-- delete(id, post id) -->|                                         |
+  |                  |                          |-- POST …/replies/{id}/softDelete ------>|
+  |                  |                          |<-- 204 ---------------------------------|
+  |                  |                          | [mark it deleted; rewrite the file; hold "deleted" ≤ 30 s]
+  |                  |<-- the message, deleted -|                                         |
+  |                  |                          | [403]                                   |
+  |                  |<-- the message as it was + "chirp can't delete channel messages with this login."
+  |                  |    (Delete dimmed in this tab from now on; a waiting Undo is dropped)
+  |                  |                          | [other 4xx: as it was + "Teams refused the delete (…)."]
+  |                  |                          | [429/503: wait Retry-After, try once more]
+  |                  |                          | [timeout / network / other 5xx: a note; drop the hold;
+  |                  |                          |  the next poll sends the message as Teams has it]
+  |-- Undo --------->|                          |                                         |
+  |<-- "Restoring…" -|-- undoDelete(id, post id) ->|  (after the delete, if still under way)
+  |                  |                          |-- POST …/replies/{id}/undoSoftDelete -->|
+  |                  |                          |<-- 204 ---------------------------------|
+  |                  |                          | [hold "restored" ≤ 30 s, replacing the delete's hold]
+  |                  |                          |-- GET …/replies/{id} ------------------>|
+  |                  |                          |<-- the reply, restored -----------------|
+  |                  |                          | [keep it; rewrite the file]             |
+  |                  |<-- the message, restored |                                         |
+  |                  |                          | [the GET fails or still says deleted: the copy held
+  |                  |                          |  before the delete, if any; else "Restoring…" until a poll]
+  |                  |                          | [Undo refused: stays deleted + "Teams refused to restore it (…)."]
+  |                  |                          | [Undo 429/503 or unknown outcome: as for a delete]
+```
+
+Replying with a quote in a channel. In a chat, the quote goes in the box
+at the bottom, and the host calls `POST /chats/{chatId}/messages/replyWithQuote`
+with the quoted id instead; Graph builds the quote.
+
+```
+ Sean            chirp tab                       chirp host                            Graph
+  |                  |                               |                                    |
+  |-- ⋯ › Reply with quote ->|                       |                                    |
+  |<-- quote card above that post's reply box        |                                    |
+  |-- type, Enter -->|                               |                                    |
+  |<-- pending, with the card                        |                                    |
+  |                  |-- send(text, quote id, post id) ->|                                |
+  |                  |                               | [quoted message gone, or deleted, in chirp's copy]
+  |                  |<-- "Not sent: the quoted message is gone." (no Retry)              |
+  |                  |                               | [else: the quote built from chirp's copy]
+  |                  |                               |-- POST …/messages/{post}/replies -->|
+  |                  |                               |   <attachment id> + text,          |
+  |                  |                               |   a messageReference attachment    |
+  |                  |                               |<-- the reply ----------------------|
+  |                  |<-- replace pending -----------|                                    |
+  |                  |                               | [429/503: wait Retry-After, resend once]
+  |                  |                               | [timeout / network / other 5xx]    |
+  |                  |                               |-- GET the latest replies --------->|
+  |                  |                               | [Sean's text, quote aside, found: use it]
+  |                  |<-- else: error + Retry, the quote kept                             |
+  |                  |                               | [403: as in "Sending a reply from a channel card"]
+```
+
+### Known gaps
+
+- A queued Undo whose tab closes before it runs is dropped, though the
+  Delete ahead of it completes in Teams. The window is one round trip,
+  longer while a 429 or 503 waits. Sean can reopen the tab and Undo
+  again.
+- Clicking ⋯ while its menu is open closes the menu and opens it again,
+  as the emoji picker's + does.
+- An open menu doesn't follow a redraw. Its items are fixed when it
+  opens, though the host still checks every request.
+- A Retry of a quoted send whose quoted message was deleted meanwhile
+  reports "not sent" without first checking whether the first attempt
+  went through.
+- When a poll re-fetches an older message, an Undo of it with an unknown
+  outcome that finishes during that fetch can be settled by the copy
+  fetched before it. This is narrow.
+- While one older message's re-fetch keeps timing out, every poll of
+  that tab waits for it, up to 30 s, so that tab's new messages arrive
+  late until the fetch answers or the tab is reopened. A cap of a few
+  tries per message would end it.
+- The card's text runs a heading, a code block or a table row into the
+  text after it ("Titlebody"), where the host's preview ends the line.
+  That joins the two differences named in "Reply with quote".
+
+### Where the pieces go
+
+| File | What changes |
+| --- | --- |
+| `media/conversation.js`, `media/conversation.css` | ⋯ and its menu; deleted messages and Undo; the quote card in a box and in a message; "Link copied" |
+| `src/conversation.js` | deleted messages kept; delete, Undo and copy link from the page; the quote on send; the 30 s hold; what the page gets per message (deleted, its quote, its link); the poll's settling of held messages it doesn't bring |
+| `src/api.js` | `softDelete` and `undoSoftDelete`; one chat message by id; `replyWithQuote`; channel sends with `attachments` |
+| `src/graph.js` | `action`, a POST with no body |
+| `src/sender.js` | a chat quote through `replyWithQuote`; a channel quote's body and attachment; `softDelete` with the same retry as sends; the double-post check with the quote left out |
+| `src/quotes.js` (new) | the quote's parts: a time from a message id, a received quote, and a channel quote's body and `messageReference` attachment |
+| `src/deletions.js` (new) | which deleted messages a tab keeps |
+| `src/html.js` | a quote's plain text; a body's text without its quote |
+| `src/mirror.js` | quote lines and `[deleted]` |
+| `src/model.js` | the preview of a deleted last message |
+
+Tests are as for the rest of chirp: Graph faked, and jsdom for the page.
 
 ## Diagrams
 
@@ -595,14 +1093,23 @@ Each of these was made while building and checking with Sean on
   stale "1" on screen.
 - **Teams in the sidebar:** a collapsed team shows the `@` and pulse of a
   channel inside it that mentions Sean.
-- **Files skip some messages:** system events (such as "X was added") and
-  deleted messages aren't written to the files or drawn in tabs. A post's
-  subject is written as a `Subject:` line.
+- **Files skip some messages:** system events (such as "X was added")
+  aren't written to the files or drawn in tabs. A post's subject is
+  written as a `Subject:` line. Deleted messages were skipped too in v1;
+  this changed on 2026-12-01 with "More options on a message". Now a
+  deleted message stays, marked, when Graph still gives its sender or
+  the tab holds it. A deleted post with a reply that isn't deleted stays
+  too, so its thread keeps its place. Other deleted messages stay hidden
+  (see "Which deleted messages show").
 - **Invisible characters in names:** characters such as the soft hyphen
   at the end of one "General" channel's name are left out of file names.
-- **Deleted messages:** a message deleted in Teams leaves the open tab and
-  its file at the next poll. Graph still lists it, with `deletedDateTime`
-  set and an empty body.
+- **Deleted messages:** in v1, a message deleted in Teams left the open
+  tab and its file at the next poll. Graph still lists it, with
+  `deletedDateTime` set and an empty body. This changed on 2026-12-01
+  with "More options on a message". Now a message someone deleted stays,
+  as "This message has been deleted.", when Graph still gives its sender
+  or the tab holds it, and so does a deleted post that has a reply that
+  isn't deleted. Others stay hidden.
 - **Edits:** polls also redraw edited messages among the latest 50, and
   posts that got a new reply.
 - **Inline images:** they show as `[image]` text, not links, because

@@ -51,7 +51,7 @@ function createGraph({ tokens, fetch, timeoutMs = 30000 }) {
     return out.slice(0, max);
   }
 
-  return { get: (p) => request('GET', p), post: (p, body) => request('POST', p, body === undefined ? {} : body), getAll };
+  return { get: (p) => request('GET', p), post: (p, body) => request('POST', p, body === undefined ? {} : body), action: (p) => request('POST', p), getAll };
 }
 
 module.exports = { createGraph, GraphError, GraphTimeout, BASE };

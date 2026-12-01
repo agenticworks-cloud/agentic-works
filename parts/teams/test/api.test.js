@@ -5,7 +5,7 @@ const api = require('../src/api');
 function fakeG(answer) {
   const calls = [];
   const rec = (method) => async (path, body) => { calls.push({ method, path, body }); return answer ? answer(method, path, body) : { value: [] }; };
-  return { calls, get: rec('GET'), post: rec('POST'), getAll: async (path, max) => { calls.push({ method: 'GETALL', path, max }); return []; } };
+  return { calls, get: rec('GET'), post: rec('POST'), action: rec('ACTION'), getAll: async (path, max) => { calls.push({ method: 'GETALL', path, max }); return []; } };
 }
 const CHAT = '19:7e2a91f04b6d4e8fa1b5d9e0f6a2b4d8@thread.v2';
 const ENC = '19%3A7e2a91f04b6d4e8fa1b5d9e0f6a2b4d8%40thread.v2';
@@ -98,4 +98,34 @@ test('startChat asks for a 1:1 with both people (Graph reuses an existing one)',
   assert.deepStrictEqual(await api.startChat(g, 'me', 'u1'), { id: '19:a_b@unq.gbl.spaces' });
   const m = (id) => ({ '@odata.type': '#microsoft.graph.aadUserConversationMember', roles: ['owner'], 'user@odata.bind': `https://graph.microsoft.com/v1.0/users('${id}')` });
   assert.deepStrictEqual(g.calls[0], { method: 'POST', path: '/chats', body: { chatType: 'oneOnOne', members: [m('me'), m('u1')] } });
+});
+
+test('softDelete and undo: chat, post and reply paths, no body', async () => {
+  const g = fakeG(() => null);
+  const C = '19:c@thread.tacv2', CE = '19%3Ac%40thread.tacv2';
+  await api.softDelete(g, { kind: 'chat', userId: 'me-id', chatId: CHAT, id: '171' });
+  await api.softDelete(g, { kind: 'chat', userId: 'me-id', chatId: CHAT, id: '171' }, { undo: true });
+  await api.softDelete(g, { kind: 'channel', teamId: 'T', channelId: C, id: '172' });
+  await api.softDelete(g, { kind: 'channel', teamId: 'T', channelId: C, id: '173', postId: '172' }, { undo: true });
+  assert.deepStrictEqual(g.calls.map((c) => [c.method, c.path, c.body]), [
+    ['ACTION', `/users/me-id/chats/${ENC}/messages/171/softDelete`, undefined],
+    ['ACTION', `/users/me-id/chats/${ENC}/messages/171/undoSoftDelete`, undefined],
+    ['ACTION', `/teams/T/channels/${CE}/messages/172/softDelete`, undefined],
+    ['ACTION', `/teams/T/channels/${CE}/messages/172/replies/173/undoSoftDelete`, undefined],
+  ]);
+});
+
+test('one chat message; a quote reply in a chat; a channel reply with attachments', async () => {
+  const g = fakeG(() => ({ id: 'n' }));
+  const ref = [{ id: '173', contentType: 'messageReference', content: '{}' }];
+  await api.chatMessage(g, CHAT, '171');
+  await api.replyWithQuote(g, CHAT, '171', 'hi', [{ id: 0, mentionText: 'Ben' }]);
+  await api.replyWithQuote(g, CHAT, '171', 'hi');
+  await api.replyToPost(g, 'T', '19:c@thread.tacv2', '172', 'r', ref);
+  assert.deepStrictEqual(g.calls.map((c) => [c.method, c.path, c.body]), [
+    ['GET', `/chats/${ENC}/messages/171`, undefined],
+    ['POST', `/chats/${ENC}/messages/replyWithQuote`, { messageIds: ['171'], replyMessage: { body: { contentType: 'html', content: 'hi' }, mentions: [{ id: 0, mentionText: 'Ben' }] } }],
+    ['POST', `/chats/${ENC}/messages/replyWithQuote`, { messageIds: ['171'], replyMessage: { body: { contentType: 'html', content: 'hi' } } }],
+    ['POST', '/teams/T/channels/19%3Ac%40thread.tacv2/messages/172/replies', { body: { contentType: 'html', content: 'r' }, attachments: ref }],
+  ]);
 });

@@ -38,10 +38,12 @@ function unreadCount(messages, readTime, meId) {
   return messages.filter((m) => Date.parse(m.createdDateTime) > r && fromId(m) !== meId).length;
 }
 
+const DELETED_TEXT = 'This message has been deleted.';
+
 function previewLine(chat, meId) {
   const last = chat.lastMessagePreview;
   if (!last) return '';
-  const text = htmlToText(last.body && last.body.content).replace(/\s+/g, ' ').slice(0, PREVIEW_CHARS);
+  const text = (last.isDeleted ? DELETED_TEXT : htmlToText(last.body && last.body.content)).replace(/\s+/g, ' ').slice(0, PREVIEW_CHARS);
   const u = last.from && last.from.user;
   if (!u) return text;
   return `${u.id === meId ? 'You' : first(u.displayName)}: ${text}`;
@@ -51,7 +53,7 @@ function previewLine(chat, meId) {
 function tooltipText(chat, meId) {
   const last = chat.lastMessagePreview;
   if (!last) return '';
-  const text = htmlToText(last.body && last.body.content).slice(0, TOOLTIP_CHARS);
+  const text = (last.isDeleted ? DELETED_TEXT : htmlToText(last.body && last.body.content)).slice(0, TOOLTIP_CHARS);
   const u = last.from && last.from.user;
   if (!u) return text;
   return `${u.id === meId ? 'You' : u.displayName}: ${text}`;

@@ -22,6 +22,10 @@ chirp is not made by or affiliated with Microsoft.
 - **Reactions:** click a reaction under a message to add yours or take it
   back. Hovering a message shows six quick reactions and **+**, which opens
   every emoji with a search, your recent ones and a skin tone.
+- **More options:** ⋯ on a message offers Reply with quote, Copy link
+  and, on your own messages, Delete, at once with Undo. Deleting in a
+  channel needs a login that is allowed to: chirp's own app isn't (see
+  [the design](docs/notes/101-design.md)).
 
 ## Signing in
 

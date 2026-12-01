@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
-const { htmlToText, textToHtml, sameText } = require('../src/html');
+const { htmlToText, textToHtml, sameText, textWithoutQuote } = require('../src/html');
 
 test('teams html to text', () => {
   assert.strictEqual(htmlToText('<p>Hi <at id="0">Sean Ahn</at>,</p><p>a &amp; b<br>c</p>'), 'Hi @Sean Ahn,\na & b\nc');
@@ -46,4 +46,11 @@ test('a picked name no longer in the text is not mentioned; names are escaped', 
   assert.strictEqual(r.html, 'a &amp; b, <at id="0">O&#39;Neil &lt;x&gt;</at>');
   assert.strictEqual(r.mentions.length, 1);
   assert.deepStrictEqual(withMentions('plain\ntext', []), { html: 'plain<br>text', mentions: [] });
+});
+
+test('a body\'s text without its quote: Teams\' form and the older blockquote', () => {
+  assert.strictEqual(textWithoutQuote('<attachment id="171"></attachment><p>my answer</p>'), 'my answer');
+  assert.strictEqual(textWithoutQuote('<blockquote itemtype="http://schema.skype.com/Reply" itemid="171"><strong>Ben</strong><p>the question</p></blockquote><p>my answer</p>'), 'my answer');
+  const plain = '<blockquote><p>a plain quote</p></blockquote>mine';
+  assert.strictEqual(textWithoutQuote(plain), htmlToText(plain), 'other blockquotes stay text');
 });
