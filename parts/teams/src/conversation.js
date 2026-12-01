@@ -334,17 +334,29 @@ class Conversations {
     const me = await this.me();
     const text = String(m.text || '');
     if (!text.trim()) return;
-    const sender = createSender({ api: this.api, g: this.g, meId: me.id });
+    const sender = createSender({ api: this.api, g: this.g, meId: me.id, tenantId: this.tenantId() });
     const postId = tab.ref.kind === 'channel' && m.target && m.target.postId;
     const target = tab.ref.kind === 'chat' ? { kind: 'chat', chatId: tab.ref.id }
       : postId ? { kind: 'reply', teamId: tab.ref.teamId, channelId: tab.ref.id, postId: String(postId) }
         : { kind: 'post', teamId: tab.ref.teamId, channelId: tab.ref.id };
+    // a quote is checked against the tab's own copy: a chat message, or the target post or one of its replies
+    let quote;
+    if (m.quoteId != null) {
+      const q = m.quoteId;
+      const at = typeof q !== 'string' || !q ? null : tab.ref.kind === 'chat' ? this.locate(tab, q)
+        : postId ? (q === String(postId) ? this.locate(tab, q) : this.locate(tab, q, String(postId))) : null;
+      if (!at || at.target.deletedDateTime) {
+        tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: 'Not sent: the quoted message is gone.', retryable: false });
+        return;
+      }
+      quote = at.target;
+    }
     // a Retry carries the first attempt's time, so the sender looks for that attempt before posting again
     tab.attempts = tab.attempts || new Map();
     const since = tab.attempts.get(m.pendingId);
     if (since == null) tab.attempts.set(m.pendingId, Date.now());
     const picks = Array.isArray(m.mentions) ? m.mentions.filter((x) => x && typeof x.name === 'string' && typeof x.userId === 'string') : [];
-    const r = await sender.send(target, text, Object.assign(since == null ? {} : { since }, picks.length ? { mentions: picks } : {}));
+    const r = await sender.send(target, text, Object.assign(since == null ? {} : { since }, picks.length ? { mentions: picks } : {}, quote ? { quote } : {}));
     if (r.ok) tab.attempts.delete(m.pendingId);
     if (!r.ok) {
       if (r.forbidden && tab.ref.kind === 'channel') tab.readOnly = true;

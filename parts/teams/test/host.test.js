@@ -53,6 +53,15 @@ function graph(world) {
     if (m) return ok(page(world.messages[m[1]] || [], `/chats/${encodeURIComponent(m[1])}/messages?$top=${m[2]}`, Number(m[2]), Number(m[3] || 0)));
     if (/\/(set|unset)Reaction$/.test(p) && init.method === 'POST') return new Response(null, { status: 204 });
     if (/markChatReadForUser$/.test(p)) { world.marked.push(p.split('/')[2]); return new Response(null, { status: 204 }); }
+    m = /^\/chats\/([^/]+)\/messages\/replyWithQuote$/.exec(p);
+    if (m && init.method === 'POST') {
+      const req = JSON.parse(init.body); const q = (world.messages[m[1]] || []).find((x) => x.id === req.messageIds[0]);
+      const ref = { messageId: q.id, messagePreview: q.body.content, messageSender: { user: q.from.user } };
+      const sent = msg('s' + calls.length, 'me', new Date().toISOString(), `<attachment id="${q.id}"></attachment>` + req.replyMessage.body.content,
+        { attachments: [{ id: q.id, contentType: 'messageReference', content: JSON.stringify(ref) }] });
+      world.messages[m[1]].unshift(sent);
+      return ok(sent);
+    }
     m = /^\/chats\/([^/]+)\/messages$/.exec(p);
     if (m && init.method === 'POST') { const body = JSON.parse(init.body).body.content; const sent = msg('s' + calls.length, 'me', new Date().toISOString(), body); (world.messages[m[1]] = world.messages[m[1]] || []).unshift(sent); return ok(sent); }
     if (p === '/me/joinedTeams') return ok({ value: world.teams || [] });
@@ -64,7 +73,7 @@ function graph(world) {
     if (m) { const x = ((world.posts || {})[m[2]] || []).find((y) => y.id === m[3]); if (!x) return new Response('{}', { status: 404 }); const post = Object.assign({}, x); delete post.replies; return ok(post); }
     m = /^\/teams\/([^/]+)\/channels\/([^/]+)\/messages(?:\/([^/]+)\/replies)?$/.exec(p);
     if (m && init.method === 'POST') {
-      const sent = msg('s' + calls.length, 'me', new Date().toISOString(), JSON.parse(init.body).body.content, m[3] ? { replyToId: m[3] } : { replies: [] });
+      const sent = msg('s' + calls.length, 'me', new Date().toISOString(), JSON.parse(init.body).body.content, Object.assign(m[3] ? { replyToId: m[3] } : { replies: [] }, JSON.parse(init.body).attachments ? { attachments: JSON.parse(init.body).attachments } : {}));
       const posts = world.posts[m[2]];
       if (m[3]) posts.find((x) => x.id === m[3]).replies.unshift(sent); else posts.unshift(sent);
       return ok(sent);
@@ -1011,6 +1020,45 @@ test('a reply under an older post whose restore Teams doesn\'t show after 30 s, 
   try { await poll(); } finally { Date.now = realNow; }
   assert.strictEqual(gets() - fetched, 1, 'fetched once, and Graph answers 404');
   assert.deepStrictEqual(r2Sent(panel, after), [['p1', true, false]]);
+});
+
+
+// ---- Reply with quote
+test('Reply with quote in a chat goes through replyWithQuote; the sent message carries the quote', async () => {
+  const { h, panel } = await chatTab();
+  panel.webview._receive({ type: 'send', text: 'yes', pendingId: 'p1', quoteId: 'm2' }); await settle();
+  const post = h.fetch.calls.find((c) => c.method === 'POST' && c.path.endsWith('/replyWithQuote'));
+  assert.deepStrictEqual(JSON.parse(post.body), { messageIds: ['m2'], replyMessage: { body: { contentType: 'html', content: 'yes' } } });
+  const sent = panel.webview.posted.find((x) => x.type === 'sent').message;
+  assert.deepStrictEqual([sent.quote.id, sent.quote.from], ['m2', 'Ben Carter']);
+});
+
+test('Reply with quote in a channel builds Teams\' form from chirp\'s copy', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  panel.webview._receive({ type: 'send', text: 'agreed', pendingId: 'p1', target: { postId: 'p1' }, quoteId: 'r1' }); await settle();
+  const body = JSON.parse(h.fetch.calls.find((c) => c.method === 'POST' && c.path.endsWith('/p1/replies')).body);
+  assert.strictEqual(body.body.content, '<attachment id="r1"></attachment><p>agreed</p>');
+  assert.deepStrictEqual(body.attachments.map((a) => { const c = JSON.parse(a.content); return [a.id, a.contentType, c.messagePreview, c.messageSender.user.displayName]; }),
+    [['r1', 'messageReference', 'reply one', 'Ben Carter']]);
+});
+
+test('a quote of a message chirp no longer has, or holds deleted, or under another post, is not sent', async () => {
+  const gone = { error: 'Not sent: the quoted message is gone.', retryable: false };
+  const { h, panel } = await chatTab();
+  panel.webview._receive({ type: 'send', text: 'a', pendingId: 'q1', quoteId: 'nope' }); await settle();
+  h.world.messages[PLAT][0] = Object.assign({}, h.world.messages[PLAT][0], { deletedDateTime: '2026-11-17T11:30:00Z', body: { content: '' } });
+  await h.api.conversations.poll('chat:' + PLAT);
+  panel.webview._receive({ type: 'send', text: 'b', pendingId: 'q2', quoteId: 'm2' }); await settle();
+  const failed = panel.webview.posted.filter((x) => x.type === 'failed');
+  assert.deepStrictEqual(failed.map((x) => [x.pendingId, x.error, x.retryable]), [['q1', gone.error, false], ['q2', gone.error, false]]);
+  assert.ok(!h.fetch.calls.some((c) => c.method === 'POST' && /\/messages(\/replyWithQuote)?$/.test(c.path)), 'nothing sent');
+  ui.panels.length = 0;
+  const h2 = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const ch = await openChannel(h2);
+  ch.webview._receive({ type: 'send', text: 'c', pendingId: 'q3', target: { postId: 'p2' }, quoteId: 'r1' }); await settle();
+  assert.deepStrictEqual(ch.webview.posted.filter((x) => x.type === 'failed').map((x) => x.error), [gone.error]);
 });
 
 
