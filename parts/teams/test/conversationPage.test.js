@@ -518,6 +518,19 @@ test('Reply with quote: a card above the chat\'s box; × drops it; another quote
   assert.strictEqual(p.d.querySelector('.composer .quote'), null);
 });
 
+test('a quote card reads as the host\'s preview: lines apart, and without the older Reply blockquote', () => {
+  const p = page(); p.send(Object.assign({}, INIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [
+    m('1', { html: '<p>line one</p><p>line two</p>' }),
+    m('2', { html: 'first<br>second' }),
+    m('3', { html: '<blockquote itemtype="http://schema.skype.com/Reply"><p>old</p></blockquote>new' })] });
+  const quoted = (box) => { pick(more(p, box), 'Reply with quote'); return p.d.querySelector('.composer > .quote .quote-text').textContent; };
+  assert.deepStrictEqual([...p.d.querySelectorAll('.msg')].map((box) => quoted(box)), ['line one line two', 'first second', 'new']);
+  pick(more(p, p.d.querySelector('.msg')), 'Reply with quote');
+  p.d.querySelector('.composer textarea').value = 'yes'; key(p, 'Enter');
+  assert.strictEqual(p.d.querySelector('.msg.pending .quote-text').textContent, 'line one line two', 'and on the pending message');
+});
+
 test('Enter sends the text with its quote; the pending message shows the card; Retry sends the quote again', () => {
   const p = page(); p.send(Object.assign({}, INIT, { canSend: true }));
   p.send({ type: 'messages', reset: true, messages: [m('1', { html: 'the question' })] });

@@ -19,9 +19,12 @@
   const composer = el('div', 'composer');
   d.body.append(header, list, composer);
 
+  /** Teams HTML parsed into a document of its own, where nothing in it runs or loads. */
+  const inert = (html) => new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html').body;
   /** Teams HTML as safe DOM: allowlisted tags only, no attributes but an https href, mentions as span.mention. */
-  function sanitize(html) {
-    const src = new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html').body;
+  const sanitize = (html) => rebuild(inert(html));
+  /** An inert copy of Teams HTML (see inert) rebuilt as sanitize says. */
+  function rebuild(src) {
     const frag = d.createDocumentFragment();
     (function walk(from, to) {
       for (const n of [...from.childNodes]) {
@@ -477,11 +480,22 @@
     } else ta = mainBox;
     return ta && !ta.disabled ? ta : null;
   }
+  /**
+   * A message's text for a quote card, read as the host reads it for a quote's preview: a <br>, or the end of a
+   * paragraph, div, list item or blockquote, parts its lines, and the older Reply blockquote is left out, as the host's
+   * textWithoutQuote leaves it. The changes are made to an inert copy, and only text comes out.
+   */
+  function quoteText(html) {
+    const src = inert(html);
+    for (const q of src.querySelectorAll('blockquote')) if (/^http:\/\/schema\.skype\.com\/Reply$/i.test(q.getAttribute('itemtype') || '')) q.remove();
+    for (const br of src.querySelectorAll('br')) br.replaceWith('\n');
+    for (const x of src.querySelectorAll('p, div, li, blockquote')) x.append('\n');
+    return rebuild(src).textContent;
+  }
   function quoteInto(ta, v) {
     const old = ta.previousElementSibling;
     if (old && old.classList.contains('quote')) old.remove();
-    const text = sanitize(v.html || '').textContent;
-    const q = { id: v.id, from: v.from || '', time: v.time || '', text: cut(text) };
+    const q = { id: v.id, from: v.from || '', time: v.time || '', text: cut(quoteText(v.html)) };
     const card = quoteCard(q, () => ta.focus());
     quoteOf.set(card, q);
     ta.before(card);
