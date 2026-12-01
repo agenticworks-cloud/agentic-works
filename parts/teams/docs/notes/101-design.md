@@ -427,7 +427,7 @@ when it was built. By the gate there, the merge waits for them.
   - A message just sent from the tab has ⋯ at once: a new channel post
     shows as a card, and a new reply sits in its post's card *(planning
     call; in v1 the page drew a new post as a plain message and a new
-    reply without its post, so a reaction on it goes nowhere)*.
+    reply without its post, so a reaction on it went nowhere)*.
 - **Delete** happens at once, without asking, as in Teams. The message
   keeps its sender and time. Its text becomes *This message has been
   deleted.* with an **Undo** link, and Undo puts it back as it was. Every
@@ -569,8 +569,9 @@ Failures *(builder's call)*:
 
 **Which deleted messages show.** In v1, chirp dropped deleted messages
 when it loaded a tab, when it loaded older messages, and from a post's
-replies, and a poll removed a message once it was deleted. (See the two v1 rulings,
-"Files skip some messages" and "Deleted messages", which this changes.)
+replies, and a poll removed a message once it was deleted. (See the two
+v1 rulings, "Files skip some messages" and "Deleted messages", which
+this changes.)
 
 Now a deleted message shows, marked, when someone deleted it, which
 means Graph still gives its sender. A deleted post shows too if any of
