@@ -1519,8 +1519,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const c = install(undefined, { meter: { claudeDir } }); await flush();
       const cv = fakeView(); c.registered['perch.main'].resolveWebviewView(cv.view); cv.fire({ type: 'ready' }); await flush();
       const open = (spec) => c.commands['perch.openItemChat'](spec);
-      const recs = () => c.globalState._dump()[ItemChats.RECORDS_KEY] || {};
-      const put = (key, rec) => c.globalState.update(ItemChats.RECORDS_KEY, Object.assign({}, recs(), { [key]: Object.assign({ title: key, at: 1 }, rec) }));
+      const recs = () => Object.fromEntries(Object.entries(c.globalState._dump()).filter(([k]) => k.startsWith(ItemChats.RECORD_PREFIX)).map(([k, v]) => [k.slice(ItemChats.RECORD_PREFIX.length), v]));
+      const put = (key, rec) => c.globalState.update(ItemChats.RECORD_PREFIX + key, Object.assign({ title: key, at: 1 }, rec));
       const last = () => c.perch.sessions[c.perch.sessions.length - 1], count = () => c.perch.sessions.length;
       knobs.noSession = true; knobs.hold = true;   // the first turn's session id comes when the test gives it
       try {
@@ -1541,11 +1541,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual(await open({ key: 'jira:PTOP-7', name: 'PTOP-7', prompt: 'P7' }), { result: 'pending', window: 'other' });
         assert.strictEqual(count(), n1, 'no tab for an item another window is making');
 
-        // the session id arrives: recorded, the claim let go, and the window lists it as open
+        // the session id arrives: recorded, the claim names the session (for windows whose records lag), and the window lists it as open
         a1.emit({ kind: 'session', id: 'sess-new' }); await flush();
         assert.deepStrictEqual([recs()['jira:PTOP-1'].session, recs()['jira:PTOP-1'].dir, recs()['jira:PTOP-1'].title], ['sess-new', process.cwd(), 'PTOP-1']);
-        assert.deepStrictEqual(fs.readdirSync(claims).filter((f) => JSON.parse(fs.readFileSync(path.join(claims, f), 'utf8')).key === 'jira:PTOP-1'), []);
-        assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(openTabs, process.pid + '.json'), 'utf8')).sessions.includes('sess-new'), true);
+        const claimOf = (key) => fs.readdirSync(claims).map((f) => JSON.parse(fs.readFileSync(path.join(claims, f), 'utf8'))).filter((x) => x.key === key);
+        assert.deepStrictEqual(claimOf('jira:PTOP-1').map((x) => [x.pid, x.session]), [[process.pid, 'sess-new']]);
+        assert.strictEqual(c.perch.settledClaims.size, 1, 'and goes in 30 s');
+        const listed = JSON.parse(fs.readFileSync(path.join(openTabs, process.pid + '.json'), 'utf8'));
+        assert.deepStrictEqual([listed.sessions.includes('sess-new'), typeof listed.at], [true, 'number']);
         a1.finish();
 
         // clicked again, its tab open and idle: shown, sent the prompt again, no new tab
@@ -1620,6 +1623,39 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.strictEqual(cv.lastTabs().active, t1.id, 'no tab of the item is being made here, so none is shown');
         fs.rmSync(claims, { recursive: true, force: true });
 
+        // another window made the item's chat a moment ago, and its record has not reached this window: its claim names
+        // the session, which is resumed here, recorded, and sent the prompt; no chat is made
+        made('sess-claimed', 0);
+        const settled = (key, session) => ItemChats.settleClaim(ItemChats.claim(claims, key, { pid: process.ppid, window: 'other' }).file, { key, pid: process.ppid, window: 'other', session });
+        settled('jira:PTOP-11', 'sess-claimed');
+        const n11 = count();
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-11', name: 'PTOP-11', prompt: 'P11' }), { result: 'opened' });
+        assert.deepStrictEqual([count(), last().agentSessionId, last().itemKey, recs()['jira:PTOP-11'].session, recs()['jira:PTOP-11'].dir, created[created.length - 1].sent],
+          [n11 + 1, 'sess-claimed', 'jira:PTOP-11', 'sess-claimed', work, ['P11']]);
+        created[created.length - 1].finish();
+        // its tab open in that window: named there; not listed and no transcript yet: being opened there
+        settled('jira:PTOP-12', 'sess-unwritten');
+        ItemChats.publishOpen(openTabs, { pid: process.ppid, window: 'other', sessions: ['sess-unwritten'] });
+        const n12 = count(), s12 = created.length;
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-12', name: 'PTOP-12', prompt: 'P12' }), { result: 'elsewhere', window: 'other' });
+        ItemChats.unpublish(openTabs, process.ppid);
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-12', name: 'PTOP-12', prompt: 'P12' }), { result: 'pending', window: 'other' });
+        assert.deepStrictEqual([count(), created.length, recs()['jira:PTOP-12']], [n12, s12, undefined]);
+        fs.rmSync(claims, { recursive: true, force: true });
+
+        // the tab's name can't be set: no chat for the item, so the tab keeps no item tag, and the claim goes
+        const setTitle = c.perch.setTitle;
+        c.perch.setTitle = async () => { throw new Error('no name'); };
+        try { assert.deepStrictEqual(await open({ key: 'jira:PTOP-15', name: 'PTOP-15', tooltip: 'tip', prompt: 'P15' }), { result: 'none' }); }
+        finally { c.perch.setTitle = setTitle; }
+        assert.deepStrictEqual([last().itemKey, last().tip, last().claimFile, claimOf('jira:PTOP-15')], ['', '', '', []]);
+
+        // the window holds a claim on a chat being made and one naming its session: both go with the window (below)
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-13', name: 'PTOP-13', prompt: 'P13' }), { result: 'created' });
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-14', name: 'PTOP-14', prompt: 'P14' }), { result: 'created' });
+        created[created.length - 1].emit({ kind: 'session', id: 'sess-14' }); await flush();
+        assert.deepStrictEqual([claimOf('jira:PTOP-13').length, claimOf('jira:PTOP-14').map((x) => x.session)], [1, ['sess-14']]);
+
         // a bad request: none, and nothing made
         const n6 = count(), s6 = created.length;
         for (const bad of [undefined, { key: '' }, { key: 'jira:PTOP-8', name: 'PTOP-8' }, 'x'])
@@ -1634,7 +1670,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       {
         const x = install({ 'perch.sessions.v1': { active: null, counters: { claude: 1, codex: 1 }, sessions: [
           { id: 'tab-cx', kind: 'codex', title: 'Moved on', titled: true, resume: 'thread-cx', location: 'sidebar', periods: [{ kind: 'claude', resume: 'sess-closed', said: true }, { kind: 'codex', resume: 'thread-cx', said: true }] }] } },
-        { meter: { claudeDir }, globals: { [ItemChats.RECORDS_KEY]: { 'jira:PTOP-10': { session: 'sess-closed', dir: work, title: 'T', at: 1 } } } }); await flush();
+        { meter: { claudeDir }, globals: { [ItemChats.RECORD_PREFIX + 'jira:PTOP-10']: { session: 'sess-closed', dir: work, title: 'T', at: 1 } } }); await flush();
         const xv = fakeView(); x.registered['perch.main'].resolveWebviewView(xv.view); xv.fire({ type: 'ready' }); await flush();
         const xs = created.length;
         assert.deepStrictEqual(await x.commands['perch.openItemChat']({ key: 'jira:PTOP-10', name: 'PTOP-10', prompt: 'P10' }), { result: 'busy' });
@@ -1643,8 +1679,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.ok(JSON.parse(fs.readFileSync(path.join(openTabs, process.pid + '.json'), 'utf8')).sessions.includes('sess-closed'), 'its Claude period is listed');
         x.perch.dispose();
       }
-      // the window goes: its list of open tabs goes with it
-      c.perch.dispose(); c.ext.deactivate();
+      // the window goes: its list of open tabs goes with it, and every claim it holds, its timers stopped
+      c.perch.dispose();
+      assert.deepStrictEqual([fs.readdirSync(claims), c.perch.settledClaims.size, c.perch.openTimer], [[], 0, null]);
+      c.ext.deactivate();
       assert.strictEqual(fs.existsSync(path.join(openTabs, process.pid + '.json')), false);
     }
   }

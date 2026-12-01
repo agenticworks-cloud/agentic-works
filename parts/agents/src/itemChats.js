@@ -4,16 +4,19 @@
 const fs = require('fs'); const path = require('path');
 const crypto = require('crypto');
 
-const RECORDS_KEY = 'perch.itemChats.v1';
+// one key per item, so two windows writing different items never write over each other's
+const RECORD_PREFIX = 'perch.itemChats.v1:';
 const CLAIM_STALE_MS = 10 * 60000;   // a window that claimed and never released is not to block the item for good
+const CLAIM_WRITING_MS = 2000;       // an empty or half-written claim this young is being written, not left behind
+const SETTLED_CLAIM_MS = 30000;      // a claim naming its session is kept this long, while other windows' records catch up
+const OPEN_STALE_MS = 3 * 60000;     // a window rewrites its open-tabs file every minute; one not rewritten since is gone
 
 /** The item key -> chat record store, in a memento (workspace or global state). */
 function records(memento) {
-  const all = () => memento.get(RECORDS_KEY, {}) || {};
   return {
-    get(key) { return all()[key] || null; },
-    put(key, rec) { return memento.update(RECORDS_KEY, Object.assign({}, all(), { [key]: rec })); },
-    drop(key) { const o = Object.assign({}, all()); delete o[key]; return memento.update(RECORDS_KEY, o); },
+    get(key) { return memento.get(RECORD_PREFIX + key, null) || null; },
+    put(key, rec) { return memento.update(RECORD_PREFIX + key, rec); },
+    drop(key) { return memento.update(RECORD_PREFIX + key, undefined); },
   };
 }
 
@@ -23,9 +26,10 @@ function alive(pid) {
 }
 
 /**
- * This machine's claim on making an item's chat: a file per item in `dir`, created only if absent. Returns { file },
- * { held: { pid, window } } when another live window holds it, or { file: '' } when claims can't be written (go on without).
- * A claim that is old or whose process is gone is taken over.
+ * This machine's claim on making an item's chat: a file per item in `dir`, created only if absent. Returns { file };
+ * { found: { session, window } } when a window has just made the chat and its claim names the session; { held: { pid,
+ * window } } when another window is making it (pid 0 and no window when whose can't be told); or { file: '' } when
+ * claims can't be written at all (go on without). A claim that is old, or whose process is gone, is taken over.
  */
 function claim(dir, key, { pid, window, now }) {
   const at = now === undefined ? Date.now() : now;
@@ -35,14 +39,27 @@ function claim(dir, key, { pid, window, now }) {
     try { fs.writeFileSync(file, JSON.stringify({ key, pid, window, at }), { flag: 'wx' }); return { file }; }
     catch (e) {
       if (!e || e.code !== 'EEXIST') return { file: '' };
-      let held = null;
-      try { held = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { /* unreadable: as good as stale */ }
-      const fresh = held && typeof held.pid === 'number' && at - held.at < CLAIM_STALE_MS && module.exports.alive(held.pid);
-      if (fresh) return { held: { pid: held.pid, window: held.window } };
+      let held = null, writing = false;
+      try { held = JSON.parse(fs.readFileSync(file, 'utf8')); }
+      catch (_) {   // empty or half-written: another window may be writing it this moment
+        try { writing = Math.abs(at - fs.statSync(file).mtimeMs) < CLAIM_WRITING_MS; } catch (_) { /* gone: try again */ }
+      }
+      if (writing) return { held: { pid: 0, window: '' } };
+      const recent = !!held && typeof held.at === 'number' && at - held.at < CLAIM_STALE_MS;
+      // the session is the item's chat whether or not the window that made it still runs
+      if (recent && typeof held.session === 'string' && held.session) return { found: { session: held.session, window: typeof held.window === 'string' ? held.window : '' } };
+      if (recent && typeof held.pid === 'number' && module.exports.alive(held.pid)) return { held: { pid: held.pid, window: held.window } };
       try { fs.unlinkSync(file); } catch (_) { /* someone else took it over first */ }
     }
   }
-  return { file: '' };
+  return { held: { pid: 0, window: '' } };   // taken again by another window each time it was let go: theirs
+}
+
+/** A claim whose chat has its session id, rewritten to name it, for windows whose copy of the records lags. */
+function settleClaim(file, { key, pid, window, session, now }) {
+  if (!file) return;
+  try { fs.writeFileSync(file, JSON.stringify({ key, pid, window, at: now === undefined ? Date.now() : now, session })); }
+  catch (_) { /* the record is written all the same */ }
 }
 
 /** Give a claim back. Never throws: a claim already gone is fine. */
@@ -51,9 +68,10 @@ function release(file) {
   try { fs.unlinkSync(file); } catch (_) { /* gone already */ }
 }
 
-/** Write which sessions this window has open, for the other windows to read. */
-function publishOpen(dir, { pid, window, sessions }) {
-  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, pid + '.json'), JSON.stringify({ pid, window, sessions })); }
+/** Write which sessions this window has open, and when, for the other windows to read. */
+function publishOpen(dir, { pid, window, sessions, now }) {
+  const at = now === undefined ? Date.now() : now;
+  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, pid + '.json'), JSON.stringify({ pid, window, sessions, at })); }
   catch (_) { /* the list is a courtesy: without it a chat may open twice */ }
 }
 
@@ -61,8 +79,12 @@ function unpublish(dir, pid) {
   try { fs.unlinkSync(path.join(dir, pid + '.json')); } catch (_) { /* gone already */ }
 }
 
-/** The name of another window that has the session open, or null. Files of windows that are gone are deleted. */
-function openElsewhere(dir, sessionId, { pid }) {
+/**
+ * The name of another window that has the session open, or null. Files of windows that are gone, or not rewritten for
+ * three minutes (their pid may be another process's by now), are deleted.
+ */
+function openElsewhere(dir, sessionId, { pid, now }) {
+  const at = now === undefined ? Date.now() : now;
   let names = [];
   try { names = fs.readdirSync(dir); } catch (_) { return null; }
   for (const name of names) {
@@ -70,13 +92,14 @@ function openElsewhere(dir, sessionId, { pid }) {
     const other = parseInt(name, 10);
     if (other === pid) continue;
     const file = path.join(dir, name);
-    if (!module.exports.alive(other)) { try { fs.unlinkSync(file); } catch (_) { /* gone already */ } continue; }
-    try {
-      const w = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (Array.isArray(w.sessions) && w.sessions.includes(sessionId)) return w.window;
-    } catch (_) { /* half-written: the next publish fixes it */ }
+    const drop = () => { try { fs.unlinkSync(file); } catch (_) { /* gone already */ } };
+    if (!module.exports.alive(other)) { drop(); continue; }
+    let w;
+    try { w = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { continue; /* half-written: the next publish fixes it */ }
+    if (!w || typeof w.at !== 'number' || at - w.at > OPEN_STALE_MS) { drop(); continue; }
+    if (Array.isArray(w.sessions) && w.sessions.includes(sessionId)) return w.window;
   }
   return null;
 }
 
-module.exports = { RECORDS_KEY, CLAIM_STALE_MS, records, claim, release, publishOpen, unpublish, openElsewhere, alive };
+module.exports = { RECORD_PREFIX, CLAIM_STALE_MS, CLAIM_WRITING_MS, SETTLED_CLAIM_MS, OPEN_STALE_MS, records, claim, settleClaim, release, publishOpen, unpublish, openElsewhere, alive };

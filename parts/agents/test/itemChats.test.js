@@ -20,6 +20,13 @@ const DEAD = 999999999;
   await rec.drop('jira:PTOP-1');
   assert.strictEqual(rec.get('jira:PTOP-1'), null);
   assert.strictEqual(rec.get('jira:PTOP-2').session, 's2');
+  // one key per item: two windows putting different items, each from its own stale copy, both survive
+  const shared = new Map();
+  const win = () => { const seen = new Map(shared); return { get: (k, def) => (seen.has(k) ? seen.get(k) : def), update: async (k, v) => { seen.set(k, v); shared.set(k, v); } }; };
+  const w1 = C.records(win()), w2 = C.records(win());
+  await w1.put('jira:A', { session: 'sa' }); await w2.put('jira:B', { session: 'sb' });
+  assert.deepStrictEqual([C.records(win()).get('jira:A').session, C.records(win()).get('jira:B').session], ['sa', 'sb']);
+  assert.deepStrictEqual([...shared.keys()].sort(), [C.RECORD_PREFIX + 'jira:A', C.RECORD_PREFIX + 'jira:B']);
 
   // ---- the claim
   const claims = path.join(d, 'claims');
@@ -43,10 +50,27 @@ const DEAD = 999999999;
   assert.ok(old.file);
   assert.deepStrictEqual(C.claim(claims, 'k-old', { pid: process.pid, window: 'works', now: t0 + 9 * 60000 }), { held: { pid: process.ppid, window: 'slow' } });
   assert.ok(C.claim(claims, 'k-old', { pid: process.pid, window: 'works', now: t0 + 11 * 60000 }).file);
-  // a claim file nobody can read is taken over too
+  // a claim file nobody can read: being written while under 2 s old (held, by nobody known), taken over after
   const junk = C.claim(claims, 'k-junk', { pid: process.pid, window: 'w' });
-  fs.writeFileSync(junk.file, 'not json');
+  for (const text of ['not json', '']) {
+    fs.writeFileSync(junk.file, text);
+    assert.deepStrictEqual(C.claim(claims, 'k-junk', { pid: process.ppid, window: 'other' }), { held: { pid: 0, window: '' } }, JSON.stringify(text));
+  }
+  const ago = (Date.now() - 3000) / 1000; fs.utimesSync(junk.file, ago, ago);
   assert.ok(C.claim(claims, 'k-junk', { pid: process.pid, window: 'w' }).file);
+  // taken over, yet there again on the second try (another window's, each time): held, never let through
+  const stuck = C.claim(claims, 'k-stuck', { pid: process.pid, window: 'w' });
+  fs.unlinkSync(stuck.file); fs.mkdirSync(stuck.file); fs.utimesSync(stuck.file, ago, ago);   // a file that can't be read or removed
+  assert.deepStrictEqual(C.claim(claims, 'k-stuck', { pid: process.pid, window: 'w' }), { held: { pid: 0, window: '' } });
+  fs.rmdirSync(stuck.file);
+
+  // a claim whose chat has its session id names it: another window's click uses that session, even once the window is gone
+  const made = C.claim(claims, 'k-made', { pid: process.ppid, window: 'maker' });
+  C.settleClaim(made.file, { key: 'k-made', pid: process.ppid, window: 'maker', session: 'sess-made' });
+  assert.deepStrictEqual(C.claim(claims, 'k-made', { pid: process.pid, window: 'w' }), { found: { session: 'sess-made', window: 'maker' } });
+  C.settleClaim(made.file, { key: 'k-made', pid: DEAD, window: 'maker', session: 'sess-made' });
+  assert.deepStrictEqual(C.claim(claims, 'k-made', { pid: process.pid, window: 'w' }), { found: { session: 'sess-made', window: 'maker' } });
+  C.settleClaim('', { key: 'k', pid: 1, window: 'w', session: 's' });   // no claim: nothing written, no throw
 
   // ---- the open-tabs list
   const open = path.join(d, 'open');
@@ -63,6 +87,13 @@ const DEAD = 999999999;
   assert.strictEqual(C.openElsewhere(open, 's3', { pid: process.pid }), null);
   assert.ok(!fs.existsSync(path.join(open, DEAD + '.json')));
   assert.strictEqual(C.openElsewhere(path.join(d, 'none'), 's1', { pid: 1 }), null);
+  // a live pid's file not rewritten for 4 minutes (the pid may be another process's now) is ignored and removed
+  C.publishOpen(open, { pid: process.ppid, window: 'old', sessions: ['s4'], now: Date.now() - 4 * 60000 });
+  assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }), null);
+  assert.ok(!fs.existsSync(path.join(open, process.ppid + '.json')));
+  C.publishOpen(open, { pid: process.ppid, window: 'recent', sessions: ['s4'], now: Date.now() - 2 * 60000 });
+  assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }), 'recent', 'two minutes old: still there');
+  C.unpublish(open, process.ppid);
 
   // ---- claims that can't be written: go on without
   const plain = path.join(d, 'plain'); fs.writeFileSync(plain, 'x');

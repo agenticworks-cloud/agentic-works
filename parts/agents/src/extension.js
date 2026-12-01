@@ -1456,6 +1456,8 @@ class PerchView {
     this.ticketTimer = null;
     this.confluenceSite = null;      // the Confluence site jay is signed in to (an origin), whose /wiki/ links open in jay (note 108)
     this.closing = false;
+    this.settledClaims = new Map();  // Open chat's claims that name their session for a while (itemSession), and their timers
+    this.openTimer = null;           // the open-tabs file's rewrite every minute (publishOpen)
     this.switchingOff = false;       // confirmStop said yes: the dispose that follows closes the editor tabs (closeTabs)
     this.graceTimer = null;
     this.firstStartTimer = null;     // agents.firstStart.openClaudeTab's look, once the wait for restored tabs is over
@@ -2365,12 +2367,9 @@ class PerchView {
       let id = null, dir = '';
       const rec = recs.get(key);
       if (rec && typeof rec.session === 'string') {
-        // its tab open here, or in another window, counts as much as its transcript: the transcript may not be written yet
-        const here = this.owner('claude', rec.session);
-        const file = here ? '' : PrSessions.sessionFile(rec.session, { root: this.claudeProjects() });
-        const window = here || file ? null : ItemChats.openElsewhere(this.openTabsDir(), rec.session, { pid: process.pid });
-        if (window) { this.trace(`openItemChat ${key}: session ${rec.session.slice(0, 8)} is open in the ${window} window`); return { result: 'elsewhere', window }; }
-        if (file || here) { id = rec.session; dir = typeof rec.dir === 'string' && rec.dir ? rec.dir : file ? await PrSessions.recordedCwd(file) : ''; }
+        const at = await this.sessionWhere(key, rec.session, rec.dir);
+        if (at.window) return { result: 'elsewhere', window: at.window };
+        if (at.id) ({ id, dir } = at);
         else { this.trace(`openItemChat ${key}: session ${rec.session.slice(0, 8)} is not on this machine now; a new chat is made`); await this.keepRecord(key, () => recs.drop(key)); }
       }
       if (!id && o.pr && typeof o.pr === 'object' && typeof o.pr.url === 'string') {
@@ -2378,8 +2377,22 @@ class PerchView {
         if (found) { id = found.id; dir = found.dir; await this.keepRecord(key, () => recs.put(key, { session: id, dir, title: name, at: Date.now() })); }
       }
       if (id) return await this.openItemSession({ key, tip, prompt, id, dir, recs });
-      return await this.makeItemChat({ key, name, tip, prompt, dir: typeof o.dir === 'string' && o.dir ? o.dir : '' });
+      return await this.makeItemChat({ key, name, tip, prompt, dir: typeof o.dir === 'string' && o.dir ? o.dir : '', recs });
     } catch (e) { this.trace(`openItemChat ${key}: failed: ${(e && e.message) || e}`); return { result: 'none' }; }
+  }
+
+  /**
+   * Where an item's session is: { window } when open in another window; { id, dir } when its tab is here or its transcript
+   * is (`dir` the recorded one, else the transcript's); {} when neither. Its tab open here or elsewhere counts as much as
+   * its transcript: the transcript may not be written yet.
+   */
+  async sessionWhere(key, session, recDir) {
+    const here = this.owner('claude', session);
+    const file = here ? '' : PrSessions.sessionFile(session, { root: this.claudeProjects() });
+    const window = here || file ? null : ItemChats.openElsewhere(this.openTabsDir(), session, { pid: process.pid });
+    if (window) { this.trace(`openItemChat ${key}: session ${session.slice(0, 8)} is open in the ${window} window`); return { window }; }
+    if (!file && !here) return {};
+    return { id: session, dir: typeof recDir === 'string' && recDir ? recDir : file ? await PrSessions.recordedCwd(file) : '' };
   }
 
   /** openItemChat's session on record: its tab, or one resuming it, sent the prompt; unless another window has it open. */
@@ -2405,8 +2418,16 @@ class PerchView {
   }
 
   /** openItemChat's new chat: claimed, so a second click, from any window, shows the one being made instead. */
-  async makeItemChat({ key, name, tip, prompt, dir }) {
+  async makeItemChat({ key, name, tip, prompt, dir, recs }) {
     const c = ItemChats.claim(this.claimsDir(), key, { pid: process.pid, window: this.windowName() });
+    if (c.found) {
+      // made a moment ago, here or in another window whose record has not reached this one yet: that chat, not another
+      const at = await this.sessionWhere(key, c.found.session, '');
+      if (at.window) return { result: 'elsewhere', window: at.window };
+      if (!at.id) return { result: 'pending', window: c.found.window };   // its transcript not written yet, nor its tab listed
+      if (!recs.get(key)) await this.keepRecord(key, () => recs.put(key, { session: at.id, dir: at.dir, title: name, at: Date.now() }));
+      return await this.openItemSession({ key, tip, prompt, id: at.id, dir: at.dir, recs });
+    }
     if (c.held) {
       const mine = c.held.pid === process.pid && this.sessions.find((x) => x.itemKey === key && x.claimFile);   // not a tab whose first turn failed
       if (mine) this.focusTab(mine);
@@ -2415,7 +2436,7 @@ class PerchView {
     const s = this.addSession('claude', { dir: dir && dir !== cwd() ? dir : undefined });
     s.itemKey = key; s.tip = tip; s.claimFile = c.file;
     try { await this.setTitle(s, name); }   // written into Claude Code's record when the first turn ends
-    catch (e) { ItemChats.release(c.file); s.claimFile = ''; throw e; }   // no chat made for it: the next click tries again
+    catch (e) { ItemChats.release(c.file); s.claimFile = ''; s.itemKey = ''; s.tip = ''; throw e; }   // no chat made for it: a plain tab, and the next click tries again
     this.focusTab(s);
     this.secretNote(s); s.send(prompt);
     this.trace(`openItemChat ${key}: a new chat "${s.title}" in ${s.workdir()}`);
@@ -2427,12 +2448,29 @@ class PerchView {
     try { await write(); } catch (e) { this.trace(`openItemChat ${key}: the record could not be saved: ${(e && e.message) || e}`); }
   }
 
-  /** A tab made for an item has its session id: the item's record is written, if none is, and the claim let go. */
-  itemSession(s) {
+  /**
+   * A tab made for an item has its session id: the item's record is written, if none is; then its claim names the
+   * session for 30 s more, for other windows whose copy of the records has not caught up, and goes.
+   */
+  async itemSession(s) {
     if (!s.itemKey || s.kind !== 'claude' || !s.agentSessionId) return;
+    const key = s.itemKey, session = s.agentSessionId, file = s.claimFile;
+    s.claimFile = '';
     const recs = ItemChats.records(this.context.globalState);
-    if (!recs.get(s.itemKey)) this.keepRecord(s.itemKey, () => recs.put(s.itemKey, { session: s.agentSessionId, dir: s.workdir(), title: s.title, at: Date.now() }));
-    ItemChats.release(s.claimFile); s.claimFile = '';
+    if (!recs.get(key)) await this.keepRecord(key, () => recs.put(key, { session, dir: s.workdir(), title: s.title, at: Date.now() }));
+    if (!file) return;
+    if (this.closing) { ItemChats.release(file); return; }   // the window went while the record was written
+    ItemChats.settleClaim(file, { key, pid: process.pid, window: this.windowName(), session });
+    const t = setTimeout(() => { this.settledClaims.delete(file); ItemChats.release(file); }, ItemChats.SETTLED_CLAIM_MS);
+    if (t.unref) t.unref();
+    this.settledClaims.set(file, t);
+  }
+
+  /** Every claim this window holds, given back: its tabs' still being made, and the ones naming a session. */
+  releaseClaims() {
+    for (const s of this.sessions) { ItemChats.release(s.claimFile); s.claimFile = ''; }
+    for (const [file, t] of this.settledClaims) { clearTimeout(t); ItemChats.release(file); }
+    this.settledClaims.clear();
   }
 
   /** Beside Claude Code's projects folder: the claims on items' new chats, and each window's list of open sessions. */
@@ -3023,17 +3061,20 @@ class PerchView {
   persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.publishOpen(); }
 
   /** The Claude sessions of this window's open tabs, for the other windows' Open chat (note 111); written when they change. */
-  publishOpen() {
+  publishOpen(again) {
     if (this.unpublished) return;
+    // rewritten every minute even unchanged: other windows take a file not rewritten for three as a window gone, whose
+    // pid may be another process's by now
+    if (!this.openTimer) { this.openTimer = setInterval(() => this.publishOpen(true), 60000); if (this.openTimer.unref) this.openTimer.unref(); }
     // a tab's Claude sessions in every period: one gone on to Codex can come back to them, and owner() finds it by them
     const sessions = [...new Set(this.sessions.flatMap((s) => s.periods.filter((p) => p.kind === 'claude' && p.resume).map((p) => p.resume)))];
     const list = JSON.stringify(sessions);
-    if (list === this.published) return;
+    if (list === this.published && !again) return;
     this.published = list;
     ItemChats.publishOpen(this.openTabsDir(), { pid: process.pid, window: this.windowName(), sessions });
   }
   /** The window goes: its list goes with it, and is not written again. */
-  unpublishOpen() { this.unpublished = true; ItemChats.unpublish(this.openTabsDir(), process.pid); }
+  unpublishOpen() { this.unpublished = true; clearInterval(this.openTimer); this.openTimer = null; ItemChats.unpublish(this.openTabsDir(), process.pid); }
   /** The model and effort last chosen on a Claude backend, in any tab, or null. */
   lastChoice(backend) { const all = this.context.globalState.get(CHOICES_KEY); return all && typeof all === 'object' ? choiceOf(all[backend]) : null; }
   noteChoice(backend, model, effort) {
@@ -3967,6 +4008,7 @@ class PerchView {
     if (this.windowWatch) this.windowWatch.dispose();
     this.voice.dispose();
     this.unpublishOpen();
+    this.releaseClaims();
     if (this.out) { try { this.out.dispose(); } catch (_) { /* already gone */ } }
   }
 }
@@ -4081,7 +4123,7 @@ async function confirmStop() {
 // The PerchView itself is disposed with the context's subscriptions. What the module holds goes too, so an activate
 // in the same process (Agentic Works switching Perch on again) starts as after a reload.
 function deactivate() {
-  if (current) current.unpublishOpen();
+  if (current) { current.unpublishOpen(); current.releaseClaims(); }
   current = null;
   lastFile = null; front = null; frontFile = null; frontLabel = null; shownFile = null;
 }
