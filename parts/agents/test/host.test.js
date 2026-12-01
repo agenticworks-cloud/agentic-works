@@ -949,6 +949,24 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const cl = created.filter((a) => a.claude).pop();
     assert(/^what is a\?\n\n<ide_context>\nActive file: src\/a\.js \(javascript\)\nSelection: lines 1-1\n/.test(cl.sent.pop()), 'Claude gets the file and the selection');
     assert.deepStrictEqual(v2.events(c).filter((e) => e.kind === 'user').pop(), { kind: 'user', text: 'what is a?', queued: false, tag: 'a.js:1' });
+    // Claude Code's own commands take what follows them as their argument: a /rename sent with the context block made the
+    // block the session's name in Claude Code's record (Sean, 2026-12-01: the "tenant isolation" tab). They go as typed,
+    // and the transcript names no file; a skill started by its slash command still gets the context, as a message does.
+    {
+      const view = pv;
+      view.setCommands('claude', [{ name: 'rename', description: 'Rename', argumentHint: '[name]', builtin: true }, { name: 'usage', description: 'Usage', builtin: true, aliases: ['stats'] }, { name: 'brainstorming', description: 'Design first' }]);
+      for (const typed of ['/rename', '/rename auth work', '/stats']) {
+        v2.fire({ type: 'send', sid: c, text: typed }); await flush();
+        assert.deepStrictEqual([cl.sent.pop(), v2.events(c).filter((e) => e.kind === 'user').pop()], [typed, { kind: 'user', text: typed, queued: false }], typed + ': as typed');
+      }
+      v2.fire({ type: 'send', sid: c, text: '/brainstorming the page' }); await flush();
+      assert(/^\/brainstorming the page\n\n<ide_context>\nActive file: src\/a\.js /.test(cl.sent.pop()), 'a skill\'s command carries the context');
+      view.setCommands('claude', [{ name: 'brainstorming', description: 'Design first' }]);
+      v2.fire({ type: 'send', sid: c, text: '/brainstorming the page' }); await flush();
+      assert.strictEqual(cl.sent.pop(), '/brainstorming the page', 'a list that does not say which commands are Claude Code\'s own: no command gets it');
+      v2.fire({ type: 'send', sid: c, text: 'and the page?' }); await flush();
+      assert(/^and the page\?\n\n<ide_context>\nActive file: src\/a\.js /.test(cl.sent.pop()), 'a message does');
+    }
     // new tabs follow the setting
     const on = install(undefined, { config: { ideContext: true } }); await flush();
     const von = fakeView(); on.registered['perch.main'].resolveWebviewView(von.view); von.fire({ type: 'ready' }); await flush();

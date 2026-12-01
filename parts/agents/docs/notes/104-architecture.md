@@ -317,7 +317,9 @@ the last prompt (the `works` tab). With no process running the name is
 written to the record, and the next process starts with it. At the end
 of each turn a named tab looks at its record, and gives it the name again
 if the record has lost it (`syncTitle`), unless it was renamed elsewhere
-since.
+since. A name that holds a tab's IDE context block counts as lost, not as
+renamed (`claudeTitle` in `src/sessionStore.js`; a `/rename` once sent
+with the block made it the name), and every title is read without the block.
 
 Tab counters are saved too. Rebuilding them by counting restored tabs
 let a new tab reuse the name of an open one; a test caught that.
@@ -496,6 +498,15 @@ const b = 2;
 - A selection over 12000 characters is cut, and says so.
 - The code fence is made longer than any run of backticks inside.
 - Unsaved and non-file editors attach nothing.
+- A Claude tab's message that starts with one of Claude Code's own
+  commands (`/rename`, `/compact`, …) goes as typed, with no context and
+  no file in its tag. Those take what follows the name as their argument,
+  and a `/rename` sent with the context made the block the session's name
+  (2026-12-01). Claude Code's command list marks its own (`builtin`, their
+  other names in `aliases`), and `builtinCommand` in `src/models.js` reads
+  it. A skill started by its slash command gets the context, as a message
+  does. Before the list has come, or from a Claude Code that marks none, no
+  slash command gets it.
 - A file a custom editor shows is no text editor: a Markdown file opened
   rendered (VS Code's Markdown preview as the tab's editor, by **Open as
   Preview** or as the default editor for `*.md`), an image. Its tab names

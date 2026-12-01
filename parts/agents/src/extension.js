@@ -9,7 +9,7 @@ const { getHtml } = require('./webview');
 const { getGatewayFormHtml } = require('./gatewayForm');
 const { getConnectClaudeHtml } = require('./connectClaude');
 const Connections = require('./claudeConnections');
-const { loadClaudeModels, loadCodexModels, normalizeCommands, modelEntry, modelLabel, sameModel, fallbackNote } = require('./models');
+const { loadClaudeModels, loadCodexModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, sameModel, fallbackNote } = require('./models');
 const { MeterHost } = require('./meterHost');
 const { ERRORS: METER_ERRORS } = require('./meter');
 const { VoiceHost } = require('./voiceHost');
@@ -1090,8 +1090,6 @@ class Session {
     }
     const agent = this.ensureAgent();
     const thumbs = images.map((i) => i.thumb), sent = images.map((i) => ({ mime: i.mime, data: i.data }));
-    // IDE context is read now, when the message is written, not later when a queued message starts
-    const ctx = this.ide ? ideContext(this.workdir()) : null;
     // the first message after a switch carries the conversation before it (note 202); the transcript shows the words only
     // it is let go once a turn has ended (result): a turn that never got going sends it again with the next message
     const carried = this.handoff && !this.handoffSent ? this.handoff.text + '\n\n' : '';
@@ -1099,7 +1097,13 @@ class Session {
     // and the sentences kept for the record since the last message (noteMerged), ahead of the message, which stays as typed
     const noted = this.records.length && !this.recordsSent ? this.records.join(' ') + '\n\n' : '';
     if (noted) this.recordsSent = this.records.length;
-    const full = carried + noted + (ctx ? text + ctx.block : text), shown = { text, tag: ctx ? ctx.tag : undefined };
+    const lead = carried + noted + text;
+    // IDE context is read now, when the message is written, not later when a queued message starts. One of Claude Code's
+    // own commands goes without it: they take what follows the name as their argument, and a /rename sent with the context
+    // made the block the session's name (Sean, 2026-12-01). A skill started by its slash command gets it, as a message does.
+    const own = this.kind === 'claude' && builtinCommand(skillOfSlash(lead), this.view.commands.claude);
+    const ctx = this.ide && !own ? ideContext(this.workdir()) : null;
+    const full = ctx ? lead + ctx.block : lead, shown = { text, tag: ctx ? ctx.tag : undefined };
     // a workflow skill the user starts with its slash command: Claude Code runs it only when what is sent starts with it
     if (this.kind === 'claude') { const sk = skillOfSlash(full); this.setPhase(resolveSkill(sk, this.view.commands.claude), sk ? full.slice(sk.length + 1) : ''); }
     if (this.kind !== 'codex') { if (sent.length) this.thumbs.push(thumbs); agent.send(full, sent, shown); return; }
@@ -3526,6 +3530,8 @@ class PerchView {
    * its transcript (and a sidecar its renameSession does not write), so a name written once, from outside the process,
    * is lost as the chat grows, and every list shows the last prompt instead (Sean, 2026-11-29: the "works" tab). A record
    * that no longer has a user's name is given the tab's again; one named elsewhere since (Claude Code's /rename) is left.
+   * A name holding a tab's IDE context block is not a user's (claudeTitle): a /rename sent with the block made the block
+   * the name (Sean, 2026-12-01: the "tenant isolation" tab), and such a record is given the tab's name again.
    */
   async syncTitle(s) {
     if (!s || s.kind !== 'claude' || s.unsaved || !s.agentSessionId) return;

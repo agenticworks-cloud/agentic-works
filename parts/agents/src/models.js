@@ -115,13 +115,37 @@ async function startModel(q, timeoutMs = 5000) {
   } catch (_) { return ''; } finally { clearTimeout(timer); }   // older CLI: the SDK's default entry names the default
 }
 
-/** Pure: the SDK's SlashCommand[] as [{ name, description, hint }], sorted, without internal (double-underscore) commands. */
+/**
+ * Pure: the SDK's SlashCommand[] as [{ name, description, hint, builtin?, aliases? }], sorted, without internal
+ * (double-underscore) commands. `builtin` marks one of Claude Code's own; of two rows with one name, that is the one kept,
+ * as it is the one /name runs.
+ */
 function normalizeCommands(list) {
-  const seen = new Set();
-  return (Array.isArray(list) ? list : [])
-    .filter((c) => c && typeof c.name === 'string' && c.name && !c.name.startsWith('__') && !seen.has(c.name) && seen.add(c.name))
-    .map((c) => ({ name: c.name, description: String(c.description || '').replace(/\s+/g, ' ').trim().slice(0, 160), hint: String(c.argumentHint || c.hint || '') }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const byName = new Map();
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!c || typeof c.name !== 'string' || !c.name || c.name.startsWith('__')) continue;
+    const had = byName.get(c.name);
+    if (had && (had.builtin || c.builtin !== true)) continue;
+    const aliases = (Array.isArray(c.aliases) ? c.aliases : []).filter((a) => typeof a === 'string' && a);
+    byName.set(c.name, Object.assign({ name: c.name, description: String(c.description || '').replace(/\s+/g, ' ').trim().slice(0, 160), hint: String(c.argumentHint || c.hint || '') },
+      c.builtin === true ? { builtin: true } : {}, aliases.length ? { aliases } : {}));
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Pure: whether /name runs one of Claude Code's own commands, from its command list (normalizeCommands). Those take what
+ * follows the name as their argument (/rename makes it the session's name), so a message starting with one goes as typed.
+ * A typed alias runs the command it names, unless a command has it as its own name. A list that marks none of Claude
+ * Code's own (before it has come, or from a CLI that does not mark them) cannot tell them from a skill: any name counts.
+ */
+function builtinCommand(name, commands) {
+  if (typeof name !== 'string' || !name) return false;
+  const list = (Array.isArray(commands) ? commands : []).filter(Boolean);
+  if (!list.some((c) => c.builtin === true)) return true;
+  const named = list.filter((c) => c.name === name);
+  if (named.length) return named.some((c) => c.builtin === true);
+  return list.some((c) => c.builtin === true && Array.isArray(c.aliases) && c.aliases.includes(name));
 }
 
 /**
@@ -151,4 +175,4 @@ async function loadClaudeModels({ cwd, executable, settings, timeoutMs = 15000 }
   }
 }
 
-module.exports = { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, modelEntry, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml };
+module.exports = { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml };

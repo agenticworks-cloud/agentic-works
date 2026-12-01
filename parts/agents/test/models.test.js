@@ -2,7 +2,7 @@
 // Catalog parsing: Codex's files on disk and the Claude SDK's model list. No model calls.
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
-const { loadCodexModels, normalizeClaudeModels, normalizeCommands, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml } = require('../src/models');
+const { loadCodexModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml } = require('../src/models');
 
 // ---- TOML: top-level string keys only, stops at the first table
 assert.deepStrictEqual(parseTopLevelToml('model = "gpt-5.6-sol"\nmodel_reasoning_effort = "ultra"  # mine\nn = 3\nflag = true\nsq = \'single\'\n\n[profiles.x]\nmodel = "other"\n'),
@@ -103,6 +103,27 @@ assert.deepStrictEqual(normalizeCommands([
 ]), [{ name: 'clear', description: '', hint: '' }, { name: 'long', description: 'x'.repeat(160), hint: '' }, { name: 'review', description: 'Review the changes', hint: '[pr]' }], 'sorted, deduplicated, internal ones dropped, descriptions tidied');
 assert.deepStrictEqual(normalizeCommands(normalizeCommands([{ name: 'a', description: 'd', argumentHint: '[x]' }])), [{ name: 'a', description: 'd', hint: '[x]' }], 'normalising twice keeps the hint');
 assert.deepStrictEqual([normalizeCommands(undefined), normalizeCommands('x')], [[], []]);
+// Claude Code marks its own commands (`builtin`), which take what follows the name as their argument: /rename makes it the
+// session's name. Rows can share a name, and /name runs Claude Code's own; a typed alias runs the command it names, unless
+// a command has it as its own name.
+const own = normalizeCommands([
+  { name: 'rename', description: 'Rename the session', argumentHint: '[name]', builtin: true },
+  { name: 'usage', description: 'Usage', builtin: true, aliases: ['cost', 'stats', 'bills', '', 3] },
+  { name: 'review', description: 'a user\'s own review' }, { name: 'review', description: 'Review a pull request', builtin: true },
+  { name: 'brainstorming', description: 'Design first', builtin: false }, { name: 'bills', description: 'a user\'s own bills' },
+]);
+assert.deepStrictEqual(own, [
+  { name: 'bills', description: 'a user\'s own bills', hint: '' },
+  { name: 'brainstorming', description: 'Design first', hint: '' },
+  { name: 'rename', description: 'Rename the session', hint: '[name]', builtin: true },
+  { name: 'review', description: 'Review a pull request', hint: '', builtin: true },
+  { name: 'usage', description: 'Usage', hint: '', builtin: true, aliases: ['cost', 'stats', 'bills'] },
+], 'Claude Code\'s own commands are marked, with their other names; of two rows with one name, its own is kept');
+assert.deepStrictEqual(normalizeCommands(own), own, 'normalising twice keeps the marks');
+assert.deepStrictEqual(['rename', 'review', 'stats', 'bills', 'brainstorming', 'renme', '', undefined].map((n) => builtinCommand(n, own)), [true, true, true, false, false, false, false, false],
+  'its own, by name or by another name; not a user\'s, nor one it does not list');
+assert.deepStrictEqual([builtinCommand('brainstorming', normalizeCommands([{ name: 'brainstorming', description: '' }])), builtinCommand('rename', []), builtinCommand('rename', undefined), builtinCommand('', [])], [true, true, true, false],
+  'a list that marks none of its own (before it has come, or from a CLI that does not mark them) cannot tell: any command counts');
 
 // ---- the model an idle CLI is on, asked in summary
 (async () => {
