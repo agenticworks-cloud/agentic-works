@@ -149,7 +149,8 @@ files. Required keys are marked **required**.
   editor tabs show the file itself. Keyed `ai` (an `.svg` only), the mark takes the bird's place on the activity bar
   from VS Code's next start, or from its first when the company file is there before Agentic Works' installer runs.
   Keyed `working` (an `.svg` only, as it moves), the company's drawing of its mark is the icon of a tab showing that
-  mark while its agent works, started over at each turn; any other working tab shows a spinner.
+  mark while its agent works. The tabs drawing it in a window draw in step: one that starts working starts them all
+  over, its first letter first. Any other working tab shows a spinner.
   A bad entry is dropped with a note; the rest stay.
 - `gateway` (optional): `name` (**required**), `baseUrls` (**required**, a non-empty list of http(s) URLs, tried in
   order, so a VPN address can come first), `keyPage` (**required**, an http(s) URL where a person makes a key), and

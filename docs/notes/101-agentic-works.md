@@ -1109,7 +1109,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Teams:* two people, the one behind shorter, as in the Teams logo (Sean: "can we do right person a little
     shorter? just like ms teams?"), and no T. The editor tabs kept the Teams-like icon in Teams purple until the
     next entry.
-  - *The tabs too — Built (in no release yet)* *(Sean, 2026-12-01: "on the tabs in the main window, the icon still
+  - *The tabs too — Built (1.1.24)* *(Sean, 2026-12-01: "on the tabs in the main window, the icon still
     shows old one"; then "let's fix the icon for jira editor tab. show the 2 arrow icon that we built, leave
     confluence page's icon as it is")*. A Teams chat or channel tab shows the same two people, and a Jira ticket tab
     the two chevrons, where it had VS Code's own icon; a Confluence page's tab keeps VS Code's. A tab's icon is an
@@ -1150,7 +1150,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     a new copy under a new name, in the Agents part's storage (`working-icons`), named after the window's extension
     host. A window's close removes the copies it made, and a window's start removes those of windows whose process is
     gone (`parts/agents/src/workingIcon.js`). In 1.1.23 each turn had a copy of its own, so two tabs drew out of step.
-  - *Tabs draw in step — Built (in no release yet)* *(Sean, 2026-12-01: "the animating [company's] icon on the chat
+  - *Tabs draw in step — Built (1.1.24)* *(Sean, 2026-12-01: "the animating [company's] icon on the chat
     tabs, today the animation is not synchronized between multiple of them. synchronize them")*. The tabs drawing in a
     window all show one copy, so VS Code runs one animation for them. A tab that starts working gives them all a new
     copy, and they start over together with it *(my call: starting over keeps the first letter first for the new tab;
