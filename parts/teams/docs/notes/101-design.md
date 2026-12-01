@@ -148,11 +148,11 @@ Opening a chat that already has a tab focuses that tab.
   who reacted ("Like: Ben Carter, You and 1 more"). Graph gives a
   reaction's user an id but no name, so names come from the chat's members
   and the senders of loaded messages; anyone else is counted.
-- **No fill** (Sean, 2026-12-01: "do we really need the background pills?").
-  A reaction is its emoji and a count in the description color; an emoji
-  keeps its own colors. Sean's own stay outlined (see Reacting), and a hover
-  shows a faint background rather than the outline, so it never looks like
-  his.
+- **No fill** (Sean, 2026-12-01: "do we really need the background pills?";
+  in 1.1.30). A reaction is its emoji and a count in the description color;
+  an emoji keeps its own colors. Sean's own stay outlined (see Reacting),
+  and a hover shows a faint background rather than the outline, so it never
+  looks like his.
 - **Reacting** (Sean, 2026-11-25: "the chirp does not have a way to tag with
   reaction", then "full emoji pickers"). A reaction is a button: Sean's own
   are outlined, and a click adds his or takes it back. Hovering a message
