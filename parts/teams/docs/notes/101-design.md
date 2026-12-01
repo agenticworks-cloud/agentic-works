@@ -426,7 +426,7 @@ when it was built. By the gate there, the merge waits for them.
     *(planning call)*.
   - A message just sent from the tab has ⋯ at once: a new channel post
     shows as a card, and a new reply sits in its post's card *(planning
-    call; today the page draws a new post as a plain message and a new
+    call; in v1 the page drew a new post as a plain message and a new
     reply without its post, so a reaction on it goes nowhere)*.
 - **Delete** happens at once, without asking, as in Teams. The message
   keeps its sender and time. Its text becomes *This message has been
@@ -434,11 +434,11 @@ when it was built. By the gate there, the merge waits for them.
   deleted message of Sean's shows Undo, however old, as in Teams
   *(builder's call: no time limit on Graph's undo was found)*.
 - **Other people's deleted messages** show the same line, without Undo.
-  Today they vanish from the tab (my guess in the mockups). A deleted
+  In v1 they vanished from the tab (my guess in the mockups). A deleted
   message shows no reactions, attachments, subject or hover bar, and no
   quote or Edited mark either *(planning call)*.
   Deleted messages that kept no sender, such as the many in old
-  channels, stay hidden as today (see "Which deleted messages show").
+  channels, stay hidden as before (see "Which deleted messages show").
 - **A deleted channel post** keeps its card, its replies and its reply
   box, as in Teams (my guess in the mockups).
 - **Reply with quote** puts a quote card above the message box. In a
@@ -447,7 +447,8 @@ when it was built. By the gate there, the merge waits for them.
   is under.
   - The card shows the quoted message's sender, its time and the start of
     its text (plain, on one line, cut to 120 characters *(planning
-    call)*), with **×** to drop the quote. The box gets the focus.
+    call)*), with **×** to drop the quote. Its title is `Remove quote`
+    *(planning call)*. The box gets the focus.
   - Quoting another message replaces the card *(builder's call)*.
   - Enter sends the text with the quote. A quote can't go out without
     text, just as an empty message can't *(builder's call)*; Enter with
@@ -455,8 +456,8 @@ when it was built. By the gate there, the merge waits for them.
   - The pending message shows the card, and so does the sent one. A
     Retry sends the quote again.
 - **Quotes other people send** show as the same card above their text.
-  Today the tab drops the quote and shows only the text (my guess in the
-  mockups).
+  In v1 the tab dropped the quote and showed only the text (my guess in
+  the mockups).
 - **Copy link** copies Teams' own link to the message, which shows the
   message in Teams when opened. "Link copied" shows beside the message for
   about two seconds (my guess in the mockups): in its top line, beside
@@ -566,17 +567,18 @@ Failures *(builder's call)*:
   - An unknown outcome leaves "Restoring…" in place until the next poll,
     with the same note *(planning call)*.
 
-**Which deleted messages show.** Today chirp drops deleted messages when
-it loads a tab, when it loads older messages, and from a post's replies,
-and a poll removes a message once it's deleted. (See the two v1 rulings,
+**Which deleted messages show.** In v1, chirp dropped deleted messages
+when it loaded a tab, when it loaded older messages, and from a post's
+replies, and a poll removed a message once it was deleted. (See the two v1 rulings,
 "Files skip some messages" and "Deleted messages", which this changes.)
 
 Now a deleted message shows, marked, when someone deleted it, which
 means Graph still gives its sender. A deleted post shows too if any of
 its replies isn't deleted, so the thread keeps its place; its line has
 no name if it has no sender. Other deleted messages stay hidden, as
-today *(builder's call, from the counts below)*. System events are
-still left out.
+before *(builder's call, from the counts below)*. System events are
+still left out. A post's replies come out oldest first after this rule
+*(planning call)*.
 
 - Graph lists a deleted message with `deletedDateTime` set, an empty
   body, and no attachments or reactions. A deleted post comes with its
@@ -648,7 +650,7 @@ found in Sean's 15 most recent chats were in it.
       Graph gives it, and Sean's otherwise. For a message from an app,
       `application` carries the app and `user` is null *(builder's call;
       not seen live)*.
-- **Everything else** is today's send path: the same rules against
+- **Everything else** is the existing send path: the same rules against
   double posts, the same Retry. After a timeout, the check for whether
   the message went out compares the text with the quote left out.
 
@@ -676,7 +678,7 @@ found in Sean's 15 most recent chats were in it.
 - **The older form**, `<blockquote itemtype="http://schema.skype.com/Reply">`,
   was seen only in the self chat (below). Bodies already keep
   `<blockquote>`, which is styled like the card *(builder's call)*.
-- **Other attachments** are as today: files show as named links, and
+- **Other attachments** are as before: files show as named links, and
   anything else is left out.
 
 ### The file
