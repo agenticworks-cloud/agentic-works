@@ -38,13 +38,16 @@ function lastLine(stderr) {
 const failed = (reason) => ({ ok: false, text: `${PREFIX} ${maskReason(reason) || 'the key helper gave no reason.'}` });
 
 /**
- * Run the key helper. Resolves `{ ok: true, key }` or `{ ok: false, text }` (with `cancelled: true` when `signal` was
- * aborted); never rejects. `onProgress` gets each line the helper writes to stderr as it comes, without a leading
- * `name: ` and masked as a reason is, so a page can say what the helper is doing (signing in, a window open).
+ * Run a helper program, once: argv and no shell, stdin closed, its own process group, a timeout, stdout capped. Resolves
+ * the raw outcome, never rejects: `end` is 'exit' (with `code` or `signal`, and `stdout`, held only for this), 'timeout',
+ * 'tooMuch' (stdout over `maxStdout`), 'cancelled' (`signal` aborted), 'missing' (ENOENT, or an argv that is no
+ * program) or 'unstartable' (any other spawn error, with its `errCode`). `lastErr` is the last non-empty stderr line,
+ * not yet masked. `onProgress` gets each line the helper writes to stderr as it comes, without a leading `name: `
+ * and masked as a reason is.
  * @param {string[]} argv the program (absolute) and its arguments
- * @param {{ timeoutMs?: number, env?: object, cwd?: string, drainMs?: number, killGraceMs?: number, signal?: AbortSignal, onProgress?: (line: string) => void }} [o]
+ * @param {{ timeoutMs?: number, env?: object, cwd?: string, drainMs?: number, killGraceMs?: number, signal?: AbortSignal, onProgress?: (line: string) => void, maxStdout?: number }} [o]
  */
-function runKeyCommand(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drainMs = DRAIN_MS, killGraceMs = KILL_GRACE_MS, signal, onProgress } = {}) {
+function runHelper(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drainMs = DRAIN_MS, killGraceMs = KILL_GRACE_MS, signal, onProgress, maxStdout = MAX_STDOUT } = {}) {
   return new Promise((resolve) => {
     let child, done = false, out = [], outLen = 0, err = '', partial = '', timedOut = false, tooMuch = false, exited = false;
     const timers = [];
@@ -82,32 +85,26 @@ function runKeyCommand(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, d
         later(drainMs, () => settle(null, 'SIGKILL'));
       });
     };
-    const settle = (code, signal) => {
-      if (timedOut) { finish({ ok: false, text: TEXT.timeout }); return; }
-      if (tooMuch) { finish(failed('the key helper printed more than a key.')); return; }
-      if (code === 0) {
-        const key = Buffer.concat(out).toString('utf8').trim();
-        if (!key) { finish(failed(lastLine(err) || 'the key helper printed no key.')); return; }
-        finish({ ok: true, key });
-        return;
-      }
-      if (code === 2) { finish({ ok: false, text: TEXT.signIn }); return; }
-      finish(failed(lastLine(err) || (signal ? `the key helper was stopped (${signal}).` : `the key helper exited with code ${code}.`)));
+    const outcome = (end, code = null, sig = null, stdout = '', errCode = null) => ({ end, code, signal: sig, stdout, lastErr: lastLine(err), errCode });
+    const settle = (code, sig) => {
+      if (timedOut) { finish(outcome('timeout')); return; }
+      if (tooMuch) { finish(outcome('tooMuch')); return; }
+      finish(outcome('exit', code, sig, Buffer.concat(out).toString('utf8')));
     };
-    const cancelled = () => finish({ ok: false, cancelled: true, text: TEXT.cancelled });
+    const cancelled = () => finish(outcome('cancelled'));
     if (signal && signal.aborted) { cancelled(); return; }
     if (signal) signal.addEventListener('abort', cancelled, { once: true });
-    if (!Array.isArray(argv) || !argv.length || typeof argv[0] !== 'string' || !argv[0]) { finish({ ok: false, text: TEXT.missing }); return; }
+    if (!Array.isArray(argv) || !argv.length || typeof argv[0] !== 'string' || !argv[0]) { finish(outcome('missing')); return; }
     try {
       child = spawn(argv[0], argv.slice(1), { shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env, cwd, windowsHide: true });
     } catch (e) {
-      finish(e && e.code === 'ENOENT' ? { ok: false, text: TEXT.missing } : failed(e && e.code ? `the key helper could not be started (${e.code}).` : 'the key helper could not be started.'));
+      finish(e && e.code === 'ENOENT' ? outcome('missing') : outcome('unstartable', null, null, '', (e && e.code) || null));
       return;
     }
     child.stdout.on('data', (b) => {
       if (tooMuch) return;
       outLen += b.length;
-      if (outLen > MAX_STDOUT) { tooMuch = true; out = []; stop(); return; }
+      if (outLen > maxStdout) { tooMuch = true; out = []; stop(); return; }
       out.push(b);
     });
     child.stderr.on('data', (b) => {
@@ -123,8 +120,8 @@ function runKeyCommand(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, d
     });
     child.on('error', (e) => {
       // only the code: a spawn error's message names the program, nothing else, but keep to the known words
-      if (e && e.code === 'ENOENT') finish({ ok: false, text: TEXT.missing });
-      else finish(failed(e && e.code ? `the key helper could not be started (${e.code}).` : 'the key helper could not be started.'));
+      if (e && e.code === 'ENOENT') finish(outcome('missing'));
+      else finish(outcome('unstartable', null, null, '', (e && e.code) || null));
     });
     // the answer is the helper's exit, not its pipes' close (a child it left may hold them): its output is drained for
     // a moment, or until the pipes close if that is sooner
@@ -137,4 +134,27 @@ function runKeyCommand(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, d
   });
 }
 
-module.exports = { runKeyCommand, maskReason, TIMEOUT_MS, TEXT, PREFIX };
+/**
+ * Run the key helper. Resolves `{ ok: true, key }` or `{ ok: false, text }` (with `cancelled: true` when `signal` was
+ * aborted); never rejects. `onProgress` is as for `runHelper`, so a page can say what the helper is doing.
+ * @param {string[]} argv the program (absolute) and its arguments
+ * @param {object} [o] as `runHelper`'s, less `maxStdout`
+ */
+async function runKeyCommand(argv, o = {}) {
+  const r = await runHelper(argv, { ...o, maxStdout: MAX_STDOUT });
+  switch (r.end) {
+    case 'timeout': return { ok: false, text: TEXT.timeout };
+    case 'cancelled': return { ok: false, cancelled: true, text: TEXT.cancelled };
+    case 'missing': return { ok: false, text: TEXT.missing };
+    case 'tooMuch': return failed('the key helper printed more than a key.');
+    case 'unstartable': return failed(r.errCode ? `the key helper could not be started (${r.errCode}).` : 'the key helper could not be started.');
+  }
+  if (r.code === 0) {
+    const key = r.stdout.trim();
+    return key ? { ok: true, key } : failed(r.lastErr || 'the key helper printed no key.');
+  }
+  if (r.code === 2) return { ok: false, text: TEXT.signIn };
+  return failed(r.lastErr || (r.signal ? `the key helper was stopped (${r.signal}).` : `the key helper exited with code ${r.code}.`));
+}
+
+module.exports = { runKeyCommand, runHelper, maskReason, TIMEOUT_MS, TEXT, PREFIX };
