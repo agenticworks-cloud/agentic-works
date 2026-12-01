@@ -1,6 +1,7 @@
 'use strict';
 // Conversation tabs: each open chat or channel as a webview panel, polled while open, mirrored to ~/.chirp, and (chats
-// only) marked read in Teams only while Sean can see it (design 101, "A chat tab", "A channel tab" and "Read state").
+// only) marked read in Teams only while Sean can see it; and each message's More options: Reply with quote, Copy link,
+// and Delete with Undo (design 101, "A chat tab", "A channel tab", "Read state" and "More options on a message").
 const vscode = require('vscode');
 const crypto = require('crypto');
 const { textToHtml } = require('./html');

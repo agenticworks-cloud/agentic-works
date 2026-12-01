@@ -1,7 +1,8 @@
 'use strict';
-// Sending a message so that nothing goes out twice (design 101, "Sending"): a 429 is resent once after Retry-After; a
-// clear refusal fails with Retry; when the outcome is unknown (timeout, network, a 5xx), the latest messages are checked
-// for this one before Retry is offered.
+// Sending a message, with its mentions and its quote, so that nothing goes out twice; and deleting or restoring one
+// (design 101, "Sending" and "More options on a message"). A 429 or a 503 is tried once more after Retry-After. A
+// clear refusal fails, a send with Retry. When the outcome is unknown (timeout, network, another 5xx), a send checks
+// the latest messages for this one before Retry is offered, and a delete or restore reports it as unknown.
 const { GraphError, GraphTimeout } = require('./graph');
 const { Offline } = require('./tokenStore');
 const { textToHtml, sameText, withMentions, textWithoutQuote } = require('./html');
