@@ -264,6 +264,16 @@ test('rows carry ready and where the PR was made; with no repo tab a click opens
   await new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(opened[1].pr, { url: U(2) });
   assert.strictEqual(ui.opened.length, 1, 'no chat: GitHub instead');
+  assert.deepStrictEqual(ui.infos, [], 'opened or none: no message');
+
+  // in another window, or being opened there: said in a message, with no browser
+  for (const [a, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending', window: 'acme' }, 'Its chat is being opened in the acme window.'],
+    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.']]) {
+    answer = a; ui.infos.length = 0;
+    view.webview._receive({ type: 'pull', url: U(1) });
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual([ui.infos, ui.opened.length], [[text], 1], JSON.stringify(a));
+  }
 });
 
 test('a row\'s detail lines go in its tooltip, before where it was made', () => {
