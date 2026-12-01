@@ -615,7 +615,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     - *Connect Claude* is an Agents panel (`perch.connectClaude`); its gateway way opens the gateway form. The choice is
       recorded (`perch.claude.connection`) and new Claude tabs follow it until a tab's footer picks a backend: the
       gateway picked there is recorded as the choice, another backend lets the choice go, except a company gateway's
-      (the company's only way in), which stays, the pick then that tab's alone (Sean, 2026-12-01). The
+      (the company's only way in), which stays, the pick then that tab's alone (Sean, 2026-12-01; in 1.1.28). The
       Anthropic API key lives in `~/.config/agentic-works/anthropic-key` and reaches a tab as `ANTHROPIC_API_KEY` (a third
       tab backend, `apiKey`; the footer's menu is unchanged). Bedrock is checked with the AWS CLI
       (`aws bedrock list-foundation-models --by-provider anthropic`); without the CLI it offers **Save anyway**; an

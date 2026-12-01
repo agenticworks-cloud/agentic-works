@@ -1,7 +1,7 @@
 # 103 — Perch: changes from 2026-11-28
 
 Built, 2026-11-28, on a branch cut from 1.1.11. The last change, a card Claude Code takes back, was built on
-2026-12-01 on `fix/dropped-card`, cut from 1.1.27. Perch is the Agents part, `parts/agents`. Its
+2026-12-01 on `fix/dropped-card`, cut from 1.1.27; released in 1.1.28. Perch is the Agents part, `parts/agents`. Its
 design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
 before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
 was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
