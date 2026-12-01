@@ -104,6 +104,9 @@ tools, compaction, permissions, tool-call style).
    cached; beyond it, the next turn re-warms the same prefix once, rather
    than a reconstructed one. The sessions list, names, transcripts, and
    usage gauges are all read from those files and ask nothing of a model.
+   A Claude session that has entered a worktree is found where Claude
+   Code moved its record: the worktree's own folder under
+   `~/.claude/projects/`.
 
 ### Side by side
 

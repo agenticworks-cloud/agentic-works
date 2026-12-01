@@ -57,6 +57,20 @@ function claudeFiles(home = claudeConfigDir()) {
 let sdkLoad = null;
 function claudeSdk() { return sdkLoad || (sdkLoad = import('@anthropic-ai/claude-agent-sdk')); }
 
+/**
+ * Where to ask the Agent SDK about a Claude session from, given a tab's folder. The SDK finds a session from a folder
+ * only among that folder's records and its repository's worktrees', and from no folder among all of them. Claude Code
+ * moves a session's record into a worktree's own project folder when the session enters a worktree (EnterWorktree; the
+ * record says `relocated`), so asked from the folder the session began in, the SDK found nothing (2026-12-01). The
+ * folder is kept when the session is found from it, as Claude Code itself looks there first. `{}`: from no folder.
+ */
+async function claudeWhere(api, id, dir) {
+  if (!dir) return {};
+  if (typeof api.getSessionInfo !== 'function') return { dir };
+  let hit = null; try { hit = await api.getSessionInfo(id, { dir }); } catch (_) { /* asked from no folder, then */ }
+  return hit ? { dir } : {};
+}
+
 /** @returns {Promise<object[]>} sessions of this directory, newest first */
 async function listClaude({ dir, limit = 100, sdk, claudeHome } = {}) {
   const api = sdk || await claudeSdk();
@@ -79,14 +93,16 @@ async function listClaude({ dir, limit = 100, sdk, claudeHome } = {}) {
 async function titleOfClaude(id, { dir, sdk } = {}) {
   const api = sdk || await claudeSdk();
   if (typeof api.getSessionInfo !== 'function') return null;
-  const s = await api.getSessionInfo(id, dir ? { dir } : undefined);
+  // from the tab's folder, else from no folder (claudeWhere)
+  const s = (dir ? await api.getSessionInfo(id, { dir }) : null) || await api.getSessionInfo(id, undefined);
   const title = s ? cleanTitle(s.customTitle || s.summary || s.firstPrompt) : '';
   return title ? { title, named: !!s.customTitle } : null;
 }
 
 async function renameClaude(id, title, { dir, sdk } = {}) {
   const api = sdk || await claudeSdk();
-  await api.renameSession(id, title, dir ? { dir } : undefined);
+  const where = await claudeWhere(api, id, dir);
+  await api.renameSession(id, title, where.dir ? where : undefined);
 }
 
 // ---- Codex
@@ -656,7 +672,8 @@ async function loadTranscript(kind, id, { dir, home = path.join(os.homedir(), '.
   let events = [];
   if (!id) return { events, earlier: 0, phase: null };
   if (kind === 'claude') {
-    const messages = await (sdk || await claudeSdk()).getSessionMessages(id, Object.assign(dir ? { dir } : {}, { includeSystemMessages: true }));
+    const api = sdk || await claudeSdk();
+    const messages = await api.getSessionMessages(id, Object.assign(await claudeWhere(api, id, dir), { includeSystemMessages: true }));
     // a notice comes back as its place in the conversation, without its words: those are read from the session's own file
     const notes = (messages || []).some((m) => m && m.type === 'system') ? await claudeNotices(id, claudeDir ? { claudeDir } : undefined) : null;
     events = claudeEvents(messages, notes);
@@ -794,7 +811,7 @@ async function forkSession(kind, id, { dir, sdk, title } = {}) {
   const api = sdk || await claudeSdk();
   if (typeof api.forkSession !== 'function') throw new Error('This version of the Claude Agent SDK cannot fork a session.');
   const name = cleanTitle(title) || undefined;
-  const got = await api.forkSession(id, Object.assign(dir ? { dir } : {}, name ? { title: name } : {}));
+  const got = await api.forkSession(id, Object.assign(await claudeWhere(api, id, dir), name ? { title: name } : {}));
   return { id: got && got.sessionId, title: name || '' };
 }
 
@@ -803,7 +820,8 @@ async function deleteSession(kind, id, { dir, sdk, codex, run } = {}) {
   if (kind === 'claude') {
     const api = sdk || await claudeSdk();
     if (typeof api.deleteSession !== 'function') throw new Error('This version of the Claude Agent SDK cannot delete a session.');
-    await api.deleteSession(id, dir ? { dir } : undefined);
+    const where = await claudeWhere(api, id, dir);
+    await api.deleteSession(id, where.dir ? where : undefined);
   } else if (kind === 'codex') {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Not a Codex session id: ' + id);   // --force takes a UUID only, and nothing else is passed to the program
     const exec = run || ((cmd, args) => new Promise((resolve, reject) => require('child_process').execFile(cmd, args, { timeout: 30000 }, (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim().split('\n').pop())) : resolve(out)))));
