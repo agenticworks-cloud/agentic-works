@@ -765,23 +765,37 @@ ${glyphCss}
   const planCap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   function drawPlan(p) {
     const box = p.pu, t = tabs.find((x) => x.id === p.sid), kind = t ? t.kind : null, m = kind ? meters[kind] : null; box.textContent = '';
-    const codex = kind === 'codex', vendor = codex ? 'Codex' : 'Claude', gw = !codex && !!(t && t.gateway), login = !!(m && m.action === 'login');
+    const codex = kind === 'codex', vendor = codex ? 'Codex' : 'Claude', gw = !codex && !!(t && t.gateway), bv = gwBudget(t), login = !!(m && m.action === 'login');
     const head = el('div', 'mxh'), what = el('span', 'what', vendor + ' usage'), act = el('button', 'again', login ? 'log in' : 'refresh'), close = el('button', 'x', '×');
     act.title = login ? 'Log in to ' + vendor + ', so a reading can be made' : codex ? 'Read the last Codex turn\\'s figures again' : 'Read the usage again';
-    act.hidden = gw || !m || m.action === null;
-    act.addEventListener('click', () => vscode.postMessage(login ? { type: 'meterLogin' } : { type: 'meterRefresh', vendor: kind }));
+    act.hidden = bv ? false : gw || !m || m.action === null;
+    if (bv) act.textContent = 'refresh', act.title = 'Read the gateway budget again';
+    act.addEventListener('click', () => vscode.postMessage(bv ? { type: 'budgetRefresh' } : login ? { type: 'meterLogin' } : { type: 'meterRefresh', vendor: kind }));
     close.title = 'Close'; close.addEventListener('click', () => togglePlan(p.sid, false));
     head.append(what, act, close); box.append(head);
     const table = el('table'), row = (k, v) => { const tr = el('tr'); tr.append(el('th', null, k), el('td', null, v)); table.append(tr); };
     // the backend and the plan as the vendor reports them: Anthropic's usage endpoint names no plan, so none is invented here
     const ownOff = !codex && !!(t && t.own && m && t.own !== m.backend);   // a backend of the tab's own, not the window's: the reading here is the window's
     row('Backend', gw ? 'LLM gateway, this tab\\'s own' : ownOff ? (t.own === 'api' ? 'API / Bedrock' : t.own === 'apiKey' ? 'an Anthropic API key' : 'subscription (login)') + ', this tab\\'s own choice' : !m ? '—' : codex ? (m.backend === 'api' ? 'OpenAI API key' : m.backend === 'bedrock' ? 'Amazon Bedrock' : 'ChatGPT (login)') : m.backendName || m.backendLabel || '—');
-    row('Plan', gw ? 'not reported through the gateway' : !m ? '—' : codex ? (m.backend === 'api' ? 'none: billed per token' : m.backend === 'bedrock' ? 'none: billed to the AWS account' : m.plan ? planCap(m.plan) : 'not reported') : m.mode === 'cost' ? 'none: billed per token' : 'not reported');
+    if (bv) {
+      const tr = el('tr'), td = el('td');
+      if (bv.panel.page) { const b = el('button', 'lnk', bv.panel.budget); b.addEventListener('click', () => vscode.postMessage({ type: 'usagePage' })); td.append(b); } else td.textContent = bv.panel.budget;
+      tr.append(el('th', null, 'Budget'), td); table.append(tr);
+    } else row('Plan', gw ? 'not reported through the gateway' : !m ? '—' : codex ? (m.backend === 'api' ? 'none: billed per token' : m.backend === 'bedrock' ? 'none: billed to the AWS account' : m.plan ? planCap(m.plan) : 'not reported') : m.mode === 'cost' ? 'none: billed per token' : 'not reported');
     if (codex && m && m.credits) row('Credits', m.credits.unlimited ? 'unlimited' : m.credits.has ? m.credits.balance || 'some' : 'none');
     box.append(table);
     if (ownOff) box.append(el('div', 'line', 'The window is on ' + (m.backendName || m.backendLabel) + '; the reading below is the window\\'s, not this tab\\'s. The line under each answer shows this tab\\'s tokens.'));
     const note = (text, cls) => box.append(el('div', 'line' + (cls ? ' ' + cls : ''), text));
-    if (gw) note('Usage through the gateway is not reported here. The line under each answer shows its tokens and which models answered.');
+    if (bv) {
+      const lt = el('table', 'lim'), hr = el('tr'); for (const h of ['budget', 'left', 'refills']) hr.append(el('th', null, h)); lt.append(hr);
+      for (const r of bv.panel.rows) { const tr = el('tr', r.level === 'ok' ? '' : r.level); tr.append(el('td', null, r.name), el('td', 'n', r.left), el('td', null, r.refills)); lt.append(tr); }
+      box.append(lt);
+      if (bv.panel.used) note(bv.panel.used);
+      if (bv.panel.note) note(bv.panel.note);
+      note('The line under each answer shows its tokens and which models answered.');
+      if (bv.panel.reason) note(bv.panel.reason, 'stale');
+      if (bv.panel.signIn) { const b = el('button', null, 'Sign in'); b.addEventListener('click', () => vscode.postMessage({ type: 'budgetSignIn' })); box.append(b); }
+    } else if (gw) note('Usage through the gateway is not reported here. The line under each answer shows its tokens and which models answered.');
     else if (!m) note('No reading yet for ' + vendor + '.');
     else if (m.limits && m.limits.length) {
       const lt = el('table', 'lim'), hr = el('tr'); for (const h of ['window', 'remaining', 'resets']) hr.append(el('th', null, h)); lt.append(hr);
@@ -1672,6 +1686,8 @@ ${glyphCss}
   window.addEventListener('blur', releaseTip); window.addEventListener('resize', hideTipBox);
   const meters = { claude: null, codex: null };
   let meter = null, meterKind = null, onGateway = false;
+  let budget = null;   // the gateway budget as the host last said (a BudgetView), or null when none applies
+  const gwBudget = (t) => (t && t.kind === 'claude' && t.gateway ? budget : null);   // the budget a tab shows: only a Claude tab on the gateway
   // the gateway, as the host last said: whether there is a file to offer a tab on, and whether it is in order
   let gatewayInfo = { file: '', exists: false, ok: false };
   function applyMeter() {
@@ -1696,6 +1712,12 @@ ${glyphCss}
       $mb.textContent = 'gw' + (t.gatewayWarn ? ' \u26A0' : '');
       $mb.className = 'mb' + (t.gatewayWarn ? ' warn' : '');
       $mb.title = 'Claude backend for this tab: the gateway, with the variables in ' + (gatewayInfo.file || 'the gateway file') + '. ' + (t.gatewayWarn ? 'That file is missing or incomplete; the next message says what to do. ' : '') + 'Click to change.';
+      if (budget) {
+        $mu.textContent = ''; $mu.className = 'mu ' + budget.level + (budget.italic ? ' stale' : '');
+        $mu.append(el('span', 'seg ' + budget.level, budget.text));
+        $mu.title = budget.title;
+        return;
+      }
       $mu.textContent = ''; $mu.className = 'mu none';
       $mu.append(el('span', 'seg none', '\u2014'));
       $mu.title = 'Usage through the gateway is not reported here. The line under each answer shows its tokens.';
@@ -1781,14 +1803,24 @@ ${glyphCss}
     }
   });
   // the compact reading and "usage" open the same panel; refresh and login are buttons in it
-  $mu.addEventListener('click', () => { const t = cur(); if (t) togglePlan(t.id); });
-  $mu.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const t = cur(); if (t) togglePlan(t.id); } });
+  // the footer's reading: on a gateway tab with a budget it goes where the budget says; elsewhere it opens the panel
+  function muActivate() {
+    const t = cur(), b = gwBudget(t);
+    if (!t) return;
+    if (!b) togglePlan(t.id);
+    else if (b.action === 'page') vscode.postMessage({ type: 'usagePage' });
+    else if (b.action === 'signIn') vscode.postMessage({ type: 'budgetSignIn' });
+    else if (b.action === 'panel') togglePlan(t.id);
+  }
+  $mu.addEventListener('click', muActivate);
+  $mu.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); muActivate(); } });
 
   window.addEventListener('message', (e) => {
     const m = e.data; if (!m) return;
     if (m.type === 'tabs') { if (m.gateway) gatewayInfo = m.gateway; applyTabs(m.tabs, m.active, m.single); }
     if (m.type === 'past') drawExplorer(m);
     else if (m.type === 'event') onEvent(m.sid, m.ev);
+    else if (m.type === 'budget') { budget = m.budget || null; applyMeter(); }
     else if (m.type === 'meter') { meters.claude = m.meter || null; if ('codex' in m) meters.codex = m.codex || null; applyMeter(); }
     else if (m.type === 'subagentUsage') { const p = panes.get(m.sid); if (p) { p.mxData = m; if (p.mxOpen) drawUsage(p); } }
     else if (m.type === 'indexStatus') { const p = panes.get(m.sid); if (p) { p.ixData = m; if (p.ixOpen) drawIndex(p); } }

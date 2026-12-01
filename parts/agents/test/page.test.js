@@ -812,6 +812,36 @@ host({ type: 'tabs', tabs: [A, B], active: 'b', gateway: GW }); host({ type: 'me
 $mb.click(); assert.deepStrictEqual([out.length, $$('#menu .h').map((n) => n.textContent), menuItems().map((i) => i.label)], [0, ['Codex backend'], ['ChatGPT (login)', 'OpenAI API key', 'Amazon Bedrock']]); d.body.click(); assert.strictEqual($('#menu'), null);
 host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); host({ type: 'meter', meter: METER });
 
+// ---- the gateway budget: the footer, its click, and the panel
+if ($('#m-use').getAttribute('aria-pressed') === 'true') $('#m-use').click();   // an earlier block left the panel open: start closed
+const BV = { text: '27.1d 86%', level: 'ok', italic: false, title: 'Gateway budget: 86% left, $516.09 of $600.\nRefills Dec 27, 10:57 PM (27.1d).\nRead 1 minute ago.\nClick to open the usage page.', action: 'page',
+  panel: { budget: '$600 per 30 days', page: true, rows: [{ name: 'Budget', left: '86% · $516.09 of $600', refills: 'Dec 27, 10:57 PM (27.1d)', level: 'ok' }, { name: 'Temporary budget', left: '$42.00 left', refills: 'until Dec 3, 5:00 PM', level: 'ok' }],
+    used: '$83.91 used since Nov 27, 10:57 PM. Read 1 minute ago.', note: '', reason: '', signIn: false } };
+host({ type: 'tabs', tabs: [with_(A, { gateway: true, gatewayWarn: false, backend: 'gateway', started: true }), B], active: 'a', gateway: Object.assign({}, GW, { exists: true, ok: true }) });
+host({ type: 'budget', budget: BV });
+assert.deepStrictEqual([[...$mu.children].map((n) => [n.textContent, n.className]), $mu.className, $mu.title], [[['27.1d 86%', 'seg ok']], 'mu ok', BV.title]);
+{ const n = out.length; $mu.click(); assert.deepStrictEqual(out.slice(n), [{ type: 'usagePage' }]); }
+key($mu, 'Enter'); assert.deepStrictEqual(out.pop(), { type: 'usagePage' });
+host({ type: 'budget', budget: { ...BV, italic: true } }); assert.strictEqual($mu.className, 'mu ok stale');
+host({ type: 'budget', budget: { ...BV, text: 'sign in', level: 'warn', action: 'signIn' } }); $mu.click(); assert.deepStrictEqual(out.pop(), { type: 'budgetSignIn' });
+host({ type: 'budget', budget: { ...BV, text: 'signing in…', level: 'none', action: 'none' } }); { const n = out.length; $mu.click(); assert.strictEqual(out.length, n); }
+host({ type: 'budget', budget: { ...BV, action: 'panel' } }); $mu.click(); assert.ok(shown(puOf()), 'no usage page: the panel'); $mu.click();
+host({ type: 'budget', budget: BV }); $('#m-use').click();
+assert.deepStrictEqual(puRows(), [['Backend', "LLM gateway, this tab's own"], ['Budget', '$600 per 30 days']]);
+puOf().querySelector('table:not(.lim) .lnk').click(); assert.deepStrictEqual(out.pop(), { type: 'usagePage' });
+assert.deepStrictEqual([...puOf().querySelectorAll('table.lim tr')].map((r) => [...r.children].map((c) => c.textContent)),
+  [['budget', 'left', 'refills'], ['Budget', '86% · $516.09 of $600', 'Dec 27, 10:57 PM (27.1d)'], ['Temporary budget', '$42.00 left', 'until Dec 3, 5:00 PM']]);
+assert.deepStrictEqual([...puOf().querySelectorAll('.line')].map((n) => n.textContent),
+  ['$83.91 used since Nov 27, 10:57 PM. Read 1 minute ago.', 'The line under each answer shows its tokens and which models answered.']);
+puOf().querySelector('.again').click(); assert.deepStrictEqual(out.pop(), { type: 'budgetRefresh' });
+host({ type: 'budget', budget: { ...BV, action: 'signIn', panel: { ...BV.panel, signIn: true, reason: "The sign-in wasn't completed." } } });
+assert.strictEqual(puOf().querySelector('.line.stale').textContent, "The sign-in wasn't completed.");
+[...puOf().querySelectorAll('button')].find((b) => b.textContent === 'Sign in').click(); assert.deepStrictEqual(out.pop(), { type: 'budgetSignIn' });
+$('#m-use').click();
+host({ type: 'budget', budget: null });
+assert.deepStrictEqual([[...$mu.children].map((n) => n.textContent), $mu.title], [['—'], 'Usage through the gateway is not reported here. The line under each answer shows its tokens.']);
+host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0;   // the first click's usagePage is left unpopped above
+
 // ---- new-tab menu and close
 $('#add').click();
 assert.deepStrictEqual($$('#menu .row').map((r) => r.textContent), ['New Claude tab', 'New Codex tab']);
