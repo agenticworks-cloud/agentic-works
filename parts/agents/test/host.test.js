@@ -1291,6 +1291,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const p1 = m.commands['perch.notePrMerged'](PR(21));
     const p1again = m.commands['perch.notePrMerged'](PR(21));   // the same URL again while it runs: the same run
     const p2 = m.commands['perch.notePrMerged'](PR(22));        // another: waits its turn
+    await m.perch.prChain;   // every search has answered, so the second #21 has found the first's run before it ends
     for (let i = 0; i < 400 && !spawns.length; i++) await wait(5);
     global.setTimeout = realSetTimeout;
     assert.strictEqual(spawns.length, 1, 'one run at a time');
