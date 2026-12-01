@@ -518,6 +518,12 @@ The page shows the change at once and tells the host, which calls Graph:
   - A deleted message stays deleted, and a restored one stays restored.
   - Each change replaces the message's earlier hold, so the hold from a
     delete can't undo an Undo that follows it.
+- A poll reads only the newest messages, so it doesn't bring a message
+  loaded with older ones, or a reply under an older post. When such a
+  message's last change had an unknown outcome, or its restore's 30 s
+  hold has run out, the next poll fetches it once. Teams' copy replaces
+  the one held; if the fetch fails, the held copy stands. Either way the
+  page gets the message, without "Restoring…" *(build call)*.
 
 Failures *(builder's call)*:
 

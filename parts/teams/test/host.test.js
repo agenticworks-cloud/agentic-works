@@ -38,6 +38,9 @@ function graph(world) {
     const post = m && ((world.posts || {})[m[1]] || []).find((x) => x.id === m[2]);
     return m && m[3] ? post && (post.replies || []).find((x) => x.id === m[3]) : post;
   };
+  /** A page of a newest-first list, `top` long from `skip`, with Graph's link to the next page when there is more. */
+  const page = (all, path, top, skip) => Object.assign({ value: all.slice(skip, skip + top) },
+    skip + top < all.length ? { '@odata.nextLink': `https://graph.microsoft.com/v1.0${path}&$skip=${skip + top}` } : {});
   const fetch = async (url, init) => {
     if (String(url).startsWith('https://login.microsoftonline.com/')) return login(world, url, init, calls);
     const u = new URL(url); const p = decodeURIComponent(u.pathname.replace('/v1.0', '')) + u.search;
@@ -46,8 +49,8 @@ function graph(world) {
     if (world.fail) { const r = await world.fail(p, init); if (r) return r; }
     if (p === '/me') return ok(ME);
     if (p.startsWith('/me/chats')) return ok({ value: world.chats });
-    let m = /^\/chats\/([^/]+)\/messages\?\$top=(\d+)/.exec(p);
-    if (m) return ok({ value: (world.messages[m[1]] || []).slice(0, Number(m[2])) });
+    let m = /^\/chats\/([^/]+)\/messages\?\$top=(\d+)(?:&\$skip=(\d+))?/.exec(p);
+    if (m) return ok(page(world.messages[m[1]] || [], `/chats/${encodeURIComponent(m[1])}/messages?$top=${m[2]}`, Number(m[2]), Number(m[3] || 0)));
     if (/\/(set|unset)Reaction$/.test(p) && init.method === 'POST') return new Response(null, { status: 204 });
     if (/markChatReadForUser$/.test(p)) { world.marked.push(p.split('/')[2]); return new Response(null, { status: 204 }); }
     m = /^\/chats\/([^/]+)\/messages$/.exec(p);
@@ -66,8 +69,8 @@ function graph(world) {
       if (m[3]) posts.find((x) => x.id === m[3]).replies.unshift(sent); else posts.unshift(sent);
       return ok(sent);
     }
-    m = /^\/teams\/([^/]+)\/channels\/([^/]+)\/messages\?\$top=(\d+)&\$expand=replies$/.exec(p);
-    if (m) return ok({ value: ((world.posts || {})[m[2]] || []).slice(0, Number(m[3])) });
+    m = /^\/teams\/([^/]+)\/channels\/([^/]+)\/messages\?\$top=(\d+)&\$expand=replies(?:&\$skip=(\d+))?$/.exec(p);
+    if (m) return ok(page((world.posts || {})[m[2]] || [], `/teams/${encodeURIComponent(m[1])}/channels/${encodeURIComponent(m[2])}/messages?$top=${m[3]}&$expand=replies`, Number(m[3]), Number(m[4] || 0)));
     m = /^\/teams\/([^/]+)\/channels$/.exec(p);
     if (m) return ok({ value: (world.channels || {})[m[1]] || [] });
     // soft delete and its undo, on a chat message, a post or a reply: a deleted message's body is empty until undo
@@ -881,6 +884,87 @@ test('Copy link puts the message\'s Teams link on the clipboard; a message witho
   panel.webview._receive({ type: 'copyLink', id: 'm2' }); panel.webview._receive({ type: 'copyLink', id: 'm1' }); await settle();
   assert.deepStrictEqual(ui.copied.slice(n), ['https://teams.microsoft.com/l/message/x/m2']);
   assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'copied'), [{ type: 'copied', id: 'm2' }]);
+});
+
+test('Teams\' copy counts only with the id asked for; a fetch that fails is logged', async () => {
+  const { h, panel } = await chatTab();
+  h.world.fail = (p, init) => (init.method === 'GET' && p === `/chats/${PLAT}/messages/m1` ? new Response(JSON.stringify(msg('m2', 'b', '2026-11-17T11:00:00Z', 'newer')), { status: 200 }) : undefined);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').html], [false, 'older'], 'the copy from before the delete, not m2');
+  const n = ui.out.length;
+  h.world.fail = refuse(new RegExp(`^/chats/${PLAT.replace(/[.]/g, '\\.')}/messages/m1$`), 500, 'GET');
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.ok(ui.out.slice(n).some((l) => l.includes('GraphError')), 'logged');
+});
+
+// a poll reads only the newest page, so it never brings messages loaded with older ones
+/** The chat with 50 newer messages from Ben above m2 and m1: the tab loads 50, so m2 and m1 come only with `older`. */
+function longChatWorld() {
+  const w = chatWorld();
+  const later = Array.from({ length: 50 }, (_, i) => msg('n' + i, 'b', new Date(Date.parse('2026-11-17T12:00:00Z') + (50 - i) * 60000).toISOString(), 'later ' + i));
+  w.messages[PLAT] = later.concat(w.messages[PLAT]);   // newest first
+  return w;
+}
+async function longChatTab(w = longChatWorld()) {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'older' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'older').flatMap((x) => x.messages).map((x) => x.id), ['m1', 'm2'], 'only with older');
+  return { h, panel };
+}
+const chatGets = (h, id) => h.fetch.calls.filter((c) => c.method === 'GET' && c.path === `/chats/${PLAT}/messages/${id}`).length;
+
+test('a message loaded with older ones, whose delete got no answer: the next poll fetches it once and sends Teams\' copy', async () => {
+  const { h, panel } = await longChatTab();
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  const mark = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(chatGets(h, 'm1'), 1, 'fetched once');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted]), [['m1', false]]);
+  const again = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.length], [1, again], 'a second poll fetches and sends nothing');
+});
+
+test('an Undo with nothing to put back, on a message loaded with older ones: after 30 s a poll fetches it once, and the page gets Teams\' copy', async () => {
+  const gone = () => Object.assign(msg('m1', 'me', '2026-11-17T09:00:00Z', ''), { deletedDateTime: '2026-11-17T12:00:00Z' });
+  const w = longChatWorld(); const list = w.messages[PLAT]; list[list.length - 1] = gone();   // m1, deleted in Teams itself
+  const { h, panel } = await longChatTab(w);
+  h.world.fail = (p, init) => (init.method === 'GET' && p === `/chats/${PLAT}/messages/m1` ? new Response(JSON.stringify(gone()), { status: 200 }) : undefined);
+  const mark = panel.webview.posted.length;
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.slice(mark), [], 'nothing yet: the page keeps "Restoring…"');
+  const fetched = chatGets(h, 'm1');
+  const realNow = Date.now; Date.now = () => realNow() + 31000;
+  try { await h.api.conversations.poll('chat:' + PLAT); } finally { Date.now = realNow; }
+  assert.strictEqual(chatGets(h, 'm1') - fetched, 1, 'fetched once');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', true, false]]);
+});
+
+test('no answer on the delete of a reply under an older post: the next poll fetches the reply once and sends its post', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = channelWorld();
+  const later = Array.from({ length: 20 }, (_, i) => msg('q' + i, 'b', new Date(Date.parse('2026-11-18T12:00:00Z') + (20 - i) * 60000).toISOString(), 'later ' + i, { replies: [] }));
+  w.posts[CHAN] = later.concat(w.posts[CHAN]);   // the tab loads 20 posts, so p2 and p1 come only with `older`
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  panel.webview._receive({ type: 'older' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'older').flatMap((x) => x.messages).map((x) => x.id), ['p1', 'p2'], 'only with older');
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  const gets = () => h.fetch.calls.filter((c) => c.method === 'GET' && c.path === `/teams/${TEAM}/channels/${CHAN}/messages/p1/replies/r2`).length;
+  const poll = () => h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
+  const mark = panel.webview.posted.length;
+  await poll();
+  assert.strictEqual(gets(), 1, 'fetched once');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.replies.find((r) => r.id === 'r2').deleted]), [['p1', false]]);
+  const again = panel.webview.posted.length;
+  await poll();
+  assert.deepStrictEqual([gets(), panel.webview.posted.length], [1, again], 'once');
 });
 
 

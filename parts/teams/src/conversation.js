@@ -285,7 +285,7 @@ class Conversations {
     if (this.saved) this.saved.retitled(tab.key, title);
   }
 
-  /** New, edited and (for posts) newly replied-to messages since the last poll. */
+  /** New, edited and (for posts) newly replied-to messages since the last poll; then the held ones it didn't bring. */
   async poll(key) {
     const tab = this.tabs.get(key);
     if (!tab) return;
@@ -305,13 +305,15 @@ class Conversations {
       // sent again when it changed, and when a delete or Undo of it had an unknown outcome: the page gets Teams' copy
       if (signature(m) !== signature(held) || this.isUnsure(tab, m)) { tab.messages[i] = m; changed.push(m); }
     }
-    if (!fresh.length && !changed.length) return;
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile
-    tab.messages = tab.messages.concat(fresh);
-    for (const x of changed.concat(fresh)) this.settleMarks(tab, x);
-    if (changed.length || fresh.length) tab.panel.webview.postMessage({ type: 'messages', messages: changed.concat(fresh).map((x) => this.view(tab, x, me.id)) });
-    this.mirror.write(this.conv(tab), tab.messages);
-    if (tab.ref.kind === 'chat' && fresh.some((m) => !fromMe(m, me.id))) { tab.pendingRead = true; await this.maybeMarkRead(tab); }
+    if (fresh.length || changed.length) {
+      tab.messages = tab.messages.concat(fresh);
+      for (const x of changed.concat(fresh)) this.settleMarks(tab, x);
+      tab.panel.webview.postMessage({ type: 'messages', messages: changed.concat(fresh).map((x) => this.view(tab, x, me.id)) });
+      this.mirror.write(this.conv(tab), tab.messages);
+      if (tab.ref.kind === 'chat' && fresh.some((m) => !fromMe(m, me.id))) { tab.pendingRead = true; await this.maybeMarkRead(tab); }
+    }
+    await this.settleUnbrought(tab, items, me.id);
   }
 
   async older(tab) {
@@ -526,8 +528,7 @@ class Conversations {
       // Teams' copy, else chirp's from before its delete, else the one it holds; a post keeps the replies it holds
       const copy = [fetched, tab.beforeDelete.get(key), held.target].find((x) => x && !x.deletedDateTime);
       if (!copy) return;   // the page keeps "Restoring…" until a poll brings the message back
-      const isPost = tab.ref.kind === 'channel' && held.target === held.post;
-      const post = this.replaceHeld(tab, held, isPost ? Object.assign({}, copy, { replies: held.post.replies }) : copy);
+      const post = this.replaceHeld(tab, held, copy);
       tab.restoring.delete(key);
       tab.beforeDelete.delete(key);
       this.sendMessage(tab, post, me.id);
@@ -553,17 +554,22 @@ class Conversations {
       : { kind: 'channel', teamId: tab.ref.teamId, channelId: tab.ref.id, id, postId: at.target === at.post ? undefined : at.post.id };
   }
 
-  /** The message at `ref` (from deleteRef) as Graph has it now, or null when the fetch fails. */
+  /** The message at `ref` (from deleteRef) as Graph has it now; null when the fetch fails (logged) or answers another. */
   async fetchAgain(ref) {
     try {
-      return ref.kind === 'chat' ? await this.api.chatMessage(this.g, ref.chatId, ref.id)
+      const m = ref.kind === 'chat' ? await this.api.chatMessage(this.g, ref.chatId, ref.id)
         : await this.api.channelMessage(this.g, ref.teamId, ref.channelId, ref.id, ref.postId);
-    } catch (_) { return null; }
+      return m && m.id === ref.id ? m : null;
+    } catch (e) { this.log(e); return null; }
   }
 
-  /** Puts `copy` in the tab in place of the message `at` names (from locate); returns the post it is in, as now held. */
+  /**
+   * Puts `copy` in the tab in place of the message `at` names (from locate). A post keeps the replies the tab holds, since
+   * Graph answers a post without them. Returns the post it is in, as now held.
+   */
   replaceHeld(tab, at, copy) {
-    const post = at.target === at.post ? copy : Object.assign({}, at.post, { replies: at.post.replies.map((x) => (x === at.target ? copy : x)) });
+    const post = at.target !== at.post ? Object.assign({}, at.post, { replies: at.post.replies.map((x) => (x === at.target ? copy : x)) })
+      : tab.ref.kind === 'channel' ? Object.assign({}, copy, { replies: at.post.replies }) : copy;
     const i = tab.messages.indexOf(at.post);
     if (i >= 0) tab.messages[i] = post;
     return post;
@@ -617,6 +623,48 @@ class Conversations {
   settleMarks(tab, m) {
     for (const [x, key] of [[m, '/' + m.id], ...(m.replies || []).map((r) => [r, m.id + '/' + r.id])]) {
       if (tab.unsure.delete(key) || !x.deletedDateTime) tab.restoring.delete(key);
+    }
+  }
+
+  /**
+   * A poll reads only the newest page, so it never brings a message loaded with older ones, or a reply under an older
+   * post. Such a message whose last change had an unknown outcome, or whose restore's hold has run out, is fetched once:
+   * Teams' copy replaces the one held (which stands if the fetch fails), and the page gets the message without
+   * "Restoring…". A delete's hold that has run out on such a message just ends.
+   * @param items the poll's page, as Graph gave it
+   */
+  async settleUnbrought(tab, items, meId) {
+    if (!tab.unsure.size && !tab.deleteHolds.size) return;
+    const polled = new Map(items.map((x) => [x.id, x]));
+    const now = Date.now();
+    const due = [];
+    for (const post of tab.messages) {
+      for (const target of [post, ...(post.replies || [])]) {
+        const replyTo = target === post ? '' : post.id;
+        const key = replyTo + '/' + target.id;
+        const brought = polled.has(post.id) && (!replyTo || (polled.get(post.id).replies || []).some((r) => r.id === target.id));
+        const unsure = tab.unsure.has(key), hold = tab.deleteHolds.get(key);
+        if (brought || !(unsure || (hold && hold.until < now))) continue;
+        if (!unsure && hold.deleted) tab.deleteHolds.delete(key);   // a delete's hold just ends
+        else due.push({ key, id: target.id, replyTo, unsure, hold });
+      }
+    }
+    for (const d of due) {
+      if (!this.stillOpen(tab)) return;
+      const at = this.locate(tab, d.id, d.replyTo);
+      if (!at) continue;
+      const fetched = await this.fetchAgain(this.deleteRef(tab, at, meId));
+      const held = this.stillOpen(tab) && this.locate(tab, d.id, d.replyTo);
+      // only if the key is as it was before the fetch: a Delete or Undo that ran meanwhile wins
+      const same = tab.unsure.has(d.key) === d.unsure && tab.deleteHolds.get(d.key) === d.hold && (d.unsure || d.hold.until < Date.now());
+      if (!held || !same) continue;
+      const copy = fetched && keepShown(fetched, held.target);
+      const post = copy ? this.replaceHeld(tab, held, copy) : held.post;
+      tab.unsure.delete(d.key);
+      tab.deleteHolds.delete(d.key);
+      tab.restoring.delete(d.key);
+      this.sendMessage(tab, post, meId);
+      this.mirror.write(this.conv(tab), tab.messages);
     }
   }
 
