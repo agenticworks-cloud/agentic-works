@@ -3,6 +3,7 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install } = require('./vscodeStub');
+const { ticketSpec } = require('../src/openChat');
 
 const { vscode, ui } = install();
 const { createTickets } = require('../src/ticket');
@@ -418,4 +419,45 @@ test('openPage: the host opens the page through openPage, and falls back to the 
   p2.webview._receive({ type: 'openPage', url: pageUrl('1002') });
   p2.webview._receive({ type: 'openPage', url: 'javascript:alert(1)' }); await settle();
   assert.deepStrictEqual(ui.opened, [pageUrl('1002')], 'only https, and only after openPage said false');
+});
+
+test('open chat: render says whether Perch can; a late command is found by a re-check; the message opens it with the ticket spec', async () => {
+  delete ui.commands['perch.openItemChat'];
+  const s = setup({ extra: { chatEveryMs: 10 } });
+  const panel = await opened(s);
+  assert.strictEqual(posted(panel, 'render')[0].chat, false);
+  assert.deepStrictEqual(posted(panel, 'chat'), []);
+  const specs = []; let answer = { result: 'opened' };
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return answer; };
+  await settle();
+  assert.deepStrictEqual(posted(panel, 'chat'), [{ type: 'chat', chat: true }]);
+  panel.webview._receive({ type: 'openChat' });
+  await settle();
+  assert.deepStrictEqual(specs, [ticketSpec(s.map.get('DEMO-1'))]);
+  assert.strictEqual(specs[0].key, 'jira:DEMO-1');
+  assert.deepStrictEqual(posted(panel, 'chatNote'), []);
+  answer = { result: 'pending', window: 'acme' };
+  panel.webview._receive({ type: 'openChat' });
+  await settle();
+  assert.deepStrictEqual(posted(panel, 'chatNote'), [{ type: 'chatNote', text: 'Its chat is being opened in the acme window.' }]);
+  await panel.webview._receive({ type: 'reload' });
+  await settle();
+  assert.strictEqual(posted(panel, 'render').at(-1).chat, true);
+  delete ui.commands['perch.openItemChat'];
+});
+
+test('open chat: the re-check stops after twelve tries, for good', async () => {
+  delete ui.commands['perch.openItemChat'];
+  const s = setup({ extra: { chatEveryMs: 1 } });
+  let asked = 0;
+  const get = vscode.commands.getCommands;
+  vscode.commands.getCommands = async (...a) => { asked++; return get(...a); };
+  try {
+    const panel = await opened(s);
+    await settle(); await settle();
+    assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
+    await panel.webview._receive({ type: 'reload' });
+    await settle(); await settle();
+    assert.strictEqual(asked, 14, 'a later load checks once, and starts no more re-checks');
+  } finally { vscode.commands.getCommands = get; }
 });

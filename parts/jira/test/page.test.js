@@ -43,7 +43,7 @@ function fakeWriter(result = { ok: true, kind: null, message: null, value: { ver
   return { writer: w, calls };
 }
 
-function setup({ pages = [pg()], access = 'full', writerResult } = {}) {
+function setup({ pages = [pg()], access = 'full', writerResult, extra = {} } = {}) {
   ui.panels.length = 0; ui.focused = true; ui.opened.length = 0; ui.executed.length = 0;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-page-'));
   const map = new Map(pages.map((p) => [p.id, p]));
@@ -53,7 +53,7 @@ function setup({ pages = [pg()], access = 'full', writerResult } = {}) {
   const pagesApi = createPages({
     vscode, extensionUri: vscode.Uri.file('/ext'), confluence: f.c, writer: w.writer, mirror, me: ME,
     onShown: (id) => shown.push(id), searchUsers: async (q) => { searched.push(q); return [{ accountId: 'acc-bo', displayName: 'Bo Sample' }]; },
-    access: () => access, isFocused: () => ui.focused, siteUrl: () => SITE,
+    access: () => access, isFocused: () => ui.focused, siteUrl: () => SITE, ...extra,
   });
   const file = path.join(dir, 'pages', 'DEMO-1001.confluence');
   return { dir, map, f, w, shown, searched, mirror, pages: pagesApi, file, current: () => { try { return fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8'); } catch (_) { return null; } } };
@@ -353,4 +353,57 @@ test("unavailable(): waiting tabs get a loadError with the Confluence-unavailabl
   s.pages.resumeWaiting(); await settle();
   assert.strictEqual(posted(waiting, 'render').length, 1, 'Confluence coming back (a later probe) still loads it');
   s.pages.disposeAll(); s.pages.dispose();
+});
+
+test('open chat: render says whether Perch can; a late command is found by a re-check; the message opens it with the page spec', async () => {
+  delete ui.commands['perch.openItemChat'];
+  const s = setup({ extra: { chatEveryMs: 10 } });
+  const panel = await opened(s);
+  assert.strictEqual(posted(panel, 'render')[0].chat, false);
+  assert.deepStrictEqual(posted(panel, 'chat'), []);
+  const specs = []; let answer = { result: 'opened' };
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return answer; };
+  await settle();
+  assert.deepStrictEqual(posted(panel, 'chat'), [{ type: 'chat', chat: true }]);
+  await settle();
+  assert.strictEqual(posted(panel, 'chat').length, 1, 'found: no more re-checks');
+  panel.webview._receive({ type: 'openChat' });
+  await settle();
+  assert.deepStrictEqual(specs, [{
+    key: 'confluence:1001', name: 'Demo Home', tooltip: 'Demo Home · Demo Space',
+    prompt: 'This chat is about the Confluence page Demo Home (page id 1001). Read only its latest change or comment and tell me in one line what it is. If nothing is new since you last looked, say so in one line.',
+  }]);
+  assert.deepStrictEqual(posted(panel, 'chatNote'), [], 'opened: nothing to say');
+  answer = { result: 'elsewhere', window: 'acme' };
+  panel.webview._receive({ type: 'openChat' });
+  await settle();
+  assert.deepStrictEqual(posted(panel, 'chatNote'), [{ type: 'chatNote', text: 'Its chat is open in the acme window.' }]);
+  // a render after that says chat: true at once
+  bump(s);
+  await s.pages.refreshVisible();
+  assert.strictEqual(posted(panel, 'render').at(-1).chat, true);
+  delete ui.commands['perch.openItemChat'];
+});
+
+test('open chat: the re-check stops after twelve tries, for good, and when the tab closes', async () => {
+  delete ui.commands['perch.openItemChat'];
+  const s = setup({ extra: { chatEveryMs: 1 } });
+  let asked = 0;
+  const get = vscode.commands.getCommands;
+  vscode.commands.getCommands = async (...a) => { asked++; return get(...a); };
+  try {
+    const first = await opened(s);
+    await settle(); await settle();
+    assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
+    await first.webview._receive({ type: 'reload' });
+    await settle(); await settle();
+    assert.strictEqual(asked, 14, 'a later load checks once, and starts no more re-checks');
+    const s2 = setup({ extra: { chatEveryMs: 1 } });
+    const panel = await s2.pages.open('1001') && ui.panels.at(-1);
+    panel.webview._receive({ type: 'ready' });
+    await new Promise((r) => setTimeout(r, 0)); panel.dispose();
+    const n = asked;
+    await settle();
+    assert.ok(asked - n <= 1, 'closed: the re-check stops');
+  } finally { vscode.commands.getCommands = get; }
 });

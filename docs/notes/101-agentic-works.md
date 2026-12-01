@@ -1419,6 +1419,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Confluence's section heads stand clear of their arrows (their entries, above); note 107's design for its own
     picture, a copy of the program (parked, not built).
   - **Checked.** `make test`, the installer's tests and `make release-test` pass on the release commit.
+- **Open chat — Built (works4, not yet released)** *(Sean, 2026-12-01; [note 111](111-open-chat.md), stage 1, works4)*. A
+  footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
+  item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
+  part's `perch.openItemChat`.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

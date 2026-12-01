@@ -6,12 +6,14 @@ const crypto = require('crypto');
 const { KEY_RE } = require('./ticket');
 const { parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
+const openChat = require('./openChat');
 
 const VIEW_TYPE = 'jay.page';
 const ID_RE = /^\d+$/;
 const NO_EDIT = "This sign-in can't edit Confluence";
 const READ_ONLY = 'This page is read-only in jay: Edit in Confluence';
 const WAITING = 'Waiting for sign-in…';
+const CHAT_TRIES = 12;
 const messageOf = (e) => (e && Array.isArray(e.messages) && e.messages.length ? e.messages.join('; ') : (e && e.message) || 'Could not load this page');
 const isHttps = (u) => typeof u === 'string' && /^https:\/\//i.test(u);
 // The op a write message's result is reported under.
@@ -34,10 +36,34 @@ class PageTab {
   constructor(owner, pageId, shell) {
     this.owner = owner; this.pageId = pageId; this.shell = shell;
     this.page = null; this.spaceKey = null; this.footer = []; this.inline = []; this.loaded = false;
-    this.editing = false; this.reread = false; this.waiting = false; this.disposed = false; this.scrollTo = null;
+    this.editing = false; this.reread = false; this.waiting = false; this.disposed = false; this.scrollTo = null; this.chat = false; this.chatTimer = null; this.chatTries = 0;
     shell.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
     shell.onDidChangeViewState(() => owner.viewChanged(this));
     shell.onDidDispose(() => owner.closed(this));
+  }
+
+  /** Whether Perch can open this item's chat; once it can, it stays so. */
+  async checkChat() {
+    if (!this.chat) this.chat = await openChat.canOpen(this.owner.vscode);
+    return this.chat;
+  }
+
+  /** Perch may start after this tab: look again every few seconds (a dozen times), and tell the page when it is there. */
+  watchChat() {
+    if (this.chat || this.chatTimer || this.disposed || this.chatTries >= CHAT_TRIES) return;
+    const stop = () => { clearInterval(this.chatTimer); this.chatTimer = null; };
+    this.chatTimer = setInterval(async () => {
+      this.chatTries++;   // kept on the tab: a poll or reload that loads it again does not start a fresh dozen
+      if (this.disposed) { stop(); return; }
+      if (await this.checkChat()) { stop(); this.post({ type: 'chat', chat: true }); } else if (this.chatTries >= CHAT_TRIES) stop();
+    }, this.owner.chatEveryMs);
+    if (this.chatTimer.unref) this.chatTimer.unref();
+  }
+
+  /** Opens the chat, and says under the footer where it is when it is not here. */
+  async openChat(spec) {
+    const note = await openChat.open(this.owner.vscode, spec);
+    if (note) this.post({ type: 'chatNote', text: note });
   }
 
   post(m) { if (!this.disposed) this.shell.webview.postMessage(m); }
@@ -47,15 +73,17 @@ class PageTab {
   /** Fetches the page and what goes with it; renders; mirrors. Throws if the page can't be read. */
   async load() {
     const got = await this.owner.fetchPage(this.pageId);
+    const chat = await this.checkChat();
     if (this.disposed) return;
     const first = !this.loaded;
     const { page, space, path, names } = got;
-    this.page = page; this.spaceKey = space.key; this.footer = got.footer; this.inline = got.inline;
+    this.page = page; this.spaceKey = space.key; this.spaceName = space.name; this.footer = got.footer; this.inline = got.inline;
     this.loaded = true; this.reread = false;
     this.shell.setTitle(page.title || page.id);
     const reason = this.reason();
     this.post({ type: 'render', page, path, space: { key: space.key, name: space.name }, names: Object.fromEntries(names), footer: got.footer, inline: got.inline,
-      me: this.owner.me, editable: reason === null, readOnlyReason: reason, browseUrl: page.webUrl });
+      me: this.owner.me, editable: reason === null, readOnlyReason: reason, browseUrl: page.webUrl, chat });
+    this.watchChat();
     if (this.scrollTo) { this.post({ type: 'scrollTo', commentId: this.scrollTo }); this.scrollTo = null; }
     const file = this.owner.mirror.write(got.view);
     // opening counts as shown; a re-render later only while Sean can see it
@@ -109,6 +137,7 @@ class PageTab {
     switch (m.type) {
       case 'ready': case 'reload': return this.show();
       case 'editing': this.editing = !!m.on; return;
+      case 'openChat': if (this.page) await this.openChat(openChat.pageSpec(this.page, { name: this.spaceName })); return;
       case 'open': if (KEY_RE.test(String(m.key))) await owner.vscode.commands.executeCommand('jay.openTicket', String(m.key)); return;
       case 'openExternal':
         if (m.url !== undefined) return this.openUrl(m.url);
@@ -177,6 +206,7 @@ function createPages(o) {
     access: () => o.access(), siteUrl: () => o.siteUrl(), searchUsers: (q) => o.searchUsers(q),
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
+    chatEveryMs: o.chatEveryMs || 5000,
     onShown: (id) => { if (o.onShown) o.onShown(id); },
     open,
     /** The page, its space, path, first children, comments and names, as a tab shows and mirrors them. */
@@ -205,7 +235,7 @@ function createPages(o) {
       if (tab.loaded && owner.isFocused()) toFront(tab);
     },
     closed(tab) {
-      tab.disposed = true;
+      tab.disposed = true; clearInterval(tab.chatTimer);
       if (tabs.get(tab.pageId) === tab) { tabs.delete(tab.pageId); saved.closed(tab.pageId); }
       if (owner.front === tab) owner.front = null;
       if (tab.spaceKey) o.mirror.closed(tab.spaceKey, tab.pageId);

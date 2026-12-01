@@ -109,7 +109,7 @@ const reset = () => {
   answers.repoBases = async () => ({ ok: true, bases: [{ name: 'main', count: 2 }], total: 2 });
   answers.pullPage = async (spec) => pageOf(spec);
   answers.pullAct = async () => true;
-  answers.openPullChat = async () => 'tab';
+  answers.openPullChat = async () => ({ result: 'opened' });
   resetGh();
 };
 
@@ -273,7 +273,20 @@ async function until(what, ok) {
 
   // its chat, for the PR drawn
   await send(p, { type: 'chat', number: 99, url: 'https://evil.example/x' });
-  assert.deepStrictEqual(calls.splice(0), [['openPullChat', { repo: 'acme/widgets', number: 45 }]]);
+  assert.deepStrictEqual(calls.splice(0), [['openPullChat', { repo: 'acme/widgets', number: 45, dir: WIDGETS }]]);
+  // a chat elsewhere, being opened, or not to be opened: said under the footer; a command that throws or is missing too
+  for (const [answer, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending', window: 'acme' }, 'Its chat is being opened in the acme window.'],
+    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.'], [{ result: 'none' }, "Couldn't open its chat; see the Agents output."]]) {
+    answers.openPullChat = async () => answer;
+    const n = posts(p).length;
+    await send(p, { type: 'chat' });
+    assert.deepStrictEqual(posts(p).slice(n), [{ type: 'chatNote', text }]);
+  }
+  answers.openPullChat = async () => { throw new Error('boom'); };
+  { const n = posts(p).length; await send(p, { type: 'chat' }); assert.deepStrictEqual(posts(p).slice(n).map((x) => x.text), ["Couldn't open its chat; see the Agents output."]); }
+  answers.openPullChat = async () => ({ result: 'opened' });
+  { const n = posts(p).length; await send(p, { type: 'chat' }); assert.strictEqual(posts(p).length, n, 'opened: nothing to say'); }
+  calls.length = 0;
 
   // a PR's number, as a whole number only
   for (const number of ['45', -1, 1.5, 0, 2147483648, null, undefined]) await send(p, { type: 'pull', number });
@@ -1144,6 +1157,35 @@ async function until(what, ok) {
     ghCalls.length = 0;
     for (const sha of ['xyz', 'ZZZZZZZ', '4E2F9A1', undefined, 4, null, '4e2f9a1/../x']) await send(p, { type: 'commit', sha });
     assert.deepStrictEqual([body(p).kind, ghCalls.filter(([m]) => m === 'getCommit').length], ['commits', 0]);
+    // its chat: the footer needs perch.openItemChat; the message opens it with the commit's key, words and the first copy
+    await send(p, { type: 'commit', sha: SHA });
+    assert.strictEqual(body(p).chat, false);
+    const specs = [];
+    let answer = { result: 'opened' };
+    vs.commands.registerCommand('perch.openItemChat', (spec) => { specs.push(spec); if (answer instanceof Error) throw answer; return answer; });
+    await send(p, { type: 'commit', sha: SHA });
+    assert.strictEqual(body(p).chat, true);
+    const n = posts(p).length;
+    await send(p, { type: 'commitChat', sha: 'ffffffff' });
+    const full = body(p).commit.sha;
+    assert.deepStrictEqual(specs.splice(0), [{
+      key: 'commit:acme/widgets@' + full, name: full.slice(0, 7), tooltip: `acme/widgets@${full} ${body(p).commit.headline}`,
+      prompt: `This chat is about the commit ${full} in acme/widgets: ${body(p).commit.headline}. Tell me in one line what it changes.`, dir: WIDGETS,
+    }]);
+    assert.strictEqual(posts(p).length, n, 'opened: nothing to say');
+    answer = { result: 'elsewhere', window: 'acme' };
+    await send(p, { type: 'commitChat' });
+    assert.deepStrictEqual(posts(p).slice(n), [{ type: 'chatNote', text: 'Its chat is open in the acme window.' }]);
+    answer = new Error('boom');
+    await send(p, { type: 'commitChat' });
+    assert.deepStrictEqual(posts(p).at(-1), { type: 'chatNote', text: "Couldn't open its chat; see the Agents output." });
+    rec.commands.delete('perch.openItemChat');
+    await send(p, { type: 'commit', sha: SHA });
+    assert.strictEqual(body(p).chat, false);
+    specs.length = 0;
+    await send(p, { type: 'commitChat' });
+    assert.deepStrictEqual(specs, [], 'no command: nothing called');
+    await send(p, { type: 'commits' });
     // no commit page on screen: no commit link
     rec.opened.length = 0;
     await send(p, { type: 'github', what: 'commit' });

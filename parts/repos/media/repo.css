@@ -86,3 +86,5 @@ hr { margin: 12px 0; border: 0; border-top: 1px solid var(--vscode-panel-border,
 .files .file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 2px 0; }
 .files .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .counts { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.footer { display: flex; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); border-top: 1px solid var(--vscode-panel-border); padding: 2px 8px; margin-top: 12px; }
+.chatnote { text-align: right; font-size: 11px; color: var(--vscode-descriptionForeground); padding: 2px 8px; }

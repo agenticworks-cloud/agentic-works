@@ -2,7 +2,7 @@
 // Hand-off to the agent (design 101, "Handing a prompt to the agent").
 const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
-const { createHandoff } = require('../src/handoff');
+const { createHandoff, prChatSpec } = require('../src/handoff');
 
 test('hand-off to perch when perch.insertText accepts it', async () => {
   const { vscode, ui } = install();
@@ -108,4 +108,43 @@ test('canOpenSessions says whether perch can open a PR\'s chat', async () => {
   assert.strictEqual(await createHandoff(a.vscode).canOpenSessions(), true);
   const b = install(); b.ui.extraCommands = ['perch.insertText'];
   assert.strictEqual(await createHandoff(b.vscode).canOpenSessions(), false);
+});
+
+test('openItemChat goes to perch and gives its answer back', async () => {
+  const { vscode, ui } = install();
+  ui.extraCommands = ['perch.openItemChat'];
+  ui.extraHandlers['perch.openItemChat'] = () => ({ result: 'created' });
+  const h = createHandoff(vscode);
+  const spec = { key: 'pr:acme/widgets#7', name: 'PR-7', prompt: 'p', pr: { url: 'https://github.com/acme/widgets/pull/7' } };
+  assert.strictEqual(await h.canOpenItemChats(), true);
+  assert.deepStrictEqual(await h.openItemChat(spec), { result: 'created' });
+  assert.deepStrictEqual(ui.executed, [['perch.openItemChat', spec]]);
+});
+
+test('openItemChat is none without the command, or when it fails or answers oddly', async () => {
+  const a = install();
+  a.ui.extraCommands = ['perch.insertText'];
+  const h = createHandoff(a.vscode);
+  assert.strictEqual(await h.canOpenItemChats(), false);
+  assert.deepStrictEqual(await h.openItemChat({ key: 'k' }), { result: 'none' });
+  assert.deepStrictEqual(a.ui.executed, []);
+  const b = install();
+  b.ui.extraCommands = ['perch.openItemChat'];
+  b.ui.extraHandlers['perch.openItemChat'] = () => { throw new Error('x'); };
+  assert.deepStrictEqual(await createHandoff(b.vscode).openItemChat({ key: 'k' }), { result: 'none' });
+  const c = install();
+  c.ui.extraCommands = ['perch.openItemChat'];
+  c.ui.extraHandlers['perch.openItemChat'] = () => undefined;
+  assert.deepStrictEqual(await createHandoff(c.vscode).openItemChat({ key: 'k' }), { result: 'none' });
+});
+
+test('prChatSpec: the key ignores the repo\'s spelling, an empty title leaves no stray space', () => {
+  const base = { number: 7, title: 'Fix it', url: 'u' };
+  const a = prChatSpec({ ...base, repo: 'Acme/Widgets' }), b = prChatSpec({ ...base, repo: 'acme/widgets' });
+  assert.strictEqual(a.key, 'pr:acme/widgets#7');
+  assert.strictEqual(a.key, b.key);
+  assert.strictEqual(a.tooltip, 'Acme/Widgets#7 Fix it');
+  const c = prChatSpec({ ...base, repo: 'acme/widgets', title: '' });
+  assert.strictEqual(c.tooltip, 'acme/widgets#7');
+  assert.ok(c.prompt.startsWith('This chat is about acme/widgets#7. Read only'));
 });

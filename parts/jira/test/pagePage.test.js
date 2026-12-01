@@ -22,7 +22,7 @@ function pg(o = {}) {
 }
 function render(o = {}) {
   return {
-    type: 'render', page: pg(o.page), space: { key: 'DEMO', name: 'Demo Space' },
+    type: 'render', chat: o.chat === true, page: pg(o.page), space: { key: 'DEMO', name: 'Demo Space' },
     path: [{ id: '1000', title: 'Parent page', url: `${SITE}/wiki/spaces/DEMO/pages/1000` }],
     names: { 'acc-ann': 'Ann Example', 'acc-bo': 'Bo Sample' }, footer: o.footer || [], inline: o.inline || [], me: ME,
     editable: o.editable === undefined ? true : o.editable, readOnlyReason: o.readOnlyReason === undefined ? null : o.readOnlyReason,
@@ -370,4 +370,27 @@ test('before its content arrives, the tab says Loading…; the render clears it'
   assert.strictEqual(banner.hidden, false); assert.strictEqual(banner.textContent, 'Loading…');
   x.send(render());
   assert.strictEqual(banner.hidden, true);
+});
+
+test('open chat: the footer shows only with chat: true, clicks post openChat, notes show as text and clear on the next render', () => {
+  const x = page();
+  x.send(render());
+  assert.strictEqual(x.d.querySelector('.footer').hidden, true, 'no chat: no footer');
+  x.send(render({ chat: true }));
+  const foot = x.d.querySelector('.footer');
+  assert.strictEqual(foot.hidden, false);
+  assert.strictEqual(foot.textContent, 'Open chat');
+  x.click(foot.querySelector('a'));
+  assert.deepStrictEqual(x.of('openChat'), [{ type: 'openChat' }]);
+  assert.strictEqual(x.d.querySelector('.chatnote').hidden, true);
+  x.send({ type: 'chatNote', text: 'Its chat is open in the <b>acme</b> window.' });
+  assert.strictEqual(x.d.querySelector('.chatnote').textContent, 'Its chat is open in the <b>acme</b> window.');
+  assert.strictEqual(x.d.querySelector('.chatnote b'), null);
+  x.send(render({ chat: true }));
+  assert.strictEqual(x.d.querySelector('.chatnote').hidden, true, 'the next render clears the note');
+  // Perch started later: the host says so, no render needed
+  const y = page();
+  y.send(render());
+  y.send({ type: 'chat', chat: true });
+  assert.strictEqual(y.d.querySelector('.footer').hidden, false);
 });

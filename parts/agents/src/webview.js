@@ -982,7 +982,7 @@ ${glyphCss}
       const d = el('div', 'tab' + (t.id === active ? ' active' : '') + (t.busy ? ' busy' : '') + (!t.busy && t.background && t.background.length ? ' bg' : '') + (t.attention ? ' attn' : ''));
       // a tab that has been on both vendors says so: the way it went in the tooltip, the other's colour beside its mark (note 202)
       const went = Array.isArray(t.path) && t.path.length > 1 ? t.path.map((v) => VNAME[v] || v).join(' → ') : t.kind;
-      d.title = t.title + ' · ' + went + (t.gateway ? ' · LLM gateway' : '') + ' · double-click to rename';
+      d.title = (t.tip ? t.tip + ' · ' : '') + t.title + ' · ' + went + (t.gateway ? ' · LLM gateway' : '') + ' · double-click to rename';
       const k = el('span', 'kw'); k.append(badge(t.kind));
       if (went !== t.kind) { const other = t.kind === 'claude' ? 'codex' : 'claude'; const dot = el('span', 'vdot ' + other); k.append(dot); }
       const tt = el('span', 't', t.title), b = el('span', 'b'), x = el('span', 'x', '×');

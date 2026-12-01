@@ -72,7 +72,19 @@
   header.append(pathNav, headline, titleBox, byline, readOnly);
   const bodySec = el('section', 'page-body');
   const commentsSec = el('section', 'page-comments');
-  document.body.append(banner, header, bodySec, commentsSec);
+  // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 111) ----
+  const chatLink = el('a', 'link', 'Open chat');
+  chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
+  const openChat = () => post({ type: 'openChat' });
+  chatLink.addEventListener('click', (e) => { e.preventDefault(); openChat(); });
+  chatLink.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(); } });
+  const chatFooter = el('div', 'footer'); chatFooter.hidden = true;
+  chatFooter.append(el('span', 'fill'), chatLink);
+  const chatNote = el('div', 'chatnote'); chatNote.hidden = true;
+  const showChat = (on) => { chatFooter.hidden = !on; };
+  /** What the host said of the chat, under the footer, until the next render. */
+  const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
+  document.body.append(banner, header, bodySec, commentsSec, chatFooter, chatNote);
 
   function showBanner(text, onReload) {
     clear(banner);
@@ -340,6 +352,7 @@
     vscode.setState({ pageId: page.id });
     banner.hidden = true;
     drawPath(m);
+    showChat(m.chat === true); sayChat('');
     titleText.textContent = page.title || '';
     const v = page.version || {};
     byline.textContent = `By ${nameOf(page.authorId)} · Updated ${fmtTime(v.createdAt)} by ${nameOf(v.authorId)}`;
@@ -380,6 +393,8 @@
     if (!m || typeof m.type !== 'string') return;
     switch (m.type) {
       case 'render': render(m); break;
+      case 'chat': showChat(m.chat === true); break;
+      case 'chatNote': if (typeof m.text === 'string') sayChat(m.text); break;
       case 'pending': onPending(String(m.op)); break;
       case 'result': onResult(String(m.op), m.result); break;
       // the stale banner's Reload re-bases nothing: if the page changed, the draft's save still conflicts

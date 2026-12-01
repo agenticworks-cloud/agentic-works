@@ -235,8 +235,8 @@ test('rows carry ready and where the PR was made; with no repo tab a click opens
   const local = new Map([[U(3), { session: 'sess-loc-3', cwd: '/w3', transcript: '/t/loc.jsonl', host: 'devbox' }]]);
   const wanted = [], opened = [];
   const origins = { want: (urls) => { wanted.push(...urls); return Promise.resolve(); }, get: (u) => local.get(u) || null };
-  let answer = 'resumed';
-  const handoff = { send: async () => {}, openSession: async (spec) => { opened.push(spec); return answer; } };
+  let answer = { result: 'opened' };
+  const handoff = { send: async () => {}, openItemChat: async (spec) => { opened.push(spec); return answer; } };
   const merger = { merge: async () => {}, update: async () => {}, busy: () => false, busyKind: () => null, updateFailed: () => false };
   const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins });
   ui.providers['kestrel.prs'] = panel;
@@ -253,13 +253,27 @@ test('rows carry ready and where the PR was made; with no repo tab a click opens
 
   view.webview._receive({ type: 'pull', url: U(1) });
   await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(opened[0], { url: U(1), session: 'sess-rec-1', cwd: '/home/dev/widgets', transcript: '/t/rec.jsonl' });
+  assert.deepStrictEqual(opened[0], {
+    key: 'pr:acme/widgets#1', name: 'PR-1', tooltip: 'acme/widgets#1 Change 1',
+    prompt: 'This chat is about acme/widgets#1 Change 1. Read only its newest review, comment or check and tell me in one line where it stands now. If nothing is new since you last looked, say so in one line.',
+    pr: { url: U(1), session: 'sess-rec-1', cwd: '/home/dev/widgets', transcript: '/t/rec.jsonl' },
+  });
   assert.deepStrictEqual(ui.opened, [], 'the chat opened: no browser');
-  answer = 'none';
+  answer = { result: 'none' };
   view.webview._receive({ type: 'pull', url: U(2) });
   await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(opened[1], { url: U(2) });
+  assert.deepStrictEqual(opened[1].pr, { url: U(2) });
   assert.strictEqual(ui.opened.length, 1, 'no chat: GitHub instead');
+  assert.deepStrictEqual(ui.infos, [], 'opened or none: no message');
+
+  // in another window, or being opened there: said in a message, with no browser
+  for (const [a, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending', window: 'acme' }, 'Its chat is being opened in the acme window.'],
+    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.']]) {
+    answer = a; ui.infos.length = 0;
+    view.webview._receive({ type: 'pull', url: U(1) });
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual([ui.infos, ui.opened.length], [[text], 1], JSON.stringify(a));
+  }
 });
 
 test('a row\'s detail lines go in its tooltip, before where it was made', () => {
@@ -274,11 +288,12 @@ function chatSetup(rows, { openAnswer = 'tab', perch = true } = {}) {
   const { PanelProvider } = require('../src/panel');
   const tracker = createTracker({ now: () => Date.parse('2026-03-01T00:00:00Z') });
   tracker.apply('octo-dev', rows);
-  const sent = [], opened = [];
+  const sent = [], opened = [], items = [];
   const handoff = {
     send: async (p) => { sent.push(p); },
     openSession: async (spec) => { opened.push(spec); return openAnswer; },
     canOpenSessions: async () => perch,
+    openItemChat: async (spec) => { items.push(spec); return { result: openAnswer === 'none' ? 'none' : 'opened' }; },
   };
   const merger = { merge: async () => {}, update: async () => {}, busy: () => false, busyKind: () => null, updateFailed: () => false };
   const origins = { want: () => Promise.resolve(), get: () => null };
@@ -286,7 +301,7 @@ function chatSetup(rows, { openAnswer = 'tab', perch = true } = {}) {
   ui.providers['kestrel.prs'] = panel;
   const view = ui.resolveView();
   view.webview._receive({ type: 'ready' });
-  return { view, sent, opened, ui };
+  return { view, sent, opened, items, ui };
 }
 const flush3 = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); };
 const CR = (url) => `check only the blocking review comments ([severe] or critical) on PR acme/widgets#1 (${url}) and fix those; leave the minor ones`;
@@ -346,25 +361,25 @@ test('with the Repos part not there, failing, or not showing the tab, the click 
     if (handler) a.ui.extraHandlers[SHOW] = handler;
     a.view.webview._receive({ type: 'pull', url: U(1) });
     await flush3();
-    assert.deepStrictEqual(a.opened, [{ url: U(1) }], 'the chat is looked for');
+    assert.deepStrictEqual(a.items.map((i) => i.pr), [{ url: U(1) }], 'the chat is looked for');
     assert.deepStrictEqual(a.ui.opened, [U(1)], 'no chat: GitHub');
     const b = chatSetup([pr(1)], { openAnswer: 'tab' });
     if (handler) b.ui.extraHandlers[SHOW] = handler;
     b.view.webview._receive({ type: 'pull', url: U(1) });
     await flush3();
-    assert.deepStrictEqual(b.opened, [{ url: U(1) }]);
+    assert.deepStrictEqual(b.items.map((i) => i.pr), [{ url: U(1) }]);
     assert.deepStrictEqual(b.ui.opened, [], 'the chat opened: no browser');
   }
 });
 
 test('a Repos part switched off after the window started', async () => {
-  const { view, opened, ui } = chatSetup([pr(1)]);
+  const { view, items, ui } = chatSetup([pr(1)]);
   ui.extraHandlers[SHOW] = async () => 'shown';
   view.webview._receive({ type: 'pull', url: U(1) });
   await flush3();
-  assert.deepStrictEqual(opened, []);
+  assert.deepStrictEqual(items, []);
   delete ui.extraHandlers[SHOW];
   view.webview._receive({ type: 'pull', url: U(1) });
   await flush3();
-  assert.deepStrictEqual(opened, [{ url: U(1) }], 'asked at the click, not from a list read once');
+  assert.deepStrictEqual(items.map((i) => i.pr), [{ url: U(1) }], 'asked at the click, not from a list read once');
 });

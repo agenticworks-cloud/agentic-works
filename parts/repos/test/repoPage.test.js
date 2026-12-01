@@ -109,9 +109,14 @@ assert.ok(/data-act="github" data-what="pulls"[^>]*>2 more open PRs on GitHub �
 const p = pull();
 const pt = txt(p);
 assert.ok(/data-act="list"[^>]*>← PRs</.test(p));
-assert.ok(/data-act="chat"[^>]*>Open its chat</.test(p));
+assert.ok(!p.includes('Open its chat'), 'not in the top row any more');
+assert.ok(p.endsWith('<a class="link" data-act="chat" role="button" tabindex="0">Open chat</a></div>'), 'the footer ends the page');
+assert.ok(/<div class="footer">.*data-act="chat"[^>]*>Open chat</.test(p));
+assert.ok(R.pullHtml({ kind: 'pull', page: PAGE, login: 'lee' }, NOW, 'Its chat is open in the acme window.').endsWith('</div><div class="chatnote">Its chat is open in the acme window.</div>'), 'the note stands under the footer');
+assert.ok(!R.pullHtml({ kind: 'pull', page: pg({ chat: false }), login: 'lee' }, NOW, 'note').includes('note'), 'no footer, no note');
+assert.strictEqual(R.footerHtml(false, 'chat'), '');
 assert.ok(/data-act="github" data-what="pull"[^>]*>Open on GitHub ↗</.test(p));
-assert.ok(!/data-act="chat"/.test(pull({ chat: false })), 'only when Perch found its chat');
+assert.ok(!/data-act="chat"/.test(pull({ chat: false })) && !pull({ chat: false }).includes('class="footer"'), 'only when Perch found its chat');
 assert.ok(pt.includes('Cache the token per account #45'));
 assert.ok(/class="badge open"[^>]*>Open</.test(p));
 assert.ok(/class="badge draft"[^>]*>Draft</.test(pull({ isDraft: true })));
@@ -219,7 +224,7 @@ assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'repo' }), { type: 
 assert.strictEqual(R.clickMessage({ act: 'github', what: 'settings' }), null);
 assert.deepStrictEqual(R.clickMessage({ act: 'copy', index: '1' }), { type: 'copy', index: 1 });
 assert.strictEqual(R.clickMessage({ act: 'copy', index: '-1' }), null);
-for (const act of ['refresh', 'list', 'chat']) assert.deepStrictEqual(R.clickMessage({ act }), { type: act });
+for (const act of ['refresh', 'list', 'chat', 'commitChat']) assert.deepStrictEqual(R.clickMessage({ act }), { type: act });
 assert.strictEqual(R.clickMessage({ act: 'nope' }), null);
 assert.strictEqual(R.clickMessage({}), null);
 assert.strictEqual(R.clickMessage({}, ''), null);
@@ -291,6 +296,10 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
       at: new Date(NOW - 7.2e6).toISOString(), url: 'u', additions: 84, deletions: 12,
       files: [{ path: 'src/token.js', additions: 60, deletions: 8 }, { path: 'src/a.js', additions: 20, deletions: 4 }, { path: 'test/<x>.js', additions: 4, deletions: 0 }], filesTotal: 3, filesMore: false } };
     const c = R.commitHtml(COMMIT_BODY, NOW);
+    assert.ok(!c.includes('class="footer"'), 'no chat command: no footer');
+    const withChat = R.commitHtml({ ...COMMIT_BODY, chat: true }, NOW, 'Its chat is being opened in the acme window.');
+    assert.ok(withChat.includes('<div class="footer"><span class="fill"></span><a class="link" data-act="commitChat" role="button" tabindex="0">Open chat</a></div><div class="chatnote">Its chat is being opened in the acme window.</div>'));
+    assert.ok(withChat.endsWith('</div>'));
     assert.ok(c.includes('data-act="commits">← Commits</button>'));
     assert.ok(c.includes('data-act="pull" data-number="47">#47</button>'));
     assert.ok(c.includes('data-act="github" data-what="commit">Open on GitHub ↗</button>'));

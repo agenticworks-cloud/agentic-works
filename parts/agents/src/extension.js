@@ -36,6 +36,7 @@ const { shortModel } = require('./relay');
 const { listSessions, renameSession, deleteSession, forkSession, loadTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
 const PrSessions = require('./prSessions');
+const ItemChats = require('./itemChats');
 const { phaseOfSkill, skillOfSlash, resolveSkill, workflowOf, ledgerOfInput, taskProgress } = require('./phase');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 
@@ -394,7 +395,7 @@ function tabFill(spec) {
 }
 
 class Session {
-  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir, chosenOn, perBackend }) {
+  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir, chosenOn, perBackend, itemKey, tip }) {
     this.view = view;
     this.id = id || randomUUID();
     this.kind = kind;
@@ -437,6 +438,11 @@ class Session {
     // a folder of its own for the agent's process, when its session ran in another than the window's (perch.openPrSession):
     // Claude Code keeps sessions per project folder, so a resume runs where the session ran. Null follows the window.
     this.dir = typeof dir === 'string' && dir ? dir : null;
+    // the item (a ticket, a PR, a Teams chat) this tab is the chat of (perch.openItemChat), and that item's tooltip, shown
+    // ahead of the tab's own; '' for a plain tab. The claim on making the item's chat is held until its session id comes.
+    this.itemKey = typeof itemKey === 'string' ? itemKey : '';
+    this.tip = typeof tip === 'string' ? tip : '';
+    this.claimFile = '';
     this.reconcile();
     this.agentSessionId = resume || null;
     // the vendors this tab has been on, in order, each with its agent's session (note 202); the last is the current one.
@@ -803,6 +809,9 @@ class Session {
         this.busy = !!ev.busy; if (!this.busy) this.collab.clear();   // a turn's sub-agents end with its process
         this.view.sendTabs(); this.view.sendEvent(this.id, ev); this.post({ kind: 'status', text: this.busy ? 'working' : 'ready' });
         if (!this.busy) this.view.saveName(this);          // a tab named before its first turn: the agent has a record to write the name to now
+        // an item's new chat whose first turn ended with no session id (not signed in, the gateway down): the claim goes,
+        // the tab stays a plain chat, and the next click makes another
+        if (!this.busy && this.itemKey && !this.agentSessionId && this.claimFile) { ItemChats.release(this.claimFile); this.claimFile = ''; }
         if (!this.busy) this.refreshProgress(true);        // Build's task count, as the turn leaves the ledger
         if (!this.busy) this.view.syncTitle(this);         // and a tab the user has not named takes the title its agent's record has by now
         if (!this.busy && this.restartWhenIdle) {   // true: a backend switch; else the note to give, once restarted
@@ -922,7 +931,7 @@ class Session {
       }
       case 'dequeued': this.started(ev.qid); return;   // Claude: a turn has taken up a queued message
       case 'commands': this.view.setCommands(this.kind, ev.list); return;
-      case 'session': { const fresh = this.agentSessionId !== ev.id; this.agentSessionId = ev.id; this.periods[this.periods.length - 1].resume = ev.id; if (fresh && this.named && this.periods.length > 1) this.unsaved = true; /* a new record after a switch takes the tab's name too */ this.view.persist(); if (fresh && this.kind === 'codex') this.view.sendTabs(); break; }   // a thread to read the usage of: the footer offers its table
+      case 'session': { const fresh = this.agentSessionId !== ev.id; this.agentSessionId = ev.id; this.periods[this.periods.length - 1].resume = ev.id; if (fresh && this.named && this.periods.length > 1) this.unsaved = true; /* a new record after a switch takes the tab's name too */ this.view.itemSession(this); this.view.persist(); if (fresh && this.kind === 'codex') this.view.sendTabs(); break; }   // a thread to read the usage of: the footer offers its table
       case 'clear': this.history = []; this.resumed = null; break;
       case 'delta': case 'tool_start': case 'stderr': case 'mode': case 'fill': break;
       case 'user': {
@@ -1353,7 +1362,7 @@ class Session {
 
   toTab() {
     return {
-      id: this.id, kind: this.kind, title: this.title, busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
+      id: this.id, kind: this.kind, title: this.title, tip: this.tip, busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
       thread: !!this.agentSessionId,   // a session on record: its usage, thread by thread, can be read from the agent's files
       index: (vscode.workspace.workspaceFolders || []).length > 0,   // a folder is open: the footer offers the index's state and its switches
       mode: this.mode, modes: MODES[this.kind],
@@ -1409,7 +1418,7 @@ class Session {
     });
     return { kind, models: [model('', 'default' + (d && d.label ? ' · ' + d.label : ''), d), ...((cat && cat.models) || []).map((m) => model(m.value, m.label, m))] };
   }
-  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend }; }
+  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip }; }
 
   /** Save a message's thumbnails with the tab, letting the oldest go once they would weigh too much. */
   keep(thumbs) {
@@ -1451,6 +1460,8 @@ class PerchView {
     this.ticketTimer = null;
     this.confluenceSite = null;      // the Confluence site jay is signed in to (an origin), whose /wiki/ links open in jay (note 108)
     this.closing = false;
+    this.settledClaims = new Map();  // Open chat's claims that name their session for a while (itemSession), and their timers
+    this.openTimer = null;           // the open-tabs file's rewrite every minute (publishOpen)
     this.switchingOff = false;       // confirmStop said yes: the dispose that follows closes the editor tabs (closeTabs)
     this.graceTimer = null;
     this.firstStartTimer = null;     // agents.firstStart.openClaudeTab's look, once the wait for restored tabs is over
@@ -2296,31 +2307,181 @@ class PerchView {
     const o = spec && typeof spec === 'object' ? spec : {};
     const label = (PrSessions.parsePrUrl(o.url) || {}).ref || String(o.url);
     try {
-      let id = null, dir = '';
-      const file = PrSessions.sessionFile(o.session, { root: this.claudeProjects(), given: o.transcript });
-      if (file) { id = o.session; dir = typeof o.cwd === 'string' && o.cwd ? o.cwd : await PrSessions.recordedCwd(file); }
-      else {
-        const hit = await this.findPrSession(o.url);
-        // kept from an earlier search: its record may have gone since
-        if (hit && require('fs').existsSync(hit.transcript)) { id = hit.session; dir = hit.cwd || (hit.session === o.session && typeof o.cwd === 'string' ? o.cwd : ''); }
-      }
-      if (!id) return 'none';
-      const fs = require('fs'), here = cwd();
-      const gone = !!dir && !(() => { try { return fs.statSync(dir).isDirectory(); } catch (_) { return false; } })();
-      let title = '';
-      if (!this.owner('claude', id)) { try { const t = await titleOf('claude', id, { dir: gone || !dir ? here : dir }); title = (t && t.title) || ''; } catch (_) { /* untitled: its id */ } }
-      // asked again after every wait: a tab may have opened on it meanwhile (a second click), and two must not write one record
-      const open = this.owner('claude', id);
+      const found = await this.prChat(o);
+      if (!found) return 'none';
+      const { s, made, gone } = await this.showSession(found.id, found.dir);
       // fill: a prompt for that chat (a reason link in kestrel), at the end of its box, never sent
       const fill = typeof o.fill === 'string' && o.fill ? o.fill : '';
-      if (open) { this.focusTab(open); if (fill) this.deliver(open.id, fill, 'append'); this.trace(`openPrSession ${label}: shown tab ${open.id.slice(0, 8)} "${open.title}" for session ${id.slice(0, 8)}`); return 'tab'; }
-      const s = this.addSession('claude', { resume: id, title, dir: !gone && dir && dir !== here ? dir : undefined, note: gone ? `this chat ran in ${dir}, which isn't on this machine now` : undefined });
       this.focusTab(s);
       if (fill) this.deliver(s.id, fill, 'append');
-      this.trace(`openPrSession ${label}: resumed session ${id.slice(0, 8)} in a new tab, in ${s.workdir()}${gone ? ` (${dir} is gone)` : ''}`);
+      if (!made) { this.trace(`openPrSession ${label}: shown tab ${s.id.slice(0, 8)} "${s.title}" for session ${found.id.slice(0, 8)}`); return 'tab'; }
+      this.trace(`openPrSession ${label}: resumed session ${found.id.slice(0, 8)} in a new tab, in ${s.workdir()}${gone ? ` (${found.dir} is gone)` : ''}`);
       return 'resumed';
     } catch (e) { this.trace(`openPrSession ${label}: failed: ${(e && e.message) || e}`); return 'none'; }
   }
+
+  /**
+   * The Claude session on this machine that made a PR, and the folder it ran in ('' when not known): `o.session` (the
+   * PR's own pr-origin record) when its record is here, else the one findPrSession finds. Null when there is none.
+   * @param {{ url: string, session?: string, cwd?: string, transcript?: string }} o
+   */
+  async prChat(o) {
+    const file = PrSessions.sessionFile(o.session, { root: this.claudeProjects(), given: o.transcript });
+    if (file) return { id: o.session, dir: typeof o.cwd === 'string' && o.cwd ? o.cwd : await PrSessions.recordedCwd(file) };
+    const hit = await this.findPrSession(o.url);
+    // kept from an earlier search: its record may have gone since
+    if (!hit || !require('fs').existsSync(hit.transcript)) return null;
+    return { id: hit.session, dir: hit.cwd || (hit.session === o.session && typeof o.cwd === 'string' ? o.cwd : '') };
+  }
+
+  /**
+   * A Claude session's tab: the open one, else a new tab resuming it in `dir`, its own folder (Claude Code keeps sessions
+   * per project folder). A folder no longer here: the window's, and the tab says so. Not focused, nothing sent.
+   * @returns {Promise<{ s: Session, made: boolean, gone: boolean }>}
+   */
+  async showSession(id, dir) {
+    const here = cwd();
+    const gone = !!dir && !(() => { try { return require('fs').statSync(dir).isDirectory(); } catch (_) { return false; } })();
+    let title = '';
+    if (!this.owner('claude', id)) { try { const t = await titleOf('claude', id, { dir: gone || !dir ? here : dir }); title = (t && t.title) || ''; } catch (_) { /* untitled: its id */ } }
+    // asked again after every wait: a tab may have opened on it meanwhile (a second click), and two must not write one record
+    const open = this.owner('claude', id);
+    if (open) return { s: open, made: false, gone: false };
+    const s = this.addSession('claude', { resume: id, title, dir: !gone && dir && dir !== here ? dir : undefined, note: gone ? `this chat ran in ${dir}, which isn't on this machine now` : undefined });
+    return { s, made: true, gone };
+  }
+
+  /**
+   * For the other parts' Open chat (perch.openItemChat, note 111): the one Claude chat for an item (a ticket, a PR, a Teams
+   * chat), shown and sent `prompt`. The chat is the item's record's session while its transcript is here (or its tab is
+   * open); else, for a PR, the session that made it, which is recorded; else a new chat, in `dir` (the window's folder
+   * when not given), named `name`, recorded when its first turn gives it a session id. A chat open in another window of
+   * this machine is only named; one mid-turn is shown, not sent; one being made, here or elsewhere, is not made twice.
+   * Never throws: bad input or a failure is 'none', the failure written to the output channel.
+   * @param {{ key: string, name: string, tooltip?: string, prompt: string, dir?: string, pr?: { url: string, session?: string, cwd?: string, transcript?: string } }} spec
+   * @returns {Promise<{ result: 'opened'|'created'|'busy'|'elsewhere'|'pending'|'none', window?: string }>}
+   */
+  async openItemChat(spec) {
+    const o = spec && typeof spec === 'object' ? spec : {};
+    const text = (x) => (typeof x === 'string' && x.trim() ? x : '');
+    const key = text(o.key), name = text(o.name), prompt = text(o.prompt), tip = typeof o.tooltip === 'string' ? o.tooltip : '';
+    if (!key || !name || !prompt) { this.trace(`openItemChat: nothing opened, the request has no ${!key ? 'key' : !name ? 'name' : 'prompt'}`); return { result: 'none' }; }
+    try {
+      const recs = ItemChats.records(this.context.globalState);
+      let id = null, dir = '';
+      const rec = recs.get(key);
+      if (rec && typeof rec.session === 'string') {
+        const at = await this.sessionWhere(key, rec.session, rec.dir);
+        if (at.window) return { result: 'elsewhere', window: at.window };
+        if (at.id) ({ id, dir } = at);
+        else { this.trace(`openItemChat ${key}: session ${rec.session.slice(0, 8)} is not on this machine now; a new chat is made`); await this.keepRecord(key, () => recs.drop(key)); }
+      }
+      if (!id && o.pr && typeof o.pr === 'object' && typeof o.pr.url === 'string') {
+        const found = await this.prChat(o.pr);
+        if (found) { id = found.id; dir = found.dir; await this.keepRecord(key, () => recs.put(key, { session: id, dir, title: name, at: Date.now() })); }
+      }
+      if (id) return await this.openItemSession({ key, tip, prompt, id, dir, recs });
+      return await this.makeItemChat({ key, name, tip, prompt, dir: typeof o.dir === 'string' && o.dir ? o.dir : '', recs });
+    } catch (e) { this.trace(`openItemChat ${key}: failed: ${(e && e.message) || e}`); return { result: 'none' }; }
+  }
+
+  /**
+   * Where an item's session is: { window } when open in another window; { id, dir } when its tab is here or its transcript
+   * is (`dir` the recorded one, else the transcript's); {} when neither. Its tab open here or elsewhere counts as much as
+   * its transcript: the transcript may not be written yet.
+   */
+  async sessionWhere(key, session, recDir) {
+    const here = this.owner('claude', session);
+    const file = here ? '' : PrSessions.sessionFile(session, { root: this.claudeProjects() });
+    const window = here || file ? null : ItemChats.openElsewhere(this.openTabsDir(), session, { pid: process.pid });
+    if (window) { this.trace(`openItemChat ${key}: session ${session.slice(0, 8)} is open in the ${window} window`); return { window }; }
+    if (!file && !here) return {};
+    return { id: session, dir: typeof recDir === 'string' && recDir ? recDir : file ? await PrSessions.recordedCwd(file) : '' };
+  }
+
+  /** openItemChat's session on record: its tab, or one resuming it, sent the prompt; unless another window has it open. */
+  async openItemSession({ key, tip, prompt, id, dir, recs }) {
+    let s = this.owner('claude', id);
+    if (!s) {
+      const window = ItemChats.openElsewhere(this.openTabsDir(), id, { pid: process.pid });
+      if (window) { this.trace(`openItemChat ${key}: session ${id.slice(0, 8)} is open in the ${window} window`); return { result: 'elsewhere', window }; }
+      const shown = await this.showSession(id, dir);
+      s = shown.s;
+      // its folder gone or never known: the record takes the one it runs in now, so the note shows once
+      if (shown.made && (shown.gone || !dir)) await this.keepRecord(key, () => recs.put(key, Object.assign({}, recs.get(key), { dir: s.workdir() })));
+      if (shown.made) this.trace(`openItemChat ${key}: resumed session ${id.slice(0, 8)} in a new tab, in ${s.workdir()}${shown.gone ? ` (${dir} is gone)` : ''}`);
+    }
+    s.itemKey = key; if (tip) s.tip = tip;
+    this.persist(); this.sendTabs();
+    this.focusTab(s);
+    if (s.busy) return { result: 'busy' };   // a second message would queue behind the running turn, and its answer come late
+    // its tab has gone on to Codex since: shown, but the prompt is not for another vendor's agent
+    if (s.kind !== 'claude') { this.trace(`openItemChat ${key}: tab "${s.title}" is on ${VENDOR[s.kind]} now; shown, nothing sent`); return { result: 'busy' }; }
+    this.secretNote(s); s.send(prompt);
+    return { result: 'opened' };
+  }
+
+  /** openItemChat's new chat: claimed, so a second click, from any window, shows the one being made instead. */
+  async makeItemChat({ key, name, tip, prompt, dir, recs }) {
+    const c = ItemChats.claim(this.claimsDir(), key, { pid: process.pid, window: this.windowName() });
+    if (c.found) {
+      // made a moment ago, here or in another window whose record has not reached this one yet: that chat, not another
+      const at = await this.sessionWhere(key, c.found.session, '');
+      if (at.window) return { result: 'elsewhere', window: at.window };
+      if (!at.id) return { result: 'pending', window: c.found.window };   // its transcript not written yet, nor its tab listed
+      if (!recs.get(key)) await this.keepRecord(key, () => recs.put(key, { session: at.id, dir: at.dir, title: name, at: Date.now() }));
+      return await this.openItemSession({ key, tip, prompt, id: at.id, dir: at.dir, recs });
+    }
+    if (c.held) {
+      const mine = c.held.pid === process.pid && this.sessions.find((x) => x.itemKey === key && x.claimFile);   // not a tab whose first turn failed
+      if (mine) this.focusTab(mine);
+      return { result: 'pending', window: c.held.window };
+    }
+    const s = this.addSession('claude', { dir: dir && dir !== cwd() ? dir : undefined });
+    s.itemKey = key; s.tip = tip; s.claimFile = c.file;
+    try { await this.setTitle(s, name); }   // written into Claude Code's record when the first turn ends
+    catch (e) { ItemChats.release(c.file); s.claimFile = ''; s.itemKey = ''; s.tip = ''; throw e; }   // no chat made for it: a plain tab, and the next click tries again
+    this.focusTab(s);
+    this.secretNote(s); s.send(prompt);
+    this.trace(`openItemChat ${key}: a new chat "${s.title}" in ${s.workdir()}`);
+    return { result: 'created' };
+  }
+
+  /** The item's record written or dropped; a failed write is traced, not thrown: the chat opens all the same. */
+  async keepRecord(key, write) {
+    try { await write(); } catch (e) { this.trace(`openItemChat ${key}: the record could not be saved: ${(e && e.message) || e}`); }
+  }
+
+  /**
+   * A tab made for an item has its session id: the item's record is written, if none is; then its claim names the
+   * session for 30 s more, for other windows whose copy of the records has not caught up, and goes.
+   */
+  async itemSession(s) {
+    if (!s.itemKey || s.kind !== 'claude' || !s.agentSessionId) return;
+    const key = s.itemKey, session = s.agentSessionId, file = s.claimFile;
+    s.claimFile = '';
+    const recs = ItemChats.records(this.context.globalState);
+    if (!recs.get(key)) await this.keepRecord(key, () => recs.put(key, { session, dir: s.workdir(), title: s.title, at: Date.now() }));
+    if (!file) return;
+    if (this.closing) { ItemChats.release(file); return; }   // the window went while the record was written
+    ItemChats.settleClaim(file, { key, pid: process.pid, window: this.windowName(), session });
+    const t = setTimeout(() => { this.settledClaims.delete(file); ItemChats.release(file); }, ItemChats.SETTLED_CLAIM_MS);
+    if (t.unref) t.unref();
+    this.settledClaims.set(file, t);
+  }
+
+  /** Every claim this window holds, given back: its tabs' still being made, and the ones naming a session. */
+  releaseClaims() {
+    for (const s of this.sessions) { ItemChats.release(s.claimFile); s.claimFile = ''; }
+    for (const [file, t] of this.settledClaims) { clearTimeout(t); ItemChats.release(file); }
+    this.settledClaims.clear();
+  }
+
+  /** Beside Claude Code's projects folder: the claims on items' new chats, and each window's list of open sessions. */
+  claimsDir() { return require('path').join(require('path').dirname(this.claudeProjects()), 'perch-item-claims'); }
+  openTabsDir() { return require('path').join(require('path').dirname(this.claudeProjects()), 'perch-open-tabs'); }
+  /** What Open chat calls this window: its workspace's name, else its folder's. */
+  windowName() { return vscode.workspace.name || require('path').basename(cwd()); }
 
   /** Show a tab and give it the focus, wherever it lives; the sidebar view is opened if it is not. */
   focusTab(s) {
@@ -2901,7 +3062,23 @@ class PerchView {
     const side = this.sessions.filter((s) => s.location === 'sidebar');
     this.activeId = side.some((s) => s.id === saved.active) ? saved.active : (side[0] ? side[0].id : null);
   }
-  persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); }
+  persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.publishOpen(); }
+
+  /** The Claude sessions of this window's open tabs, for the other windows' Open chat (note 111); written when they change. */
+  publishOpen(again) {
+    if (this.unpublished) return;
+    // rewritten every minute even unchanged: other windows take a file not rewritten for three as a window gone, whose
+    // pid may be another process's by now
+    if (!this.openTimer) { this.openTimer = setInterval(() => this.publishOpen(true), 60000); if (this.openTimer.unref) this.openTimer.unref(); }
+    // a tab's Claude sessions in every period: one gone on to Codex can come back to them, and owner() finds it by them
+    const sessions = [...new Set(this.sessions.flatMap((s) => s.periods.filter((p) => p.kind === 'claude' && p.resume).map((p) => p.resume)))];
+    const list = JSON.stringify(sessions);
+    if (list === this.published && !again) return;
+    this.published = list;
+    ItemChats.publishOpen(this.openTabsDir(), { pid: process.pid, window: this.windowName(), sessions });
+  }
+  /** The window goes: its list goes with it, and is not written again. */
+  unpublishOpen() { this.unpublished = true; clearInterval(this.openTimer); this.openTimer = null; ItemChats.unpublish(this.openTabsDir(), process.pid); }
   /** The model and effort last chosen on a Claude backend, in any tab, or null. */
   lastChoice(backend) { const all = this.context.globalState.get(CHOICES_KEY); return all && typeof all === 'object' ? choiceOf(all[backend]) : null; }
   noteChoice(backend, model, effort) {
@@ -3474,6 +3651,7 @@ class PerchView {
     if (i < 0) return;
     const s = this.sessions[i];
     this.voice.closed(id);
+    ItemChats.release(s.claimFile); s.claimFile = '';   // closed before its session id came: the next click makes the item's chat again
     s.dispose();
     try { Handoff.removeHandoffs(id); } catch (_) { /* nothing written */ }
     this.sessions.splice(i, 1);
@@ -3835,6 +4013,8 @@ class PerchView {
     this.budget.dispose();           // a reading or a sign-in going is stopped, with its timers
     if (this.windowWatch) this.windowWatch.dispose();
     this.voice.dispose();
+    this.unpublishOpen();
+    this.releaseClaims();
     if (this.out) { try { this.out.dispose(); } catch (_) { /* already gone */ } }
   }
 }
@@ -3878,6 +4058,8 @@ function activate(context) {
     vscode.commands.registerCommand('perch.notePrMerged', (url) => perch.notePrMerged(url)),
     vscode.commands.registerCommand('perch.findPrSession', (url) => perch.findPrSession(url)),
     vscode.commands.registerCommand('perch.openPrSession', (spec) => perch.openPrSession(spec)),
+    // for the other parts' Open chat (note 111), hidden from the palette as openPrSession is
+    vscode.commands.registerCommand('perch.openItemChat', (spec) => perch.openItemChat(spec)),
     vscode.commands.registerCommand('perch.continueInCodex', () => perch.continueIn('codex')),
     vscode.commands.registerCommand('perch.continueInClaude', () => perch.continueIn('claude')),
     vscode.commands.registerCommand('perch.sessions', () => perch.pickSession()),
@@ -3947,6 +4129,7 @@ async function confirmStop() {
 // The PerchView itself is disposed with the context's subscriptions. What the module holds goes too, so an activate
 // in the same process (Agentic Works switching Perch on again) starts as after a reload.
 function deactivate() {
+  if (current) { current.unpublishOpen(); current.releaseClaims(); }
   current = null;
   lastFile = null; front = null; frontFile = null; frontLabel = null; shownFile = null;
 }

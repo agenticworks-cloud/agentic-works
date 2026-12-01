@@ -87,3 +87,10 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .page-links { list-style: none; margin: 0; padding: 0; }
 .page-link { background: none; color: var(--vscode-textLink-foreground); padding: 0; }
 .page-link:hover { text-decoration: underline; background: none; }
+.footer { display: flex; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); border-top: 1px solid var(--vscode-panel-border); padding: 2px 8px; margin-top: 12px; }
+.footer .fill { flex: 1; }
+.footer[hidden], .chatnote[hidden] { display: none; }
+.footer .link { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none; }
+.footer .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.footer .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.chatnote { text-align: right; font-size: 11px; color: var(--vscode-descriptionForeground); padding: 2px 8px; }

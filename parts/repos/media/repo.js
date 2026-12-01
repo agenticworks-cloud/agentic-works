@@ -118,10 +118,13 @@
   /** A branch GitHub no longer has, in the list's place: the tab stays on it, and the chooser picks another. */
   const missingHtml = (body) => `<div class="empty">${esc((body || {}).branch)} isn't on GitHub.</div>`;
 
-  // a PR's top row: back to the list, its chat when Perch found it here, the PR on GitHub
-  const topRow = (chat) => '<div class="top">' + button('data-act="list"', '← PRs') + '<span class="fill"></span>'
-    + (chat ? button('data-act="chat"', 'Open its chat') + '<span class="sep">·</span>' : '')
+  // a PR's top row: back to the list, the PR on GitHub
+  const topRow = () => '<div class="top">' + button('data-act="list"', '← PRs') + '<span class="fill"></span>'
     + button('data-act="github" data-what="pull"', 'Open on GitHub ↗') + '</div>';
+
+  /** The page's last line: Open chat for the PR (act 'chat') or the commit ('commitChat'), and what the host said of it. */
+  const footerHtml = (on, act, note) => !on ? '' : '<div class="footer"><span class="fill"></span>'
+    + `<a class="link" data-act="${act}" role="button" tabindex="0">Open chat</a></div>` + (note ? `<div class="chatnote">${esc(note)}</div>` : '');
 
   /**
    * Reviews and checks in one line. A PR the PRs panel tracks begins with what its line in the panel says, its links
@@ -174,7 +177,7 @@
   }
 
   /** One PR, GitHub's page of it simplified: for reading, with the reason link, its chat and GitHub to click. */
-  function pullHtml(body, now) {
+  function pullHtml(body, now, note) {
     const b = body || {};
     const p = b.page || {};
     const me = b.login;
@@ -191,18 +194,18 @@
     const earlier = count(p.earlier)
       ? `<div class="earlier">${plural(count(p.earlier), 'earlier comment', 'earlier comments')} on GitHub</div>` : '';
     const timeline = (Array.isArray(p.timeline) ? p.timeline : []).filter(Boolean).map((it) => itemHtml(it, me, now)).join('');
-    return topRow(p.chat === true)
+    return topRow()
       + `<h1 class="ptitle">${esc(p.title)} <span class="num">#${esc(p.number)}</span></h1>`
       + `<div class="meta"><span class="badge ${kind}">${BADGE[kind]}</span> ${meta}</div>`
       + reviewLine(p, me, b.busy) + '<hr>'
       + `<section class="item"><div class="by">${who(p.author, me)} opened this ${esc(when(p.createdAt, now))}</div>${description}</section>`
-      + commitLine + earlier + timeline;
+      + commitLine + earlier + timeline + footerHtml(p.chat === true, 'chat', note);
   }
 
   const commitsTop = (rest) => '<div class="top">' + button('data-act="commits"', '← Commits') + (rest || '') + '</div>';
 
   /** One commit, GitHub's page of it simplified: its message, and its files with what each changed. */
-  function commitHtml(body, now) {
+  function commitHtml(body, now, note) {
     const b = body || {};
     const c = b.commit || {};
     const files = (Array.isArray(c.files) ? c.files : []).filter(Boolean);
@@ -217,7 +220,8 @@
     return top + `<h1 class="ptitle">${esc(c.headline)} <span class="num">${esc(String(c.sha || '').slice(0, 7))}</span></h1>`
       + `<div class="meta">${author(c, b.login)} committed${b.branch ? ` to ${esc(b.branch)}` : ''} ${esc(ago(c.at, now))}`
       + ` · +${count(c.additions)} −${count(c.deletions)} in ${total}${c.filesMore ? '+' : ''} ${total === 1 ? 'file' : 'files'}</div>`
-      + (c.rest ? `<pre class="message">${esc(c.rest)}</pre>` : '') + (rows.length ? `<div class="files">${rows.join('')}</div>` : '');
+      + (c.rest ? `<pre class="message">${esc(c.rest)}</pre>` : '') + (rows.length ? `<div class="files">${rows.join('')}</div>` : '')
+      + footerHtml(b.chat === true, 'commitChat', note);
   }
 
   /** What could not be read, in the list's place, with Try again; on a PR's or a commit's page, under its top row. */
@@ -226,13 +230,13 @@
     const message = esc(e.message || 'Something went wrong.').replace(/`([^`]+)`/g, '<code>$1</code>');
     const github = e.kind === 'sso' && typeof e.url === 'string' && /^https:\/\//i.test(e.url)
       ? ` <a class="link" href="${esc(e.url)}">Open on GitHub ↗</a>` : '';
-    const top = typeof sha === 'string' ? commitsTop() : Number.isInteger(number) ? topRow(false) : '';
+    const top = typeof sha === 'string' ? commitsTop() : Number.isInteger(number) ? topRow() : '';
     return top + `<div class="problem"><span>${message}</span> ${button('data-act="refresh"', 'Try again')}${github}</div>`;
   }
 
   const WHICH = ['action', 'extra'];
   const WHAT = ['repo', 'pull', 'pulls', 'commits', 'commit'];
-  const PLAIN = ['refresh', 'list', 'commits', 'chat'];
+  const PLAIN = ['refresh', 'list', 'commits', 'chat', 'commitChat'];
   const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
 
@@ -254,11 +258,11 @@
     return null;
   }
 
-  function viewHtml(view, now) {
+  function viewHtml(view, now, note) {
     const b = view.body || {};
     const onPr = b.kind === 'pull' || b.kind === 'commit' || (b.kind === 'error' && (Number.isInteger(b.number) || typeof b.sha === 'string'));
-    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now) : b.kind === 'commits' ? commitsHtml(b, now)
-      : b.kind === 'commit' ? commitHtml(b, now) : b.kind === 'error' ? errorHtml(b.error, b.number, b.sha) : b.kind === 'missing' ? missingHtml(b) : '<div class="empty">reading…</div>';
+    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now, note) : b.kind === 'commits' ? commitsHtml(b, now)
+      : b.kind === 'commit' ? commitHtml(b, now, note) : b.kind === 'error' ? errorHtml(b.error, b.number, b.sha) : b.kind === 'missing' ? missingHtml(b) : '<div class="empty">reading…</div>';
     return headerHtml(view.header, onPr) + (view.links ? linksHtml(view.links) : '') + `<main>${main}</main>`;
   }
 
@@ -272,7 +276,7 @@
     return w.kind === 'pull' && Number.isInteger(w.number) ? { repo, number: w.number } : { repo };
   }
 
-  const api = { esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, commitHtml, reviewLine, errorHtml, clickMessage, viewHtml, stateOf };
+  const api = { footerHtml, esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, commitHtml, reviewLine, errorHtml, clickMessage, viewHtml, stateOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -285,14 +289,16 @@
   // Each draw keeps what stateOf says, for after a reload; the view drawn last is drawn again when the branch chooser
   // is left on Another branch….
   let last = null;
-  function draw(view) {
+  let note = '';   // what the host said of the chat, under the footer, until the next draw
+  function draw(view, keep) {
     if (!view || !view.header || !view.body) return;
     last = view;
-    root.innerHTML = viewHtml(view, Date.now());
+    if (!keep) note = '';
+    root.innerHTML = viewHtml(view, Date.now(), note);
     vscode.setState(stateOf(view));
   }
 
-  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); });
+  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); else if (m && m.type === 'chatNote' && typeof m.text === 'string') { note = m.text; draw(last, true); } });
   root.addEventListener('click', (e) => {
     const t = e.target && e.target.closest && e.target.closest('[data-act], a[href]');
     if (!t || !root.contains(t)) return;

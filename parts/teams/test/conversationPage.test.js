@@ -589,3 +589,29 @@ test('a quote someone sent shows as a card above the text; the older blockquote 
   assert.strictEqual(card.querySelector('button.drop'), null);
   assert.ok(b.querySelector('.body blockquote'));
 });
+
+test('open chat: the footer is the last thing in the page, only with chat: true; a click posts openChat; notes are text', () => {
+  const p = page();
+  p.send(INIT);
+  assert.strictEqual(p.d.querySelector('.footer').hidden, true, 'no chat: no footer');
+  p.send(Object.assign({}, INIT, { chat: true }));
+  const foot = p.d.querySelector('.footer');
+  assert.strictEqual(p.d.body.lastElementChild, foot);
+  assert.strictEqual(foot.hidden, false);
+  assert.strictEqual(foot.textContent, 'Open chat');
+  assert.ok(p.d.querySelector('.composer').compareDocumentPosition(foot) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, 'after the composer');
+  p.send({ type: 'messages', reset: true, messages: [m('1', { link: true, mine: true, from: 'Sean Ahn' })] });
+  assert.deepStrictEqual(labels(more(p, p.d.querySelector('.msg'))), ['Copy link', 'Delete'], 'no Open chat in the more options menu');
+  foot.querySelector('a').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.deepStrictEqual(p.posted.filter((x) => x.type === 'openChat'), [{ type: 'openChat' }]);
+  assert.strictEqual(p.d.querySelector('.chatnote').hidden, true);
+  p.send({ type: 'chatNote', text: 'Its chat is open in the <b>acme</b> window.' });
+  assert.strictEqual(p.d.querySelector('.chatnote').textContent, 'Its chat is open in the <b>acme</b> window.');
+  assert.strictEqual(p.d.querySelector('.chatnote b'), null);
+  p.send(Object.assign({}, INIT, { chat: true }));
+  assert.strictEqual(p.d.querySelector('.chatnote').hidden, true, 'the next init clears the note');
+  const q = page();
+  q.send(INIT);
+  q.send({ type: 'chat', chat: true });
+  assert.strictEqual(q.d.querySelector('.footer').hidden, false, 'Perch started later');
+});

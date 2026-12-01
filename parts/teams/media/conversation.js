@@ -17,7 +17,19 @@
   header.append(title, members);
   const list = el('div', 'messages');
   const composer = el('div', 'composer');
-  d.body.append(header, list, composer);
+  // ---- Open chat: the page's last line, when Perch can open the conversation's chat (design note 111) ----
+  const chatLink = el('a', 'link', 'Open chat');
+  chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
+  const openChat = () => vscode.postMessage({ type: 'openChat' });
+  chatLink.addEventListener('click', (e) => { e.preventDefault(); openChat(); });
+  chatLink.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(); } });
+  const chatFooter = el('div', 'footer'); chatFooter.hidden = true;
+  chatFooter.append(el('span', 'fill'), chatLink);
+  // the host's word on where the chat is, just above the footer so the footer stays last; cleared on the next init
+  const chatNote = el('div', 'chatnote'); chatNote.hidden = true;
+  const showChat = (on) => { chatFooter.hidden = !on; };
+  const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
+  d.body.append(header, list, composer, chatNote, chatFooter);
 
   /** Teams HTML parsed into a document of its own, where nothing in it runs or loads. */
   const inert = (html) => new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html').body;
@@ -205,10 +217,15 @@
     const m = e.data || {};
     if (m.type === 'init') {
       info = m;
+      showChat(m.chat === true); sayChat('');
       title.textContent = m.title;
       members.textContent = (m.members || []).join(', ');
       vscode.setState({ ref: m.ref });
       d.title = m.title;
+    } else if (m.type === 'chat') {
+      showChat(m.chat === true);
+    } else if (m.type === 'chatNote') {
+      if (typeof m.text === 'string') sayChat(m.text);
     } else if (m.type === 'header') {
       title.textContent = m.title; d.title = m.title;
       members.textContent = (m.members || []).join(', ');

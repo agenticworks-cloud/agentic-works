@@ -75,3 +75,16 @@ test('a deleted last message reads as deleted, in the preview and the tooltip', 
   assert.strictEqual(M.previewLine({ lastMessagePreview: del('b') }, ME), 'Ben: This message has been deleted.');
   assert.strictEqual(M.chatRow({ id: 'c', chatType: 'group', members: group.members, lastMessagePreview: del('b') }, ME).tooltip, 'Ben Carter: This message has been deleted.');
 });
+
+test('chatTabName: first name for a 1:1, first name and count for a group, the shortened topic, (you) alone', () => {
+  const m = (userId, displayName) => ({ userId, displayName });
+  const me = m(ME, 'Sean Ahn');
+  assert.strictEqual(M.chatTabName({ chatType: 'oneOnOne', members: [me, m('t', 'Tomas Roy')] }, ME), 'Tomas');
+  assert.strictEqual(M.chatTabName({ chatType: 'group', members: [me, m('t', 'Tomas Roy'), m('a', 'Ana Park'), m('k', 'Kenji Oda')] }, ME), 'Ana +2');
+  assert.strictEqual(M.chatTabName({ chatType: 'group', members: [me, m('t', 'Tomas Roy'), m('a', 'Ana Park')] }, ME), 'Ana +1');
+  assert.strictEqual(M.chatTabName({ chatType: 'group', members: [me, m('t', 'Tomas Roy')] }, ME), 'Tomas');
+  const topic = M.chatTabName({ chatType: 'group', topic: 'Q4 <release> planning for the platform team', members: [me] }, ME);
+  assert.strictEqual(topic, 'Q4 <release> planning…');
+  assert.ok(topic.length <= 24);
+  assert.strictEqual(M.chatTabName({ chatType: 'group', members: [me] }, ME), '(you)');
+});

@@ -62,12 +62,13 @@ class FakeAgent {
   begin(t) {
     this.running = true;
     this.emit({ kind: 'busy', busy: true });
-    this.emit({ kind: 'session', id: (this.o.resume || 'sess-' + created.indexOf(this)) });
+    // knobs.noSession: the turn gives no session id of its own; a test gives one when it likes, as a slow first turn would
+    if (!knobs.noSession) this.emit({ kind: 'session', id: (this.o.resume || 'sess-' + created.indexOf(this)) });
     this.emit({ kind: 'status', text: 'ready · fake' });
     if (this.claude) this.emit({ kind: 'model', id: this.now });
     // through a gateway, the relay reports each response's model: a turn here is three requests, two to one model and one to another
     if (this.claude && this.o.gateway) for (const model of ['global.openai.gpt-6-luna', 'xai/grok-4.6', 'global.openai.gpt-6-luna']) { this.emit(Object.assign({ kind: 'relay', path: '/v1/messages', status: 200, model, group: 'router-auto', fallbacks: 0, callId: 'c', keySpend: 0.5 }, knobs.relayCost === null ? {} : { cost: knobs.relayCost })); this.emit({ kind: 'usage', model: 'router-auto', usage: { input: 1000, cache_write: 0, cache_read: 0, output: 100 } }); }
-    if (/^hold/.test(t)) { this.held = t; return; }
+    if (/^hold/.test(t) || knobs.hold) { this.held = t; return; }   // knobs.hold: every turn waits for finish()
     this.answer(t);
   }
   answer(t) {

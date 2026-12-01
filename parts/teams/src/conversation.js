@@ -9,9 +9,11 @@ const model = require('./model');
 const { createSender } = require('./sender');
 const { keepShown } = require('./deletions');
 const { quoteOf } = require('./quotes');
+const openChat = require('./openChat');
 
 const OPEN_TAB_MS = 5000;
 const REACTION_SETTLE_MS = 30000;   // how long a reaction change is kept over polled answers that don't have it yet
+const CHAT_TRIES = 12;   // how many times a tab looks again for Perch's command after it first loads
 const CHAT_PAGE = 50, CHANNEL_PAGE = 20;
 const VIEW_TYPE = 'chirp.conversation';
 const REACTIONS = { like: '👍', heart: '❤️', laugh: '😆', surprised: '😮', sad: '😢', angry: '😡' };
@@ -146,6 +148,7 @@ class Conversations {
     });
     panel.onDidDispose(() => {
       if (tab.poller) (tab.poller.remove || tab.poller.stop)();
+      clearInterval(tab.chatTimer);
       this.tabs.delete(key);
       if (this.saved) this.saved.closed(key);
       if (this.front === tab) this.front = null;
@@ -171,6 +174,7 @@ class Conversations {
     if (!m) return;
     if (m.type === 'ready') return this.firstLoad(tab);
     if (m.type === 'older') return this.older(tab);
+    if (m.type === 'openChat') return this.openChat(tab);
     if (m.type === 'link') {
       if (!/^https:\/\//i.test(String(m.url || ''))) return;
       // a SharePoint file opens in the browser, or, for types SharePoint won't show (like .html), downloads without a word
@@ -183,6 +187,35 @@ class Conversations {
     if (m.type === 'delete' || m.type === 'undoDelete') return this.deleteOrUndo(tab, m);
     if (m.type === 'copyLink') return this.copyLink(tab, m);
     if (m.type === 'emojiPrefs') return this.saveEmojiPrefs(m);
+  }
+
+  /** Whether Perch can open this conversation's chat; once it can, it stays so. */
+  async checkChat(tab) {
+    if (!tab.chat) tab.chat = await openChat.canOpen(vscode);
+    return tab.chat;
+  }
+
+  /** Perch may start after this tab: look again every few seconds (a dozen times), and tell the page when it is there. */
+  watchChat(tab) {
+    if (tab.chat || tab.chatTimer || !this.tabs.has(tab.key) || (tab.chatTries || 0) >= CHAT_TRIES) return;
+    const stop = () => { clearInterval(tab.chatTimer); tab.chatTimer = null; };
+    tab.chatTimer = setInterval(async () => {
+      tab.chatTries = (tab.chatTries || 0) + 1;   // kept on the tab: a reload of the tab does not start a fresh dozen
+      if (!this.tabs.has(tab.key)) { stop(); return; }
+      if (await this.checkChat(tab)) {
+        stop();
+        try { tab.panel.webview.postMessage({ type: 'chat', chat: true }); } catch (e) { this.log(e); }
+      } else if (tab.chatTries >= CHAT_TRIES) stop();
+    }, this.chatEveryMs || 5000);
+    if (tab.chatTimer.unref) tab.chatTimer.unref();
+  }
+
+  /** Opens the conversation's chat, and says under the footer where it is when it is not here. */
+  async openChat(tab) {
+    const me = await this.me();
+    const spec = openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id);
+    const note = await openChat.open(vscode, spec);
+    if (note && this.tabs.has(tab.key)) tab.panel.webview.postMessage({ type: 'chatNote', text: note });
   }
 
   /** The picker's recent emoji and skin tone, the same in every tab (globalState). */
@@ -230,9 +263,10 @@ class Conversations {
     tab.messages = items.map((x) => keepShown(x)).filter(Boolean);
     tab.next = next;
     const conv = this.conv(tab);
+    const chat = await this.checkChat(tab);
     this.setTitle(tab, this.titleFor(tab.ref));
     tab.header = this.headerOf(tab, conv, me.id);
-    tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: tab.panel.title, members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), people: this.people(tab, me.id), emoji: this.emojiPrefs() });
+    tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: tab.panel.title, members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), chat, people: this.people(tab, me.id), emoji: this.emojiPrefs() });
     tab.panel.webview.postMessage({ type: 'messages', reset: true, more: !!next, messages: tab.messages.map((x) => this.view(tab, x, me.id)) });
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile (signing out): nothing is written
     const file = this.mirror.write(conv, tab.messages);
@@ -240,6 +274,7 @@ class Conversations {
     this.onOpened(tab.key);
     if (tab.ref.kind === 'chat') { const chat = this.getChat(tab.ref.id); tab.pendingRead = !chat || model.isUnread(chat, me.id); }
     tab.loaded = true;
+    this.watchChat(tab);
     await this.maybeMarkRead(tab);
     if (!tab.poller) { tab.poller = this.addPoller(() => this.poll(tab.key), OPEN_TAB_MS); tab.poller.start(); }
   }

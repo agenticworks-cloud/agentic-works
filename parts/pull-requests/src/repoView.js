@@ -4,6 +4,7 @@
 // Each answer is plain data, checked before anything is read, and none of them throws. The text in a page is GitHub's,
 // handed over as data: the Repos part cleans it before any of it is drawn.
 const { rowState } = require('./model');
+const { prChatSpec } = require('./handoff');
 
 const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;   // a GitHub login, which never begins with "-" (nor reads as an option to gh)
@@ -78,14 +79,21 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
   // 'owner/name#n' in lower case -> the address GitHub gave when the PR was last read: Perch finds a chat by the
   // address as GitHub writes it, which a repo's own spelling of its name may not match.
   const urls = new Map();
+  const titles = new Map();   // the same, for the title the prompt names
   const keyOf = (repo, number) => `${repo.toLowerCase()}#${number}`;
   const addressOf = (repo, number) => urls.get(keyOf(repo, number)) || `https://github.com/${repo}/pull/${number}`;
-  function remember(repo, number, url) {
+  function remember(repo, number, url, title) {
     if (typeof url !== 'string') return;
     const k = keyOf(repo, number);
     urls.delete(k);
     urls.set(k, url);
-    if (urls.size > KEPT_URLS) urls.delete(urls.keys().next().value);
+    titles.delete(k);
+    if (typeof title === 'string') titles.set(k, title);
+    if (urls.size > KEPT_URLS) {
+      const old = urls.keys().next().value;
+      urls.delete(old);
+      titles.delete(old);
+    }
   }
 
   /** The panel's row for this PR, its address matched without case, or null. */
@@ -94,8 +102,8 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
     return tracker.rows().find((r) => typeof r.pr.url === 'string' && r.pr.url.toLowerCase() === want) || null;
   }
 
-  async function findSession(url) {
-    try { return (handoff.findSession && (await handoff.findSession(url))) || null; } catch (_) { return null; }
+  async function canOpenChats() {
+    try { return !!(handoff.canOpenItemChats && (await handoff.canOpenItemChats())); } catch (_) { return false; }
   }
 
   /** `fn(token)`'s answer as { ok, value }, or what went wrong; without a token from gh nothing is read. */
@@ -144,7 +152,7 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
       if (!r.ok) return r;
       const raw = r.value;
       if (!raw) return { ok: false, error: { kind: 'other', message: `${repo} has no PR #${number}.` } };
-      remember(repo, number, raw.url);
+      remember(repo, number, raw.url, raw.title);
       const open = raw.state === 'OPEN';
       const row = open ? rowOf(repo, number) : null;
       const tracked = row ? panel.renderRow(row) : null;
@@ -161,7 +169,7 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
             text: tracked.text, dot: tracked.dot, actionKind: tracked.actionKind, extraText: tracked.extraText,
             busy: tracked.busy, busyText: tracked.busyText, error: tracked.error, ...(unsettled(row.pr) ? { settling: true } : {}),
           },
-          chat: !!(await findSession(raw.url || addressOf(repo, number))),
+          chat: await canOpenChats(),
         },
       };
     } catch (e) { return failed(e); }
@@ -187,20 +195,22 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
     } catch (_) { return false; }
   }
 
-  /** The chat that made the PR: its own record first, as the panel's click had it, else Perch's search. Never the browser. */
+  /**
+   * The PR's one chat, through the Agents part, which also finds the chat that made it. The row's own record of that
+   * chat goes along. Perch's answer ({ result, window? }), or { result: 'none' }. Never the browser.
+   */
   async function openPullChat(spec) {
     try {
-      if (!spec || !isRepo(spec.repo) || !isNumber(spec.number)) return 'none';
+      if (!spec || !isRepo(spec.repo) || !isNumber(spec.number) || !handoff.openItemChat) return { result: 'none' };
       const row = rowOf(spec.repo, spec.number);
       const url = row ? row.pr.url : addressOf(spec.repo, spec.number);
-      const own = row ? row.pr.origin || (origins && origins.get(url)) || null : null;
-      const chat = own || (await findSession(url));
-      if (!chat || !handoff.openSession) return 'none';
-      const s = { url };
-      for (const k of ['session', 'cwd', 'transcript']) if (chat[k]) s[k] = chat[k];
-      const r = await handoff.openSession(s);
-      return r === 'tab' || r === 'resumed' ? r : 'none';
-    } catch (_) { return 'none'; }
+      const origin = row ? row.pr.origin || (origins && origins.get(url)) || null : null;
+      const title = row ? row.pr.title : titles.get(keyOf(spec.repo, spec.number));
+      const r = await handoff.openItemChat(prChatSpec({
+        repo: spec.repo, number: spec.number, title: title || '', url, origin, dir: typeof spec.dir === 'string' ? spec.dir : undefined,
+      }));
+      return r && typeof r.result === 'string' ? r : { result: 'none' };
+    } catch (_) { return { result: 'none' }; }
   }
 
   return { repoPulls, repoBases, pullPage, pullAct, openPullChat };
