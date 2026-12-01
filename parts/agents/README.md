@@ -511,8 +511,12 @@ Each workspace of the Repos sidebar also has switches for what a Claude tab may 
 (edit, run commands, commit, push and the like); they start on, except sending, posting or changing through MCP tools, which keep asking.
 They are set from the shield on a workspace line in the Repos sidebar; see
 [note 108](../../docs/notes/108-permissions.md).
+A workspace's dot folders, such as a repository's `.git`, `.vscode` and `.claude`, follow them as its other folders
+do, and so does Claude Code's own check on writing a file of its lists (one there, a `lefthook.yml`, an `.npmrc`);
+home's own dot folders (`~/.ssh`, `~/.claude`) and `~/Library` always ask, also where a link among them leads (a
+dotfiles repository's), and so does Claude Code's folder where the tab's `CLAUDE_CONFIG_DIR` puts it.
 The folders in `/tmp` are covered too, for reading and editing only, while `agents.permissions.tmp` is on, as it is
-by default: files directly in `/tmp` and its dot folders still ask, and so do commands in a tab working there
+by default: files directly in `/tmp` still ask, and so do commands in a tab working there
 ([note 108](../../docs/notes/108-permissions.md#tmp)).
 
 Codex: the SDK runs `codex exec`, which is non-interactive. Approvals

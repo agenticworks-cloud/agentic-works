@@ -215,15 +215,86 @@ const refusals = (async () => {
       [{ defaultToNo: true }, true, 'opens on No'],
       [{ requiresUserInteraction: false, defaultToNo: false, decisionReasonType: 'workingDir' }, false, 'both flags false'],
     ]) assert.strictEqual(personOnly(o), want, why);
+    // but Claude Code's check of which file a tool writes is the switches' (Sean, 2026-12-01: "we have our own permission
+    // configuration screen") when that file is on its lists, as Claude Code 2.1.332 has them: in a folder such as .git,
+    // .vscode or .claude, or named as a .bashrc, .npmrc or lefthook.yml is; or a settings file, skill, agent or command in
+    // a repository's .claude. Whether it is covered, with Edit and create files on, is for the switches to say. Any other
+    // tool's, a command's included, still goes to a person, as does one that must or that opens on No
+    const sensitive = { decisionReasonType: 'safetyCheck', decisionReason: 'Claude requested permissions to edit /git/w/.git/hooks/pre-commit which is a sensitive file.' };
+    const settings = { decisionReasonType: 'safetyCheck', decisionReason: 'Claude requested permissions to write to /git/w/.claude/settings.json, but you haven\'t granted it yet.' };
+    const at = (tool, p) => (tool === 'NotebookEdit' ? { notebook_path: p } : { file_path: p });
+    const HOOK = '/git/w/.git/hooks/pre-commit', SETTINGS = '/git/w/.claude/settings.json';
+    for (const [o, p] of [[sensitive, HOOK], [settings, SETTINGS]]) {
+      for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) assert.strictEqual(personOnly(o, tool, at(tool, p)), false, `${tool}: the switches decide`);
+      for (const tool of ['Bash', 'Read', 'Grep', 'WebFetch', 'mcp__x__write_file', undefined]) assert.strictEqual(personOnly(o, tool, at(tool, p)), true, `${tool}: a person`);
+      for (const [more, why] of [[{ requiresUserInteraction: true }, 'needs the user'], [{ defaultToNo: true }, 'opens on No'], [{ matchedAskRule: rule }, 'an ask rule of the user\'s']]) {
+        assert.strictEqual(personOnly({ ...o, ...more }, 'Edit', at('Edit', p)), true, `a write's safety check that ${why}: a person`);
+      }
+    }
+    // a file on the lists, the path made plain and its names compared as Claude Code compares them (ı as i, ſ as s)
+    const asks = (o, p) => personOnly(o, 'Write', { file_path: p });
+    for (const p of ['/git/w/.vscode/tasks.json', '/git/w/.idea/workspace.xml', '/git/w/.husky/pre-commit', '/git/w/.cargo/config.toml',
+      '/git/w/.devcontainer/devcontainer.json', '/git/w/.yarn/releases/y.cjs', '/git/w/.mvn/jvm.config', '/git/w/.config/git/config',
+      '/git/w/.claude/hooks/x.sh', '/git/w/.claude/worktrees/w1/.git/hooks/x', '/git/w/.npmrc', '/git/w/lefthook.yml', '/git/w/.zshenv',
+      '/git/w/.pnp.data.json', '/git/w/gradle/wrapper/gradle-wrapper.properties', '/git/w/pyrightconfig.json', '/git/w/.GIT/hooks/x',
+      '/git/w/.zſhenv', '/git/w/.gıtmodules', '/git/w/.npmrc:x', '/git/w/.npmrc. ', '/git/w/.npm\u200drc', 'w/.git/config',
+      '/git/w/sub/../.git/config', '/git/w/.claude', '/git/w/.claude/scheduled_tasks.json/x']) {
+      assert.strictEqual(asks(sensitive, p), false, `${p}: on the lists`);
+    }
+    // not on them: Claude Code's mods and plugins, which it calls sensitive files too, and any reason this version lacks
+    for (const p of ['/git/statusbar-mod/index.js', '/git/plugin/hooks/hooks.json', '/git/w/.claude/worktrees/w1/a.js', '/git/w/.claude/skills/s/SKILL.md',
+      '/git/w/.git/../index.js', '/git/w/.claude/worktrees/../hooks/x', '/git/w/.npmrc.bak', '/git/w/.gitx/y', '/git/w/config/git/x',
+      '/git/w/.config/other/x', '/git/w/.claude/scheduled_tasks.json']) {
+      assert.strictEqual(asks(sensitive, p), true, `${p}: not on them: a person`);
+    }
+    for (const p of ['/git/w/.claude/settings.local.json', '/git/w/.claude/commands/x.md', '/git/w/.claude/agents/a.md', '/git/w/sub/.claude/skills/s/SKILL.md']) {
+      assert.strictEqual(asks(settings, p), false, `${p}: a repository's settings, skill, agent or command`);
+    }
+    for (const p of ['/git/x/cc/settings.json', '/git/w/config/settings.json', '/etc/claude-code/managed-settings.json', '/git/w/.claude/hooks/x.sh',
+      '/git/w/.claude/skills']) {
+      assert.strictEqual(asks(settings, p), true, `${p}: not one of a repository's .claude: a person`);
+    }
+    assert.strictEqual(personOnly(sensitive, 'Write', {}), true, 'no file named');
+    assert.strictEqual(personOnly(sensitive, 'Write'), true, 'no input');
+    // those two texts only: a link on the way (the path it is held up on, a sentence after the check's own), a settings
+    // file reached through a link, a suspicious Windows path, a check that did not finish (it has no text), or a check
+    // this version does not have goes to a person
+    for (const [o, p, why] of [
+      [{ ...sensitive, blockedPath: '/home/lee/.ssh/rc' }, HOOK, 'held up on where a link leads'],
+      [{ ...sensitive, decisionReason: `${sensitive.decisionReason} /git/w/hooks/pre-commit resolves through a symlink to /home/lee/.ssh/rc.` }, HOOK, 'a link sentence after it'],
+      [{ ...settings, decisionReason: `${settings.decisionReason} The Claude Code settings file /home/lee/.claude/settings.json leads here through a link.` }, SETTINGS, 'a settings file through a link'],
+      [{ decisionReasonType: 'safetyCheck', decisionReason: '/git/w/x resolves through a symlink to /home/lee/.bashrc, which is outside the allowed working directories' }, HOOK, 'a write carried out of the working folders'],
+      [{ decisionReasonType: 'safetyCheck', decisionReason: 'Claude requested permissions to write to /git/w/.git/x::$DATA, which contains a suspicious Windows path pattern that requires manual approval.' }, HOOK, 'a suspicious Windows path'],
+      [{ decisionReasonType: 'safetyCheck' }, HOOK, 'a check that did not finish'],
+      [{ decisionReasonType: 'safetyCheck', decisionReason: 'writes .git/hooks' }, HOOK, 'a check this version does not have'],
+      [{ ...sensitive, decisionReason: `Also: ${sensitive.decisionReason}` }, HOOK, 'its words not at the start'],
+    ]) assert.strictEqual(personOnly(o, 'Write', { file_path: p }), true, why);
 
     const { ClaudeAgent } = require('../src/claudeAgent.js');
+    delete process.env.CLAUDE_CONFIG_DIR;   // the tab's environment says where Claude Code's folder is, below
     const told = []; let cards = 0;
     const a = { opts: { askPermission: async () => { cards++; return { decision: 'allow' }; }, autoAllow: (t, i, o) => { told.push(o); return { from: '/git', rows: ['shell'] }; } }, emit: () => {}, _stop: async () => {} };
     const ask = (o) => ClaudeAgent.prototype._ask.call(a, 'Bash', { command: 'cat x' }, o);
     await ask({ decisionReasonType: 'safetyCheck', decisionReason: 'reads a secret' });
     assert.deepStrictEqual([cards, told.length], [1, 0], 'routed to a person: the card, and the switches are not asked');
     await ask({ decisionReasonType: 'workingDir', blockedPath: '/home/lee/.ssh/id_rsa' });
-    assert.deepStrictEqual([cards, told], [1, [{ blockedPath: '/home/lee/.ssh/id_rsa' }]], 'answerable: the switches are asked, given the path Claude Code is held up on');
+    assert.deepStrictEqual([cards, told], [1, [{ blockedPath: '/home/lee/.ssh/id_rsa', claudeDir: undefined }]], 'answerable: the switches are asked, given the path Claude Code is held up on');
+    // a write's safety check: the switches are asked about that file; their no is the card
+    const hook = { file_path: HOOK, content: 'x' };
+    told.length = 0;
+    const res = await ClaudeAgent.prototype._ask.call(a, 'Write', hook, sensitive);
+    assert.deepStrictEqual([res, cards, told], [{ behavior: 'allow', updatedInput: hook }, 1, [{ blockedPath: undefined, claudeDir: undefined }]], 'a write\'s safety check: the switches answer it');
+    await ClaudeAgent.prototype._ask.call(a, 'Write', { file_path: '/git/statusbar-mod/index.js', content: 'x' }, { ...sensitive, decisionReason: 'Claude requested permissions to edit /git/statusbar-mod/index.js which is a sensitive file.' });
+    assert.deepStrictEqual([cards, told.length], [2, 1], 'a file not on the lists: the card, and the switches are not asked');
+    await ClaudeAgent.prototype._ask.call(a, 'Write', hook, { ...sensitive, blockedPath: '/home/lee/.ssh/rc' });
+    assert.deepStrictEqual([cards, told.length], [3, 1], 'held up on where a link leads: the card, and the switches are not asked');
+    // the switches are told where the tab's Claude Code keeps its own folder, as its environment says
+    a.opts.env = { CLAUDE_CONFIG_DIR: 'cc' };
+    await ClaudeAgent.prototype._ask.call(a, 'Write', hook, sensitive);
+    assert.deepStrictEqual(told[1], { blockedPath: undefined, claudeDir: 'cc' });
+    a.opts.autoAllow = () => null;
+    await ClaudeAgent.prototype._ask.call(a, 'Write', hook, sensitive);
+    assert.strictEqual(cards, 4, 'not covered, or Edit and create files off: the card');
   }
   // ---- Plan as Claude Code says it (note 108): it can enter plan mode by itself (EnterPlanMode) while the tab still says
   // Ask, and asks the host about writes there. Its mode, from its init and status messages, keeps every card.

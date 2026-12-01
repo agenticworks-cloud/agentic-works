@@ -50,6 +50,12 @@ checked out at `/git/widgets`.
   installers?" *(Sean, 2026-11-29)*. To the suggestion that the switches cover /tmp's folders, reading and editing
   on, with a switch to turn it off, rather than an installer writing Claude Code's settings: "ok do your 2 step
   suggestion" *(Sean)*. See [/tmp's folders](#tmp).
+- Of the page's "Covers every folder in /git whose name does not start with a dot, and everything inside them.
+  Editing or creating a file in a repository's dot folders, such as .git, .vscode or .claude, always asks; shell
+  commands follow Run shell commands.": "can we change the rule? do not exclude dot folders", then, told why the rule
+  was there and that Claude Code asks about some of those folders itself: "but we have our own permission
+  configuration screen and there we already disabled ask" *(Sean, 2026-12-01)*. See [Which folders a workspace
+  covers](#cover).
 
 <a id="why"></a>
 
@@ -71,7 +77,7 @@ Allow without reading.
   which Agentic Works neither reads nor writes for this; Claude Code's own panel; a `claude` or `codex` started in a
   terminal *(Sean)*. Codex's own `~/.codex/config.toml`. Folders that are not in a workspace and not checkouts, but
   for /tmp's ([/tmp's folders](#tmp)).
-- **A failure, even if it works:** a dot folder of a workspace (`~/.ssh`, `~/.claude`, `~/.config`) written to
+- **A failure, even if it works:** one of home's own dot folders (`~/.ssh`, `~/.claude`, `~/.config`) written to
   without a card *(Sean: "not ~/.ssh")*; a file tool, or "Run shell commands", read off while the tab goes ahead
   anyway; Plan mode or a read-only Codex tab made able to write by a switch. (Delete, commit and push are found in a
   command's words, and say so: [The switches](#switches).)
@@ -111,25 +117,79 @@ Allow without reading.
 
 ## Which folders a workspace covers
 
-- **A workspace covers its folders** *(Sean)*: each folder directly in it whose name does not start with a dot, and
-  everything inside such a folder, to any depth. In `~` that is `~/code`, `~/works`, `~/Documents`; not `~/.ssh`,
-  `~/.claude`, `~/.config`.
+- **A workspace covers its folders** *(Sean)*: each folder directly in it, dot folders too *(Sean, 2026-12-01: "do
+  not exclude dot folders")*, and everything inside such a folder, to any depth. In `/git` that is `/git/widgets` and
+  a `/git/.cache`; in `~`, `~/code`, `~/works`, `~/Documents`, but not `~/.ssh`, `~/.claude`, `~/.config` (below).
+  Until 1.1.25 a folder directly in a workspace whose name starts with a dot was not covered *(Sean: "perhaps
+  folders that do not start with a dot")*, for `~/.ssh`, which the next rule keeps out.
 - **Home's own dot folders and `~/Library`** are never covered, whichever workspace holds home: with `/work` listed
   and home at `/work/lee`, `~/.ssh` is not one of `/work`'s folders *(builder's call)*. Nor is a search of home, or of
-  a folder holding it, which reaches them *(builder's call)*.
-- **Inside a covered folder, dot names are covered** *(builder's call)*: a repository's `.git`, `.github`, `.vscode`
-  are part of it, and a commit writes `.git`. **But a file tool's write in a repository's dot folders asks** *(Sean:
-  "#2 your recommendation")*: a hook in `.git/hooks` runs at the next commit, a task in `.vscode` when VS Code runs
-  it, and `.claude/settings.json` holds the allow rules and hooks of every Claude tab working there (the SDK reads
-  it). Reading there stays covered, and so does a dot file such as `.gitignore`. A shell command follows "Run shell
-  commands", whatever it writes; a commit is one.
-- **Which dot folders a write asks in** *(builder's calls)*: one at any depth of the repository the file lands in,
-  which is the nearest folder on its way holding `.git`, else the workspace. The repository's own folder counts (a
-  `.claude` that is a submodule); the folders holding it do not, so a worktree in `.worktrees/` or
-  `.claude/worktrees/` is a repository of its own, edited without a card. A file named `.git`, which tells git where
-  its folder is, asks too. Claude Code keeps a list of such folders of its own (`.git`, `.vscode`, `.claude` but for
-  its worktrees, `.idea`, `.husky`, …) and may show the card for them itself, as a safety check (call 33); not
-  checked in a running tab.
+  a folder holding it, which reaches them *(builder's call)*. They stay out after "do not exclude dot folders", which
+  was about a workspace's folders: they hold keys and the settings of every program *(builder's call, said to Sean
+  before he chose)*. They are found *(builder's calls, after review)*:
+  - by home's path or by where it leads. With `~/.ssh` a link into a dotfiles repository, as GNU stow and dotbot
+    make it, a write to `~/.ssh/config` asks and so does one to the repository's `ssh/.ssh/config`. So does
+    anything a link among home's own (`~/.gitconfig`, `~/.aws`) leads to, a link to nothing yet included, and a
+    search that reaches it. Until 1.1.25 the dot-folder rule kept most of these out, by chance;
+  - by the same names through a link deeper in: with `~/.config/nvim` a link into the repository, its
+    `nvim/.config/nvim/init.lua` is `~/.config/nvim/init.lua`, and asks;
+  - in any case (`ſ` as `s`, `ẞ` as `ß` too), composed or not, as a Mac's disk compares names: `/Users/LEE/.ssh` is
+    `~/.ssh`;
+  - Claude Code's own folder, as `~/.claude` is, where the tab's `CLAUDE_CONFIG_DIR` puts it: as the tab's
+    environment has it, one not absolute (an empty one too) from the tab's folder, as Claude Code reads it.
+
+  Left as it was before 1.1.25, covered by a path that does not show them: a link deeper in to a file or folder of
+  plain names (`~/.config/tool` to a repository's `tool`, dotbot's `~/.config/git/config` to its `gitconfig`, stow's
+  `--dotfiles` names such as `dot-config`), named by the repository's path, and a search of a folder it leads into;
+  home's own is not walked, being large. A hard link, which no path shows. Where home's links lead, when home cannot
+  be listed.
+
+  And the other way: a link among home's own to a workspace, or into one (`~/.repos` to a listed `~/code`, `~/.dev`
+  to `/git/proj`), makes all it leads to home's own, so no switch answers there, for any tool; a link named without a
+  dot, and not `Library`, does not *(builder's call, after review: leaving out a link to a listed workspace, or to a
+  folder holding one, also left out `~/.claude` linked into a dotfiles repository whose `plugins/marketplaces` was
+  listed, and the rest of it was covered)*.
+- **Dot folders inside a covered folder are covered** as any other: a repository's `.git`, `.github`, `.vscode`,
+  `.claude`. A file tool writes there, as anywhere in the folder, when "Edit and create files" is on *(Sean:
+  "we have our own permission configuration screen")*. What is written there can run later with no card: a hook in
+  `.git/hooks` at the next commit, `.git/config` at the next git command (the Repos part's own `git status` in the
+  background too), a task in `.vscode` when VS Code runs it, and `.claude/settings.json`'s hooks and allow rules in
+  every Claude Code working there: Agentic Works' tabs, a `claude` in a terminal, Claude Code's own panel, and, once
+  it is pushed, the copies of whoever pulls it. With "Run shell commands" on, that is no more than a tab can do
+  already; with it off, it is a way round it. Sean was told this, and chose the screen. From 1.1.25; until then a
+  file tool's write in a repository's dot folders asked *(Sean: "#2 your recommendation")*.
+- **Claude Code's own check of a write** *(Sean: "we have our own permission configuration screen", to the question of
+  whether the switches should answer it)*: Claude Code asks about a write to what is on lists of its own, as a safety
+  check, which no switch answered (call 33). In 2.1.332, the version read: a folder named `.git`, `.vscode`, `.idea`,
+  `.claude` (but for its worktrees, and in some runs its skills, agents, commands and `scheduled_tasks.json`),
+  `.husky`, `.cargo`, `.devcontainer`, `.yarn` or `.mvn`, and `.config/git`; a file named `.gitconfig`, `.gitmodules`,
+  `.envrc`, `.ripgreprc`, `.mcp.json`, `.claude.json`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnp.cjs`, `.pnp.js`,
+  `.pnp.loader.mjs`, `.pnp.data.json`, `.pnpmfile.cjs`, `bunfig.toml`, `.bunfig.toml`, `.bazelrc`, `.bazelversion`,
+  `.bazeliskrc`, `.pre-commit-config.yaml`, `lefthook.yml`, `.lefthook.yml`, `lefthook.yaml`, `.lefthook.yaml`,
+  `gradle-wrapper.properties`, `maven-wrapper.properties`, `.devcontainer.json` or `pyrightconfig.json`, or a shell's
+  start-up file (`.bashrc`, `.bash_profile`, `.bash_login`, `.bash_aliases`, `.bash_logout`, `.zshrc`, `.zprofile`,
+  `.zshenv`, `.zlogin`, `.zlogout`, `.profile`); its settings files; its skills, agents and commands. Each can run a
+  program later. Beyond its lists, it calls its mods' and plugins' code sensitive files too, in the same words. For a
+  file tool's write (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) the switches answer it now, as any other question
+  about that file: yes when the file is covered and "Edit and create files" is on, else the card. So a repository's
+  `lefthook.yml`, `.npmrc` or `.mcp.json` is written with no card too. Claude Code is not asked to skip the check: it
+  asks, and the tab answers *(builder's calls)*.
+- **Only the two questions that name the file, for a file its lists explain**, are the switches', each read whole
+  *(builder's calls, after review)*: "Claude requested permissions to edit … which is a sensitive file." when the
+  file the tool names, as named and made plain, is in a folder or has a name of the lists above (a `.claude`
+  folder's skills, agents, commands, worktrees and `scheduled_tasks.json` not counting, being on them in some runs
+  or none); and "Claude requested permissions to write to …, but you haven't granted it yet." when it is a `.claude`
+  folder's `settings.json` or `settings.local.json`, or in its skills, agents or commands. Names are compared as
+  Claude Code compares them: in any case, `ı` as `i` and `ſ` as `s`, without marks that do not show, a stream
+  (`:x`) or dots and spaces at the end. Anything else goes to a person: its mods' and plugins' code; its folder
+  where `CLAUDE_CONFIG_DIR` puts it, and an organization's settings; one that says a link is on the way (a
+  `blockedPath`, or a sentence after its own); one about a suspicious Windows path; one that did not finish (it
+  carries no text); any other; and a command's or another tool's. A mod's or plugin's own `.git`, `.vscode` or
+  `.mcp.json` is on the lists, so the switches answer it as any repository's. Claude Code's own folder, `~/.claude`
+  or where the tab's `CLAUDE_CONFIG_DIR` puts it, is never covered ([above](#cover)): a write there keeps its card.
+  The texts are those of the Claude Code a tab runs, the one inside the Claude Code extension (2.1.332 here, found
+  by `binaries.js`), not the SDK's own (2.1.321), which a packaged Agentic Works does not carry. A Claude Code that
+  words them otherwise, or adds to its lists, sends them to a person until this is changed to match.
 - **Files directly in the workspace folder** (`~/notes.txt`, `~/.bashrc`) are not covered *(builder's call)*: they
   are in none of its folders.
 - **A folder made later** is covered as soon as it exists *(Sean: "git repo in future")*. For Claude that is at the
@@ -149,9 +209,9 @@ Allow without reading.
   not covered: a `Write` through it makes its target, wherever that is. The workspaces and checkouts are made real
   the same way. A path is read as Claude Code reads it: trimmed, `~` and `~/` from home *(builder's calls)*.
 - **The rows that go by the tab's working folder** (shell, delete, commit, push, web, the two MCP rows, sub-agents) count a tab
-  working in a workspace folder itself, `/git` or `~`, as in that workspace: the rule about dot folders and loose
-  files is about the paths a tool names, and a tab in `/git` works across its repositories *(builder's call)*. A tab
-  working in a dot folder of a workspace, or outside every workspace and checkout, asks for those rows as today.
+  working in a workspace folder itself, `/git` or `~`, as in that workspace: the rule about loose files is about the
+  paths a tool names, and a tab in `/git` works across its repositories *(builder's call)*. A tab working in one of
+  home's own dot folders, or outside every workspace and checkout, asks for those rows as today.
 
 <a id="tmp"></a>
 
@@ -160,9 +220,10 @@ Allow without reading.
 Scratch work goes to /tmp: a draft, a preview, a throwaway checkout. It is in no workspace, so every file a tab
 wrote there asked, one card at a time ([Asked](#asked)).
 
-- **/tmp's folders are covered as a workspace's are** *(Sean agreed)*: each folder directly in /tmp whose name does
-  not start with a dot, and everything inside it, a folder made later as soon as it exists. Files directly in /tmp,
-  where other programs leave theirs, and its dot folders (`/tmp/.X11-unix`) still ask. Paths are compared made real,
+- **/tmp's folders are covered as a workspace's are** *(Sean agreed)*: each folder directly in /tmp, and everything
+  inside it, a folder made later as soon as it exists. Files directly in /tmp, where other programs leave theirs,
+  still ask. Its dot folders (`/tmp/.X11-unix`) asked until 1.1.25, and are covered now, as a workspace's are
+  *(builder's call)*. Paths are compared made real,
   so a link in /tmp counts where it leads, never as /tmp's, and a Mac's /tmp, a link to /private/tmp, needs nothing
   more.
 - **Only reading and editing** *(Sean agreed)*: "Read files and search them" and "Edit and create files". The rows
@@ -259,11 +320,16 @@ repo's tab does *(note 106)*. One tab per workspace; the tab is named for the wo
 ```
  Permissions — /git
  What Agentic Works' Claude and Codex tabs may do in /git's folders without asking first.
- Covers every folder in /git whose name does not start with a dot, and everything inside them.
- Editing or creating a file in a repository's dot folders, such as .git, .vscode or .claude, always asks; shell
- commands follow Run shell commands.
+ Covers every folder in /git and everything inside them, dot folders included, such as a repository's .git, .vscode
+ and .claude.
  [ the switches ]
 ```
+
+The tab of a workspace that is home, or holds it, adds a sentence *(builder's call)*: "Home's own dot folders, such
+as ~/.ssh and ~/.config, and ~/Library are never covered." The Repos part tells the page which, comparing the paths
+as listed and where they land, in any case. Until 1.1.25 the page said "Covers every folder in /git whose name does
+not start with a dot, and everything inside them. Editing or creating a file in a repository's dot folders, such as
+.git, .vscode or .claude, always asks; shell commands follow Run shell commands."
 
 **A checkout's Settings.** The repo's tab of note 106 gets, on its Settings page, a third section, **Permissions**,
 after search by meaning and the workflow skills *(Sean)*.
@@ -299,7 +365,9 @@ at once, and no card is shown; otherwise the card shows as today *(builder's cal
   the tab runs, and in Plan it answers nothing by a switch: the card shows. Plan counts as Claude Code reports it
   too, since Claude Code can enter it by itself while the tab says Ask *(builder's calls)*.
 - **An ask Claude Code routes to a person** keeps its card, whatever the switches say: one an ask rule of the user's
-  forced, a hook's ask, a safety check, the classifier's hand-off, one that needs the user *(builder's call)*.
+  forced, a hook's ask, a safety check, the classifier's hand-off, one that needs the user *(builder's call)*. But
+  for Claude Code's two questions that name the file a tool writes, when its lists explain that file: the switches
+  answer those ([Which folders a workspace covers](#cover)).
 - **Deciding must not hold a question up.** The list of workspaces is the Repos part's last answer, asked again in
   the background when it is older than a few seconds; a question never waits on the Repos part. A store of switches
   that cannot be read counts as nothing covered, so every tab asks, and the tab's page says why *(builder's calls)*.
@@ -313,8 +381,8 @@ at the next turn after a change.
 
 - **Writing**: in Workspace mode, the folders the tab may write are its own folder, the window's folders as today,
   and every covered folder and checkout whose "write in this folder" is on, each listed by itself, so that a
-  workspace's dot folders and loose files stay out *(builder's call)*. A covered folder whose switch is off is left
-  out, and the sandbox refuses a write there. Read only and Full access are not changed by any switch.
+  workspace's loose files, and home's own dot folders, stay out *(builder's call)*. A covered folder whose switch is
+  off is left out, and the sandbox refuses a write there. Read only and Full access are not changed by any switch.
 - **Network**: `networkAccessEnabled` and `webSearchEnabled` follow the "network" switch of the tab's working folder.
   On by default, which is a change: Codex tabs have no network today *(follows Sean's "every permission on")*.
 - **A change** reaches a Codex tab at its next turn, through a setter like `setSandboxMode`: the thread is taken up
@@ -381,15 +449,17 @@ background; a question never waits for it.
      |                     |<-- on, from /git ---|                  |                  |
      |<-- yes -------------|                     |                  |                  |
      |                     |-- one line: allowed (/git) --------------------------------->|
- [the switch is off; the path is in a dot folder or a loose file of the workspace, in home's dot folders or
-  Library, through a link that does not resolve, or is covered by nothing; a write is in a dot folder of its
-  repository; a search reaches a listed workspace or home; the tab is in Plan; the store cannot be read]
+ [the switch is off; the path is a loose file of the workspace, in home's dot folders or Library or where they
+  lead, in Claude Code's folder, through a link that does not resolve, or is covered by nothing; a search reaches
+  a listed workspace, home or home's own; the tab is in Plan; the store cannot be read]
      |                     |<-- ask -------------|                  |                  |
      |                     |-- the card, as today ------------------------------------>|
  [the Repos part has never answered, or is off] no workspace is covered: ask
  [the path is in a folder in /tmp that no workspace holds] /tmp decides: reading and editing; every other row asks
  [Bash] sorted by its words; every kind it is needs its switch on, decided by the tab's working folder
  [Claude Code says it is in Plan, or routes the ask to a person] the switches are not asked: the card
+ [Claude Code's safety check on the file Write, Edit, MultiEdit or NotebookEdit writes (.git/hooks/pre-commit),
+  in one of its two texts, whole, with no link on the way] the switches decide, as for any other file
  [a tool not in the table, or AskUserQuestion] the card, as today
 ```
 
@@ -523,6 +593,15 @@ background; a question never waits for it.
 **/tmp's folders**, beside the stages: built 2026-11-29, after stage 1, and released in 1.1.21 ([/tmp's
 folders](#tmp)).
 
+**Dot folders**, beside the stages: built 2026-12-01, for 1.1.25 *(Sean: "do not exclude dot folders")*. A
+workspace's folders and /tmp's are covered whatever their names, a repository's dot folders included, and a file
+tool's write there follows "Edit and create files"; Claude Code's safety check on a file tool's write is answered by
+the switches ([Which folders a workspace covers](#cover)). The page says so, with home's own dot folders and
+`~/Library` named on the tab of a workspace that is home or holds it. After three reviews the same day, home's own is
+found through links and in any case, Claude Code's folder with it, where the tab's environment puts it, and only
+Claude Code's two texts that name the file are the switches', for a file its lists explain. What the stage 1 entries
+above say of dot folders, and call 46, are as they were until then.
+
 <a id="open"></a>
 
 ## Still open
@@ -534,9 +613,9 @@ folders](#tmp)).
 | A shell command's folder | A command is decided by the tab's working folder, not by what it touches: `rm -rf /git/other` in a tab working in `/git/widgets` follows `/git/widgets`. Reading the paths out of a command is not attempted. |
 | `.git` in Codex's extra folders | Codex's sandbox may keep a writable folder's `.git` read-only. If it does, a Codex tab cannot commit in a covered folder other than its own, whatever "write in this folder" says, and the cell says so. The builder checks it first. |
 | Many checkouts for Codex | Every covered folder with writing on is one more writable folder at Codex's start. With hundreds of folders, whether Codex's start is slowed is not known. |
-| Deciding waits on the file system | Each question makes the path and every listed workspace real with calls that wait (`realpathSync`, `lstatSync`, `statSync`), on the extension host. A listed workspace on a network mount that hangs would hold the extension host, and every tab with it. Not seen. Calls that do not wait would free the extension host, but the question would still wait on the mount. |
-| Files a tool runs from, outside dot folders | Writing in a repository's dot folders asks (call 46), but `.pre-commit-config.yaml`, `lefthook.yml`, a `package.json`'s scripts or a `Makefile` are files of the repository like any other: a tab writes them with "Edit and create files" on, and what they name runs when a hook, or the user, runs that tool. Whether more of them should ask is not decided. |
-| Git folders with plain names | A bare repository (`project.git`) or a folder made with `git init --separate-git-dir` is not a dot folder, so a tab writes its `hooks/` or `config` with "Edit and create files" on. Rare in a workspace; not handled. |
+| Deciding waits on the file system | Each question makes the path and every listed workspace real with calls that wait (`realpathSync`, `lstatSync`, `statSync`), and reads home's entries and where its links lead, once (`readdirSync`, `readlinkSync`), on the extension host. A listed workspace, or home, on a network mount that hangs would hold the extension host, and every tab with it. Not seen. Calls that do not wait would free the extension host, but the question would still wait on the mount. |
+| Links deeper in home's own | A link inside one of home's dot folders to a file or folder of plain names in a workspace (`~/.config/tool` to `/git/dotfiles/tool`, dotbot's file links, stow's `--dotfiles` names) leaves it covered by its own path, as before 1.1.25, and a search of a folder holding it reaches it. Finding such links means walking home's dot folders, which can be large (`~/.cache`, `~/.npm`); not done. One whose names repeat home's (`dotfiles/nvim/.config/nvim`) is found. |
+| Home's own by other ways | A hard link to a file of home's own shows in no path, and when home cannot be listed its links are not found: either is covered by its own path. A `CLAUDE_CONFIG_DIR` that is not absolute is taken from the tab's folder; once Claude Code has moved into a worktree it names a folder from there, covered as any other. Not looked for. |
 
 <a id="calls"></a>
 
@@ -544,8 +623,9 @@ folders](#tmp)).
 
 Every *(builder's call)* above, gathered, for Sean to check:
 
-1. Inside a covered folder, dot names are covered, but for a file tool's write in a repository's dot folders (Sean's,
-   and call 46); files directly in a workspace folder are not.
+1. Files directly in a workspace folder are not covered. (Until 1.1.25 dot names inside a covered folder were
+   covered but for a file tool's write in a repository's dot folders, Sean's then, and call 46; now every dot folder
+   is, Sean's.)
 2. The deepest workspace holding a path decides; a checkout's own values beat its workspace's.
 3. A checkout outside every workspace starts at "asks".
 4. Paths are compared made real, links followed; a file not there yet by its nearest folder; a link that does not
@@ -588,7 +668,8 @@ Every *(builder's call)* above, gathered, for Sean to check:
 32. A workspace's tab is named for it and headed `Permissions — /git`; it comes back after a reload only for a
     workspace still listed.
 33. No switch answers an ask Claude Code routes to a person (an ask rule, a hook, a safety check, a sandbox override,
-    the classifier, one that needs the user or opens on No), nor one whose reason is not known to be answerable.
+    the classifier, one that needs the user or opens on No), nor one whose reason is not known to be answerable. From
+    1.1.25, Claude Code's check of which file a tool writes is the switches' (Sean's, call 51).
 34. The path Claude Code says a call is held up on is covered too, as a named path, with the call's switches on.
 35. A link that does not resolve, or a folder on the way that is one, is not covered; only a path not there at all is
     placed by its nearest folder.
@@ -609,12 +690,31 @@ Every *(builder's call)* above, gathered, for Sean to check:
     asks.
 44. A search of home, or of a folder holding it, asks, whichever workspace holds home.
 45. A search naming no folder is judged as a search of the tab's folder: from `/git` or `~` themselves, it asks.
-46. For a file tool's write in a repository's dot folders (Sean's), a dot folder at any depth counts; the
-    repository is the nearest folder on the file's way holding `.git`, else the workspace; its own folder counts and
-    the folders holding it (`.worktrees/x`) do not; a folder that cannot be looked at holds no `.git`; a file named
-    `.git`, in any case, asks; the path a write is held up on is judged as a write; shell commands follow their own
-    switch.
+46. Until 1.1.25, when Sean had dot folders covered: for a file tool's write in a repository's dot folders (Sean's), a
+    dot folder at any depth counted; the repository was the nearest folder on the file's way holding `.git`, else the
+    workspace; its own folder counted and the folders holding it (`.worktrees/x`) did not; a folder that could not be
+    looked at held no `.git`; a file named `.git`, in any case, asked; the path a write was held up on was judged as a
+    write; shell commands followed their own switch.
 47. /tmp's switch is a setting, `agents.permissions.tmp`, on by default, read at each question.
 48. The Repos part listing /tmp itself: that workspace's own switches decide, every row of them.
 49. /tmp's folders are covered with or without the Repos part.
 50. Only /tmp, not a Mac's per-user temp folder.
+51. A safety check is the switches' for the four file tools only (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`), in
+    Claude Code's two texts that name the file, read whole, for a file its lists explain however it runs (as named and
+    made plain, names compared as Claude Code compares them), judged as any question about that file; its mods' and
+    plugins' code, one with a link on the way (a `blockedPath`, a sentence after its own) or any other text, one that
+    needs the user, opens on No or rides on an ask rule still goes to a person. A command's, or another tool's, still
+    goes to a person: a host is told only the check's words, and a command's checks are of many kinds (a removal, a
+    `&`, a write to Claude Code's settings).
+52. Home's own dot folders and `Library` stay never covered after "do not exclude dot folders" (call 40).
+53. /tmp's dot folders are covered as its other folders, as a workspace's are.
+54. The tab of a workspace that is home, or holds it, names home's own dot folders and `~/Library` as never covered;
+    the Repos part tells the page which, comparing the paths as listed and where they land, in any case.
+55. Home's own is found by home's path or where it leads; whatever a link among home's own leads to, a link to nothing
+    yet and a listed workspace too (a link without a dot, and not `Library`, is not home's own), and a search reaching
+    it; a file reached by the same names through a link deeper in; in any case (`ſ` as `s`, `ẞ` as `ß` too), composed
+    or not. A link deeper in to plain names, a hard link, and where links lead when home cannot be listed are not
+    looked for (Still open).
+56. Claude Code's folder, where the tab's `CLAUDE_CONFIG_DIR` puts it (from the tab's folder when not absolute, an
+    empty one too; the extension's own environment when the tab says nothing), is never covered, as `~/.claude`.
+57. Home's entries, and where its links lead, are read once per question.
