@@ -4,7 +4,7 @@
 // didn't finish signing in, anything else a failure. It is run by keyCommand's runner. Its stdout is parsed and dropped:
 // never logged, posted to a page or kept. A reason is the helper's last stderr line, masked, or one of the words below.
 // (Design: docs/notes/204-gateway-budget.md, "The company's budget command".)
-const { runHelper, maskReason } = require('./keyCommand');
+const { runHelper, maskReason, unprefix } = require('./keyCommand');
 
 const READ_TIMEOUT_MS = 120000;
 const SIGN_IN_TIMEOUT_MS = 720000;
@@ -71,9 +71,12 @@ const bad = (reason) => ({ ok: false, kind: 'failed', reason });
  * @param {{ signIn?: boolean, env?: object, signal?: AbortSignal, onProgress?: (line: string) => void, timeoutMs?: number }} [o]
  */
 async function runBudgetCommand(argv, { signIn = false, env, signal, onProgress, timeoutMs } = {}) {
+  // only a sign-in the person asked for may open a window: a read never inherits the switch from the window's own environment
+  const base = { ...(env || process.env) };
+  if (signIn) base.WORKS_SIGN_IN = '1'; else delete base.WORKS_SIGN_IN;
   const r = await runHelper(argv, {
     timeoutMs: timeoutMs || (signIn ? SIGN_IN_TIMEOUT_MS : READ_TIMEOUT_MS),
-    env: signIn ? { ...(env || process.env), WORKS_SIGN_IN: '1' } : (env || process.env),
+    env: base,
     signal, onProgress,
   });
   switch (r.end) {
@@ -89,7 +92,7 @@ async function runBudgetCommand(argv, { signIn = false, env, signal, onProgress,
     return reading ? { ok: true, reading } : bad("the budget helper printed something that isn't a budget");
   }
   if (r.code === 2) return { ok: false, kind: 'signIn', reason: '' };
-  const said = maskReason(r.lastErr).replace(/\.+$/, '').trim();
+  const said = maskReason(unprefix(r.lastErr)).replace(/\.+$/, '').trim();
   return bad(said || (r.signal ? `the budget helper was stopped (${r.signal})` : `the budget helper exited with code ${r.code}`));
 }
 

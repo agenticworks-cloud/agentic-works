@@ -298,7 +298,8 @@ These were left to the builder, or followed from the rules above; the plan settl
   "Low." or "Nearly out.", one line per extra, the pending line, when it was read (or the failure), and the click.
   The `—` states end with the click line too, and clicking them opens the usage page.
 - **The old reading's line** is "Couldn't read the gateway budget at 3:12 PM: <reason>. This reading is from
-  2:58 PM.", not "The gateway didn't answer": the reason isn't always the gateway's (the helper may be missing).
+  2:58 PM.", not "The gateway didn't answer": the reason isn't always the gateway's (the helper may be missing). When
+  the reading isn't from today, its date comes with the time ("This reading is from Nov 27, 4:58 PM.").
 - **Money:** a whole-dollar limit shows no cents ("$600"); every other amount shows two decimals.
 - **Dates** show the month and day ("Dec 27, 2:57 PM"), not the subscription's weekday, which is ambiguous a month
   out. Ages read "Read just now." and "Read N minutes (hours, days) ago."

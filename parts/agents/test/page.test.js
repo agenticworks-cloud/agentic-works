@@ -838,6 +838,17 @@ host({ type: 'budget', budget: { ...BV, action: 'signIn', panel: { ...BV.panel, 
 assert.strictEqual(puOf().querySelector('.line.stale').textContent, "The sign-in wasn't completed.");
 [...puOf().querySelectorAll('button')].find((b) => b.textContent === 'Sign in').click(); assert.deepStrictEqual(out.pop(), { type: 'budgetSignIn' });
 $('#m-use').click();
+// a note is the second line; a row's level is its class
+host({ type: 'budget', budget: { ...BV, panel: { ...BV.panel, note: 'Temporary budgets are spent first.', rows: [{ ...BV.panel.rows[0], level: 'warn' }] } } }); $('#m-use').click();
+assert.strictEqual(puOf().querySelectorAll('.line')[1].textContent, 'Temporary budgets are spent first.');
+assert.deepStrictEqual([...puOf().querySelectorAll('table.lim tr')].slice(1).map((r) => r.className), ['warn']);
+$('#m-use').click();
+// the budget is posted to every page: a plain Claude tab ignores it (gwBudget is its only guard)
+host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); host({ type: 'budget', budget: BV });
+{ const n = out.length; $mu.click(); assert.deepStrictEqual(out.slice(n), [], 'no usagePage off the gateway'); }
+assert.ok(shown(puOf()), 'the click opens the panel'); assert.deepStrictEqual(puRows()[1], ['Plan', 'not reported']);
+assert.ok(!puOf().textContent.includes('$600'), 'none of the budget'); $mu.click();
+host({ type: 'tabs', tabs: [with_(A, { gateway: true, gatewayWarn: false, backend: 'gateway', started: true }), B], active: 'a', gateway: Object.assign({}, GW, { exists: true, ok: true }) });
 host({ type: 'budget', budget: null });
 assert.deepStrictEqual([[...$mu.children].map((n) => n.textContent), $mu.title], [['—'], 'Usage through the gateway is not reported here. The line under each answer shows its tokens.']);
 host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0;   // the first click's usagePage is left unpopped above

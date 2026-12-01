@@ -34,7 +34,9 @@ const fake = (...a) => [process.execPath, FAKE, ...a];
   assert.deepStrictEqual(await runBudgetCommand(fake('ok', '{"limit":600}')), { ok: false, kind: 'failed', reason: "the budget helper printed something that isn't a budget" });
   assert.deepStrictEqual(await runBudgetCommand(fake('big')), { ok: false, kind: 'failed', reason: 'the budget helper printed more than a budget' });
   assert.deepStrictEqual(await runBudgetCommand(fake('quiet')), { ok: false, kind: 'failed', reason: 'the budget helper exited with code 3' });
+  assert.deepStrictEqual(await runBudgetCommand(fake('fail', 'example-gateway-budget: the gateway sign-in is in use')), { ok: false, kind: 'failed', reason: 'the gateway sign-in is in use' });
   assert.strictEqual((await runBudgetCommand(fake('env', 'WORKS_SIGN_IN'))).reading.note, 'unset');
+  assert.strictEqual((await runBudgetCommand(fake('env', 'WORKS_SIGN_IN'), { env: { ...process.env, WORKS_SIGN_IN: '1' } })).reading.note, 'unset', 'a read never inherits the sign-in switch');
   assert.strictEqual((await runBudgetCommand(fake('env', 'WORKS_SIGN_IN'), { signIn: true })).reading.note, '1');
   { const ac = new AbortController(); const p = runBudgetCommand(fake('sleep'), { signal: ac.signal }); ac.abort();
     assert.deepStrictEqual(await p, { ok: false, kind: 'cancelled', reason: '' }); }

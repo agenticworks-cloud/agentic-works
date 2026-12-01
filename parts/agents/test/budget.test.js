@@ -44,6 +44,11 @@ assert.ok(pend.italic && pend.title.includes('\nThe gateway is still applying a 
 assert.deepStrictEqual([budgetView(S({ readAt: now - 16 * 60e3 }), O).italic, budgetView(S({ readAt: now - 14 * 60e3 }), O).italic], [true, false]);
 const failed = budgetView(S({ readAt: now - 20 * 60e3, failure: { reason: "the gateway can't be reached (on the VPN?)", at: now - 60e3 } }), O);
 assert.ok(failed.italic && failed.title.includes("\nCouldn't read the gateway budget at 8:38 PM: the gateway can't be reached (on the VPN?). This reading is from 8:19 PM.\n"));
+// an old reading's day: named when it isn't today
+const day3 = budgetView(S({ readAt: now - 3 * 86400e3, failure: { reason: 'the VPN is down', at: now - 60e3 } }), O);
+assert.ok(day3.title.includes('This reading is from Nov 27, 8:39 PM.\n'), day3.title);
+const sameDay = budgetView(S({ readAt: now - 3600e3, failure: { reason: 'the VPN is down', at: now - 60e3 } }), O);
+assert.ok(sameDay.title.includes('This reading is from 7:39 PM.\n'), sameDay.title);
 const first = budgetView(S({ reading: null, readAt: null }), O);
 assert.deepStrictEqual([first.text, first.level, first.italic, first.action, first.title], ['—', 'none', false, 'page', 'Reading the gateway budget…\nClick to open the usage page.']);
 const nothing = budgetView(S({ reading: null, readAt: null, failure: { reason: "the budget helper isn't installed", at: now } }), O);
@@ -60,5 +65,7 @@ assert.strictEqual(ended(null, { reason: "the gateway can't be reached (on the V
 const running = budgetView(S({ signIn: 'running', progress: 'sign in in the window that opens.' }), O);
 assert.deepStrictEqual([running.text, running.level, running.action, running.title], ['signing in…', 'none', 'none', 'Signing in to the gateway: sign in in the window that opens. Closing its window cancels.']);
 assert.strictEqual(budgetView(S({ signIn: 'running' }), O).title, 'Signing in to the gateway. Closing its window cancels.');
+// a needed or running sign-in shows no figures, so no italics, however old the reading
+for (const signIn of ['needed', 'running']) assert.strictEqual(budgetView(S({ signIn, readAt: now - 20 * 60e3 }), O).italic, false, signIn);
 assert.strictEqual(OLD_MS, 900000);
 console.log('budget tests passed');

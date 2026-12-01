@@ -32,7 +32,7 @@ function budgetView(state, o) {
   const needed = signIn === 'needed', running = signIn === 'running';
   const failedNewer = !!(failure && (!r || readAt == null || failure.at > readAt));
   const gone = !!(r && r.resetsAt && new Date(r.resetsAt).getTime() <= now);
-  const italic = !!(r && r.pending) || (r != null && readAt != null && now - readAt > OLD_MS) || failedNewer || gone;
+  const italic = !needed && !running && (!!(r && r.pending) || (r != null && readAt != null && now - readAt > OLD_MS) || failedNewer || gone);
   const action = needed ? 'signIn' : running ? 'none' : usagePage ? 'page' : 'panel';
 
   // the sign-in's latest reason
@@ -98,8 +98,11 @@ function budgetView(state, o) {
   const pendingLine = r.pending ? 'The gateway is still applying a change to your budget, so these figures may be out of date.' : '';
   if (pendingLine) lines.push(pendingLine);
   const readLine = readAt == null ? '' : 'Read ' + ageOf(now - readAt) + '.';
+  // the reading's own time, with its date when it isn't from today
+  const dayOf = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone });
+  const readWhen = readAt == null ? '' : dayOf(readAt) === dayOf(now) ? clock(readAt) : date(readAt);
   const failLine = failedNewer && readAt != null
-    ? "Couldn't read the gateway budget at " + clock(failure.at) + ': ' + String(failure.reason).replace(/\.+$/, '') + '. This reading is from ' + clock(readAt) + '.' : '';
+    ? "Couldn't read the gateway budget at " + clock(failure.at) + ': ' + String(failure.reason).replace(/\.+$/, '') + '. This reading is from ' + readWhen + '.' : '';
   lines.push(failLine || readLine);
   lines.push(click);
 

@@ -29,6 +29,9 @@ function maskReason(line) {
   return s.length > MAX_REASON ? s.slice(0, MAX_REASON - 1) + '…' : s;
 }
 
+/** A stderr line without its leading `name: ` (the helper's own name), for the reason that follows it. */
+const unprefix = (line) => String(line || '').replace(/^\s*[A-Za-z0-9._-]+:\s+(?=\S)/, '');
+
 /** The last non-empty line of stderr. */
 function lastLine(stderr) {
   const lines = String(stderr || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -114,7 +117,7 @@ function runHelper(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drain
       const lines = (partial + text).split(/\r?\n/);
       partial = lines.pop().slice(-MAX_STDERR);
       for (const l of lines) {
-        const line = maskReason(l.replace(/^\s*[A-Za-z0-9._-]+:\s+(?=\S)/, ''));
+        const line = maskReason(unprefix(l));
         if (line && !done) { try { onProgress(line); } catch (_) { /* the page's trouble, not the run's */ } }
       }
     });
@@ -157,4 +160,4 @@ async function runKeyCommand(argv, o = {}) {
   return failed(r.lastErr || (r.signal ? `the key helper was stopped (${r.signal}).` : `the key helper exited with code ${r.code}.`));
 }
 
-module.exports = { runKeyCommand, runHelper, maskReason, TIMEOUT_MS, TEXT, PREFIX };
+module.exports = { runKeyCommand, runHelper, maskReason, unprefix, TIMEOUT_MS, TEXT, PREFIX };
