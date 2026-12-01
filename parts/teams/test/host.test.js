@@ -115,7 +115,7 @@ function start(world, o = {}) {
   ui.config['teams.signIn.clientId'] = o.clientId || '';
   ui.config['teams.signIn.tenant'] = o.tenant || '';
   const sec = o.secrets || secrets();
-  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs });
+  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, chatEveryMs: o.chatEveryMs });
   const h = { api, fetch, dir, context, watched, world, secrets: sec };
   running.push(h);
   return h;
@@ -2289,3 +2289,39 @@ for (const method of ['auto', 'tokenFile']) {
     assert.ok(h.api);
   });
 }
+
+// ---- Open chat (design note 111)
+test('open chat: init says whether Perch can; the message opens it with the chat spec; a note says where it is', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const specs = []; let answer = { result: 'opened' };
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return answer; };
+  try {
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT);
+    assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').chat, true);
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.strictEqual(specs.length, 1);
+    assert.deepStrictEqual([specs[0].key, specs[0].name, specs[0].tooltip], [`teams:chat:${PLAT}`, 'Design Team Chat', 'Design Team Chat: Sean Ahn, Ben Carter']);
+    assert.ok(!('dir' in specs[0]));
+    assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'chatNote'), []);
+    answer = { result: 'elsewhere', window: 'acme' };
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'chatNote'), [{ type: 'chatNote', text: 'Its chat is open in the acme window.' }]);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test('open chat: a channel tab sends the channel spec; a late command is found by the re-check', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  delete ui.commands['perch.openItemChat'];
+  const specs = [];
+  try {
+    const h = start(channelWorld(), { chatEveryMs: 10 }); ui.resolveSidebar(); await settle();
+    const panel = await openChannel(h);
+    assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').chat, false);
+    ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened' }; };
+    await settle();
+    assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'chat'), [{ type: 'chat', chat: true }]);
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual([specs[0].key, specs[0].name, specs[0].tooltip], [`teams:channel:${TEAM}/${CHAN}`, 'chirp-test', 'Product Team › chirp-test']);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});

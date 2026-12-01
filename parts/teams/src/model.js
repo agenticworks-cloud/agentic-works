@@ -20,6 +20,24 @@ function chatName(chat, meId) {
   return o.length > 3 ? `${names.join(', ')}, +${o.length - 3}` : names.join(', ');
 }
 
+/** A tab name of at most `max` characters: cut at a word and ended with an ellipsis; a short text is unchanged. */
+function shortName(text, max = 24) {
+  const s = String(text == null ? '' : text).trim();
+  if (s.length <= max) return s;
+  let cut = s.slice(0, max - 1);
+  // mid-word: back to the last space, unless the text is one long word
+  if (s[max - 1] !== ' ' && cut.includes(' ')) cut = cut.slice(0, cut.lastIndexOf(' '));
+  return cut.trimEnd() + '…';
+}
+
+/** The short name of a chat for its Claude tab (design note 111): the topic shortened, or the first names, `Ana +2`. */
+function chatTabName(chat, meId) {
+  if (chat.topic) return shortName(chat.topic);
+  const o = others(chat, meId);
+  if (!o.length) return '(you)';
+  return o.length === 1 || chat.chatType === 'oneOnOne' ? first(o[0].displayName) : `${first(o[0].displayName)} +${o.length - 1}`;
+}
+
 /** The last message is someone else's and newer than Sean's read time. */
 function isUnread(chat, meId) {
   const last = chat.lastMessagePreview;
@@ -68,4 +86,4 @@ function chatRow(chat, meId, { mention = false, unreadCount: count = null } = {}
   return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId), tooltip: tooltipText(chat, meId), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null };
 }
 
-module.exports = { chatName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, PREVIEW_CHARS };
+module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, PREVIEW_CHARS };
