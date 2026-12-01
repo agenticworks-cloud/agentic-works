@@ -255,12 +255,12 @@ The sign-in that can't be renewed unseen:
 - **The footer:** the meter's gateway branch draws the reading instead of `—`, and a click on it asks the host for
   the usage page. The panel's gateway rows show the budget and its extras, and its refresh button is shown when
   there's a budget command.
-- **Tests** (company "Example Co", example.com addresses, a fake helper in
-  `test/fixtures/fakeBudgetCommand.js`): the validation; the object's rules; the text, color and
-  italics of each state in the table, with and without extras; the schedule (nothing without a gateway tab; one run at a time; the waits after
-  failures; none while the key helper runs; Get a key stopping a reading); the exit codes of both ways, and a
-  sign-in's failures going back to `sign in`; what a click on the reading does (the usage page; the panel without
-  one; a sign-in in the sign-in states); that the helper's stdout is never logged.
+- **Tests** (company "Example Co", example.com addresses, a fake helper in `test/fixtures/fakeBudgetCommand.js`):
+  the validation; the object's rules; the text, color and italics of each state in the table, with and without
+  extras; the schedule (nothing without a gateway tab; one run at a time; the waits after failures; none while the
+  key helper runs; Get a key stopping a reading); the exit codes of both ways, and a sign-in's failures going back
+  to `sign in`; what a click on the reading does (the usage page; the panel without one; a sign-in in the sign-in
+  states); that the helper's stdout is never logged.
 
 ## Decided
 
@@ -418,11 +418,11 @@ Branch `works2`. There is no pull request: Sean merges the branch himself. The p
 - The page test's block gained two lines: closing the usage panel an earlier block leaves open on tab a (else the
   first panel click toggles it shut), and clearing the recorded messages after the block (its clicks leave a
   `usagePage` message that a later assertion counts).
-- The final fix wave carried five items from the whole-branch review: a helper's environment can't turn a
-  reading into a sign-in window (an exported `WORKS_SIGN_IN` is overwritten, so the anti-goal of no unattended window
+- The final fix wave carried five items from the whole-branch review: a helper's environment can't turn a reading
+  into a sign-in window (an exported `WORKS_SIGN_IN` is overwritten, so the anti-goal of no unattended window
   holds); a reading that is days old doesn't look newer than a failure (the failure line's date wording changed in
-  the same commit); and the review's two "before merge" items: the italic `sign in` and `signing in…` states, and page tests of the
-  gateway-tab guard, the note line and a row's level.
+  the same commit); and the review's two "before merge" items: the italic `sign in` and `signing in…` states, and
+  page tests of the gateway-tab guard, the note line and a row's level.
 - The key command's reasons keep the helper's name in front. This is outside this note's scope, and the name the
   company uses (18 characters) survives masking.
 - The review's items set aside, each a small follow-up of its own if it matters: polling while the window has focus
