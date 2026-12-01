@@ -286,6 +286,16 @@ thousand entries are shown; a note says how many earlier ones are not.
 Until the record has been read, or if it cannot be, the tab says the
 earlier transcript is not shown. No tokens are spent on any of this.
 
+A Claude session's record is looked up from the tab's folder, and from
+every project folder when it is not found there (`claudeWhere` in
+`src/sessionStore.js`). Claude Code moves a session's record into a
+worktree's own project folder when the session enters a worktree, and
+the Agent SDK finds a session from a folder only among that folder's
+records and its repository's worktrees'. The transcript, the title, a
+rename, a fork and a delete all look the record up this way
+(2026-12-01: Agentic Works'
+[note 103](../../../../docs/notes/103-perch.md#moved)).
+
 A tab's name is saved with the tab and also written to the agent's own
 record of the session (`renameSession` for Claude; a line appended to
 `~/.codex/session_index.jsonl` for Codex), so the vendors' own clients

@@ -173,6 +173,37 @@ function rollout(home, day, id, lines, mtime) {
   assert.deepStrictEqual(asked, [['c-1', { dir: '/w', includeSystemMessages: true }]], 'with the system records too: where Claude Code\'s notices were said');
   assert.deepStrictEqual(await S.loadTranscript('claude', '', { sdk: reader }), { events: [], earlier: 0, phase: null });
   await assert.rejects(S.loadTranscript('claude', 'c-1', { sdk: { getSessionMessages: async () => { throw new Error('unreadable'); } } }), /unreadable/);
+  // a session that has moved into a worktree. Claude Code moves a session's record into the worktree's own project folder
+  // when the session enters one (EnterWorktree). The Agent SDK finds a session from a folder only in that folder's records
+  // (and its repository's worktrees'), and from no folder in all of them, as this stand-in does. Asked from the folder the
+  // session began in, a tab's, it is found all the same; a session found from the tab's folder is still asked from there.
+  {
+    const kept = { 'c-moved': '/u/repo/.claude/worktrees/wt', 'c-home': '/u' };   // session -> the folder its record is under
+    const found = (id, o) => !!kept[id] && (!o || !o.dir || o.dir === kept[id]);
+    const said = [];
+    const missing = (id) => { throw new Error(`Session ${id} not found`); };
+    const moved = {
+      getSessionMessages: async (id, o) => { said.push(['messages', id, o]); return found(id, o) ? [U('hi ' + id), A([{ type: 'text', text: 'hello' }])] : []; },
+      getSessionInfo: async (id, o) => { said.push(['info', id, o]); return found(id, o) ? { sessionId: id, customTitle: 'log/telemetry' } : undefined; },
+      renameSession: async (id, title, o) => { said.push(['rename', id, o]); if (!found(id, o)) missing(id); },
+      forkSession: async (id, o) => { said.push(['fork', id, o]); if (!found(id, o)) missing(id); return { sessionId: 'c-fork' }; },
+      deleteSession: async (id, o) => { said.push(['delete', id, o]); if (!found(id, o)) missing(id); },
+    };
+    const noClaude = path.join(home, 'no-claude');
+    for (const id of ['c-moved', 'c-home']) {
+      assert.deepStrictEqual((await S.loadTranscript('claude', id, { dir: '/u', sdk: moved, claudeDir: noClaude })).events, [{ kind: 'user', text: 'hi ' + id, queued: false }, { kind: 'text', text: 'hello' }], id + ': its transcript, asked from the tab\'s folder');
+      assert.deepStrictEqual(await S.titleOf('claude', id, { dir: '/u', sdk: moved }), { title: 'log/telemetry', named: true }, id + ': its title');
+      assert.strictEqual(await S.renameSession('claude', id, 'telemetry', { dir: '/u', sdk: moved }), 'telemetry', id + ': renamed');
+      assert.deepStrictEqual(await S.forkSession('claude', id, { dir: '/u', sdk: moved }), { id: 'c-fork', title: '' }, id + ': forked');
+      await S.deleteSession('claude', id, { dir: '/u', sdk: moved });
+    }
+    const asks = (verb, id) => said.filter((c) => c[0] === verb && c[1] === id).map((c) => c[2] && c[2].dir);
+    assert.deepStrictEqual(['messages', 'rename', 'fork', 'delete'].map((v) => asks(v, 'c-home')), [['/u'], ['/u'], ['/u'], ['/u']], 'found from the tab\'s folder: asked from there, once');
+    assert.deepStrictEqual(['rename', 'fork', 'delete'].map((v) => asks(v, 'c-moved')), [[undefined], [undefined], [undefined]], 'moved: what changes it is asked once, from no folder');
+    assert.deepStrictEqual((await S.loadTranscript('claude', 'c-gone', { dir: '/u', sdk: moved, claudeDir: noClaude })).events, [], 'no record anywhere: nothing, as before');
+    assert.strictEqual(await S.titleOf('claude', 'c-gone', { dir: '/u', sdk: moved }), null);
+    await assert.rejects(S.renameSession('claude', 'c-gone', 'x', { dir: '/u', sdk: moved }), /not found/, 'no record anywhere: the SDK\'s own failure');
+  }
   // phase found beyond the shown transcript: the phase is the whole record's, read before the cut
   {
     const many = [A([{ type: 'tool_use', id: 'sk', name: 'Skill', input: { skill: 'x:writing-plans' } }]), U([{ type: 'tool_result', tool_use_id: 'sk', content: 'Launching skill', is_error: false }])];

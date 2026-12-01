@@ -1,8 +1,8 @@
 # 103 — Perch: changes from 2026-11-28
 
-Built, 2026-11-28, on a branch cut from 1.1.11. The last change, a card Claude Code takes back, was built on
-2026-12-01 on `fix/dropped-card`, cut from 1.1.27; released in 1.1.28. Perch is the Agents part, `parts/agents`. Its
-design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
+Built, 2026-11-28, on a branch cut from 1.1.11. Two changes came on 2026-12-01: a card Claude Code takes back, built
+on `fix/dropped-card`, cut from 1.1.27 and released in 1.1.28; and a session that moved into a worktree, built on
+`fix/relocated-session`, cut from 1.1.28. Perch is the Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
 before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
 was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
 [104](104-gannet.md).
@@ -14,6 +14,7 @@ was asked, what was built and why, what was measured, and what is still open. Ga
 | [A link to an image or a PDF opens](#links) | "clicking preview link does not work" | `openTarget` in `src/extension.js` |
 | [A file shown rendered is the active file](#rendered) | Not for itself: it follows from "i want it to show up as mark up by default" | `watchEditors`, `ideContext` in `src/extension.js` |
 | [A card Claude Code takes back is settled](#taken) | 2026-12-01: "why do i have dot in the tab title? the session has no question to answer" | `_ask` in `src/claudeAgent.js`, `takeBack` in `src/extension.js`, `taken_back` in `src/webview.js` |
+| [A session that moved into a worktree loads after a restart](#moved) | 2026-12-01: "when the sessin name has slash, it does not load up properly on restart of works" | `claudeWhere` in `src/sessionStore.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
@@ -216,6 +217,42 @@ the block that begins "a card Claude Code takes back", where the editor tab's ti
 instead of ending the file quietly, as an await that never settles would. `test/page.test.js`: the permission card
 and the question each taken back.
 
+<a id="moved"></a>
+
+## A session that moved into a worktree loads after a restart
+
+Asked *(Sean, 2026-12-01)*: "when the sessin name has slash, it does not load up properly on restart of works". After
+a restart, his tab "log/telemetry" showed only the note that its earlier transcript is not shown.
+
+**What was wrong.** Not the slash. That session had entered a worktree (`EnterWorktree`), and when a session enters
+one, Claude Code moves its record into the worktree's own project folder: the record then says `relocated`, and
+`worktree-state` names the folders. The tab asked for the record from its own folder, which was the window's, and the
+Agent SDK finds a session from a folder only among that folder's records and its repository's worktrees'. The
+window's folder is not that repository, so the SDK found nothing. The window's five other tabs with a record had
+never entered a worktree, and all of them loaded. The slash happened to be on the one tab that had.
+
+The same lookup also served the title read from the record, a rename, a fork and a delete, and the transcript that
+goes with a switch to Codex. The conversation itself was not lost: Claude Code finds a session by its id from any
+folder when it resumes it, and goes back into the worktree (seen in the sandbox below).
+
+**What was built.** `claudeWhere` in `src/sessionStore.js`. The tab's folder is kept when the SDK finds the session
+from it, as Claude Code looks there first too; otherwise the SDK is asked from no folder, and looks in every project
+folder. The transcript, the title, rename, fork and delete all go through it. Perch's own readers of the record's
+file, for the phase and for Claude Code's notices, already looked in every project folder.
+
+**Measured.** 2026-12-01.
+
+| Where | What came |
+| --- | --- |
+| The machine where it was seen, through the Agent SDK the installed Perch carries | From the window's folder, none of the session's 1510 messages; from no folder, or from the repository's folder, all 1510 |
+| A sandbox on Claude Code 2.1.321 (Agent SDK 0.3.321), Haiku: a session started in a plain folder, went into a repository and entered a worktree | Its record moved to the worktree's project folder, and nothing of it was left in the first. Resumed from the plain folder, the session went on, back in the worktree |
+| The same session, from the plain folder, through `src/sessionStore.js` | Before: no events, no title, and a rename failed ("not found in project directory"). After: 10 events, the title, and rename, fork and delete went through |
+
+**Tests.** `test/sessionStore.test.js`, the block that begins "a session that has moved into a worktree". Its
+stand-in for the SDK finds a session from a folder only under that folder. A moved session's transcript, title,
+rename, fork and delete are found from the tab's folder, and a session found from the tab's folder is still asked from
+there. Without `claudeWhere`, the moved session's transcript comes back empty.
+
 <a id="stop"></a>
 
 ## What Stop stops
@@ -243,6 +280,8 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
 | **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
 | **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
 | **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
+| **A session that moved into a worktree is not in its folder's list of past sessions** | The list is the folder's records and its repository's worktrees', as the Agent SDK gives it, and as Claude Code's own list has it. The session [above](#moved) is listed from the repository's folder only (2026-12-01). An open tab on it is not affected |
+| **A restarted tab on a moved session has not run in a VS Code window** | The lookup ran against the real Agent SDK and Claude Code's real records, from the folder a tab asks from, but not through a reloaded window |
 
 ## Verification
 
@@ -250,6 +289,8 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
 - The runs under [Measured](#no) and [What Stop stops](#stop), and the record under [Seen in a window](#rendered).
 - 2026-12-01, for a card taken back: the same two in `parts/agents`, and `make test` at the root, pass; the runs are
   under [its own Measured](#taken).
+- 2026-12-01, for a session that moved into a worktree: the same, on the branch cut from 1.1.28; the runs are under
+  [its Measured](#moved).
 
 ## Where the rest is
 
@@ -257,8 +298,9 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
   [107](../../parts/agents/docs/notes/104-architecture.md#n107) and
   [108](../../parts/agents/docs/notes/104-architecture.md#n108). Perch's own notes were changed only where they
   would otherwise be wrong: there, the `stop`, `permission` and `question` rows, new `open` and `taken_back` rows,
-  a sentence on the dock and the Claude agent's Stop, and a bullet under *IDE context*; the tab's sketch in
+  a sentence on the dock and the Claude agent's Stop, a bullet under *IDE context*, and a paragraph under
+  *Persistence*; the tab's sketch in
   [note 401](../../parts/agents/docs/notes/401-perch-tab-ui.md); and a row of open work in
   [note 116](../../parts/agents/docs/notes/114-quality-and-open-work.md#n116).
 - How to use it: [parts/agents/README.md](../../parts/agents/README.md), *Permissions*, *Queueing* and
-  *IDE context*, and the tab's `●` under *Where tabs live*.
+  *IDE context*, the tab's `●` under *Where tabs live*, and *Sessions across reloads*.
