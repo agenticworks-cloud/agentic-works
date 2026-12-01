@@ -524,6 +524,36 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       fs.mkdirSync(path.join(wsN, 'plain'));
       await view._send({ type: 'checkName', path: wsN, name: 'plain' });
       assert.deepStrictEqual(view._posted.at(-1), { type: 'nameCheck', path: wsN, name: 'plain', message: 'plain exists: it will be put under an owner', error: false });
+      // 2026-12-01: the folders already there, listed under the name box; a clone picked from them goes back into
+      // Recent when it isn't shown there, and stays where it is when it is; one under an owner, or a plain one, is left
+      // to the name box (Sean: "if an existing folder is chosen and if the folder is not already pinned, pin it")
+      {
+        await view._send({ type: 'listFolders', path: wsN });
+        assert.deepStrictEqual(view._posted.at(-1).items.map((f) => [f.name, f.kind, f.full || f.owner || null]),
+          [['cloned', 'clone', 'seanahn/perch'], ['inplace', 'recorded', 'co-e'], ['newthing', 'recorded', 'co-e'], ['old', 'recorded', 'seanahn'], ['plain', 'plain', null]]);
+        const who = st.tree.listedBy('seanahn/perch').login;
+        const recentOf = () => (c.globalState.get('gannet.recent') || {})[who] || [];
+        await vscode.commands.executeCommand('gannet.removeFromRecent', { kind: 'repo', place: 'recent', account: { login: who }, repo: { fullName: 'seanahn/perch' } });
+        assert.strictEqual(await st.tree.inRecent(who, 'seanahn/perch'), false, 'taken out of Recent');
+        await view._send({ type: 'ws', act: 'pin', path: wsN, name: 'cloned' });
+        assert.strictEqual(await st.tree.inRecent(who, 'seanahn/perch'), true, 'pinned again');
+        assert.strictEqual(recentOf()[0], 'seanahn/perch');
+        await vscode.commands.executeCommand('gannet.addToRecent', { kind: 'repo', place: 'all', account: { login: who }, repo: { fullName: 'co-e/hub' } });
+        await view._send({ type: 'ws', act: 'pin', path: wsN, name: 'cloned' });
+        assert.deepStrictEqual(recentOf().slice(0, 2), ['co-e/hub', 'seanahn/perch'], 'in Recent already: left where it is');
+        const kept = JSON.stringify(c.globalState.get('gannet.recent'));
+        for (const name of ['plain', 'old']) await view._send({ type: 'ws', act: 'pin', path: wsN, name });
+        assert.strictEqual(JSON.stringify(c.globalState.get('gannet.recent')), kept, 'a plain folder, or one under an owner: nothing');
+        // a clone of a repo no account lists: says so, pins nothing
+        fs.mkdirSync(path.join(wsN, 'stray', '.git'), { recursive: true });
+        fs.writeFileSync(path.join(wsN, 'stray', '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/nobody/stray.git\n');
+        const nInfo = rec.messages.length;
+        await view._send({ type: 'ws', act: 'pin', path: wsN, name: 'stray' });
+        assert.strictEqual(rec.messages.length, nInfo + 1);
+        assert.ok(JSON.stringify(rec.messages.at(-1)).includes('stray is a clone of nobody/stray, which none of your accounts lists'), JSON.stringify(rec.messages.at(-1)));
+        assert.strictEqual(JSON.stringify(c.globalState.get('gannet.recent')), kept);
+        fs.rmSync(path.join(wsN, 'stray'), { recursive: true, force: true });
+      }
       await vscode.commands.executeCommand('gannet.forgetNewFolder', { kind: 'newFolder', owner: 'co-e', account: { login: 'seanahn' }, rec: { path: path.join(wsN, 'inplace') } });
       // Move to Owner… (picked, or dropped on a row) and Forget
       const node = { kind: 'newFolder', owner: 'co-e', account: { login: 'seanahn' }, rec: nf()[0], pending: null };
@@ -558,6 +588,69 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual(st.local.checkoutsOf('seanahn/later').length, 0);
       await vscode.commands.executeCommand('gannet.refresh');
       assert.strictEqual(st.local.checkoutsOf('seanahn/later').length, 1);
+      // 2026-12-01: Delete… on a workspace's tree, and on a workspace (Sean: "there's no way to delete the isec folder or a
+      // folder under isec folder"; "we prob need a confirmation dialog for the deletion act regardless")
+      {
+        const asked = () => rec.messages.filter((m) => m.level === 'warning' && /^Delete /.test(m.msg));
+        const errsNow = () => rec.messages.filter((m) => m.level === 'error').length;
+        const say = (answer) => { opts.pick = (msg) => (/^Delete /.test(msg) ? answer : undefined); };
+        const junk = path.join(wsN, 'junk');
+        sh('git init -q junk && git -C junk -c user.name=t -c user.email=t@t commit -q --allow-empty -m one', wsN);
+        fs.writeFileSync(path.join(junk, 'draft.md'), 'x');
+        // refused, asking nothing: the home folder, a folder outside every workspace, one not there, no path
+        let e0 = errsNow(), a0 = asked().length;
+        for (const p of [hN, tmp, path.join(wsN, 'nope')]) await vscode.commands.executeCommand('gannet.delete', { path: p });
+        await vscode.commands.executeCommand('gannet.delete', {});
+        assert.deepStrictEqual([errsNow() - e0, asked().length - a0], [4, 0]);
+        assert.ok(fs.existsSync(hN) && fs.existsSync(tmp));
+        // always asked, in a modal; Cancel deletes nothing
+        say(undefined);
+        await vscode.commands.executeCommand('gannet.delete', { path: junk });
+        const box = asked().at(-1);
+        assert.strictEqual(box.msg, 'Delete ~/github/junk?');
+        assert.strictEqual(box.items[0].modal, true);
+        assert.deepStrictEqual(box.items.slice(1), ['Delete']);
+        assert.match(box.items[0].detail, /It goes to the Trash\./);
+        assert.match(box.items[0].detail, /⚠ It holds work that is on no remote: ~\/github\/junk has 1 changed file and 1 unpushed commit\./);
+        assert.ok(fs.existsSync(junk), 'Cancel: still there');
+        // the Trash refusing it: an error, and no deleting for good instead
+        say('Delete'); opts.trashFails = true; e0 = errsNow();
+        await vscode.commands.executeCommand('gannet.delete', { path: junk });
+        assert.strictEqual(errsNow(), e0 + 1);
+        assert.ok(fs.existsSync(junk), 'still there');
+        opts.trashFails = false;
+        // Delete, on a laptop: to the Trash; a window folder that was in it leaves the window
+        opts.folders = [path.join(tmp, 'ws'), path.join(junk)];
+        const t0 = (rec.trashed || []).length;
+        await vscode.commands.executeCommand('gannet.delete', { path: junk });
+        assert.deepStrictEqual(rec.trashed.slice(t0), [{ path: junk, opts: { recursive: true, useTrash: true } }]);
+        assert.ok(!fs.existsSync(junk));
+        assert.deepStrictEqual(opts.folders, [path.join(tmp, 'ws')], 'its window folder went with it');
+        // a right-click on its row in the sidebar names the row: the node it stands for
+        fs.writeFileSync(path.join(wsN, 'scratch.txt'), 'x');
+        const view = vscode._resolveView('gannet.main');
+        await view._send({ type: 'expand', id: 'w:' + wsN });
+        const row = view._posted.at(-1).rows.find((r) => r.label === 'scratch.txt');
+        assert.strictEqual(row.contextValue, 'ws-file');
+        const clone = view._posted.at(-1).rows.find((r) => r.label === 'later');
+        assert.deepStrictEqual([clone.icon.id, clone.description, clone.contextValue], ['github-alt', 'seanahn/later', 'ws-dir'], 'a clone: the cat and its repo');
+        opts.remoteName = 'ssh-remote';   // in a remote window: for good, as the box says; no Trash to send it to
+        await vscode.commands.executeCommand('gannet.delete', { nodeId: row.id });
+        assert.match(asked().at(-1).items[0].detail, /It is deleted for good: this window runs on /);
+        assert.ok(!fs.existsSync(path.join(wsN, 'scratch.txt')));
+        assert.strictEqual(rec.trashed.length, t0 + 1, 'not through the Trash');
+        opts.remoteName = undefined;
+        // a workspace itself: deleted, and off the list
+        const isec = path.join(hN, 'isec');
+        fs.mkdirSync(path.join(isec, 'old'), { recursive: true });
+        await st.workspaces.add(isec);
+        await vscode.commands.executeCommand('gannet.delete', { path: isec });
+        assert.match(asked().at(-1).items[0].detail, /~\/isec is also taken off the Workspaces list\./);
+        assert.ok(!fs.existsSync(isec));
+        assert.ok(!st.workspaces.list().includes(isec), 'off the list');
+        assert.ok(st.workspaces.list().includes(wsN));
+        opts.pick = undefined;
+      }
       opts.inputBox = undefined; opts.quickPick = undefined; opts.folders = [path.join(tmp, 'ws')];
       await ext.deactivate();
     }

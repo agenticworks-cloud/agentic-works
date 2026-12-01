@@ -444,6 +444,11 @@
         "category": "Repos"
       },
       {
+        "command": "gannet.delete",
+        "title": "Delete…",
+        "category": "Repos"
+      },
+      {
         "command": "gannet.showOwner",
         "title": "Show Owner",
         "category": "Repos"
@@ -869,6 +874,10 @@
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
         },
         {
+          "command": "gannet.delete",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
           "command": "gannet.showOwner",
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
         },
@@ -1239,6 +1248,11 @@
           "command": "gannet.showAccount",
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-account)",
           "group": "1_account@1"
+        },
+        {
+          "command": "gannet.delete",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^ws-(dir|file)$/)",
+          "group": "9_delete@1"
         }
       ]
     },

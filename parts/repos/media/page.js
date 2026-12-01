@@ -10,6 +10,7 @@
   const svg = (body, fill) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="${fill ? 'currentColor' : 'none'}" stroke="${fill ? 'none' : 'currentColor'}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   // a codicon glyph, `d` on VS Code's 16-unit grid, drawn at about 14 px in its 16 px box: an 18-unit view of it,
   // centred on (cx, cy), the middle of the glyph's own outline
+  const FOLDER_ROWS = 10;   // the folders listed under the name box at most; typing narrows them
   const glyph = (d, cx = 8, cy = 8) => `<svg viewBox="${cx - 9} ${cy - 9} 18 18" width="16" height="16" fill="currentColor"><path d="${d}"/></svg>`;
   // the cat: github-alt from @vscode/codicons (© Microsoft, CC BY 4.0), without the circle; padded to draw ~13 px
   const CAT_D = 'M21.035 5.257c.91 1.092 1.364 2.366 1.364 3.822 0 5.277-3.002 6.824-5.823 7.279.364.637.455 1.365.455 2.093v3.73c0 .455-.273.728-.637.728a.718.718 0 0 1-.728-.728v-3.73a2.497 2.497 0 0 0-.728-2.093l.455-1.183c2.821-.364 5.733-1.274 5.733-6.187 0-1.183-.455-2.275-1.274-3.185l-.182-.727a4.04 4.04 0 0 0 .09-2.73c-.454.09-1.364.273-2.91 1.365l-.547.09a13.307 13.307 0 0 0-6.55 0l-.547-.09C7.57 2.71 6.66 2.437 6.204 2.437c-.273.91-.273 1.91.09 2.73l-.181.727c-.91.91-1.365 2.093-1.365 3.185 0 4.822 2.73 5.823 5.732 6.187l.364 1.183c-.546.546-.819 1.274-.728 2.002v3.821a.718.718 0 0 1-.728.728.718.718 0 0 1-.728-.728V20.18c-3.002.637-4.185-.91-5.095-2.092-.455-.546-.819-1.001-1.274-1.092-.09-.091-.364-.455-.273-.819.091-.364.455-.637.82-.455.91.182 1.455.91 2 1.547.82 1.092 1.639 2.092 4.095 1.547v-.364c-.09-.728.091-1.456.455-2.093-2.73-.546-5.914-2.093-5.914-7.279 0-1.456.455-2.73 1.365-3.822-.273-1.273-.182-2.638.273-3.73l.455-.364C5.749 1.073 7.023.8 9.66 2.437a13.673 13.673 0 0 1 6.642 0C18.851.708 20.216.98 20.398 1.072l.455.364c.455 1.274.546 2.548.182 3.821z';
@@ -42,6 +43,8 @@
     unpin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>'),
     // a repo's tab: a small window, a box with a bar under its top edge
     panel: svg('<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 5.5h12"/>'),
+    // Delete…: a bin, as Explorer's
+    trash: svg('<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v5M9.2 6.5v5"/>'),
   };
   // All repos: two of the codicon cats, one behind and above the other
   ICONS.repos = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">${CAT('9.5 1')}${CAT('0 9.5')}</svg>`;
@@ -79,7 +82,8 @@
   })[placeOf(id)] || '';
 
   /** features: what the host says the page may draw beyond the rows; `prs`, whether the PRs part is on: the repo line's button is titled PRs and Commits, or Commits when `prs` is false. */
-  function rowHtml(row, depth, { open = false, loading = false, focused = false } = {}, features = {}) {
+  /** `base`: the indent before depth 0's arrow; a workspace's rows start under the workspace's own arrow. */
+  function rowHtml(row, depth, { open = false, loading = false, focused = false, base = 4 } = {}, features = {}) {
     const panelButton = `<button class="act" data-act="panel" title="${features.prs === false ? 'Commits' : 'PRs and Commits'}">${ICONS.panel}</button>`;
     const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
@@ -89,36 +93,94 @@
       + `${row.hasChildren ? ` aria-expanded="${open}"` : ''} data-vscode-context='${ctx}' title="${esc(row.tooltip || '')}"`
       + (row.contextValue === 'newfolder' || placeOf(row.id) ? ' draggable="true"' : '')
       + (OWNER.test(row.contextValue || '') || row.contextValue === 'group-all' ? ' data-drop="1"' : '')
-      + ` style="padding-left: ${depth * 8 + 4}px">`
+      + ` style="padding-left: ${depth * 8 + base}px">`
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`
       + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
       // the eye says what the row is, as the PRs panel's: open on one shown (a click hides it), closed on one hidden
       + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS['eye-closed']}</button></span>` : '')
       + (row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS.eye}</button></span>` : '')
+      // a folder or file in a workspace's tree: Delete…, which asks first (Sean, 2026-12-01)
+      + (/^ws-(dir|file)$/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="delete" title="Delete…">${ICONS.trash}</button></span>` : '')
       + '</div>';
   }
 
+  /**
+   * The folders listed under the name box (Sean, 2026-12-01: "show the list of folder and allow entering new folder"):
+   * those whose name holds what is typed, any case; the one named exactly first, then those it starts, then the rest,
+   * each in the host's order; at most `max`, and how many more there are. `exact` is the folder named exactly, or null.
+   */
+  function folderMatches(folders, name, max = FOLDER_ROWS) {
+    const typed = String(name || ''), q = typed.toLowerCase();
+    const hits = (folders || []).filter((f) => f.name.toLowerCase().includes(q));
+    const exact = hits.find((f) => f.name === typed) || null;
+    const starts = hits.filter((f) => f !== exact && f.name.toLowerCase().startsWith(q));
+    const list = [...(exact ? [exact] : []), ...starts, ...hits.filter((f) => f !== exact && !starts.includes(f))];
+    return { shown: list.slice(0, max), more: Math.max(0, list.length - max), exact };
+  }
+
+  /** What picking a folder already there does, said under the box when the name typed is that folder's. */
+  const folderHint = (f) => (f.kind === 'clone' ? `${f.name} is a clone of ${f.full}: Enter adds it to Recent if it isn't there`
+    : f.kind === 'recorded' ? `${f.name} is under ${f.owner} already`
+      : `${f.name} exists: it will be put under an owner`);
+
   /** The workspace panel: one row per directory with New Folder… always shown and its hover buttons, then Add Workspace…. While a new folder is
-   *  being named, its name box (and the check's message) sits under that directory's row, as Explorer's does. */
-  function workspacesHtml(items, naming = null, features = {}) {
+   *  being named, its name box (and the check's message) sits under that directory's row, as Explorer's does, and under it the folders already
+   *  in the directory, to pick one instead. */
+  const WS = 'w:';   // a workspace directory's tree is under the row id w:<path>
+  /**
+   * `tree`: each workspace's own tree (Sean, 2026-12-01: "each workspace, we can make it as tree structure? by default
+   * collapsed?"): `open`, the open row ids (a workspace's is w:<path>); `kids`, rows by parent id; `loading`.
+   */
+  function workspacesHtml(items, naming = null, features = {}, tree = null) {
+    const t = tree || { open: new Set(), kids: new Map(), loading: new Set() };
     const picking = naming && naming.step === 'owner';
     const choices = () => (naming.owners == null ? '<div class="hint info">Loading owners…</div>'
       : !naming.owners.length ? '<div class="hint error">No GitHub owner to put it under: add an account first.</div>'
       : `<div class="hint info">Put ${esc(naming.name)} under…</div>` + naming.owners.map((o, i) => `<div class="ws pick${i === naming.sel ? ' sel' : ''}" data-i="${i}">`
         + `<span class="lic">${o.description ? ICONS.organization : ICONS.account}</span><span class="label">${esc(o.owner)}</span>${o.description ? `<span class="desc">${esc(o.description)}</span>` : ''}</div>`).join(''));
+    // the folders already there: a clone with the cat and its repo, one under an owner with the dim cat, a plain folder
+    const folderRow = (f, i) => `<div class="ws pick folder${i === naming.fsel ? ' sel' : ''}" data-f="${i}" title="${esc(f.name)}">`
+      + (f.kind === 'clone' ? `<span class="lic">${ICONS['github-alt']}</span>` : f.kind === 'recorded' ? `<span class="lic dim">${ICONS['github-alt']}</span>` : `<span class="lic">${ICONS.folder}</span>`)
+      + `<span class="label">${esc(f.name)}</span>`
+      + (f.kind === 'clone' ? `<span class="desc">${esc(f.full)}</span>` : f.kind === 'recorded' ? `<span class="desc">not on GitHub yet · ${esc(f.owner)}</span>` : '')
+      + '</div>';
+    const folders = () => {
+      if (naming.folders == null) return '';
+      const { shown, more } = folderMatches(naming.folders, naming.name);
+      return shown.map(folderRow).join('') + (more ? `<div class="ws more"><span class="desc">${more} more: type to narrow</span></div>` : '');
+    };
+    const message = () => {
+      const exact = naming.folders && naming.name ? folderMatches(naming.folders, naming.name).exact : null;
+      if (exact) return `<div class="hint info">${esc(folderHint(exact))}</div>`;
+      return naming.message ? `<div class="hint ${naming.error ? 'error' : 'info'}">${esc(naming.message)}</div>` : '';
+    };
     const box = (w) => (!naming || naming.path !== w.path ? ''
-      : `<div class="ws naming"><span class="lead"></span><span class="lic">${ICONS['new-folder']}</span><input class="name" type="text" spellcheck="false" value="${esc(naming.name)}"${picking ? ' readonly' : ''} aria-label="New folder name"></div>`
-        + (picking ? choices() : naming.message ? `<div class="hint ${naming.error ? 'error' : 'info'}">${esc(naming.message)}</div>` : ''));
+      : `<div class="ws naming"><span class="lead"></span><span class="tw"></span><span class="lic">${ICONS['new-folder']}</span><input class="name" type="text" spellcheck="false" value="${esc(naming.name)}"${picking ? ' readonly' : ''} placeholder="New folder name, or pick one below" aria-label="New folder name"></div>`
+        + (picking ? choices() : message() + folders()));
     // Remove leads the row, in a slot that is there when hidden, so the folder and its name sit indented as a GitHub row's
     // do after its arrow (Sean, 2026-11-29); the other rows keep the slot, empty, to line up
-    return items.map((w) => `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}">`
+    // its folders and files, under the name box, when open: rows as the GitHub tree's, each with Delete…
+    const inside = (w) => {
+      const id = WS + w.path;
+      if (w.missing || !t.open.has(id)) return '';
+      if (!t.kids.has(id)) return `<div class="row" style="padding-left: 32px"><span class="tw"><span class="spin">${ICONS.loading}</span></span><span class="label desc">Loading…</span></div>`;
+      if (!t.kids.get(id).length) return '<div class="row" style="padding-left: 32px"><span class="tw"></span><span class="label desc">Empty</span></div>';
+      return visible(t.kids.get(id), t.kids, t.open).map(({ row, depth }) => rowHtml(row, depth + 1, { open: t.open.has(row.id), loading: t.loading.has(row.id), base: 24 }, features)).join('');
+    };
+    // the arrow after Remove opens the directory's tree; Delete… (the bin) shows on hover, not for the home folder
+    return items.map((w) => {
+      const open = !w.missing && t.open.has(WS + w.path);
+      return `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}"${w.missing ? '' : ` aria-expanded="${open}"`}>`
       + `<span class="lead"><button class="act" data-act="remove" title="Remove from List">${ICONS.close}</button></span>`
+      + `<span class="tw">${w.missing ? '' : `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`}</span>`
       + `<span class="lic">${ICONS.folder}</span><span class="label">${esc(w.label)}</span>${w.missing ? '<span class="desc">Missing</span>' : ''}`
-      + (w.missing ? '' : `<span class="keep"><button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
+      + (w.missing ? '' : `<span class="keep">${w.deletable ? `<button class="act hov" data-act="delete" title="Delete…">${ICONS.trash}</button>` : ''}`
+        + `<button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
         + `${features.agents === true ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : ''}</span>`)
-      + '</div>' + box(w)).join('')
-      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
+      + '</div>' + box(w) + inside(w);
+    }).join('')
+      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="tw"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
   }
 
   /**
@@ -181,7 +243,7 @@
   const connectionsHtml = (features = {}) => (features.connections === true
     ? '<div class="ws conn" data-act="connections" title="Open the Connections page" role="link" tabindex="0"><span class="lead"></span><span class="label">All connections…</span></div>' : '');
 
-  const api = { esc, ICONS, loadingHtml, rowHtml, workspacesHtml, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
+  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, rowHtml, workspacesHtml, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -194,7 +256,14 @@
   let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether a workspace's line has the shield
 
   const isOpen = (row) => (row.id in openState ? openState[row.id] : !!row.expanded);
-  const openSet = () => { const s = new Set(); for (const r of byId.values()) if (r.hasChildren && isOpen(r)) s.add(r.id); return s; };
+  const openSet = () => {
+    const s = new Set();
+    for (const r of byId.values()) if (r.hasChildren && isOpen(r)) s.add(r.id);
+    for (const w of wsItems) if (openState[WS + w.path] === true) s.add(WS + w.path);   // a workspace starts closed
+    return s;
+  };
+  // an open row without its children asks once (until a reset)
+  const ask = (id) => { if (!kids.has(id) && !asked.has(id)) { asked.add(id); loading.add(id); vscode.postMessage({ type: 'expand', id }); } };
   const save = () => vscode.setState({ open: openState, focus });
 
   // the name box survives redraws: the panel is redrawn whenever rows arrive, so the caret is put back
@@ -202,7 +271,14 @@
     const input = $ws.querySelector('input.name');
     const had = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
     if (naming && !wsItems.some((w) => w.path === naming.path && !w.missing)) naming = null;   // its directory went
-    $ws.innerHTML = wsIn ? workspacesHtml(wsItems, naming, features) : '';   // not a lone Add Workspace… before the list comes
+    const open = openSet();
+    $ws.innerHTML = wsIn ? workspacesHtml(wsItems, naming, features, { open, kids, loading }) : '';   // not a lone Add Workspace… before the list comes
+    for (const w of wsItems) {
+      const id = WS + w.path;
+      if (w.missing || !open.has(id)) continue;
+      ask(id);
+      if (kids.has(id)) for (const { row } of visible(kids.get(id), kids, open)) if (open.has(row.id)) ask(row.id);
+    }
     const box = $ws.querySelector('input.name');
     if (box && (had || naming.focus)) { box.focus(); if (had) box.setSelectionRange(had[0], had[1]); naming.focus = false; }
   }
@@ -216,12 +292,7 @@
     if (!rootsIn) { $tree.innerHTML = loadingHtml(); return list; }
     $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)).join('');
     shownList = list; stickyKey = null; drawSticky();
-    for (const { row } of list) {   // an open row without its children asks once per redraw
-      if (open.has(row.id) && !kids.has(row.id) && !asked.has(row.id)) {
-        asked.add(row.id); loading.add(row.id);
-        vscode.postMessage({ type: 'expand', id: row.id });
-      }
-    }
+    for (const { row } of list) if (open.has(row.id)) ask(row.id);
     const f = focus && $tree.querySelector(`[data-id="${CSS.escape(focus)}"]`);
     if (f && document.activeElement === $tree) f.scrollIntoView({ block: 'nearest' });
     return list;
@@ -262,6 +333,9 @@
     else if (m.type === 'workspaces') { wsItems = m.items || []; wsIn = true; render(); }
     else if (m.type === 'ownerChoices') {
       if (naming && naming.step === 'owner') { naming.owners = m.items || []; naming.sel = 0; drawWs(); }
+    }
+    else if (m.type === 'folderChoices') {   // the folders already in the directory being named in
+      if (naming && naming.path === m.path) { naming.folders = m.items || []; drawWs(); }
     }
     else if (m.type === 'nameCheck') {   // only the answer for what is in the box now
       if (naming && naming.path === m.path && naming.name === m.name) { naming.message = m.name ? m.message : null; naming.error = !!m.error; drawWs(); }
@@ -330,22 +404,44 @@
   $conn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'connections' }); } });
 
   $ws.addEventListener('click', (e) => {
+    // a row of a workspace's tree: its bin, or open it as a GitHub row
+    const child = e.target.closest('.row[data-id]');
+    if (child) {
+      const act = e.target.closest('[data-act]');
+      if (act) { e.stopPropagation(); vscode.postMessage({ type: 'act', act: act.dataset.act, id: child.dataset.id }); return; }
+      activate(child.dataset.id);
+      return;
+    }
+    const folder = e.target.closest('.ws.pick.folder');
+    if (folder) { pickFolder(shownFolders()[Number(folder.dataset.f)]); return; }
     const pick = e.target.closest('.ws.pick');
     if (pick) { choose(Number(pick.dataset.i)); return; }
     const act = e.target.closest('[data-act]');
-    if (!act) return;
+    if (!act) {   // a workspace's row itself opens or closes its tree
+      const w = e.target.closest('.ws[data-path]:not(.missing)');
+      if (w) { const id = WS + w.dataset.path; openState[id] = openState[id] !== true; save(); render(); }
+      return;
+    }
     if (act.dataset.act === 'add') { vscode.postMessage({ type: 'ws', act: 'add' }); return; }
     const row = e.target.closest('.ws');
-    if (act.dataset.act === 'newFolder') { naming = { path: row.dataset.path, name: '', message: null, error: false, focus: true }; drawWs(); return; }
+    if (act.dataset.act === 'newFolder') {
+      naming = { path: row.dataset.path, name: '', message: null, error: false, focus: true, folders: null, fsel: -1 };
+      drawWs();
+      vscode.postMessage({ type: 'listFolders', path: naming.path });
+      return;
+    }
     vscode.postMessage({ type: 'ws', act: act.dataset.act, path: row.dataset.path });
   });
 
   $ws.addEventListener('input', (e) => {
     if (!naming || naming.step === 'owner' || !e.target.matches('input.name')) return;
     naming.name = e.target.value;
+    naming.fsel = -1;   // typing goes back to the name; the list narrows to it
     if (!naming.name) { naming.message = null; naming.error = false; drawWs(); return; }
+    drawWs();
     vscode.postMessage({ type: 'checkName', path: naming.path, name: naming.name });
   });
+  const shownFolders = () => (naming && naming.folders ? folderMatches(naming.folders, naming.name).shown : []);
   $ws.addEventListener('keydown', (e) => {
     if (!naming || !e.target.matches('input.name')) return;
     if (e.key === 'Escape') { e.preventDefault(); endNaming(); return; }
@@ -355,13 +451,34 @@
       if (e.key === 'Enter') { e.preventDefault(); choose(naming.sel); }
       return;
     }
+    // Down and Up move through the folders listed, Up from the first back to the name
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = shownFolders().length;
+      if (n) { naming.fsel = e.key === 'ArrowDown' ? Math.min(naming.fsel + 1, n - 1) : Math.max(naming.fsel - 1, -1); drawWs(); }
+      return;
+    }
     if (e.key !== 'Enter') return;
     e.preventDefault();
+    const picked = naming.fsel >= 0 ? shownFolders()[naming.fsel] : naming.folders && folderMatches(naming.folders, naming.name).exact;
+    if (picked) { pickFolder(picked); return; }
     if (!naming.name.trim() || naming.error) return;   // the message says why
+    toOwners();
+  });
+  function toOwners() {
     Object.assign(naming, { step: 'owner', owners: null, sel: 0, message: null });
     drawWs();
     vscode.postMessage({ type: 'listOwners' });
-  });
+  }
+  // a folder already there: a plain one is put under an owner, as a new one is; a clone goes into Recent if it isn't
+  // there; one under an owner already has nothing left to do
+  function pickFolder(f) {
+    if (!f || !naming) return;
+    if (f.kind === 'plain') { naming.name = f.name; naming.fsel = -1; toOwners(); return; }
+    const { path } = naming;
+    naming = null; drawWs();
+    if (f.kind === 'clone') vscode.postMessage({ type: 'ws', act: 'pin', path, name: f.name });
+  }
   function choose(i) {
     const o = naming && naming.owners && naming.owners[i];
     if (!o) return;

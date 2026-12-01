@@ -15,14 +15,15 @@ const { GannetTree } = require('./tree.js');
 const W = require('./workspaces.js');
 const { createMachineState } = require('./machineState.js');
 const { carryMachineState, repointCheckouts } = require('./standalone.js');
-const { alive, expandHome } = require('./localRepos.js');
+const { alive, expandHome, parseOrigin, originOf } = require('./localRepos.js');
 const { GannetSidebar } = require('./sidebar.js');
 const { createRepoCache } = require('./repoCache.js');
-const { createNewFolders, checkName } = require('./newFolders.js');
+const { createNewFolders, checkName, listFolders } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
 const { createBranchStore } = require('./branchStore.js');
 const { createPageFiles } = require('./pageFiles.js');
 const { createPermissionsPanels } = require('./permissionsPanel.js');
+const D = require('./deleting.js');
 
 let state = null;
 
@@ -167,9 +168,9 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   }
   const lost = () => { const r = connectionRow(); return r.state !== 'connected' && r.state !== 'unchecked'; };
 
-  tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []) });
+  tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []), repoState: (dir) => D.repoState(dir, run) });
   const gfs = new GannetFs({ vscode, clientFor, accounts });
-  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), lost });
+  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
   if (out) context.subscriptions.push(out);
   state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar, panels };
@@ -323,6 +324,58 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     await place(p);
   }
 
+  // a folder already there, picked from New Folder…'s list: a clone of a repo an account lists goes into its owner's
+  // Recent when it is not shown there (Sean, 2026-12-01: "if an existing folder is chosen and if the folder is not
+  // already pinned, pin it"). One recorded under an owner is first under it already; a plain one is put under an owner
+  // by the name box's own owner pick, as before.
+  async function pinFolder(node) {
+    const p = node && node.path;
+    if (!p) return;
+    const full = parseOrigin(originOf(p));
+    if (!full || recorded(p)) return;
+    const listed = tree.listedBy(full);
+    if (!listed) {
+      vscode.window.showInformationMessage(`Repos: ${path.basename(p)} is a clone of ${full}, which none of your accounts lists.`);
+      return;
+    }
+    if (!(await tree.inRecent(listed.login, listed.fullName))) await recent.touch(listed.login, listed.fullName);
+    tree.redraw();
+  }
+
+  // Delete… on a workspace's tree, or on a workspace directory itself (Sean, 2026-12-01: "on each node, we can add
+  // delete that deletes the folder/file"). Always asked first, in VS Code's modal, which says whether it goes to the
+  // Trash or for good (a remote window has no trash), and names any repo inside with work on no remote. Refused
+  // outside the listed directories, on the home folder or one holding it, and on one holding this VS Code.
+  async function deletePath(arg) {
+    const p = arg && typeof arg.path === 'string' ? path.resolve(arg.path) : null;
+    const no = D.refusal(p, { workspaces: workspaces.list(), home, keep: [__dirname, process.execPath] });
+    if (no) { vscode.window.showErrorMessage(`Repos: can't delete: ${no}.`); return; }
+    const st = fs.lstatSync(p);
+    const isLink = st.isSymbolicLink(), isDir = st.isDirectory();
+    const repos = isDir && !isLink ? await Promise.all(D.reposUnder(p).map((r) => D.repoState(r, run))) : [];
+    const size = isLink ? null : D.sizeOf(p);
+    const remote = vscode.env.remoteName ? os.hostname() : null;
+    const isWorkspace = workspaces.list().some((w) => path.resolve(w) === p);
+    const { title, detail } = D.confirmText(p, { home, remote, isDir, isLink, size, repos, workspace: isWorkspace });
+    const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, 'Delete');
+    if (pick !== 'Delete') return;
+    try {
+      if (remote) fs.rmSync(p, { recursive: true, force: false });   // no trash on a remote host: gone for good, as the box said
+      else await vscode.workspace.fs.delete(vscode.Uri.file(p), { recursive: true, useTrash: true });
+    } catch (e) {
+      vscode.window.showErrorMessage(`Repos: could not delete ${W.tilde(p, home)}: ${e.message}`);
+      return;
+    }
+    // what Repos kept about it goes with it: the list's entry, records of new folders, checkouts
+    if (isWorkspace) await workspaces.remove(p);
+    for (const r of newFolders.list()) if (D.within(path.resolve(r.path), p)) await newFolders.forget(r.path);
+    await local.forgetMissing();
+    // the window's folders that were in it go too, last first so the indexes hold
+    const gone = (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file' && D.within(path.resolve(f.uri.fsPath), p));
+    for (const f of gone.reverse()) vscode.workspace.updateWorkspaceFolders(f.index, 1);
+    refreshAll();
+  }
+
   const commands = {
     'gannet.refresh': async () => {
       accounts.forgetAll();
@@ -330,6 +383,8 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       tree.refresh();
     },
     'gannet.newFolder': newFolder,
+    'gannet.pinFolder': pinFolder,
+    'gannet.delete': deletePath,
     'gannet.moveNewFolder': async (node, target) => {
       if (!node || node.kind !== 'newFolder') return;
       const to = target && target.kind === 'owner' && target.owner && target.account
@@ -460,7 +515,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   })();
 }
 
-const NODE_COMMANDS = new Set(['gannet.checkout', 'gannet.checkoutTo', 'gannet.openOnGitHub', 'gannet.revealLocal', 'gannet.addToWorkspace', 'gannet.pushAs', 'gannet.hideAccount', 'gannet.hideOwner', 'gannet.signIn', 'gannet.moveNewFolder', 'gannet.forgetNewFolder', 'gannet.showOwner', 'gannet.showAccount', 'gannet.addToRecent', 'gannet.removeFromRecent']);
+const NODE_COMMANDS = new Set(['gannet.delete', 'gannet.checkout', 'gannet.checkoutTo', 'gannet.openOnGitHub', 'gannet.revealLocal', 'gannet.addToWorkspace', 'gannet.pushAs', 'gannet.hideAccount', 'gannet.hideOwner', 'gannet.signIn', 'gannet.moveNewFolder', 'gannet.forgetNewFolder', 'gannet.showOwner', 'gannet.showAccount', 'gannet.addToRecent', 'gannet.removeFromRecent']);
 
 function activate(context) { return activateWith(context); }
 

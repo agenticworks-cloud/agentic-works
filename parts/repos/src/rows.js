@@ -67,6 +67,8 @@ function createRowStore(tree) {
       const g = gen, list = await tree.getChildren(node);
       return g === gen ? rows(id, list) : null;
     },
+    /** A node the tree has no parent for (a workspace directory's root), under an id the caller picks. */
+    put(id, node) { nodes.set(id, node); },
     node: (id) => nodes.get(id),
     item: (id) => items.get(id),
     clear() { nodes = new Map(); items = new Map(); gen++; },

@@ -499,6 +499,26 @@ GITHUB                               [+ account] [⟳]
     the box says `<name> exists: it will be put under an owner`, and the rest is the same, with no mkdir. A file of that
     name, a folder whose `origin` is already a GitHub repo, or one already recorded is refused with a message
     saying so. *(Sean chose adoption over listing unplaced folders: most new folders are made by asking Claude)*
+    Since 2026-12-01 a GitHub clone or a recorded folder typed by name is picked instead, as below.
+  - **The folders already there are listed** under the name box, so you see what the directory holds before naming
+    a new one *(Sean, 2026-12-01: "can we show the list of folder and allow entering new folder? so that the user
+    knows what folder are already there?")*. Each row is a folder of the directory, dot folders left out: a clone
+    with the cat and its repo (`acme/devsecops`), one recorded under an owner with the dim cat and `not on
+    GitHub yet · <owner>`, a plain one with the folder icon. Typing narrows the list to the names that hold what is
+    typed, any case: the one named exactly first, then those it starts, then the rest; at most 10, with `N more: type
+    to narrow` under them. Down and Up move through the list (Up from the first goes back to the name); Enter or a
+    click picks the row, Enter with no row picked takes the name as before. The box's placeholder says `New folder
+    name, or pick one below`. *(builder's calls: the order, the 10, the keys)*
+    - **Picking a clone** puts its repo in Recent under its owner when it isn't shown there, as the pin button on
+      a repo in All repos does; when it is shown there already it stays where it is *(Sean: "if an existing folder is
+      chosen and if the folder is not already pinned (in the latest), pin it")*. Typing a clone's name exactly says
+      `<name> is a clone of <owner>/<repo>: Enter adds it to Recent if it isn't there`, over the check's refusal. A
+      clone of a repo no signed-in account lists says so and pins nothing. *(builder's calls)*
+    - **Picking a recorded folder** does nothing more: its row is first under its owner already. Typed exactly, the
+      message says `<name> is under <owner> already`. *(builder's call)*
+    - **Picking a plain folder** takes its name and goes on to the owner list, as adopting it by name does.
+    - The extension lists only a directory in the workspace list, and pins only one folder name in one; it reads
+      each folder's `.git/config` and runs nothing in it, as the scan for clones does. *(builder's calls)*
   - The owner is picked from the owner rows the sidebar shows now, labelled as they are (`co-e  via co-sahn`);
     hidden accounts and owners are not offered. Escape at either question creates nothing. *(builder's call)*
   - The new folder is added to this window, as a checkout is, unless it already sits inside one of the window's
@@ -554,8 +574,8 @@ GITHUB                               [+ account] [⟳]
 ### Not in this version
 
 - Creating the GitHub repo, `git init`, setting a remote, or pushing. *(Sean: only admins can create work repos)*
-- New Folder… from an owner's right-click (asking for the workspace instead). Moving a folder on disk. Listing
-  every unplaced folder of a workspace.
+- New Folder… from an owner's right-click (asking for the workspace instead). Moving a folder on disk. Showing
+  unplaced folders anywhere but the list under the name box (2026-12-01).
 - Other windows on the same machine read the same record but are not told of a change; they show it at their
   next redraw. *(builder's call)*
 
@@ -594,6 +614,47 @@ Calls made while building it *(builder's calls)*:
 - The extension checks the typed name each time it changes (the page asks, the extension answers); an answer for a
   name no longer in the box is dropped. A command call without a name still asks in VS Code's input box.
 - ⟳ rescans every listed workspace for clones, so one made by hand since VS Code started shows without a reload.
+
+## A workspace's tree and Delete… (0.5.x)
+
+Sean, 2026-12-01: "i don't think i use folderd under isec on the jupyter pod any more. i use the git repos directly
+under the home directory. however, atm with my repos explorer, there's no way to delete the isec folder or a folder
+under isec folder, in the workspaces, each workspace, we can make it as tree structure? by default collaped? then on
+each node, we can add delete that deletes the folder/file, right?" And: "we prob need a confirmation dialog for the
+deletion act regardless if the folder holds changes that are not pushed or not. hopefully, the user will delete only
+the ~/isec/[a repo] instead of ~/isec."
+
+### What it is
+
+- Each workspace line gets an arrow after its ✕; a click on the line opens its tree, closed at first. The rows are
+  the GitHub tree's disk rows (folders first, any case, hidden ones too), indented under the workspace's arrow. A
+  folder with `.git` shows the cat, its origin's repo and `N changed` (from `git status`).
+- **Delete…**: a bin on hover on each row of the tree and on the workspace line (not on the home folder, nor a
+  missing one), and on a row's right-click menu. ✕ stays **Remove from List**, which deletes nothing.
+- It always asks, in VS Code's modal warning (`Delete ~/isec/research?`, one **Delete** button, Cancel). The lines
+  under the title say, in order: where it goes (to the Trash locally; "deleted for good" in a remote window, which has
+  no trash); a link is only the link; ⚠ each repo in it with uncommitted files or commits no remote branch has; ⚠ any
+  repo git could not answer for; then for one clean clone "A clone of X; nothing in it is uncommitted or unpushed",
+  else its size and repo count; and for a workspace, that it also leaves the list.
+- After it: a workspace leaves the list; New Folder records inside it are forgotten; checkouts gone from disk are
+  dropped; window folders inside it are taken out of the window; the sidebar redraws.
+
+### Rules
+
+- Only inside a listed workspace directory, or one itself (the page's message is checked by the sidebar, the path
+  again by the command). Never the home folder or a folder holding it; never a folder holding this extension or
+  `process.execPath` (the VS Code server on a remote machine); nothing not there.
+- The Trash failing is an error; it does not fall back to deleting for good.
+- git is read only: `git --no-optional-locks status --porcelain` and `rev-list --count --branches --not --remotes`.
+  Repos are looked for three folders down, not in `node_modules`, links not followed. The size walk stops after
+  300,000 entries or 3 s and says "over".
+
+Calls made while building it *(builder's calls)*:
+
+- The workspace tree's ids are `w:<path>/…`; the sidebar makes the root node when the page first asks for it, for a
+  listed directory only.
+- A workspace line's bin sits left of New Folder and shows on hover only, so the line looks as it did.
+- "Unpushed" counts commits on any local branch that no remote-tracking branch has, so a branch never pushed counts.
 
 ## Checkout
 

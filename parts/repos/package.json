@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "check": "for f in src/*.js bin/*.js media/*.js; do [ ! -f \"$f\" ] || node --check \"$f\" || exit 1; done",
-    "test:offline": "node test/newFolders.test.js && node test/github.test.js && node test/accounts.test.js && node test/state.test.js && node test/workspaces.test.js && node test/checkout.test.js && node test/tokenServer.test.js && node test/fsProvider.test.js && node test/tree.test.js && node test/rows.test.js && node test/page.test.js && node test/sidebar.test.js && node test/host.test.js && node test/standalone.test.js && node test/settingsCarryOver.test.js && node test/clean.test.js && node test/repoPage.test.js && node test/repoPanel.test.js && node test/permissionsPanel.test.js && node test/branchStore.test.js && node test/repoBranch.test.js && node test/repoCommits.test.js && node test/pageFiles.test.js",
+    "test:offline": "node test/newFolders.test.js && node test/github.test.js && node test/accounts.test.js && node test/state.test.js && node test/workspaces.test.js && node test/deleting.test.js && node test/checkout.test.js && node test/tokenServer.test.js && node test/fsProvider.test.js && node test/tree.test.js && node test/rows.test.js && node test/page.test.js && node test/sidebar.test.js && node test/host.test.js && node test/standalone.test.js && node test/settingsCarryOver.test.js && node test/clean.test.js && node test/repoPage.test.js && node test/repoPanel.test.js && node test/permissionsPanel.test.js && node test/branchStore.test.js && node test/repoBranch.test.js && node test/repoCommits.test.js && node test/pageFiles.test.js",
     "test": "npm run -s test:offline && node test/live.test.js"
   },
   "main": "./src/extension.js",
@@ -153,6 +153,11 @@
         "category": "Repos"
       },
       {
+        "command": "gannet.delete",
+        "title": "Delete…",
+        "category": "Repos"
+      },
+      {
         "command": "gannet.showOwner",
         "title": "Show Owner",
         "category": "Repos"
@@ -237,6 +242,10 @@
         },
         {
           "command": "gannet.forgetNewFolder",
+          "when": "false"
+        },
+        {
+          "command": "gannet.delete",
           "when": "false"
         },
         {
@@ -328,6 +337,11 @@
           "command": "gannet.showAccount",
           "when": "webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-account",
           "group": "1_account@1"
+        },
+        {
+          "command": "gannet.delete",
+          "when": "webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^ws-(dir|file)$/",
+          "group": "9_delete@1"
         }
       ]
     },

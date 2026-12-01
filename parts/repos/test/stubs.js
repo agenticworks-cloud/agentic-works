@@ -135,8 +135,18 @@ function fakeVscode(opts = {}) {
       updateWorkspaceFolders: (start, del, ...adds) => {
         rec.folderUpdates.push({ start, del, adds });
         if (opts.refuseFolders) return false;
-        opts.folders = (opts.folders || []).concat(adds.map((a) => a.uri.fsPath));
+        const f = (opts.folders || []).slice();
+        f.splice(start, del, ...adds.map((a) => a.uri.fsPath));
+        opts.folders = f;
         return true;
+      },
+      // the Trash: what was sent there, gone from disk (opts.trashFails: the Trash refuses it)
+      fs: {
+        delete: async (uri, o = {}) => {
+          (rec.trashed = rec.trashed || []).push({ path: uri.fsPath, opts: o });
+          if (opts.trashFails) throw new Error('no trash here');
+          require('fs').rmSync(uri.fsPath, { recursive: !!o.recursive, force: false });
+        },
       },
       getConfiguration: (section) => ({
         get: (k, d) => { const v = config[section ? section + '.' + k : k]; return v === undefined ? d : v; },

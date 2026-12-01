@@ -29,6 +29,13 @@ function diskTreeItem(vs, node) {
   it.iconPath = node.dir ? vs.ThemeIcon.Folder : vs.ThemeIcon.File;   // see entryIcon
   it.contextValue = node.dir ? 'disk-dir' : 'disk-file';
   if (!node.dir) it.command = { command: 'vscode.open', title: 'Open', arguments: [it.resourceUri] };
+  // in a workspace's tree: ws-*, which have Delete…; a repo there shows the cat, its GitHub repo and its changed files
+  if (node.ws) it.contextValue = node.dir ? 'ws-dir' : 'ws-file';
+  if (node.ws && node.repo) {
+    it.iconPath = new vs.ThemeIcon('github-alt');
+    it.description = [node.repo.full, node.repo.changed ? `${node.repo.changed} changed` : ''].filter(Boolean).join(' · ');
+    it.tooltip = [node.path, branchOf(node.path), node.repo.changed ? `${node.repo.changed} changed (git status)` : ''].filter(Boolean).join(' · ');
+  }
   return it;
 }
 
@@ -38,7 +45,8 @@ const checkoutLine = (c) => [c.path, branchOf(c.path), c.login && `pushes as ${c
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();   // GitHub names ignore case
 
 class GannetTree {
-  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null, onAccounts = () => {}, onProblem = () => {} }) {
+  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null, onAccounts = () => {}, onProblem = () => {}, repoState = null }) {
+    this.repoState = repoState;     // a workspace's repo: (dir) => { changed } as git says, for its row; none: not asked
     this.onAccounts = onAccounts;   // the accounts as the last read listed them, after each read of the owners
     this.onProblem = onProblem;     // an account's error was shown, or went
     this.problems = new Map();      // login -> { state, reason } of the account's last error (note 110); not cleared by a redraw
@@ -76,7 +84,8 @@ class GannetTree {
         case 'entry': return await this.remoteDir(node.account, node.repo, node.entry.path);
         case 'checkout': return this.diskDir(node.checkout.path);
         case 'newFolder': return this.diskDir(node.rec.path);
-        case 'disk': return this.diskDir(node.path);
+        case 'disk': return node.ws ? await this.wsDir(node.path) : this.diskDir(node.path);
+        case 'wsRoot': return await this.wsDir(node.path);
         default: return [];
       }
     } catch (e) {
@@ -172,6 +181,14 @@ class GannetTree {
   /** Whether GitHub lists this repo for any account, as far as read: recently pushed, or a kept All repos list. */
   isListed(fullName) { return !!this.listedBy(fullName); }
 
+  /** Whether the repo shows in Recent under its owner's row for `login`, as ownerChildren draws it. */
+  async inRecent(login, fullName) {
+    const owner = String(fullName).split('/')[0];
+    const known = new Map(this.knownList(login).map((r) => [r.fullName, r]));
+    const shown = this.recent.merge(login, await this.pushedOf(login), known, (r) => same(r.owner, owner), this.local.byActivity());
+    return shown.some((r) => same(r.fullName, fullName));
+  }
+
   /** The repo as an account's list names it (its exact spelling) and that login, or null. */
   listedBy(fullName) {
     const hit = (list) => (list || []).find((r) => same(r.fullName, fullName));
@@ -247,6 +264,21 @@ class GannetTree {
   }
 
   diskDir(dir) { return diskChildren(dir); }
+
+  /**
+   * A workspace directory's folder on disk, as the Workspaces section's tree draws it (Sean, 2026-12-01): its folders
+   * and files, each one deletable; a folder that is a git repo carries its GitHub repo and how many files git says are
+   * changed, asked of each repo at once.
+   */
+  async wsDir(dir) {
+    const kids = diskChildren(dir).map((n) => (n.kind === 'disk' ? { ...n, ws: true } : n));
+    await Promise.all(kids.map(async (n) => {
+      if (n.kind !== 'disk' || !n.dir || !fs.existsSync(path.join(n.path, '.git'))) return;
+      n.repo = { full: parseOrigin(originOf(n.path)), changed: null };
+      if (this.repoState) { try { n.repo.changed = (await this.repoState(n.path)).changed; } catch { /* left unsaid */ } }
+    }));
+    return kids;
+  }
 
   errorNode(e, node) {
     const account = node && node.account;
