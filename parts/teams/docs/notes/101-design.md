@@ -402,8 +402,9 @@ its plan is deleted, and was last in 73be946.** There is no PR: the
 works session merges works3. The calls made while planning are marked
 *(planning call)*, and those made during the build *(build call)*.
 The live checks of a quote into a chat and of a delete through chirp's
-own calls (see "Still to check") were still waiting for Sean's picks
-when it was built. By the gate there, the merge waits for them.
+own calls (see "Still to check") weren't run before the merge. On
+2026-12-01 Sean chose to merge without them and to check them himself
+once the code is released.
 
 ### What Sean sees
 
@@ -757,13 +758,13 @@ On 2026-12-01, each with Sean's go:
 
 Both test messages are deleted.
 
-Still to check during the build, each live step with Sean's go at the
-time:
+Still to check, by Sean in the released extension. These were planned
+as live steps during the build; on 2026-12-01 he chose to check them
+himself after release *(Sean's call)*:
 
 - **A quote sent with `replyWithQuote` into a regular chat,** one Sean
   picks, shows as a card in Teams. Check also that the reply keeps its
-  @mentions. If it doesn't show as a card, the build stops there and Sean
-  decides what chats get.
+  @mentions. If it doesn't show as a card, Sean decides what chats get.
 - **A delete through chirp's own calls.** Delete and Undo go out with
   no body, as in the live check, through a new no-body POST in chirp's
   Graph client; its usual POST sends `{}` *(planning call)*. The check
