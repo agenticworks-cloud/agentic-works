@@ -37,7 +37,31 @@ test('chat file matches the design format', () => {
 
 [2026-11-17 14:32] Sean Ahn (id 1794954742774):
   @Jordan I'm out, so I can't make the 5 pm today. Go ahead without me.
+
+[2026-11-17 14:41] Gone (id y):
+  [deleted]
 `);
+});
+
+test('a quote is one line above the text; a deleted post keeps its replies', () => {
+  const dir = mk(); const m = createMirror({ dir });
+  const quoted = { id: '1794953943369', contentType: 'messageReference', content: JSON.stringify({ messageId: '1794953943369',
+    messagePreview: 'are you all ok to have a meeting about the Testing framework at 5 pm PT today?\n(second line)',
+    messageSender: { application: null, device: null, user: { id: 'u-j', displayName: 'Jordan Lee' } } }) };
+  const p = m.write(CHAT, [msg('1794954742774', 'Sean Ahn', local(2026, 11, 17, 14, 32),
+    '<attachment id="1794953943369"></attachment><p>@Jordan I&#39;m out, so I can&#39;t make the 5 pm today. Go ahead without me.</p>', { attachments: [quoted] })]);
+  assert.ok(fs.readFileSync(p, 'utf8').endsWith(`[2026-11-17 14:32] Sean Ahn (id 1794954742774):
+  > Jordan Lee (id 1794953943369): are you all ok to have a meeting about the Testing framework at 5 pm PT today? (second line)
+  @Jordan I'm out, so I can't make the 5 pm today. Go ahead without me.
+`));
+  const conv = { kind: 'channel', id: '19:Xq7T@thread.tacv2', teamId: 'T1', team: 'Product Team', name: 'chirp-test' };
+  const c = m.write(conv, [Object.assign(msg('100', 'Ann', local(2026, 11, 18, 9, 0), '', { subject: 'Release', deletedDateTime: local(2026, 11, 18, 9, 30) }),
+    { replies: [msg('101', 'Bob', local(2026, 11, 18, 9, 5), 'still here')] })]);
+  assert.ok(fs.readFileSync(c, 'utf8').endsWith(`[2026-11-18 09:00] Ann (id 100):
+  [deleted]
+    [2026-11-18 09:05] Bob (id 101):
+      still here
+`));
 });
 
 test('channel file indents replies', () => {

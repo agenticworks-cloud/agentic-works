@@ -68,3 +68,10 @@ test('chatRow carries the whole last message for the tooltip', () => {
   assert.strictEqual(M.chatRow(Object.assign({ id: 'c5' }, group), ME, {}).tooltip, '');
   assert.strictEqual(M.chatRow(Object.assign({ id: 'c4', lastMessagePreview: msg('4', 'b', 'x', 'y'.repeat(3000)) }, group), ME, {}).tooltip.length, 'Ben Carter: '.length + 1000, 'capped at 1,000 characters');
 });
+
+test('a deleted last message reads as deleted, in the preview and the tooltip', () => {
+  const del = (from) => Object.assign(msg('1', from, 'x', ''), { isDeleted: true });
+  assert.strictEqual(M.previewLine({ lastMessagePreview: del(ME) }, ME), 'You: This message has been deleted.');
+  assert.strictEqual(M.previewLine({ lastMessagePreview: del('b') }, ME), 'Ben: This message has been deleted.');
+  assert.strictEqual(M.chatRow({ id: 'c', chatType: 'group', members: group.members, lastMessagePreview: del('b') }, ME).tooltip, 'Ben Carter: This message has been deleted.');
+});
