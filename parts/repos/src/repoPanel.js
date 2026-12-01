@@ -202,6 +202,11 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     tell();
   }
 
+  /** Whether Perch can open an item's chat, asked on each draw. */
+  async function hasChat() {
+    try { return (await vscode.commands.getCommands(true)).includes('perch.openItemChat'); } catch (_) { return false; }
+  }
+
   /** The PRs part's answer, or GONE when the part is not there. An answer the tab cannot read (`shape` says) is as good as none. */
   async function ask(id, spec, shape) {
     let r;
@@ -281,8 +286,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       else if (!pull && !commit && tab.missing) body = { kind: 'missing', branch };
       else if (commit) {
         const r = await readCommit({ client: clientFor(tab.account), repo: tab.repo, account: tab.account, branch, sha: want.sha });
+        const chat = await hasChat();
         if (!live()) return;
-        body = r.ok ? { kind: 'commit', commit: r.commit, pr: r.pr, branch, login: tab.account } : { kind: 'error', error: r.error, sha: want.sha };
+        body = r.ok ? { kind: 'commit', commit: r.commit, pr: r.pr, branch, login: tab.account, chat } : { kind: 'error', error: r.error, sha: want.sha };
       } else if (want.kind === 'commits') {
         // read by this part, with the tab's account: it works with the PRs part off
         const r = await readCommits({ client: clientFor(tab.account), repo: tab.repo, account: tab.account, branch });
@@ -391,6 +397,24 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   const fresh = (tab, cached) => !!cached && !cached.settling && Date.now() - cached.at <= FRESH_MS
     && cached.body.branch === tab.branch && !tab.missing;
 
+  /** The commit on screen, by the hash GitHub gave: the one drawn, never one a message names. */
+  const shownCommit = (tab) => {
+    const b = tab.view && tab.view.body;
+    return b && b.kind === 'commit' && b.commit && isSha(b.commit.sha) ? b.commit.sha : null;
+  };
+
+  /** A command's answer; a command that is missing or throws is `none`, never an error in the panel. */
+  async function run(id, spec) {
+    try { const r = await vscode.commands.executeCommand(id, spec); return r && typeof r === 'object' ? r : { result: 'none' }; } catch (_) { return { result: 'none' }; }
+  }
+  /** Says under the footer where the chat is, when it did not open here. */
+  async function chatNote(tab, r) {
+    const text = r.result === 'none' ? "Couldn't open its chat; see the Agents output."
+      : r.result === 'elsewhere' ? `Its chat is open in the ${r.window} window.`
+        : r.result === 'pending' ? `Its chat is being opened in the ${r.window} window.` : null;
+    if (text && !tab.disposed) try { await tab.panel.webview.postMessage({ type: 'chatNote', text }); } catch (_) { /* closing */ }
+  }
+
   /** The PR on screen, for the reason link and its chat: the one drawn, never one a message names. */
   const shownPull = (tab) => (tab.view && tab.view.body.kind === 'pull' && tab.want.kind === 'pull' ? tab.want.number : null);
 
@@ -453,7 +477,22 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         case 'act': await act(tab, m.which); return;
         case 'chat': {
           const number = shownPull(tab);
-          if (number) await vscode.commands.executeCommand('kestrel.openPullChat', { repo: tab.repo, number });
+          if (number) await chatNote(tab, await run('kestrel.openPullChat', { repo: tab.repo, number, dir: copiesOf(tab.repo)[0] }));
+          return;
+        }
+        case 'commitChat': {
+          const sha = shownCommit(tab);
+          if (!sha) return;
+          const c = tab.view.body.commit;
+          const title = typeof c.headline === 'string' ? c.headline : '';
+          const name = tab.repo + '@' + sha;
+          // the key lower-cases the repo (the tab's spelling can differ from GitHub's); the words keep it as given
+          await chatNote(tab, await run('perch.openItemChat', {
+            key: 'commit:' + tab.repo.toLowerCase() + '@' + sha, name: sha.slice(0, 7),
+            tooltip: name + (title ? ' ' + title : ''),
+            prompt: `This chat is about the commit ${sha} in ${tab.repo}${title ? ': ' + title : ''}. Tell me in one line what it changes.`,
+            dir: copiesOf(tab.repo)[0],
+          }));
           return;
         }
         case 'link': await openLink(m.url); return;
