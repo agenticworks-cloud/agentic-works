@@ -1605,6 +1605,21 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual([last().title, last().agentSessionId], ['PR-97', null]);
         created[created.length - 1].finish();
 
+        // its transcript not written yet, its tab open in another window: named there, and the record kept
+        await put('jira:PTOP-9', { session: 'sess-x', dir: work });
+        ItemChats.publishOpen(openTabs, { pid: process.ppid, window: 'other', sessions: ['sess-x'] });
+        const n9 = count();
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-9', name: 'PTOP-9', prompt: 'P9' }), { result: 'elsewhere', window: 'other' });
+        assert.deepStrictEqual([count(), recs()['jira:PTOP-9'].session], [n9, 'sess-x']);
+        ItemChats.unpublish(openTabs, process.ppid);
+
+        // a stale tab of this window's (its first turn gave no id) is not the one shown for a claim held here
+        assert.ok(ItemChats.claim(claims, 'jira:PTOP-4', { pid: process.pid, window: 'here' }).file);
+        cv.fire({ type: 'activate', sid: t1.id });
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-4', name: 'PTOP-4', prompt: 'P4' }), { result: 'pending', window: 'here' });
+        assert.strictEqual(cv.lastTabs().active, t1.id, 'no tab of the item is being made here, so none is shown');
+        fs.rmSync(claims, { recursive: true, force: true });
+
         // a bad request: none, and nothing made
         const n6 = count(), s6 = created.length;
         for (const bad of [undefined, { key: '' }, { key: 'jira:PTOP-8', name: 'PTOP-8' }, 'x'])
@@ -1614,6 +1629,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         // the item and its tooltip are kept with the tab
         { const r = install(c.memento._dump(), { meter: { claudeDir } }); await flush(); const back = r.perch.get(t1.id); assert.deepStrictEqual([back.itemKey, back.tip], ['jira:PTOP-1', 'PTOP-1 Fix it']); r.perch.dispose(); }
       } finally { knobs.noSession = false; knobs.hold = false; }
+
+      // the session's tab has gone on to Codex: shown, nothing sent; its Claude session is still listed for other windows
+      {
+        const x = install({ 'perch.sessions.v1': { active: null, counters: { claude: 1, codex: 1 }, sessions: [
+          { id: 'tab-cx', kind: 'codex', title: 'Moved on', titled: true, resume: 'thread-cx', location: 'sidebar', periods: [{ kind: 'claude', resume: 'sess-closed', said: true }, { kind: 'codex', resume: 'thread-cx', said: true }] }] } },
+        { meter: { claudeDir }, globals: { [ItemChats.RECORDS_KEY]: { 'jira:PTOP-10': { session: 'sess-closed', dir: work, title: 'T', at: 1 } } } }); await flush();
+        const xv = fakeView(); x.registered['perch.main'].resolveWebviewView(xv.view); xv.fire({ type: 'ready' }); await flush();
+        const xs = created.length;
+        assert.deepStrictEqual(await x.commands['perch.openItemChat']({ key: 'jira:PTOP-10', name: 'PTOP-10', prompt: 'P10' }), { result: 'busy' });
+        assert.deepStrictEqual([x.perch.sessions.length, created.length, xv.lastTabs().active], [1, xs, 'tab-cx'], 'shown, nothing made or sent');
+        x.perch.persist();
+        assert.ok(JSON.parse(fs.readFileSync(path.join(openTabs, process.pid + '.json'), 'utf8')).sessions.includes('sess-closed'), 'its Claude period is listed');
+        x.perch.dispose();
+      }
       // the window goes: its list of open tabs goes with it
       c.perch.dispose(); c.ext.deactivate();
       assert.strictEqual(fs.existsSync(path.join(openTabs, process.pid + '.json')), false);

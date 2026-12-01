@@ -2365,9 +2365,12 @@ class PerchView {
       let id = null, dir = '';
       const rec = recs.get(key);
       if (rec && typeof rec.session === 'string') {
-        // its tab open here counts as much as its transcript: the transcript may not be written yet
-        const file = this.owner('claude', rec.session) ? '' : PrSessions.sessionFile(rec.session, { root: this.claudeProjects() });
-        if (file || this.owner('claude', rec.session)) { id = rec.session; dir = typeof rec.dir === 'string' && rec.dir ? rec.dir : file ? await PrSessions.recordedCwd(file) : ''; }
+        // its tab open here, or in another window, counts as much as its transcript: the transcript may not be written yet
+        const here = this.owner('claude', rec.session);
+        const file = here ? '' : PrSessions.sessionFile(rec.session, { root: this.claudeProjects() });
+        const window = here || file ? null : ItemChats.openElsewhere(this.openTabsDir(), rec.session, { pid: process.pid });
+        if (window) { this.trace(`openItemChat ${key}: session ${rec.session.slice(0, 8)} is open in the ${window} window`); return { result: 'elsewhere', window }; }
+        if (file || here) { id = rec.session; dir = typeof rec.dir === 'string' && rec.dir ? rec.dir : file ? await PrSessions.recordedCwd(file) : ''; }
         else { this.trace(`openItemChat ${key}: session ${rec.session.slice(0, 8)} is not on this machine now; a new chat is made`); await this.keepRecord(key, () => recs.drop(key)); }
       }
       if (!id && o.pr && typeof o.pr === 'object' && typeof o.pr.url === 'string') {
@@ -2395,6 +2398,8 @@ class PerchView {
     this.persist(); this.sendTabs();
     this.focusTab(s);
     if (s.busy) return { result: 'busy' };   // a second message would queue behind the running turn, and its answer come late
+    // its tab has gone on to Codex since: shown, but the prompt is not for another vendor's agent
+    if (s.kind !== 'claude') { this.trace(`openItemChat ${key}: tab "${s.title}" is on ${VENDOR[s.kind]} now; shown, nothing sent`); return { result: 'busy' }; }
     this.secretNote(s); s.send(prompt);
     return { result: 'opened' };
   }
@@ -2403,13 +2408,14 @@ class PerchView {
   async makeItemChat({ key, name, tip, prompt, dir }) {
     const c = ItemChats.claim(this.claimsDir(), key, { pid: process.pid, window: this.windowName() });
     if (c.held) {
-      const mine = c.held.pid === process.pid && this.sessions.find((x) => x.itemKey === key);
+      const mine = c.held.pid === process.pid && this.sessions.find((x) => x.itemKey === key && x.claimFile);   // not a tab whose first turn failed
       if (mine) this.focusTab(mine);
       return { result: 'pending', window: c.held.window };
     }
     const s = this.addSession('claude', { dir: dir && dir !== cwd() ? dir : undefined });
     s.itemKey = key; s.tip = tip; s.claimFile = c.file;
-    await this.setTitle(s, name);   // written into Claude Code's record when the first turn ends
+    try { await this.setTitle(s, name); }   // written into Claude Code's record when the first turn ends
+    catch (e) { ItemChats.release(c.file); s.claimFile = ''; throw e; }   // no chat made for it: the next click tries again
     this.focusTab(s);
     this.secretNote(s); s.send(prompt);
     this.trace(`openItemChat ${key}: a new chat "${s.title}" in ${s.workdir()}`);
@@ -3016,10 +3022,11 @@ class PerchView {
   }
   persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.publishOpen(); }
 
-  /** The sessions of this window's open Claude tabs, for the other windows' Open chat (note 111); written when they change. */
+  /** The Claude sessions of this window's open tabs, for the other windows' Open chat (note 111); written when they change. */
   publishOpen() {
     if (this.unpublished) return;
-    const sessions = this.sessions.filter((s) => s.kind === 'claude' && s.agentSessionId).map((s) => s.agentSessionId);
+    // a tab's Claude sessions in every period: one gone on to Codex can come back to them, and owner() finds it by them
+    const sessions = [...new Set(this.sessions.flatMap((s) => s.periods.filter((p) => p.kind === 'claude' && p.resume).map((p) => p.resume)))];
     const list = JSON.stringify(sessions);
     if (list === this.published) return;
     this.published = list;
