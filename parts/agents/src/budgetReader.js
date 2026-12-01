@@ -117,12 +117,16 @@ class BudgetReader {
     this.schedule();
   }
 
-  /** Get a key ended: a read at once, as a refresh, if it got a key or stopped a read (a refresh meanwhile is one). */
+  /**
+   * Get a key ended: a read at once, as a refresh, if it got a key or stopped a read (a refresh meanwhile is one). The
+   * line saying it runs goes: 204 gives it only while Get a key runs.
+   */
   keyRunEnded(ok) {
     if (this.disposed) return;
     if ((ok || this.keyStopped) && this.active) this.want.refresh = true;
     this.keyRun = false;
     this.keyStopped = false;
+    if (this.s.signInEnd && this.s.signInEnd.reason === KEY_RUNNING) this.set({ signInEnd: null });
     this.schedule();
   }
 

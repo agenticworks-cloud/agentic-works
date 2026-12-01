@@ -254,6 +254,16 @@ function harness(kept) {
     assert.deepStrictEqual([h.reader.state().signIn, h.reader.signingIn], ['needed', false]);
     h.reader.refresh(); h.reader.signIn(); h.reader.update({ active: false, inView: false }); await h.finish(2, CANCELLED);
     assert.deepStrictEqual([h.runs.map((r) => r.mode), h.reader.state().signIn, h.reader.signingIn], [['read', 'signIn', 'read'], 'needed', false]); }
+  // ruling: the key run's end takes away "Get a key is running…" (204 gives it only while Get a key runs), and tells the
+  // footer; another signInEnd survives a key run
+  { const h = harness();
+    h.reader.update({ active: true, inView: false }); await h.finish(0, SIGN_IN);
+    h.reader.keyRunStarted(); h.reader.signIn();
+    const n = h.changes.length; h.reader.keyRunEnded(false);
+    assert.deepStrictEqual([h.reader.state().signIn, h.reader.state().signInEnd, h.changes.length, h.runs.length], ['needed', null, n + 1, 1]);
+    h.reader.signIn(); await h.finish(1, TIMEOUT);
+    h.reader.keyRunStarted(); h.reader.keyRunEnded(false);
+    assert.deepStrictEqual([h.reader.state().signIn, h.reader.state().signInEnd], ['needed', { kind: 'timeout', reason: TIMEOUT.reason }]); }
 
   // the reader's own trouble: a run that throws or rejects is a failed run, with its message on one line; an onChange
   // that throws and a store that refuses the reading are logged; the reader goes on
