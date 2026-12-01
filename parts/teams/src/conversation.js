@@ -466,11 +466,19 @@ class Conversations {
     return run;
   }
 
-  /** Delete: only a message of Sean's that the tab holds and isn't deleted, and not in a tab whose Delete is off. */
+  /**
+   * Delete: only a message of Sean's that the tab holds and isn't deleted, and not in a tab whose Delete is off. Anything
+   * else isn't sent to Teams: the page gets the message back as held, so its quick look doesn't stay.
+   */
   async deleteNow(tab, m, key) {
     const me = await this.me();
     const at = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
-    if (!at || !fromMe(at.target, me.id) || at.target.deletedDateTime || tab.noDelete) return;
+    if (!at) return;   // closed, or a message the tab doesn't hold
+    if (!fromMe(at.target, me.id) || at.target.deletedDateTime || tab.noDelete) {
+      this.sendMessage(tab, at.post, me.id);
+      if (tab.noDelete) this.sendNote(tab, m.id, NO_CHANNEL_DELETE);
+      return;
+    }
     const r = await createSender({ api: this.api, g: this.g, meId: me.id }).softDelete(this.deleteRef(tab, at, me.id));
     const now = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
     if (!now) return;   // closed meanwhile
@@ -493,11 +501,18 @@ class Conversations {
     }
   }
 
-  /** Undo: only for a message of Sean's that the tab holds deleted, or whose last change had an unknown outcome. */
+  /**
+   * Undo: only for a message of Sean's that the tab holds deleted, or whose last change had an unknown outcome. Anything
+   * else isn't sent to Teams: the page gets the message back as held, without "Restoring…".
+   */
   async undoNow(tab, m, key) {
     const me = await this.me();
     const at = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
-    if (!at || !fromMe(at.target, me.id) || !(at.target.deletedDateTime || tab.unsure.has(key))) { tab.restoring.delete(key); return; }
+    if (!at || !fromMe(at.target, me.id) || !(at.target.deletedDateTime || tab.unsure.has(key))) {
+      tab.restoring.delete(key);
+      if (at) this.sendMessage(tab, at.post, me.id);
+      return;
+    }
     const ref = this.deleteRef(tab, at, me.id);
     const r = await createSender({ api: this.api, g: this.g, meId: me.id }).softDelete(ref, { undo: true });
     const now = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);

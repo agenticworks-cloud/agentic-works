@@ -725,12 +725,38 @@ test('a refused channel delete: the reply comes back, Delete is off in the tab, 
   panel.webview._receive({ type: 'undoDelete', id: 'r2', replyTo: 'p1' }); await settle();
   assert.deepStrictEqual(delCalls(h).map((c) => c[0]), [`/teams/${TEAM}/channels/${CHAN}/messages/p1/replies/r2/softDelete`]);
   const after = panel.webview.posted.slice(before);
-  assert.deepStrictEqual(after.map((x) => x.type), ['messages', 'note', 'deleteOff']);
+  assert.deepStrictEqual(after.map((x) => x.type), ['messages', 'note', 'deleteOff', 'messages'], 'the dropped Undo gets the reply back too');
   assert.strictEqual(after[0].messages[0].replies.find((r) => r.id === 'r2').deleted, false);
   assert.deepStrictEqual([after[1], after[2]], [{ type: 'note', id: 'r2', text: NO_CHANNEL }, { type: 'deleteOff', reason: NO_CHANNEL }]);
   delete h.world.fail;
   panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
   assert.strictEqual(delCalls(h).length, 1, 'no more deletes from this tab');
+});
+
+test('while Delete is off, a Delete on another reply of mine gets its post back as it is, with the note', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = channelWorld();
+  w.posts[CHAN][0].replies.push(msg('r4', 'me', '2026-11-18T10:05:00Z', 'mine too'));   // under p2
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  h.world.fail = refuse(/\/softDelete$/, 403);
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();   // Delete is off from here
+  delete h.world.fail;
+  const before = panel.webview.posted.length;
+  panel.webview._receive({ type: 'delete', id: 'r4', replyTo: 'p2' }); await settle();   // as if asked before deleteOff reached the page
+  const after = panel.webview.posted.slice(before);
+  assert.deepStrictEqual(after.map((x) => x.type), ['messages', 'note']);
+  assert.deepStrictEqual([after[0].messages[0].id, after[0].messages[0].replies.find((r) => r.id === 'r4').deleted], ['p2', false]);
+  assert.deepStrictEqual(after[1], { type: 'note', id: 'r4', text: NO_CHANNEL });
+  assert.strictEqual(delCalls(h).length, 1, 'no second softDelete');
+});
+
+test('an Undo of a message that isn\'t deleted gets it back as it is, without "Restoring…"', async () => {
+  const { h, panel } = await chatTab();
+  const before = panel.webview.posted.length;
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.slice(before).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', false, false]]);
+  assert.deepStrictEqual(delCalls(h), [], 'no undoSoftDelete');
 });
 
 test('Delete and Undo on my channel post and on my reply go to their own paths; a deleted post keeps its replies', async () => {

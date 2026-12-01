@@ -492,7 +492,10 @@ The page shows the change at once and tells the host, which calls Graph:
   message of Sean's that isn't deleted, and never from a tab whose Delete
   is off. Undo goes ahead only for a message of Sean's that it holds
   deleted, or whose last change had an unknown outcome. Anything else the
-  page asks is ignored *(planning call)*.
+  page asks is not sent to Teams *(planning call)*. Instead the page gets
+  the message back as the host holds it, so its quick look doesn't stay.
+  A Delete asked while Delete is off also gets the note "chirp can't
+  delete channel messages with this login." *(build call)*.
 - After a delete, the host marks the message deleted in what it holds,
   with the time Graph's 204 came back until a poll brings Graph's own
   copy *(planning call)*. It rewrites the conversation's file, and sends
