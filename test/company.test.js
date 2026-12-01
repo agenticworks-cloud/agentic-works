@@ -250,7 +250,7 @@ for (const [jira, want, note] of [
 // steps.talk: the Talk to Claude or Codex step's name (Sean, 2026-11-24)
 assert.deepStrictEqual(read({ name: 'T', steps: { talk: 'Talk to Example Gateway' } }).company.steps, { email: '', gateway: '', tools: '', talk: 'Talk to Example Gateway' });
 const g = read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k' } }).company.gateway;
-assert.deepStrictEqual(g, { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', requiredModel: '', env: {}, keyFiles: [], terminal: false, openTabOnTalk: false, routerPrefixes: [], keyCommand: null });
+assert.deepStrictEqual(g, { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', requiredModel: '', env: {}, keyFiles: [], terminal: false, openTabOnTalk: false, routerPrefixes: [], keyCommand: null, budgetCommand: null, usagePage: '' });
 // gateway.openTabOnTalk: Get started's Talk step opens a Claude tab on the gateway itself; off unless true
 const ot = (openTabOnTalk) => read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', openTabOnTalk } });
 assert.strictEqual(ot(true).company.gateway.openTabOnTalk, true);
@@ -263,6 +263,21 @@ const kc = (keyCommand) => read({ name: 'G', gateway: { name: 'g', baseUrls: ['h
 assert.deepStrictEqual(kc(['~/.local/bin/get-key', '--gateway', 'g']).company.gateway.keyCommand, ['/h/.local/bin/get-key', '--gateway', 'g']);
 assert.deepStrictEqual(kc(['/usr/local/bin/get-key']).company.gateway.keyCommand, ['/usr/local/bin/get-key']);
 assert.strictEqual(kc(null).company.gateway.keyCommand, null);
+// a budget command: argv, as the key command (note 204)
+const bc = (budgetCommand) => read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', budgetCommand } });
+assert.deepStrictEqual(bc(['~/.local/bin/get-budget', '--json']).company.gateway.budgetCommand, ['/h/.local/bin/get-budget', '--json']);
+assert.strictEqual(bc(null).company.gateway.budgetCommand, null);
+assert.strictEqual(bc(undefined).company.gateway.budgetCommand, null);
+for (const [v, at] of [[[], 'gateway.budgetCommand:'], [['relative/get-budget'], 'gateway.budgetCommand[0]:'], ['~/x', 'gateway.budgetCommand:']]) {
+  const r = bc(v); assert.strictEqual(r.ok, false, JSON.stringify(v)); assert.ok(r.error.startsWith(at), r.error);
+}
+// the page the footer's budget reading links to
+const up = (usagePage) => read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', usagePage } });
+assert.strictEqual(up('https://a.example.com/usage/').company.gateway.usagePage, 'https://a.example.com/usage/');
+assert.strictEqual(up(undefined).company.gateway.usagePage, '');
+for (const v of ['ftp://a.example.com/u', 'a.example.com/u', 7]) {
+  const r = up(v); assert.strictEqual(r.ok, false, String(v)); assert.ok(r.error.startsWith('gateway.usagePage:'), r.error);
+}
 
 // missing and unreadable JSON
 assert.deepStrictEqual({ ...readCompany(path.join(dir, 'nope.json')), error: undefined }, { ok: false, missing: true, error: undefined });
