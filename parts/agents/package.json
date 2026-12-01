@@ -122,6 +122,10 @@
         "title": "Agents: Open the Session That Made a Pull Request"
       },
       {
+        "command": "perch.openItemChat",
+        "title": "Agents: Open the Chat for an Item"
+      },
+      {
         "command": "perch.continueInCodex",
         "title": "Agents: Continue This Tab in Codex…",
         "icon": "$(arrow-swap)"
@@ -247,6 +251,10 @@
         },
         {
           "command": "perch.openPrSession",
+          "when": "false"
+        },
+        {
+          "command": "perch.openItemChat",
           "when": "false"
         },
         {

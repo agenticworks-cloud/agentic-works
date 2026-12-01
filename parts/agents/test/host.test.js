@@ -1509,6 +1509,115 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert(panel && panel.active && (e.ui.panels.length > p0 || panel.reveals > 0), 'its panel is in front, with the focus');
     assert.strictEqual(e.perch.sessions.length, 1);
     e.perch.dispose();
+
+    // ---- perch.openItemChat (note 111): the one Claude chat for an item, found, resumed or made, and sent the prompt.
+    // The records are in the part's global state; claims and the open-tabs list beside the projects folder.
+    {
+      const ItemChats = require('../src/itemChats');
+      const claims = path.join(claudeDir, 'perch-item-claims'), openTabs = path.join(claudeDir, 'perch-open-tabs');
+      fs.rmSync(claims, { recursive: true, force: true }); fs.rmSync(openTabs, { recursive: true, force: true });
+      const c = install(undefined, { meter: { claudeDir } }); await flush();
+      const cv = fakeView(); c.registered['perch.main'].resolveWebviewView(cv.view); cv.fire({ type: 'ready' }); await flush();
+      const open = (spec) => c.commands['perch.openItemChat'](spec);
+      const recs = () => c.globalState._dump()[ItemChats.RECORDS_KEY] || {};
+      const put = (key, rec) => c.globalState.update(ItemChats.RECORDS_KEY, Object.assign({}, recs(), { [key]: Object.assign({ title: key, at: 1 }, rec) }));
+      const last = () => c.perch.sessions[c.perch.sessions.length - 1], count = () => c.perch.sessions.length;
+      knobs.noSession = true; knobs.hold = true;   // the first turn's session id comes when the test gives it
+      try {
+        // new item: a Claude tab in the window's folder, named, with the item's tooltip, sent the prompt
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-1', name: 'PTOP-1', tooltip: 'PTOP-1 Fix it', prompt: 'P1' }), { result: 'created' });
+        const t1 = last(), a1 = created[created.length - 1];
+        assert.deepStrictEqual([t1.kind, t1.title, t1.itemKey, t1.tip, t1.workdir(), a1.sent], ['claude', 'PTOP-1', 'jira:PTOP-1', 'PTOP-1 Fix it', process.cwd(), ['P1']]);
+        assert.strictEqual(cv.lastTabs().tabs.find((x) => x.id === t1.id).tip, 'PTOP-1 Fix it', 'the page has the tooltip');
+        assert.strictEqual(cv.lastTabs().active, t1.id);
+        assert.strictEqual(fs.readdirSync(claims).length, 1, 'claimed until its session id comes');
+
+        // a second click while it is made: shown, not made again, nothing sent
+        const n1 = count();
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-1', name: 'PTOP-1', prompt: 'P1' }), { result: 'pending', window: path.basename(process.cwd()) });
+        assert.deepStrictEqual([count(), a1.sent.length], [n1, 1]);
+        // another live window holding the claim: pending there
+        assert.ok(ItemChats.claim(claims, 'jira:PTOP-7', { pid: process.ppid, window: 'other' }).file);
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-7', name: 'PTOP-7', prompt: 'P7' }), { result: 'pending', window: 'other' });
+        assert.strictEqual(count(), n1, 'no tab for an item another window is making');
+
+        // the session id arrives: recorded, the claim let go, and the window lists it as open
+        a1.emit({ kind: 'session', id: 'sess-new' }); await flush();
+        assert.deepStrictEqual([recs()['jira:PTOP-1'].session, recs()['jira:PTOP-1'].dir, recs()['jira:PTOP-1'].title], ['sess-new', process.cwd(), 'PTOP-1']);
+        assert.deepStrictEqual(fs.readdirSync(claims).filter((f) => JSON.parse(fs.readFileSync(path.join(claims, f), 'utf8')).key === 'jira:PTOP-1'), []);
+        assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(openTabs, process.pid + '.json'), 'utf8')).sessions.includes('sess-new'), true);
+        a1.finish();
+
+        // clicked again, its tab open and idle: shown, sent the prompt again, no new tab
+        cv.fire({ type: 'new', kind: 'claude' }); assert.notStrictEqual(cv.lastTabs().active, t1.id);   // another tab in front
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-1', name: 'PTOP-1', prompt: 'P1' }), { result: 'opened' });
+        assert.deepStrictEqual([cv.lastTabs().active, a1.sent, count()], [t1.id, ['P1', 'P1'], n1 + 1]);
+        a1.finish();
+
+        // in the middle of a turn: shown, not sent
+        a1.emit({ kind: 'busy', busy: true });
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-1', name: 'PTOP-1', prompt: 'P1' }), { result: 'busy' });
+        assert.deepStrictEqual([a1.sent.length, count()], [2, n1 + 1]);
+        a1.emit({ kind: 'busy', busy: false });
+
+        // its tab closed: the session resumed in its own folder, and sent the prompt
+        await put('jira:PTOP-2', { session: 'sess-closed', dir: work });
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-2', name: 'PTOP-2', prompt: 'P2' }), { result: 'opened' });
+        const a2 = created[created.length - 1];
+        assert.deepStrictEqual([count(), last().agentSessionId, last().itemKey, a2.o.resume, a2.o.cwd, a2.sent, cv.lastTabs().active], [n1 + 2, 'sess-closed', 'jira:PTOP-2', 'sess-closed', work, ['P2'], last().id]);
+        a2.finish();
+
+        // its folder gone: the window's folder, the tab says so, and the record moves there
+        await put('jira:PTOP-3', { session: 'sess-gone', dir: path.join(work, 'deleted') });
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-3', name: 'PTOP-3', prompt: 'P3' }), { result: 'opened' });
+        const t3 = last();
+        assert.deepStrictEqual([t3.agentSessionId, t3.workdir(), created[created.length - 1].o.cwd], ['sess-gone', process.cwd(), process.cwd()]);
+        assert.strictEqual(t3.history[0].text, `this chat ran in ${path.join(work, 'deleted')}, which isn't on this machine now`);
+        assert.strictEqual(recs()['jira:PTOP-3'].dir, process.cwd());
+        created[created.length - 1].finish();
+
+        // its transcript gone: a new chat
+        await put('jira:PTOP-4', { session: 'sess-nowhere', dir: work });
+        const n4 = count();
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-4', name: 'PTOP-4', prompt: 'P4' }), { result: 'created' });
+        assert.deepStrictEqual([count(), last().title, last().agentSessionId, recs()['jira:PTOP-4']], [n4 + 1, 'PTOP-4', null, undefined]);
+        // its first turn ends with no session id (not signed in): the claim goes, the tab stays a plain chat, the next click makes another
+        created[created.length - 1].finish();
+        assert.deepStrictEqual(fs.readdirSync(claims).filter((f) => JSON.parse(fs.readFileSync(path.join(claims, f), 'utf8')).key === 'jira:PTOP-4'), []);
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-4', name: 'PTOP-4', prompt: 'P4' }), { result: 'created' });
+        assert.strictEqual(count(), n4 + 2);
+        created[created.length - 1].finish();
+
+        // open in another window: says which, makes nothing, sends nothing
+        await put('jira:PTOP-5', { session: 'sess-searched', dir: work });
+        ItemChats.publishOpen(openTabs, { pid: process.ppid, window: 'other', sessions: ['sess-searched'] });
+        const n5 = count(), s5 = created.length;
+        assert.deepStrictEqual(await open({ key: 'jira:PTOP-5', name: 'PTOP-5', prompt: 'P5' }), { result: 'elsewhere', window: 'other' });
+        assert.deepStrictEqual([count(), created.length], [n5, s5]);
+        ItemChats.unpublish(openTabs, process.ppid);
+
+        // a PR with no record: the session that made it, found by the search, recorded as its chat
+        assert.deepStrictEqual(await open({ key: 'pr:seanahn/kestrel#33', name: 'PR-33', prompt: 'P', pr: { url: PR(33) } }), { result: 'opened' });
+        assert.deepStrictEqual([last().agentSessionId, recs()['pr:seanahn/kestrel#33'].session, created[created.length - 1].sent], ['sess-searched', 'sess-searched', ['P']]);
+        created[created.length - 1].finish();
+        // none made it: a new chat, named for the PR
+        assert.deepStrictEqual(await open({ key: 'pr:seanahn/kestrel#97', name: 'PR-97', prompt: 'P', pr: { url: PR(97) } }), { result: 'created' });
+        assert.deepStrictEqual([last().title, last().agentSessionId], ['PR-97', null]);
+        created[created.length - 1].finish();
+
+        // a bad request: none, and nothing made
+        const n6 = count(), s6 = created.length;
+        for (const bad of [undefined, { key: '' }, { key: 'jira:PTOP-8', name: 'PTOP-8' }, 'x'])
+          assert.deepStrictEqual(await open(bad), { result: 'none' }, JSON.stringify(bad));
+        assert.deepStrictEqual([count(), created.length], [n6, s6]);
+
+        // the item and its tooltip are kept with the tab
+        { const r = install(c.memento._dump(), { meter: { claudeDir } }); await flush(); const back = r.perch.get(t1.id); assert.deepStrictEqual([back.itemKey, back.tip], ['jira:PTOP-1', 'PTOP-1 Fix it']); r.perch.dispose(); }
+      } finally { knobs.noSession = false; knobs.hold = false; }
+      // the window goes: its list of open tabs goes with it
+      c.perch.dispose(); c.ext.deactivate();
+      assert.strictEqual(fs.existsSync(path.join(openTabs, process.pid + '.json')), false);
+    }
   }
   {
     // no microphone where the user sits, and no companion at all
