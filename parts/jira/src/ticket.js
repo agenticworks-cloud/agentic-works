@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { chainOf } = require('./tree');
 const { confluenceLinksIn, parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
+const openChat = require('./openChat');
 
 const VIEW_TYPE = 'jay.ticket';
 // A Jira issue key: the one pattern jay uses (the host here and in extension.js; media/sidebar.js keeps a copy)
@@ -23,6 +24,7 @@ const OP_OF = {
   assignMe: () => 'assignee', transition: () => 'transition',
 };
 const WAITING = 'Waiting for sign-in…';
+const CHAT_TRIES = 12;
 const crumb = (i) => ({ key: i.key, summary: i.summary });
 
 class TicketTab {
@@ -31,10 +33,35 @@ class TicketTab {
     this.owner = owner; this.key = key; this.shell = shell;
     this.issue = null; this.comments = []; this.total = 0; this.loaded = false;
     this.editing = false; this.reread = false; this.transitionList = []; this.waiting = false;
-    this.disposed = false;
+    this.disposed = false; this.chat = false; this.chatTimer = null;
     shell.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
     shell.onDidChangeViewState(() => owner.viewChanged(this));
     shell.onDidDispose(() => owner.closed(this));
+  }
+
+  /** Whether Perch can open this item's chat; once it can, it stays so. */
+  async checkChat() {
+    if (!this.chat) this.chat = await openChat.canOpen(this.owner.vscode);
+    return this.chat;
+  }
+
+  /** Perch may start after this tab: look again every few seconds (a dozen times), and tell the page when it is there. */
+  watchChat() {
+    if (this.chat || this.chatTimer || this.disposed) return;
+    let n = 0;
+    const stop = () => { clearInterval(this.chatTimer); this.chatTimer = null; };
+    this.chatTimer = setInterval(async () => {
+      n++;
+      if (this.disposed) { stop(); return; }
+      if (await this.checkChat()) { stop(); this.post({ type: 'chat', chat: true }); } else if (n >= CHAT_TRIES) stop();
+    }, this.owner.chatEveryMs);
+    if (this.chatTimer.unref) this.chatTimer.unref();
+  }
+
+  /** Opens the chat, and says under the footer where it is when it is not here. */
+  async openChat(spec) {
+    const note = await openChat.open(this.owner.vscode, spec);
+    if (note) this.post({ type: 'chatNote', text: note });
   }
 
   post(m) { if (!this.disposed) this.shell.webview.postMessage(m); }
@@ -45,12 +72,14 @@ class TicketTab {
     const { api } = this.owner;
     const got = await this.owner.fetchTicket(this.key);
     const priorities = await this.owner.priorities();
+    const chat = await this.checkChat();
     if (this.disposed) return;
     const first = !this.loaded;
     const { issue, chain } = got;
     this.issue = issue; this.comments = got.comments; this.total = got.total;
     this.loaded = true; this.reread = false;
-    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key) });
+    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key), chat });
+    this.watchChat();
     const file = this.owner.mirrorTicket(got);
     // opening counts as seen; new content later only while Sean can see it: the tab visible in the focused window
     if (first || (this.shell.isVisible() && this.owner.isFocused())) this.owner.markSeen(this.key);
@@ -100,6 +129,7 @@ class TicketTab {
     switch (m.type) {
       case 'ready': case 'reload': return this.show();
       case 'editing': this.editing = !!m.on; return;
+      case 'openChat': if (this.issue) await this.openChat(openChat.ticketSpec(this.issue)); return;
       case 'open': if (KEY_RE.test(String(m.key))) this.owner.open(String(m.key)); return;
       case 'openExternal': {
         if (m.url !== undefined && !(typeof m.url === 'string' && /^https:\/\//i.test(m.url))) return;   // only https links
@@ -176,6 +206,7 @@ function createTickets(o) {
     openPage: o.openPage,
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
+    chatEveryMs: o.chatEveryMs || 5000,
     open,
     markSeen(key) { o.events.seen(key); o.events.save(); },
     priorities() {
@@ -254,7 +285,7 @@ function createTickets(o) {
       if (tab.loaded && owner.isFocused()) toFront(tab);
     },
     closed(tab) {
-      tab.disposed = true;
+      tab.disposed = true; clearInterval(tab.chatTimer);
       if (tabs.get(tab.key) === tab) { tabs.delete(tab.key); saved.closed(tab.key); }
       if (owner.front === tab) owner.front = null;
       if (!(o.keepFile && o.keepFile(tab.key))) o.mirror.closed(tab.key);

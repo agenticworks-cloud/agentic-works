@@ -108,7 +108,19 @@
   const descSec = el('section', 'description');
   const commentsSec = el('section', 'comments');
   const pagesSec = el('section', 'pages-section'); pagesSec.hidden = true;
-  document.body.append(banner, header, fields, descSec, pagesSec, commentsSec);
+  // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 111) ----
+  const chatLink = el('a', 'link', 'Open chat');
+  chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
+  const openChat = () => post({ type: 'openChat' });
+  chatLink.addEventListener('click', (e) => { e.preventDefault(); openChat(); });
+  chatLink.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(); } });
+  const chatFooter = el('div', 'footer'); chatFooter.hidden = true;
+  chatFooter.append(el('span', 'fill'), chatLink);
+  const chatNote = el('div', 'chatnote'); chatNote.hidden = true;
+  const showChat = (on) => { chatFooter.hidden = !on; };
+  /** What the host said of the chat, under the footer, until the next render. */
+  const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
+  document.body.append(banner, header, fields, descSec, pagesSec, commentsSec, chatFooter, chatNote);
 
   function showBanner(text, reload) {
     clear(banner);
@@ -440,6 +452,7 @@
     vscode.setState({ key: issue.key });
     banner.hidden = true;
     drawPath(m.path);
+    showChat(m.chat === true); sayChat('');
     keyEl.textContent = issue.key;
     typeEl.textContent = issue.type || '';
     titleText.textContent = issue.summary || '';
@@ -481,6 +494,8 @@
     if (!m || typeof m.type !== 'string') return;
     switch (m.type) {
       case 'render': render(m); break;
+      case 'chat': showChat(m.chat === true); break;
+      case 'chatNote': if (typeof m.text === 'string') sayChat(m.text); break;
       case 'pending': onPending(String(m.op)); break;
       case 'result': onResult(String(m.op), m.result); break;
       // the stale banner's Reload re-bases nothing: a field that changed still conflicts when its draft is saved

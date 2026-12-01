@@ -24,7 +24,7 @@ function issue(o = {}) {
 const comment = (id, who, body) => ({ id, author: who, created: '2026-11-17T14:19:00.000Z', updated: '2026-11-17T14:19:00.000Z', body });
 function render(o = {}) {
   return {
-    type: 'render', issue: issue(o.issue), total: 2, path: [{ key: 'DEMO-5', summary: 'The epic' }], me: ME,
+    type: 'render', chat: o.chat === true, issue: issue(o.issue), total: 2, path: [{ key: 'DEMO-5', summary: 'The epic' }], me: ME,
     priorities: [{ id: '2', name: 'High' }, { id: '3', name: 'Medium' }], browseUrl: 'https://example.atlassian.net/browse/DEMO-1',
     comments: o.comments || [comment('10', ALEX, doc(p(t('From Alex')))), comment('11', ME, doc(p(t('From me'))))],
   };
@@ -459,4 +459,27 @@ test('Confluence pages: listed under their heading with textContent; a click pos
   assert.strictEqual(x.of('openExternal').length, 0);
   x.send(render());
   assert.strictEqual(x.d.querySelector('.pages-section').hidden, true, 'a render without pages removes the list');
+});
+
+test('open chat: the footer shows only with chat: true, clicks post openChat, notes show as text and clear on the next render', () => {
+  const x = page();
+  x.send(render());
+  assert.strictEqual(x.d.querySelector('.footer').hidden, true, 'no chat: no footer');
+  x.send(render({ chat: true }));
+  const foot = x.d.querySelector('.footer');
+  assert.strictEqual(foot.hidden, false);
+  assert.strictEqual(foot.textContent, 'Open chat');
+  x.click(foot.querySelector('a'));
+  assert.deepStrictEqual(x.of('openChat'), [{ type: 'openChat' }]);
+  assert.strictEqual(x.d.querySelector('.chatnote').hidden, true);
+  x.send({ type: 'chatNote', text: 'Its chat is open in the <b>acme</b> window.' });
+  assert.strictEqual(x.d.querySelector('.chatnote').textContent, 'Its chat is open in the <b>acme</b> window.');
+  assert.strictEqual(x.d.querySelector('.chatnote b'), null);
+  x.send(render({ chat: true }));
+  assert.strictEqual(x.d.querySelector('.chatnote').hidden, true, 'the next render clears the note');
+  // Perch started later: the host says so, no render needed
+  const y = page();
+  y.send(render());
+  y.send({ type: 'chat', chat: true });
+  assert.strictEqual(y.d.querySelector('.footer').hidden, false);
 });
