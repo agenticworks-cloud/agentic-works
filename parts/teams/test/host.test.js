@@ -817,6 +817,16 @@ test('no answer from Teams: a note, then the next poll sends the message as Team
   assert.strictEqual(panel.webview.posted.length, again, 'once');
 });
 
+test('an Undo after a delete Teams didn\'t answer still goes to Teams', async () => {
+  const { h, panel } = await chatTab();
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(notes(panel).at(-1), { type: 'note', id: 'm1', text: NO_ANSWER });
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(delCalls(h).map((c) => c[0]), [`/users/me/chats/${PLAT}/messages/m1/softDelete`, `/users/me/chats/${PLAT}/messages/m1/undoSoftDelete`]);
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').restoring], [false, false]);
+});
+
 test('no answer on a reply\'s delete: the next poll sends its post as Teams has it, once', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(channelWorld()); ui.resolveSidebar(); await settle();
