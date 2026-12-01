@@ -67,8 +67,8 @@ on the right *(Sean)*. It is the same in all five views. None of them had a foot
 | A PR's page in a repo tab | Repos (gannet) | new; replaces **Open its chat** at the top right |
 | A commit's page in a repo tab | Repos (gannet) | new |
 
-The footer shows only while the Agents part runs (its command is there); without it there is no link *(my call, as
-Open its chat did)*. A note about where the chat is (below) shows in the same place in every view: under the footer
+The footer shows only while the Agents part runs (its command is there); without it there is no link *(my call; the PR page's old Open its chat
+was likewise shown only while Perch's command was there)*. A note about where the chat is (below) shows in the same place in every view: under the footer
 in Jira, Confluence and Repos; in Teams *above* the footer, so the footer stays the last line *(my call; the design
 first said under it)*.
 
@@ -212,7 +212,7 @@ Parts call each other only through commands, and a call to a part that is off fa
   from this or another window) or `none` (bad input, or an error; the command never throws). `opened` is a chat that already existed (or was found
   for the PR) and was sent the prompt; `created` is a new one. The notes under the footer: "Its chat is open in the
   «window» window.", "Its chat is being opened in the «window» window.", "Couldn't open its chat; see the Agents
-  output." A window's name is its workspace's name, else its folder's; with neither, "another window". A record
+  output." A window's name is its workspace's name, else its folder's *(my call)*; with neither, "another window". A record
   whose tab has moved to Codex gives `busy`.
 - The other-window check: each window writes the session ids of its open Claude tabs to
   `perch-open-tabs/<pid>.json` beside Claude Code's projects folder; a file whose process is gone is removed when
@@ -222,7 +222,7 @@ Parts call each other only through commands, and a call to a part that is off fa
 - The footer looks for the command when its view loads; if it is not there yet, again every 5 s, at most 12 times,
   so it appears when the Agents part starts after the view *(my call)*. The tries are counted per tab across
   loads, so a poll or a reload of the same tab does not start a fresh dozen. (Repos asks on each draw of its page.)
-  The Claude tab's tooltip is the item's tooltip, then the tab's own.
+  The Claude tab's tooltip is the item's tooltip, then the tab's own *(my call)*.
 - Each view's footer posts a click to its own part, which builds the key, names, tooltip and prompt from what it
   already has, and runs the command. The PR page's footer goes through the PRs part, as Open its chat does today
   (`kestrel.openPullChat`), since that part holds the PR search.
@@ -246,7 +246,7 @@ The first click on a Teams conversation, then a later one:
    |                 |                         |-- record {session, dir}; let the claim go             |
    |                 |                         |                              |-- newest messages ----->|
    |                 |                         |                              |<-- a few messages ------|
-   |<-- "Tomas asks whether the release can wait until the sprint review" ----|                         |
+   |<-- "Tomas asks whether the release can wait until the next sprint" -----|                         |
    :                 :                         :                              :                         :
    |-- Open chat (weeks later) --------------->|                              |                         |
    |                 |-- perch.openItemChat -->|-- record: session, its folder |                         |
@@ -265,7 +265,7 @@ A PR, with and without the chat that made it:
    |-- Open chat -->|                     |                            |                                |
    |                |-- openPullChat ---->|                            |                                |
    |                |                     |-- perch.openItemChat ----->|                                |
-   |                |                     |   {pr:acme/web#517, pr}    |-- record? none                 |
+   |                |                     |   {pr:acme/web#517, pr}     |-- record? none                 |
    |                |                     |                            |-- pr-origin, else transcripts  |
    |                |                     |                            | [found, a Claude chat]         |
    |                |                     |                            |-- record it; focus, or resume  |
@@ -307,7 +307,8 @@ Stage 1, on works4, merged from works4. The code: the Agents part's `perch.openI
 and its record, claims and open-tabs files (`parts/agents/src/itemChats.js`); the specs in
 `parts/jira/src/openChat.js`, `parts/teams/src/openChat.js` (with `chatTabName` in `model.js`),
 `parts/pull-requests/src/handoff.js` (`prChatSpec`) and `parts/repos/src/repoPanel.js`. Where the build and the
-design above differ, the build is described above, marked *(my call)*.
+design above differ, the build is described above, marked *(my call)*. The Agents part's own page,
+[parts/agents/README.md](../../parts/agents/README.md), has a paragraph on the command.
 
 ### Known limits
 
