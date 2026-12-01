@@ -409,9 +409,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   }
   /** Says under the footer where the chat is, when it did not open here. */
   async function chatNote(tab, r) {
+    const where = typeof r.window === 'string' && r.window ? `the ${r.window} window` : 'another window';   // as the other parts say it
     const text = r.result === 'none' ? "Couldn't open its chat; see the Agents output."
-      : r.result === 'elsewhere' ? `Its chat is open in the ${r.window} window.`
-        : r.result === 'pending' ? `Its chat is being opened in the ${r.window} window.` : null;
+      : r.result === 'elsewhere' ? `Its chat is open in ${where}.`
+        : r.result === 'pending' ? `Its chat is being opened in ${where}.` : null;
     if (text && !tab.disposed) try { await tab.panel.webview.postMessage({ type: 'chatNote', text }); } catch (_) { /* closing */ }
   }
 

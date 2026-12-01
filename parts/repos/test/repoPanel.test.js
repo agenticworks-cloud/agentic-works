@@ -275,7 +275,8 @@ async function until(what, ok) {
   await send(p, { type: 'chat', number: 99, url: 'https://evil.example/x' });
   assert.deepStrictEqual(calls.splice(0), [['openPullChat', { repo: 'acme/widgets', number: 45, dir: WIDGETS }]]);
   // a chat elsewhere, being opened, or not to be opened: said under the footer; a command that throws or is missing too
-  for (const [answer, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending', window: 'acme' }, 'Its chat is being opened in the acme window.'], [{ result: 'none' }, "Couldn't open its chat; see the Agents output."]]) {
+  for (const [answer, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending', window: 'acme' }, 'Its chat is being opened in the acme window.'],
+    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.'], [{ result: 'none' }, "Couldn't open its chat; see the Agents output."]]) {
     answers.openPullChat = async () => answer;
     const n = posts(p).length;
     await send(p, { type: 'chat' });
