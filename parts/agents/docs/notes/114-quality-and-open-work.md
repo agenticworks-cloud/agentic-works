@@ -159,7 +159,7 @@ How Perch is tested, what has been verified against the vendors' agents and what
 | One gateway at a time | The file names one. `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` could also let Claude Code list the gateway's own models for the menu; off in the user's file, and not used |
 | A gateway tab is told apart in the footer, not the tab bar | By choice ([note 111](110-features.md#n111)): the tab is Claude's. A small `gw` mark on the title would be the cheap remedy if wanted |
 | Backend switch under a gateway pinned in `settings.json` | Fixed in 0.6.55: see *Backend-correct tabs* below |
-| The changes of 2026-11-28: a "no" to a card, the dock for prompts that wait, links to images | What was measured, what was not tried in a window and what is open (a card Claude Code has taken back stays live on the page; Stop leaves a message queued in Claude Code to run) are in Agentic Works' [note 103](../../../../docs/notes/103-perch.md#open) |
+| The changes of 2026-11-28: a "no" to a card, the dock for prompts that wait, links to images | What was measured, what was not tried in a window and what is open (Stop leaves a message queued in Claude Code to run) are in Agentic Works' [note 103](../../../../docs/notes/103-perch.md#open). A card Claude Code has taken back no longer stays live on the page (2026-12-01, [note 103](../../../../docs/notes/103-perch.md#taken)) |
 
 ### Backend-correct tabs (0.6.55): subscription / gateway / API first-class
 

@@ -136,7 +136,8 @@ class ClaudeAgent {
    * and the tab showed working long after the "no" (seen 2026-11-28). So Claude Code is asked to stop first, and given the
    * refusal once it has: what stops is the turn that asked and the background work, never the turn of a message queued
    * behind the card, which runs next. A card Claude Code has taken back (`signal`: its turn was stopped while the card was
-   * open) stays on the page; a "no" on it stops nothing, since whatever runs by then is not what it asked about.
+   * open) is reported as `taken_back`, and the tab settles it with a refusal of its own; a "no" that reaches it first
+   * stops nothing, since whatever runs by then is not what it asked about.
    *
    * The tab's switches answer first (note 108), but never a question, nor while Claude Code says it is in plan (whatever
    * the tab's own mode says), nor an ask Claude Code routes to a person.
@@ -152,7 +153,14 @@ class ClaudeAgent {
     const id = randomUUID();
     if (toolName === 'AskUserQuestion' && input && Array.isArray(input.questions)) this.emit({ kind: 'question', id, questions: input.questions });
     else this.emit({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) });
-    const res = permissionResult(toolName, input, await this.opts.askPermission({ id, tool: toolName, input }), suggestions);
+    const wait = this.opts.askPermission({ id, tool: toolName, input });
+    // Claude Code takes the card back when its turn is stopped while the card is open, and says so through `signal`. The
+    // tab settles the card, and its own refusal ends this wait. Reported once the wait is the tab's, so it has the card.
+    const takenBack = () => this.emit({ kind: 'taken_back', id });
+    if (signal) { if (signal.aborted) takenBack(); else signal.addEventListener('abort', takenBack, { once: true }); }
+    let answer;
+    try { answer = await wait; } finally { if (signal) signal.removeEventListener('abort', takenBack); }
+    const res = permissionResult(toolName, input, answer, suggestions);
     if (res.interrupt && !(signal && signal.aborted)) await this._stop();
     return res;
   }

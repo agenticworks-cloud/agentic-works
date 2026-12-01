@@ -1,6 +1,7 @@
 # 103 — Perch: changes from 2026-11-28
 
-Built, 2026-11-28, on a branch cut from 1.1.11; in no release yet. Perch is the Agents part, `parts/agents`. Its
+Built, 2026-11-28, on a branch cut from 1.1.11. The last change, a card Claude Code takes back, was built on
+2026-12-01 on `fix/dropped-card`, cut from 1.1.27. Perch is the Agents part, `parts/agents`. Its
 design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
 before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
 was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
@@ -12,6 +13,7 @@ was asked, what was built and why, what was measured, and what is still open. Ga
 | [A prompt that waits is docked above the message box](#dock) | "the question just flows up away" | `dockIt`, `undock`, `settleDock` in `src/webview.js` |
 | [A link to an image or a PDF opens](#links) | "clicking preview link does not work" | `openTarget` in `src/extension.js` |
 | [A file shown rendered is the active file](#rendered) | Not for itself: it follows from "i want it to show up as mark up by default" | `watchEditors`, `ideContext` in `src/extension.js` |
+| [A card Claude Code takes back is settled](#taken) | 2026-12-01: "why do i have dot in the tab title? the session has no question to answer" | `_ask` in `src/claudeAgent.js`, `takeBack` in `src/extension.js`, `taken_back` in `src/webview.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
@@ -38,8 +40,8 @@ a sub-agent's card can be open after the turn that started it has ended. Nothing
 - an answer, Allow and Always;
 - a refusal Perch makes itself, when the tab restarted or closed;
 - a "no" on a card Claude Code has already taken back. It takes a card back when its turn is stopped while the card
-  is open, and says so through the request's `signal`. The card stays on the page, and whatever runs by then is not
-  what it asked about;
+  is open, and says so through the request's `signal`. Whatever runs by then is not what the card asked about. Since
+  2026-12-01 the tab settles such a card at once ([below](#taken)), so a "no" can meet it only just before;
 - a stop that cannot be asked, fails, or is never answered: the refusal goes back all the same.
 
 **Why this.** A "no" is the user saying stop, and Stop already stops the background work with the turn
@@ -176,6 +178,44 @@ profile and a virtual display, 2026-11-28:
 With the listener for tab groups taken out of `watchEditors`, the click back into the note's group fails its
 assertion.
 
+<a id="taken"></a>
+
+## A card Claude Code takes back is settled
+
+Asked *(Sean, 2026-12-01)*: "why do i have dot in the tab title? the session has no question to answer". A question
+had come while his tab was out of view, which marks the tab (`● ` before its title). Its turn was then stopped with
+the question open: the session's record has Claude Code's interrupt, and his next message six seconds after it. The
+likeliest way is the send button, which is Stop while the tab works. Claude Code took the question back, but the tab
+still counted it as waiting. So the mark stayed, the card kept its buttons in the transcript, and the tab could not
+change kind. This was a row under [Still open](#open) until then.
+
+**What was built.** `ClaudeAgent._ask` listens to the request's `signal`. When Claude Code takes a card back, it
+reports `taken_back` with the card's id. A request already taken back when it reaches the tab is reported at once.
+The tab (`takeBack` in `src/extension.js`) then:
+
+- ends the wait with a refusal of its own, which stops nothing;
+- keeps the card as not answered: a question as asked, with nothing answered; a permission as the note
+  "*Tool*: taken back";
+- drops the mark, unless another card waits;
+- tells the page, which settles the card where it stands, without buttons: "question taken back", or
+  "*Tool*: taken back". Nothing is sent.
+
+A card answered first stays answered: a later stop takes nothing back. The words "taken back" are this note's own
+for it *(builder's call)*.
+
+**Measured.** Through `ClaudeAgent` with no window, on Claude Code 2.1.321 (the one Agent SDK 0.3.321 brings), on
+Haiku, 2026-12-01, with a question open:
+
+| Then | What came |
+| --- | --- |
+| Stop | `taken_back` with the question's id, at the stop; the wait ended, and the session was idle at once |
+| A message sent | Nothing was taken back in the 45 s watched. Claude Code queued the message behind the question, which kept waiting, so a message on its own does not clear the mark |
+
+**Tests.** `test/claudeAgent.test.js`: the block that begins "a card Claude Code has taken back". `test/host.test.js`:
+the block that begins "a card Claude Code takes back", where the editor tab's title loses its `● `. Its waits fail
+instead of ending the file quietly, as an await that never settles would. `test/page.test.js`: the permission card
+and the question each taken back.
+
 <a id="stop"></a>
 
 ## What Stop stops
@@ -198,9 +238,8 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
 | | |
 | --- | --- |
 | **A "no" also stops background sub-agents** | The builder's call above; Sean has not ruled. Keeping them running and only quieting the indicator is a different change, to what counts as idle |
-| **A card Claude Code has taken back stays live on the page** | After Stop, or a "no" to another card, a card left unanswered keeps its buttons though Claude Code no longer waits for its answer. Until it is answered the tab cannot change kind, and a tab marked as waiting for the user stays marked. The request's `signal` says when a card is taken back, and could settle it |
 | **Stop, and a "no", leave a message queued in Claude Code to run** | Claude Code's design. To drop it, each queued message would be taken back (`cancelAsyncMessage`) before the stop is asked |
-| **The "no", the dock and the link have not run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code. The dock and the link are tested against jsdom and a stand-in for VS Code, and Sean was shown the dock as a picture drawn outside VS Code |
+| **The "no", the dock, the link and a card taken back have not run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code, and so did a card taken back, as far as the event the tab is sent. The dock, the link, and what the tab and the page do with a card taken back are tested against jsdom and a stand-in for VS Code. Sean was shown the dock as a picture drawn outside VS Code |
 | **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
 | **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
 | **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
@@ -209,15 +248,17 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
 
 - `npm run -s check` and `npm run -s test:offline` in `parts/agents` pass (2026-11-28).
 - The runs under [Measured](#no) and [What Stop stops](#stop), and the record under [Seen in a window](#rendered).
+- 2026-12-01, for a card taken back: the same two in `parts/agents`, and `make test` at the root, pass; the runs are
+  under [its own Measured](#taken).
 
 ## Where the rest is
 
 - The page's messages, the event kinds and the Claude agent: Perch's architecture note,
   [107](../../parts/agents/docs/notes/104-architecture.md#n107) and
   [108](../../parts/agents/docs/notes/104-architecture.md#n108). Perch's own notes were changed only where they
-  would otherwise be wrong, each place with a link here: there, the `stop` and `permission` rows, a new `open` row,
+  would otherwise be wrong: there, the `stop`, `permission` and `question` rows, new `open` and `taken_back` rows,
   a sentence on the dock and the Claude agent's Stop, and a bullet under *IDE context*; the tab's sketch in
   [note 401](../../parts/agents/docs/notes/401-perch-tab-ui.md); and a row of open work in
   [note 116](../../parts/agents/docs/notes/114-quality-and-open-work.md#n116).
 - How to use it: [parts/agents/README.md](../../parts/agents/README.md), *Permissions*, *Queueing* and
-  *IDE context*.
+  *IDE context*, and the tab's `●` under *Where tabs live*.

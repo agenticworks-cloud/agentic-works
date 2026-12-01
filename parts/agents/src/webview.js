@@ -646,7 +646,7 @@ ${glyphCss}
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
     root.append(pinned, log, dock, work, subs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, what, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, what, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40; repin(p); });
@@ -1459,15 +1459,19 @@ ${glyphCss}
       case 'permission': {
         endLive(p); const d = add(p, 'perm', ''); const pv = permView(m.tool, m.input); const head = el('div'); head.append(el('b', null, 'Allow '), el('span', null, pv.title), '?');
         const btns = el('div', 'btns');
+        const close = (text) => { p.cards.delete(m.id); d.className = 'msg status'; d.textContent = text; undock(p, d); p.asking = Math.max(0, p.asking - 1); syncWork(sid); };
         for (const [dec, label, cls] of [['allow', 'Allow', 'primary'], ['always', 'Always', ''], ['deny', 'Deny', '']]) {
           if (dec === 'always' && !m.hasSuggestions) continue;
           const b = el('button', cls, label);
-          b.addEventListener('click', () => { vscode.postMessage({ type: 'permission', sid, id: m.id, decision: dec }); d.className = 'msg status'; d.textContent = m.tool + ': ' + dec; undock(p, d); p.asking = Math.max(0, p.asking - 1); syncWork(sid); });
+          b.addEventListener('click', () => { vscode.postMessage({ type: 'permission', sid, id: m.id, decision: dec }); close(m.tool + ': ' + dec); });
           btns.append(b);
         }
+        p.cards.set(m.id, () => close(m.tool + ': taken back'));   // see 'taken_back'
         d.append(head, ...pv.body, btns); dockIt(p, d); p.stick = true; break; }
       case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.keepDocked = !!m.async; dockIt(p, d); p.stick = true; break; }
       case 'answered': { endLive(p); answered(add(p, 'ask done', ''), m.questions, m.answers === null ? null : m.answers || {}); break; }   // null: asked in an earlier session, answered or not by what followed
+      // a card Claude Code has taken back, its turn stopped while the card was open: settled where it stands, nothing sent
+      case 'taken_back': { const settle = p.cards.get(m.id); if (settle) settle(); break; }
       case 'subagent': {
         const say = { started: 'started', tasked: 'given a follow-up task', reported: 'reported', finished: 'finished its task', interrupted: 'interrupted' }[m.state];
         if (say && m.name) {
@@ -1526,7 +1530,7 @@ ${glyphCss}
         break;
       case 'session': p.work.title = 'session ' + m.id; break;
       case 'error': endLive(p); addLinked(p, 'error', m.text); break;
-      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.log.textContent = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.stick = true; p.sent.length = 0; p.hist = null; break;
+      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.cards.clear(); p.log.textContent = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.stick = true; p.sent.length = 0; p.hist = null; break;
       case 'fill': if (sid === active) { $input.value = m.text; grow(); $input.focus(); } else p.draft = m.text; break;
       case 'insert': if (sid === active) insert(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'append': if (sid === active) append(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
@@ -1566,14 +1570,14 @@ ${glyphCss}
     const ready = () => qs.every((q, i) => picks[i].size || others[i].trim());
     const refresh = () => { for (const f of marks) f(); send.disabled = !ready(); };
     const answers = () => { const out = {}; qs.forEach((q, i) => { out[q.question] = [...(q.options || []).filter((o) => o && picks[i].has(o.label)).map((o) => o.label), others[i].trim()].filter(Boolean).join(', '); }); return out; };
+    const close = () => { p.cards.delete(m.id); undock(p, d); if (!m.async) p.asking = Math.max(0, p.asking - 1); syncWork(sid); };
     const finish = (decision) => {
       vscode.postMessage(decision === 'answer' ? { type: 'permission', sid, id: m.id, decision, answers: answers() } : { type: 'permission', sid, id: m.id, decision });
       d.textContent = '';
       if (decision === 'answer') { d.className = 'msg ask done'; answered(d, qs, answers()); } else { d.className = 'msg status'; d.textContent = m.async ? 'question dismissed' : 'question skipped'; }
-      undock(p, d);
-      if (!m.async) p.asking = Math.max(0, p.asking - 1);
-      syncWork(sid);
+      close();
     };
+    p.cards.set(m.id, () => { d.className = 'msg status'; d.textContent = 'question taken back'; close(); });   // see 'taken_back'
     qs.forEach((q, i) => {
       const sec = el('div', 'q'); if (q.header) sec.append(el('span', 'chip', q.header));
       sec.append(el('span', 't', q.question));

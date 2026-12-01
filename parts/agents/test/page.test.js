@@ -492,6 +492,13 @@ assert.deepStrictEqual(out.pop(), { type: 'permission', sid: 'a', id: 'p1', deci
 assert.strictEqual(paneA.querySelectorAll('.perm').length, 0, 'answered prompt collapses');
 ev('a', { kind: 'permission', id: 'p2', tool: 'Bash', input: { command: 'rm x' }, hasSuggestions: true });
 assert.deepStrictEqual([...paneA.querySelectorAll('.perm button')].map((b) => b.textContent), ['Allow', 'Always', 'Deny']);
+// taken back by Claude Code (its turn was stopped while the card was open): the card collapses and says so, nothing sent
+const p2card = paneA.querySelector('.perm'), sentBefore = out.length;
+ev('a', { kind: 'taken_back', id: 'p2' });
+assert.deepStrictEqual([paneA.querySelectorAll('.perm').length, p2card.className, p2card.textContent, out.length], [0, 'msg status', 'Bash: taken back', sentBefore]);
+ev('a', { kind: 'taken_back', id: 'p1' });   // answered already: nothing to settle
+ev('a', { kind: 'taken_back', id: 'nope' });   // never shown here
+assert.deepStrictEqual([...paneA.querySelectorAll('.msg.status')].slice(-2).map((d) => d.textContent), ['Write: allow', 'Bash: taken back']);
 
 // ---- a question from the agent: choices as buttons, a line of your own, one answer for all
 {
@@ -524,6 +531,15 @@ assert.deepStrictEqual([...paneA.querySelectorAll('.perm button')].map((b) => b.
   c2.querySelector('.btns button:not(.primary)').click();
   assert.deepStrictEqual(out.pop(), { type: 'permission', sid: 'a', id: 'q2', decision: 'deny' });
   assert.strictEqual(c2.className, 'msg status');
+
+  // taken back by Claude Code (its turn was stopped while the card was open): settled where it stands, nothing sent
+  ev('a', { kind: 'question', id: 'q4', questions: Q.slice(0, 1) });
+  const c4 = [...paneA.querySelectorAll('.ask')].pop(), sent = out.length;
+  ev('a', { kind: 'taken_back', id: 'q4' });
+  assert.deepStrictEqual([c4.className, c4.textContent, c4.querySelectorAll('button').length, out.length], ['msg status', 'question taken back', 0, sent]);
+  assert.strictEqual(paneA.querySelector('.dock').hidden, true, 'nothing waits in the dock');
+  ev('a', { kind: 'taken_back', id: 'q2' });   // skipped already: stays as it was
+  assert.strictEqual(c2.textContent, 'question skipped');
 
   // an answered question comes back from the host settled, and a past one shows what was asked
   ev('a', { kind: 'answered', questions: Q.slice(0, 1), answers: { 'Which store?': 'S3' } });
