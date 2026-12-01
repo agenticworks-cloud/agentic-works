@@ -522,8 +522,10 @@ The page shows the change at once and tells the host, which calls Graph:
   loaded with older ones, or a reply under an older post. When such a
   message's last change had an unknown outcome, or its restore's 30 s
   hold has run out, the next poll fetches it once. Teams' copy replaces
-  the one held; if the fetch fails, the held copy stands. Either way the
-  page gets the message, without "Restoring…" *(build call)*.
+  the one held. A 404 counts as deleted, since Graph answers a deleted
+  reply fetched alone with 404. If the fetch fails otherwise, the held
+  copy stands. Either way the page gets the message, without
+  "Restoring…" *(build call)*.
 
 Failures *(builder's call)*:
 

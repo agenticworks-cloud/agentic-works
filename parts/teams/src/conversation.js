@@ -554,13 +554,16 @@ class Conversations {
       : { kind: 'channel', teamId: tab.ref.teamId, channelId: tab.ref.id, id, postId: at.target === at.post ? undefined : at.post.id };
   }
 
-  /** The message at `ref` (from deleteRef) as Graph has it now; null when the fetch fails (logged) or answers another. */
-  async fetchAgain(ref) {
+  /**
+   * The message at `ref` (from deleteRef) as Graph has it now; null when the fetch fails (logged) or answers another.
+   * Given `notFound`, a fetch answered 404 gives that instead of null.
+   */
+  async fetchAgain(ref, notFound = null) {
     try {
       const m = ref.kind === 'chat' ? await this.api.chatMessage(this.g, ref.chatId, ref.id)
         : await this.api.channelMessage(this.g, ref.teamId, ref.channelId, ref.id, ref.postId);
       return m && m.id === ref.id ? m : null;
-    } catch (e) { this.log(e); return null; }
+    } catch (e) { this.log(e); return e && e.status === 404 ? notFound : null; }
   }
 
   /**
@@ -629,8 +632,9 @@ class Conversations {
   /**
    * A poll reads only the newest page, so it never brings a message loaded with older ones, or a reply under an older
    * post. Such a message whose last change had an unknown outcome, or whose restore's hold has run out, is fetched once:
-   * Teams' copy replaces the one held (which stands if the fetch fails), and the page gets the message without
-   * "Restoring…". A delete's hold that has run out on such a message just ends.
+   * Teams' copy replaces the one held. A 404 counts as deleted, since Graph answers a deleted reply fetched alone so;
+   * any other failure leaves the held copy standing. Either way the page gets the message without "Restoring…". A
+   * delete's hold that has run out on such a message just ends.
    * @param items the poll's page, as Graph gave it
    */
   async settleUnbrought(tab, items, meId) {
@@ -649,16 +653,19 @@ class Conversations {
         else due.push({ key, id: target.id, replyTo, unsure, hold });
       }
     }
+    const notFound = {};   // the fetch's answer to a 404
     for (const d of due) {
       if (!this.stillOpen(tab)) return;
       const at = this.locate(tab, d.id, d.replyTo);
       if (!at) continue;
-      const fetched = await this.fetchAgain(this.deleteRef(tab, at, meId));
+      const fetched = await this.fetchAgain(this.deleteRef(tab, at, meId), notFound);
       const held = this.stillOpen(tab) && this.locate(tab, d.id, d.replyTo);
       // only if the key is as it was before the fetch: a Delete or Undo that ran meanwhile wins
       const same = tab.unsure.has(d.key) === d.unsure && tab.deleteHolds.get(d.key) === d.hold && (d.unsure || d.hold.until < Date.now());
       if (!held || !same) continue;
-      const copy = fetched && keepShown(fetched, held.target);
+      // after a 404, the held copy marked deleted at the time the answer came back, as Delete marks it after its 204
+      const copy = fetched === notFound ? Object.assign({}, held.target, { deletedDateTime: new Date().toISOString() })
+        : fetched && keepShown(fetched, held.target);
       const post = copy ? this.replaceHeld(tab, held, copy) : held.post;
       tab.unsure.delete(d.key);
       tab.deleteHolds.delete(d.key);

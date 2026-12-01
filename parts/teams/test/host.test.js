@@ -945,19 +945,30 @@ test('an Undo with nothing to put back, on a message loaded with older ones: aft
   assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', true, false]]);
 });
 
-test('no answer on the delete of a reply under an older post: the next poll fetches the reply once and sends its post', async () => {
+/**
+ * The channel with 20 newer posts from Ben above p2 and p1: the tab loads 20, so p2 and p1 come only with `older`.
+ * Also a poll of the tab, and how many times Graph was asked for r2, Sean's reply under p1.
+ */
+async function longChannelTab() {
   ui.focused = true; ui.panels.length = 0;
   const w = channelWorld();
   const later = Array.from({ length: 20 }, (_, i) => msg('q' + i, 'b', new Date(Date.parse('2026-11-18T12:00:00Z') + (20 - i) * 60000).toISOString(), 'later ' + i, { replies: [] }));
-  w.posts[CHAN] = later.concat(w.posts[CHAN]);   // the tab loads 20 posts, so p2 and p1 come only with `older`
+  w.posts[CHAN] = later.concat(w.posts[CHAN]);   // newest first
   const h = start(w); ui.resolveSidebar(); await settle();
   const panel = await openChannel(h);
   panel.webview._receive({ type: 'older' }); await settle();
   assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'older').flatMap((x) => x.messages).map((x) => x.id), ['p1', 'p2'], 'only with older');
+  const poll = () => h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
+  const gets = () => h.fetch.calls.filter((c) => c.method === 'GET' && c.path === `/teams/${TEAM}/channels/${CHAN}/messages/p1/replies/r2`).length;
+  return { h, panel, poll, gets };
+}
+/** r2 in each post the page got after `mark`: [post id, deleted, restoring]. */
+const r2Sent = (panel, mark) => panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => { const r = x.replies.find((y) => y.id === 'r2'); return [x.id, r.deleted, r.restoring]; });
+
+test('no answer on the delete of a reply under an older post: the next poll fetches the reply once and sends its post', async () => {
+  const { h, panel, poll, gets } = await longChannelTab();
   h.world.fail = refuse(/\/softDelete$/, 504);
   panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
-  const gets = () => h.fetch.calls.filter((c) => c.method === 'GET' && c.path === `/teams/${TEAM}/channels/${CHAN}/messages/p1/replies/r2`).length;
-  const poll = () => h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
   const mark = panel.webview.posted.length;
   await poll();
   assert.strictEqual(gets(), 1, 'fetched once');
@@ -965,6 +976,41 @@ test('no answer on the delete of a reply under an older post: the next poll fetc
   const again = panel.webview.posted.length;
   await poll();
   assert.deepStrictEqual([gets(), panel.webview.posted.length], [1, again], 'once');
+});
+
+test('a reply under an older post that Teams deleted, though its delete got no answer: the next poll\'s 404 shows it deleted, once', async () => {
+  const { h, panel, poll, gets } = await longChannelTab();
+  const r2 = h.world.posts[CHAN].find((x) => x.id === 'p1').replies.find((x) => x.id === 'r2');
+  h.world.fail = (p) => {   // Teams deletes it, but its answer is lost
+    if (!/\/softDelete$/.test(p)) return undefined;
+    Object.assign(r2, { deletedDateTime: new Date().toISOString(), body: { contentType: 'html', content: '' } });
+    return new Response(JSON.stringify({ error: { code: 'x', message: 'no' } }), { status: 504 });
+  };
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.deepStrictEqual(notes(panel).at(-1), { type: 'note', id: 'r2', text: NO_ANSWER });
+  const mark = panel.webview.posted.length;
+  await poll();
+  assert.strictEqual(gets(), 1, 'fetched once: Graph answers 404 for a deleted reply fetched alone');
+  assert.deepStrictEqual(r2Sent(panel, mark), [['p1', true, false]]);
+  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')), 'the file shows it deleted');
+  const again = panel.webview.posted.length;
+  await poll();
+  assert.deepStrictEqual([gets(), panel.webview.posted.length], [1, again], 'a second poll fetches and sends nothing');
+});
+
+test('a reply under an older post whose restore Teams doesn\'t show after 30 s, and whose fetch answers 404: the page gets it deleted, without "Restoring…"', async () => {
+  const { h, panel, poll, gets } = await longChannelTab();
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  h.world.fail = (p) => (/\/undoSoftDelete$/.test(p) ? new Response(null, { status: 204 }) : undefined);   // Teams says yes, but r2 stays deleted
+  const mark = panel.webview.posted.length;
+  panel.webview._receive({ type: 'undoDelete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.deepStrictEqual(r2Sent(panel, mark), [['p1', false, false]], 'the copy from before the delete, held for 30 s');
+  const fetched = gets();
+  const after = panel.webview.posted.length;
+  const realNow = Date.now; Date.now = () => realNow() + 31000;
+  try { await poll(); } finally { Date.now = realNow; }
+  assert.strictEqual(gets() - fetched, 1, 'fetched once, and Graph answers 404');
+  assert.deepStrictEqual(r2Sent(panel, after), [['p1', true, false]]);
 });
 
 
