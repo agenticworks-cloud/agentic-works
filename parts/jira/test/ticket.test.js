@@ -446,15 +446,18 @@ test('open chat: render says whether Perch can; a late command is found by a re-
   delete ui.commands['perch.openItemChat'];
 });
 
-test('open chat: the re-check stops after twelve tries', async () => {
+test('open chat: the re-check stops after twelve tries, for good', async () => {
   delete ui.commands['perch.openItemChat'];
   const s = setup({ extra: { chatEveryMs: 1 } });
   let asked = 0;
   const get = vscode.commands.getCommands;
   vscode.commands.getCommands = async (...a) => { asked++; return get(...a); };
   try {
-    await opened(s);
+    const panel = await opened(s);
     await settle(); await settle();
     assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
+    await panel.webview._receive({ type: 'reload' });
+    await settle(); await settle();
+    assert.strictEqual(asked, 14, 'a later load checks once, and starts no more re-checks');
   } finally { vscode.commands.getCommands = get; }
 });

@@ -33,7 +33,7 @@ class TicketTab {
     this.owner = owner; this.key = key; this.shell = shell;
     this.issue = null; this.comments = []; this.total = 0; this.loaded = false;
     this.editing = false; this.reread = false; this.transitionList = []; this.waiting = false;
-    this.disposed = false; this.chat = false; this.chatTimer = null;
+    this.disposed = false; this.chat = false; this.chatTimer = null; this.chatTries = 0;
     shell.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
     shell.onDidChangeViewState(() => owner.viewChanged(this));
     shell.onDidDispose(() => owner.closed(this));
@@ -47,13 +47,12 @@ class TicketTab {
 
   /** Perch may start after this tab: look again every few seconds (a dozen times), and tell the page when it is there. */
   watchChat() {
-    if (this.chat || this.chatTimer || this.disposed) return;
-    let n = 0;
+    if (this.chat || this.chatTimer || this.disposed || this.chatTries >= CHAT_TRIES) return;
     const stop = () => { clearInterval(this.chatTimer); this.chatTimer = null; };
     this.chatTimer = setInterval(async () => {
-      n++;
+      this.chatTries++;   // kept on the tab: a poll or reload that loads it again does not start a fresh dozen
       if (this.disposed) { stop(); return; }
-      if (await this.checkChat()) { stop(); this.post({ type: 'chat', chat: true }); } else if (n >= CHAT_TRIES) stop();
+      if (await this.checkChat()) { stop(); this.post({ type: 'chat', chat: true }); } else if (this.chatTries >= CHAT_TRIES) stop();
     }, this.owner.chatEveryMs);
     if (this.chatTimer.unref) this.chatTimer.unref();
   }
