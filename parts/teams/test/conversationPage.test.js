@@ -5,6 +5,7 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.css'), 'utf8');
 
 function page() {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
@@ -67,6 +68,18 @@ test('reactions show as emoji with counts', () => {
   const p = page(); p.send(INIT);
   p.send({ type: 'messages', reset: true, messages: [m('1', { reactions: [{ emoji: '❤️', count: 2 }, { emoji: '👍', count: 1 }] })] });
   assert.deepStrictEqual([...p.d.querySelectorAll('.reactions .reaction')].map((r) => r.textContent), ['❤️ 2', '👍 1']);
+});
+
+test('a reaction has no fill: its count dimmer, a faint background on hover, mine outlined', () => {
+  const rule = (sel) => { const r = CSS.match(new RegExp(sel + '\\s*\\{([^}]*)\\}')); return r ? r[1] : ''; };
+  const chip = rule('\\.msg \\.reaction'), mine = rule('\\.msg \\.reaction\\.mine'), hover = rule('\\.msg \\.reaction:hover');
+  assert.match(chip, /background:\s*none/, 'no fill');
+  assert.match(chip, /color:\s*var\(--vscode-descriptionForeground\)/, 'the count dimmer; an emoji keeps its own colors');
+  assert.ok(!/\.reaction[^{]*\{[^}]*--vscode-badge-/.test(CSS), 'not drawn in the badge colors');
+  assert.match(mine, /border-color:\s*var\(--vscode-focusBorder\)/, 'mine outlined');
+  assert.ok(!/background/.test(mine), 'mine outlined, not filled');
+  assert.match(hover, /background:\s*var\(--vscode-toolbar-hoverBackground\)/, 'a faint background on hover');
+  assert.ok(!/border-color/.test(hover), "a hover doesn't look like mine");
 });
 
 test('show more clamps long bodies', () => {
