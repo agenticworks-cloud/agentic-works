@@ -1050,6 +1050,34 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(p1.title, 'hold the line please', 'a prompt in a tab that is showing needs no mark');
     p1.fire({ type: 'permission', sid: c, id: 'p2', decision: 'allow' }); await ans2;
 
+    // a card Claude Code takes back (its turn was stopped while the card was open, as by Stop) is settled: the wait gets
+    // the tab's own refusal, the mark goes, and the card is kept as not answered
+    // a wait that never settles would end this file quietly, as if it had passed: each one here fails instead
+    const card = (ev) => {
+      let t; const got = new Promise((res) => s1.pending.set(ev.id, res)).finally(() => clearTimeout(t)); s1.post(ev);
+      return Promise.race([got, new Promise((_, no) => { t = setTimeout(() => no(new Error(`card ${ev.id}: its wait never settled`)), 2000); })]);
+    };
+    const said = () => p1.events(c).filter((e) => e.kind === 'taken_back');
+    p1.show(false, false);
+    const qs = [{ question: 'Where do I upload it?', options: [{ label: 'The page' }] }];
+    const ans3 = card({ kind: 'question', id: 'q3', questions: qs });
+    p1.show(true, true);
+    assert.strictEqual(p1.title, '● hold the line please', 'marked: the question waits');
+    s1.post({ kind: 'taken_back', id: 'q3' });
+    assert.deepStrictEqual(await ans3, { decision: 'deny', message: 'card taken back' }, 'a refusal of the tab\'s own: it stops nothing');
+    assert.deepStrictEqual([p1.title, s1.pending.size], ['hold the line please', 0], 'nothing waits, so no mark');
+    assert.deepStrictEqual(s1.history.filter((h) => h.kind === 'answered').pop(), { kind: 'answered', questions: qs, answers: {} }, 'kept as asked and not answered');
+    assert.deepStrictEqual(said(), [{ kind: 'taken_back', id: 'q3' }], 'the page is told, to settle the card it shows');
+    const ans4 = card({ kind: 'permission', id: 'p4', tool: 'Bash', input: { command: 'ls' } });
+    s1.post({ kind: 'taken_back', id: 'p4' }); await ans4;
+    assert.deepStrictEqual(s1.history.filter((h) => h.kind === 'note').pop(), { kind: 'note', text: 'Bash: taken back' });
+    assert(!s1.history.some((h) => h.kind === 'taken_back'), 'the card\'s own entry says it: the report is not kept');
+    // answered first: the answer stands, and the page hears nothing more
+    const ans5 = card({ kind: 'permission', id: 'p5', tool: 'Write', input: {} });
+    p1.fire({ type: 'permission', sid: c, id: 'p5', decision: 'allow' }); assert.deepStrictEqual(await ans5, { decision: 'allow' });
+    s1.post({ kind: 'taken_back', id: 'p5' });
+    assert.deepStrictEqual([s1.history.filter((h) => h.kind === 'note').pop().text, said().length], ['Write: allow', 2]);
+
     // closing the editor tab closes the session
     const ax2 = created.find((a) => a.o.emit && a.sent.includes('hi codex'));
     p2.dispose(); await flush();

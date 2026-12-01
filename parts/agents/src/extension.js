@@ -941,6 +941,9 @@ class Session {
       case 'permission': case 'question':
         if (!this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
         this.history.push(ev); break;
+      case 'taken_back':   // Claude Code no longer waits for this card (ClaudeAgent._ask): the page settles the card it shows
+        if (!this.takeBack(ev.id)) return;   // answered first: the answer stands, and there is nothing to settle
+        break;   // not kept: the card's own entry says how it ended
       default: this.history.push(ev);
     }
     if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
@@ -1263,6 +1266,22 @@ class Session {
       else this.history[i] = { kind: 'note', text: `${h.tool}: ${decision}` };
     }
     if (!this.pending.size && this.attention) { this.attention = false; this.view.sendTabs(); }
+  }
+
+  /**
+   * A card Claude Code has taken back, its turn stopped while the card was open (as by Stop; a message sent meanwhile only
+   * queues behind the card). Its wait gets a refusal of the tab's own, which stops nothing; the card is kept as not
+   * answered; and the tab is no longer marked as waiting for the user unless another card waits. Whether the card was
+   * still waiting.
+   */
+  takeBack(id) {
+    const r = this.pending.get(id);
+    if (!r) return false;
+    this.pending.delete(id); r({ decision: 'deny', message: 'card taken back' });
+    const i = this.history.findIndex((h) => (h.kind === 'permission' || h.kind === 'question') && h.id === id);
+    if (i >= 0) { const h = this.history[i]; this.history[i] = h.kind === 'question' ? { kind: 'answered', questions: h.questions, answers: {} } : { kind: 'note', text: `${h.tool}: taken back` }; }
+    if (!this.pending.size && this.attention) { this.attention = false; this.view.sendTabs(); }
+    return true;
   }
 
   setMode(value) {

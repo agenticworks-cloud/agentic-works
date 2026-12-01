@@ -147,8 +147,10 @@ split, and reordered, and open beside your editor. The **+** in the editor
 title bar opens a new one. A working tab's icon turns into VS Code's
 spinner until the turn ends; a tab showing a company's mark shows that mark
 being drawn instead, when the company file has a drawing of it
-(`icons.working`). A tab waiting on a permission prompt while hidden starts
-with `●`. Closing the editor tab closes the session.
+(`icons.working`). A tab waiting on a permission prompt or a question while
+hidden starts with `●`. A prompt Claude Code takes back, its turn stopped
+while the prompt was open, no longer counts as waiting. Closing the editor
+tab closes the session.
 
 **`sidebar`**: sessions are tabs inside the AI view, under the Perch
 icon in the activity bar.

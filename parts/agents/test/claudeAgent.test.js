@@ -115,12 +115,37 @@ const refusals = (async () => {
     assert.ok(!c.log.includes('stop asked'), JSON.stringify(answer) + ' stops nothing');
   }
 
-  // a card Claude Code has taken back (its turn was stopped while the card was open: `signal` says so) stays on the page,
-  // and a "no" on it later must not stop whatever is running by then
+  // a card Claude Code has taken back (its turn was stopped while the card was open: `signal` says so) is reported, so the
+  // tab can settle it (Agentic Works' note 103), and a "no" that meets it must not stop whatever is running by then
   const taken = new AbortController();
   c = card({ decision: 'deny' }, undefined, () => taken.abort());
   await c.ask('AskUserQuestion', ask, { signal: taken.signal });
-  assert.deepStrictEqual(c.log, ['question', 'refusal given'], 'a "no" on a card Claude Code took back stops nothing');
+  assert.deepStrictEqual(c.log, ['question', 'taken_back', 'refusal given'], 'taken back: reported once, and a "no" on it stops nothing');
+  {
+    // a tab that settles what is taken back: its own refusal releases the wait, as the host's does
+    const tab = (askPermission) => {
+      const seen = [], stopped = []; let release;
+      const a = { emit: (e) => { seen.push(e); if (e.kind === 'taken_back') release({ decision: 'deny', message: 'card taken back' }); }, opts: { askPermission: askPermission || (() => new Promise((r) => { release = r; })) }, query: stops(stopped), _stop: P._stop };
+      return { a, seen, stopped };
+    };
+    // taken back while the card waits: reported with that card's id, and nothing stopped
+    const later = new AbortController(), t1 = tab();
+    const wait = P._ask.call(t1.a, 'Bash', cmd, { signal: later.signal });
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(t1.seen.map((e) => e.kind), ['permission'], 'the card waits');
+    later.abort();
+    assert.deepStrictEqual(await wait, { behavior: 'deny', message: 'card taken back' });
+    assert.deepStrictEqual([t1.seen.map((e) => e.kind), t1.seen[1].id === t1.seen[0].id, t1.stopped], [['permission', 'taken_back'], true, []], 'the card it took back, once, and no stop asked');
+    // already taken back when it reaches the tab: reported after the card, so the tab has it to settle
+    const gone = new AbortController(); gone.abort(); const t2 = tab();
+    await P._ask.call(t2.a, 'AskUserQuestion', ask, { signal: gone.signal });
+    assert.deepStrictEqual([t2.seen.map((e) => e.kind), t2.stopped], [['question', 'taken_back'], []]);
+    // answered first: a later stop of the turn takes nothing back
+    const after = new AbortController(), t3 = tab(async () => ({ decision: 'allow' }));
+    await P._ask.call(t3.a, 'Bash', cmd, { signal: after.signal });
+    after.abort();
+    assert.deepStrictEqual(t3.seen.map((e) => e.kind), ['permission'], 'an answered card is not taken back');
+  }
 
   // a Claude Code that cannot be asked to stop, or says no: the refusal goes back all the same, and ends the turn as before
   c = card({ decision: 'deny' }, { interrupt: async () => { throw new Error('unsupported'); } });
