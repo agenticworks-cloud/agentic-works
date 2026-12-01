@@ -19,15 +19,23 @@ const EMOJI = /^\p{RGI_Emoji}$/v;
 const TONES = ['', '\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3FF}'];
 const RECENT_MAX = 16;
 const EMOJI_PREFS_KEY = 'chirp.emojiPrefs';
+const NO_ANSWER = "Teams didn't answer. The next check will show whether it went through.";
+const NO_CHANNEL_DELETE = "chirp can't delete channel messages with this login.";
 const keyOf = (ref) => (ref.kind === 'channel' ? `channel:${ref.teamId}/${ref.id}` : `chat:${ref.id}`);
 const real = (m) => m && (m.messageType || 'message') === 'message';
 const fromMe = (m, meId) => !!(m.from && m.from.user && m.from.user.id === meId);
+/** Whether a message has a Teams link that Copy link can copy. */
+const hasLink = (m) => /^https:\/\//.test(m.webUrl || '');
+/** For a reply the page names in a channel, the post it is under; '' for a chat message or a post. */
+const postIdOf = (tab, replyTo) => (tab.ref.kind === 'channel' && typeof replyTo === 'string' ? replyTo : '');
 
 /**
  * A Graph message as the page draws it; a channel post carries its replies, oldest first.
  * @param nameOf(id) a person's name, if chirp knows it: Graph gives reactions an id but no name
+ * @param restoring the keys (post id + '/' + id) of messages an Undo is restoring
+ * @param postId    for a reply, the post it is under
  */
-function viewMessage(m, meId, nameOf = () => null) {
+function viewMessage(m, meId, nameOf = () => null, restoring = new Set(), postId = '') {
   const u = m.from && m.from.user;
   // reactions grouped by emoji, each with who reacted: "Like: Ben Carter, You and 1 more"
   const groups = new Map();
@@ -55,10 +63,11 @@ function viewMessage(m, meId, nameOf = () => null) {
     reactions: gone ? [] : [...groups].map(([emoji, g]) => ({ emoji, count: g.count, who: whoText(g), mine: g.mine })),
     attachments: gone ? [] : (m.attachments || []).filter((a) => a.contentType === 'reference' && /^https:\/\//.test(a.contentUrl || '')).map((a) => ({ name: a.name, url: a.contentUrl })),
     deleted: gone,
+    restoring: gone && restoring.has(postId + '/' + m.id),
     quote: gone ? null : quoteOf(m),
-    link: /^https:\/\//.test(m.webUrl || ''),
+    link: hasLink(m),
   };
-  if (m.replies) v.replies = m.replies.map((r) => viewMessage(r, meId, nameOf));
+  if (m.replies) v.replies = m.replies.map((r) => viewMessage(r, meId, nameOf, restoring, m.id));
   return v;
 }
 
@@ -117,7 +126,10 @@ class Conversations {
 
   attach(panel, ref) {
     const key = keyOf(ref);
-    const tab = { key, ref: this.named(ref), panel, messages: [], next: null, pendingRead: false, loaded: false, poller: null };
+    const tab = { key, ref: this.named(ref), panel, messages: [], next: null, pendingRead: false, loaded: false, poller: null,
+      // Delete and Undo: by message key (see locate), the queue, Undos under way, holds over stale polls, copies from
+      // before chirp's deletes and changes whose outcome is unknown; and whether Teams refused a delete in this channel
+      deleting: new Map(), restoring: new Set(), deleteHolds: new Map(), beforeDelete: new Map(), unsure: new Set(), noDelete: false };
     this.tabs.set(key, tab);
     panel.title = this.titleFor(tab.ref);
     if (this.saved) this.saved.opened(key, tab.ref, panel.title);
@@ -165,6 +177,8 @@ class Conversations {
     }
     if (m.type === 'send') return this.send(tab, m);
     if (m.type === 'react') return this.react(tab, m);
+    if (m.type === 'delete' || m.type === 'undoDelete') return this.deleteOrUndo(tab, m);
+    if (m.type === 'copyLink') return this.copyLink(tab, m);
     if (m.type === 'emojiPrefs') return this.saveEmojiPrefs(m);
   }
 
@@ -228,7 +242,7 @@ class Conversations {
   }
 
   /** A message as the page draws it: the only place views are made. */
-  view(tab, m, meId) { return viewMessage(m, meId, this.namer(tab)); }
+  view(tab, m, meId) { return viewMessage(m, meId, this.namer(tab), tab.restoring); }
 
   /** A channel tab turns read-only for good once Teams refuses a post there (403). */
   canSend(tab) { return !tab.readOnly; }
@@ -285,14 +299,16 @@ class Conversations {
       const held = known.has(item.id) ? tab.messages[known.get(item.id)] : undefined;
       const kept = keepShown(item, held);
       if (!kept) continue;
-      const m = this.keepMyReactions(tab, kept, me.id);
+      const m = this.keepMyDeletes(tab, this.keepMyReactions(tab, kept, me.id));
       if (!held) { fresh.push(m); continue; }
       const i = known.get(m.id);
-      if (signature(m) !== signature(held)) { tab.messages[i] = m; changed.push(m); }
+      // sent again when it changed, and when a delete or Undo of it had an unknown outcome: the page gets Teams' copy
+      if (signature(m) !== signature(held) || this.isUnsure(tab, m)) { tab.messages[i] = m; changed.push(m); }
     }
     if (!fresh.length && !changed.length) return;
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile
     tab.messages = tab.messages.concat(fresh);
+    for (const x of changed.concat(fresh)) this.settleMarks(tab, x);
     if (changed.length || fresh.length) tab.panel.webview.postMessage({ type: 'messages', messages: changed.concat(fresh).map((x) => this.view(tab, x, me.id)) });
     this.mirror.write(this.conv(tab), tab.messages);
     if (tab.ref.kind === 'chat' && fresh.some((m) => !fromMe(m, me.id))) { tab.pendingRead = true; await this.maybeMarkRead(tab); }
@@ -343,6 +359,18 @@ class Conversations {
   }
 
   /**
+   * The message the page names, as the tab holds it: a chat message, a post, or (in a channel, with `replyTo`) a reply
+   * under its post. Its key, for queues, holds and marks, is that post's id ('' otherwise), '/' and its own id.
+   * @returns { post, target, key }: `target` is the message, `post` the tab's message it is in; or null
+   */
+  locate(tab, id, replyTo) {
+    const postId = postIdOf(tab, replyTo);
+    const post = typeof id === 'string' && tab.messages.find((x) => x.id === (postId || id));
+    const target = post && (postId ? (post.replies || []).find((x) => x.id === id) : post);
+    return target ? { post, target, key: postId + '/' + id } : null;
+  }
+
+  /**
    * Sets or removes Sean's reaction on a message, a post or a reply, then sends the page the message as it now is: the
    * page shows the change at once and puts this answer in its place, so a refusal puts it back. One at a time per message.
    * @param m { id, replyTo?: the post a reply is under, emoji, on }
@@ -357,12 +385,10 @@ class Conversations {
   }
 
   async reactNow(tab, m) {
-    const replyTo = tab.ref.kind === 'channel' && typeof m.replyTo === 'string' ? m.replyTo : null;
-    const pi = tab.messages.findIndex((x) => x.id === (replyTo || m.id));
-    if (pi < 0) return;
-    const post = tab.messages[pi];
-    const target = replyTo ? (post.replies || []).find((x) => x.id === m.id) : post;
-    if (!target) return;
+    const at = this.locate(tab, m.id, m.replyTo);
+    if (!at) return;
+    const { post, target, key } = at;
+    const replyTo = target === post ? null : post.id;
     const me = await this.me();
     const emojiOf = (r) => REACTIONS[r.reactionType] || r.reactionType;
     const mineOf = (r) => r.user && r.user.user && r.user.user.id === me.id;
@@ -388,7 +414,6 @@ class Conversations {
     if (i >= 0) tab.messages[i] = next;
     // Graph can answer with the message as it was for a few seconds after; keep this change over those answers
     tab.myReactions = tab.myReactions || new Map();
-    const key = (replyTo || '') + '/' + m.id;
     const mine = tab.myReactions.get(key) || new Map();
     mine.set(m.emoji, { on, reactionType, until: Date.now() + REACTION_SETTLE_MS });
     tab.myReactions.set(key, mine);
@@ -423,6 +448,169 @@ class Conversations {
     if (!post.replies) return post;
     const replies = post.replies.map((r) => fix(r, m.id + '/' + r.id));
     return replies.every((r, i) => r === post.replies[i]) ? post : Object.assign({}, post, { replies });
+  }
+
+  /**
+   * Deletes one of Sean's messages, or restores it (Undo), then sends the page the message as it now is (for a reply, its
+   * post): the page shows the change at once and puts this answer in its place. One at a time per message, as reactions
+   * are, so an Undo clicked while its delete is under way waits for it; it marks the message restoring as it arrives.
+   * @param m { type: 'delete' or 'undoDelete', id, replyTo?: the post a reply is under }
+   */
+  deleteOrUndo(tab, m) {
+    if (typeof m.id !== 'string') return;
+    const key = postIdOf(tab, m.replyTo) + '/' + m.id;
+    const undo = m.type === 'undoDelete';
+    if (undo) tab.restoring.add(key);
+    const run = (tab.deleting.get(key) || Promise.resolve()).then(() => (undo ? this.undoNow(tab, m, key) : this.deleteNow(tab, m, key))).catch((e) => this.log(e));
+    tab.deleting.set(key, run);
+    return run;
+  }
+
+  /** Delete: only a message of Sean's that the tab holds and isn't deleted, and not in a tab whose Delete is off. */
+  async deleteNow(tab, m, key) {
+    const me = await this.me();
+    const at = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
+    if (!at || !fromMe(at.target, me.id) || at.target.deletedDateTime || tab.noDelete) return;
+    const r = await createSender({ api: this.api, g: this.g, meId: me.id }).softDelete(this.deleteRef(tab, at, me.id));
+    const now = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
+    if (!now) return;   // closed meanwhile
+    if (r.ok) {
+      tab.beforeDelete.set(key, at.target);   // as held when asked: a poll meanwhile may have brought Teams' deleted copy
+      const post = this.replaceHeld(tab, now, Object.assign({}, now.target, { deletedDateTime: new Date().toISOString() }));
+      // Graph can answer with the message as it was for a few seconds after; it stays deleted over those answers
+      tab.deleteHolds.set(key, { deleted: true, until: Date.now() + REACTION_SETTLE_MS });
+      this.sendMessage(tab, post, me.id);
+      this.mirror.write(this.conv(tab), tab.messages);
+    } else if (r.refused) {
+      const off = r.refused === 403 && tab.ref.kind === 'channel';
+      this.sendMessage(tab, now.post, me.id);   // first: the message as it was, which the note then goes on
+      this.sendNote(tab, m.id, off ? NO_CHANNEL_DELETE : `Teams refused the delete (${r.refused}).`);
+      if (off) { tab.panel.webview.postMessage({ type: 'deleteOff', reason: NO_CHANNEL_DELETE }); tab.noDelete = true; }
+    } else {   // the page keeps its deleted look; the next poll sends Teams' copy
+      tab.deleteHolds.delete(key);
+      tab.unsure.add(key);
+      this.sendNote(tab, m.id, NO_ANSWER);
+    }
+  }
+
+  /** Undo: only for a message of Sean's that the tab holds deleted, or whose last change had an unknown outcome. */
+  async undoNow(tab, m, key) {
+    const me = await this.me();
+    const at = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
+    if (!at || !fromMe(at.target, me.id) || !(at.target.deletedDateTime || tab.unsure.has(key))) { tab.restoring.delete(key); return; }
+    const ref = this.deleteRef(tab, at, me.id);
+    const r = await createSender({ api: this.api, g: this.g, meId: me.id }).softDelete(ref, { undo: true });
+    const now = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
+    if (!now) return;   // closed meanwhile
+    if (r.ok) {
+      tab.deleteHolds.set(key, { deleted: false, until: Date.now() + REACTION_SETTLE_MS });   // in place of the delete's
+      tab.unsure.delete(key);
+      const fetched = await this.fetchAgain(ref);
+      const held = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
+      if (!held) return;   // closed meanwhile
+      // Teams' copy, else chirp's from before its delete, else the one it holds; a post keeps the replies it holds
+      const copy = [fetched, tab.beforeDelete.get(key), held.target].find((x) => x && !x.deletedDateTime);
+      if (!copy) return;   // the page keeps "Restoring…" until a poll brings the message back
+      const isPost = tab.ref.kind === 'channel' && held.target === held.post;
+      const post = this.replaceHeld(tab, held, isPost ? Object.assign({}, copy, { replies: held.post.replies }) : copy);
+      tab.restoring.delete(key);
+      tab.beforeDelete.delete(key);
+      this.sendMessage(tab, post, me.id);
+      this.mirror.write(this.conv(tab), tab.messages);
+    } else if (r.refused) {
+      tab.restoring.delete(key);
+      this.sendMessage(tab, now.post, me.id);   // still deleted
+      this.sendNote(tab, m.id, `Teams refused to restore it (${r.refused}).`);
+    } else {   // "Restoring…" stays until the next poll sends Teams' copy
+      tab.deleteHolds.delete(key);
+      tab.unsure.add(key);
+      this.sendNote(tab, m.id, NO_ANSWER);
+    }
+  }
+
+  /**
+   * Where Graph deletes or restores the message `at` names (from locate): a chat message through Sean's user; a post, or
+   * a reply under its post, through the channel.
+   */
+  deleteRef(tab, at, meId) {
+    const id = at.target.id;
+    return tab.ref.kind === 'chat' ? { kind: 'chat', userId: meId, chatId: tab.ref.id, id }
+      : { kind: 'channel', teamId: tab.ref.teamId, channelId: tab.ref.id, id, postId: at.target === at.post ? undefined : at.post.id };
+  }
+
+  /** The message at `ref` (from deleteRef) as Graph has it now, or null when the fetch fails. */
+  async fetchAgain(ref) {
+    try {
+      return ref.kind === 'chat' ? await this.api.chatMessage(this.g, ref.chatId, ref.id)
+        : await this.api.channelMessage(this.g, ref.teamId, ref.channelId, ref.id, ref.postId);
+    } catch (_) { return null; }
+  }
+
+  /** Puts `copy` in the tab in place of the message `at` names (from locate); returns the post it is in, as now held. */
+  replaceHeld(tab, at, copy) {
+    const post = at.target === at.post ? copy : Object.assign({}, at.post, { replies: at.post.replies.map((x) => (x === at.target ? copy : x)) });
+    const i = tab.messages.indexOf(at.post);
+    if (i >= 0) tab.messages[i] = post;
+    return post;
+  }
+
+  /** Sends the page one message as the tab holds it: a chat message, or a post with its replies. */
+  sendMessage(tab, post, meId) { tab.panel.webview.postMessage({ type: 'messages', messages: [this.view(tab, post, meId)] }); }
+  /** A note on a message, such as a refusal. */
+  sendNote(tab, id, text) { tab.panel.webview.postMessage({ type: 'note', id, text }); }
+
+  /** Whether the tab is still open: a tab closed and opened again while a call was out is another tab. */
+  stillOpen(tab) { return this.tabs.get(tab.key) === tab; }
+
+  /**
+   * A polled message with Sean's recent deletes and Undos kept over it while Graph catches up, as keepMyReactions keeps
+   * his reactions: a message he deleted stays deleted, and one he restored stays restored (a post keeping the polled
+   * replies). A hold ends once Graph agrees, or after REACTION_SETTLE_MS; a restore Graph still doesn't show by then is
+   * unsure, so the page gets Teams' copy, with Undo again.
+   */
+  keepMyDeletes(tab, m) {
+    if (!tab.deleteHolds.size) return m;
+    const now = Date.now();
+    const fix = (copy, held, key) => {
+      const hold = tab.deleteHolds.get(key);
+      if (!hold) return copy;
+      const gone = !!copy.deletedDateTime;
+      if (gone === hold.deleted || hold.until < now) {   // Graph agrees, or it's had long enough
+        tab.deleteHolds.delete(key);
+        if (gone && !hold.deleted) tab.unsure.add(key);
+        return copy;
+      }
+      if (hold.deleted) return held && held.deletedDateTime ? Object.assign({}, copy, { deletedDateTime: held.deletedDateTime }) : copy;
+      if (!held || held.deletedDateTime) return copy;
+      return Array.isArray(copy.replies) ? Object.assign({}, held, { replies: copy.replies }) : held;
+    };
+    const heldPost = tab.messages.find((x) => x.id === m.id);
+    const post = fix(m, heldPost, '/' + m.id);
+    if (!post.replies) return post;
+    const heldReplies = new Map(((heldPost && heldPost.replies) || []).map((r) => [r.id, r]));
+    const replies = post.replies.map((r) => fix(r, heldReplies.get(r.id), m.id + '/' + r.id));
+    return replies.every((r, i) => r === post.replies[i]) ? post : Object.assign({}, post, { replies });
+  }
+
+  /** Whether a delete or Undo of the message, or of one of its replies, had an unknown outcome. */
+  isUnsure(tab, m) {
+    return tab.unsure.has('/' + m.id) || (m.replies || []).some((r) => tab.unsure.has(m.id + '/' + r.id));
+  }
+
+  /** Before a polled message is sent: an unknown outcome is settled by the copy the page now gets, which loses its
+   * "Restoring…"; so does anything not deleted. */
+  settleMarks(tab, m) {
+    for (const [x, key] of [[m, '/' + m.id], ...(m.replies || []).map((r) => [r, m.id + '/' + r.id])]) {
+      if (tab.unsure.delete(key) || !x.deletedDateTime) tab.restoring.delete(key);
+    }
+  }
+
+  /** Copy link: the message's Teams link goes on the clipboard, and the page shows "Link copied". Only an https link. */
+  async copyLink(tab, m) {
+    const at = this.locate(tab, m.id, m.replyTo);
+    if (!at || !hasLink(at.target)) return;
+    await vscode.env.clipboard.writeText(at.target.webUrl);
+    tab.panel.webview.postMessage({ type: 'copied', id: m.id });
   }
 
   /** Marks the chat read in Teams, only while its tab is on screen and the window has focus. */
