@@ -4,6 +4,7 @@
 // words the conversation.
 const { chatName, chatTabName, shortName } = require('./model');
 const COMMAND = 'perch.openItemChat';
+const ASK = 'Read only its newest few messages and tell me in one line the latest thing in it: who said what, or asked for what. If nothing is new since you last looked, say so in one line.';
 
 /**
  * The spec for a conversation's chat.
@@ -20,7 +21,9 @@ function conversationSpec(ref, conv, chat, meId) {
     key: isChannel ? `teams:channel:${ref.teamId}/${ref.id}` : `teams:chat:${ref.id}`,
     name: isChannel ? shortName(conv.name) : chat ? chatTabName(chat, meId) : shortName(conv.name),
     tooltip: isChannel ? [conv.team, conv.name].filter(Boolean).join(' › ') : [full, members].filter(Boolean).join(': '),
-    prompt: `This chat is about the Teams chat ${full} (chat id ${ref.id}). Read only its newest few messages and tell me in one line the latest thing in it: who said what, or asked for what. If nothing is new since you last looked, say so in one line.`,
+    prompt: isChannel
+      ? `This chat is about the Teams channel ${[conv.team, conv.name].filter(Boolean).join(' › ')} (team id ${ref.teamId}, channel id ${ref.id}). ${ASK}`
+      : `This chat is about the Teams chat ${full} (chat id ${ref.id}). ${ASK}`,
   };
 }
 

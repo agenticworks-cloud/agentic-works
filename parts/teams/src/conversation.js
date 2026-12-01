@@ -197,13 +197,15 @@ class Conversations {
 
   /** Perch may start after this tab: look again every few seconds (a dozen times), and tell the page when it is there. */
   watchChat(tab) {
-    if (tab.chat || tab.chatTimer || !this.tabs.has(tab.key)) return;
-    let n = 0;
+    if (tab.chat || tab.chatTimer || !this.tabs.has(tab.key) || (tab.chatTries || 0) >= CHAT_TRIES) return;
     const stop = () => { clearInterval(tab.chatTimer); tab.chatTimer = null; };
     tab.chatTimer = setInterval(async () => {
-      n++;
+      tab.chatTries = (tab.chatTries || 0) + 1;   // kept on the tab: a reload of the tab does not start a fresh dozen
       if (!this.tabs.has(tab.key)) { stop(); return; }
-      if (await this.checkChat(tab)) { stop(); tab.panel.webview.postMessage({ type: 'chat', chat: true }); } else if (n >= CHAT_TRIES) stop();
+      if (await this.checkChat(tab)) {
+        stop();
+        try { tab.panel.webview.postMessage({ type: 'chat', chat: true }); } catch (e) { this.log(e); }
+      } else if (tab.chatTries >= CHAT_TRIES) stop();
     }, this.chatEveryMs || 5000);
     if (tab.chatTimer.unref) tab.chatTimer.unref();
   }

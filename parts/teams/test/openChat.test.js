@@ -25,7 +25,7 @@ test('conversationSpec: a channel, ids as given', () => {
   const conv = { kind: 'channel', id: '19:Ch@thread.tacv2', teamId: 'Team-ID', team: 'Platform', name: 'General' };
   assert.deepStrictEqual(conversationSpec({ kind: 'channel', teamId: 'Team-ID', id: '19:Ch@thread.tacv2' }, conv, undefined, ME), {
     key: 'teams:channel:Team-ID/19:Ch@thread.tacv2', name: 'General', tooltip: 'Platform › General',
-    prompt: `This chat is about the Teams chat General (chat id 19:Ch@thread.tacv2). ${PROMPT_TAIL}`,
+    prompt: `This chat is about the Teams channel Platform › General (team id Team-ID, channel id 19:Ch@thread.tacv2). ${PROMPT_TAIL}`,
   });
 });
 

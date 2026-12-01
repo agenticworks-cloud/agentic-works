@@ -2325,3 +2325,18 @@ test('open chat: a channel tab sends the channel spec; a late command is found b
     assert.deepStrictEqual([specs[0].key, specs[0].name, specs[0].tooltip], [`teams:channel:${TEAM}/${CHAN}`, 'chirp-test', 'Product Team › chirp-test']);
   } finally { delete ui.commands['perch.openItemChat']; }
 });
+
+test('open chat: the re-check stops after twelve tries, and a reload does not start twelve more', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  delete ui.commands['perch.openItemChat'];
+  const h = start(chatWorld(), { chatEveryMs: 1 }); ui.resolveSidebar(); await settle();
+  const vsc = require('vscode'); const orig = vsc.commands.getCommands; let asked = 0;
+  vsc.commands.getCommands = async (...a) => { asked++; return orig(...a); };
+  try {
+    const panel = await openTab(h, PLAT);
+    await settle(80);
+    assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
+    panel.webview._receive({ type: 'ready' }); await settle(80);
+    assert.strictEqual(asked, 14, 'a second load checks once and starts no new re-checks');
+  } finally { vsc.commands.getCommands = orig; }
+});
