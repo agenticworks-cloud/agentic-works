@@ -200,6 +200,14 @@ GANNET
     kept per account in global state (`gannet.recentOut`, lowercased, at most 500); they are not listed under
     Hidden, since All repos still shows them. No context-menu entries. *(builder's calls)* All repos is the account's full list,
   fetched once and shared by all its owner nodes, filtered to the owner.
+- **"..." holds only what Recent doesn't (2026-12-01).** *(Sean: "the number should show left over repos except the
+  pinned(recent). for eample, agenticworks-cloud should say 0, then the ... node itself should disappear")* The row
+  lists and counts the owner's repos that are not in Recent; a repo pinned leaves it, one taken out of Recent comes
+  back. With none left the row is not drawn, so a Recent repo can no longer be dragged onto it then: the crossed-out
+  pin still takes it out. *(builder's calls)* The count comes only from a current list: before the account's full
+  list is read, or when the kept one is stale after ⟳, the row shows uncounted, and opening it reads the list and
+  redraws, so a repo created since is found; the tooltip says "The rest of this owner's repos the account can
+  reach: those not in Recent".
 - **The full list is cached on disk, once read.** Fetching every page takes long for an account that reaches many
   repos, so after the first fetch each account's list is kept in a file in Gannet's global storage and used on
   every later start, in every window, with no fetch. Only ⟳ fetches it again (and replaces the file); the

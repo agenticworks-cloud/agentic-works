@@ -20,7 +20,7 @@ REPOS                                [+ account] [⟳]
  GITHUB
  ▾ (org) co-e                via co-sahn
    ▸ (cat) atlas           ~
-   ▸ ...                     312           (all of co-e's repos)
+   ▸ ...                     312           (co-e's other repos, not in Recent)
  ▸ (person) co-sahn
  ▾ (person) seanahn
    ▾ (green cat) perch       /git · ~/github       (checked out twice: one row each)
@@ -39,8 +39,9 @@ REPOS                                [+ account] [⟳]
   hidden); the closed eye on one shows it again. The eye says what the row is, as on the PRs panel's rows.
 - **Recent repos.** Under an owner come up to 10 repos: the ones you opened or checked out in Gannet first, then
   the ones checked out on this machine, most recently worked on first (the last commit, checkout, pull or staging
-  in that checkout), then GitHub's recently pushed. Then **...**, the row with two cats: all the repos of that
-  owner the account can reach. The account's full list is fetched once and kept on disk, so later starts and other
+  in that checkout), then GitHub's recently pushed. Then **...**, the row with two cats: the rest of that owner's
+  repos the account can reach, those not in Recent, and how many. When every one is in Recent, the row is not
+  shown (until ⟳, after which it shows uncounted until opened, so new repos are found). The account's full list is fetched once and kept on disk, so later starts and other
   windows show it at once; the row's tooltip says when it was fetched. **⟳** marks every list stale, and the next
   opening fetches it again. To put a repo in Recent, drag it from under **...** onto its owner, or use its pin; to
   take one out, drag it onto **...**, or use its crossed-out pin. A repo taken out stays out until you open or

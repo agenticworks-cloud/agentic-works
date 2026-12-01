@@ -77,17 +77,27 @@ const S = vscode.TreeItemCollapsibleState;
     assert.strictEqual(item(perchNode).tooltip, 'Only on GitHub');
     assert.strictEqual(item(allNode).collapsibleState, S.Collapsed);
     // the row no longer says what it is, so its tooltip does
-    assert.strictEqual(item(allNode).tooltip, 'All repos: every repo of this owner the account can reach');
+    assert.strictEqual(item(allNode).tooltip, "The rest of this owner's repos the account can reach: those not in Recent");
+    assert.strictEqual(item(allNode).description, undefined, 'no count before the full list is read');
 
-    // All repos: the account's full list, this owner's part, sorted; read once, then kept on disk
-    assert.deepStrictEqual(await labels(allNode), ['perch', 'rookery']);
+    // "...": the account's full list, this owner's part not in Recent, sorted; read once, then kept on disk (Sean,
+    // 2026-12-01: "the number should show left over repos except the pinned(recent)")
+    assert.deepStrictEqual(await labels(allNode), [], 'both are in Recent');
     await tree.getChildren(allNode);
     assert.strictEqual(fullCalls('seanahn'), 1);
     assert.ok(fs.existsSync(path.join(cacheDir, 'repos-seanahn.json')));
-    assert.strictEqual(item(allNode).description, '2');
-    assert.ok(/^All repos: every repo of this owner the account can reach\nFetched .+ — ⟳ fetches again$/.test(item(allNode).tooltip), item(allNode).tooltip);
+    // none left: the row goes ("then the ... node itself should disappear")
+    assert.deepStrictEqual(await labels(sean), ['rookery', 'perch']);
     const coe = await ownerNode('co-e');
-    assert.deepStrictEqual(await labels((await tree.getChildren(coe)).at(-1)), ['hub', 'zeta']);
+    const coeAll = (await tree.getChildren(coe)).at(-1);
+    assert.deepStrictEqual(await labels(coeAll), ['zeta'], 'hub is in Recent');
+    const coeAll2 = (await tree.getChildren(coe)).at(-1);
+    assert.strictEqual(item(coeAll2).description, '1', 'counted once read');
+    assert.ok(/^The rest of this owner's repos the account can reach: those not in Recent\nFetched .+ — ⟳ fetches again$/.test(item(coeAll2).tooltip), item(coeAll2).tooltip);
+    await recent.drop('co-sahn', 'co-e/hub');
+    const coeAll3 = (await tree.getChildren(coe)).at(-1);
+    assert.deepStrictEqual([item(coeAll3).description, await labels(coeAll3)], ['2', ['hub', 'zeta']], 'out of Recent: back in "..."');
+    await recent.touch('co-sahn', 'co-e/hub');
 
     // Hide owner: an organization or another owner is left out (any case); an account's own login is not
     const th = make({ hiddenOwners: () => ['CO-E', 'seanahn'] });
@@ -116,7 +126,8 @@ const S = vscode.TreeItemCollapsibleState;
     repoLists.seanahn.all = [...repoLists.seanahn.all, R('seanahn/new')];
     t2.refresh();
     const seanAll2 = (await t2.getChildren(await ownerNode('seanahn', t2))).at(-1);
-    assert.deepStrictEqual(await labels(seanAll2, t2), ['new', 'perch', 'rookery']);
+    assert.strictEqual(t2.getTreeItem(seanAll2).description, undefined, 'kept from before ⟳: shown, uncounted, though none were left');
+    assert.deepStrictEqual(await labels(seanAll2, t2), ['new'], 'perch and rookery are in Recent');
     assert.strictEqual(fullCalls('seanahn'), 2);
     assert.ok(createRepoCache(cacheDir).get('seanahn').repos.some((r) => r.fullName === 'seanahn/new'));
     await t2.getChildren(seanAll2);
@@ -135,7 +146,7 @@ const S = vscode.TreeItemCollapsibleState;
     listings.set('seanahn seanahn/perch src', { entries: [E('x.js', 'file', { path: 'src/x.js' })], truncated: true });
     const top = await tree.getChildren(perchNode);
     assert.deepStrictEqual(top.map((n) => item(n).label), ['src', 'big.bin', 'a.js', 'lib', 'link']);
-    assert.deepStrictEqual(await labels(sean), ['perch', 'rookery', '...']);
+    assert.deepStrictEqual(await labels(sean), ['perch', 'rookery'], 'both in Recent: no "..."');
     const [srcNode, bigNode, aNode, libNode, linkNode] = top;
     assert.strictEqual(item(srcNode).collapsibleState, S.Collapsed);
     assert.strictEqual(item(aNode).collapsibleState, S.None);
