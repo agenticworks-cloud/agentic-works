@@ -884,6 +884,73 @@ test('a tab closed during a delete is left alone', async () => {
   assert.strictEqual(panel.webview.posted.length, mark, 'nothing is sent to a closed tab');
 });
 
+test('a reaction answered after a Delete under the same post leaves the deleted reply deleted', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'r1', replyTo: 'p1', emoji: '😆', on: true }); await settle();
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.strictEqual(lastView(panel, 'p1').replies.find((r) => r.id === 'r2').deleted, true, 'deleted while the reaction is out');
+  answer(new Response(null, { status: 204 })); await settle();
+  assert.deepStrictEqual(lastView(panel, 'p1').replies.map((r) => [r.id, r.deleted, r.reactions.map((x) => x.emoji)]), [['r1', false, ['😆']], ['r2', true, []]]);
+  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')), 'and in the file');
+});
+
+test('a reaction refused after a Delete under the same post: the post comes back with the reply deleted, then the note', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'r1', replyTo: 'p1', emoji: '😆', on: true }); await settle();
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  const before = panel.webview.posted.length;
+  answer(new Response(JSON.stringify({ error: { code: 'Forbidden', message: 'no' } }), { status: 403 })); await settle();
+  const after = panel.webview.posted.slice(before);
+  assert.deepStrictEqual(after.map((x) => x.type), ['messages', 'reactFailed']);
+  assert.deepStrictEqual(after[0].messages[0].replies.map((r) => [r.id, r.deleted, r.reactions.length]), [['r1', false, 0], ['r2', true, 0]]);
+});
+
+test('a reply a poll brings while a reaction is out stays on the page, and so does someone else\'s reaction', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'p1', emoji: '❤️', on: true }); await settle();
+  const p1 = h.world.posts[CHAN][1];
+  p1.replies.unshift(msg('r9', 'b', '2026-11-18T09:30:00Z', 'reply nine'));
+  p1.reactions = [{ reactionType: '👍', user: { user: { id: 'b' } } }];
+  await h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
+  assert.deepStrictEqual(lastView(panel, 'p1').replies.map((r) => r.id), ['r1', 'r2', 'r9'], 'the poll brings it');
+  answer(new Response(null, { status: 204 })); await settle();
+  const v = lastView(panel, 'p1');
+  assert.deepStrictEqual([v.replies.map((r) => r.id), v.reactions.map((x) => [x.emoji, x.mine])], [['r1', 'r2', 'r9'], [['👍', false], ['❤️', true]]]);
+});
+
+test('a reaction that Teams\' copy already shows when its answer comes is not counted twice', async () => {
+  const { h, panel } = await chatTab();
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: true }); await settle();
+  Object.assign(h.world.messages[PLAT][0], { lastModifiedDateTime: '2026-11-17T12:00:00Z', reactions: [{ reactionType: '🎉', user: { user: { id: 'me' } } }] });
+  await h.api.conversations.poll('chat:' + PLAT);
+  answer(new Response(null, { status: 204 })); await settle();
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '🎉', count: 1, who: 'You', mine: true }]);
+});
+
+test('a reaction removed while a poll brings the message again stays removed', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.messages[PLAT][0].reactions = [{ reactionType: '🎉', user: { user: { id: 'me' } } }];
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  let answer; h.world.fail = (p) => (/\/unsetReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: false }); await settle();
+  w.messages[PLAT][0] = Object.assign({}, w.messages[PLAT][0], { lastModifiedDateTime: '2026-11-17T12:00:00Z', reactions: w.messages[PLAT][0].reactions.concat([{ reactionType: '❤️', user: { user: { id: 'b' } } }]) });
+  await h.api.conversations.poll('chat:' + PLAT);
+  answer(new Response(null, { status: 204 })); await settle();
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '❤️', count: 1, who: 'Ben Carter', mine: false }]);
+});
+
 test('Copy link puts the message\'s Teams link on the clipboard; a message without one copies nothing', async () => {
   ui.focused = true; ui.panels.length = 0;
   const w = chatWorld(); w.messages[PLAT][0].webUrl = 'https://teams.microsoft.com/l/message/x/m2';

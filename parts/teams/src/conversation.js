@@ -406,26 +406,28 @@ class Conversations {
     const me = await this.me();
     const emojiOf = (r) => REACTIONS[r.reactionType] || r.reactionType;
     const mineOf = (r) => r.user && r.user.user && r.user.user.id === me.id;
-    const all = target.reactions || [];
+    const same = (r) => mineOf(r) && emojiOf(r) === m.emoji;   // mine, with this emoji
     const on = !!m.on;
     // what Teams is told: a new reaction must be one emoji; removing one of mine uses the name Teams gave it ('like', say)
-    const old = all.find((r) => mineOf(r) && emojiOf(r) === m.emoji);
+    const old = (target.reactions || []).find(same);
     if (on ? (old || !EMOJI.test(m.emoji)) : !old) return;
     const reactionType = on ? m.emoji : old.reactionType;
     const ref = tab.ref.kind === 'chat' ? { kind: 'chat', chatId: tab.ref.id, id: m.id }
       : { kind: 'channel', teamId: tab.ref.teamId, channelId: tab.ref.id, id: m.id, postId: replyTo || undefined };
     const send = (message) => tab.panel.webview.postMessage({ type: 'messages', messages: [this.view(tab, message, me.id)] });
-    try { await this.api.react(this.g, ref, reactionType, on); }
-    catch (e) {
-      send(post);   // first: it redraws the message, which the note then goes on
-      tab.panel.webview.postMessage({ type: 'reactFailed', id: m.id, error: e && e.status === 403 ? 'Teams refused the reaction (403).' : String((e && e.message) || e) });
+    let failed = false, why;
+    try { await this.api.react(this.g, ref, reactionType, on); } catch (e) { failed = true; why = e; }
+    // the message as the tab holds it now: a Delete's answer or a poll may have replaced it while Teams answered
+    const now = this.locate(tab, m.id, m.replyTo);
+    if (!now) return;
+    if (failed) {
+      send(now.post);   // first: it redraws the message, which the note then goes on
+      tab.panel.webview.postMessage({ type: 'reactFailed', id: m.id, error: why && why.status === 403 ? 'Teams refused the reaction (403).' : String((why && why.message) || why) });
       return;
     }
-    const reactions = on ? all.concat([{ reactionType, user: { user: { id: me.id } } }]) : all.filter((r) => r !== old);
-    const changed = Object.assign({}, target, { reactions });
-    const next = replyTo ? Object.assign({}, post, { replies: post.replies.map((x) => (x === target ? changed : x)) }) : changed;
-    const i = tab.messages.indexOf(post);
-    if (i >= 0) tab.messages[i] = next;
+    const held = now.target.reactions || [];
+    const reactions = !on ? held.filter((r) => !same(r)) : held.some(same) ? held : held.concat([{ reactionType, user: { user: { id: me.id } } }]);
+    const next = this.replaceHeld(tab, now, Object.assign({}, now.target, { reactions }));
     // Graph can answer with the message as it was for a few seconds after; keep this change over those answers
     tab.myReactions = tab.myReactions || new Map();
     const mine = tab.myReactions.get(key) || new Map();
