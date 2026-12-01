@@ -137,6 +137,9 @@ function thumbOf(i) {
   return typeof t === 'string' && t.length <= MAX_THUMB_CHARS && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(t) ? t : '';
 }
 
+// a working tab's icon: the window's drawing, a copy of the company's working icon ({ light, dark } paths)
+const drawnIcon = (pair) => ({ light: vscode.Uri.file(pair.light), dark: vscode.Uri.file(pair.dark) });
+
 /**
  * The icon of an editor tab. VS Code tints nothing here, so the file must carry its own colour: Claude's glyph is
  * already orange; ChatGPT's comes in a black and a white version, for light and dark themes.
@@ -1406,7 +1409,8 @@ class PerchView {
     this.keyCommandRunning = false;   // one key helper at a time, for the panel and the page both
     this.keyRun = null;              // the running one's last progress line and its Cancel
     this.sidebar = { view: null, ready: false };
-    this.panels = new Map();         // session id -> { panel, ready, spinning, working: the turn's copy of the working icon }
+    this.panels = new Map();         // session id -> { panel, ready, spinning }
+    this.drawing = { pair: null, tabs: new Set() };   // the working icon's copy every drawing tab shows, and those tabs (panelIcon)
     this.sessions = [];
     this.activeId = null;            // the active tab of the sidebar view
     this.counters = { claude: 0, codex: 0 };
@@ -1433,8 +1437,8 @@ class PerchView {
     const storage = (context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'perch');   // the extension's own
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
-    // a working tab's icon, the company's mark being drawn (icons.working): a copy for each turn, there too; those of
-    // windows that are gone are removed now
+    // a working tab's icon, the company's mark being drawn (icons.working): a copy each time a tab starts drawing, there
+    // too; those of windows that are gone are removed now
     this.workingIcons = workingIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
@@ -2999,17 +3003,42 @@ class PerchView {
   panelTitle(s) { return (s.attention ? '● ' : '') + s.title; }
   /**
    * A tab's icon, its vendor's or the company's mark. While its agent works: when the tab shows the company's mark and the
-   * company file names a working icon (icons.working, the mark being drawn), a copy of that for this turn, so its drawing
-   * starts over (src/workingIcon.js); otherwise VS Code's own spinner. The copy of the tab's turn before is removed.
+   * company file names a working icon (icons.working, the mark being drawn), the window's drawing, the one copy of that
+   * every such tab shows, so that they draw in step (startDrawing); otherwise VS Code's own spinner. Asked again while a
+   * tab draws, it keeps that drawing: none starts over.
    */
   panelIcon(s, e) {
-    if (e && e.working) { this.workingIcons.drop(e.working); e.working = null; }
     const own = this.companyIcons();
-    if (!s.busy) return tabIcon(s.kind, own);
-    const copy = e && own.working && own[s.kind] ? this.workingIcons.copy(own.working) : null;
-    if (!copy) return new vscode.ThemeIcon('loading~spin');
-    e.working = copy;
-    return { light: vscode.Uri.file(copy.light), dark: vscode.Uri.file(copy.dark) };
+    const draws = !!(e && s.busy && own.working && own[s.kind]);
+    if (draws && this.drawing.tabs.has(e)) return drawnIcon(this.drawing.pair);
+    this.stopDrawing(e);
+    if (draws && this.startDrawing(e, own.working)) return drawnIcon(this.drawing.pair);
+    return s.busy ? new vscode.ThemeIcon('loading~spin') : tabIcon(s.kind, own);
+  }
+
+  /**
+   * Tab `e` starts drawing. VS Code runs one animation for each file, shared by every tab showing it, and a new file's
+   * starts from the beginning: so every tab drawing is given a new copy of the working icon (src/workingIcon.js), and
+   * they all start over with `e`, the first letter first, and stay in step (Sean, 2026-12-01: "the animation is not
+   * synchronized between multiple of them. synchronize them"). The copy before is removed. False when no copy could
+   * be made: `e` then spins.
+   */
+  startDrawing(e, working) {
+    const pair = this.workingIcons.copy(working);
+    if (!pair) return false;
+    const before = this.drawing.pair;
+    this.drawing.pair = pair;
+    for (const o of this.drawing.tabs) o.panel.iconPath = drawnIcon(pair);
+    this.drawing.tabs.add(e);
+    this.workingIcons.drop(before);
+    return true;
+  }
+
+  /** Tab `e` stops drawing (done, closed, or showing another icon); the copy goes once no tab draws. */
+  stopDrawing(e) {
+    if (!e || !this.drawing.tabs.delete(e) || this.drawing.tabs.size) return;
+    this.workingIcons.drop(this.drawing.pair);
+    this.drawing.pair = null;
   }
 
   openPanel(s, { preserveFocus } = {}) {
@@ -3022,7 +3051,7 @@ class PerchView {
   }
 
   attachPanel(s, panel) {
-    const entry = { panel, ready: false, spinning: !!s.busy, working: null };
+    const entry = { panel, ready: false, spinning: !!s.busy };
     this.panels.set(s.id, entry);
     s.paneled = true;
     panel.title = this.panelTitle(s);
@@ -3033,7 +3062,7 @@ class PerchView {
     if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(panel); });
     // closing the editor tab closes the session, unless the tab is going away for another reason (a move, or shutdown)
     panel.onDidDispose(() => {
-      this.workingIcons.drop(entry.working); entry.working = null;   // the tab is gone, and its turn's copy with it
+      this.stopDrawing(entry);   // the tab is gone: it draws no more, and the drawing's copy goes with the last one
       if (this.panels.get(s.id) !== entry) return;
       this.panels.delete(s.id);
       if (!this.closing && this.get(s.id) && s.location === 'editor') this.closeSession(s.id);
@@ -3702,7 +3731,7 @@ class PerchView {
     clearTimeout(this.unlockTimer);
     clearInterval(this.ticketTimer);
     for (const s of this.sessions) s.dispose();
-    this.workingIcons.dropAll();     // the copies of tabs still working: VS Code's restored tabs get new ones
+    this.workingIcons.dropAll();     // the drawing's copy, while tabs still work: VS Code's restored tabs get a new one
     this.meter.dispose();
     this.voice.dispose();
     if (this.out) { try { this.out.dispose(); } catch (_) { /* already gone */ } }

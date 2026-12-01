@@ -342,7 +342,13 @@ Atlassian's own extension ("Atlassian: Jira, Rovo Dev, Bitbucket",
 
 ### The ticket tab
 
-A webview panel per ticket, titled with the key. It shows:
+A webview panel per ticket, titled with the key. Its icon is the Activity
+Bar's two chevrons (Sean, 2026-12-01; before, VS Code's own). VS Code
+doesn't recolor tab icons for the theme, so there are two files, in VS
+Code's own icon grey for light and dark themes
+(`media/ticket-tab-light.svg`, `media/ticket-tab-dark.svg`). A Confluence
+page's tab keeps VS Code's icon (Sean: "leave confluence page's icon as it
+is"). It shows:
 
 - **Header:** the path (epic › task › sub-task), each part clickable;
   then the key, type and title; and an "Open in Jira" link.
