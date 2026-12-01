@@ -109,16 +109,21 @@ Item keys *(my call)*, lower case where the source is case-insensitive:
   `perch.openPrSession` already shows for a moved PR chat, and the record moves to that folder for good, so the
   note shows once.
 - **A new chat has no session id until its first turn runs** (Claude gives it then), so the record is written when
-  the id comes, together with the name (`setTitle`, which needs the id). Until then this machine holds a claim on
+  the id comes. The tab is named at once (`setTitle`; Perch writes the name into Claude Code's record when the
+  first turn ends, as it does for any tab named early). Until then this machine holds a claim on
   the key, like `claimMerge`: a second click, from any window, shows the pending tab instead of making another. If
   the first turn fails (not signed in, the gateway down) and no id comes, the claim is let go and the tab stays as a
   plain chat; the next click makes a new one.
 - **The chat that made a PR is a Codex chat:** it is skipped, as `perch.openPrSession` skips it today, and a Claude
   chat is made.
-- **The chat that made a PR** opens in its own folder (the record), and gets the prompt like any other. The reason
-  link kestrel puts in the message box today (`fill`) is dropped: the prompt replaces it.
-- **The command fails** (returns `'none'`: Claude cannot start, or an error): the view shows a short message under
-  its footer. The PRs panel no longer falls back to opening GitHub, since a PR always gets a chat now.
+- **The chat that made a PR** opens in its own folder (the record), and gets the prompt like any other. Open chat
+  puts nothing in the message box. The PRs panel's reason links are a different thing and stay as they are: their
+  prompt goes into the PR chat's box, unsent, through `perch.openPrSession`.
+- **The command cannot open a chat** (returns `none`: bad input, or an error): the view shows "Couldn't open its
+  chat; see the Agents output." under its footer. A first turn that fails (not signed in, the gateway down) is not
+  this case: the command has already returned, and the chat tab itself says what went wrong, as it does for any
+  message. The PRs panel's line click, with Repos off, goes through Open chat, and opens GitHub only on `none`
+  (the Agents part off or failing).
 
 ### Its folder
 
@@ -183,7 +188,17 @@ Parts call each other only through commands, and a call to a part that is off fa
 
 - The Agents part provides **one command**, `perch.openItemChat`, hidden from the palette: `{ key, name, tooltip,
   prompt, dir? , pr? }`. It does everything in *Which chat a click opens*: the record, the PR search (when `pr` is
-  given), the folder, the tab, the name and the prompt. It returns `'opened' | 'created' | 'none'`.
+  given), the folder, the tab, the name and the prompt. It returns `{ result, window? }`, the result one of
+  `opened`, `created`, `busy` (shown, not sent), `elsewhere` (open in another window, named), `pending` (being made,
+  from this or another window) or `none`. The notes under the footer: "Its chat is open in the «window» window.",
+  "Its chat is being opened in the «window» window.", "Couldn't open its chat; see the Agents output." A window's
+  name is its workspace's name, else its folder's.
+- The other-window check: each window writes the session ids of its open Claude tabs to
+  `perch-open-tabs/<pid>.json` beside Claude Code's projects folder; a file whose process is gone is removed when
+  read. Claims on new chats are files in `perch-item-claims/` there, taken over after 10 minutes or when the
+  holder's process is gone.
+- The footer looks for the command when its view loads, then every 5 s, at most 12 times, so it appears when the
+  Agents part starts after the view. The Claude tab's tooltip is the item's tooltip, then the tab's own.
 - Each view's footer posts a click to its own part, which builds the key, names, tooltip and prompt from what it
   already has, and runs the command. The PR page's footer goes through the PRs part, as Open its chat does today
   (`kestrel.openPullChat`), since that part holds the PR search.
@@ -201,10 +216,10 @@ The first click on a Teams conversation, then a later one:
    |                 |-- perch.openItemChat -->|                              |                         |
    |                 |   {teams:chat:<id>,     |-- record for the key? none   |                         |
    |                 |    "Ana +2", prompt}    |-- claim the key (pending)    |                         |
-   |                 |                         |-- new tab in the window's folder ----------------->|   |
-   |                 |                         |-- send prompt (tab ready) -->|                         |
+   |                 |                         |-- new tab in the window's folder, named "Ana +2" ->|   |
+   |                 |                         |-- send prompt -------------->|                         |
    |                 |                         |<-- session id (first turn) --|                         |
-   |                 |                         |-- record {session, dir}; name it "Ana +2" (setTitle)   |
+   |                 |                         |-- record {session, dir}; let the claim go             |
    |                 |                         |                              |-- newest messages ----->|
    |                 |                         |                              |<-- a few messages ------|
    |<-- "Tomas asks whether the release can wait until the sprint review" ----|                         |
@@ -252,13 +267,13 @@ When it cannot (the failure paths that matter most). Separate cases, not one seq
    |                  |                               |-- record the new folder for good |
    |                  |                               |-- send prompt ------------------>|
    |                  |                               |                                 |
-   | (c) Claude cannot start, or the first turn fails |                                 |
+   | (c) the first turn fails (not signed in, the gateway down)                         |
    |-- Open chat ---->|                               |                                 |
    |                  |-- perch.openItemChat -------->|-- claim; new tab; send --------->|
-   |                  |                               |<-- fails, no session id ---------|
+   |                  |<-- created --------------------|                                 |
+   |                  |                               |<-- turn ends, no session id -----|
    |                  |                               |-- let the claim go; no record    |
-   |                  |<-- 'none' ---------------------|   (the tab stays, a plain chat)  |
-   |<-- a short message under the footer ------------|                                 |
+   |<-- the chat tab says what went wrong (as for any message); the next click makes a new chat |
 ```
 
 ## Left to the builder
