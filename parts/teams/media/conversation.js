@@ -62,6 +62,22 @@
     return b;
   }
 
+  const QUOTE_CHARS = 120;
+  const cut = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, QUOTE_CHARS);
+  /** A quote card, in a message or above a box; `onDrop` adds the × (only in a box). */
+  function quoteCard(q, onDrop) {
+    const card = el('div', 'quote');
+    const meta = el('div', 'quote-meta');
+    meta.append(el('span', 'sender', q.from || ''), el('span', 'time', q.time ? when(q.time) : ''));
+    card.append(meta, el('div', 'quote-text', cut(q.text)));
+    if (onDrop) {
+      const drop = el('button', 'drop', '\u00D7'); drop.title = 'Remove quote';
+      drop.addEventListener('click', () => { card.remove(); onDrop(); });
+      card.append(drop);
+    }
+    return card;
+  }
+
   function messageEl(m, replyTo) {
     const box = el('div', 'msg' + (m.mine ? ' mine' : '') + (m.deleted ? ' deleted' : '') + (m.pending ? ' pending' : ''));
     box.dataset.id = m.id;
@@ -89,6 +105,7 @@
       return box;
     }
     if (m.subject) box.append(el('div', 'subject', m.subject));
+    if (m.quote) box.append(quoteCard(m.quote));
     const b = body(m);
     box.append(b);
     if (b.classList.contains('clamped')) {
@@ -248,21 +265,25 @@
     const seen = new Set();
     return (picksOf.get(ta) || []).filter((p) => text.includes('@' + p.name) && !seen.has(p.userId) && seen.add(p.userId));
   }
-  const pendingText = new Map();   // pendingId -> { text, target }
+  const pendingText = new Map();   // pendingId -> { text, target, mentions, quote }
+  const quoteOf = new WeakMap();   // quote card in a box -> the quote
 
   function sendNow(pendingId) {
     const p = pendingText.get(pendingId);
-    vscode.postMessage(Object.assign({ type: 'send', text: p.text, pendingId, mentions: p.mentions || [] }, p.target ? { target: p.target } : {}));
+    vscode.postMessage(Object.assign({ type: 'send', text: p.text, pendingId, mentions: p.mentions || [] }, p.quote ? { quoteId: p.quote.id } : {}, p.target ? { target: p.target } : {}));
   }
   /** Shows the message at once, pending, and asks the host to send it. `target` names a channel post to reply to. */
   function submit(textarea, target, where) {
     const text = textarea.value;
     if (!text.trim()) return;
     const mentions = mentionsIn(textarea, text);
+    const card = textarea.previousElementSibling;
+    const quote = card && card.classList.contains('quote') ? quoteOf.get(card) : undefined;
+    if (quote) card.remove();
     textarea.value = ''; picksOf.delete(textarea); closePopup();
     const pendingId = 'pending-' + Date.now() + '-' + (++pendingSeq);
-    pendingText.set(pendingId, { text, target, mentions });
-    const node = messageEl({ id: pendingId, from: '', mine: true, pending: true, time: new Date().toISOString(), html: escapeHtml(text), reactions: [], attachments: [] });
+    pendingText.set(pendingId, { text, target, mentions, quote });
+    const node = messageEl(Object.assign({ id: pendingId, from: '', mine: true, pending: true, time: new Date().toISOString(), html: escapeHtml(text), reactions: [], attachments: [] }, quote ? { quote } : {}));
     byId.set(pendingId, node);
     (typeof where === 'function' ? where() : where || list).append(node);
     if (!where) list.scrollTop = list.scrollHeight;
@@ -447,9 +468,30 @@
   // the More options menu: Copy link, Delete
   let menu = null, deleteOff = null;   // deleteOff: why Delete is off, once the host has said
   const withReply = (type, box) => Object.assign({ type, id: box.dataset.id }, box.dataset.replyTo ? { replyTo: box.dataset.replyTo } : {});
+  /** The box a quote of this message goes in, if it can send: the chat's, or the reply box of the post. */
+  function quoteBox(box) {
+    let ta;
+    if (info && info.kind === 'channel') {
+      const card = box.closest('.card');
+      ta = card && card.querySelector(':scope > .reply textarea');
+    } else ta = mainBox;
+    return ta && !ta.disabled ? ta : null;
+  }
+  function quoteInto(ta, v) {
+    const old = ta.previousElementSibling;
+    if (old && old.classList.contains('quote')) old.remove();
+    const text = sanitize(v.html || '').textContent;
+    const q = { id: v.id, from: v.from || '', time: v.time || '', text: cut(text) };
+    const card = quoteCard(q, () => ta.focus());
+    quoteOf.set(card, q);
+    ta.before(card);
+    ta.focus();
+  }
   function menuItems(box) {
     const v = viewFor(box.dataset.id, box.dataset.replyTo) || {};
     const items = [];
+    const target = quoteBox(box);
+    if (target) items.push({ label: 'Reply with quote', run: () => quoteInto(target, v) });
     if (v.link) items.push({ label: 'Copy link', run: () => vscode.postMessage(withReply('copyLink', box)) });
     if (v.mine) {
       items.push({

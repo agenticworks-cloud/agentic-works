@@ -491,3 +491,75 @@ test('near the bottom the menu opens above ⋯, inside the window', () => {
   const menu = p.d.querySelector('body > .menu');
   assert.deepStrictEqual([menu.style.top, menu.style.left], ['672px', '814px']);   // two items: 8 + 2 × 28 high
 });
+
+test('the menu offers Reply with quote first where the box can send, and not where it can\'t', () => {
+  const p = page(); p.send(Object.assign({}, INIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('1', { mine: true, link: true })] });
+  assert.deepStrictEqual(labels(more(p, p.d.querySelector('.msg'))), ['Reply with quote', 'Copy link', 'Delete']);
+  const q = page(); q.send(INIT);
+  q.send({ type: 'messages', reset: true, messages: [m('1', { link: true })] });
+  assert.deepStrictEqual(labels(more(q, q.d.querySelector('.msg'))), ['Copy link']);
+});
+
+test('Reply with quote: a card above the chat\'s box; × drops it; another quote replaces it', () => {
+  const p = page(); p.send(Object.assign({}, INIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: '<p>are you <b>all</b>\nok?</p>' }), m('2', { from: 'Mia Torres', html: 'x'.repeat(300) })] });
+  const [a, b] = p.d.querySelectorAll('.msg');
+  pick(more(p, a), 'Reply with quote');
+  const ta = p.d.querySelector('.composer textarea'), card = p.d.querySelector('.composer > .quote');
+  assert.strictEqual(card.nextElementSibling, ta, 'right above the box');
+  assert.deepStrictEqual([card.querySelector('.sender').textContent, card.querySelector('.quote-text').textContent], ['Ben Carter', 'are you all ok?']);
+  assert.ok(card.querySelector('.time').textContent.length > 0);
+  assert.strictEqual(p.d.activeElement, ta);
+  pick(more(p, b), 'Reply with quote');
+  assert.strictEqual(p.d.querySelectorAll('.composer > .quote').length, 1, 'replaced, not added');
+  assert.strictEqual(p.d.querySelector('.composer .quote-text').textContent, 'x'.repeat(120));
+  p.d.querySelector('.composer .quote button.drop').click();
+  assert.strictEqual(p.d.querySelector('.composer .quote'), null);
+});
+
+test('Enter sends the text with its quote; the pending message shows the card; Retry sends the quote again', () => {
+  const p = page(); p.send(Object.assign({}, INIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: 'the question' })] });
+  pick(more(p, p.d.querySelector('.msg')), 'Reply with quote');
+  key(p, 'Enter');
+  assert.deepStrictEqual([p.posted.filter((x) => x.type === 'send').length, !!p.d.querySelector('.composer .quote')], [0, true], 'not without text; the card stays');
+  p.d.querySelector('.composer textarea').value = 'yes'; key(p, 'Enter');
+  const s = p.posted.filter((x) => x.type === 'send').at(-1);
+  assert.deepStrictEqual([s.text, s.quoteId], ['yes', '1']);
+  assert.strictEqual(p.d.querySelector('.msg.pending .quote .sender').textContent, 'Ben Carter');
+  assert.strictEqual(p.d.querySelector('.composer .quote'), null, 'the box is clear again');
+  p.send({ type: 'failed', pendingId: s.pendingId, error: 'Not sent (no answer from Teams)', retryable: true });
+  p.d.querySelector('.msg.pending button.retry').click();
+  assert.deepStrictEqual(p.posted.filter((x) => x.type === 'send').map((x) => x.quoteId), ['1', '1']);
+  p.send({ type: 'failed', pendingId: s.pendingId, error: 'Not sent: the quoted message is gone.', retryable: false });
+  assert.strictEqual(p.d.querySelectorAll('.msg.pending button.retry').length, 0);
+});
+
+test('in a channel the quote goes in the reply box of the post the message is under', () => {
+  const p = page(); p.send(Object.assign({}, CINIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('p1', { replies: [m('r1', { html: 'a reply' })] }), m('p2', { replies: [] })] });
+  pick(more(p, p.d.querySelector('.replies .msg')), 'Reply with quote');
+  const [c1, c2] = p.d.querySelectorAll('.card');
+  const ta = c1.querySelector(':scope > .reply textarea');
+  assert.ok(c1.querySelector(':scope > .reply > .quote'));
+  ta.value = 'agreed'; ta.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  const s = p.posted.filter((x) => x.type === 'send').at(-1);
+  assert.deepStrictEqual([s.target, s.quoteId], [{ postId: 'p1' }, 'r1']);
+  pick(more(p, c2.querySelector('.post')), 'Reply with quote');
+  assert.ok(c2.querySelector(':scope > .reply > .quote'), 'a post is quoted in its own reply box');
+  assert.strictEqual(p.d.querySelector('.composer .quote'), null, 'never the new-post box');
+});
+
+test('a quote someone sent shows as a card above the text; the older blockquote stays in the text', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [
+    m('1', { html: '<attachment id="9"></attachment><p>my answer</p>', quote: { id: '9', from: 'Jordan Lee', time: '2026-11-17T22:19:03Z', text: 'are you all ok?' } }),
+    m('2', { html: '<blockquote itemtype="http://schema.skype.com/Reply"><p>old</p></blockquote>new' })] });
+  const [a, b] = p.d.querySelectorAll('.msg');
+  const card = a.querySelector(':scope > .quote');
+  assert.strictEqual(card.nextElementSibling, a.querySelector(':scope > .body'), 'above the text');
+  assert.deepStrictEqual([card.querySelector('.sender').textContent, card.querySelector('.quote-text').textContent, a.querySelector('.body').textContent], ['Jordan Lee', 'are you all ok?', 'my answer']);
+  assert.strictEqual(card.querySelector('button.drop'), null);
+  assert.ok(b.querySelector('.body blockquote'));
+});
