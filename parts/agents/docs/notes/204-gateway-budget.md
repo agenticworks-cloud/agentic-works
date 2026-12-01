@@ -1,6 +1,6 @@
 # 204 — The gateway budget in a gateway tab's footer
 
-Approved 2026-12-01; not built yet. Plan: `docs/superpowers/plans/2026-12-01-gateway-budget.md`.
+Approved 2026-12-01. Built 2026-12-01 on branch works2 (see [Built](#built)).
 
 A Claude tab on a subscription shows its usage window in the footer as `13.6h 40%`: the time until the window
 resets, then the share left. A Claude tab that runs through a company's LLM gateway shows `—` in that spot, because
@@ -255,7 +255,7 @@ The sign-in that can't be renewed unseen:
 - **The footer:** the meter's gateway branch draws the reading instead of `—`, and a click on it asks the host for
   the usage page. The panel's gateway rows show the budget and its extras, and its refresh button is shown when
   there's a budget command.
-- **Tests** (Acme Works): the validation; the object's rules; the text, color and italics of each state in the
+- **Tests** (company "Example Co", example.com addresses, a fake helper in `test/fixtures/fakeBudgetCommand.js`): the validation; the object's rules; the text, color and italics of each state in the
   table, with and without extras; the schedule (nothing without a gateway tab; one run at a time; the waits after
   failures; none while the key helper runs; Get a key stopping a reading); the exit codes of both ways, and a
   sign-in's failures going back to `sign in`; what a click on the reading does (the usage page; the panel without
@@ -346,3 +346,106 @@ These were left to the builder, or followed from the rules above; the plan settl
   them from the relay, with no helper.
 - **Showing money instead of a percent** (`$514 left`): Sean chose the percent and the refill time, like the
   subscription's.
+
+## Built
+
+Branch `works2`. There is no pull request: Sean merges the branch himself. The plan was deleted after commit
+`4c6e012`. The README links here: [README](../../README.md).
+
+**Where the code is** (the Agents part is `parts/agents/src/`):
+
+- `gateway.budgetCommand` and `gateway.usagePage` in `src/company.js` (copied to `parts/agents/src/company.js`): the
+  two company file fields, validated as `keyCommand` and `keyPage` are.
+- `keyCommand.js`: `runHelper`, the key helper's runner, made general (time limit, environment, progress callback,
+  abort signal); `unprefix`, which drops a helper's own name from the front of a reason.
+- `budgetCommand.js`: `runBudgetCommand` runs the helper in its two modes; `parseBudget` checks the object;
+  `READ_TIMEOUT_MS` (2 minutes) and `SIGN_IN_TIMEOUT_MS` (12 minutes).
+- `budget.js`: `budgetView` turns a reading into what the footer and panel show (text, color, italics, hover);
+  `OLD_MS` (15 minutes) is when a reading turns italic.
+- `budgetReader.js`: `BudgetReader`, the schedule and the one run at a time, with its timing constants (`FRESH_MS`,
+  `AFTER_TURN_MS`, `POLL_MS`, `FLOOR_MS`, `BACKOFF_MS`, `SIGN_IN_GAP_MS`, `TICK_MS`); it keeps the last reading in
+  global state under `agents.gatewayBudget`.
+- `extension.js`: `syncBudget` starts and stops the reader as the gateway tabs change; `budgetApplies` says whether
+  a window has a budget to show; `budgetView` adds the settings to the reader's state; `runBudget` runs the command.
+- `webview.js`: `gwBudget` picks the budget a tab shows (a Claude tab on the gateway only); `muActivate` handles the
+  click on the reading; `drawPlan` draws the usage panel.
+- Tests, all in `test:offline`: company, budgetCommand (with `test/fixtures/fakeBudgetCommand.js`), budget,
+  budgetReader, host and page. Root note 101 and the README point here.
+
+**Decisions taken while building**, each with its reason:
+
+- `BudgetReader`'s `setTimeout` and `clearTimeout` default to the global timers when not passed. Only the tests
+  inject a clock; no other caller needs the hook.
+- While a sign-in is needed, a request to read made on a tab coming into view, before 5 minutes have passed since
+  the last run started, is dropped, not held until the gap ends. This follows "at most once every 5 minutes, only
+  when a tab comes into view". It goes further: such a request is dropped whatever blocks it (the gap, a run, or the
+  key helper running).
+- A spawn error with no code reads "the budget helper could not be started", with no parenthesis. The spec gives
+  the form with a code only.
+- `parseBudget` checks only the four extras it keeps. A fifth and later are ignored, as unknown keys are, so a
+  malformed fifth does not make a budget read as "isn't a budget".
+- The panel's reason is the pending line, then the failure line. In a sign-in state, the latest sign-in reason
+  (needed) or the "Signing in to the gateway…" line (running) takes the failure line's place, and "The gateway
+  sign-in has run out…" is left out, since the panel has its own Sign in button.
+- The panel's Budget row takes the footer's color (yellow at most while an extra has money left), so the two never
+  disagree.
+- A spent budget with no refill date, or one whose date has gone by, still gets the refill line ("The period starts
+  with your first request." or "Refilled …"): the rule is that the refill line appears whenever the head of the
+  hover doesn't give the date.
+- When Get a key ends, it clears the line "Get a key is running; sign in when it's done." That line is for while Get
+  a key runs; left alone, it would outlive the run until the next reading.
+- Before any run, the 5-minute poll counts from the stored reading's age, since the poll counts from the last run's
+  start and there is none yet.
+- Requests to read made while the reader is inactive (no gateway tab, or no budget command yet) are dropped, not
+  owed. Becoming active makes its own request on view.
+- A sign-in that ends cancelled puts the sign-in state back where it was, so `signingIn` can't stick.
+- A sign-in still waiting for a reading to stop doesn't start if the reader turns inactive, so a click on `sign in`
+  just before the last gateway tab closes opens no window.
+- A reading that ends while a sign-in waits for it leaves the state at running, and the sign-in still runs: the
+  click asked for it, and with a fresh reading the helper just reads.
+- A request to read made while a sign-in runs is served after it when the sign-in ends well, or when it ends badly
+  and 5 minutes have passed since the last run started (the sign-in's own start included). After a failed sign-in
+  shorter than that it is dropped. This keeps unattended reads after a failure rare, and opens no window.
+- Fix round 1 also carried three minors in the sign-in hand-off: `signIn` could stick at running and then let an
+  unattended reading start a sign-in window (the note says never a window); two runs could start at once; and
+  `sign in` could show over a fresh good reading. They sit in the code that round touched.
+- `syncBudget` posts the view when the budget starts to apply, as well as `budget: null` when it stops. A fresh
+  stored reading starts no run, so without the post a tab coming back to the company's address would show nothing.
+- The host test expects the whole usage page URL where the plan wrote a path, because the test's stand-in records
+  the whole URL and the key page's tests depend on that.
+- The page test's block gained two lines: closing the usage panel an earlier block leaves open on tab a (else the
+  first panel click toggles it shut), and clearing the recorded messages after the block (its clicks leave a
+  `usagePage` message that a later assertion counts).
+- The final fix wave carried five items from the whole-branch review: a helper's environment can't turn a
+  reading into a sign-in window (an exported `WORKS_SIGN_IN` is overwritten, so the anti-goal of no unattended window
+  holds); a reading that is days old doesn't look newer than a failure (the failure line's date wording changed in
+  the same commit); and the review's two "before merge" items.
+- The key command's reasons keep the helper's name in front. This is outside this note's scope, and the name the
+  company uses (18 characters) survives masking.
+- The review's items set aside, each a small follow-up of its own if it matters: polling while the window has focus
+  but the person is away (the note's numbers stand); a second gateway tab opened while one is in view starts no
+  read (the in-view poll keeps the reading at most 5 minutes old); a budget of 0 reads as "isn't a budget"; the
+  note, period and extras' names are shown unmasked (display text, and the helper keeps secrets off stdout); a
+  stored reading is not re-checked on load (only this version writes it); remote extension hosts behave as the key
+  helper does; two windows at once are serialized by the profile lock; the open panel is rebuilt per message, as
+  `applyTabs` does.
+
+**How the build was run:**
+
+- The offline suite (`npm run test:offline` in `parts/agents`) and `make test` at the root were the checks for the
+  build's last tasks, not `npm test`, which also makes live model calls with real logins.
+- The final whole-branch review ran over tasks 1 to 7 before this section was written, so its decisions could be
+  recorded here.
+
+## Known limits
+
+Found in the final review and left, because a person is unlikely to be hurt by them:
+
+- A change to `agents.meter.display`, `warnBelow` or `errorBelow` reaches the footer within a minute (the reader's
+  60-second tick), not at once. A setting changes rarely, and the tick already runs for the ages and italics.
+- Hiding the sidebar from its context menu leaves a gateway tab counted in view until the next tab or focus change.
+  The cost is at most one unattended read per 5 minutes, and no window ever opens.
+- Between the gateway file moving and the next tab update, a poll may still run the helper. Its result is hidden.
+- A budget that arrives while another tab's panel is open is drawn when that tab is shown. The panel follows the
+  tab, so it never shows another tab's reading meanwhile.
+- The key command's own reasons keep the helper's name in front of them; it survives masking at 18 characters.
