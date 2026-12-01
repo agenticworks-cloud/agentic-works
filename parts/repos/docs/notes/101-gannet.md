@@ -200,7 +200,7 @@ GANNET
     kept per account in global state (`gannet.recentOut`, lowercased, at most 500); they are not listed under
     Hidden, since All repos still shows them. No context-menu entries. *(builder's calls)* All repos is the account's full list,
   fetched once and shared by all its owner nodes, filtered to the owner.
-- **"..." holds only what Recent doesn't (2026-12-01).** *(Sean: "the number should show left over repos except the
+- **"..." holds only what Recent doesn't (2026-12-01; in 1.1.29).** *(Sean: "the number should show left over repos except the
   pinned(recent). for eample, agenticworks-cloud should say 0, then the ... node itself should disappear")* The row
   lists and counts the owner's repos that are not in Recent; a repo pinned leaves it, one taken out of Recent comes
   back. With none left the row is not drawn, so a Recent repo can no longer be dragged onto it then: the crossed-out

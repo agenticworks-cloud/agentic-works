@@ -2,7 +2,7 @@
 
 Built, 2026-11-28, on a branch cut from 1.1.11. Two changes came on 2026-12-01: a card Claude Code takes back, built
 on `fix/dropped-card`, cut from 1.1.27 and released in 1.1.28; and a session that moved into a worktree, built on
-`fix/relocated-session`, cut from 1.1.28. Perch is the Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
+`fix/relocated-session`, cut from 1.1.28 and released in 1.1.29. Perch is the Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
 before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
 was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
 [104](104-gannet.md).
