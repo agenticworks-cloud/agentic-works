@@ -50,7 +50,41 @@ function createHandoff(vscode) {
   /** Whether perch can open a PR's chat (and fill its box), so a reason link can go there. */
   const canOpenSessions = () => has('perch.openPrSession');
 
-  return { has, send, noteMerged, findSession, openSession, canOpenSessions };
+  /**
+   * Open the item's one chat in the Agents part and send it the prompt (note 111). Its answer ({ result, window? }),
+   * `{ result: 'none' }` when the command is missing or fails, never a throw.
+   */
+  async function openItemChat(spec) {
+    if (!(await has('perch.openItemChat'))) return { result: 'none' };
+    try {
+      const r = await vscode.commands.executeCommand('perch.openItemChat', spec);
+      return r && typeof r.result === 'string' ? r : { result: 'none' };
+    } catch { return { result: 'none' }; }
+  }
+
+  /** Whether the Agents part can open an item's chat, so a PR's page shows its Open chat link. */
+  const canOpenItemChats = () => has('perch.openItemChat');
+
+  return { has, send, noteMerged, findSession, openSession, canOpenSessions, openItemChat, canOpenItemChats };
 }
 
-module.exports = { createHandoff };
+/**
+ * What the Agents part is asked for a PR's chat (note 111, "The prompt"). The Agents part does the search for the chat
+ * that made the PR, from `origin` (the PR's own record) first.
+ */
+function prChatSpec({ repo, number, title, url, origin, dir }) {
+  const ref = `${repo}#${number}`;
+  const pr = { url };
+  if (origin) for (const k of ['session', 'cwd', 'transcript']) if (origin[k]) pr[k] = origin[k];
+  const spec = {
+    key: `pr:${ref}`,
+    name: `PR-${number}`,
+    tooltip: `${ref} ${title}`,
+    prompt: `This chat is about ${ref} ${title}. Read only its newest review, comment or check and tell me in one line where it stands now. If nothing is new since you last looked, say so in one line.`,
+    pr,
+  };
+  if (dir) spec.dir = dir;
+  return spec;
+}
+
+module.exports = { createHandoff, prChatSpec };

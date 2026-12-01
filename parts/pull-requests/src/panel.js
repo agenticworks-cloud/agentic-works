@@ -3,6 +3,7 @@
 // clicks to the hand-off, the merger and the browser. The page never sends prompt text; prompts are looked up here by url.
 const crypto = require('crypto');
 const { originLines } = require('./origin');
+const { prChatSpec } = require('./handoff');
 
 class PanelProvider {
   constructor({ vscode, extensionUri, tracker, handoff, merger, origins = null }) {
@@ -116,13 +117,13 @@ class PanelProvider {
     if (r !== 'shown') await this.openChat(pr);
   }
 
-  /** The chat that made the PR (its own record first, else this machine's search), else the PR on GitHub. */
+  /** The PR's chat through the Agents part (its own record of the origin goes along), else the PR on GitHub. */
   async openChat(pr) {
-    const o = pr.origin || (this.origins && this.origins.get(pr.url)) || null;
-    const spec = { url: pr.url };
-    if (o) for (const k of ['session', 'cwd', 'transcript']) if (o[k]) spec[k] = o[k];
-    const r = this.handoff.openSession ? await this.handoff.openSession(spec) : 'none';
-    if (r !== 'tab' && r !== 'resumed') this.open(pr.url);
+    const origin = pr.origin || (this.origins && this.origins.get(pr.url)) || null;
+    const r = this.handoff.openItemChat
+      ? await this.handoff.openItemChat(prChatSpec({ repo: pr.repo, number: pr.number, title: pr.title, url: pr.url, origin }))
+      : { result: 'none' };
+    if (!r || r.result === 'none') this.open(pr.url);
   }
 
   render() {
