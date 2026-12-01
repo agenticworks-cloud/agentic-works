@@ -520,7 +520,7 @@ background; a question never waits for it.
    in yet, this stage builds the links row and the page, with the Permissions section only; search by meaning's
    section comes with 106's stage 2 *(builder's call)*.
 
-**/tmp's folders**, beside the stages: built 2026-11-29, after stage 1, and in no release yet ([/tmp's
+**/tmp's folders**, beside the stages: built 2026-11-29, after stage 1, and released in 1.1.21 ([/tmp's
 folders](#tmp)).
 
 <a id="open"></a>

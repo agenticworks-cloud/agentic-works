@@ -1001,7 +1001,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     get it in the environment variable `env`; a helper may use it to fill in the sign-in page.
   - *Later:* on a managed Mac the address may be known already (Intune or Platform SSO): to look at when the company
     install is tried there.
-- **The company's address in git — Built (unreleased)** *(Sean, 2026-11-29: "we already asked for [the company's]
+- **The company's address in git — Built (1.1.23)** *(Sean, 2026-11-29: "we already asked for [the company's]
   email address during walk through. so we know it and we know that any repos on [the company's GitHub organization]
   should use [that] email address, then, the rest of repos should be personal, right?"; for someone with only the
   company's address, "use [that] one"; "we can configure the .gitconfig during walkthrough, right?")*.
@@ -1124,11 +1124,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
   has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
   webview tab, and the icon switching back and forth.
-- **A working tab draws the company's mark — Built** *(Sean, 2026-11-30: "the chat tab, when a chat tab is busy, atm,
-  we show a spinner, can we show more advanced icon, maybe an effect of drawing the [company's] icon?", then "the
-  [company's] icon gets written, slowly [its first letter] then [its second], animated gif/svg or something if
-  possible")*. While a tab whose icon is the company's mark works, its icon is the company's drawing of that mark, and
-  the mark comes back when the turn ends. Any other working tab keeps the spinner.
+- **A working tab draws the company's mark — Built (1.1.23)** *(Sean, 2026-11-30: "the chat tab, when a chat tab is
+  busy, atm, we show a spinner, can we show more advanced icon, maybe an effect of drawing the [company's] icon?",
+  then "the [company's] icon gets written, slowly [its first letter] then [its second], animated gif/svg or something
+  if possible")*. While a tab whose icon is the company's mark works, its icon is the company's drawing of that mark,
+  and the mark comes back when the turn ends. Any other working tab keeps the spinner.
   - *The file:* `icons.working`, beside `claude`, `codex` and `ai`: one file or `{ light, dark }`, an `.svg` only, since
     it moves. A bad entry is dropped with a note, as theirs is. The company draws its own mark: Agentic Works ships no
     company's mark, and only the company knows the order its strokes are written in.
@@ -1161,7 +1161,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   0.2.9 moved the ticket key closer to the arrow (an 8 px box with -3 px after it, made up by the row's 6 px gap), a
   head, which had no gap, began its name on its own arrow. A head now has the row's gap, so its arrow stands clear
   and its name starts where a top-level page's title does, as a throwaway VS Code 1.148 showed.
-- **When a connection is lost — Surveyed, 2026-11-29; Stage 1 built (in no release yet)**
+- **When a connection is lost — Surveyed, 2026-11-29; Stage 1 built (1.1.23)**
   *(Sean, 2026-11-29: "now per service that needs connection, when a connection is lost, what's the behavior? do we
   have an easy way to reconnect?")*.
   [Note 110](110-connections.md) holds, for each service, what happens when the network goes or a sign-in stops
@@ -1171,7 +1171,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Claude turn that failed says done. The same note holds a design, agreed from two mockups: one page for every
   connection, in Get started's look, that a view or a Claude tab links to when a connection has dropped *(Sean,
   2026-11-29: "do we want to have a single centralized page like the walk through page?
-  for reconnecting/troubleshooting?")*. Stage 1 is built, on works3: **Agentic Works: Connections** shows a row for
+  for reconnecting/troubleshooting?")*. Stage 1 is built (works3): **Agentic Works: Connections** shows a row for
   each connection, with its state, why, what it stopped and what Sign In does, and **Check all**; the Teams, Jira,
   Pull Requests and Repos views link to it with **All connections…** while a connection is lost; each part answers
   the page's questions and signals a change. Gap 31 is fixed with it: a GitHub sign-in refreshes Repos. Stage 2, the
@@ -1379,6 +1379,20 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - **Also in this release:** a working tab's icon spins, a workspace line's icons are smaller and level, and
     Confluence's section heads stand clear of their arrows (their entries, above); note 107's design for its own
     picture, a copy of the program (parked, not built).
+  - **Checked.** `make test`, the installer's tests and `make release-test` pass on the release commit.
+- **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
+  release publish", for one release with both)*
+  - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
+    email step has git commit as the saved address in those organizations' repos, and makes it git's default when git
+    has no address; a line under the email box says what git does with it. An address saved before this release has
+    git set from it once, at a start.
+  - **Connections** ([note 110](110-connections.md), stage 1, works3; *When a connection is lost*, above). **Agentic
+    Works: Connections** shows a row for each connection, with its state, why, what it stopped and what Sign In does,
+    and **Check all**; the Teams, Jira, Pull Requests and Repos views link to it with **All connections…** while a
+    connection is lost.
+  - **Also in this release:** a working tab draws the company's mark (works2; its entry, above); tests leave the
+    home's skills and Get started request alone, after a `make test` removed a company's skill from the machine it ran
+    on (*Skills from the company file* and *A request file opens Get started once*, above).
   - **Checked.** `make test`, the installer's tests and `make release-test` pass on the release commit.
 - **Its own icon, and on the Marketplace — Built (1.1.18).** *(Sean, 2026-11-29: "publish it"; of four drafts, "B")*
   The Marketplace refused 1.1.17: "The extension icon is too similar to an existing icon". Agentic Works used the

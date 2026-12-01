@@ -135,12 +135,21 @@ files. Required keys are marked **required**.
   is never logged, starts the Jira step's email, and goes in `env` to the gateway's `keyCommand`, to
   `teams.codeCommand` and to the `command` sign-ins of `mcpServers` (their environment, never their command line), so
   they can fill it in.
+  With `gitOrgs`, a list of the company's GitHub organizations (such as `["acme-co"]`), each **Save** also has git
+  (2.36 or later) commit as the address in their repos, over https or ssh: the address goes in
+  `~/.config/agentic-works/company.gitconfig`, which the global git config includes for those repos (an `[includeIf
+  "hasconfig:remote.*.url:…"]` for each organization and form of remote, at its end), and it becomes git's default
+  too when git has no address at all. A line under the box says what git does with it. An address saved before is
+  set this way once, at a start. To undo it, delete those sections and that file, and the `user.email` too if the
+  line said it became git's default.
   A bad section is dropped with a note, as `jira`'s is.
 - `icons` (optional): the company's own mark in place of a vendor's, keyed `claude` or `codex`: an `.svg` or `.png`
   file beside the company file (or a `~/` path), or `{ "light": …, "dark": … }` for light and dark themes. The Agents
   pages (the New Claude Tab buttons, the + menu, the footer) show its shape in the theme's text colour, and the
   editor tabs show the file itself. Keyed `ai` (an `.svg` only), the mark takes the bird's place on the activity bar
   from VS Code's next start, or from its first when the company file is there before Agentic Works' installer runs.
+  Keyed `working` (an `.svg` only, as it moves), the company's drawing of its mark is the icon of a tab showing that
+  mark while its agent works, started over at each turn; any other working tab shows a spinner.
   A bad entry is dropped with a note; the rest stay.
 - `gateway` (optional): `name` (**required**), `baseUrls` (**required**, a non-empty list of http(s) URLs, tried in
   order, so a VPN address can come first), `keyPage` (**required**, an http(s) URL where a person makes a key), and

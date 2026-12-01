@@ -8,11 +8,11 @@ Then, the same day, a design: [one page for every connection](#design), like Get
 Claude tabs link to when a connection has dropped. Sean agreed its ways in and its look from two mockups; the rest is
 marked as my calls, for him to check; he answered the two questions the builder check raised.
 
-**Stage 1 of the design is built** on works3, 2026-11-29 to 30, in no release yet: the page, its rows and checks, each
-part's state and change signal, and the views' link ([Stages](#design-stages)). Its sections and calls 20 to 49 say
-what was built; stage 2, the Claude tabs, is as designed. The gaps stay as they are until their own fixes, but for
-the three the flows need (gap 31 is fixed; gaps 3 and 11 wait for stage 2). There is no PR: the works session merges
-works3. How it reads for a user: [README](../../README.md#first-start), "First start".
+**Stage 1 of the design is built** on works3, 2026-11-29 to 30, and released in 1.1.23: the page, its rows and
+checks, each part's state and change signal, and the views' link ([Stages](#design-stages)). Its sections and calls
+20 to 49 say what was built; stage 2, the Claude tabs, is as designed. The gaps stay as they are until their own
+fixes, but for the three the flows need (gap 31 is fixed; gaps 3 and 11 wait for stage 2). There is no PR: the works
+session merges works3. How it reads for a user: [README](../../README.md#first-start), "First start".
 
 | | |
 | --- | --- |
