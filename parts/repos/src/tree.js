@@ -225,11 +225,30 @@ class GannetTree {
     const fresh = await this.newFolderNodes(account, owner);
     const known = new Map(this.knownList(account.login).map((r) => [r.fullName, r]));
     const recent = this.recent.merge(account.login, await this.pushedOf(account.login), known, (r) => same(r.owner, owner), this.local.byActivity());
-    return [...fresh, ...recent.map((repo) => ({ kind: 'repo', place: 'recent', account, repo })), { kind: 'group', which: 'all', account, owner }];
+    // "...": the owner's other repos, those not in Recent (Sean, 2026-12-01: "the number should show left over repos
+    // except the pinned"); counted once the full list is known, and left out when none are left ("the ... node
+    // itself should disappear")
+    const inRecent = recent.map((r) => r.fullName.toLowerCase());
+    const rest = this.restOf(account.login, owner, inRecent);
+    const group = rest === 0 ? [] : [{ kind: 'group', which: 'all', account, owner, inRecent, rest }];
+    return [...fresh, ...recent.map((repo) => ({ kind: 'repo', place: 'recent', account, repo })), ...group];
+  }
+
+  /** How many of the owner's repos are not in Recent, or null while the account's full list is unread, or kept from
+   *  before ⟳ (then the row shows, uncounted, so opening it reads the list again and finds new repos). */
+  restOf(login, owner, inRecent) {
+    const kept = this.cache && this.cache.get(login);
+    if (!this.full.has(login) && !(kept && !(Date.parse(kept.fetchedAt) < this.refreshedAt))) return null;
+    const skip = new Set(inRecent);
+    return this.knownList(login).filter((r) => same(r.owner, owner) && !skip.has(r.fullName.toLowerCase())).length;
   }
 
   async everyRepo(node) {
-    return (await this.fullList(node.account.login)).filter((r) => same(r.owner, node.owner)).map((repo) => ({ kind: 'repo', place: 'all', account: node.account, repo }));
+    const skip = new Set(node.inRecent || []);
+    const rows = (await this.fullList(node.account.login)).filter((r) => same(r.owner, node.owner) && !skip.has(r.fullName.toLowerCase()))
+      .map((repo) => ({ kind: 'repo', place: 'all', account: node.account, repo }));
+    if (node.rest == null && node.inRecent) this.redraw();   // read for the first time: the row gets its count, or goes
+    return rows;
   }
 
   checkouts(repo) { return this.local.checkoutsOf(repo.fullName); }
@@ -335,10 +354,9 @@ class GannetTree {
         // All repos, a row that reads "..." (Sean, 2026-11-28); the row no longer says what it is, so its tooltip does
         const it = new vs.TreeItem('...', S.Collapsed);
         const login = node.account.login;
-        const all = this.full.get(login) || (this.cache && this.cache.get(login) ? this.cache.get(login).repos : null);
-        if (all) it.description = String(all.filter((r) => same(r.owner, node.owner)).length);
+        if (node.rest != null) it.description = String(node.rest);
         const kept = this.cache && this.cache.get(login);
-        const what = 'All repos: every repo of this owner the account can reach';
+        const what = "The rest of this owner's repos the account can reach: those not in Recent";
         it.tooltip = kept ? `${what}\nFetched ${new Date(kept.fetchedAt).toLocaleString()} — ⟳ fetches again` : what;
         it.contextValue = 'group-all';
         it.iconPath = new vs.ThemeIcon('repos');   // not a codicon: the sidebar page draws it, two cats
