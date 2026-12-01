@@ -399,14 +399,14 @@ committed) on 2026-12-01. Where a mockup showed a guess of mine rather
 than his choice, this section says so.
 
 Status: Sean approved this section, builder's calls included, on
-2026-12-01. It was built the same day on the branch `works3`. **Built;
-its plan is deleted, and was last in 73be946.** There is no PR: the
-works session merges works3. The calls made while planning are marked
-*(planning call)*, and those made during the build *(build call)*.
-The live checks of a quote into a chat and of a delete through chirp's
-own calls (see "Still to check") weren't run before the merge. On
-2026-12-01 Sean chose to merge without them and to check them himself
-once the code is released.
+2026-12-01. It was built the same day on the branch `works3`. **Built,
+and released in 1.1.26; its plan is deleted, and was last in 73be946.**
+There is no PR: the works session merged works3 into main (4131a77). The
+calls made while planning are marked *(planning call)*, and those made
+during the build *(build call)*. The live checks of a quote into a chat
+and of a delete through chirp's own calls (see "Still to check") weren't
+run before the merge. On 2026-12-01 Sean chose to merge without them and
+to check them himself once the code is released.
 
 ### What Sean sees
 
