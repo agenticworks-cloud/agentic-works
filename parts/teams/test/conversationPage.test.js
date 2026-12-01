@@ -195,15 +195,6 @@ test('forbidden disables all boxes with the reason', () => {
   assert.ok([...p.d.querySelectorAll('textarea')].every((t) => t.disabled), 'new cards come disabled too');
 });
 
-test('removed messages leave the page', () => {
-  const p = page(); p.send(INIT);
-  p.send({ type: 'messages', reset: true, messages: [m('1'), m('2'), m('3')] });
-  p.send({ type: 'removed', ids: ['2', 'nope'] });
-  assert.deepStrictEqual([...p.d.querySelectorAll('.msg')].map((x) => x.dataset.id), ['1', '3']);
-  p.send({ type: 'messages', messages: [m('2', { html: 'back?' })] });
-  assert.deepStrictEqual([...p.d.querySelectorAll('.msg')].map((x) => x.dataset.id), ['1', '3', '2'], 'a removed id is forgotten');
-});
-
 test('emoji show as their character', () => {
   const p = page(); p.send(INIT);
   p.send({ type: 'messages', reset: true, messages: [m('1', { html: '<p>nice <emoji id="smile" alt="🙂" title="Smile"></emoji></p>' }), m('2', { html: '<img alt="👍" itemtype="http://schema.skype.com/Emoji" src="https://x/y.png">' })] });
@@ -386,4 +377,117 @@ test('a refused reaction says so on its message', () => {
   p.send({ type: 'messages', reset: true, messages: [m('1')] });
   p.send({ type: 'reactFailed', id: '1', error: 'Teams refused the reaction (403).' });
   assert.strictEqual(p.d.querySelector('.msg .error').textContent, 'Teams refused the reaction (403).');
+});
+
+// ---- More options
+const more = (p, box) => { box.querySelector(':scope > .react-bar button.more-options').click(); return p.d.querySelector('body > .menu'); };
+const labels = (menu) => [...menu.querySelectorAll('button.item')].map((b) => b.textContent);
+const pick = (menu, label) => [...menu.querySelectorAll('button.item')].find((b) => b.textContent === label).click();
+const kd = (p, k) => p.d.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+
+test('⋯ is last on the hover bar; Copy link needs a link; Delete is on my own messages only', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { link: true }), m('2', { mine: true, from: 'Sean Ahn', link: true }), m('3', { mine: true })] });
+  const [a, b, c] = p.d.querySelectorAll('.msg');
+  const btn = a.querySelector(':scope > .react-bar').lastElementChild;
+  assert.deepStrictEqual([btn.className, btn.textContent, btn.title], ['more-options', '⋯', 'More options']);
+  assert.deepStrictEqual(labels(more(p, a)), ['Copy link']);
+  assert.deepStrictEqual(labels(more(p, b)), ['Copy link', 'Delete']);
+  assert.strictEqual(p.d.querySelector('.menu button.item.danger').textContent, 'Delete');
+  assert.deepStrictEqual(labels(more(p, c)), ['Delete']);
+  assert.strictEqual(p.d.querySelectorAll('.menu').length, 1, 'one menu at a time');
+});
+
+test('the menu: arrows move and wrap, Enter picks, Escape, a click elsewhere or scrolling closes it', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { mine: true, link: true })] });
+  const box = p.d.querySelector('.msg');
+  const menu = more(p, box);
+  assert.strictEqual(menu.querySelector('.selected').textContent, 'Copy link');
+  kd(p, 'ArrowDown'); assert.strictEqual(menu.querySelector('.selected').textContent, 'Delete');
+  kd(p, 'ArrowDown'); assert.strictEqual(menu.querySelector('.selected').textContent, 'Copy link', 'wraps');
+  kd(p, 'Escape'); assert.strictEqual(p.d.querySelector('.menu'), null);
+  more(p, box); p.d.body.dispatchEvent(new p.w.MouseEvent('mousedown', { bubbles: true }));
+  assert.strictEqual(p.d.querySelector('.menu'), null, 'a click elsewhere');
+  more(p, box); p.d.querySelector('.messages').dispatchEvent(new p.w.Event('scroll'));
+  assert.strictEqual(p.d.querySelector('.menu'), null, 'scrolling');
+  more(p, box); kd(p, 'Enter');
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'copyLink', id: '1' });
+  assert.strictEqual(p.d.querySelector('.menu'), null, 'a pick closes it');
+});
+
+test('Delete shows the deleted line at once and asks the host; Undo shows Restoring…; the host\'s answer replaces both', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { mine: true, from: 'Sean Ahn', html: 'oops', reactions: [{ emoji: '👍', count: 1 }], attachments: [{ name: 'a.txt', url: 'https://example.com/a.txt' }] })] });
+  pick(more(p, p.d.querySelector('.msg')), 'Delete');
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'delete', id: '1' });
+  const box = p.d.querySelector('.msg');
+  assert.ok(box.classList.contains('deleted'));
+  assert.strictEqual(box.querySelector('.body').textContent, 'This message has been deleted. Undo');
+  assert.strictEqual(box.querySelector('.react-bar, .reactions, .attachments'), null);
+  box.querySelector('.body a.undo').click();
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'undoDelete', id: '1' });
+  assert.strictEqual(p.d.querySelector('.msg .body').textContent, 'Restoring…');
+  p.send({ type: 'messages', messages: [m('1', { mine: true, from: 'Sean Ahn', html: 'oops' })] });
+  assert.strictEqual(p.d.querySelector('.msg .body').textContent, 'oops');
+});
+
+test('deleted messages from the host: others\' without Undo; a deleted post keeps its card, replies and reply box', () => {
+  const p = page(); p.send(Object.assign({}, CINIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('p1', { deleted: true, html: '', from: '', replies: [m('r1', { deleted: true, html: '' }), m('r2', { mine: true, deleted: true, restoring: true, html: '' })] })] });
+  const card = p.d.querySelector('.card');
+  assert.deepStrictEqual([card.querySelector('.post .body').textContent, card.querySelector('.post .react-bar')], ['This message has been deleted.', null]);
+  assert.deepStrictEqual([...card.querySelectorAll('.replies .msg .body')].map((b) => b.textContent), ['This message has been deleted.', 'Restoring…']);
+  assert.ok(card.querySelector(':scope > .reply textarea'));
+});
+
+test('a refused delete on a reply: a note on it; after deleteOff, Delete is dimmed with the reason and skipped', () => {
+  const p = page(); p.send(CINIT);
+  const post = m('p1', { replies: [m('r1', { mine: true, from: 'Sean Ahn', html: 'mine', link: true })] });
+  p.send({ type: 'messages', reset: true, messages: [post] });
+  pick(more(p, p.d.querySelector('.replies .msg')), 'Delete');
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'delete', id: 'r1', replyTo: 'p1' });
+  const why = "chirp can't delete channel messages with this login.";
+  p.send({ type: 'messages', messages: [post] }); p.send({ type: 'note', id: 'r1', text: why }); p.send({ type: 'deleteOff', reason: why });
+  const reply = p.d.querySelector('.replies .msg');
+  assert.deepStrictEqual([reply.classList.contains('deleted'), reply.querySelector('.error').textContent], [false, why]);
+  const menu = more(p, reply);
+  const del = [...menu.querySelectorAll('button.item')].find((b) => b.textContent === 'Delete');
+  assert.deepStrictEqual([del.disabled, del.title], [true, why]);
+  kd(p, 'ArrowDown'); assert.strictEqual(menu.querySelector('.selected').textContent, 'Copy link', 'arrows skip it');
+});
+
+test('Copy link asks the host, and "Link copied" shows on the message', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { link: true })] });
+  pick(more(p, p.d.querySelector('.msg')), 'Copy link');
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'copyLink', id: '1' });
+  p.send({ type: 'copied', id: '1' });
+  assert.strictEqual(p.d.querySelector('.msg .meta .copied').textContent, 'Link copied');
+});
+
+test('a sent reply sits in its card, with its post; a sent post is a card', () => {
+  const p = page(); p.send(Object.assign({}, CINIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('p1', { replies: [] })] });
+  const box = p.d.querySelector('.card .reply textarea');
+  box.value = 'oops'; box.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  p.send({ type: 'sent', pendingId: p.posted.find((x) => x.type === 'send').pendingId, message: m('r9', { mine: true, html: 'oops' }) });
+  const reply = p.d.querySelector('.card .replies .msg');
+  assert.deepStrictEqual([reply.dataset.id, reply.dataset.replyTo, p.d.querySelectorAll('.msg.pending').length], ['r9', 'p1', 0]);
+  pick(more(p, reply), 'Delete');
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'delete', id: 'r9', replyTo: 'p1' });
+  const main = p.d.querySelector('.composer textarea'); main.value = 'post';
+  main.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  p.send({ type: 'sent', pendingId: p.posted.filter((x) => x.type === 'send').at(-1).pendingId, message: m('p9', { mine: true, html: 'post', replies: [] }) });
+  assert.ok(p.d.querySelector('.card[data-id="p9"] > .reply textarea'), 'with its reply box');
+});
+
+test('near the bottom the menu opens above ⋯, inside the window', () => {
+  const p = emojiPage(); p.send(INIT);   // jsdom's window: 1024 × 768
+  p.send({ type: 'messages', reset: true, messages: [m('1', { mine: true, link: true })] });
+  const btn = p.d.querySelector('.msg .react-bar button.more-options');
+  btn.getBoundingClientRect = () => ({ top: 740, bottom: 760, left: 990, right: 1014 });
+  btn.click();
+  const menu = p.d.querySelector('body > .menu');
+  assert.deepStrictEqual([menu.style.top, menu.style.left], ['672px', '814px']);   // two items: 8 + 2 × 28 high
 });
