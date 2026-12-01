@@ -20,7 +20,7 @@ process.on('exit', () => {
   temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
 });
 
-function setup({ claudeJson, run, fetch } = {}) {
+function setup({ claudeJson, run, fetch, now } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-tools-'));
   temps.push(home);
   const data = JSON.parse(JSON.stringify(EXAMPLE));
@@ -40,7 +40,7 @@ function setup({ claudeJson, run, fetch } = {}) {
   const runs = [];
   const runResult = { code: 1, stderr: 'warming up\nnot signed in\n' };
   const fakeRun = run || (async (argv) => { runs.push(argv); return { ...runResult }; });
-  const tools = new Tools({ company, home, fetch: fakeFetch, spawn, run: fakeRun, claudeJson: claude, onChange: (rows) => changes.push(rows) });
+  const tools = new Tools({ company, home, fetch: fakeFetch, spawn, run: fakeRun, claudeJson: claude, onChange: (rows) => changes.push(rows), ...(now ? { now } : {}) });
   return { home, company, tools, claude, spawned, changes, fetches, status, runs, runResult };
 }
 const row = (tools, id) => tools.rows().find((r) => r.id === id);
@@ -100,6 +100,15 @@ test('checkAll: each row says why it is not connected', async () => {
   assert.strictEqual(s.fetches.length, 0, 'no request without a token');
   assert.ok(s.changes.some((rows) => rows.some((r) => r.state === 'checking')), 'checking is shown');
   assert.ok(!fs.existsSync(s.claude), 'nothing registered');
+  await allGone(s.spawned);
+});
+
+test('a check sets checkedAt', async () => {
+  const s = setup({ now: () => 1764000000000 });
+  assert.strictEqual(row(s.tools, 'mail').checkedAt, null, 'not checked yet');
+  await s.tools.check('mail');
+  assert.strictEqual(row(s.tools, 'mail').checkedAt, 1764000000000);
+  assert.strictEqual(row(s.tools, 'docs').checkedAt, null, "another row's check is its own");
   await allGone(s.spawned);
 });
 

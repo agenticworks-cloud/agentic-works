@@ -11,6 +11,7 @@ const { getConnectClaudeHtml } = require('./connectClaude');
 const Connections = require('./claudeConnections');
 const { loadClaudeModels, loadCodexModels, normalizeCommands, modelEntry, modelLabel, sameModel, fallbackNote } = require('./models');
 const { MeterHost } = require('./meterHost');
+const { ERRORS: METER_ERRORS } = require('./meter');
 const { VoiceHost } = require('./voiceHost');
 const { CodeIndex } = require('./codeIndex');
 const { resolveProgram, sdkCodex, sdkClaude, terminalRun } = require('./binaries');
@@ -51,6 +52,9 @@ const EFFORTS = {
 const STATE_KEY = 'perch.sessions.v1';
 const GATEWAY_DEFAULT_KEY = 'perch.claude.newTabsOnGateway';   // true once the gateway was chosen for a tab, until the subscription or API / Bedrock is; new Claude tabs follow it
 const REFUSED_LOGIN_KEY = 'perch.codex.refusedLogin';   // the authStamp of the Codex login Codex last refused here, until auth.json holds another
+const CONNECTION_CONTEXT = 'perch.connection';   // a number that goes up whenever the answer of perch.connectionState changes (Agentic Works' Connections page, note 110)
+const CONNECTION_FRESH_MS = 8000;   // a fresh ask waits for its checks this long at most: below the root's 10 s (note 110, call 47)
+const CONNECTION_STALE_MS = 300000;  // a plain ask starts a check again when its answer is older than this
 const UNSANDBOXED_KEY = 'perch.codex.unsandboxed';   // { hostname: true } for machines where Codex's sandbox cannot start
 const PANEL_TYPE = 'perch.session';   // the webview panel type of an editor tab
 const GATEWAY_PANEL_TYPE = 'perch.gatewaySetup';   // Agents: Set Up a Gateway…'s form
@@ -1422,7 +1426,10 @@ class PerchView {
     this.sessionOpenShown = undefined;   // what perch.sessionOpen was last set to
     this.leftGroups = new Set();     // editor groups a Perch tab has just left, looked at by unlockGroups
     this.unlockTimer = null;
-    this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude') });
+    this.now = () => Date.now();     // the clock of the connection rows' times; a test puts its own in place
+    // the answer of perch.connectionState: when the files and settings were last read, the number last raised and the answer it was raised for
+    this.conn = { filesAt: this.now(), seen: {}, number: 0, raisedFor: '', queued: false, freshMs: CONNECTION_FRESH_MS };
+    this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now() });
     const storage = (context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'perch');   // the extension's own
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
@@ -1850,15 +1857,20 @@ class PerchView {
    * was refused). The contexts follow when the answer comes. While it is asked, and after a refusal, the gateway is not
    * ready; an answer that says nothing about the key (no network, a gateway error) leaves it ready. (Sean, 2026-11-27)
    */
-  checkGatewayKey(gw, { again = false } = {}) {
-    if (!gw || !gw.ok || this.closing) return;
+  checkGatewayKey(gw, { again = false, quiet = false } = {}) {
+    if (!gw || !gw.ok || this.closing) return Promise.resolve();
     const print = keyPrint(gw.vars);
-    if (!again && this.keyCheck && this.keyCheck.print === print) return;
+    if (!again && this.keyCheck && this.keyCheck.print === print) return Promise.resolve();
     const seq = this.keyCheckSeq = (this.keyCheckSeq || 0) + 1;
-    this.keyCheck = { print, result: 'checking', message: '' };
-    Gateway.checkGatewayKey(gw.vars).then((r) => {
+    // quiet (the Connections page asking again): for a key already answered, the last answer stays until the new one comes
+    if (!(quiet && this.keyCheck && this.keyCheck.print === print)) this.keyCheck = { print, result: 'checking', message: '' };
+    this.keyAsking = print;   // a check is out for this key
+    // resolves once the answer is kept and the contexts follow it (perch.connectionState's fresh ask waits on it); `at` is when it came
+    return Gateway.checkGatewayKey(gw.vars).then((r) => {
       if (seq !== this.keyCheckSeq || this.closing) return;
-      this.keyCheck = { print, result: r.result, message: r.message };
+      this.keyAsking = null;
+      this.keyCheck = { print, result: r.result, message: r.message, at: this.now() };
+      if (typeof r.status === 'number') this.keyCheck.status = r.status;   // an 'unreachable' the gateway answered
       this.syncGatewayContext();
     }, () => { /* checkGatewayKey does not throw */ });
   }
@@ -1931,7 +1943,7 @@ class PerchView {
       gw = Gateway.saveGateway(file, form);
       if (cg) Gateway.saveKeyFiles(cg.keyFiles, key);
     } catch (e) { post({ type: 'error', text: (e && e.message) || String(e) }); return null; }
-    if (check && check.verdict === 'works' && gw.ok) this.keyCheck = { print: keyPrint(gw.vars), result: 'ok', message: '' };   // just checked: not asked again
+    if (check && check.verdict === 'works' && gw.ok) this.keyCheck = { print: keyPrint(gw.vars), result: 'ok', message: '', at: this.now() };   // just checked: not asked again
     this.syncGatewayContext();
     this.sendTabs();   // the tabs' footers and menus learn of the gateway now
     post(Object.assign({ type: 'saved', state: this.gatewayFormState(gw) }, check ? { answeredAt: check.baseUrl } : {}));
@@ -2001,7 +2013,7 @@ class PerchView {
     return false;
   }
   /** Codex has refused the login auth.json holds now. */
-  codexRefused() { const st = codexAuth.authStamp(); if (st) this.context.globalState.update(REFUSED_LOGIN_KEY, st); }
+  codexRefused() { const st = codexAuth.authStamp(); if (st) this.context.globalState.update(REFUSED_LOGIN_KEY, st); this.signalConnection(); }
 
   async codexLogin(why) {
     if (this.codexLoginOpen) return;
@@ -2012,6 +2024,13 @@ class PerchView {
       if (!pick) return;
       await this.codexLoginRun(pick);
     } finally { this.codexLoginOpen = false; }
+  }
+
+  /** What a note's Log In and Device Code buttons do, and perch.codexLogin (Agentic Works' Connections page): with a login in
+   * order, say so in the notes; else run the login, which is not waited for. */
+  codexSignIn(opts, said = 'Perch: Codex is logged in.') {
+    if (codexAuth.loggedIn() && !this.codexLoginRefused()) { this.codexLoginDone(); vscode.window.showInformationMessage(said); return; }
+    this.codexLoginRun(opts && opts.device === true ? 'Device Code' : 'Log In').catch((e) => this.trace(`codex login: ${(e && e.message) || e}`));
   }
 
   /** Run the Codex login the user chose ("Log In" or "Device Code"), from the notification or from a note's button. One at
@@ -2061,6 +2080,7 @@ class PerchView {
 
   /** Codex is logged in: every login note, in every Codex tab, says so in place of its buttons, and so in what is replayed. */
   codexLoginDone() {
+    this.signalConnection();
     const at = new Date(), hhmm = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
     const text = `Logged in on ${require('os').hostname()} at ${hhmm}: send the message again.`;
     for (const s of this.sessions) {
@@ -2336,11 +2356,155 @@ class PerchView {
   }
   /** perch.claudeConnected, sent when it changes: Agentic Works' walkthrough ticks Connect Claude on it. */
   syncClaudeConnected(gw) {
+    this.signalConnection();   // every change of what Claude can run with comes through here: the Connections page may have a new answer
     let on;
     try { on = this.claudeConnected(gw); } catch (e) { this.trace(`connect claude: ${connectErrorText(e)}`); return; }
     if (on === this.claudeConnectedShown) return;
     this.claudeConnectedShown = on;
     Promise.resolve(vscode.commands.executeCommand('setContext', 'perch.claudeConnected', on)).catch(() => { /* an older VS Code */ });
+  }
+
+  // ---- Agentic Works' Connections page (note 110): perch.connectionState answers the rows `claude` and `codex`. The page asks, and
+  // is told of a change by perch.connection. The as-of times are the part's, and only checks set them: the gateway's key check
+  // (keyCheck.at), the usage poll (meter.polledAt), and a read of the files and settings (conn.filesAt: start-up, a fresh ask, a
+  // stale plain ask). Building a row sets no time, so an ask cannot change the answer by itself, and none raises the signal.
+  /** The two rows, from what is known now: no check is made here, and no key, token or credential goes in. */
+  connectionRows() {
+    const rows = [this.claudeConnectionRow(), this.codexConnectionRow()];
+    // since: when the row's state last changed, kept in memory per row; it moves only when the state does
+    for (const r of rows) {
+      const seen = this.conn.seen[r.id];
+      if (!seen || seen.state !== r.state) this.conn.seen[r.id] = { state: r.state, since: this.now() };
+      r.since = this.conn.seen[r.id].since;
+    }
+    return rows;
+  }
+
+  /** A row with its as-of time, and what it stopped when it is neither connected nor not checked yet. */
+  connectionRow(row, asOf, stopped) {
+    if (typeof asOf === 'number') row.asOf = asOf;
+    if (row.state !== 'connected' && row.state !== 'unchecked') row.stopped = stopped;
+    return row;
+  }
+
+  /** Claude's way in, as Connect Claude recorded it, and how that way is: the key check, the usage meter, or the files and settings. */
+  claudeConnectionRow() {
+    const STOPPED = 'New messages in Claude tabs.';
+    const files = this.conn.filesAt, row = (r, asOf) => this.connectionRow(r, asOf === undefined ? files : asOf, STOPPED);
+    switch (this.claudeConnection()) {
+      case 'gateway': {
+        const gw = this.gateway();
+        if (!gw.ok) return row({ id: 'claude', state: 'signedOut', reason: Gateway.describe(gw) || 'The gateway file is not usable.' });
+        const cg = this.companyGateway();
+        let name = cg && cg.name;
+        if (!name) { try { name = new URL(gw.vars.ANTHROPIC_BASE_URL).host; } catch (_) { name = 'the gateway'; } }
+        const k = this.keyCheck;
+        if (!k || k.print !== keyPrint(gw.vars)) return row({ id: 'claude', state: 'unchecked' }, null);
+        if (k.result === 'checking') return row({ id: 'claude', state: 'checking' }, null);
+        if (k.result === 'ok') return row({ id: 'claude', state: 'connected', who: name }, k.at);
+        if (k.result === 'refused') return row({ id: 'claude', state: 'refused', reason: k.message || `${name} refused the key.` }, k.at);
+        // the gateway answered with an error: what it answered; no answer at all: the VPN, most often
+        return row({ id: 'claude', state: 'unreachable', reason: typeof k.status === 'number' ? `${name} answered ${k.status}.` : `Can't reach ${name}: on the VPN?` }, k.at);
+      }
+      case 'subscription': {
+        const m = this.meter, err = m.error;
+        const asOf = m.polledAt !== null ? m.polledAt : m.fetchedAt || null;
+        if (!err) return m.limits || m.cost || m.fetchedAt ? row({ id: 'claude', state: 'connected', who: 'your Claude subscription' }, asOf) : row({ id: 'claude', state: 'unchecked' }, null);
+        const said = String(METER_ERRORS[err] || err);
+        const reason = said.charAt(0).toUpperCase() + said.slice(1) + (/[.!?]$/.test(said) ? '' : '.');
+        const state = { 'no-credentials': 'signedOut', 'token-expired': 'signedOut', network: 'unreachable', 'rate-limited': 'throttled' }[err] || 'unchecked';
+        return row({ id: 'claude', state, reason }, asOf);
+      }
+      case 'apiKey':
+        return this.anthropicKey() ? row({ id: 'claude', state: 'connected', who: 'your Anthropic API key' }) : row({ id: 'claude', state: 'signedOut', reason: 'No API key saved.' });
+      case 'bedrock': {
+        if (this.meter.canRun('api')) { const b = this.claudeBedrock(); return row({ id: 'claude', state: 'connected', who: b ? `Bedrock, ${b.region}` : 'Bedrock' }); }
+        return row({ id: 'claude', state: 'signedOut', reason: `Claude is set to API / Bedrock on ${require('os').hostname()}, and no credentials for it were found there.` });
+      }
+      default:
+        return row({ id: 'claude', state: 'signedOut', reason: "Claude isn't connected yet." });
+    }
+  }
+
+  /** Codex, by the backend it runs on: the ChatGPT login (kept in auth.json, and refused or not), an API key, or Bedrock. */
+  codexConnectionRow() {
+    const STOPPED = 'New messages in Codex tabs.';
+    const row = (r) => this.connectionRow(r, this.conn.filesAt, STOPPED), host = require('os').hostname();
+    switch (this.meter.codexBackend()) {
+      case 'api': return row({ id: 'codex', state: 'connected', who: 'your OpenAI API key' });
+      case 'bedrock': {
+        const b = this.meter.codexBedrock();
+        if (this.meter.meter.apiCredentialsPresent()) return row({ id: 'codex', state: 'connected', who: `Bedrock, ${b.region}` });
+        return row({ id: 'codex', state: 'signedOut', reason: `Codex is set to Amazon Bedrock on ${host} (${b.region}${b.profile ? ', profile ' + b.profile : ''}), and no AWS credentials were found there.` });
+      }
+      default:
+        if (!codexAuth.loggedIn()) return row({ id: 'codex', state: 'signedOut', reason: `Codex is not logged in on ${host}.` });
+        if (this.codexLoginRefused()) return row({ id: 'codex', state: 'refused', reason: `Codex's login on ${host} was refused.` });
+        return row({ id: 'codex', state: 'connected', who: 'ChatGPT' });
+    }
+  }
+
+  /**
+   * Tells the page its answer may have changed: perch.connection goes up when the answer's JSON differs from the one last
+   * raised, once for the changes of a tick. Called after each change of what a row is made of; never from an ask.
+   */
+  signalConnection() {
+    const c = this.conn;
+    if (c.queued || this.closing) return;
+    c.queued = true;
+    Promise.resolve().then(() => {
+      c.queued = false;
+      if (this.closing) return;
+      const json = JSON.stringify(this.connectionRows());
+      if (json === c.raisedFor) return;
+      c.raisedFor = json;
+      return vscode.commands.executeCommand('setContext', CONNECTION_CONTEXT, ++c.number);
+    }).catch((e) => { c.queued = false; this.trace(`connection: ${(e && e.message) || e}`); });
+  }
+
+  /**
+   * The answer to perch.connectionState: { rows: [claude, codex] }. { fresh: true } runs the checks of the way Claude is
+   * connected by, and Codex's login read again, together, and waits for them (conn.freshMs, 8 s at most). A plain ask starts
+   * those whose time is more than five minutes old, without waiting. Answers with what is known; never throws.
+   */
+  async connectionState(opts) {
+    const fresh = !!(opts && opts.fresh === true), c = this.conn;
+    try {
+      const now = this.now();
+      const old = (at) => typeof at === 'number' && now - at > CONNECTION_STALE_MS;
+      const jobs = () => {
+        const list = [], way = this.claudeConnection();
+        if (way === 'gateway') {
+          const gw = this.gateway(), k = this.keyCheck;
+          const asking = gw.ok && this.keyAsking === keyPrint(gw.vars);
+          if (gw.ok && (fresh || (!asking && (!k || old(k.at))))) list.push(this.checkGatewayKey(gw, { again: true, quiet: true }));
+        } else if (way === 'subscription' && (fresh || old(this.meter.polledAt))) list.push(this.meter.poll());
+        return Promise.allSettled(list.map((j) => Promise.resolve(j).catch((e) => this.trace(`connection: ${(e && e.message) || e}`)))).then(() => list.length);
+      };
+      if (fresh) {
+        const wait = jobs();
+        let timer;
+        await Promise.race([wait, new Promise((resolve) => { timer = setTimeout(resolve, c.freshMs); })]).finally(() => clearTimeout(timer));
+        c.filesAt = this.now();   // the files and settings are read as the rows are made
+      } else {
+        // a plain ask answers from what is known, then starts the checks that are old, and does not wait for them
+        const rows = this.answerRows(old(c.filesAt));
+        jobs();
+        return rows;
+      }
+    } catch (e) { this.trace(`connection: ${(e && e.message) || e}`); }
+    return this.answerRows(false);
+  }
+
+  /** The answer's rows, with the files' time moved to now when `reread`; both rows not checked when building them fails. */
+  answerRows(reread) {
+    try {
+      if (reread) this.conn.filesAt = this.now();
+      return { rows: this.connectionRows() };
+    } catch (e) {
+      this.trace(`connection: ${(e && e.message) || e}`);
+      return { rows: [{ id: 'claude', state: 'unchecked' }, { id: 'codex', state: 'unchecked' }] };
+    }
   }
 
   /**
@@ -3060,10 +3224,7 @@ class PerchView {
         else if (msg.action === 'claudeLogin') this.claudeLogin('Log In');
         else if (msg.action === 'claudeRelogin') { if (this.meter.backend() !== 'api' || (s && s.own === 'subscription')) this.claudeSignIn(); }   // the login Claude Code refused: sign in, though a login file is there
         else if (msg.action === 'codexChatgpt') { if (this.meter.codexBackend() !== 'chatgpt') this.meter.chooseCodexBackend('chatgpt'); }
-        else if (msg.action === 'codexLogin' || msg.action === 'codexDevice') {
-          if (codexAuth.loggedIn() && !this.codexLoginRefused()) { this.codexLoginDone(); vscode.window.showInformationMessage('Perch: Codex is logged in. Send your message again.'); }
-          else this.codexLoginRun(msg.action === 'codexDevice' ? 'Device Code' : 'Log In');
-        }
+        else if (msg.action === 'codexLogin' || msg.action === 'codexDevice') this.codexSignIn({ device: msg.action === 'codexDevice' }, 'Perch: Codex is logged in. Send your message again.');
         return;
       case 'openExternal': { const u = String(msg.url || ''); if (/^https:\/\/(chatgpt\.com|platform\.openai\.com|claude\.ai|console\.anthropic\.com)\//.test(u)) vscode.env.openExternal(vscode.Uri.parse(u)); return; }   // the vendors' own pages, nothing else
       case 'history': this.pickSession(); return;
@@ -3581,6 +3742,9 @@ function activate(context) {
     vscode.commands.registerCommand('perch.closeTab', () => { const s = perch.active(); if (s) perch.closeSession(s.id); }),
     vscode.commands.registerCommand('perch.handoff', () => perch.handoff()),
     vscode.commands.registerCommand('perch.insertText', (text) => perch.insertText(text)),
+    // for Agentic Works' Connections page (note 110): internal, so not in package.json
+    vscode.commands.registerCommand('perch.connectionState', (opts) => perch.connectionState(opts)),
+    vscode.commands.registerCommand('perch.codexLogin', (opts) => { perch.codexSignIn(opts); }),
     vscode.commands.registerCommand('perch.notePrMerged', (url) => perch.notePrMerged(url)),
     vscode.commands.registerCommand('perch.findPrSession', (url) => perch.findPrSession(url)),
     vscode.commands.registerCommand('perch.openPrSession', (spec) => perch.openPrSession(spec)),

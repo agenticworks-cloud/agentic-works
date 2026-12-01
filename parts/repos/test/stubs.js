@@ -100,6 +100,7 @@ function fakeVscode(opts = {}) {
     };
   }
   const tabsChanged = new EventEmitter();
+  const extensionsChanged = new EventEmitter();
   const vs = {
     _rec: rec, _config: config, _sessionsChanged: sessionsChanged,
     accounts: opts.accounts || [], tokens: opts.tokens || {},
@@ -163,8 +164,11 @@ function fakeVscode(opts = {}) {
     },
     commands: {
       registerCommand: (id, fn) => { rec.commands.set(id, fn); return { dispose() {} }; },
+      getCommands: async () => [...rec.commands.keys()],   // what is registered, as VS Code lists every extension's
       executeCommand: async (id, ...args) => { rec.executed.push({ id, args }); if (rec.commands.has(id)) return rec.commands.get(id)(...args); return undefined; },
     },
+    _extensionsChanged: extensionsChanged,
+    extensions: { onDidChange: extensionsChanged.event },
     env: { openExternal: async (uri) => { rec.opened.push(String(uri)); return true; }, get remoteName() { return opts.remoteName; } },
   };
   /** A panel VS Code brings back after a reload, to hand to a serializer: not among rec.panels, which the host made. */

@@ -14,9 +14,11 @@ const { readParts, partContext } = require('./parts');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
 const skills = require('./skills');
 const { Tools } = require('./tools');
+const { startCodeCommand: realStartCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
 const { getToolsHtml } = require('./toolsPage');
 const { watchContexts } = require('./contextWatch');
 const { GetStarted } = require('./getStarted');
+const { Connections, CONNECTION_KEYS } = require('./connections');
 const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
 const { dropWindowClassName } = require('./windowClass');
 
@@ -49,9 +51,10 @@ function claimGetStartedRequest() {
   return request;
 }
 // The parts' context keys the Get started page ticks on: VS Code cannot read one back, so Agentic Works notes their setContext
-// (and perch.sessionOpen, whether a Perch tab is open, and chirp.signInCodeWaiting, a Teams code waiting, which it shows)
+// (and perch.sessionOpen, whether a Perch tab is open, and chirp.signInCodeWaiting, a Teams code waiting, which it shows;
+// and the parts' change signals, <prefix>.connection, on which the Connections page asks the part again)
 const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.gatewayAnswered', 'perch.claudeConnected', 'perch.messageSent', 'chirp.signedIn', 'jay.signedIn',
-  'perch.sessionOpen', 'chirp.signInCodeWaiting'];
+  'perch.sessionOpen', 'chirp.signInCodeWaiting', ...CONNECTION_KEYS];
 const PRS_VIEW_COMMAND = 'workbench.view.extension.kestrel';   // kestrel's panel view container id
 const AGENTS_VIEW_COMMAND = 'workbench.view.extension.perch';  // Perch's activity-bar container id: opens the side bar on it
 const isEnabled = (id) => vscode.workspace.getConfiguration('agenticWorks').get(`${id}.enabled`, true);
@@ -69,11 +72,13 @@ class AgenticWorks {
   // `spawnGh`: child_process.spawn for GitHub's sign-in (a fake in tests; under the same flag, the real one throws)
   // `syncSkills`: src/skills.js's pass, which copies the company's skills into the home at each start (a fake in tests;
   // under the same flag, none runs: a test's company file, with no skills, would remove the home's)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, syncSkills } = {}) {
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
     this.makeTools = makeTools;
+    this.startCodeCommand = startCodeCommand;   // the company's program for Teams' code page (a fake in tests)
+    this.codeHelper = null;            // that program while it runs for a tools row's code: { id, stop }
     this.ghLogins = ghLogins || defaultGhLogins;
     this.spawnGh = spawnGh || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
       ? () => { throw new Error('Agentic Works: tests must stub spawnGh (activate(base, { spawnGh }))'); }
@@ -81,6 +86,7 @@ class AgenticWorks {
     this.syncSkills = syncSkills || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : skills.syncSkills);
     this.github = null;                // GitHub's sign-in while it runs: { flow, done, asked } (startGithubSignIn)
     this.getStarted = null;            // the Get started page's host (src/getStarted.js), made once startAll has begun
+    this.connections = null;           // the Connections page's host (src/connections.js), made with its command
     this.tools = null;                 // made the first time Connect Your Tools (or a sign-in that uses it) needs it
     this.toolsPanel = null;
     this.toolsChecked = Promise.resolve();
@@ -113,12 +119,18 @@ class AgenticWorks {
     return p;
   }
 
-  // A part started, stopped or failed: the Get started page shows its steps or hides them
+  // A part started, stopped or failed: the Get started page shows its steps or hides them, and the Connections page its
+  // rows (a part just started is asked)
   onPartsChanged() {
     try {
       if (this.getStarted) this.getStarted.refresh();
     } catch (err) {
       this.log(`Agentic Works could not refresh its Get started page: ${errorText(err)}`);
+    }
+    try {
+      if (this.connections) this.connections.changed();
+    } catch (err) {
+      this.log(`Agentic Works could not refresh its Connections page: ${errorText(err)}`);
     }
   }
 
@@ -276,10 +288,16 @@ class AgenticWorks {
   // Every change: the rows to the pages, and agenticWorks.toolsConnected (the walkthrough step) to whether all are connected
   toolsChanged(rows) {
     this.postRows(rows);
+    if (this.codeHelper) {
+      const h = this.codeHelper;
+      const r = rows.find((x) => x.id === h.id);
+      if (!r || r.state !== 'connecting') this.stopCodeHelper();
+    }
     if (this.getStarted) {
       this.getStarted.rows(rows);
       this.getStarted.refresh();
     }
+    if (this.connections) this.connections.changed();
     const value = !!(this.tools && this.tools.allConnected());
     Promise.resolve(vscode.commands.executeCommand('setContext', 'agenticWorks.toolsConnected', value))
       .catch((err) => this.log(`agenticWorks.toolsConnected could not be set: ${errorText(err)}`));
@@ -386,22 +404,56 @@ class AgenticWorks {
     const p = row.prompt;
     if (!p) return;
     if (p.code) await vscode.env.clipboard.writeText(p.code);
+    // a row that shares Teams' token file: the company's own program shows the page, as on Get started
+    if (p.code && isWeb(p.url) && this.openCodePageWithHelper(row, p)) return;
     if (isWeb(p.url)) await vscode.env.openExternal(vscode.Uri.parse(p.url));
+  }
+
+  // Teams' code page for a tools row that writes teams.signIn.tokenFile, through the company's teams.codeCommand (the URL
+  // its last argument, the code in its environment only). Returns whether the program is (or already was) running for
+  // this code; false leaves the browser to the caller. One at a time. Never the code in a log.
+  openCodePageWithHelper(row, p) {
+    const c = this.company && this.company.ok ? this.company.company : null;
+    const argv = c && c.teams && c.teams.codeCommand;
+    const file = vscode.workspace.getConfiguration('teams').get('signIn.tokenFile', '');
+    if (!argv || typeof file !== 'string' || !file || !this.tools || this.tools.rowForTokenFile(file) !== row.id) return false;
+    if (this.codeHelper && this.codeHelper.id === row.id && this.codeHelper.code === p.code) return true;
+    this.stopCodeHelper();
+    const env = { ...process.env, ...companyEmailEnv(c, this.base.globalState.get(EMAIL_KEY)), [DEVICE_CODE_ENV]: p.code };
+    const run = this.startCodeCommand([...argv, p.url], { env });
+    const h = { id: row.id, code: p.code, stop: run.stop };
+    this.codeHelper = h;
+    this.log(`Connect Your Tools: ${row.name || row.id}: the company's program opens Microsoft's sign-in code page`);
+    run.done.then((r) => {
+      if (this.codeHelper === h) this.codeHelper = null;
+      if (r.stopped || r.code === 0 || r.code === 2) return;
+      this.log(`Connect Your Tools: the company's program for the code page ${r.error ? `could not be started (${r.error})` : `ended with ${r.signal || `code ${r.code}`}`}; Microsoft's page opens in the browser`);
+      return vscode.env.openExternal(vscode.Uri.parse(p.url));
+    }).catch(() => { /* no browser: the code is on the clipboard */ });
+    return true;
+  }
+
+  stopCodeHelper() {
+    const h = this.codeHelper;
+    this.codeHelper = null;
+    if (h) h.stop();
   }
 
   // The walkthrough's Teams and Jira buttons: with a company file, a tools row that writes the part's token file
   // (<part>.signIn.tokenFile) signs in in the panel, and the part picks the file up; else the part's own sign-in.
   // `panel: false` (the Get started page, which shows the row itself): the row signs in without opening the panel.
   // `args`: for the part's own sign-in (the Get started page's { inPlace: true } for chirp.signIn).
-  async toolSignIn(section, fallback, { panel = true, args = [] } = {}) {
+  // `force`: a row that reads connected signs in again (a part can be signed out while the tool that keeps its token
+  // file still reads connected). `reveal`: the page to bring forward after the tool's sign-in, in place of Get started.
+  async toolSignIn(section, fallback, { panel = true, args = [], force = false, reveal } = {}) {
     const file = vscode.workspace.getConfiguration(section).get('signIn.tokenFile', '');
     const id = this.hasTools() && typeof file === 'string' && file ? this.toolsNow().rowForTokenFile(file) : null;
     if (!id) return vscode.commands.executeCommand(fallback, ...args);
     if (panel) await this.openTools();
     const row = this.tools.rows().find((r) => r.id === id);
-    if (!row || row.state === 'connected') return undefined;
+    if (!row || (row.state === 'connected' && !force)) return undefined;
     try {
-      await this.connectTool(row, panel ? {} : { reveal: () => { if (this.getStarted) this.getStarted.reveal(); } });
+      await this.connectTool(row, reveal ? { reveal } : panel ? {} : { reveal: () => { if (this.getStarted) this.getStarted.reveal(); } });
     } catch (err) {
       this.log(`Connect Your Tools: ${row.name || row.id}: ${err && err.message}`);
     }
@@ -428,6 +480,7 @@ class AgenticWorks {
           shown({ code: null });
         }
         if (this.getStarted) this.getStarted.refresh();
+        if (this.connections) this.connections.changed();
       },
     });
     const g = { flow, asked };
@@ -438,10 +491,13 @@ class AgenticWorks {
       if (r.ok) this.log(`GitHub sign-in: done${r.gitSetUp ? '' : '; gh auth setup-git failed'}`);
       else if (!r.cancelled) this.log(`GitHub sign-in: ${r.error}`);
       Promise.resolve(vscode.commands.executeCommand('kestrel.refresh')).catch(() => { /* the PRs part is off */ });
+      if (this.parts.has('repos') && this.state('repos') === 'on') Promise.resolve(vscode.commands.executeCommand('gannet.refresh')).catch(() => { /* Repos stopped */ });
       if (this.getStarted) this.getStarted.githubDone(r);
+      if (this.connections) this.connections.githubDone(r);
       return r;
     });
     if (this.getStarted) this.getStarted.refresh();
+    if (this.connections) this.connections.changed();
     return g;
   }
 
@@ -472,6 +528,8 @@ class AgenticWorks {
   async startAll() {
     this.trackSerializers();
     this.contexts = watchContexts(vscode.commands, WATCHED_CONTEXTS, { log: (l) => this.log(l) });
+    // the Connections page hears every key: a part's change signal asks that part again, a sign-in draws the page again
+    this.contexts.onChange((key) => { if (this.connections) this.connections.partChanged(key); });
     const keys = [...this.parts.values()].map((e) => this.setFailed(e, false));
     const starts = [];
     for (const [id, e] of this.parts) {
@@ -537,6 +595,8 @@ class AgenticWorks {
     this.closed = true;
     this.cancelGithubSignIn();
     if (this.getStarted) this.getStarted.dispose();
+    if (this.connections) this.connections.dispose();
+    this.stopCodeHelper();
     if (this.tools) this.tools.dispose();
     if (this.toolsPanel) this.toolsPanel.dispose();
     await Promise.all([...this.parts.keys()].map((id) => this.stop(id)));
@@ -548,7 +608,8 @@ class AgenticWorks {
 
 let agenticWorks = null;
 
-// `options`: for tests, Agentic Works' constructor options (VS Code passes the context alone)
+// `options`: for tests, Agentic Works' constructor options, and the Connections page's clock and timers (`now`,
+// `timers`; VS Code passes the context alone)
 // The accounts gh is signed in to on github.com, from `gh auth status` (argv, no shell); [] when none or no gh.
 function defaultGhLogins() {
   return new Promise((resolve) => {
@@ -585,6 +646,10 @@ function activate(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')));
   // the Get started page (the walkthrough stays on VS Code's Welcome page)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', () => { r.getStarted.open(); }));
+  // Agentic Works: Connections (docs/notes/110-connections.md), at a row when a part's view links to one ({ row }); its
+  // host made with it, before the parts start: a part looks for the command when it first links to it
+  r.connections = new Connections({ agenticWorks: r, vscode, log: (l) => r.log(l), now: options.now, timers: options.timers });
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.connections', (opts) => { r.connections.open(opts); }));
   // the walkthrough's codebase-search step: on (never off, unlike Agents: Toggle Codebase Search), or left off
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.codebaseSearchOn', async () => {
     if (vscode.workspace.getConfiguration('agents').get('codebaseIndex.enabled') === true) {
@@ -604,8 +669,8 @@ function activate(context, options = {}) {
     return undefined;
   }));
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.toolsNotNow', () => {}));
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.teamsSignIn', () => r.toolSignIn('teams', 'chirp.signIn')));
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.jiraSignIn', () => r.toolSignIn('jira', 'jay.signIn')));
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.teamsSignIn', (opts) => r.toolSignIn('teams', 'chirp.signIn', { force: !!opts && opts.force === true })));
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.jiraSignIn', (opts) => r.toolSignIn('jira', 'jay.signIn', { force: !!opts && opts.force === true })));
   // the walkthrough's first step: the Claude tab first start opened (Agents' own Open: the last tab, or a picker)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.goToClaude', () => vscode.commands.executeCommand('perch.open')));
   // the walkthrough's first step opens the tab, Claude or Codex, beside the walkthrough, which keeps most of the width

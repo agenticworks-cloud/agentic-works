@@ -27,6 +27,10 @@ const MINE_MAX_MIN = 7 * 24 * 60;
 const WITH_DESCRIPTION = FIELDS + ',description';   // the polls that feed events read it, for description mentions
 const NOTE_POLLS = ['tree', 'mine'];   // whose offline or throttle note the sidebar shows
 const OFFLINE = 'Offline, retrying';
+const THROTTLED = 'Jira is throttling, retrying';
+const SIGNED_OUT_HERE = 'Signed out from the Jira view.';
+const STOPPED = 'The Jira and Confluence views, and the tickets and pages open in tabs.';
+const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for Jira: below the root's 10 s (note 110, call 47)
 const MODES = new Set(['mine', 'all']);
 const SIGNED_OUT = 'jay.signedOut';   // set by Sign Out, cleared by Sign In: a token file alone doesn't sign jay back in
 // { fingerprint, accountId, displayName, emailAddress, projects: [{ key, name }] }: who the last sign-in was, and its project
@@ -112,6 +116,54 @@ function activate(context, deps = {}) {
     signedInKey = v;
     Promise.resolve(vscode.commands.executeCommand('setContext', 'jay.signedIn', v)).catch(() => { /* an older VS Code */ });
   };
+  // The connection's answer for Agentic Works' Connections page (note 110): when its state began, and when Jira last answered, good
+  // or bad. jay.connection is a number raised whenever the answer's JSON differs from the last raised.
+  const conn = { state: 'unchecked', since: now(), asOf: null, raisedFor: '', number: 0, queued: false };
+  function connectionRow() {
+    let state = 'unchecked', reason;
+    const note = (kind) => NOTE_POLLS.some((k) => s.notes[k] && s.notes[k][kind]);
+    if (userOut()) { state = 'signedOut'; reason = SIGNED_OUT_HERE; }
+    else if (s.running) {
+      if (note('throttle')) { state = 'throttled'; reason = THROTTLED; }
+      else if (note('offline')) { state = 'offline'; reason = OFFLINE; }
+      else if (s.me && conn.asOf !== null) state = 'connected';
+    } else if (!s.starting && s.error) { state = 'signedOut'; reason = s.error; }
+    if (state !== conn.state) { conn.state = state; conn.since = now(); }
+    const row = { id: 'jira', state };
+    if (state === 'connected') {
+      const email = s.me.emailAddress || (s.auth && s.auth.email && s.auth.email()) || s.me.displayName;
+      let host = ''; try { host = new URL(s.auth.siteUrl()).host; } catch (_) { /* no site known */ }
+      if (email) row.who = host ? `${email} on ${host}` : email;
+    } else if (state !== 'unchecked') row.stopped = STOPPED;
+    if (reason) row.reason = reason;
+    row.since = conn.since;
+    if (conn.asOf !== null) row.asOf = conn.asOf;
+    const confNote = state === 'connected' && conf.note();
+    if (confNote) row.notes = [confNote];
+    return row;
+  }
+  // asked after every change of what the row is made of (render, an answer from Jira); one raise for the changes of one tick
+  function signalConnection() {
+    if (conn.queued) return;
+    conn.queued = true;
+    Promise.resolve().then(() => {
+      conn.queued = false;
+      const json = JSON.stringify(connectionRow());
+      if (json === conn.raisedFor) return;
+      conn.raisedFor = json;
+      return vscode.commands.executeCommand('setContext', 'jay.connection', ++conn.number);
+    }).catch(() => { /* an older VS Code */ });
+  }
+  function markAnswer() { conn.asOf = now(); signalConnection(); }
+  // whether the root has the Connections page (checked against its commands, as pull-requests' handoff does); cleared when extensions change
+  let rootCommands = null, hasConnectionsPage = false;
+  const rootHas = async (id) => {
+    if (rootCommands === null) {
+      try { rootCommands = new Set(await vscode.commands.getCommands(true)); } catch (_) { rootCommands = new Set(); }
+    }
+    return rootCommands.has(id);
+  };
+  const showConnectionsLink = async () => { rootCommands = null; hasConnectionsPage = await rootHas('agenticWorks.connections'); render(); };
   const me = { accountId: null, displayName: null };   // the tabs hold this object; it is filled in at each sign-in
 
   // The tabs, loader and mirror live as long as the extension; they reach the current sign-in through these.
@@ -180,8 +232,10 @@ function activate(context, deps = {}) {
       ...conf.state(account),
       // the sign-in form: with no token file; shown while signed out, or above the tree once Jira: Sign In asked for it
       signInForm: !userCfg('signIn.tokenFile', ''), formOpen: !!s.formOpen, site: userCfg('site', ''),
+      connections: hasConnectionsPage,
     });
     sidebar.setBadge((s.events && s.me ? s.events.badge() : 0) + conf.badge());
+    signalConnection();
   }
 
   /** The cached view for key, only if the account jay trusts wrote it (none trusted yet: none shown). */
@@ -229,6 +283,7 @@ function activate(context, deps = {}) {
       const p = s.session = (async () => {
         const who = await api.myself();
         if (s.api !== api) return;
+        markAnswer();
         // another account than the remembered one: its project list was that account's
         if (s.remembered && s.account !== who.accountId) { s.remembered = false; if (!s.projectsLoaded) s.projects = []; }
         becomeAccount(who.accountId);
@@ -354,11 +409,16 @@ function activate(context, deps = {}) {
     watcher.onDidChange(changed); watcher.onDidCreate(changed);
   }
 
+  /** A Sign Out made in the view, cleared: the token file is heeded again (its watch and its 30 s check). Done by a sign-in
+   *  checked good, and by the root's Connections page before the token file's tool signs in (jay.refresh { signIn: true };
+   *  note 110, calls 28 and 29). */
+  const clearSignOut = () => store.update(SIGNED_OUT, undefined);
+
   /** Checks a sign-in with myself(); on success clears the signed-out flag. Returns null, or why it failed (never the token). */
   async function check(auth) {
     try { await createApi(createHttp({ auth, fetch: fetchFn }), auth).myself(); }
     catch (e) { return signInFailure(e); }
-    await store.update(SIGNED_OUT, undefined);
+    await clearSignOut();
     return null;
   }
 
@@ -527,9 +587,10 @@ function activate(context, deps = {}) {
     try {
       await fn();
       setNote(name, 'offline', null);
+      markAnswer();
     } catch (e) {
+      if (e && e.name === 'Offline') setNote(name, 'offline', OFFLINE); else markAnswer();   // Jira answered, if badly
       if (e instanceof SignInNeeded) return needSignIn(e.reason);
-      if (e && e.name === 'Offline') setNote(name, 'offline', OFFLINE);
       throw e;
     }
   };
@@ -569,6 +630,7 @@ function activate(context, deps = {}) {
 
   sidebar.onMessage((m) => {
     if (conf.message(m)) return;
+    if (m.type === 'connections') { Promise.resolve(vscode.commands.executeCommand('agenticWorks.connections', { row: 'jira' })).catch(log); return; }
     if (m.type === 'signIn') { (userCfg('signIn.tokenFile', '') ? signInTokenFile() : signIn()).catch(log); return; }
     if (m.type === 'signInForm') { submitSignIn(m); return; }
     if (m.type === 'signInCancel') { s.formOpen = false; render(); return; }
@@ -595,11 +657,40 @@ function activate(context, deps = {}) {
     conf.settings(e);
   }
 
-  async function refresh() {
+  /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with
+   *  a tools row that keeps the token file) first clears a Sign Out made in the view, so the restart reads the file. */
+  async function refresh(opts) {
+    if (opts && opts.signIn === true) await clearSignOut();
     if (!s.running) { if (!userOut()) await restart(); return; }
     s.projectsStale = true; periods.markStale();
     for (const p of pollers) p.kick();
     conf.kick(true);
+  }
+
+  /** One request to Jira for the Connections page; never signs back in a sign-out made in the view. */
+  async function askJira() {
+    if (userOut()) return;
+    try {
+      const was = s.running;
+      if (!was) { if (s.starting) return; await restart(); if (!s.running) return; }
+      await (was ? s.api.myself() : ensureSession());
+      for (const k of NOTE_POLLS) setNote(k, 'offline', null);
+      markAnswer();
+    } catch (e) {
+      if (e instanceof SignInNeeded) needSignIn(e.reason);
+      if (e && e.name === 'Offline') setNote('tree', 'offline', OFFLINE); else markAnswer();   // Jira answered, if badly
+    }
+  }
+  /** The answer to jay.connectionState: { fresh: true } asks Jira first (up to 8 s); a plain ask answers from what jay last heard,
+   *  and kicks the pollers (not waited for) when that is older than their poll. Never throws. */
+  async function connectionState(opts) {
+    try {
+      if (opts && opts.fresh === true) {
+        let timer;
+        await Promise.race([askJira(), new Promise((r) => { timer = setTimeout(r, FRESH_MS); })]).finally(() => clearTimeout(timer));
+      } else if (s.running && !userOut() && (conn.asOf === null || now() - conn.asOf > TREE_MS)) for (const p of pollers) p.kick();
+    } catch (e) { log(e); }
+    try { return { rows: [connectionRow()] }; } catch (e) { log(e); return { rows: [{ id: 'jira', state: 'unchecked' }] }; }
   }
 
   let switchingOff = false;   // confirmStop said yes: dispose closes the tabs
@@ -621,7 +712,11 @@ function activate(context, deps = {}) {
     vscode.workspace.onDidChangeConfiguration(onSettings),
     // Sign Out in another window deletes the shared secrets after setting the flag
     secrets.onDidChange((e) => { if (e && (e.key === 'jay.email' || e.key === 'jay.apiToken')) signedOutElsewhere(); }),
-    vscode.commands.registerCommand('jay.refresh', () => refresh()),
+    vscode.extensions.onDidChange(() => { showConnectionsLink().catch(log); }),
+    // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, above)
+    vscode.commands.registerCommand('jay.refresh', (opts) => refresh(opts)),
+    // for the Connections page in Agentic Works: one row, never throwing; { fresh: true } asks Jira first
+    vscode.commands.registerCommand('jay.connectionState', (opts) => connectionState(opts)),
     vscode.commands.registerCommand('jay.signIn', () => signIn()),
     // for the Get started page in Agentic Works: the form's sign-in as a command; the answer is null or the message, never the token
     vscode.commands.registerCommand('jay.signInWith', (m) => signInFromForm(m || {})),
@@ -647,6 +742,7 @@ function activate(context, deps = {}) {
 
   conf.title();
   render();
+  showConnectionsLink().catch(log);
   restart().catch(log);
   tickets.restoreSaved(); conf.restoreSaved();
   current = { dispose, state: s, pollers, switchOff: () => { switchingOff = true; } };

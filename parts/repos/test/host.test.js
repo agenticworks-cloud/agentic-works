@@ -642,6 +642,108 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       for (const d of c.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
     }
+
+    // the Connections page's question (note 110): gannet.connectionState answers the GitHub row from the last read and the
+    // tree's errors, never in the manifest; gannet.connection rises whenever the answer changes, as-of included
+    {
+      assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.connectionState'), 'not in the manifest, so not in the palette');
+      const hC = path.join(t, 'hC');
+      vscode.accounts.length = 0;
+      vscode.accounts.push({ id: 'm', label: 'mina' });
+      vscode.tokens.mina = 'tok-mina';
+      const others = vscode._sessionsChanged.listeners.splice(0);   // earlier tests' windows are not listening here
+      let ghOn = true, ghHold = null;   // ghHold: gh auth status answers only once it resolves
+      const runC = async (cmd, args) => (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com'
+        ? ghHold || { code: 0, stdout: ghOn ? 'Logged in to github.com account lee (keyring)\n' : '', stderr: '' }
+        : cmd === 'gh' && args[1] === 'token' ? { code: 0, stdout: 'gho_lee\n', stderr: '' } : run(cmd, args));
+      let clock = 1000;
+      const c = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, 'store-c')), extensionPath: path.join(__dirname, '..') };
+      await ext.activateWith(c, { run: runC, fetch, home: hC, now: () => clock });
+      const ask = (o) => vscode.commands.executeCommand('gannet.connectionState', o);
+      const raised = () => rec.executed.filter((e) => e.id === 'setContext' && e.args[0] === 'gannet.connection').map((e) => e.args[1]);
+      const settle = () => new Promise((r) => setImmediate(r));
+      const before = raised().length;
+      // lee through gh and mina through VS Code: the first ask reads once
+      let a = await ask();
+      assert.deepStrictEqual(a, { rows: [{
+        id: 'github', state: 'connected', who: 'lee, mina', since: 1000, asOf: 1000,
+        accounts: [{ login: 'lee', via: 'gh', state: 'connected' }, { login: 'mina', via: 'vscode', state: 'connected' }],
+      }] });
+      await settle();
+      assert.strictEqual(raised().length, before + 1, 'the first answer raised the key');
+      assert.ok(!JSON.stringify(a).includes('tok-mina') && !JSON.stringify(a).includes('gho_lee'), 'never a token');
+      // a plain ask answers from the last read: a change of VS Code's accounts shows only once read
+      clock = 2000;
+      await ask();
+      assert.strictEqual((await ask()).rows[0].asOf, 1000, 'a plain ask does not read again');
+      assert.strictEqual(raised().length, before + 1, 'nothing changed: no raise');
+      assert.strictEqual((await ask({ fresh: true })).rows[0].asOf, 2000, 'a fresh ask reads the accounts again');
+      await settle();
+      assert.strictEqual(raised().length, before + 2, 'as-of is part of the answer');
+      // a read that takes too long: a fresh ask gives up after 8 s, below the root's 10 s, and answers from the last read
+      {
+        let release;
+        ghHold = new Promise((r) => { release = r; });
+        const realSet = global.setTimeout; const waits = [];
+        global.setTimeout = (fn, ms, ...x) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...x); };
+        let slow;
+        try { slow = await ask({ fresh: true }); } finally { global.setTimeout = realSet; }
+        assert.ok(waits.includes(8000), 'an 8 s limit');
+        assert.deepStrictEqual([slow.rows[0].state, slow.rows[0].asOf], ['connected', 2000], 'from the last read');
+        ghHold = null;
+        release({ code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' });
+        await settle(); await settle();
+      }
+      // one repo's or folder's error stays on its node; only failing to reach GitHub at all marks the account
+      {
+        const { GitHubError } = require('../src/github.js');
+        const tr = ext._state().tree, lee = { login: 'lee', source: 'gh' }, widgets = { owner: 'acme', name: 'widgets' };
+        const node = tr.errorNode(new GitHubError('other', 403, 'Repository access blocked'), { account: lee, repo: widgets });
+        assert.strictEqual(node.label, 'Repository access blocked', 'it shows on its node');
+        tr.errorNode(new GitHubError('other', 503, 'Service Unavailable'), { account: lee, repo: widgets });
+        await settle();
+        a = await ask();
+        assert.strictEqual(a.rows[0].state, 'connected', 'a 403 or 5xx on one repo leaves the row connected');
+        assert.ok(a.rows[0].accounts.every((x) => x.state === 'connected') && !a.rows[0].stopped);
+        assert.strictEqual(ext._state().sidebar.features().connections, false, 'no link');
+        tr.errorNode(new GitHubError('other', 0, 'Could not reach GitHub: getaddrinfo ENOTFOUND'), { account: lee, repo: widgets });
+        a = await ask();
+        assert.deepStrictEqual(a.rows[0].accounts[0], { login: 'lee', via: 'gh', state: 'unreachable', reason: 'Could not reach GitHub: getaddrinfo ENOTFOUND' });
+        assert.strictEqual(a.rows[0].state, 'unreachable');
+        tr.noteProblem('lee', null);
+        await settle();
+      }
+      const base = raised().length;
+      // mina signed out of VS Code: the tree's read meets a 401, and the row is signedOut with her reason
+      clock = 3000;
+      delete vscode.tokens.mina;
+      ext._state().accounts.forgetAll();
+      ext._state().tree.refresh();
+      await ext._state().tree.getChildren();
+      await settle();
+      a = await ask();
+      assert.deepStrictEqual(a.rows[0], {
+        id: 'github', state: 'signedOut', who: 'lee, mina', reason: 'Signed out', stopped: "Repos' GitHub rows.", since: 3000, asOf: 3000,
+        accounts: [{ login: 'lee', via: 'gh', state: 'connected' }, { login: 'mina', via: 'vscode', state: 'signedOut', reason: 'Signed out' }],
+      });
+      assert.strictEqual(raised().length, base + 1, 'the change raised the key once');
+      // no account in gh or VS Code
+      ghOn = false;
+      vscode.accounts.length = 0;
+      clock = 4000;
+      const n = raised().length;
+      vscode._sessionsChanged.fire({ provider: { id: 'github' } });
+      await settle(); await settle();
+      assert.strictEqual(raised().length, n + 1, 'VS Code\'s sessions changing raised it');
+      a = await ask();
+      assert.deepStrictEqual(a.rows[0], { id: 'github', state: 'signedOut', reason: 'No GitHub account in gh or VS Code.', stopped: "Repos' GitHub rows.", since: 3000, asOf: 4000 });
+      vscode._sessionsChanged.fire({ provider: { id: 'github' } });
+      await settle(); await settle();
+      assert.strictEqual(raised().length, n + 1, 'the same answer: not raised again');
+      vscode._sessionsChanged.listeners.push(...others);
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+    }
     console.log('HOST OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

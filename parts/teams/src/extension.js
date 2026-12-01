@@ -5,7 +5,7 @@ const fs = require('fs'); const os = require('os'); const path = require('path')
 const { createAuth, createTokenFileAuth, CHIRP_CLIENT_ID, signInApp, adminConsentLink, clientIdProblem, tenantProblem, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
 const { createEditorAuth } = require('./editorAuth');
 const { createDeviceCodeAuth } = require('./deviceCode');
-const { createGraph } = require('./graph');
+const { createGraph, GraphTimeout } = require('./graph');
 const api = require('./api');
 const { createPoller } = require('./poller');
 const model = require('./model');
@@ -28,6 +28,8 @@ const UNREACHABLE = "Couldn't reach Microsoft. Check the connection and sign in 
 const TEAMS_MS = 1800000;
 const MENTIONS_MS = 60000;
 const OFFLINE = 'Offline, retrying';
+const FRESH_MS = 8000;   // a fresh connection answer waits this long for Microsoft: below the root's 10 s (note 110, calls 23, 47)
+const STOPPED = "The Teams view's chats and channels.";
 const chatKey = (id) => 'chat:' + id;
 // a sign-in that ended this way may have met Microsoft's "Need admin approval" page, which chirp can't see on either path
 const HINT_KINDS = new Set(['declined', 'expired', 'consent']);
@@ -70,11 +72,44 @@ function activate(context, deps = {}) {
   let codeWaitingKey;
   const setSignIn = (v) => {
     s.signIn = v;
+    signalConnection();
     const waiting = !!(v && v.stage === 'code');
     if (codeWaitingKey === waiting) return;
     codeWaitingKey = waiting;
     Promise.resolve(vscode.commands.executeCommand('setContext', 'chirp.signInCodeWaiting', waiting)).catch(() => { /* an older VS Code */ });
   };
+  // The connection's answer for Agentic Works' Connections page (note 110): when its state began, and when Microsoft last
+  // answered, good or bad. chirp.connection is a number raised whenever the answer's JSON differs from the last raised.
+  const conn = { state: 'unchecked', since: Date.now(), asOf: null, raisedFor: '', number: 0, queued: false };
+  function connectionRow() {
+    const st = s.status;
+    let state = 'connected', reason;
+    if (s.signedOut && s.signIn && (s.signIn.stage === 'waiting' || s.signIn.stage === 'code')) state = 'waiting';   // signed in, a step running (channels) is still connected
+    else if (s.signedOut) { state = 'signedOut'; reason = st && (st.kind === 'signin' || st.kind === 'error') ? st.text : 'Signed out'; }
+    else if (s.throttle) { state = 'throttled'; reason = 'Teams is throttling, retrying'; }
+    else if (st && st.kind === 'offline') { state = 'offline'; reason = OFFLINE; }
+    else if (conn.asOf === null) state = 'unchecked';
+    if (state !== conn.state) { conn.state = state; conn.since = Date.now(); }
+    const row = { id: 'teams', state };
+    if (state === 'connected') { const a = accountRow(); if (a && a.username) row.who = a.username; } else if (state !== 'unchecked') row.stopped = STOPPED;
+    if (reason) row.reason = reason;
+    row.since = conn.since;
+    if (conn.asOf !== null) row.asOf = conn.asOf;
+    return row;
+  }
+  // asked after every change of what the row is made of; one raise for the changes of one tick
+  function signalConnection() {
+    if (conn.queued) return;
+    conn.queued = true;
+    Promise.resolve().then(() => {
+      conn.queued = false;
+      const json = JSON.stringify(connectionRow());
+      if (json === conn.raisedFor) return;
+      conn.raisedFor = json;
+      return vscode.commands.executeCommand('setContext', 'chirp.connection', ++conn.number);
+    }).catch(() => { /* an older VS Code */ });
+  }
+  function markAnswer() { conn.asOf = Date.now(); signalConnection(); }
   const sidebar = new Sidebar(context.extensionUri, { meName: () => (s.me && s.me.displayName) || '' });
   const pollers = [];
 
@@ -132,7 +167,7 @@ function activate(context, deps = {}) {
       .catch(log);
   }
 
-  function showStatus() { sidebar.update({ status: s.status || s.throttle }); }
+  function showStatus() { sidebar.update({ status: s.status || s.throttle }); signalConnection(); }
   function setStatus(st) { s.status = st; showStatus(); }
 
   // fetched once per sign-in: a profile from the cache only draws the rows until then, in case the login changed
@@ -191,7 +226,14 @@ function activate(context, deps = {}) {
   }
   function guarded(run) {
     // throttling and being offline go back to the poller, which backs off; the rest is shown or logged here
-    return async () => { try { await run(); } catch (e) { if (e && (e.status === 429 || e.status === 503)) throw e; onPollError(e); if (e instanceof Offline) throw e; } };
+    return async () => {
+      try { await run(); markAnswer(); } catch (e) {
+        if (!(e instanceof Offline) && !(e instanceof GraphTimeout)) markAnswer();   // Microsoft answered, if badly
+        if (e && (e.status === 429 || e.status === 503)) throw e;
+        onPollError(e);
+        if (e instanceof Offline) throw e;
+      }
+    };
   }
 
   function addPoller(run, everyMs) {
@@ -219,11 +261,44 @@ function activate(context, deps = {}) {
     else if (tokenFile && method !== 'editor' && method !== 'deviceCode') setStatus({ kind: 'signin', text: `Sign in with the tool that keeps ${tokenFile}` });
     else if (lost) setStatus({ kind: 'signin', text: LOST });
     sidebar.update({ signIn: s.signIn, account: null });
+    signalConnection();
     stopWatching();
     if (userOut()) return;   // signed out by the user: only Sign In brings chirp back
-    const retry = async () => { if (userOut() || !s.signedOut) return; try { await auth.accessToken(); await authenticated(); } catch (_) { /* still signed out */ } };
+    watchForSignIn();
+  }
+  function watchForSignIn() {
+    const retry = async () => { if (userOut() || !s.signedOut) return; try { await auth.accessToken(); await authenticated(); markAnswer(); } catch (e) { if (!(e instanceof Offline)) markAnswer(); /* still signed out */ } };
     if (tokenFile) { watchedFile = tokenFile; onChange = () => { retry(); }; watchFile(tokenFile, { interval: 5000 }, onChange); }
     recheck = setIntervalFn(retry, 5000);
+  }
+  // ---- the root's commands (Agentic Works): run only when listed, as Pull Requests does (parts/pull-requests/src/handoff.js)
+  let rootCommands = null;
+  const rootHas = async (id) => {
+    if (rootCommands === null) {
+      try { rootCommands = new Set(await vscode.commands.getCommands(true)); } catch { rootCommands = new Set(); }
+    }
+    return rootCommands.has(id);
+  };
+  const showConnectionsLink = async () => { rootCommands = null; sidebar.update({ connections: await rootHas('agenticWorks.connections') }); };
+  /** A Sign Out made in the view, cleared, and the watch for a sign-in armed again (the file, and the 5 s retry): before a
+   *  sign-in the user asked for that the token file's tool completes, from the view's Sign In or the root's Connections
+   *  page (chirp.refresh { signIn: true }; note 110, calls 28 and 29). */
+  async function clearSignOut() {
+    await context.globalState.update(USER_SIGNED_OUT, undefined);
+    if (s.signedOut) { stopWatching(); watchForSignIn(); }
+  }
+  /**
+   * The view's Sign In. With a token file kept by another tool and the root there, the tool's own sign-in runs, through the
+   * root (force: its row may read connected while Teams is signed out), and the file is watched for what it writes. Else
+   * chirp.signIn reads the file as before. chirp.signIn itself never routes here: the root falls back to it.
+   */
+  async function viewSignIn() {
+    const method = cfg('signIn.method') || 'auto';
+    if (tokenFile && (method === 'auto' || method === 'tokenFile') && await rootHas('agenticWorks.teamsSignIn')) {
+      await clearSignOut();
+      return vscode.commands.executeCommand('agenticWorks.teamsSignIn', { force: true });
+    }
+    return vscode.commands.executeCommand('chirp.signIn');
   }
   /** A working login was found, by any path: confirm who it is, and clear the last account's data if it's someone else. */
   async function authenticated() {
@@ -243,6 +318,7 @@ function activate(context, deps = {}) {
     const granted = methodNow() === 'tokenFile' || app.company;
     s.channels = granted ? (s.channels === 'forbidden' ? 'forbidden' : 'enabled') : (auth.hasChannels() ? 'enabled' : 'off');
     sidebar.update({ signIn: null, account: accountRow(), channels: s.channels, status: s.status || s.throttle });
+    signalConnection();
     for (const p of pollers) p.start();
   }
 
@@ -419,13 +495,19 @@ function activate(context, deps = {}) {
       if (e.affectsConfiguration('teams.agentFiles') && cfg('agentFiles') === false) mirror.clearAll();   // off means the plain-text chats go too
     }),
     vscode.commands.registerCommand('chirp.activeConversationFile', () => conversations.activeConversationFile()),
-    vscode.commands.registerCommand('chirp.refresh', () => refresh()),
+    // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, below)
+    vscode.commands.registerCommand('chirp.refresh', (opts) => refresh(opts)),
+    // for Agentic Works' Connections page; not in package.json, so not in the palette
+    vscode.commands.registerCommand('chirp.connectionState', (opts) => connectionState(opts)),
     vscode.commands.registerCommand('chirp.focusFilter', () => sidebar.focusFilter()),
     // { inPlace: true }: Agentic Works' Get started, which shows the code itself (chirp.signInCode); anything else is ignored
     vscode.commands.registerCommand('chirp.signIn', (o) => signIn({ inPlace: !!(o && o.inPlace === true) })),
     // the device code while one waits to be entered, else null: for the page that shows it in place (never logged)
     vscode.commands.registerCommand('chirp.signInCode', () => (s.signIn && s.signIn.stage === 'code'
       ? { userCode: s.signIn.userCode, verificationUri: s.signIn.verificationUri } : null)),
+    // the view's Sign In button; not in package.json, so not in the palette
+    vscode.commands.registerCommand('chirp.viewSignIn', () => viewSignIn()),
+    vscode.extensions.onDidChange(() => { showConnectionsLink().catch(log); }),
     vscode.commands.registerCommand('chirp.signOut', () => signOut()),
     vscode.commands.registerCommand('chirp.enableChannels', () => enableChannels()),
     vscode.commands.registerCommand('chirp.cancelSignIn', () => { if (cancelSignIn) cancelSignIn(); }),
@@ -506,7 +588,39 @@ function activate(context, deps = {}) {
     }
   }
 
-  async function refresh() {
+  /** One request to Microsoft, or one retry while signed out (never after the user's Sign Out), waited for up to FRESH_MS. */
+  async function askMicrosoft() {
+    if (s.signedOut) {
+      if (userOut()) return;
+      try { await auth.accessToken(); await authenticated(); markAnswer(); } catch (e) { if (!(e instanceof Offline)) markAnswer(); }
+      return;
+    }
+    try {
+      await api.me(g);
+      if (s.status && s.status.kind === 'offline') setStatus(null);
+      markAnswer();
+    } catch (e) {
+      if (e && (e.status === 429 || e.status === 503)) { markAnswer(); chatPoller.kick(); return; }   // the poller notes the throttle
+      if (!(e instanceof Offline) && !(e instanceof GraphTimeout)) markAnswer();
+      onPollError(e);
+    }
+  }
+  /** The answer to chirp.connectionState: { fresh: true } asks Microsoft first; a plain ask answers from what chirp last
+   *  heard, and kicks the chats poller (not waited for) when that is older than its poll. Never throws. */
+  async function connectionState(opts) {
+    try {
+      if (opts && opts.fresh === true) {
+        let timer;
+        await Promise.race([askMicrosoft(), new Promise((r) => { timer = setTimeout(r, FRESH_MS); })]).finally(() => clearTimeout(timer));
+      } else if (!s.signedOut && (conn.asOf === null || Date.now() - conn.asOf > CHAT_LIST_MS)) chatPoller.kick();
+    } catch (e) { log(e); }
+    try { return { rows: [connectionRow()] }; } catch (e) { log(e); return { rows: [{ id: 'teams', state: 'unchecked' }] }; }
+  }
+
+  /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with
+   *  a tools row that keeps the token file) first clears a Sign Out made in the view, as the view's Sign In does. */
+  async function refresh(opts) {
+    if (opts && opts.signIn === true) await clearSignOut();
     if (s.signedOut) { if (userOut()) return; try { await auth.accessToken(); await authenticated(); } catch (_) { return; } return; }
     try { await guarded(pollChats)(); } catch (_) { /* shown as a status; the poller backs off */ }
   }
@@ -525,6 +639,7 @@ function activate(context, deps = {}) {
   }
   // a first run has nothing cached: the sidebar says it's loading until each list's first answer
   sidebar.update({ signIn: null, account: null, channels: s.channels, chatsLoaded: !!cached, teamsLoaded: !!(cached && cached.teams && cached.teams.length) });
+  showConnectionsLink().catch(log);
   startUp().catch(log);
   saved.restore({
     isOpen: (key) => conversations.tabs.has(key),

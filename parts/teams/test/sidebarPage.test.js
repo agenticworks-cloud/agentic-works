@@ -158,6 +158,22 @@ test('signed out after a sign-in that ended without one: the approval hint, and 
   assert.strictEqual(p.d.querySelector('.signin .hint'), null, 'gone while signing in');
 });
 
+test('signed out, with the root there, the page offers All connections…', () => {
+  const p = page();
+  p.send(signedOut({ connections: true }));
+  const link = btn(p, 'All connections…');
+  assert.ok(link);
+  assert.ok(link.classList.contains('link'));
+  const buttons = [...p.d.querySelectorAll('.signin button')];
+  assert.ok(buttons.indexOf(link) > buttons.indexOf(btn(p, 'Sign in to Microsoft')), 'after the sign-in button');
+  click(p, link);
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'connections' });
+  p.send(signedOut({ connections: false }));
+  assert.strictEqual(btn(p, 'All connections…'), undefined, 'not without the root');
+  p.send(state({ signIn: null, account: { username: 'sean@example.com', method: 'editor' }, connections: true }));
+  assert.strictEqual(btn(p, 'All connections…'), undefined, 'not while signed in');
+});
+
 // ---- a company's own app: a form in the signed-out page (Sean, 2026-11-24: no input box at the top)
 const CO = '0a1b2d3d-4e5f-4a6b-8d7d-9e0f1a2b3d4d';
 const signedOut = (o) => state(Object.assign({ signIn: { stage: 'signedOut' }, account: null, appSettings: { clientId: '', tenant: '' }, companyApp: null }, o));

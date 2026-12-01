@@ -267,10 +267,12 @@ async function fetchGatewayModels(vars, opts = {}) {
 /**
  * The file's key, checked with the gateway (GET /v1/models): 'ok' when it answers, 'refused' on a 401 or 403 with the
  * gateway's reason (its "Authentication Error, " and any advice after the first sentence left off; never the key), and
- * 'unreachable' for anything else (no network, a gateway error, no key to send), which says nothing about the key.
+ * 'unreachable' for anything else (no network, a gateway error, no key to send), which says nothing about the key. An
+ * 'unreachable' the gateway answered (a 5xx, say) carries its HTTP status; no network, no answer in time and no key
+ * carry none.
  * @param {Record<string,string>} vars  the file's variables
  * @param {{ timeoutMs?: number, fetch?: Function }} [opts]
- * @returns {Promise<{ result: 'ok'|'refused'|'unreachable', message: string }>}
+ * @returns {Promise<{ result: 'ok'|'refused'|'unreachable', message: string, status?: number }>}
  */
 async function checkGatewayKey(vars, opts = {}) {
   const v = vars || {};
@@ -285,7 +287,7 @@ async function checkGatewayKey(vars, opts = {}) {
     const res = await doFetch(String(v[URL_VAR]).replace(/\/+$/, '') + '/v1/models', { headers: { Authorization: 'Bearer ' + token, 'x-api-key': token }, signal: ctl.signal });
     if (!res) return unreachable;
     if (res.status >= 200 && res.status < 300) return { result: 'ok', message: '' };
-    if (res.status !== 401 && res.status !== 403) return unreachable;
+    if (res.status !== 401 && res.status !== 403) return Number.isInteger(res.status) ? { ...unreachable, status: res.status } : unreachable;
     let body = null;
     try { body = await res.json(); } catch (_) { /* no JSON: no reason */ }
     const raw = body && body.error && typeof body.error.message === 'string' ? body.error.message : '';

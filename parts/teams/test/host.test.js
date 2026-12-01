@@ -20,10 +20,10 @@ function login(world, url, init, calls) {
   const body = new URLSearchParams(String(init.body));
   calls.push({ method: 'POST', path: 'login:' + url.split('/').pop(), url, body: init.body, scope: body.get('scope'), clientId: body.get('client_id') });
   const ok = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
-  if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
+  if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: world.userCode || 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
   const a = (world.loginAnswers || []).shift();
   if (a) return ok(a.body, a.status || 400);
-  return ok({ access_token: MY_TOKEN, refresh_token: 'r', expires_in: 3600, scope: body.get('scope') || '' });
+  return ok({ access_token: world.loginToken || MY_TOKEN, refresh_token: 'r', expires_in: 3600, scope: body.get('scope') || '' });
 }
 
 /** A fake Graph: routes by path; `world` is changed by the tests. Records every request. */
@@ -69,7 +69,7 @@ function graph(world) {
 function start(world, o = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-host-'));
   const tokenFile = path.join(dir, 'token.json');
-  if (!o.noToken) fs.writeFileSync(tokenFile, JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  if (!o.noToken) fs.writeFileSync(tokenFile, JSON.stringify({ access_token: o.accessToken || 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
   world.marked = world.marked || []; world.messages = world.messages || {};
   const fetch = graph(world);
   const watched = [];
@@ -901,7 +901,7 @@ test('the sidebar\'s buttons run the sign-in commands', async () => {
   ui.executed.length = 0;
   for (const type of ['signIn', 'cancelSignIn', 'copyCode', 'enableChannels', 'copyAdminLink']) view.webview._receive({ type });
   await settle();
-  assert.deepStrictEqual(ui.executed.map((x) => x[0]).filter((c) => c.startsWith('chirp.')), ['chirp.signIn', 'chirp.cancelSignIn', 'chirp.copyCode', 'chirp.enableChannels', 'chirp.copyAdminLink']);
+  assert.deepStrictEqual(ui.executed.map((x) => x[0]).filter((c) => c.startsWith('chirp.')), ['chirp.viewSignIn', 'chirp.signIn', 'chirp.cancelSignIn', 'chirp.copyCode', 'chirp.enableChannels', 'chirp.copyAdminLink']);
 });
 
 test('a sign-in code opens the Teams view and a notification with a button; Sign In again shows them again', async () => {
@@ -1416,3 +1416,289 @@ test('a Teams view that loads after the command still opens the form, after its 
   assert.strictEqual(types.filter((t) => t === 'openAppForm').length, 1);
   assert.ok(types.indexOf('state') < types.indexOf('openAppForm'), 'the prefill arrives first');
 });
+
+// ---- the connection's answer for Agentic Works' Connections page (note 110)
+const LEE_TOKEN = JWT({ appid: 'cid', oid: 'lee-id', tid: 'tid', upn: 'lee@acme.example', name: 'Lee' });
+const connKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'chirp.connection').map((c) => c[2]);
+const ask = async (opts) => (await ui.commands['chirp.connectionState'](opts)).rows[0];
+const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+
+test('connectionState answers connected, with the account', async () => {
+  start({ chats: [] }, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const answer = await ui.commands['chirp.connectionState']();
+  assert.strictEqual(answer.rows.length, 1);
+  assert.deepStrictEqual(Object.keys(answer.rows[0]).sort(), ['asOf', 'id', 'since', 'state', 'who']);
+  assert.deepStrictEqual([answer.rows[0].id, answer.rows[0].state, answer.rows[0].who], ['teams', 'connected', 'lee@acme.example']);
+  assert.strictEqual(typeof answer.rows[0].since, 'number');
+  assert.strictEqual(typeof answer.rows[0].asOf, 'number');
+});
+
+test('connectionState: offline, then back', async () => {
+  const world = { chats: [], fail: () => { throw new TypeError('fetch failed'); } };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const off = await ask();
+  assert.deepStrictEqual([off.state, off.reason, typeof off.since], ['offline', 'Offline, retrying', 'number']);
+  assert.strictEqual(off.stopped, "The Teams view's chats and channels.");
+  delete world.fail;
+  await h.api.refresh(); await settle();
+  const back = await ask();
+  assert.strictEqual(back.state, 'connected');
+  assert.ok(back.since > off.since, 'since is when the new state began');
+});
+
+test('connectionState: before Microsoft has answered, the row is not checked yet and has stopped nothing', async () => {
+  const g = gate();
+  const world = { chats: [], fail: async () => { await g.p; } };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'unchecked');
+  assert.strictEqual(row.stopped, undefined, 'a connection not known to be lost has stopped nothing');
+  g.open(); await settle();
+});
+
+test('chirp.connection rises when the answer changes, and only then', async (tt) => {
+  const clock = { offset: 0 };
+  const real = Date.now;
+  Date.now = () => real() + clock.offset;
+  tt.after(() => { Date.now = real; });
+  const h = start({ chats: [] }, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  clock.offset = 1000;
+  ui.executed.length = 0;
+  await ask(); await ask(); await settle();
+  assert.deepStrictEqual(connKey(), [], 'asking changes nothing');
+  await h.api.refresh(); await settle();
+  assert.strictEqual(connKey().length, 1, 'a good poll moved asOf: one rise');
+  assert.strictEqual(typeof connKey()[0], 'number');
+  await ask(); await settle();
+  assert.strictEqual(connKey().length, 1, 'an unchanged answer: no rise');
+  clock.offset = 2000; await h.api.refresh(); await settle();
+  const k = connKey();
+  assert.strictEqual(k.length, 2);
+  assert.ok(k[1] > k[0], 'the number rises');
+});
+
+test('connectionState: signed in with the channels step waiting, the row stays connected', async () => {
+  ui.focused = true;
+  const world = channelWorld();
+  world.loginToken = LEE_TOKEN;
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  ui.commands['chirp.enableChannels'](); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.who], ['connected', 'lee@acme.example']);
+  assert.strictEqual(row.stopped, undefined);
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+test('connectionState fresh asks Microsoft once and waits for it', async () => {
+  const world = { chats: [] };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const me = () => h.fetch.calls.filter((c) => c.path === '/me').length;
+  const before = me();
+  const g = gate();
+  world.fail = async (p) => { if (p === '/me') await g.p; };
+  let answered = false;
+  const asked = ask({ fresh: true }).then((r) => { answered = true; return r; });
+  await settle();
+  assert.strictEqual(me(), before + 1, 'one request to Microsoft');
+  assert.strictEqual(answered, false, 'waited for');
+  g.open();
+  const row = await asked;
+  assert.strictEqual(me(), before + 1);
+  assert.strictEqual(row.state, 'connected');
+});
+
+test("connectionState fresh gives up after 8 s, below the root's 10 s, and answers with what it has", async (tt) => {
+  const world = { chats: [] };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const g = gate();
+  world.fail = async (p) => { if (p === '/me') await g.p; };
+  const realSet = global.setTimeout; const waits = [];
+  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...a); };
+  tt.after(() => { global.setTimeout = realSet; g.open(); });
+  const row = await ask({ fresh: true });
+  global.setTimeout = realSet;
+  assert.ok(waits.includes(8000), 'an 8 s limit');
+  assert.strictEqual(row.state, 'connected', 'from what it last heard');
+});
+
+test("after the view's Sign Out, fresh asks nothing and stays signed out", async () => {
+  const h = start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  const n = h.fetch.calls.length;
+  const row = await ask({ fresh: true });
+  assert.deepStrictEqual([row.state, row.reason], ['signedOut', 'Signed out']);
+  assert.strictEqual(h.fetch.calls.length, n, 'nothing asked');
+  assert.strictEqual((await ask({ fresh: true })).state, 'signedOut');
+});
+
+test('a plain ask with an old asOf kicks a poll without waiting', async () => {
+  const world = { chats: [] };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const chats = () => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length;
+  const before = chats();
+  await ask(); await settle();
+  assert.strictEqual(chats(), before, 'a recent asOf: no poll');
+  const g = gate();
+  world.fail = async (p) => { if (p.startsWith('/me/chats')) await g.p; };
+  const real = Date.now;
+  Date.now = () => real() + 31000;
+  let row;
+  try { row = await ask(); } finally { Date.now = real; }
+  await settle();
+  assert.strictEqual(chats(), before + 1, 'a poll was kicked');
+  assert.strictEqual(row.state, 'connected', 'and the answer did not wait for it');
+  g.open();
+});
+
+test('connectionState: a sign-in waiting answers waiting', async () => {
+  ui.focused = true;
+  const world = chatWorld();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); ui.resolveSidebar(); await settle();
+  ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'waiting');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+test('connectionState: throttling answers throttled', async () => {
+  const world = { chats: [], fail: async (p) => (p.startsWith('/me/chats') ? new Response('{}', { status: 429, headers: { 'retry-after': '60' } }) : undefined) };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.reason], ['throttled', 'Teams is throttling, retrying']);
+});
+
+test('the connection answer holds no token or code', async () => {
+  const fake = JWT({ appid: 'cid', oid: 'lee-id', tid: 'tid', upn: 'lee@acme.example', name: 'Lee', marker: 'ACCESS-SECRET' });
+  start({ chats: [] }, { accessToken: fake }); ui.resolveSidebar(); await settle();
+  const good = JSON.stringify(await ui.commands['chirp.connectionState']({ fresh: true }));
+  assert.ok(!good.includes(fake) && !good.includes(fake.split('.')[1]), 'no access token');
+  ui.focused = true;
+  const world = chatWorld();
+  world.userCode = 'K7Q4M2XP';
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); await settle();
+  ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  assert.strictEqual((await ui.commands['chirp.signInCode']()).userCode, 'K7Q4M2XP', 'the code is there to be held back');
+  const waiting = JSON.stringify(await ui.commands['chirp.connectionState']({ fresh: true }));
+  assert.ok(waiting.includes('waiting') && !waiting.includes('K7Q4M2XP'), 'no device code');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+// ---- the Connections page (note 110): the view links to it, and signs in with the tool that keeps its file
+const ROOT = ['agenticWorks.connections', 'agenticWorks.teamsSignIn'];
+const rootThere = async (cmds = ROOT) => { ui.extraCommands = cmds; ui.fireExtensionsChange(); };
+test.afterEach(() => { ui.extraCommands = []; ui.fireExtensionsChange(); });
+
+test('the view knows whether the root has a Connections page', async () => {
+  await rootThere();
+  start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  assert.strictEqual(lastState(view).connections, true);
+  ui.extraCommands = []; ui.fireExtensionsChange(); await settle();
+  assert.strictEqual(lastState(view).connections, false, 'cleared when extensions change');
+});
+
+test("the view's connections message opens the page at the Teams row", async () => {
+  await rootThere();
+  start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'connections' });
+  await settle();
+  assert.deepStrictEqual(ui.executed, [['agenticWorks.connections', { row: 'teams' }]]);
+});
+
+test("with a token file and the root there, the view's Sign In runs the root's with force", async () => {
+  await rootThere();
+  const h = start({ chats: [] }, { noToken: true });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  const watching = h.watched.length;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.filter((e) => e[0] !== 'setContext'), [['chirp.viewSignIn'], ['agenticWorks.teamsSignIn', { force: true }]]);
+  assert.strictEqual(h.watched.length, watching + 1, 'the file is watched');
+});
+
+test("without the root, the view's Sign In reads the file, as before", async () => {
+  await rootThere([]);
+  start({ chats: [] }, { noToken: true });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((e) => e[0]).filter((c) => c.startsWith('chirp.') || c.startsWith('agenticWorks.')), ['chirp.viewSignIn', 'chirp.signIn']);
+});
+
+test("without a token file, the view's Sign In does not route to the root", async () => {
+  await rootThere();
+  start({ chats: [] }, { method: 'editor' });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((e) => e[0]).filter((c) => c.startsWith('chirp.') || c.startsWith('agenticWorks.')), ['chirp.viewSignIn', 'chirp.signIn']);
+});
+
+test("after a Sign Out, the view's Sign In with the root watches the file", async () => {
+  await rootThere();
+  const h = start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(h.api.state.signedOut, true);
+  assert.strictEqual(h.watched.length, 0, 'a Sign Out made in the view watches nothing');
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.strictEqual(h.watched.length, 1);
+  assert.ok(ui.executed.some((e) => e[0] === 'agenticWorks.teamsSignIn' && e[1].force === true));
+  fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: 'b', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  h.watched[0](); await settle();
+  assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
+});
+
+test("chirp.refresh { signIn: true } (the Connections page's Sign In) clears a Sign Out made in the view and watches the file again; a plain refresh keeps it", async () => {
+  const h = start({ chats: [] }, { accessToken: LEE_TOKEN });
+  ui.resolveSidebar(); await settle();
+  const file = path.join(h.dir, 'token.json');
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length], [true, 0]);
+  // the view's own Refresh, the file still there: the Sign Out stands
+  await ui.commands['chirp.refresh'](); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length, h.context.globalState.get('chirp.userSignedOut')], [true, 0, true], 'a plain refresh keeps the Sign Out');
+  assert.strictEqual((await ask()).state, 'signedOut');
+  // the page's Sign In, before the tool has written the file: the Sign Out goes, and the file is watched
+  fs.rmSync(file);
+  await ui.commands['chirp.refresh']({ signIn: true }); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length, h.context.globalState.get('chirp.userSignedOut')], [true, 1, undefined], 'cleared, and watching');
+  fs.writeFileSync(file, JSON.stringify({ access_token: LEE_TOKEN, refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  h.watched[0](); await settle();
+  assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
+  assert.strictEqual((await ask()).state, 'connected');
+});
+
+// the loop guard: where routing applies (a token file, method auto or tokenFile, the root's command listed), the view's
+// button runs the root's sign-in, and chirp.signIn, which the root falls back to, never does
+for (const method of ['auto', 'tokenFile']) {
+  test(`chirp.signIn never runs agenticWorks.teamsSignIn, though the view's Sign In does (method ${method})`, async () => {
+    await rootThere();
+    const h = start({ chats: [] }, method === 'auto' ? {} : { method });
+    assert.ok(ui.config['teams.signIn.tokenFile'], 'a token file is set');
+    const view = ui.resolveSidebar();
+    await settle();
+    ui.executed.length = 0;
+    await ui.commands['chirp.signIn'](); await settle();
+    assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), [], 'chirp.signIn reads the file');
+    view.webview._receive({ type: 'signIn' }); await settle();
+    assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), [['agenticWorks.teamsSignIn', { force: true }]]);
+    assert.ok(h.api);
+  });
+}

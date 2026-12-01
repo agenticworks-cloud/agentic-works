@@ -4401,7 +4401,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
       // no file yet: nothing offers a tab on the gateway, but the command and the footer's menu still lead to one
       assert.deepStrictEqual(v.lastTabs().gateway, { file, exists: false, ok: false }, 'every tabs message says where the file is and whether there is one');
-      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen'), [['perch.claudeConnected', true], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (Claude can run: connected)');
+      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen' && c[0] !== 'perch.connection'), [['perch.claudeConnected', true], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (Claude can run: connected)');
       m.picks.push((i) => i.gateway); assert.strictEqual(await m.commands['perch.new'](), null, 'the quick pick has no gateway entry');
       await m.commands['perch.newClaudeGateway']();
       let t = v.lastTabs(); const g = t.tabs[0].id;
@@ -5344,6 +5344,376 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(pair(w, x), ['haiku', ''], 'back on the subscription: the Haiku it came to Claude with');
       r.perch.dispose();
     } finally { globalThis.fetch = realFetch; fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  // ---- the Claude and Codex rows of Agentic Works' Connections page (note 110): perch.connectionState answers { rows: [claude, codex] }
+  // and never throws; perch.connection is a number raised when the answer changes. The part keeps the as-of times, and only
+  // checks set them: the gateway's key check, the usage poll, and a read of the files (start-up, a fresh ask, a stale plain ask).
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-conn-'));
+    const realFetch = globalThis.fetch, realHome = process.env.HOME, host = os.hostname();
+    const ROW_FIELDS = ['id', 'state', 'who', 'reason', 'since', 'asOf', 'stopped', 'notes', 'accounts'];
+    const gwFile = path.join(dir, 'gateway-env'), keyFile = path.join(dir, '.config', 'agentic-works', 'anthropic-key'), company = path.join(dir, 'company.json');
+    const GW_URL = 'https://gw.acme.example/llm-api';
+    const writeGw = (token) => fs.writeFileSync(gwFile, `export ANTHROPIC_BASE_URL=${GW_URL}\nexport ANTHROPIC_AUTH_TOKEN=${token}\n`, { mode: 0o600 });
+    fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', gateway: { name: 'Acme AI Gateway', baseUrls: [GW_URL], keyPage: 'https://ai.acme.example/keys' } }));
+    let asked = 0, gate = null, holdBad = false;
+    globalThis.fetch = async (url, init) => {
+      const token = String(init.headers.Authorization).replace('Bearer ', '');
+      if (url.endsWith('/v1/models')) asked++;
+      if (token === 'sk-down') throw new Error('offline');
+      if (token === 'sk-hold') { await gate; if (holdBad) return { ok: false, status: 401, json: async () => ({ error: { message: 'Authentication Error, Key is blocked.' } }), text: async () => '' }; }
+      if (token === 'sk-bad') return { ok: false, status: 401, json: async () => ({ error: { message: 'Authentication Error, Key is blocked. Ask an admin.' } }), text: async () => '' };
+      if (token === 'sk-5xx') return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
+      return { ok: true, status: 200, json: async () => ({ data: [{ id: 'router' }] }), text: async () => '' };
+    };
+    const mk = async (o = {}) => {
+      const globals = Object.assign({}, o.way ? { 'perch.claude.connection': o.way } : {}, o.globals);
+      const m = install(undefined, { globals, config: o.gw ? { 'claude.gatewayEnv': gwFile } : undefined, company: o.company, meter: o.meter });
+      await flush(); await flush();
+      if (o.gw) await until(() => m.perch.keyCheck && m.perch.keyCheck.result !== 'checking');
+      return m;
+    };
+    const rowsOf = async (m, opts) => (await m.commands['perch.connectionState'](opts)).rows;
+    const pick = (r, ...ks) => ks.map((k) => r[k]);
+    const raised = (m) => m.ui.contexts.filter((c) => c[0] === 'perch.connection').map((c) => c[1]);
+    try {
+      process.env.HOME = dir;   // the Anthropic key file is ~/.config/agentic-works/anthropic-key
+      fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+
+      // no way chosen: signed out, and what it stopped; Codex on its ChatGPT login, here logged in
+      {
+        const m = await mk();
+        const answer = await m.commands['perch.connectionState']();
+        assert.deepStrictEqual(answer.rows.map((r) => r.id), ['claude', 'codex']);
+        for (const r of answer.rows) assert(Object.keys(r).every((k) => ROW_FIELDS.includes(k)), 'only the fields of a Row: ' + Object.keys(r));
+        const [c, x] = answer.rows;
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['signedOut', "Claude isn't connected yet.", 'New messages in Claude tabs.']);
+        assert.deepStrictEqual(pick(x, 'state', 'who', 'stopped'), ['connected', 'ChatGPT', undefined]);
+        assert.strictEqual(typeof c.asOf, 'number', 'read from files at start-up');
+        m.perch.dispose();
+      }
+
+      // the subscription: the usage meter's reading and its errors, as sentences
+      {
+        const m = await mk({ way: 'subscription' });
+        let c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'who', 'stopped'), ['connected', 'your Claude subscription', undefined]);
+        assert.strictEqual(typeof c.asOf, 'number');
+        const err = async (e) => { m.box.usage = { limits: null, error: e }; m.perch.meter.limits = null; m.perch.meter.backoffUntil = 0; await m.perch.meter.poll(); return (await rowsOf(m))[0]; };
+        c = await err('no-credentials');
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['signedOut', 'Not logged in to a Claude subscription on this machine.', 'New messages in Claude tabs.']);
+        c = await err('token-expired');
+        assert.deepStrictEqual(pick(c, 'state', 'reason'), ['signedOut', 'The Claude login has expired; run Claude Code once to refresh it.']);
+        c = await err('network');
+        assert.deepStrictEqual(pick(c, 'state', 'reason'), ['unreachable', 'Could not reach api.anthropic.com.']);
+        c = await err('rate-limited');
+        assert.deepStrictEqual(pick(c, 'state', 'reason'), ['throttled', 'The usage endpoint is rate limiting requests; it will be tried again after a pause.']);
+        c = await err('bad-response');
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['unchecked', 'The usage endpoint returned something unexpected.', undefined], 'the meter\'s other errors: not checked, and nothing stopped');
+        m.perch.dispose();
+        // neither a reading nor an error yet (the first poll has not come back): not checked, and no time
+        const n = install(undefined, { globals: { 'perch.claude.connection': 'subscription' } });
+        const u = n.perch.connectionRows()[0];
+        assert.deepStrictEqual(pick(u, 'state', 'who', 'reason', 'stopped'), ['unchecked', undefined, undefined, undefined]);
+        assert.strictEqual(u.asOf, undefined, 'no time for a check never made');
+        await flush(); n.perch.dispose();
+      }
+
+      // the gateway: its key check, by the company's name, else the file's host
+      {
+        writeGw('sk-ok');
+        let m = await mk({ way: 'gateway', gw: true, company });
+        let c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'who', 'stopped'), ['connected', 'Acme AI Gateway', undefined]);
+        assert.strictEqual(typeof c.asOf, 'number');
+        assert(!JSON.stringify(await rowsOf(m)).includes('sk-ok'), 'never the key');
+        // a key check not yet made for the file's key
+        m.perch.keyCheck = null;
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'stopped', 'asOf'), ['unchecked', undefined, undefined]);
+        await until(() => m.perch.keyCheck && m.perch.keyCheck.result === 'ok');
+        assert.strictEqual(m.perch.keyCheck.result, 'ok', 'a plain ask with no check for the key starts one');
+        m.perch.dispose();
+        writeGw('sk-bad');
+        m = await mk({ way: 'gateway', gw: true, company });
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['refused', 'Key is blocked', 'New messages in Claude tabs.']);
+        m.perch.dispose();
+        writeGw('sk-down');
+        m = await mk({ way: 'gateway', gw: true, company });
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['unreachable', "Can't reach Acme AI Gateway: on the VPN?", 'New messages in Claude tabs.']);
+        m.perch.dispose();
+        // without a company file the gateway's name is the file's host
+        m = await mk({ way: 'gateway', gw: true });
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason'), ['unreachable', "Can't reach gw.acme.example: on the VPN?"]);
+        m.perch.dispose();
+        // the gateway answered, with an error: what it answered, not the VPN
+        writeGw('sk-5xx');
+        m = await mk({ way: 'gateway', gw: true, company });
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['unreachable', 'Acme AI Gateway answered 503.', 'New messages in Claude tabs.']);
+        m.perch.dispose();
+        writeGw('sk-ok');
+        m = await mk({ way: 'gateway', gw: true });
+        assert.strictEqual((await rowsOf(m))[0].who, 'gw.acme.example');
+        m.perch.dispose();
+        // a key check still out
+        writeGw('sk-hold');
+        let release; gate = new Promise((r) => { release = r; });
+        m = install(undefined, { globals: { 'perch.claude.connection': 'gateway' }, config: { 'claude.gatewayEnv': gwFile }, company }); await flush();
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'who', 'stopped'), ['checking', undefined, 'New messages in Claude tabs.']);
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        m.perch.dispose();
+        // a bad file: signed out, with what is wrong
+        fs.rmSync(gwFile);
+        m = await mk({ way: 'gateway', gw: true, company });
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['signedOut', `${gwFile} does not exist.`, 'New messages in Claude tabs.']);
+        m.perch.dispose();
+      }
+
+      // an API key, Bedrock
+      {
+        let m = await mk({ way: 'apiKey' });
+        let c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['signedOut', 'No API key saved.', 'New messages in Claude tabs.']);
+        fs.writeFileSync(keyFile, 'sk-ant-secret-key-value\n');
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'who', 'stopped'), ['connected', 'your Anthropic API key', undefined]);
+        assert(!JSON.stringify(await rowsOf(m)).includes('sk-ant-secret'), 'never the key');
+        fs.rmSync(keyFile); m.perch.dispose();
+        const bedrock = { 'perch.claude.bedrock': { profile: 'dev', region: 'eu-west-1' } };
+        m = await mk({ way: 'bedrock', globals: bedrock });
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'who', 'stopped'), ['connected', 'Bedrock, eu-west-1', undefined]);
+        m.box.apiCreds = false;
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state', 'reason', 'stopped'), ['signedOut', `Claude is set to API / Bedrock on ${host}, and no credentials for it were found there.`, 'New messages in Claude tabs.']);
+        m.perch.dispose();
+      }
+
+      // Codex, by its backend
+      {
+        let m = await mk();
+        let x = (await rowsOf(m))[1];
+        assert.deepStrictEqual(pick(x, 'state', 'who'), ['connected', 'ChatGPT']);
+        m.perch.codexRefused();
+        x = (await rowsOf(m))[1];
+        assert.deepStrictEqual(pick(x, 'state', 'reason', 'stopped'), ['refused', `Codex's login on ${host} was refused.`, 'New messages in Codex tabs.']);
+        m.box.codexStamp = 'stamp-2';   // auth.json holds another login: the refusal is over
+        assert.strictEqual((await rowsOf(m))[1].state, 'connected');
+        m.box.codexLoggedIn = false;
+        x = (await rowsOf(m))[1];
+        assert.deepStrictEqual(pick(x, 'state', 'reason', 'stopped'), ['signedOut', `Codex is not logged in on ${host}.`, 'New messages in Codex tabs.']);
+        m.perch.dispose();
+        m = await mk({ globals: { 'perch.codex.backend': 'api' }, meter: { secrets: { 'perch.codex.apiKey': 'sk-openai-secret-key-0123456789' } } });
+        x = (await rowsOf(m))[1];
+        assert.deepStrictEqual(pick(x, 'state', 'who', 'stopped'), ['connected', 'your OpenAI API key', undefined]);
+        assert(!JSON.stringify(await rowsOf(m)).includes('sk-openai-secret'), 'never the key');
+        m.perch.dispose();
+        m = await mk({ globals: { 'perch.codex.backend': 'bedrock' } });
+        const b = m.perch.meter.codexBedrock();
+        x = (await rowsOf(m))[1];
+        assert.deepStrictEqual(pick(x, 'state', 'who'), ['connected', `Bedrock, ${b.region}`]);
+        m.box.apiCreds = false;
+        x = (await rowsOf(m))[1];
+        assert.deepStrictEqual(pick(x, 'state', 'reason', 'stopped'), ['signedOut', `Codex is set to Amazon Bedrock on ${host} (${b.region}${b.profile ? ', profile ' + b.profile : ''}), and no AWS credentials were found there.`, 'New messages in Codex tabs.']);
+        m.perch.dispose();
+      }
+
+      // never throws: a failure inside answers both rows not checked
+      {
+        const m = await mk({ way: 'subscription' });
+        m.perch.connectionRows = () => { throw new Error('boom'); };
+        assert.deepStrictEqual(await rowsOf(m), [{ id: 'claude', state: 'unchecked' }, { id: 'codex', state: 'unchecked' }]);
+        assert(m.ui.traces.some((l) => l.includes('boom')), 'and says why in the log');
+        m.perch.dispose();
+      }
+
+      // fresh: the three checks, together, and waited for; a plain ask with an old as-of starts them without waiting
+      {
+        writeGw('sk-ok');
+        let m = await mk({ way: 'gateway', gw: true, company });
+        let t = Date.now() + 1000; m.perch.now = () => t;
+        let n = asked;
+        let c = (await rowsOf(m, { fresh: true }))[0];
+        assert.strictEqual(asked, n + 1, 'the key check made again');
+        assert.deepStrictEqual(pick(c, 'state', 'asOf'), ['connected', t], 'as of when its answer came');
+        n = asked; await rowsOf(m); await flush();
+        assert.strictEqual(asked, n, 'a plain ask with a recent as-of asks nobody');
+        t += 300001; n = asked;
+        c = (await rowsOf(m))[0];
+        assert.deepStrictEqual(pick(c, 'state'), ['connected'], 'answers at once, from what is known');
+        await until(() => asked === n + 1);
+        assert.strictEqual(asked, n + 1, 'a plain ask with an old as-of starts the key check');
+        await until(() => m.perch.keyCheck.result === 'ok' && m.perch.keyCheck.at === t);
+        // a key check that does not answer is waited for 8 s at most, below the root's 10 s Check all limit (here shortened)
+        writeGw('sk-hold'); let release; gate = new Promise((r) => { release = r; });
+        assert.strictEqual(m.perch.conn.freshMs, 8000, "a fresh ask waits 8 s at most: its answer reaches the root before the root's 10 s");
+        m.perch.conn.freshMs = 40;
+        const slow = await within(rowsOf(m, { fresh: true }), 1000);
+        assert.notStrictEqual(slow, 'timed out');
+        assert.strictEqual(slow[0].state, 'checking', 'then it answers with whatever is known');
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        m.perch.dispose();
+
+        // the subscription: the usage poll, made now; at once while the meter is backing off after a rate limit
+        m = await mk({ way: 'subscription' });
+        t = Date.now() + 1000; m.perch.now = () => t;
+        n = m.box.fetches;
+        c = (await rowsOf(m, { fresh: true }))[0];
+        assert.strictEqual(m.box.fetches, n + 1);
+        assert.strictEqual(c.asOf, t, 'as of when the poll ended');
+        m.perch.meter.backoffUntil = Date.now() + 60000; n = m.box.fetches;
+        await rowsOf(m, { fresh: true });
+        assert.strictEqual(m.box.fetches, n, 'backing off: no request');
+        m.perch.meter.backoffUntil = 0;
+        t += 300001; n = m.box.fetches;
+        await rowsOf(m);
+        await until(() => m.box.fetches === n + 1);
+        assert.strictEqual(m.box.fetches, n + 1, 'an old as-of: a plain ask starts the poll');
+        await until(() => m.perch.meter.polledAt === t);
+        m.perch.dispose();
+
+        // Codex and the files: read again by a fresh ask, and by a stale plain one
+        m = await mk({ way: 'apiKey' });
+        t = Date.now() + 1000; m.perch.now = () => t;
+        let rows = await rowsOf(m, { fresh: true });
+        assert.deepStrictEqual(rows.map((r) => r.asOf), [t, t]);
+        t += 1000; rows = await rowsOf(m);
+        assert.deepStrictEqual(rows.map((r) => r.asOf), [t - 1000, t - 1000], 'a plain ask, recent: the same time');
+        t += 300001; rows = await rowsOf(m);
+        assert.deepStrictEqual(rows.map((r) => r.asOf), [t, t], 'an old one reads them again');
+        m.perch.dispose();
+      }
+
+      // perch.connection: a number that rises when the answer changes, once for the changes of a tick, and never from an ask
+      {
+        fs.rmSync(gwFile, { force: true });
+        let m = await mk({ way: 'subscription' });
+        let t = Date.now() + 1000; m.perch.now = () => t;
+        await flush();
+        const first = raised(m);
+        assert.deepStrictEqual(first, first.map((_, i) => i + 1), 'a rising number');
+        assert(first.length >= 1);
+        m.perch.syncGatewayContext(); m.perch.syncClaudeConnected(); await flush();
+        assert.deepStrictEqual(raised(m), first, 'the same answer: nothing raised');
+        await m.perch.meter.poll(); await flush();
+        assert.strictEqual(raised(m).length, first.length + 1, 'the poll ended at another time: raised');
+        await m.perch.meter.poll(); await flush();
+        assert.strictEqual(raised(m).length, first.length + 1, 'the same time, the same answer: not raised again');
+        const before = raised(m).length;
+        m.box.usage = { limits: null, error: 'network' };
+        await m.perch.meter.poll();
+        m.perch.signalConnection(); m.perch.signalConnection(); m.perch.syncClaudeConnected(); await flush();
+        assert.strictEqual(raised(m).length, before + 1, 'changes of one tick: one raise');
+        m.perch.dispose();
+
+        // the files' time is moved by an ask, which raises nothing; the next change finds it and raises once
+        fs.writeFileSync(keyFile, 'sk-ant-secret-key-value\n');
+        m = await mk({ way: 'apiKey' });
+        t = Date.now() + 301001; m.perch.now = () => t;
+        await flush();
+        const k = raised(m).length;
+        const rows = await rowsOf(m); await flush();
+        assert.strictEqual(rows[0].asOf, t);
+        assert.strictEqual(raised(m).length, k, 'an ask raises nothing');
+        m.perch.syncClaudeConnected(); await flush();
+        assert.strictEqual(raised(m).length, k + 1);
+        m.perch.syncClaudeConnected(); await flush();
+        assert.strictEqual(raised(m).length, k + 1);
+        fs.rmSync(keyFile);
+        m.perch.syncClaudeConnected(); await flush();
+        assert.strictEqual(raised(m).length, k + 2, 'the key is gone: raised');
+        m.perch.dispose();
+
+        // Codex's login, done or refused
+        m = await mk();
+        const j = raised(m).length;
+        m.perch.codexRefused(); await flush();
+        assert.strictEqual(raised(m).length, j + 1, 'a refused login raises');
+        m.box.codexStamp = 'stamp-3'; m.perch.codexLoginDone(); await flush();
+        assert.strictEqual(raised(m).length, j + 2, 'a new login raises');
+        m.perch.dispose();
+      }
+
+      // since: when the row's state last changed, kept per row; it moves only when the state does
+      {
+        const m = await mk({ way: 'subscription' });
+        let t = Date.now() + 1000; m.perch.now = () => t;
+        let rows = await rowsOf(m);
+        const [s0, x0] = rows.map((r) => r.since);
+        assert(typeof s0 === 'number' && typeof x0 === 'number', 'each row has since');
+        t += 5000; rows = await rowsOf(m, { fresh: true });
+        assert.deepStrictEqual(rows.map((r) => r.since), [s0, x0], 'the same while the state is the same, whatever the as-of');
+        m.box.usage = { limits: null, error: 'no-credentials' };
+        await m.perch.meter.poll();
+        rows = await rowsOf(m);
+        assert.deepStrictEqual([rows[0].state, rows[0].since, rows[1].since], ['signedOut', t, x0], 'the state changed: since is the clock\'s time; the other row keeps its own');
+        t += 5000; m.box.codexLoggedIn = false;
+        rows = await rowsOf(m);
+        assert.deepStrictEqual([rows[0].since, rows[1].state, rows[1].since], [t - 5000, 'signedOut', t]);
+        m.perch.dispose();
+      }
+
+      // a re-check the page starts keeps the last answer in place until the new one comes; a key never checked shows checking
+      {
+        writeGw('sk-hold'); let release; gate = new Promise((r) => { release = r; }); holdBad = false;
+        const m = install(undefined, { globals: { 'perch.claude.connection': 'gateway' }, config: { 'claude.gatewayEnv': gwFile }, company }); await flush();
+        assert.strictEqual((await rowsOf(m))[0].state, 'checking', 'never checked: checking while the first check runs');
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        const ctx = (k) => m.ui.contexts.filter((c) => c[0] === k).map((c) => c[1]);
+        const [ready, refused, connected] = ['perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected'].map(ctx);
+        assert.deepStrictEqual([ready.pop(), refused.pop() || false, connected.pop()], [true, false, true]);
+        const marks = ['perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected'].map((k) => ctx(k).length);
+        gate = new Promise((r) => { release = r; }); holdBad = true;
+        const n = asked;
+        const pending = rowsOf(m, { fresh: true });
+        await until(() => asked === n + 1); await flush();
+        assert.strictEqual(m.perch.keyCheck.result, 'ok', 'the last answer stays while the new check is out');
+        assert.strictEqual((await rowsOf(m))[0].state, 'connected', 'and the row reads connected');
+        m.perch.syncGatewayContext(); await flush();
+        assert.strictEqual(m.perch.gatewayUsable(m.perch.gateway()), true, 'not "not ready" meanwhile');
+        assert.deepStrictEqual(['perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected'].map((k) => ctx(k).length), marks, 'no context changes meanwhile');
+        assert.strictEqual(asked, n + 1, 'a plain ask meanwhile does not start another');
+        release();
+        const row = (await pending)[0];
+        assert.deepStrictEqual(pick(row, 'state', 'reason'), ['refused', 'Key is blocked'], 'the answer replaces it when it comes');
+        assert.strictEqual(ctx('perch.gatewayRefused').pop(), 'Key is blocked');
+        // a tab's refusal re-check is not quiet: not ready while it is asked
+        writeGw('sk-ok'); m.perch.syncGatewayContext(); await until(() => m.perch.keyCheck.result === 'ok');
+        gate = new Promise((r) => { release = r; }); writeGw('sk-hold'); holdBad = false;
+        m.perch.syncGatewayContext(); await until(() => m.perch.keyCheck.result === 'checking');
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        gate = new Promise((r) => { release = r; });
+        m.perch.checkGatewayKey(m.perch.gateway(), { again: true });
+        assert.strictEqual(m.perch.keyCheck.result, 'checking');
+        assert.strictEqual(m.perch.gatewayUsable(m.perch.gateway()), false, 'a tab\'s refusal: not ready while asked');
+        release(); await until(() => m.perch.keyCheck.result === 'ok');
+        m.perch.dispose();
+      }
+
+      // perch.codexLogin: what the note's Log In and Device Code do
+      {
+        const m = await mk();
+        const ran = []; m.perch.codexLoginRun = async (pick) => { ran.push(pick); };
+        m.box.codexLoggedIn = false;
+        m.commands['perch.codexLogin']({ device: true }); m.commands['perch.codexLogin'](); m.commands['perch.codexLogin']({ device: 'yes' });
+        assert.deepStrictEqual(ran, ['Device Code', 'Log In', 'Log In']);
+        m.box.codexLoggedIn = true; m.ui.infos.length = 0;
+        m.commands['perch.codexLogin']({ device: true });
+        assert.deepStrictEqual(ran, ['Device Code', 'Log In', 'Log In'], 'logged in already: no new login');
+        assert.deepStrictEqual(m.ui.infos, ['Perch: Codex is logged in.'], 'the page\'s wording: no message to send again');
+        const pkg = require('../package.json');
+        assert(!JSON.stringify(pkg.contributes.commands).includes('perch.connectionState') && !JSON.stringify(pkg.contributes.commands).includes('perch.codexLogin'), 'hidden: not in package.json');
+        m.perch.dispose();
+      }
+    } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
   console.log('HOST OK');

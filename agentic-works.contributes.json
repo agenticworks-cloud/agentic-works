@@ -10,6 +10,10 @@
       "title": "Agentic Works: Get Started"
     },
     {
+      "command": "agenticWorks.connections",
+      "title": "Agentic Works: Connections"
+    },
+    {
       "command": "agenticWorks.githubSignIn",
       "title": "Agentic Works: Sign In to GitHub"
     },

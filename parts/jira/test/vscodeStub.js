@@ -20,8 +20,9 @@ function fakeWebview() {
 }
 
 function install() {
-  const ui = { providers: {}, serializers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, workspaceConfig: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputOptions: [], editors: {}, tab: null, closedTabs: [], infoItems: [], infoAnswer: null };
+  const ui = { providers: {}, serializers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, workspaceConfig: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputOptions: [], editors: {}, tab: null, closedTabs: [], infoItems: [], infoAnswer: null, extraCommands: [] };
   const configChange = new Emitter();
+  const extensionsChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
   ui.session = () => undefined;
   const windowState = new Emitter();
@@ -54,7 +55,7 @@ function install() {
     RelativePattern: class { constructor(base, pattern) { this.baseUri = base; this.base = base.fsPath; this.pattern = pattern; } },
     ViewColumn: { Active: -1, One: 1, Two: 2 },
     TabInputWebview: class { constructor(viewType) { this.viewType = viewType; } },
-    extensions: { getExtension: (id) => ui.extensions[id] },
+    extensions: { getExtension: (id) => ui.extensions[id], onDidChange: extensionsChange.event },
     window: {
       get state() { return { focused: ui.focused }; },
       onDidChangeWindowState: windowState.event,
@@ -72,6 +73,8 @@ function install() {
     commands: {
       registerCommand: (id, fn) => { ui.commands[id] = fn; return { dispose() {} }; },
       executeCommand: async (id, ...a) => { ui.executed.push([id, ...a]); return ui.commands[id] ? ui.commands[id](...a) : undefined; },
+      // ui.extraCommands: commands of other extensions (the root's agenticWorks.*), listed but not run here
+      getCommands: async () => [...ui.extraCommands, ...Object.keys(ui.commands)],
     },
     workspace: {
       // ui.config holds user (global) values, ui.workspaceConfig a repo's .vscode/settings.json; get() lets the workspace win, as VS Code does
@@ -96,6 +99,8 @@ function install() {
     env: { openExternal: async (u) => { ui.opened.push(u.toString()); return true; }, clipboard: { writeText: async (t) => { ui.copied.push(t); } } },
   };
   Module._load = function (request, ...rest) { return request === 'vscode' ? vscode : origLoad.call(this, request, ...rest); };
+  /** Another extension came or went: ui.extraCommands changed. */
+  ui.fireExtensionsChange = () => extensionsChange.fire();
   ui.setFocus = (f) => { ui.focused = f; windowState.fire({ focused: f }); };
   /** Makes `input` the active tab's input (null: no tab) and fires onDidChangeTabs. */
   ui.setActiveTab = (input) => {

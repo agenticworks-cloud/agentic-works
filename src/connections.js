@@ -1,0 +1,398 @@
+'use strict';
+// The host of Agentic Works: Connections (docs/notes/110-connections.md; the page is src/connectionsPage.js): one editor
+// tab at a time, kept alive while hidden and not brought back after a reload. Its rows are Get started's, for the parts
+// that are on, made from the parts' answers by src/connectionRows.js.
+//
+// It asks each part that is on through the part's request command, <prefix>.connectionState: plainly, waiting 2 s,
+// when the page is made and each time it comes to the front; with { fresh: true }, waiting 10 s, on Check all, which
+// checks the tools rows too; and plainly again each time the part's change signal (the number in <prefix>.connection)
+// goes up. A part has at most one ask out and one more waiting behind it, however often it signals, and none is asked
+// while the page is closed. A part that is on but not running (starting, or failed to), or whose command is missing,
+// throws or answers anything but { rows }, isn't running; one past the limit didn't answer in time, and what it
+// answers late is dropped (its signal brings the news through the next ask). An answer is cut to Row's fields before
+// it is kept (cleanAnswer): nothing else a part sends reaches the page. The tools rows never checked are checked when
+// the page is made.
+//
+// The page's messages are taken only for what it was sent (a GitHub account of the row it drew, a sign-in control's
+// message while its row is drawn) and a link only when it is https (call 35); a message of a sign-in flow that runs
+// (a code, Copy code & open, Cancel) is taken whenever the flow runs, so the user can always stop it. The sign-in
+// controls' go to src/signInActions.js, made with `again` (call 29), and a tools row's to Connect Your Tools' host.
+const { randomBytes } = require('node:crypto');
+const { connectionsHtml } = require('./connectionsPage');
+const { cleanAnswer, pageRows, clock } = require('./connectionRows');
+const { httpsUrl } = require('./stepDetails');
+const { SignInActions, HANDLED } = require('./signInActions');
+
+const VIEW_TYPE = 'agenticWorks.connections';
+const PLAIN_MS = 2000;
+const FRESH_MS = 10000;   // Check all's limit, for each part and for the tools
+// the parts asked, by id: the prefix of their request command and of their change signal
+const PREFIX = { agents: 'perch', jira: 'jay', teams: 'chirp', pullRequests: 'kestrel', repos: 'gannet' };
+const PART_IDS = Object.keys(PREFIX);
+const SIGNAL_OF = new Map(PART_IDS.map((id) => [`${PREFIX[id]}.connection`, id]));
+// the sign-in controls' messages (src/signInActions.js's HANDLED), by the row whose control sends them (call 35)
+const CONTROL_ROW = {
+  agents: 'claude', jiraForm: 'jira', jiraSignIn: 'jira', github: 'github', githubCopyCode: 'github', githubOpenPage: 'github',
+  githubCancel: 'github', teamsSignIn: 'teams', teamsCopyCode: 'teams', teamsCancel: 'teams',
+};
+/** The parts' change signals: context keys Agentic Works watches (src/extension.js) for this page alone. */
+const CONNECTION_KEYS = [...SIGNAL_OF.keys()];
+// a configuration change of these draws the page again: the parts' switches, Jira's site and token file, Teams' token file
+const WATCHED_SETTINGS = ['agenticWorks', 'jira', 'teams.signIn.tokenFile'];
+const TIMERS = { set: (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return t; }, clear: (t) => clearTimeout(t) };
+
+const errorMessage = (e) => (e && e.message) || String(e);
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+class Connections {
+  // `agenticWorks`: Agentic Works (src/extension.js); `now()`: the clock; `timers`: { set(fn, ms), clear(id) } (both
+  // fakes in tests)
+  constructor({ agenticWorks, vscode, log, now = Date.now, timers = TIMERS }) {
+    this.agenticWorks = agenticWorks;
+    this.vscode = vscode;
+    this.log = log;
+    this.now = now;
+    this.timers = timers;
+    this.disposed = false;
+    this.panel = null;
+    this.active = false;        // the panel was in front when VS Code last said
+    this.answers = {};          // part id → its last answer, as kept: { rows } (cleaned), or { error: 'notRunning' | 'timeout' }
+    this.slots = new Map();     // part id → { out, next }: the ask out to it, and the one waiting behind it
+    this.limits = new Set();    // the timers of what is out (the asks, the tools' check), cleared when Agentic Works stops
+    this.checkedAt = null;      // when every part was last asked: opening, coming to the front, Check all
+    this.checking = false;      // a Check all is out
+    this.pick = null;           // the row the page was opened at
+    this.pickSeq = 0;           // goes up with each open at a row: the page then selects `pick`, and opens it
+    this.drawn = [];            // the rows of the last state sent: what the page's messages may name
+    // the GitHub, Claude, Teams and Jira controls' host half (src/signInActions.js)
+    this.signIn = new SignInActions({ agenticWorks, vscode, post: (m) => this.post(m), onChange: () => this.send(), log,
+      label: 'Connections', again: true, reveal: () => this.open(), timers });
+    this.subs = [vscode.workspace.onDidChangeConfiguration((e) => {
+      if (WATCHED_SETTINGS.some((k) => e.affectsConfiguration(k))) this.changed();
+    })];
+  }
+
+  /** Opens the page, or brings it forward. `opts.row`, a row it draws, is picked: the page selects it and opens it. */
+  open(opts) {
+    if (this.disposed) return null;
+    const row = isObject(opts) && typeof opts.row === 'string' && this.rowIds().includes(opts.row) ? opts.row : null;
+    if (row) { this.pick = row; this.pickSeq += 1; }
+    if (this.panel) {
+      this.panel.reveal();
+      if (row) this.send();
+      return this.panel;
+    }
+    if (!row) this.pick = null;   // a page made with no row picks none
+    const vscode = this.vscode;
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, 'Connections', vscode.ViewColumn.Active,
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
+    this.panel = panel;
+    this.active = true;
+    this.drawn = [];
+    const subs = [
+      panel.webview.onDidReceiveMessage((m) => this.onMessage(m)),
+      panel.onDidChangeViewState(() => this.viewChanged(panel)),
+    ];
+    panel.onDidDispose(() => {
+      for (const d of subs) d.dispose();
+      if (this.panel === panel) { this.panel = null; this.active = false; this.drawn = []; }
+    });
+    panel.webview.html = connectionsHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource });
+    this.askAll();
+    this.checkNeverChecked();
+    this.signIn.readLogins();
+    return panel;
+  }
+
+  // VS Code moved the panel: back in front after another tab, every part is asked again
+  viewChanged(panel) {
+    if (panel !== this.panel) return;
+    const was = this.active;
+    this.active = !!panel.active;
+    if (this.active && !was) this.askAll();
+  }
+
+  /** A context key Agentic Works watches was set: a part's change signal asks that part again; any other (a sign-in, a
+   *  Teams code waiting) draws the page again. */
+  partChanged(key) {
+    if (this.disposed) return;
+    this.signIn.contextChanged(key);
+    const id = SIGNAL_OF.get(key);
+    if (id) this.ask(id);
+    else this.send();
+  }
+
+  /** The parts or the tools changed (a part started, stopped or failed; a tools row; a setting; GitHub's sign-in): the
+   *  answer of a part no longer running goes, a running part with none is asked, and the page is drawn again. */
+  changed() {
+    if (this.disposed) return;
+    for (const id of PART_IDS) {
+      if (!this.running(id)) delete this.answers[id];
+      else if (!this.answers[id] && !this.asking(id)) this.ask(id);
+    }
+    this.send();
+  }
+
+  /** How GitHub's sign-in went, from Agentic Works, whoever started it (see src/signInActions.js) */
+  githubDone(r) { if (!this.disposed) this.signIn.githubDone(r); }
+
+  // ---- the asks
+
+  // every part that is on, plainly (one on but not running reads so, unasked)
+  askAll() {
+    this.checkedAt = this.now();
+    for (const id of PART_IDS) this.ask(id);
+    this.send();
+  }
+
+  asking(id) { const slot = this.slots.get(id); return !!(slot && slot.out); }
+
+  // One ask out to a part at a time, and one more waiting behind it: signals while one is out make one more ask, not
+  // one each, and a fresh ask joining the one waiting makes it fresh. Resolves once the ask (or the one it joined) has
+  // ended. None while the page is closed, nor to a part not running.
+  ask(id, { fresh = false } = {}) {
+    if (!this.panel || this.disposed || !this.running(id)) return Promise.resolve();
+    let slot = this.slots.get(id);
+    if (!slot) { slot = { out: null, next: null }; this.slots.set(id, slot); }
+    if (slot.out) {
+      if (!slot.next) {
+        let done;
+        const ended = new Promise((resolve) => { done = resolve; });
+        slot.next = { fresh, ended, done };
+      } else if (fresh) slot.next.fresh = true;
+      return slot.next.ended;
+    }
+    slot.out = this.askOnce(id, fresh).then(() => {
+      slot.out = null;
+      const next = slot.next;
+      slot.next = null;
+      if (next) this.ask(id, { fresh: next.fresh }).then(next.done);
+    });
+    return slot.out;
+  }
+
+  // The part's request command, within its limit: the answer is kept cleaned; past the limit the ask ends with a
+  // timeout, and an answer after that is dropped. A command that throws, or an answer that can't be cleaned, is a part
+  // not running. Never rejects.
+  askOnce(id, fresh) {
+    const command = `${PREFIX[id]}.connectionState`;
+    return new Promise((resolve) => {
+      let timer = null;
+      let ended = false;
+      const end = (answer) => {
+        if (ended) return;
+        ended = true;
+        this.timers.clear(timer);
+        this.limits.delete(timer);
+        if (!this.disposed && this.running(id)) this.answers[id] = answer;
+        resolve();
+        this.send();
+      };
+      timer = this.timers.set(() => end({ error: 'timeout' }), fresh ? FRESH_MS : PLAIN_MS);
+      this.limits.add(timer);
+      Promise.resolve()
+        .then(() => (fresh ? this.vscode.commands.executeCommand(command, { fresh: true }) : this.vscode.commands.executeCommand(command)))
+        .then((raw) => this.cleaned(raw))
+        .then(end, (err) => {
+          if (!ended) this.log(`Connections: ${command}: ${errorMessage(err)}`);
+          end({ error: 'notRunning' });
+        });
+    });
+  }
+
+  // An answer as it is kept: its rows cut to Row's fields and sizes; anything but { rows: [...] } is a part not running
+  cleaned(raw) {
+    return isObject(raw) && Array.isArray(raw.rows) ? { rows: cleanAnswer(raw, this.now()) } : { error: 'notRunning' };
+  }
+
+  // Check all: every part asked fresh and the tools checked, each within Check all's limit. The page says it is
+  // checking until all have ended, and then is sent a state that says it no longer is, whatever happened.
+  async checkAll() {
+    if (this.checking || !this.panel) return;
+    this.checking = true;
+    this.checkedAt = this.now();
+    this.send();
+    try {
+      const asks = PART_IDS.map((id) => this.ask(id, { fresh: true }));
+      const tools = this.agenticWorks.hasTools()
+        ? this.within(Promise.resolve().then(() => this.agenticWorks.toolsNow().checkAll()), FRESH_MS)
+          .catch((err) => this.log(`Connections: the tools check failed: ${errorMessage(err)}`))
+        : null;
+      await Promise.all([...asks, tools]);
+    } catch (err) {
+      this.log(`Connections: Check all: ${errorMessage(err)}`);
+    } finally {
+      this.checking = false;
+      this.send();
+    }
+  }
+
+  // `p`, or nothing once `ms` have passed
+  within(p, ms) {
+    let timer = null;
+    const limit = new Promise((resolve) => { timer = this.timers.set(resolve, ms); });
+    this.limits.add(timer);
+    return Promise.race([p, limit]).finally(() => { this.timers.clear(timer); this.limits.delete(timer); });
+  }
+
+  // The tools rows never checked are checked when the page is made, as Get started checks them; not when it comes to
+  // the front
+  checkNeverChecked() {
+    if (!this.agenticWorks.hasTools()) return;
+    const tools = this.agenticWorks.toolsNow();
+    for (const r of tools.rows()) {
+      if (typeof r.checkedAt === 'number') continue;
+      Promise.resolve().then(() => tools.check(r.id))
+        .catch((err) => this.log(`Connections: ${r.name || r.id}: the check failed: ${errorMessage(err)}`));
+    }
+  }
+
+  // ---- state
+
+  company() { const c = this.agenticWorks.company; return c && c.ok ? c.company : null; }
+
+  // A part is on while its switch is on; one on that hasn't started yet, or failed to, isn't running, and its row says so
+  on(id) { return this.agenticWorks.parts.has(id) && this.agenticWorks.isEnabled(id); }
+  running(id) { return this.agenticWorks.parts.has(id) && this.agenticWorks.state(id) === 'on'; }
+
+  // the rows drawn, as Get started's steps: GitHub while Pull Requests or Repos is on, the tools with a company file
+  // that lists some, Codex with Claude
+  shown() {
+    const on = (id) => this.on(id);
+    return { github: on('pullRequests') || on('repos'), claude: on('agents'), tools: this.agenticWorks.hasTools(), teams: on('teams'), jira: on('jira'), codex: on('agents') };
+  }
+  rowIds() { return Object.entries(this.shown()).filter(([, shown]) => shown).map(([id]) => id); }
+
+  // the tools rows, each with its doneWhen from the company file: pageRows finds the row of a part's token file by it
+  toolRows() {
+    if (!this.agenticWorks.hasTools()) return [];
+    const doneWhen = new Map(this.company().mcpServers.map((s) => [s.id, s.connect.doneWhen]));
+    return this.agenticWorks.toolsNow().rows().map((r) => {
+      const d = doneWhen.get(r.id);
+      return { ...r, doneWhen: d ? { file: d.file } : null };
+    });
+  }
+
+  rows() {
+    const titles = {};
+    const answers = {};
+    for (const id of PART_IDS) {
+      if (!this.agenticWorks.parts.has(id)) continue;
+      titles[id] = this.agenticWorks.entry(id).part.title;
+      // a part that is off has no answer at all: the GitHub row tells from that which of its two parts is on
+      if (this.on(id)) answers[id] = this.running(id) ? this.answers[id] || { rows: [] } : { error: 'notRunning' };
+    }
+    const tools = this.toolRows();
+    // a part's token file, as the row that keeps it has it (the row signInActions finds for the setting)
+    const fileOf = (section) => {
+      const id = this.signIn.rowFor(section);
+      const t = id ? tools.find((r) => r.id === id) : null;
+      return t && t.doneWhen ? t.doneWhen.file : '';
+    };
+    return pageRows({ company: this.company(), shown: this.shown(), titles, answers, tools, tokenFiles: { teams: fileOf('teams'), jira: fileOf('jira') }, now: this.now() });
+  }
+
+  state() {
+    const c = this.company();
+    return {
+      title: (c && c.title) || 'Agentic Works',
+      checkedAt: this.checkedAt,
+      checkedText: this.checkedAt === null ? '' : `Checked ${clock(this.checkedAt, this.now())}`,
+      checking: this.checking,
+      rows: this.rows(),
+      pick: this.pick,
+      pickSeq: this.pickSeq,
+      controls: this.signIn.state(),
+      tools: this.agenticWorks.hasTools() ? this.agenticWorks.toolsNow().rows() : [],
+    };
+  }
+
+  // To the page, unless it is gone or another has replaced it
+  post(m, panel = this.panel) {
+    if (!panel || panel !== this.panel) return;
+    Promise.resolve(panel.webview.postMessage(m)).catch(() => { /* the page just closed */ });
+  }
+
+  // The state to the page; what it drew is noted, for the messages it sends back
+  send(panel = this.panel) {
+    if (this.disposed || !panel || panel !== this.panel) return;
+    try {
+      const state = this.state();
+      this.drawn = state.rows;
+      this.post({ type: 'state', state }, panel);
+    } catch (err) {
+      this.log(`Connections: the state could not be sent: ${errorMessage(err)}`);
+    }
+  }
+
+  // ---- from the page
+
+  async onMessage(m) {
+    if (!isObject(m) || typeof m.type !== 'string') return;
+    const panel = this.panel;
+    if (!this.takes(m)) return;
+    // the sign-in controls' messages are answered there, the reply going to the page they came from
+    if (await this.signIn.handle(m, (r) => this.post(r, panel))) return;
+    try {
+      switch (m.type) {
+        case 'ready': this.send(panel); break;
+        case 'checkAll': this.checkAll(); break;   // not awaited: it ends by Check all's limit, and says so to the page
+        case 'select': break;                      // the page keeps its own selection (call 36): nothing here follows it
+        case 'codexLogin':
+          if (this.drew('codex') && this.running('agents')) await this.vscode.commands.executeCommand('perch.codexLogin', { device: m.device === true });
+          break;
+        case 'githubAccount': await this.githubAccount(m); break;
+        case 'openLink': {
+          const url = httpsUrl(m.url);
+          if (url) await this.vscode.env.openExternal(this.vscode.Uri.parse(url));
+          break;
+        }
+        case 'tool':
+          if (isObject(m.message)) await this.agenticWorks.onToolsMessage(m.message, { reveal: () => this.open() });
+          break;
+        default: break;
+      }
+    } catch (err) {
+      this.log(`Connections: ${m.type}: ${errorMessage(err)}`);
+    }
+  }
+
+  drew(id) { return this.drawn.some((r) => r.id === id && r.state !== 'notRunning'); }
+
+  // A sign-in control's message is taken while the row it belongs to is drawn (call 35). One of a flow that runs is
+  // taken whenever the flow runs, drawn or not, so the user can always stop it: GitHub's Copy code & open, Open GitHub
+  // and Cancel while its sign-in runs; Teams' Copy code & open and Cancel while a Teams sign-in waits; Get a key's
+  // Cancel while a key is being fetched. Any other message is the page's own (onMessage's switch).
+  takes(m) {
+    if (!HANDLED.includes(m.type)) return true;
+    if (this.drew(CONTROL_ROW[m.type])) return true;
+    const s = this.signIn;
+    switch (m.type) {
+      case 'githubCopyCode': case 'githubOpenPage': case 'githubCancel': return s.waiting('github');
+      case 'teamsCopyCode': case 'teamsCancel': return s.waiting('teams') || s.ctx('chirp.signInCodeWaiting');
+      case 'agents': return isObject(m.request) && m.request.type === 'cancelKey' && s.waiting('key');
+      default: return false;
+    }
+  }
+
+  // An account's Sign In, for an account of the GitHub row the page was sent: gh's is Agentic Works' own sign-in, a VS
+  // Code account's Repos' (gannet.signIn)
+  async githubAccount(m) {
+    const row = this.drawn.find((r) => r.id === 'github');
+    const account = row && row.state !== 'notRunning' ? row.accounts.find((a) => a.login === m.login && a.via === m.via) : null;
+    if (!account) return;
+    if (account.via === 'gh') this.signIn.githubSignIn();
+    else if (this.running('repos')) await this.vscode.commands.executeCommand('gannet.signIn');
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.signIn.dispose();
+    for (const t of this.limits) this.timers.clear(t);
+    this.limits.clear();
+    for (const d of this.subs.splice(0)) d.dispose();
+    if (this.panel) this.panel.dispose();
+  }
+}
+
+module.exports = { Connections, CONNECTION_KEYS, VIEW_TYPE };

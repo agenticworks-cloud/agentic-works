@@ -26,14 +26,16 @@ const unref = (t) => { if (t && typeof t.unref === 'function') t.unref(); return
 class MeterHost {
   /**
    * @param {(claude: object, why: 'poll'|'backend'|'config'|'codex', codex: object) => void} onChange
-   * @param {{ program?: () => { path: string, from: string } }} [o]  the claude program the tabs run, as resolveProgram gives it
+   * @param {{ program?: () => { path: string, from: string }, now?: () => number }} [o]  the claude program the tabs run, as resolveProgram gives it; the clock
    */
-  constructor(context, onChange, { program } = {}) {
+  constructor(context, onChange, { program, now } = {}) {
     this.context = context;
     this.onChange = onChange || (() => {});
     this.meter = createMeter();
     this.limits = context.globalState.get(CACHE_KEY) || null;
     this.fetchedAt = context.globalState.get(CACHE_KEY + '.at') || null;
+    this.now = now || Date.now;
+    this.polledAt = null;              // when the last poll that asked (the usage endpoint, or the transcripts) ended, good or bad; null before any
     this.cost = null;
     this.error = null;
     this.mode = 'subscription';
@@ -160,6 +162,7 @@ class MeterHost {
     this.mode = this.resolveMode();
     if (this.mode === 'cost') {
       try { this.cost = this.meter.computeCostStats(); this.fetchedAt = Date.now(); this.error = null; } catch (_) { this.error = 'cost-scan'; }
+      this.polledAt = this.now();
       if (this.retryTimer) { clearInterval(this.retryTimer); this.retryTimer = null; }
       this.emit(why || 'poll');
       return;
@@ -167,6 +170,7 @@ class MeterHost {
     if (Date.now() < this.backoffUntil) { this.emit(why || 'poll'); return; }     // rate limited a moment ago: asking again only prolongs it
     const { limits, error, retryAfterMs } = await this.meter.fetchUsage();
     this.error = error;
+    this.polledAt = this.now();
     const stopRetry = () => { if (this.retryTimer) { clearInterval(this.retryTimer); this.retryTimer = null; } };
     if (limits) {
       this.limits = limits; this.fetchedAt = Date.now();

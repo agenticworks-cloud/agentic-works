@@ -4,7 +4,8 @@
 // writes; tests set ui.config (and ui.inspect for the scopes a value is set at) and call ui.changeConfig(keys) to fire
 // onDidChangeConfiguration, and ui.restorePanel(viewType) to have VS Code bring back a tab of that type. Webview panels
 // Agentic Works opens are in ui.panels (each with .posted, the messages sent to its page, and .receive(m), a message from the
-// page, resolving once the host's listeners have); env.openExternal goes to ui.opened, the clipboard to ui.clipboard.
+// page, resolving once the host's listeners have; made in front, active and visible, and .setActive(on) puts it in front
+// or behind another tab, firing onDidChangeViewState); env.openExternal goes to ui.opened, the clipboard to ui.clipboard.
 const Module = require('module');
 const path = require('path');
 const origLoad = Module._load;
@@ -55,8 +56,9 @@ function install() {
       createWebviewPanel: (viewType, title, column, options) => {
         const received = [];
         const disposed = new Emitter();
+        const viewState = new Emitter();
         const panel = {
-          viewType, title, column, viewColumn: column, options, disposed: false, revealed: 0, posted: [],
+          viewType, title, column, viewColumn: column, options, disposed: false, revealed: 0, posted: [], active: true, visible: true,
           webview: {
             html: '', cspSource: 'vscode-resource:',
             postMessage: async (m) => { panel.posted.push(JSON.parse(JSON.stringify(m))); return true; },
@@ -64,6 +66,9 @@ function install() {
           },
           reveal(...a) { panel.revealed++; panel.reveals = (panel.reveals || []).concat([a]); },
           onDidDispose: disposed.event,
+          onDidChangeViewState: viewState.event,
+          // in front (true), or behind another tab (false), as VS Code tells the panel's host
+          setActive(on) { panel.active = !!on; panel.visible = !!on; viewState.fire({ webviewPanel: panel }); },
           dispose() { if (panel.disposed) return; panel.disposed = true; disposed.fire(); },
           receive: (m) => Promise.all(received.map((fn) => fn(m))),
         };

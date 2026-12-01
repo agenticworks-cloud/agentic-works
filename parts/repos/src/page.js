@@ -64,7 +64,7 @@ function pageHtml({ cspSource, scriptUri, nonce }) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>${CSS}</style></head>
-<body><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub</div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" tabindex="0"></div>
+<body><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub</div><div id="conn"></div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" tabindex="0"></div>
 <script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
 }
 

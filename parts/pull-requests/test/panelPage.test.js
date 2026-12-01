@@ -288,3 +288,20 @@ test('a mergeable row is marked ready', () => {
   assert.ok(a.classList.contains('ready'));
   assert.ok(!b.classList.contains('ready'));
 });
+
+test('the link to Connections shows after the notes, only with a note and connections, and posts connections', () => {
+  const p = page();
+  const links = () => [...p.d.querySelectorAll('.conn-link')];
+  p.send(render({ notes: ['Offline, retrying'], connections: true, rows: [row()] }));
+  assert.strictEqual(links().length, 1);
+  assert.strictEqual(links()[0].textContent, 'All connections…');
+  const kids = [...p.d.querySelector('.root').children];
+  assert.ok(kids[0].classList.contains('note'));
+  assert.strictEqual(kids[1], links()[0], 'right after the notes');
+  links()[0].click();
+  assert.deepStrictEqual(p.posted[p.posted.length - 1], { type: 'connections' });
+  p.send(render({ notes: [], connections: true, rows: [row()] }));
+  assert.strictEqual(links().length, 0, 'no note, no link');
+  p.send(render({ notes: ['Offline, retrying'], connections: false, rows: [row()] }));
+  assert.strictEqual(links().length, 0, 'no Connections page, no link');
+});

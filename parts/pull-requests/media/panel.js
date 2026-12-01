@@ -4,7 +4,7 @@
   const vscode = acquireVsCodeApi();
   const d = document;
   const SEEN_MS = 4000;
-  let state = { visible: true, notes: [], multiAccount: false, rows: [] };
+  let state = { visible: true, notes: [], connections: false, multiAccount: false, rows: [] };
   let selectedUrl = null;
   let showHidden = false; // page-local: draw hidden rows, dimmed
   const timers = new Map(); // url -> pending "seen" timer
@@ -49,6 +49,7 @@
     const nodes = [];
     const list = shown();
     for (const n of state.notes) nodes.push(el('div', 'note', n));
+    if (state.connections && state.notes.length) nodes.push(link('conn-link', 'All connections…', () => post('connections')));
     if (!list.length) nodes.push(el('div', 'empty', 'No open pull requests.'));
     for (const r of list) {
       const line = el('div', 'row' + (r.ready ? ' ready' : '') + (r.highlight ? ' fresh' : '') + (r.hidden ? ' hidden' : '') + (r.url === selectedUrl ? ' selected' : ''));
@@ -85,7 +86,7 @@
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (!m || m.type !== 'render') return;
-    state = { visible: !!m.visible, notes: m.notes || [], multiAccount: !!m.multiAccount, rows: m.rows || [] };
+    state = { visible: !!m.visible, notes: m.notes || [], connections: !!m.connections, multiAccount: !!m.multiAccount, rows: m.rows || [] };
     if (selectedUrl && !shown().some((r) => r.url === selectedUrl)) selectedUrl = null;
     render();
   });

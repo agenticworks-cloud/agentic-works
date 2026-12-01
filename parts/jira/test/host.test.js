@@ -1990,3 +1990,198 @@ test('the tree: pages with no children show as leaves once the tree has loaded, 
   conf = lastState(h.view).conf;
   assert.deepStrictEqual([conf.items['1201'].childrenLoaded, conf.items['1202'].childrenLoaded], [true, false], 'the same after expanding a branch');
 });
+
+// ---- the connection's answer for Agentic Works' Connections page (note 110)
+const LEE = { accountId: 'acc-lee', displayName: 'Lee Acme', emailAddress: 'lee@acme.example' };
+const ACME = 'https://acme.atlassian.net';
+const connKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'jay.connection').map((c) => c[2]);
+const ask = async (opts) => (await ui.commands['jay.connectionState'](opts)).rows[0];
+const startLee = (o = {}) => start({ ...o, world: { me: LEE, ...o.world }, config: { 'jira.site': ACME, ...o.config } });
+
+test('connectionState answers connected, with the account and site', async () => {
+  startLee(); await settle();
+  const answer = await ui.commands['jay.connectionState']();
+  assert.strictEqual(answer.rows.length, 1);
+  const row = answer.rows[0];
+  assert.deepStrictEqual(Object.keys(row).sort(), ['asOf', 'id', 'since', 'state', 'who']);
+  assert.deepStrictEqual([row.id, row.state, row.who], ['jira', 'connected', 'lee@acme.example on acme.atlassian.net']);
+  assert.strictEqual(typeof row.since, 'number');
+  assert.strictEqual(typeof row.asOf, 'number');
+});
+
+test('connectionState: signed out says why, and after Sign Out says it was the view', async () => {
+  startLee({ signedOut: true }); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.reason], ['signedOut', 'Sign in to Jira']);
+  assert.strictEqual(row.stopped, 'The Jira and Confluence views, and the tickets and pages open in tabs.');
+  assert.strictEqual(row.who, undefined);
+  ext.deactivate(); running.length = 0;
+  startLee(); await settle();
+  await ui.commands['jay.signOut'](); await settle();
+  const out = await ask();
+  assert.deepStrictEqual([out.state, out.reason], ['signedOut', 'Signed out from the Jira view.']);
+});
+
+test('connectionState: a rejected token answers signedOut with the view\'s text', async () => {
+  startLee({ world: { reject: true } }); await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'signedOut');
+  assert.strictEqual(row.reason, lastState(running[0].view).error);
+  assert.ok(row.reason);
+});
+
+test('connectionState: offline, then back', async () => {
+  const h = startLee(); await settle();
+  h.world.offline = true;
+  h.clock.t += 1000;
+  await ui.commands['jay.refresh'](); await settle();
+  const off = await ask();
+  assert.deepStrictEqual([off.state, off.reason, typeof off.since], ['offline', 'Offline, retrying', 'number']);
+  assert.strictEqual(off.stopped, 'The Jira and Confluence views, and the tickets and pages open in tabs.');
+  delete h.world.offline;
+  h.clock.t += 1000;
+  h.timers.fire(); await settle();
+  const back = await ask();
+  assert.strictEqual(back.state, 'connected');
+  assert.ok(back.since > off.since, 'since is when the new state began');
+});
+
+test('connectionState: throttling answers throttled', async () => {
+  const h = startLee({ world: { fail: (p) => (p === '/rest/api/3/search/jql' ? new Response('{}', { status: 429 }) : undefined) } });
+  await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.reason], ['throttled', 'Jira is throttling, retrying']);
+  assert.strictEqual(h.api.state.running, true);
+});
+
+test("connectionState: Confluence's note rides along as notes", async () => {
+  startLee({ confluence: true, world: { wikiFail: (p) => (p === '/api/v2/spaces' ? new Response('{}', { status: 403 }) : null) } });
+  await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'connected');
+  assert.deepStrictEqual(row.notes, ["Confluence isn't available with this sign-in"]);
+});
+
+test('jay.connection rises when the answer changes, and only then', async () => {
+  const h = startLee(); await settle();
+  h.clock.t += 1000;
+  ui.executed.length = 0;
+  await ask(); await ask(); await settle();
+  assert.deepStrictEqual(connKey(), [], 'asking changes nothing');
+  await ui.commands['jay.refresh'](); await settle();
+  assert.strictEqual(connKey().length, 1, 'a good poll moved asOf: one rise');
+  assert.strictEqual(typeof connKey()[0], 'number');
+  await ask(); await settle();
+  assert.strictEqual(connKey().length, 1, 'an unchanged answer: no rise');
+  h.clock.t += 1000; await ui.commands['jay.refresh'](); await settle();
+  const k = connKey();
+  assert.strictEqual(k.length, 2);
+  assert.ok(k[1] > k[0], 'the number rises');
+});
+
+test('connectionState fresh asks Jira once with myself, and waits for it', async () => {
+  const g = gate();
+  const h = startLee({ world: { hold: {} } }); await settle();
+  const me = () => h.fetch.calls.filter((c) => c.url.endsWith('/rest/api/3/myself')).length;
+  const before = me();
+  h.world.hold['/rest/api/3/myself'] = g.p;
+  let answered = false;
+  const asked = ask({ fresh: true }).then((r) => { answered = true; return r; });
+  await settle();
+  assert.strictEqual(me(), before + 1, 'one request to Jira');
+  assert.strictEqual(answered, false, 'waited for');
+  g.release();
+  const row = await asked;
+  assert.strictEqual(me(), before + 1);
+  assert.strictEqual(row.state, 'connected');
+});
+
+test("connectionState fresh gives up after 8 s, below the root's 10 s", async (tt) => {
+  const g = gate();
+  const h = startLee(); await settle();
+  h.world.hold = { '/rest/api/3/myself': g.p };
+  const realSet = global.setTimeout; const waits = [];
+  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...a); };
+  tt.after(() => { global.setTimeout = realSet; g.release(); });
+  const row = await ask({ fresh: true });
+  global.setTimeout = realSet;
+  assert.ok(waits.includes(8000), 'an 8 s limit');
+  assert.strictEqual(row.state, 'connected');
+});
+
+test("after the view's Sign Out, fresh asks nothing and stays signed out", async () => {
+  const h = startLee(); await settle();
+  await ui.commands['jay.signOut'](); await settle();
+  const n = h.fetch.calls.length;
+  const row = await ask({ fresh: true });
+  assert.deepStrictEqual([row.state, row.reason], ['signedOut', 'Signed out from the Jira view.']);
+  assert.strictEqual(h.fetch.calls.length, n, 'nothing asked');
+  assert.strictEqual((await ask({ fresh: true })).state, 'signedOut');
+});
+
+test("jay.refresh { signIn: true } (the Connections page's Sign In) clears a Sign Out made in the view, so the token file brings Jira back; a plain refresh keeps it", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tfo-'));
+  const file = tokenFile(home, EXPIRED());
+  const h = start({ home, config: { 'jira.signIn.tokenFile': file } });
+  await settle();
+  assert.strictEqual(lastState(h.view).error, 'Sign in again with the tool that writes the token file');
+  await ui.commands['jay.signOut'](); await settle();
+  assert.strictEqual((await ask()).reason, 'Signed out from the Jira view.');
+  // the view's own Refresh, then the tool writes a good file: the Sign Out stands
+  await ui.commands['jay.refresh'](); await settle();
+  rewrite(file, JWT({ sub: 'fresh' }));
+  ui.watchers.at(-1).changed.fire({}); h.timers.fire(); await settle();
+  assert.deepStrictEqual([(await ask()).reason, lastState(h.view).signedIn, h.gs.get('jay.signedOut')], ['Signed out from the Jira view.', false, true], 'a plain refresh keeps the Sign Out');
+  // the page's Sign In, before the tool has written a good file: the Sign Out goes, and the file is heeded again
+  rewrite(file, EXPIRED(), 10000);
+  await ui.commands['jay.refresh']({ signIn: true }); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.reason, h.gs.get('jay.signedOut')], ['signedOut', 'Sign in again with the tool that writes the token file', undefined], "the file's word, not the view's Sign Out");
+  assert.deepStrictEqual(h.timers.delays(), [30000], 'the file is checked again');
+  rewrite(file, JWT({ sub: 'fresh' }), 15000);
+  ui.watchers.at(-1).changed.fire({}); await settle();
+  assert.deepStrictEqual([lastState(h.view).signedIn, (await ask()).state], [true, 'connected'], 'the tool wrote its file: Jira is back');
+});
+
+test('a plain ask with an old asOf kicks the pollers without waiting', async () => {
+  const h = startLee(); await settle();
+  const polls = () => h.fetch.calls.filter((c) => c.url.endsWith('/search/jql')).length;
+  const before = polls();
+  await ask(); await settle();
+  assert.strictEqual(polls(), before, 'a recent asOf: no poll');
+  h.clock.t += 61000;
+  const g = gate();
+  h.world.gate = g.p;
+  const row = await ask(); await settle();
+  assert.ok(polls() > before, 'a poll was kicked');
+  assert.strictEqual(row.state, 'connected', 'and the answer did not wait for it');
+  g.release();
+});
+
+test('the connection answer holds no token', async () => {
+  startLee(); await settle();
+  const text = JSON.stringify(await ui.commands['jay.connectionState']({ fresh: true }));
+  assert.ok(!text.includes('tok-api'), 'no token');
+});
+
+// ---- the Connections page (note 110): the views link to it
+const ROOT = ['agenticWorks.connections'];
+const rootThere = (cmds = ROOT) => { ui.extraCommands = cmds; ui.fireExtensionsChange(); };
+test.afterEach(() => { ui.extraCommands = []; ui.fireExtensionsChange(); });
+
+test('the view knows whether the root has a Connections page', async () => {
+  rootThere();
+  const h = startLee(); await settle();
+  assert.strictEqual(lastState(h.view).connections, true);
+  ui.extraCommands = []; ui.fireExtensionsChange(); await settle();
+  assert.strictEqual(lastState(h.view).connections, false, 'cleared when extensions change');
+});
+
+test("the view's connections message opens the page at the Jira row", async () => {
+  rootThere();
+  const h = startLee(); await settle();
+  ui.executed.length = 0;
+  h.view.webview._receive({ type: 'connections' });
+  await settle();
+  assert.deepStrictEqual(ui.executed, [['agenticWorks.connections', { row: 'jira' }]]);
+});

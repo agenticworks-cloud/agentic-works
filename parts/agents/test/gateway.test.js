@@ -150,8 +150,11 @@ try {
     assert.deepStrictEqual(await G.checkGatewayKey(vars, { fetch: answer(403, 'nope') }), { result: 'refused', message: '' }, 'a 403 with no reason');
     const echo = { error: { message: 'Authentication Error, bad key sk-secret-1' } };
     assert.ok(!(await G.checkGatewayKey(vars, { fetch: answer(401, echo) })).message.includes('sk-secret-1'), 'the key never comes back in the reason');
-    assert.deepStrictEqual(await G.checkGatewayKey(vars, { fetch: answer(502, {}) }), { result: 'unreachable', message: '' }, 'a gateway error is not a refusal');
-    assert.deepStrictEqual(await G.checkGatewayKey(vars, { fetch: async () => { throw new Error('down'); } }), { result: 'unreachable', message: '' }, 'no network');
+    assert.deepStrictEqual(await G.checkGatewayKey(vars, { fetch: answer(502, {}) }), { result: 'unreachable', message: '', status: 502 }, 'a gateway error is not a refusal, and says what the gateway answered');
+    assert.deepStrictEqual(await G.checkGatewayKey(vars, { fetch: answer(404, {}) }), { result: 'unreachable', message: '', status: 404 });
+    assert.deepStrictEqual(await G.checkGatewayKey(vars, { fetch: async () => { throw new Error('down'); } }), { result: 'unreachable', message: '' }, 'no network: no status');
+    const never = (url, init) => new Promise((resolve, reject) => { init.signal.addEventListener('abort', () => reject(new Error('aborted'))); });
+    assert.deepStrictEqual(await G.checkGatewayKey(vars, { fetch: never, timeoutMs: 5 }), { result: 'unreachable', message: '' }, 'no answer in time: no status');
     assert.deepStrictEqual(await G.checkGatewayKey({ ANTHROPIC_BASE_URL: 'u' }, { fetch: answer(200, {}) }), { result: 'unreachable', message: '' }, 'no key: nothing to check');
   })().catch((e) => { console.error(e); process.exitCode = 1; });
 

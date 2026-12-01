@@ -6,7 +6,7 @@ const { createAccounts, defaultRun } = require('./accounts');
 const { createClient } = require('./github');
 const { createTracker } = require('./tracker');
 const { createSync } = require('./sync');
-const { createPoller, pickInterval } = require('./poller');
+const { createPoller, pickInterval, THROTTLE_NOTE, OFFLINE_NOTE, IDLE_MS } = require('./poller');
 const { createHandoff } = require('./handoff');
 const { createMerger } = require('./merge');
 const { createLocalOrigins } = require('./origins');
@@ -16,6 +16,11 @@ const { createRepoView } = require('./repoView');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 
 let current = null;
+
+const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for a round: below the root's 10 s (note 110, call 47)
+const STOPPED = 'The Pull Requests list.';
+// the row's words are plain text on the Connections page (the panel's own notes keep theirs: accounts.js, sync.js)
+const NO_GH = 'Sign in with gh auth login';
 
 function activate(context, deps = {}) {
   const now = deps.now || Date.now;
@@ -45,17 +50,82 @@ function activate(context, deps = {}) {
     onRound: ({ login, count, cost }) => log(`${new Date(now()).toISOString()} ${login}: ${count} PRs, cost ${cost}`),
   });
 
+  // The connection's answer for Agentic Works' Connections page (note 110): when its state began, and when a round last ended,
+  // good or bad. kestrel.connection is a number raised whenever the answer's JSON differs from the last raised.
+  const conn = { state: 'unchecked', since: now(), asOf: null, raisedFor: '', number: 0, queued: false, waiters: [], pollNote: null };
+  function connectionRow() {
+    const st = sync.status();
+    const accountRows = st.logins.map((login) => (st.expired.has(login)
+      ? { login, via: 'gh', state: 'signedOut', reason: `${login}: gh login expired, run gh auth login` }
+      : { login, via: 'gh', state: 'connected' }));
+    const note = conn.pollNote;
+    let state = 'unchecked', reason;
+    if (st.noGh) { state = 'signedOut'; reason = NO_GH; }
+    else if (note === OFFLINE_NOTE) { state = 'offline'; reason = note; }
+    else if (note === THROTTLE_NOTE || (note && note.startsWith('GitHub rate limit'))) { state = 'throttled'; reason = note; }
+    else if (conn.asOf !== null && accountRows.length) {
+      if (accountRows.every((a) => a.state === 'signedOut')) { state = 'signedOut'; reason = accountRows[0].reason; } else state = 'connected';
+    }
+    if (state !== conn.state) { conn.state = state; conn.since = now(); }
+    const row = { id: 'github', state };
+    if (accountRows.length) { row.who = accountRows.map((a) => a.login).join(', '); row.accounts = accountRows; }
+    if (reason) row.reason = reason;
+    if (state !== 'connected' && state !== 'unchecked') row.stopped = STOPPED;
+    row.since = conn.since;
+    if (conn.asOf !== null) row.asOf = conn.asOf;
+    return row;
+  }
+  // asked after every change of what the row is made of; one raise for the changes of one tick
+  function signalConnection() {
+    if (conn.queued) return;
+    conn.queued = true;
+    Promise.resolve().then(() => {
+      conn.queued = false;
+      const json = JSON.stringify(connectionRow());
+      if (json === conn.raisedFor) return;
+      conn.raisedFor = json;
+      return vscode.commands.executeCommand('setContext', 'kestrel.connection', ++conn.number);
+    }).catch(() => { /* an older VS Code */ });
+  }
+  // A round ended, good or bad. The poller notes its failure just after run settles, so this waits one macrotask.
+  const roundEnded = () => {
+    conn.asOf = now();
+    signalConnection();
+    const waiting = conn.waiters.splice(0);
+    for (const fn of waiting) fn();
+  };
+  const runRound = async () => { try { await sync.run(); } finally { setImmediate(roundEnded); } };
+  tracker.onChange(signalConnection);
+
   const poller = createPoller({
-    run: sync.run,
+    run: runRound,
     interval: () => pickInterval({ focused: vscode.window.state.focused, anyRunning: tracker.anyRunning(), fastUntil: sync.fastUntil(), now: now() }),
     timers: deps.timers,
     now,
-    onNote: (text) => { try { tracker.setPollNote(text); } catch (e) { log(`note failed: ${describe(e)}`); } },
+    onNote: (text) => { conn.pollNote = text || null; try { tracker.setPollNote(text); } catch (e) { log(`note failed: ${describe(e)}`); } },
     onError: (e) => { try { log(`${new Date(now()).toISOString()} error: ${describe(e)}`); } catch (_) { /* never stall the poller */ } },
   });
 
   const handoff = createHandoff(vscode);
   let panel = null;
+  // whether the root has the Connections page; the command set is handoff's cached one, cleared when extensions change
+  const showConnectionsLink = () => handoff.has('agenticWorks.connections').then((has) => { panel.connections = has; panel.render(); });
+  /** The answer to kestrel.connectionState: { fresh: true } runs a round first (up to 8 s); a plain ask answers from the last
+   *  round, and kicks the poller (not waited for) when that is older than its poll. Never throws. */
+  async function connectionState(opts) {
+    try {
+      if (opts && opts.fresh === true) {
+        sync.relist();
+        if (!poller.holding()) {   // a hold (GitHub throttling, offline, a rate limit) runs no round: answer from the last one
+          let timer;
+          const ended = new Promise((r) => { conn.waiters.push(r); });
+          poller.kick();
+          await Promise.race([ended, new Promise((r) => { timer = setTimeout(r, FRESH_MS); })]).finally(() => clearTimeout(timer));
+        }
+      } else if (conn.asOf === null || now() - conn.asOf > IDLE_MS) poller.kick();
+    } catch (e) { log(describe(e)); }
+    try { return { rows: [connectionRow()] }; } catch (e) { log(describe(e)); return { rows: [{ id: 'github', state: 'unchecked' }] }; }
+  }
   const merger = createMerger({
     vscode, client, tokenFor: sync.tokenFor, tracker, pollNow: () => poller.kick(),
     preferred: () => cfg().get('mergeMethod', 'squash'),
@@ -78,6 +148,9 @@ function activate(context, deps = {}) {
   context.subscriptions.push(
     out,
     vscode.window.registerWebviewViewProvider('kestrel.prs', panel),
+    // for the Connections page in Agentic Works: one row, never throwing; { fresh: true } runs a round first
+    vscode.commands.registerCommand('kestrel.connectionState', (opts) => connectionState(opts)),
+    vscode.extensions.onDidChange(() => { showConnectionsLink().catch((e) => log(describe(e))); }),
     vscode.commands.registerCommand('kestrel.refresh', () => { sync.relist(); sync.fast(); poller.kick(); }),
     vscode.commands.registerCommand('kestrel.watch', (url) => { if (sync.watch(url)) poller.kick(); }),
     // A repo's tab asks these (note 106): internal, as perch.insertText is, so not in package.json.
@@ -91,6 +164,7 @@ function activate(context, deps = {}) {
     { dispose: () => poller.stop() },
   );
 
+  showConnectionsLink().catch((e) => log(describe(e)));
   poller.start();
   current = { tracker, sync, poller, panel, merger, setSignedIn };
   return current;

@@ -13,6 +13,7 @@ class PanelProvider {
     this.merger = merger;
     this.origins = origins;   // this machine's chat per PR, looked up in the background (design 101, "Where a PR was made")
     this.view = null;
+    this.connections = false;   // the root has the Connections page, so the note may link to it
     tracker.onChange(() => this.render());
   }
 
@@ -37,6 +38,10 @@ class PanelProvider {
   onMessage(m) {
     if (!m || typeof m.type !== 'string') return;
     if (m.type === 'ready') { this.render(); return; }
+    if (m.type === 'connections') {
+      Promise.resolve(this.vscode.commands.executeCommand('agenticWorks.connections', { row: 'github' })).catch(() => { /* the page is not there */ });
+      return;
+    }
     if (m.type === 'hide' || m.type === 'unhide') {
       if (typeof m.url === 'string') this.tracker[m.type](m.url);
       return;
@@ -134,6 +139,7 @@ class PanelProvider {
       type: 'render',
       visible: !!view.visible,
       notes: this.tracker.notes(),
+      connections: this.connections,
       multiAccount: accounts.size > 1,
       rows: rows.map((r) => this.renderRow(r)),
     });

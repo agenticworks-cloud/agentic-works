@@ -31,7 +31,13 @@ const { carryOverSettings, settingKeys } = require('./settingsCarryOver.js');
 
 const PENDING = 'gannet.pending';
 
-async function activateWith(context, { run = runProcess, fetch = globalThis.fetch, home = os.homedir(), startServer = startTokenServer, extraDirectories = W.platformDirectories(process.platform) } = {}) {
+const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for a read of the accounts: below the root's 10 s (note 110, call 47)
+const STOPPED = "Repos' GitHub rows.";
+const NO_ACCOUNT = 'No GitHub account in gh or VS Code.';
+// the worst state first, as the page's marks go: ✗ signedOut, refused, unreachable; ! throttled; ✓ connected
+const WORST = ['signedOut', 'refused', 'unreachable', 'throttled', 'connected'];
+
+async function activateWith(context, { run = runProcess, fetch = globalThis.fetch, home = os.homedir(), startServer = startTokenServer, extraDirectories = W.platformDirectories(process.platform), now = Date.now } = {}) {
   const store = context.globalStorageUri.fsPath;
   // Gannet's settings became repos.*: each one set is copied over once (the old ones stay)
   carryOverSettings(vscode, context.globalState, { from: 'gannet', to: 'repos', keys: settingKeys(require('../package.json'), 'repos'), log: () => {} }).catch(() => {});
@@ -105,10 +111,67 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const checkout = createCheckout({ run, local, accounts, helperCommand, home });
 
   const newFolders = createNewFolders({ memento: machine });
-  const tree = new GannetTree({ vscode, accounts, clientFor, recent, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []) });
+  // The connection's answer for the Connections page (note 110): the accounts as last read, and the errors the tree met
+  // with them. gannet.connection is a number raised whenever the answer's JSON differs from the last raised.
+  const out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Repos') : null;
+  const log = (e) => { try { if (out) out.appendLine(`${(e && e.message) || e}`); } catch (_) { /* the channel is gone */ } };
+  const conn = { accounts: null, asOf: null, state: 'unchecked', since: now(), raisedFor: '', number: 0, queued: false };
+  let tree = null, sidebar = null;
+  function connectionRow() {
+    const accountRows = (conn.accounts || []).map((a) => {
+      const p = tree && tree.problems.get(a.login);
+      return p ? { login: a.login, via: a.source, state: p.state, reason: p.reason } : { login: a.login, via: a.source, state: 'connected' };
+    });
+    let state = 'unchecked', reason;
+    if (conn.accounts !== null) {
+      if (!accountRows.length) { state = 'signedOut'; reason = NO_ACCOUNT; } else {
+        const worst = accountRows.reduce((w, a) => (WORST.indexOf(a.state) < WORST.indexOf(w.state) ? a : w));
+        state = worst.state; reason = worst.reason;
+      }
+    }
+    if (state !== conn.state) { conn.state = state; conn.since = now(); }
+    const row = { id: 'github', state };
+    if (accountRows.length) { row.who = accountRows.map((a) => a.login).join(', '); row.accounts = accountRows; }
+    if (reason) row.reason = reason;
+    if (state !== 'connected' && state !== 'unchecked') row.stopped = STOPPED;
+    row.since = conn.since;
+    if (conn.asOf !== null) row.asOf = conn.asOf;
+    return row;
+  }
+  // asked after every change of what the row is made of; one raise for the changes of one tick
+  function signalConnection() {
+    if (conn.queued) return;
+    conn.queued = true;
+    Promise.resolve().then(async () => {
+      conn.queued = false;
+      const json = JSON.stringify(connectionRow());
+      if (json === conn.raisedFor) return;
+      conn.raisedFor = json;
+      await vscode.commands.executeCommand('setContext', 'gannet.connection', ++conn.number);
+      if (sidebar) await sidebar.update();   // the link in the GitHub section shows, or goes
+    }).catch((e) => log(e));
+  }
+  const noteAccounts = (list) => { conn.accounts = list; conn.asOf = now(); signalConnection(); };
+  /** The accounts read again; the tree's errors stay as they are until it reads them again. */
+  const readAccounts = async () => { noteAccounts(await accounts.list()); };
+  /** The answer to gannet.connectionState: { fresh: true } reads the accounts again, up to 8 s; a plain ask answers from the
+   *  last read, and reads once if there was none. Never throws. */
+  async function connectionState(opts) {
+    try {
+      if ((opts && opts.fresh === true) || conn.accounts === null) {
+        let timer;
+        await Promise.race([readAccounts(), new Promise((r) => { timer = setTimeout(r, FRESH_MS); })]).finally(() => clearTimeout(timer));
+      }
+      return { rows: [connectionRow()] };
+    } catch (e) { log(e); return { rows: [{ id: 'github', state: 'unchecked' }] }; }
+  }
+  const lost = () => { const r = connectionRow(); return r.state !== 'connected' && r.state !== 'unchecked'; };
+
+  tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []) });
   const gfs = new GannetFs({ vscode, clientFor, accounts });
-  const sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name) });
+  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), lost });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
+  if (out) context.subscriptions.push(out);
   state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar, panels };
 
   const inWorkspace = (p) => (vscode.workspace.workspaceFolders || []).some((f) => f.uri.fsPath === p);
@@ -377,7 +440,9 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     vscode.workspace.registerFileSystemProvider('gannet', gfs, { isReadonly: true, isCaseSensitive: true }),
     // a command run from a row's right-click menu gets the row's context; it names the node
     ...Object.entries(commands).map(([id, fn]) => vscode.commands.registerCommand(id, NODE_COMMANDS.has(id) ? (arg, ...rest) => fn(sidebar.resolve(arg) || arg, ...rest) : fn)),
-    accounts.onDidChange(() => tree.redraw()),
+    accounts.onDidChange(() => { tree.redraw(); readAccounts().catch((e) => log(e)); }),
+    // for the Connections page in Agentic Works: one row, never throwing; not in the manifest, so not in the palette
+    vscode.commands.registerCommand('gannet.connectionState', (opts) => connectionState(opts)),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('repos')) refreshAll(); }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => sidebar.refreshWorkspaces()),
     { dispose: () => { if (server) server.close(); } },

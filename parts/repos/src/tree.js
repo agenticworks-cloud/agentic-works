@@ -38,7 +38,10 @@ const checkoutLine = (c) => [c.path, branchOf(c.path), c.login && `pushes as ${c
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();   // GitHub names ignore case
 
 class GannetTree {
-  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null }) {
+  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null, onAccounts = () => {}, onProblem = () => {} }) {
+    this.onAccounts = onAccounts;   // the accounts as the last read listed them, after each read of the owners
+    this.onProblem = onProblem;     // an account's error was shown, or went
+    this.problems = new Map();      // login -> { state, reason } of the account's last error (note 110); not cleared by a redraw
     this.hiddenOwners = hiddenOwners;
     this.hiddenAccounts = hiddenAccounts;
     this.newFolders = newFolders;
@@ -116,10 +119,12 @@ class GannetTree {
   /** One node per owner each account reaches: its login, its organizations, and the owners of its repos. */
   async owners() {
     const out = [];
-    for (const account of await this.accounts.list()) {
+    const list = await this.accounts.list();
+    for (const account of list) {
       const { login } = account;
       let error = null, pushed = [], orgs = [];
       try { pushed = await this.pushedOf(login); orgs = await this.orgsOf(login); } catch (e) { error = e; }
+      this.noteProblem(login, error, login);
       const found = new Map();   // lowercased -> { owner, org }
       const add = (owner, org = false) => {
         if (!owner) return;
@@ -140,8 +145,23 @@ class GannetTree {
         out.push({ kind: 'owner', account, owner, own, org: org && !own, hasOrgs: orgs.length > 0, error: own ? error : null });
       }
     }
+    this.onAccounts(list);
     return out.sort((a, b) => byName(a.owner, b.owner) || byName(a.account.login, b.account.login));
   }
+
+  /** An account's state for the Connections page, from an error GitHub gave it (null: none, it is fine again). */
+  noteProblem(login, error, owner) {
+    const had = this.problems.get(login);
+    if (!error) { if (had) { this.problems.delete(login); this.onProblem(); } return; }
+    let p;
+    if (error.kind === 'auth') p = { state: 'signedOut', reason: 'Signed out' };
+    else if (error.kind === 'sso') p = { state: 'refused', reason: `${owner || 'An organization'} needs SSO authorization` };
+    else if (error.kind === 'rate') p = { state: 'throttled', reason: this.rateLabel(error) };
+    else { const m = (error && error.message) || String(error); p = { state: 'unreachable', reason: /^Could not reach GitHub/.test(m) ? m : `Could not reach GitHub: ${m}` }; }
+    if (!had || had.state !== p.state || had.reason !== p.reason) { this.problems.set(login, p); this.onProblem(); }
+  }
+
+  rateLabel(e) { const t = e.retryAt; return t ? `Rate limited — try again at ${pad(t.getHours())}:${pad(t.getMinutes())}` : 'Rate limited — try again later'; }
 
   /** What Hide Owner and Hide Account left out, as set, so each can be shown again. */
   hiddenList() {
@@ -231,13 +251,17 @@ class GannetTree {
   errorNode(e, node) {
     const account = node && node.account;
     const n = { kind: 'error', error: e, account };
+    const owner = node && ((node.repo && node.repo.owner) || (node.owner !== undefined && !node.own && node.owner));
+    // one repo's or folder's error stays on its node; it marks the account only when the account itself is in question:
+    // signed out, SSO, rate limited, or GitHub not reached at all (status 0)
+    if (account && e && (['auth', 'sso', 'rate'].includes(e.kind) || (e.kind === 'other' && e.status === 0))) this.noteProblem(account.login, e, owner);
     if (e && e.kind === 'auth') {
       if (account && this.accounts.forget) this.accounts.forget(account.login);   // read afresh next time
       n.label = 'Signed out';
       return n;
     }
     if (e && e.kind === 'sso') { n.label = `${(node && ((node.repo && node.repo.owner) || (node.owner !== undefined && !node.own && node.owner))) || 'An organization'} needs SSO authorization`; return n; }
-    if (e && e.kind === 'rate') { const t = e.retryAt; n.label = t ? `Rate limited — try again at ${pad(t.getHours())}:${pad(t.getMinutes())}` : 'Rate limited — try again later'; return n; }
+    if (e && e.kind === 'rate') { n.label = this.rateLabel(e); return n; }
     n.label = (e && e.message) || String(e);
     return n;
   }
