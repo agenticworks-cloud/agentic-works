@@ -76,11 +76,13 @@ function prChatSpec({ repo, number, title, url, origin, dir }) {
   const ref = `${repo}#${number}`;
   const pr = { url };
   if (origin) for (const k of ['session', 'cwd', 'transcript']) if (origin[k]) pr[k] = origin[k];
+  const named = title ? `${ref} ${title}` : ref;
   const spec = {
-    key: `pr:${ref}`,
+    // GitHub and the Repos tab may spell the repo differently, and the Agents part compares keys exactly
+    key: `pr:${repo.toLowerCase()}#${number}`,
     name: `PR-${number}`,
-    tooltip: `${ref} ${title}`,
-    prompt: `This chat is about ${ref} ${title}. Read only its newest review, comment or check and tell me in one line where it stands now. If nothing is new since you last looked, say so in one line.`,
+    tooltip: named,
+    prompt: `This chat is about ${named}. Read only its newest review, comment or check and tell me in one line where it stands now. If nothing is new since you last looked, say so in one line.`,
     pr,
   };
   if (dir) spec.dir = dir;

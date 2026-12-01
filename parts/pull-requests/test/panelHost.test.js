@@ -253,8 +253,11 @@ test('rows carry ready and where the PR was made; with no repo tab a click opens
 
   view.webview._receive({ type: 'pull', url: U(1) });
   await new Promise((r) => setImmediate(r));
-  assert.strictEqual(opened[0].key, 'pr:acme/widgets#1');
-  assert.deepStrictEqual(opened[0].pr, { url: U(1), session: 'sess-rec-1', cwd: '/home/dev/widgets', transcript: '/t/rec.jsonl' });
+  assert.deepStrictEqual(opened[0], {
+    key: 'pr:acme/widgets#1', name: 'PR-1', tooltip: 'acme/widgets#1 Change 1',
+    prompt: 'This chat is about acme/widgets#1 Change 1. Read only its newest review, comment or check and tell me in one line where it stands now. If nothing is new since you last looked, say so in one line.',
+    pr: { url: U(1), session: 'sess-rec-1', cwd: '/home/dev/widgets', transcript: '/t/rec.jsonl' },
+  });
   assert.deepStrictEqual(ui.opened, [], 'the chat opened: no browser');
   answer = { result: 'none' };
   view.webview._receive({ type: 'pull', url: U(2) });

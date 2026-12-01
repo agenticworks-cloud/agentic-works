@@ -2,7 +2,7 @@
 // Hand-off to the agent (design 101, "Handing a prompt to the agent").
 const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
-const { createHandoff } = require('../src/handoff');
+const { createHandoff, prChatSpec } = require('../src/handoff');
 
 test('hand-off to perch when perch.insertText accepts it', async () => {
   const { vscode, ui } = install();
@@ -136,4 +136,15 @@ test('openItemChat is none without the command, or when it fails or answers oddl
   c.ui.extraCommands = ['perch.openItemChat'];
   c.ui.extraHandlers['perch.openItemChat'] = () => undefined;
   assert.deepStrictEqual(await createHandoff(c.vscode).openItemChat({ key: 'k' }), { result: 'none' });
+});
+
+test('prChatSpec: the key ignores the repo\'s spelling, an empty title leaves no stray space', () => {
+  const base = { number: 7, title: 'Fix it', url: 'u' };
+  const a = prChatSpec({ ...base, repo: 'Acme/Widgets' }), b = prChatSpec({ ...base, repo: 'acme/widgets' });
+  assert.strictEqual(a.key, 'pr:acme/widgets#7');
+  assert.strictEqual(a.key, b.key);
+  assert.strictEqual(a.tooltip, 'Acme/Widgets#7 Fix it');
+  const c = prChatSpec({ ...base, repo: 'acme/widgets', title: '' });
+  assert.strictEqual(c.tooltip, 'acme/widgets#7');
+  assert.ok(c.prompt.startsWith('This chat is about acme/widgets#7. Read only'));
 });
