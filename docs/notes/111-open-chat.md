@@ -1,7 +1,9 @@
 # 111 — Open chat: a Claude chat for each Teams chat, ticket, page, PR and commit
 
-A design, 2026-12-01, from a conversation with Sean on works4. Nothing is built yet. What Sean said or agreed is
-marked *(Sean)*; what I decided is marked *(my call)*, for him to check.
+A design, 2026-12-01, from a conversation with Sean on works4, and what was built from it (stage 1, merged from
+works4). Where the build differed from the design, the text below says what was built. What Sean said or agreed is
+marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The plan the build followed was deleted at
+the end; its last commit is `4de1f39` (`git show 4de1f39:docs/superpowers/plans/2026-12-01-open-chat.md`).
 
 ## Why
 
@@ -55,7 +57,7 @@ one case of a general action.
 ## What it looks like
 
 Each item view gets a footer: one thin line at the bottom, in the description colour, with **Open chat** as a link
-on the right *(Sean)*. It is the same in all five views. None of them has a footer today, so it is new in each:
+on the right *(Sean)*. It is the same in all five views. None of them had a footer before, so it is new in each:
 
 | View | Part | Footer |
 |---|---|---|
@@ -66,17 +68,23 @@ on the right *(Sean)*. It is the same in all five views. None of them has a foot
 | A commit's page in a repo tab | Repos (gannet) | new |
 
 The footer shows only while the Agents part runs (its command is there); without it there is no link *(my call, as
-Open its chat does today)*.
+Open its chat did)*. A note about where the chat is (below) shows in the same place in every view: under the footer
+in Jira, Confluence and Repos; in Teams *above* the footer, so the footer stays the last line *(my call; the design
+first said under it)*.
 
 ## Which chat a click opens
 
 ### The record
 
-The Agents part keeps one record per item, in its global state (all windows of this machine) *(my call)*:
-`perch.itemChats.v1`, item key → `{ session, dir, title, at }` (the Claude session id, the folder it runs in, the tab
-name it was given, when it was made).
+The Agents part keeps one record per item, in its global state (all windows of this machine) *(my call)*: item key →
+`{ session, dir, title, at }` (the Claude session id, the folder it runs in, the tab name it was given, when it was
+made). It is **one global-state key per item**, `perch.itemChats.v1:<key>`, not one map *(my call: the design had a
+single map `perch.itemChats.v1`, but two windows writing different items at once would lose one of them; there is
+no migration from it, as nobody used it)*.
 
-Item keys *(my call)*, lower case where the source is case-insensitive:
+Item keys *(my call)*, lower case where the source is case-insensitive. The callers build them and the Agents part
+compares them exactly, so `owner/repo` is lower-cased in `pr:` and `commit:` keys (GitHub and the Repos tab can
+spell a repo differently):
 
 | Item | Key |
 |---|---|
@@ -100,7 +108,8 @@ Item keys *(my call)*, lower case where the source is case-insensitive:
 
 - **The chat is open in another window** of this machine: the click only says so, in a line under the footer
   ("Its chat is open in the works window"), and sends nothing *(Sean)*. Two copies of one session would both write
-  its transcript. How a window tells the others its chats are open is left to the builder.
+  its transcript. How a window tells the others is in *How the parts connect*. A result with no window name says
+  "another window", never "undefined" *(my call)*.
 
 *(my calls, from the builder check)*:
 
@@ -113,7 +122,11 @@ Item keys *(my call)*, lower case where the source is case-insensitive:
   first turn ends, as it does for any tab named early). Until then this machine holds a claim on
   the key, like `claimMerge`: a second click, from any window, shows the pending tab instead of making another. If
   the first turn fails (not signed in, the gateway down) and no id comes, the claim is let go and the tab stays as a
-  plain chat; the next click makes a new one.
+  plain chat; the next click makes a new one. When the id does come, the record is written, and the claim file is
+  rewritten to name the session and kept **30 s more** *(my call)*, so a window whose copy of the records has not
+  caught up finds that session instead of making another.
+- **A tab that has moved to Codex since** *(my call)*: the record's tab is shown (focused), nothing is sent, and the
+  result is `busy`, as for a chat mid-turn. The prompt is for a Claude chat only.
 - **The chat that made a PR is a Codex chat:** it is skipped, as `perch.openPrSession` skips it today, and a Claude
   chat is made.
 - **The chat that made a PR** opens in its own folder (the record), and gets the prompt like any other. Open chat
@@ -121,9 +134,13 @@ Item keys *(my call)*, lower case where the source is case-insensitive:
   prompt goes into the PR chat's box, unsent, through `perch.openPrSession`.
 - **The command cannot open a chat** (returns `none`: bad input, or an error): the view shows "Couldn't open its
   chat; see the Agents output." under its footer. A first turn that fails (not signed in, the gateway down) is not
-  this case: the command has already returned, and the chat tab itself says what went wrong, as it does for any
-  message. The PRs panel's line click, with Repos off, goes through Open chat, and opens GitHub only on `none`
-  (the Agents part off or failing).
+  this case: the command has already returned `created`, and the chat tab itself says what went wrong, as it does
+  for any message.
+- **The PRs panel's line click**, with Repos off, goes through Open chat, and opens GitHub only on `none` (the Agents
+  part off or failing) *(my call)*. The panel has no footer, so `elsewhere` and `pending` show as an information
+  message with the same wording.
+- **The PRs panel's reason links** are not Open chat: their prompt still goes into the PR chat's box, unsent,
+  through `perch.openPrSession`. Only Open chat sends.
 
 ### Its folder
 
@@ -160,7 +177,9 @@ Sent by itself, as if typed, on every click *(Sean)*; the reply shows in the cha
 
 - **Teams:** "This chat is about the Teams chat «name» (chat id «id»). Read only its newest few messages and tell me
   in one line the latest thing in it: who said what, or asked for what. If nothing is new since you last looked,
-  say so in one line."
+  say so in one line." For a **channel** it names the channel and carries both ids, as the ms365 tools need the
+  team id to read one *(my call)*: "This chat is about the Teams channel «Team › Channel» (team id «teamId», channel
+  id «id»). Read only its newest few messages …".
 - **Jira:** "This chat is about «KEY» «summary». Read only its newest comment and status change and tell me in one
   line where it stands now. If nothing is new since you last looked, say so in one line."
 - **Confluence:** "This chat is about the Confluence page «title» (page id «id»). Read only its latest change or
@@ -187,18 +206,23 @@ Parts call each other only through commands, and a call to a part that is off fa
 ([note 101](101-agentic-works.md), *Links between parts, for now*). So *(my call)*:
 
 - The Agents part provides **one command**, `perch.openItemChat`, hidden from the palette: `{ key, name, tooltip,
-  prompt, dir? , pr? }`. It does everything in *Which chat a click opens*: the record, the PR search (when `pr` is
+  prompt, dir?, pr? }`. It does everything in *Which chat a click opens*: the record, the PR search (when `pr` is
   given), the folder, the tab, the name and the prompt. It returns `{ result, window? }`, the result one of
   `opened`, `created`, `busy` (shown, not sent), `elsewhere` (open in another window, named), `pending` (being made,
-  from this or another window) or `none`. The notes under the footer: "Its chat is open in the «window» window.",
-  "Its chat is being opened in the «window» window.", "Couldn't open its chat; see the Agents output." A window's
-  name is its workspace's name, else its folder's.
+  from this or another window) or `none` (bad input, or an error; the command never throws). `opened` is a chat that already existed (or was found
+  for the PR) and was sent the prompt; `created` is a new one. The notes under the footer: "Its chat is open in the
+  «window» window.", "Its chat is being opened in the «window» window.", "Couldn't open its chat; see the Agents
+  output." A window's name is its workspace's name, else its folder's; with neither, "another window". A record
+  whose tab has moved to Codex gives `busy`.
 - The other-window check: each window writes the session ids of its open Claude tabs to
   `perch-open-tabs/<pid>.json` beside Claude Code's projects folder; a file whose process is gone is removed when
-  read. Claims on new chats are files in `perch-item-claims/` there, taken over after 10 minutes or when the
-  holder's process is gone.
-- The footer looks for the command when its view loads, then every 5 s, at most 12 times, so it appears when the
-  Agents part starts after the view. The Claude tab's tooltip is the item's tooltip, then the tab's own.
+  read. The files are rewritten every 60 s and ignored (and removed) when older than 3 minutes, so a pid reused
+  after a crash cannot block a chat for good *(my call)*. Claims on new chats are files in `perch-item-claims/`
+  there, taken over after 10 minutes or when the holder's process is gone.
+- The footer looks for the command when its view loads; if it is not there yet, again every 5 s, at most 12 times,
+  so it appears when the Agents part starts after the view *(my call)*. The tries are counted per tab across
+  loads, so a poll or a reload of the same tab does not start a fresh dozen. (Repos asks on each draw of its page.)
+  The Claude tab's tooltip is the item's tooltip, then the tab's own.
 - Each view's footer posts a click to its own part, which builds the key, names, tooltip and prompt from what it
   already has, and runs the command. The PR page's footer goes through the PRs part, as Open its chat does today
   (`kestrel.openPullChat`), since that part holds the PR search.
@@ -271,16 +295,33 @@ When it cannot (the failure paths that matter most). Separate cases, not one seq
    |-- Open chat ---->|                               |                                 |
    |                  |-- perch.openItemChat -------->|-- claim; new tab; send --------->|
    |                  |<-- created --------------------|                                 |
+   |<-- the chat tab says what went wrong, as for any message (nothing under the footer) -----|
    |                  |                               |<-- turn ends, no session id -----|
    |                  |                               |-- let the claim go; no record    |
-   |<-- the chat tab says what went wrong (as for any message); the next click makes a new chat |
+   |-- Open chat (again) -->|-- perch.openItemChat -->|-- a new chat is made (no record) |
 ```
 
-## Left to the builder
+## Built
 
-- Where in each part the key, names and prompt are built, and the footer's exact markup and styles (the Claude tab's
-  footer strip is the look to match).
-- How "ready to send" is detected for a resumed session, and how a running turn is told.
-- The command's exact argument names and its tests.
-- The order of the stages; a sensible one is the Agents part's command and record first, then Jira, Teams, the PR
-  page (moving Open its chat), commits, Confluence.
+Stage 1, on works4, merged from works4. The code: the Agents part's `perch.openItemChat` (`parts/agents/src/extension.js`)
+and its record, claims and open-tabs files (`parts/agents/src/itemChats.js`); the specs in
+`parts/jira/src/openChat.js`, `parts/teams/src/openChat.js` (with `chatTabName` in `model.js`),
+`parts/pull-requests/src/handoff.js` (`prChatSpec`) and `parts/repos/src/repoPanel.js`. Where the build and the
+design above differ, the build is described above, marked *(my call)*.
+
+### Known limits
+
+- A session whose id changes inside its tab (for example after `/clear`) keeps the old id in the record, so the next
+  click opens or resumes the old session.
+- There is no migration from the single-map key `perch.itemChats.v1` that the branch used before the per-item keys;
+  nobody used it.
+- Teams, signed out: a click logs the failure and shows no note under the footer.
+
+## Left to the builder (as built)
+
+- Where each part builds its key, names and prompt: in the files named under *Built*. The footers copy the Claude
+  tab's footer strip for their look.
+- "Ready to send" for a resumed session, and a running turn, are the Agents part's own checks (`s.busy`); the
+  command's tests are `parts/agents/test/itemChats.test.js` and `host.test.js`, and each part's own.
+- The stages ran in the order the design suggested: the Agents part's command and record first, then Jira, Teams,
+  the PR page (moving Open its chat), commits, Confluence.
