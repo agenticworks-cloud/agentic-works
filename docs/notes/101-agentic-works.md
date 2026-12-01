@@ -1124,9 +1124,23 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **/tmp without asking — Built (1.1.21)** *(Sean, 2026-11-29: "/tmp folder should be allowed
   without asking, right? where can i say that? can it be installed from the installers?")*. Claude tabs read, edit
   and create files in /tmp's folders without a card, as in a Repos workspace's folders. Files directly in /tmp, its
-  dot folders, and commands in a tab working there still ask, and a link in it counts where it leads. A setting,
-  `agents.permissions.tmp`, on by default, turns it off. No installer writes anything for it: Claude Code's own
-  settings are left as they are, so a `claude` in a terminal goes on as before ([note 108](108-permissions.md#tmp)).
+  dot folders (until 1.1.25: *Dot folders without asking*, below), and commands in a tab working there still ask,
+  and a link in it counts where it leads. A setting, `agents.permissions.tmp`, on by default, turns it off. No
+  installer writes anything for it: Claude Code's own settings are left as they are, so a `claude` in a terminal
+  goes on as before ([note 108](108-permissions.md#tmp)).
+- **Dot folders without asking — Built** *(Sean, 2026-12-01, of the Permissions page's "Covers every folder in /git
+  whose name does not start with a dot …": "can we change the rule? do not exclude dot folders", then "but we have
+  our own permission configuration screen and there we already disabled ask")*. A workspace's dot folders are
+  covered as its other folders: a repository's `.git`, `.vscode` and `.claude`, a dot folder directly in `/git`, and
+  /tmp's. A Claude tab writes there with "Edit and create files" on, without a card. Claude Code's own check of a
+  write to such a file (a safety check, which no switch answered) is answered by the switches now, for `Write`,
+  `Edit`, `MultiEdit` and `NotebookEdit`, when it is one of its two texts naming the file, the file is on its
+  lists, and no link is on the way; its mods' and plugins' code, and a command's, still ask. That covers a
+  repository's `lefthook.yml`, `.npmrc` and `.mcp.json` as well. Home's own dot folders (`~/.ssh`, `~/.claude`) and
+  `~/Library` still ask *(my call, said to Sean before he chose)*, also where a link among them leads (a dotfiles
+  repository's `ssh/.ssh`) and in any case, as does Claude Code's folder where the tab's `CLAUDE_CONFIG_DIR` puts
+  it; the page of a workspace that is home, or holds it, says so. A hook or a task
+  written there can run later with no card, which Sean was told ([note 108](108-permissions.md#cover)).
 - **A working tab's icon spins — Built (1.1.22)** *(Sean, 2026-11-29: "does vscode have a way to
   indicate a tab is busy?", then "if spinning icon works, let's remove the ...")*. While a Claude or Codex tab's agent
   works, its icon is VS Code's own spinner (the theme icon `loading~spin`), and its vendor's or the company's icon

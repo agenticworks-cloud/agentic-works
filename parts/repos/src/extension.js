@@ -71,7 +71,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // a workspace's Permissions tab (note 108): shows and changes its switches through the Agents part's commands
   const permissions = createPermissionsPanels({
     vscode, media: vscode.Uri.joinPath(context.extensionUri || vscode.Uri.file(context.extensionPath), 'media'),
-    run: (...a) => vscode.commands.executeCommand(...a), listed, label: (p) => W.labelOf(p, workspaces.list(), home),
+    run: (...a) => vscode.commands.executeCommand(...a), listed, label: (p) => W.labelOf(p, workspaces.list(), home), home,
   });
   context.subscriptions.push(permissions);
   // once per machine, one with no directories yet starts with the folders that hold repos (/git on Linux, and those

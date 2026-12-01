@@ -6,6 +6,8 @@
 // its { path }: the tab comes back only for a workspace that is still listed. Nothing here ever makes the Agents part
 // wait: this side only answers commands and asks one.
 const crypto = require('crypto');
+const fs = require('fs');
+const nodePath = require('path');
 const { pickColumn } = require('./repoPanel');
 
 const VIEW_TYPE = 'gannet.permissions';
@@ -16,11 +18,19 @@ const VIEW_TYPE = 'gannet.permissions';
  * @param o.run     (id, ...args) => Promise, as vscode.commands.executeCommand
  * @param o.listed  () => the workspaces on the list that exist; no other path gets a tab
  * @param o.label   (path) => the workspace as the list names it (/git, ~)
+ * @param o.home    the home folder: the page of a workspace that is it, or holds it, says its dot folders are not covered
+ * @param o.realpath  (path) => where it lands, as fs.realpathSync (the default) says
  */
-function createPermissionsPanels({ vscode, media, run, listed, label }) {
+function createPermissionsPanels({ vscode, media, run, listed, label, home, realpath = fs.realpathSync }) {
   const tabs = new Map();   // path → its tab
   let stopped = false;
   const isListed = (p) => typeof p === 'string' && p !== '' && listed().includes(p);
+  // as the Agents part judges home's own: named or where it lands, in any case (ſ as s, ẞ as ß too) and composed or
+  // not, as a Mac's disk compares names
+  const fold = (p) => nodePath.resolve(p).toLowerCase().normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
+  const land = (p) => { try { return fold(realpath(p)); } catch (_) { return fold(p); } };
+  const holds = (a, b) => { const rel = nodePath.relative(a, b); return !(rel === '..' || rel.startsWith('..' + nodePath.sep) || nodePath.isAbsolute(rel)); };   // `..odd` is a name
+  const holdsHome = (p) => typeof home === 'string' && home !== '' && (holds(fold(p), fold(home)) || holds(land(p), land(home)));
 
   function htmlFor(webview) {
     const nonce = crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, '');
@@ -47,8 +57,8 @@ function createPermissionsPanels({ vscode, media, run, listed, label }) {
   async function ask(tab, id, arg) {
     let view;
     try { view = await run(id, arg); } catch (_) { view = undefined; }
-    if (view && typeof view === 'object' && Array.isArray(view.rows)) post(tab, { type: 'view', view, label: tab.label, path: tab.path });
-    else post(tab, { type: 'notRunning', path: tab.path, label: tab.label });
+    if (view && typeof view === 'object' && Array.isArray(view.rows)) post(tab, { type: 'view', view, label: tab.label, path: tab.path, home: tab.home });
+    else post(tab, { type: 'notRunning', path: tab.path, label: tab.label, home: tab.home });
   }
   const read = (tab) => ask(tab, 'perch.permissions.get', tab.path);
 
@@ -61,7 +71,7 @@ function createPermissionsPanels({ vscode, media, run, listed, label }) {
   }
 
   function attach(panel, path) {
-    const tab = { path, label: label(path), panel, disposed: false };
+    const tab = { path, label: label(path), home: holdsHome(path), panel, disposed: false };
     tabs.set(path, tab);
     panel.title = tab.label;
     panel.webview.options = { enableScripts: true, localResourceRoots: [media] };

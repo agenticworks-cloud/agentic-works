@@ -39,42 +39,97 @@ function place(p, realpath) {
   }
 }
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } };
-const there = p => { try { fs.lstatSync(p); return true; } catch (_) { return false; } };
-/**
- * Whether a file written at rw/segs lands in a dot folder of its repository (the nearest folder on its way holding
- * .git, else rw), at any depth, or is itself named .git: git, VS Code and Claude Code act on what is there (a hook, a
- * task, their settings). The repository's own folder counts (a .claude that is a submodule); the folders holding it
- * do not (.worktrees/x). A folder that cannot be looked at holds no .git, so more of the way is judged.
- */
-function writesDot(rw, segs) {
-  if (segs[segs.length - 1].toLowerCase() === '.git') return true;
-  const dirs = segs.slice(0, -1);
-  let repo = 0;
-  for (let i = dirs.length; i > 0; i--) if (there(path.join(rw, ...dirs.slice(0, i), '.git'))) { repo = i; break; }
-  return dirs.slice(repo ? repo - 1 : 0).some(s => s.startsWith('.'));
-}
 /** child's path from parent ('' for parent itself), or null when child is not parent or inside it. */
 function inside(parent, child) {
   const rel = path.relative(parent, child);
   return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? null : rel;
 }
+/** The name of something directly in home that makes it home's own: a dot name, or Library in any case. */
+const ownName = n => n.startsWith('.') || n.toLowerCase() === 'library';
+/**
+ * A path as a Mac's disk compares it: in any case (ſ as s, ẞ as ß too), composed or not; lowercased first, so nothing
+ * lowercasing joins is split. Elsewhere this only asks more often.
+ */
+const fold = p => p.toLowerCase().normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
+const within = (parent, child) => inside(fold(parent), fold(child));
 
 /**
- * The workspace whose switches decide for p, as written in `workspaces`, or null.
+ * Where the link at p leads (place); for a link to nothing yet, where writing through it puts the file. Null when that
+ * is not known: a loop, a link that cannot be read.
+ */
+function landing(p, realpath) {
+  let cur = p;
+  for (let hop = 0; hop < 8; hop++) {
+    const real = place(cur, realpath);
+    if (real !== null) return real;
+    let to;
+    try { to = fs.readlinkSync(cur); } catch (_) { return null; }
+    cur = path.resolve(path.dirname(cur), to);
+  }
+  return null;
+}
+
+/**
+ * What is never covered, for coverOf: home as named and as it lands (`homes`), whose dot folders and Library are its
+ * own; where home's own entries lead when they are links (`roots`), as a dotfiles repository's ~/.ssh or ~/.gitconfig
+ * does, a listed workspace too (~/.repos a link to ~/code); and Claude Code's folder, as an absolute claudeDir puts it
+ * (`roots` too). Home is read once for this: the caller keeps what it gives for the rest of a question.
+ */
+function ownOf(home, claudeDir, realpath) {
+  const realHome = place(home, realpath);
+  const homes = [path.resolve(home), ...(realHome === null ? [] : [realHome])];
+  const roots = [];
+  let entries = [];
+  try { entries = fs.readdirSync(home, { withFileTypes: true }); } catch (_) { /* no home to read: no links in it */ }
+  for (const e of entries) {
+    if (!ownName(e.name) || !e.isSymbolicLink()) continue;
+    const to = landing(path.join(home, e.name), realpath);
+    if (to !== null) roots.push(to);
+  }
+  if (typeof claudeDir === 'string' && path.isAbsolute(claudeDir)) {
+    roots.push(path.resolve(claudeDir));
+    const real = place(claudeDir, realpath);
+    if (real !== null) roots.push(real);
+  }
+  return { homes, realHome: realHome === null ? path.resolve(home) : realHome, roots };
+}
+
+/**
+ * Whether a path, as named and as it lands (real), is never covered (ownOf): in home's own named either way, in where
+ * home's own leads, or a file home's own reaches by the same names through a link deeper in (~/.config/nvim a link into
+ * a dotfiles repository, as stow makes it: the repository's nvim/.config/nvim/init.lua is ~/.config/nvim/init.lua).
+ */
+function isOwn(named, real, own, realpath) {
+  for (const h of own.homes) for (const q of [named, real]) {
+    const rel = within(h, q);
+    if (rel && ownName(rel.split(path.sep)[0])) return true;
+  }
+  if (own.roots.some(r => within(r, real) !== null)) return true;
+  const segs = real.split(path.sep);
+  for (let i = 1; i < segs.length; i++) {
+    if (!ownName(segs[i])) continue;
+    const via = place(path.join(own.realHome, ...segs.slice(i)), realpath);
+    if (via !== null && fold(via) === fold(real)) return true;
+  }
+  return false;
+}
+
+/**
+ * The workspace whose switches decide for p, as written in `workspaces`, or null. Its folders are covered, dot folders
+ * as any other (a repository's .git, .vscode, .claude), and everything inside them; files directly in it are not.
  * asDir: p is a tab's working folder (a workspace itself counts); else p is a path a tool names.
  * search: p is a folder a search reaches into; one that is or holds a listed workspace would reach past its switches.
- * home: its own dot folders and Library (~/.ssh, ~/Library/LaunchAgents) are never covered, whichever workspace holds
- * them; nor is a search of home or of a folder holding it, which reaches them.
- * write: p is a file a tool writes; one in a dot folder of its repository, or named .git, is not covered (writesDot). A
- * dot folder on the way to that repository (.worktrees/x, .claude/worktrees/x) is only its way there.
+ * home: its own dot folders and Library (~/.ssh, ~/.claude, ~/Library/LaunchAgents) are never covered, whichever
+ * workspace holds them, named by home's path or by where they lead (isOwn); nor is a search that reaches them.
+ * claudeDir: Claude Code's folder, an absolute path ($CLAUDE_CONFIG_DIR by default), is never covered either.
+ * own: what ownOf gave for these, when the caller has it already.
  */
-function coverOf(p, workspaces, { asDir = false, search = false, write = false, realpath = fs.realpathSync, home = os.homedir() } = {}) {
+function coverOf(p, workspaces, { asDir = false, search = false, realpath = fs.realpathSync, home = os.homedir(), claudeDir = process.env.CLAUDE_CONFIG_DIR, own = null } = {}) {
   const real = place(p, realpath);
   if (real === null) return null;
-  const realHome = place(home, realpath) || path.resolve(home);
-  if (search && inside(real, realHome) !== null) return null;
-  const own = inside(realHome, real);
-  if (own) { const first = own.split(path.sep)[0]; if (first.startsWith('.') || first.toLowerCase() === 'library') return null; }
+  own = own || ownOf(home, claudeDir, realpath);
+  if (search && [...own.homes, ...own.roots].some(r => within(real, r) !== null)) return null;
+  if (isOwn(path.resolve(p), real, own, realpath)) return null;
   let best = null;
   for (const w of workspaces) {
     const rw = place(w, realpath);
@@ -86,10 +141,7 @@ function coverOf(p, workspaces, { asDir = false, search = false, write = false, 
   }
   if (!best) return null;
   if (best.rel === '') return best.w;
-  const segs = best.rel.split(path.sep);
-  if (segs[0].startsWith('.')) return null;
-  if (!asDir && segs.length < 2 && !isDir(real)) return null;
-  if (write && writesDot(best.rw, segs)) return null;
+  if (!asDir && !best.rel.includes(path.sep) && !isDir(real)) return null;
   return best.w;
 }
 
@@ -154,8 +206,7 @@ function globBase(pattern) {
 
 /**
  * The rows a tool call needs and the path it names, or null when switches never answer it. A search (`search`) naming no
- * path goes by the tab's folder; Glob's own folder (`base`) is judged too. A file tool naming no file of its own asks;
- * one that writes (`write`) is judged as a write.
+ * path goes by the tab's folder; Glob's own folder (`base`) is judged too. A file tool naming no file of its own asks.
  */
 function rowsFor(tool, input) {
   input = input || {};
@@ -166,7 +217,7 @@ function rowsFor(tool, input) {
     return base === false ? null : { rows: ['read'], path: named, search: true, ...(base ? { base } : {}) };
   }
   if (READ_TOOLS.has(tool)) return { rows: ['read'], path: named };
-  if (EDIT_TOOLS.has(tool)) return { rows: ['edit'], path: named, write: true };
+  if (EDIT_TOOLS.has(tool)) return { rows: ['edit'], path: named };
   // Monitor runs its command as a shell command; one that opens a socket instead asks
   if (tool === 'Bash' || (tool === 'Monitor' && typeof input.command === 'string' && input.ws === undefined)) return { rows: [...classifyCommand(input.command)], path: null };
   if (tool === 'BashOutput' || tool === 'KillShell' || tool === 'TaskStop') return { rows: ['shell'], path: null };
@@ -179,21 +230,24 @@ function rowsFor(tool, input) {
 /**
  * { from, rows } when every needed switch is on in the deciding workspace (answer yes), else null. A path Claude Code
  * says the call is held up on (blockedPath) must be covered too, as a named path, by a workspace with those switches on.
+ * claudeDir: CLAUDE_CONFIG_DIR as the tab's environment has it (the extension's own when not said): Claude Code's
+ * folder, set (an empty one too) from the tab's folder as Claude Code reads it, composed.
  */
-function decide({ tool, input, mode, workdir, blockedPath }, { workspaces, valuesOf, realpath = fs.realpathSync, home = os.homedir() }) {
+function decide({ tool, input, mode, workdir, blockedPath, claudeDir = process.env.CLAUDE_CONFIG_DIR }, { workspaces, valuesOf, realpath = fs.realpathSync, home = os.homedir() }) {
   if (mode === 'plan') return null;
   const r = rowsFor(tool, input);
   if (!r) return null;
-  const opts = { realpath, home };
+  const cc = typeof claudeDir === 'string' ? path.resolve(workdir, claudeDir.normalize('NFC')) : null;
+  const opts = { realpath, home, own: ownOf(home, cc, realpath) };
   const on = w => !!w && r.rows.every(id => valuesOf(w)[id] === true);
   // a path as Claude Code reads it, so that the one judged is the one acted on: trimmed, `~` and `~/…` from home
   const at = p => { const s = p.trim(); return s === '~' ? home : s.startsWith('~/') ? path.join(home, s.slice(2)) : path.resolve(workdir, s); };
   // every folder the call names is covered, else the tab's folder is; the first decides the note. A search naming no
   // folder searches the tab's, so it is judged as one naming it
   const named = [r.path, r.base].filter(Boolean);
-  const from = named.length ? named.map(p => coverOf(at(p), workspaces, { ...opts, search: !!r.search, write: !!r.write }))
+  const from = named.length ? named.map(p => coverOf(at(p), workspaces, { ...opts, search: !!r.search }))
     : [coverOf(workdir, workspaces, r.search ? { ...opts, search: true } : { ...opts, asDir: true })];
-  if (blockedPath !== undefined && blockedPath !== null) from.push(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, { ...opts, write: !!r.write }) : null);
+  if (blockedPath !== undefined && blockedPath !== null) from.push(typeof blockedPath === 'string' && blockedPath.trim() ? coverOf(at(blockedPath), workspaces, opts) : null);
   return from.every(on) ? { from: from[0], rows: r.rows } : null;
 }
 
@@ -275,4 +329,4 @@ function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () =
   return { valuesOf, set, view, workspaces, refresh, decide };
 }
 
-module.exports = { ROWS, DEFAULTS, classifyCommand, rowsFor, coverOf, decide, describeAllowed, createPermissionsHost };
+module.exports = { ROWS, DEFAULTS, EDIT_TOOLS, classifyCommand, rowsFor, coverOf, decide, describeAllowed, createPermissionsHost };

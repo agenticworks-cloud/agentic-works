@@ -5290,6 +5290,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.ok(agent.o.autoAllow('Bash', { command: 'ls' }, {}), 'a command in the workspace folder itself: allowed');
     assert.ok(agent.o.autoAllow('Bash', { command: 'cat src/lib/a.js' }, { blockedPath: path.join(ws, 'src', 'lib', 'a.js') }), 'held up on a covered path: allowed');
     assert.strictEqual(agent.o.autoAllow('Bash', { command: 'cat /etc/hostname' }, { blockedPath: '/etc/hostname' }), null, 'held up on a path no workspace covers: asks');
+    // and where the tab's Claude Code keeps its own folder, from the tab's folder when not absolute: never covered
+    const ccFile = path.join(ws, 'src', 'cc', 'settings.json');
+    assert.ok(agent.o.autoAllow('Write', { file_path: ccFile }, {}), 'a folder as any other');
+    assert.strictEqual(agent.o.autoAllow('Write', { file_path: ccFile }, { claudeDir: path.join(ws, 'src', 'cc') }), null, 'Claude Code\'s folder: asks');
+    assert.strictEqual(agent.o.autoAllow('Write', { file_path: ccFile }, { claudeDir: 'src/cc' }), null, 'one not absolute, from the tab\'s folder');
     v.fire({ type: 'setMode', sid: c, value: 'plan' });
     assert.strictEqual(agent.o.autoAllow('Edit', { file_path: path.join(ws, 'src', 'lib', 'a.js') }), null, 'plan mode: no switch answers, at once');
     m.perch.dispose();

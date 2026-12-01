@@ -4,9 +4,11 @@
 // turn shares the same prompt cache and context.
 
 const { randomUUID } = require('crypto');
+const path = require('path');
 const { Relay } = require('./relay');
 const { gatewaySettings, offGatewaySettings, ownBackendSettings } = require('./gateway');
 const { probeBaseUrls } = require('./gatewayCheck');
+const { EDIT_TOOLS } = require('./permissions');
 
 class AsyncQueue {
   constructor() { this.items = []; this.waiters = []; this.closed = false; }
@@ -42,10 +44,11 @@ class AsyncQueue {
  * @param {{bedrock: boolean, aws?: {region?: string, profile?: string}}} [opts.backend]  a backend of this tab's own (API / Bedrock, or the
  *   subscription or an Anthropic API key), as the process's settings, whatever the window's file says; on Bedrock, the region and profile
  * @param {{command: string, args: string[], env?: object}} [opts.search]  the codebase search MCP server (src/codeIndex.js)
- * @param {(tool: string, input: object, o: {blockedPath?: string}) => ({from: string, rows: string[]} | null)} [opts.autoAllow]  the tab's
- *   permission switches: a non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a throw, asks as
- *   usual. Given the path Claude Code says the call is held up on, when it says one. Never asked of a question, nor of an ask Claude Code
- *   routes to a person (personOnly), nor while Claude Code says it is in plan.
+ * @param {(tool: string, input: object, o: {blockedPath?: string, claudeDir?: string}) => ({from: string, rows: string[]} | null)} [opts.autoAllow]
+ *   the tab's permission switches: a non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a
+ *   throw, asks as usual. Given the path Claude Code says the call is held up on, when it says one, and where the tab's environment
+ *   puts Claude Code's own folder (CLAUDE_CONFIG_DIR, as set: unset, empty or relative included). Never asked of a question, nor of an
+ *   ask Claude Code routes to a person (personOnly), nor while Claude Code says it is in plan.
  */
 class ClaudeAgent {
   constructor(opts) {
@@ -140,9 +143,10 @@ class ClaudeAgent {
    */
   async _ask(toolName, input, o) {
     const { suggestions, signal } = o;
-    if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function' && this.reportedMode !== 'plan' && !personOnly(o)) {
+    if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function' && this.reportedMode !== 'plan' && !personOnly(o, toolName, input)) {
       let by = null;
-      try { by = this.opts.autoAllow(toolName, input, { blockedPath: o.blockedPath }); } catch (_) { /* a failing switch asks, as before */ }
+      const claudeDir = Object.assign({}, process.env, this.opts.env || {}).CLAUDE_CONFIG_DIR;   // as the tab's process has it (_run)
+      try { by = this.opts.autoAllow(toolName, input, { blockedPath: o.blockedPath, claudeDir }); } catch (_) { /* a failing switch asks, as before */ }
       if (by) { this.emit({ kind: 'allowed', tool: toolName, input, from: by.from }); return { behavior: 'allow', updatedInput: input }; }
     }
     const id = randomUUID();
@@ -445,14 +449,64 @@ function permissionResult(toolName, input, ans, suggestions) {
  * an ask rule of the user's (`matchedAskRule`, or reason `rule`), a hook's ask, a safety check, a sandbox override, the
  * classifier's hand-off, or an ask that needs the user or opens on No. A compound command's reason has text only when a
  * safety check is nested in it. A reason not known to be answerable asks too: a wrong ask only shows the card.
+ * But Claude Code's check of which file `tool` writes (Edit, Write, MultiEdit, NotebookEdit) is the switches' (Sean,
+ * 2026-12-01: "we have our own permission configuration screen") when its lists alone explain that file: its two texts
+ * (WRITE_CHECKS, Claude Code 2.1.332), whole, about a file in `input` they name. Whether that file is covered is what the
+ * switches judge. A file its lists do not explain (Claude Code's mods and plugins, which it calls sensitive files too), a
+ * link on the way (blockedPath, or a sentence after the text) and any other check, one with no text included, stay a
+ * person's.
  */
 const ANSWERABLE = new Set(['mode', 'workingDir', 'asyncAgent', 'other']);
-function personOnly(o) {
+
+// Claude Code 2.1.332's lists (its n0s, bp and JMo) and its fold of a name before it compares one (qa): any case, ı as i
+// and ſ as s, without marks that do not show, a stream (`:x`) or dots and spaces at the end.
+const CC_FOLDERS = ['.git', '.vscode', '.idea', '.husky', '.cargo', '.devcontainer', '.yarn', '.mvn'];   // and .claude, below
+const CC_FILES = new Set(['.gitconfig', '.gitmodules', '.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.profile', '.zshenv',
+  '.zlogin', '.zlogout', '.bash_login', '.bash_aliases', '.bash_logout', '.envrc', '.ripgreprc', '.mcp.json', '.claude.json', '.npmrc',
+  '.yarnrc', '.yarnrc.yml', '.pnp.cjs', '.pnp.loader.mjs', '.pnp.js', '.pnp.data.json', '.pnpmfile.cjs', 'bunfig.toml', '.bunfig.toml',
+  '.bazelrc', '.bazelversion', '.bazeliskrc', '.pre-commit-config.yaml', 'lefthook.yml', '.lefthook.yml', 'lefthook.yaml',
+  '.lefthook.yaml', 'gradle-wrapper.properties', 'maven-wrapper.properties', '.devcontainer.json', 'pyrightconfig.json']);
+const CLAUDE_OWN = ['skills', 'agents', 'commands'];
+function ccName(n) {
+  const s = n.toLowerCase().replace(/\u0131/g, 'i').replace(/\u017f/g, 's');
+  return s.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').replace(/:.*$/, '').replace(/[. ]+$/, '') || s;
+}
+/** Whether Claude Code's lists make `p` a sensitive file however it runs: a .claude folder's skills, agents and commands
+ *  are such for some runs, and its worktrees and scheduled_tasks.json for none, so none of these counts. */
+function sensitiveByList(p) {
+  const names = p.split('/').map(ccName);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i], next = names[i + 1];
+    if (CC_FOLDERS.includes(name) || (name === '.config' && next === 'git')) return true;
+    if (name === '.claude' && !(CLAUDE_OWN.includes(next) || next === 'worktrees' || (next === 'scheduled_tasks.json' && i + 2 === names.length))) return true;
+  }
+  const last = p.split('/').pop();
+  return last !== '' && CC_FILES.has(ccName(last));
+}
+/** Whether `p` is a settings file of a .claude folder (settings.json, settings.local.json), or in its skills, agents or
+ *  commands: what Claude Code's other text says of a repository's .claude. */
+function settingsByList(p) {
+  const names = p.split('/').map(ccName), k = names.length;
+  if (names[k - 2] === '.claude' && (names[k - 1] === 'settings.json' || names[k - 1] === 'settings.local.json')) return true;
+  return names.some((name, i) => name === '.claude' && CLAUDE_OWN.includes(names[i + 1]) && i + 2 < k);
+}
+const WRITE_CHECKS = [
+  [/^Claude requested permissions to edit .+ which is a sensitive file\.$/, sensitiveByList],
+  [/^Claude requested permissions to write to .+, but you haven't granted it yet\.$/, settingsByList],
+];
+/** The file `tool` writes, as named and made plain (Claude Code may judge either), both explained by the lists its text names. */
+function explainedByList(text, tool, input) {
+  const p = input && (tool === 'NotebookEdit' ? input.notebook_path : input.file_path);
+  const check = typeof p === 'string' && p !== '' && WRITE_CHECKS.find(([re]) => re.test(text));
+  return !!check && [p, path.normalize(p)].every(check[1]);
+}
+function personOnly(o, tool, input) {
   o = o || {};
   if (o.matchedAskRule || o.requiresUserInteraction || o.defaultToNo) return true;
   const t = o.decisionReasonType;
   if (t === undefined || t === null) return false;
   if (t === 'subcommandResults') return !!o.decisionReason;
+  if (t === 'safetyCheck' && EDIT_TOOLS.has(tool) && !o.blockedPath && explainedByList(o.decisionReason, tool, input)) return false;
   return !ANSWERABLE.has(t);
 }
 
