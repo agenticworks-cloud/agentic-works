@@ -602,28 +602,38 @@ test('a channel mention shows in the sidebar and clears when opened', async () =
 });
 
 // ---- deletions (found live: a message deleted in Teams stayed in the tab)
-test('a message deleted in Teams leaves the tab and the file', async () => {
+test('a message deleted in Teams stays in the tab and the file, marked, with the sender chirp held', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
   const panel = await openTab(h, PLAT);
-  const m2 = h.world.messages[PLAT][0];
-  h.world.messages[PLAT][0] = Object.assign({}, m2, { deletedDateTime: '2026-11-17T11:30:00Z', body: { content: '' } });
+  h.world.messages[PLAT][0] = Object.assign({}, h.world.messages[PLAT][0], { deletedDateTime: '2026-11-17T11:30:00Z', body: { content: '' }, from: null });
   await h.api.conversations.poll('chat:' + PLAT);
-  const removed = panel.webview.posted.filter((x) => x.type === 'removed');
-  assert.deepStrictEqual(removed.map((x) => x.ids), [['m2']]);
-  assert.ok(!fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8').includes('newer'), 'gone from the file too');
-  await h.api.conversations.poll('chat:' + PLAT);
-  assert.strictEqual(panel.webview.posted.filter((x) => x.type === 'removed').length, 1, 'removed once');
+  const last = panel.webview.posted.filter((x) => x.type === 'messages').at(-1).messages;
+  assert.deepStrictEqual(last.map((x) => [x.id, x.deleted, x.from, x.html]), [['m2', true, 'Ben Carter', '']]);
+  assert.ok(!panel.webview.posted.some((x) => x.type === 'removed'));
+  assert.ok(/Ben Carter \(id m2\):\n  \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')));
 });
 
-test('a deleted channel post leaves the tab', async () => {
+test('opening a channel: sender-less deleted posts stay hidden unless a reply is still there', async () => {
   ui.focused = true; ui.panels.length = 0;
-  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const w = channelWorld();
+  w.posts[CHAN].push(msg('p0', 'b', '2026-11-18T08:00:00Z', '', { from: null, deletedDateTime: '2026-11-18T08:30:00Z', replies: [] }));
+  Object.assign(w.posts[CHAN][1], { from: null, deletedDateTime: '2026-11-18T09:30:00Z', body: { content: '' } });   // p1, its replies still there
+  const h = start(w); ui.resolveSidebar(); await settle();
   const panel = await openChannel(h);
-  const posts = h.world.posts[CHAN];
-  posts[0] = Object.assign({}, posts[0], { deletedDateTime: '2026-11-18T11:00:00Z' });
-  await h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
-  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'removed').map((x) => x.ids), [['p2']]);
+  const msgs = panel.webview.posted.find((x) => x.type === 'messages').messages;
+  assert.deepStrictEqual(msgs.map((x) => [x.id, x.deleted, x.from, x.replies.length]), [['p1', true, '', 2], ['p2', false, 'Ben Carter', 0]]);
+});
+
+test('the page gets a message\'s quote and whether it has a link', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.messages[PLAT][0] = msg('m2', 'b', '2026-11-17T11:00:00Z', '<attachment id="m1"></attachment><p>newer</p>', { webUrl: 'https://teams.microsoft.com/l/message/x/m2',
+    attachments: [{ id: 'm1', contentType: 'messageReference', content: JSON.stringify({ messageId: 'm1', messagePreview: 'older', messageSender: { user: { id: 'me', displayName: 'Sean Ahn' } } }) }] });
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const msgs = panel.webview.posted.find((x) => x.type === 'messages').messages;
+  assert.deepStrictEqual(msgs.map((x) => [x.id, x.link, x.quote && x.quote.from, x.quote && x.quote.text]), [['m1', false, null, null], ['m2', true, 'Sean Ahn', 'older']]);
 });
 
 

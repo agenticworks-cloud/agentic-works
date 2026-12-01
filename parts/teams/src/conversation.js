@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const { textToHtml } = require('./html');
 const model = require('./model');
 const { createSender } = require('./sender');
+const { keepShown } = require('./deletions');
+const { quoteOf } = require('./quotes');
 
 const OPEN_TAB_MS = 5000;
 const REACTION_SETTLE_MS = 30000;   // how long a reaction change is kept over polled answers that don't have it yet
@@ -19,11 +21,8 @@ const RECENT_MAX = 16;
 const EMOJI_PREFS_KEY = 'chirp.emojiPrefs';
 const keyOf = (ref) => (ref.kind === 'channel' ? `channel:${ref.teamId}/${ref.id}` : `chat:${ref.id}`);
 const real = (m) => m && (m.messageType || 'message') === 'message';
-const shown = (m) => real(m) && !m.deletedDateTime;
-const byTime = (a, b) => Date.parse(a.createdDateTime) - Date.parse(b.createdDateTime);
 const fromMe = (m, meId) => !!(m.from && m.from.user && m.from.user.id === meId);
 
-/** A Graph message as the page draws it; a channel post carries its replies, oldest first. */
 /**
  * A Graph message as the page draws it; a channel post carries its replies, oldest first.
  * @param nameOf(id) a person's name, if chirp knows it: Graph gives reactions an id but no name
@@ -44,25 +43,27 @@ function viewMessage(m, meId, nameOf = () => null) {
   }
   const whoText = (g) => (g.label ? g.label + ': ' : '') + g.people.join(', ')
     + (g.unknown ? (g.people.length ? ` and ${g.unknown} more` : `${g.unknown} ${g.unknown === 1 ? 'person' : 'people'}`) : '');
+  const gone = !!m.deletedDateTime;
   const v = {
     id: m.id,
     from: (u && u.displayName) || (m.from && m.from.application && m.from.application.displayName) || '',
     mine: !!(u && u.id === meId),
     time: m.createdDateTime,
-    html: m.body && m.body.contentType === 'text' ? textToHtml(m.body.content || '') : (m.body && m.body.content) || '',
-    edited: !!m.lastEditedDateTime,
-    subject: m.subject || null,
-    reactions: [...groups].map(([emoji, g]) => ({ emoji, count: g.count, who: whoText(g), mine: g.mine })),
-    attachments: (m.attachments || []).filter((a) => a.contentType === 'reference' && /^https:\/\//.test(a.contentUrl || '')).map((a) => ({ name: a.name, url: a.contentUrl })),
+    html: gone ? '' : m.body && m.body.contentType === 'text' ? textToHtml(m.body.content || '') : (m.body && m.body.content) || '',
+    edited: !gone && !!m.lastEditedDateTime,
+    subject: gone ? null : m.subject || null,
+    reactions: gone ? [] : [...groups].map(([emoji, g]) => ({ emoji, count: g.count, who: whoText(g), mine: g.mine })),
+    attachments: gone ? [] : (m.attachments || []).filter((a) => a.contentType === 'reference' && /^https:\/\//.test(a.contentUrl || '')).map((a) => ({ name: a.name, url: a.contentUrl })),
+    deleted: gone,
+    quote: gone ? null : quoteOf(m),
+    link: /^https:\/\//.test(m.webUrl || ''),
   };
   if (m.replies) v.replies = m.replies.map((r) => viewMessage(r, meId, nameOf));
   return v;
 }
 
-/** A channel post with only its real replies, oldest first. */
-const tidyPost = (p) => Object.assign({}, p, { replies: (p.replies || []).filter(shown).sort(byTime) });
 /** What changes when a message is edited, deleted, or (for a post) gets a reply. */
-const signature = (m) => [m.lastModifiedDateTime || m.lastEditedDateTime || '', m.deletedDateTime || '', ...(m.replies || []).map((r) => r.id + '@' + (r.lastModifiedDateTime || ''))].join('|');
+const signature = (m) => [m.lastModifiedDateTime || m.lastEditedDateTime || '', m.deletedDateTime || '', ...(m.replies || []).map((r) => r.id + '@' + (r.lastModifiedDateTime || '') + '@' + (r.deletedDateTime || ''))].join('|');
 
 class Conversations {
   /**
@@ -186,11 +187,11 @@ class Conversations {
   }
 
   /** A page of the newest messages (or channel posts), oldest first, and the link to older ones. Deleted ones are kept,
-   * marked, so a poll can see a message go; load and older drop them. */
+   * marked; keepShown decides which of them the tab holds. */
   async fetchPage(tab, next) {
     if (tab.ref.kind === 'channel') {
       const { posts, next: n } = await this.api.channelMessages(this.g, tab.ref.teamId, tab.ref.id, next ? { next } : { top: CHANNEL_PAGE });
-      return { items: posts.filter(real).map(tidyPost).reverse(), next: n };
+      return { items: posts.filter(real).map((p) => Object.assign({}, p, { replies: p.replies || [] })).reverse(), next: n };
     }
     const { messages, next: n } = await this.api.chatMessages(this.g, tab.ref.id, next ? { next } : { top: CHAT_PAGE });
     return { items: messages.filter(real).reverse(), next: n };
@@ -209,13 +210,13 @@ class Conversations {
   async load(tab) {
     const me = await this.me();
     const { items, next } = await this.fetchPage(tab);
-    tab.messages = items.filter(shown);
+    tab.messages = items.map((x) => keepShown(x)).filter(Boolean);
     tab.next = next;
     const conv = this.conv(tab);
     this.setTitle(tab, this.titleFor(tab.ref));
     tab.header = this.headerOf(tab, conv, me.id);
     tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: tab.panel.title, members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), people: this.people(tab, me.id), emoji: this.emojiPrefs() });
-    tab.panel.webview.postMessage({ type: 'messages', reset: true, more: !!next, messages: tab.messages.map((x) => viewMessage(x, me.id, this.namer(tab))) });
+    tab.panel.webview.postMessage({ type: 'messages', reset: true, more: !!next, messages: tab.messages.map((x) => this.view(tab, x, me.id)) });
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile (signing out): nothing is written
     const file = this.mirror.write(conv, tab.messages);
     if (this.front === tab || tab.panel.active) { this.front = tab; this.mirror.setCurrent(file); if (this.onFront) this.onFront(tab.ref); }
@@ -225,6 +226,9 @@ class Conversations {
     await this.maybeMarkRead(tab);
     if (!tab.poller) { tab.poller = this.addPoller(() => this.poll(tab.key), OPEN_TAB_MS); tab.poller.start(); }
   }
+
+  /** A message as the page draws it: the only place views are made. */
+  view(tab, m, meId) { return viewMessage(m, meId, this.namer(tab)); }
 
   /** A channel tab turns read-only for good once Teams refuses a post there (403). */
   canSend(tab) { return !tab.readOnly; }
@@ -276,22 +280,20 @@ class Conversations {
     this.refreshHeader(tab, me.id);
     const { items } = await this.fetchPage(tab);
     const known = new Map(tab.messages.map((x, i) => [x.id, i]));
-    const changed = [], fresh = [], removed = [];
-    for (const m0 of items) {
-      const m = this.keepMyReactions(tab, m0, me.id);
-      if (!known.has(m.id)) { if (shown(m)) fresh.push(m); continue; }
-      if (m.deletedDateTime) { removed.push(m.id); continue; }
+    const changed = [], fresh = [];
+    for (const item of items) {
+      const held = known.has(item.id) ? tab.messages[known.get(item.id)] : undefined;
+      const kept = keepShown(item, held);
+      if (!kept) continue;
+      const m = this.keepMyReactions(tab, kept, me.id);
+      if (!held) { fresh.push(m); continue; }
       const i = known.get(m.id);
-      if (signature(m) !== signature(tab.messages[i])) { tab.messages[i] = m; changed.push(m); }
+      if (signature(m) !== signature(held)) { tab.messages[i] = m; changed.push(m); }
     }
-    if (!fresh.length && !changed.length && !removed.length) return;
+    if (!fresh.length && !changed.length) return;
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile
-    if (removed.length) {
-      tab.messages = tab.messages.filter((x) => !removed.includes(x.id));
-      tab.panel.webview.postMessage({ type: 'removed', ids: removed });
-    }
     tab.messages = tab.messages.concat(fresh);
-    if (changed.length || fresh.length) tab.panel.webview.postMessage({ type: 'messages', messages: changed.concat(fresh).map((x) => viewMessage(x, me.id, this.namer(tab))) });
+    if (changed.length || fresh.length) tab.panel.webview.postMessage({ type: 'messages', messages: changed.concat(fresh).map((x) => this.view(tab, x, me.id)) });
     this.mirror.write(this.conv(tab), tab.messages);
     if (tab.ref.kind === 'chat' && fresh.some((m) => !fromMe(m, me.id))) { tab.pendingRead = true; await this.maybeMarkRead(tab); }
   }
@@ -301,10 +303,10 @@ class Conversations {
     const me = await this.me();
     const { items, next } = await this.fetchPage(tab, tab.next);
     const have = new Set(tab.messages.map((x) => x.id));
-    const add = items.filter((x) => shown(x) && !have.has(x.id));
+    const add = items.filter((x) => !have.has(x.id)).map((x) => keepShown(x)).filter(Boolean);
     tab.messages = add.concat(tab.messages);
     tab.next = next;
-    tab.panel.webview.postMessage({ type: 'older', more: !!next, messages: add.map((x) => viewMessage(x, me.id, this.namer(tab))) });
+    tab.panel.webview.postMessage({ type: 'older', more: !!next, messages: add.map((x) => this.view(tab, x, me.id)) });
     this.mirror.write(this.conv(tab), tab.messages);
   }
 
@@ -335,8 +337,8 @@ class Conversations {
     if (target.kind === 'reply') {
       const i = tab.messages.findIndex((x) => x.id === target.postId);
       if (i >= 0 && !tab.messages[i].replies.some((x) => x.id === msg.id)) tab.messages[i] = Object.assign({}, tab.messages[i], { replies: tab.messages[i].replies.concat([msg]) });
-    } else if (msg.id && !tab.messages.some((x) => x.id === msg.id)) tab.messages.push(tab.ref.kind === 'channel' ? tidyPost(msg) : msg);
-    tab.panel.webview.postMessage({ type: 'sent', pendingId: m.pendingId, message: viewMessage(msg, me.id, this.namer(tab)) });
+    } else if (msg.id && !tab.messages.some((x) => x.id === msg.id)) tab.messages.push(tab.ref.kind === 'channel' ? Object.assign({}, msg, { replies: [] }) : msg);
+    tab.panel.webview.postMessage({ type: 'sent', pendingId: m.pendingId, message: this.view(tab, msg, me.id) });
     this.mirror.write(this.conv(tab), tab.messages);
   }
 
@@ -372,7 +374,7 @@ class Conversations {
     const reactionType = on ? m.emoji : old.reactionType;
     const ref = tab.ref.kind === 'chat' ? { kind: 'chat', chatId: tab.ref.id, id: m.id }
       : { kind: 'channel', teamId: tab.ref.teamId, channelId: tab.ref.id, id: m.id, postId: replyTo || undefined };
-    const send = (message) => tab.panel.webview.postMessage({ type: 'messages', messages: [viewMessage(message, me.id, this.namer(tab))] });
+    const send = (message) => tab.panel.webview.postMessage({ type: 'messages', messages: [this.view(tab, message, me.id)] });
     try { await this.api.react(this.g, ref, reactionType, on); }
     catch (e) {
       send(post);   // first: it redraws the message, which the note then goes on
