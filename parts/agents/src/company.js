@@ -72,13 +72,18 @@ function gateway(g, home) {
   const routerPrefixes = g.routerPrefixes === undefined ? [] : stringArray(g.routerPrefixes, 'gateway.routerPrefixes');
   routerPrefixes.forEach((s, i) => { if (!s) throw new Invalid(`gateway.routerPrefixes[${i}]`, 'must be a non-empty string'); });
   // a program that prints a fresh key on stdout (Get a key runs it, argv and no shell): its first word absolute or ~/
-  let keyCommand = null;
-  if (g.keyCommand !== undefined && g.keyCommand !== null) {
-    keyCommand = stringArray(g.keyCommand, 'gateway.keyCommand');
-    if (keyCommand.length === 0 || !keyCommand[0]) throw new Invalid('gateway.keyCommand', 'must be a non-empty array of strings');
-    keyCommand[0] = expand(keyCommand[0], home);
-    if (!path.isAbsolute(keyCommand[0])) throw new Invalid('gateway.keyCommand[0]', 'must be an absolute path or start with ~/');
-  }
+  const command = (v, at) => {
+    if (v === undefined || v === null) return null;
+    const argv = stringArray(v, at);
+    if (argv.length === 0 || !argv[0]) throw new Invalid(at, 'must be a non-empty array of strings');
+    argv[0] = expand(argv[0], home);
+    if (!path.isAbsolute(argv[0])) throw new Invalid(`${at}[0]`, 'must be an absolute path or start with ~/');
+    return argv;
+  };
+  const keyCommand = command(g.keyCommand, 'gateway.keyCommand');
+  // a program that prints the person's budget (note 204), the same way; and the page the footer's budget reading links to
+  const budgetCommand = command(g.budgetCommand, 'gateway.budgetCommand');
+  if (g.usagePage !== undefined && !isHttp(g.usagePage)) throw new Invalid('gateway.usagePage', 'must be an http or https URL');
   return {
     name: g.name,
     baseUrls: g.baseUrls.slice(),
@@ -90,6 +95,8 @@ function gateway(g, home) {
     openTabOnTalk: g.openTabOnTalk === true,
     routerPrefixes,
     keyCommand,
+    budgetCommand,
+    usagePage: g.usagePage || '',
   };
 }
 
