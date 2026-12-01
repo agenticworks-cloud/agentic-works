@@ -15,10 +15,10 @@ const { GannetTree } = require('./tree.js');
 const W = require('./workspaces.js');
 const { createMachineState } = require('./machineState.js');
 const { carryMachineState, repointCheckouts } = require('./standalone.js');
-const { alive, expandHome } = require('./localRepos.js');
+const { alive, expandHome, parseOrigin, originOf } = require('./localRepos.js');
 const { GannetSidebar } = require('./sidebar.js');
 const { createRepoCache } = require('./repoCache.js');
-const { createNewFolders, checkName } = require('./newFolders.js');
+const { createNewFolders, checkName, listFolders } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
 const { createBranchStore } = require('./branchStore.js');
 const { createPageFiles } = require('./pageFiles.js');
@@ -169,7 +169,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
 
   tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []) });
   const gfs = new GannetFs({ vscode, clientFor, accounts });
-  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), lost });
+  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
   if (out) context.subscriptions.push(out);
   state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar, panels };
@@ -323,6 +323,24 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     await place(p);
   }
 
+  // a folder already there, picked from New Folder…'s list: a clone of a repo an account lists goes into its owner's
+  // Recent when it is not shown there (Sean, 2026-12-01: "if an existing folder is chosen and if the folder is not
+  // already pinned, pin it"). One recorded under an owner is first under it already; a plain one is put under an owner
+  // by the name box's own owner pick, as before.
+  async function pinFolder(node) {
+    const p = node && node.path;
+    if (!p) return;
+    const full = parseOrigin(originOf(p));
+    if (!full || recorded(p)) return;
+    const listed = tree.listedBy(full);
+    if (!listed) {
+      vscode.window.showInformationMessage(`Repos: ${path.basename(p)} is a clone of ${full}, which none of your accounts lists.`);
+      return;
+    }
+    if (!(await tree.inRecent(listed.login, listed.fullName))) await recent.touch(listed.login, listed.fullName);
+    tree.redraw();
+  }
+
   const commands = {
     'gannet.refresh': async () => {
       accounts.forgetAll();
@@ -330,6 +348,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       tree.refresh();
     },
     'gannet.newFolder': newFolder,
+    'gannet.pinFolder': pinFolder,
     'gannet.moveNewFolder': async (node, target) => {
       if (!node || node.kind !== 'newFolder') return;
       const to = target && target.kind === 'owner' && target.owner && target.account

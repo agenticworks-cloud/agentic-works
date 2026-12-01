@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { makeMemento } = require('./stubs.js');
-const { createNewFolders, checkName } = require('../src/newFolders.js');
+const { createNewFolders, checkName, listFolders } = require('../src/newFolders.js');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gannet-nf-'));
@@ -39,6 +39,23 @@ const { createNewFolders, checkName } = require('../src/newFolders.js');
     const r = checkName(tmp, 'gh');
     assert.strictEqual(r.ok, false, 'already a GitHub clone');
     assert.ok(/co-e\/x/.test(r.message), r.message);
+
+    // the folders already there, listed under the name box (Sean, 2026-12-01): by name in any case, dot folders and
+    // files left out, a link to a folder kept; each says what it is
+    fs.mkdirSync(path.join(tmp, '.hidden'));
+    fs.mkdirSync(path.join(tmp, 'Beta'));
+    fs.mkdirSync(path.join(tmp, 'mine'));
+    fs.symlinkSync(path.join(tmp, 'old'), path.join(tmp, 'linked'));
+    fs.symlinkSync(path.join(tmp, 'f.txt'), path.join(tmp, 'linked-file'));
+    const listed = listFolders(tmp, [{ path: path.join(tmp, 'mine'), owner: 'co-e', account: 'co-sahn' }]);
+    assert.deepStrictEqual(listed, [
+      { name: 'Beta', kind: 'plain' },
+      { name: 'gh', kind: 'clone', full: 'co-e/x' },
+      { name: 'linked', kind: 'plain' },
+      { name: 'mine', kind: 'recorded', owner: 'co-e' },
+      { name: 'old', kind: 'plain' },
+    ]);
+    assert.deepStrictEqual(listFolders(path.join(tmp, 'no-such')), [], 'a directory not there lists nothing');
     console.log('NEWFOLDERS OK');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

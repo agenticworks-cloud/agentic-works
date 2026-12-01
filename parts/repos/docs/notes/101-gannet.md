@@ -499,6 +499,26 @@ GITHUB                               [+ account] [⟳]
     the box says `<name> exists: it will be put under an owner`, and the rest is the same, with no mkdir. A file of that
     name, a folder whose `origin` is already a GitHub repo, or one already recorded is refused with a message
     saying so. *(Sean chose adoption over listing unplaced folders: most new folders are made by asking Claude)*
+    Since 2026-12-01 a GitHub clone or a recorded folder typed by name is picked instead, as below.
+  - **The folders already there are listed** under the name box, so you see what the directory holds before naming
+    a new one *(Sean, 2026-12-01: "can we show the list of folder and allow entering new folder? so that the user
+    knows what folder are already there?")*. Each row is a folder of the directory, dot folders left out: a clone
+    with the cat and its repo (`c3-e/c3securitytools`), one recorded under an owner with the dim cat and `not on
+    GitHub yet · <owner>`, a plain one with the folder icon. Typing narrows the list to the names that hold what is
+    typed, any case: the one named exactly first, then those it starts, then the rest; at most 10, with `N more: type
+    to narrow` under them. Down and Up move through the list (Up from the first goes back to the name); Enter or a
+    click picks the row, Enter with no row picked takes the name as before. The box's placeholder says `New folder
+    name, or pick one below`. *(builder's calls: the order, the 10, the keys)*
+    - **Picking a clone** puts its repo in Recent under its owner when it isn't shown there, as the pin button on
+      a repo in All repos does; when it is shown there already it stays where it is *(Sean: "if an existing folder is
+      chosen and if the folder is not already pinned (in the latest), pin it")*. Typing a clone's name exactly says
+      `<name> is a clone of <owner>/<repo>: Enter adds it to Recent if it isn't there`, over the check's refusal. A
+      clone of a repo no signed-in account lists says so and pins nothing. *(builder's calls)*
+    - **Picking a recorded folder** does nothing more: its row is first under its owner already. Typed exactly, the
+      message says `<name> is under <owner> already`. *(builder's call)*
+    - **Picking a plain folder** takes its name and goes on to the owner list, as adopting it by name does.
+    - The extension lists only a directory in the workspace list, and pins only one folder name in one; it reads
+      each folder's `.git/config` and runs nothing in it, as the scan for clones does. *(builder's calls)*
   - The owner is picked from the owner rows the sidebar shows now, labelled as they are (`co-e  via co-sahn`);
     hidden accounts and owners are not offered. Escape at either question creates nothing. *(builder's call)*
   - The new folder is added to this window, as a checkout is, unless it already sits inside one of the window's
@@ -554,8 +574,8 @@ GITHUB                               [+ account] [⟳]
 ### Not in this version
 
 - Creating the GitHub repo, `git init`, setting a remote, or pushing. *(Sean: only admins can create work repos)*
-- New Folder… from an owner's right-click (asking for the workspace instead). Moving a folder on disk. Listing
-  every unplaced folder of a workspace.
+- New Folder… from an owner's right-click (asking for the workspace instead). Moving a folder on disk. Showing
+  unplaced folders anywhere but the list under the name box (2026-12-01).
 - Other windows on the same machine read the same record but are not told of a change; they show it at their
   next redraw. *(builder's call)*
 

@@ -172,6 +172,14 @@ class GannetTree {
   /** Whether GitHub lists this repo for any account, as far as read: recently pushed, or a kept All repos list. */
   isListed(fullName) { return !!this.listedBy(fullName); }
 
+  /** Whether the repo shows in Recent under its owner's row for `login`, as ownerChildren draws it. */
+  async inRecent(login, fullName) {
+    const owner = String(fullName).split('/')[0];
+    const known = new Map(this.knownList(login).map((r) => [r.fullName, r]));
+    const shown = this.recent.merge(login, await this.pushedOf(login), known, (r) => same(r.owner, owner), this.local.byActivity());
+    return shown.some((r) => same(r.fullName, fullName));
+  }
+
   /** The repo as an account's list names it (its exact spelling) and that login, or null. */
   listedBy(fullName) {
     const hit = (list) => (list || []).find((r) => same(r.fullName, fullName));

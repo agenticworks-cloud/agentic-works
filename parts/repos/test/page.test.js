@@ -103,6 +103,38 @@ assert.ok(op.includes('<div class="hint info">Put newthing under…</div>'));
 assert.ok(op.indexOf('data-i="1"') < op.indexOf('data-path="/w"'), 'under its own row');
 assert.ok(P.workspacesHtml(two, { path: '/git', name: 'n', step: 'owner', owners: [], sel: 0 }).includes('<div class="hint error">'), 'no owner to put it under');
 assert.ok(P.workspacesHtml(two, { path: '/git', name: 'n', step: 'owner', owners: null, sel: 0 }).includes('Loading owners'), 'while they are read');
+// the folders already there are listed under the name box, to pick one instead (Sean, 2026-12-01: "show the list of
+// folder and allow entering new folder, so that the user knows what folder are already there")
+{
+  const fl = [{ name: 'agent', kind: 'plain' }, { name: 'c3securitytools', kind: 'clone', full: 'c3-e/c3securitytools' },
+    { name: 'notes', kind: 'recorded', owner: 'co-e' }, { name: 'sec', kind: 'plain' }, { name: 'Tools', kind: 'clone', full: 'seanahn/tools' }];
+  // what is typed narrows them, any case: the folder named exactly first, then those it starts, then the rest
+  assert.deepStrictEqual(P.folderMatches(fl, '').shown.map((f) => f.name), ['agent', 'c3securitytools', 'notes', 'sec', 'Tools'], 'all, before anything is typed');
+  assert.deepStrictEqual(P.folderMatches(fl, 'SEC').shown.map((f) => f.name), ['sec', 'c3securitytools'], 'starts before holds');
+  assert.strictEqual(P.folderMatches(fl, 'sec').exact.name, 'sec');
+  assert.strictEqual(P.folderMatches(fl, 'Sec').exact, null, 'exact is the name as typed: a folder name, case and all');
+  assert.deepStrictEqual(P.folderMatches(fl, 'zz'), { shown: [], more: 0, exact: null }, 'a new name lists none');
+  const many = Array.from({ length: P.FOLDER_ROWS + 3 }, (_, i) => ({ name: `f${String(i).padStart(2, '0')}`, kind: 'plain' }));
+  assert.deepStrictEqual([P.folderMatches(many, '').shown.length, P.folderMatches(many, '').more], [P.FOLDER_ROWS, 3]);
+  const html = P.workspacesHtml(two, { path: '/git', name: '', folders: fl, fsel: 1 });
+  assert.strictEqual((html.match(/class="ws pick folder/g) || []).length, 5);
+  assert.ok(html.includes('<div class="ws pick folder sel" data-f="1"'), 'Down moved to the second');
+  assert.ok(html.indexOf('<input ') < html.indexOf('data-f="0"') && html.indexOf('data-f="4"') < html.indexOf('data-path="/w"'), 'under the box, before the next directory');
+  assert.ok(html.includes(`<span class="lic">${P.ICONS['github-alt']}</span><span class="label">c3securitytools</span><span class="desc">c3-e/c3securitytools</span>`), 'a clone: the cat and its repo');
+  assert.ok(html.includes(`<span class="lic dim">${P.ICONS['github-alt']}</span><span class="label">notes</span><span class="desc">not on GitHub yet · co-e</span>`), 'one under an owner: as its row');
+  assert.ok(html.includes(`<span class="lic">${P.ICONS.folder}</span><span class="label">agent</span></div>`), 'a plain folder');
+  assert.ok(html.includes('placeholder="New folder name, or pick one below"'));
+  assert.ok(P.workspacesHtml(two, { path: '/git', name: '', folders: many, fsel: -1 }).includes('<div class="ws more"><span class="desc">3 more: type to narrow</span></div>'));
+  assert.ok(!P.workspacesHtml(two, { path: '/git', name: '', folders: null, fsel: -1 }).includes('pick folder'), 'nothing while they are read');
+  assert.ok(!P.workspacesHtml(two, { path: '/git', name: 'sec', folders: fl, step: 'owner', owners, sel: 0 }).includes('pick folder'), 'not while the owner is picked');
+  // the name of one there: what Enter does with it, over the check's message
+  const said = (name, message = null, error = false) => P.workspacesHtml(two, { path: '/git', name, message, error, folders: fl, fsel: -1 });
+  assert.ok(said('c3securitytools', 'c3securitytools is already a clone of c3-e/c3securitytools; it shows under its owner.', true)
+    .includes('<div class="hint info">c3securitytools is a clone of c3-e/c3securitytools: Enter adds it to Recent if it isn&#39;t there</div>'));
+  assert.ok(said('notes', 'notes is already under an owner.', true).includes('<div class="hint info">notes is under co-e already</div>'));
+  assert.ok(said('agent', 'agent exists: it will be put under an owner').includes('<div class="hint info">agent exists: it will be put under an owner</div>'));
+  assert.ok(said('newone', null).indexOf('class="hint') < 0, 'a new name: no message');
+}
 // an owner row (not your own account) hides with the open eye on hover, as the PRs panel's rows do (Sean, 2026-11-29:
 // "the icon shows as a closed eye, use open eye"); nothing else has it
 const ownerRow = { id: 'o:seanahn:bpmn2', label: 'bpmn2', hasChildren: true, contextValue: 'owner' };

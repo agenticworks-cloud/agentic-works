@@ -524,6 +524,36 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       fs.mkdirSync(path.join(wsN, 'plain'));
       await view._send({ type: 'checkName', path: wsN, name: 'plain' });
       assert.deepStrictEqual(view._posted.at(-1), { type: 'nameCheck', path: wsN, name: 'plain', message: 'plain exists: it will be put under an owner', error: false });
+      // 2026-12-01: the folders already there, listed under the name box; a clone picked from them goes back into
+      // Recent when it isn't shown there, and stays where it is when it is; one under an owner, or a plain one, is left
+      // to the name box (Sean: "if an existing folder is chosen and if the folder is not already pinned, pin it")
+      {
+        await view._send({ type: 'listFolders', path: wsN });
+        assert.deepStrictEqual(view._posted.at(-1).items.map((f) => [f.name, f.kind, f.full || f.owner || null]),
+          [['cloned', 'clone', 'seanahn/perch'], ['inplace', 'recorded', 'co-e'], ['newthing', 'recorded', 'co-e'], ['old', 'recorded', 'seanahn'], ['plain', 'plain', null]]);
+        const who = st.tree.listedBy('seanahn/perch').login;
+        const recentOf = () => (c.globalState.get('gannet.recent') || {})[who] || [];
+        await vscode.commands.executeCommand('gannet.removeFromRecent', { kind: 'repo', place: 'recent', account: { login: who }, repo: { fullName: 'seanahn/perch' } });
+        assert.strictEqual(await st.tree.inRecent(who, 'seanahn/perch'), false, 'taken out of Recent');
+        await view._send({ type: 'ws', act: 'pin', path: wsN, name: 'cloned' });
+        assert.strictEqual(await st.tree.inRecent(who, 'seanahn/perch'), true, 'pinned again');
+        assert.strictEqual(recentOf()[0], 'seanahn/perch');
+        await vscode.commands.executeCommand('gannet.addToRecent', { kind: 'repo', place: 'all', account: { login: who }, repo: { fullName: 'co-e/hub' } });
+        await view._send({ type: 'ws', act: 'pin', path: wsN, name: 'cloned' });
+        assert.deepStrictEqual(recentOf().slice(0, 2), ['co-e/hub', 'seanahn/perch'], 'in Recent already: left where it is');
+        const kept = JSON.stringify(c.globalState.get('gannet.recent'));
+        for (const name of ['plain', 'old']) await view._send({ type: 'ws', act: 'pin', path: wsN, name });
+        assert.strictEqual(JSON.stringify(c.globalState.get('gannet.recent')), kept, 'a plain folder, or one under an owner: nothing');
+        // a clone of a repo no account lists: says so, pins nothing
+        fs.mkdirSync(path.join(wsN, 'stray', '.git'), { recursive: true });
+        fs.writeFileSync(path.join(wsN, 'stray', '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/nobody/stray.git\n');
+        const nInfo = rec.messages.length;
+        await view._send({ type: 'ws', act: 'pin', path: wsN, name: 'stray' });
+        assert.strictEqual(rec.messages.length, nInfo + 1);
+        assert.ok(JSON.stringify(rec.messages.at(-1)).includes('stray is a clone of nobody/stray, which none of your accounts lists'), JSON.stringify(rec.messages.at(-1)));
+        assert.strictEqual(JSON.stringify(c.globalState.get('gannet.recent')), kept);
+        fs.rmSync(path.join(wsN, 'stray'), { recursive: true, force: true });
+      }
       await vscode.commands.executeCommand('gannet.forgetNewFolder', { kind: 'newFolder', owner: 'co-e', account: { login: 'seanahn' }, rec: { path: path.join(wsN, 'inplace') } });
       // Move to Owner… (picked, or dropped on a row) and Forget
       const node = { kind: 'newFolder', owner: 'co-e', account: { login: 'seanahn' }, rec: nf()[0], pending: null };

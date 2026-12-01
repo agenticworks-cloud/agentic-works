@@ -92,6 +92,10 @@ adds it to the window, and shows it as a dim row first under that owner, "not on
 already a plain folder there is adopted, not created. Gannet never runs git in it; it only records which owner the
 folder belongs to, on this machine.
 
+Under the box, the folders already in the directory are listed, narrowed as you type; Down and Up move through
+them and Enter or a click picks one. A plain folder picked goes on to the owner list, as one typed by name does; a
+clone picked is put in Recent under its owner when it isn't shown there; one already under an owner needs nothing.
+
 Drag the row onto another owner, or right-click **Move to Owner…**, to move it; right-click **Forget** drops the
 row and keeps the folder. Reveal and Add to Window work on it as on a checkout. Once the folder's origin names a
 repo GitHub lists, it shows as an ordinary checkout under that repo's owner. ⟳ also rescans the workspaces, so a

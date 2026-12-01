@@ -103,6 +103,27 @@ const { GannetSidebar } = require('../src/sidebar.js');
     const nCheck = view._posted.length;
     await view._send({ type: 'checkName', path: gh, name: 'x' });
     assert.strictEqual(view._posted.length, nCheck, 'no checker: no answer');
+    await view._send({ type: 'listFolders', path: gh });
+    assert.strictEqual(view._posted.length, nCheck, 'no lister: no answer');
+    // 2026-12-01: the folders already there, listed under the name box; one picked is pinned, a clone's way into Recent.
+    // Only for a listed directory, and only one folder name in it
+    {
+      const asked = [];
+      const sb = new GannetSidebar({ vscode, tree: fx.tree, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext'),
+        listFolders: (dir) => { asked.push(dir); return [{ name: 'hub', kind: 'clone', full: 'co-e/hub' }]; } });
+      vscode.window.registerWebviewViewProvider('gannet.folders', sb);
+      const v = vscode._resolveView('gannet.folders');
+      await v._send({ type: 'listFolders', path: gh });
+      assert.deepStrictEqual(v._posted.at(-1), { type: 'folderChoices', path: gh, items: [{ name: 'hub', kind: 'clone', full: 'co-e/hub' }] });
+      const n = v._posted.length;
+      await v._send({ type: 'listFolders', path: '/etc' });
+      assert.deepStrictEqual([v._posted.length, asked], [n, [gh]], 'a directory not listed is not read');
+      await v._send({ type: 'ws', act: 'pin', path: gh, name: 'hub' });
+      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.pinFolder', args: [{ path: path.join(gh, 'hub') }] });
+      const ran = rec.executed.length;
+      for (const [p, name] of [[gh, '..'], [gh, '../x'], [gh, 'a/b'], [gh, ''], [gh, 3], ['/etc', 'passwd']]) await v._send({ type: 'ws', act: 'pin', path: p, name });
+      assert.strictEqual(rec.executed.length, ran, 'nothing but one folder name in a listed directory');
+    }
     {
       const ownerA = { kind: 'owner', owner: 'co-e', account: { login: 'co-sahn' }, own: false };
       const ownerB = { kind: 'owner', owner: 'seanahn', account: { login: 'seanahn' }, own: true };

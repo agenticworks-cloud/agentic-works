@@ -44,6 +44,11 @@ const CSS = `
   .ws.pick { padding-left: 46px; }
   .ws.pick.sel { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
   .ws.pick.sel .desc { color: inherit; opacity: 0.8; }
+  .ws .lic.dim { color: var(--vscode-descriptionForeground); opacity: 0.8; }
+  .ws.pick.sel .lic.dim { color: inherit; }
+  .ws.more { padding-left: 40px; cursor: default; }
+  .ws.more:hover { background: none; }
+  input.name::placeholder { color: var(--vscode-input-placeholderForeground); }
   .hint { margin: 0 4px 2px 46px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }
   .hint.error { background: var(--vscode-inputValidation-errorBackground); border-color: var(--vscode-inputValidation-errorBorder); }
   .hint.info { background: var(--vscode-inputValidation-infoBackground); border-color: var(--vscode-inputValidation-infoBorder); }

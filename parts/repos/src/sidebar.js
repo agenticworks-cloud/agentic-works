@@ -2,6 +2,7 @@
 // The Gannet sidebar: one webview view. It draws GannetTree's nodes as rows the page asks for a parent at a time,
 // runs a row's click and buttons, and turns a right-click's context back into the node it was on.
 const crypto = require('crypto');
+const path = require('path');
 const W = require('./workspaces.js');
 const { createRowStore } = require('./rows.js');
 const { pageHtml } = require('./page.js');
@@ -9,10 +10,12 @@ const { pageHtml } = require('./page.js');
 const PRS_SWITCH = 'agenticWorks.pullRequests.enabled';
 const AGENTS_SWITCH = 'agenticWorks.agents.enabled';
 const CONNECTIONS = 'agenticWorks.connections';   // the root's Connections page (note 110); this part never requires the root
+// a folder name the page sends back: one name, not a path
+const oneName = (n) => typeof n === 'string' && !!n.trim() && n !== '.' && n !== '..' && !/[/\\]/.test(n);
 
 class GannetSidebar {
-  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null, lost = () => false }) {
-    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName, lost });
+  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null, listFolders = null, lost = () => false }) {
+    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName, listFolders, lost });
     // whether the root lists the Connections command: asked once and kept, asked again after the extensions change
     this.commands = null;
     this.shownLink = false;   // whether the page was last told to show the link
@@ -82,6 +85,9 @@ class GannetSidebar {
 
   refreshWorkspaces() { this.post({ type: 'workspaces', items: this.workspaceItems() }); }
 
+  /** Whether `p` is one of the listed workspace directories: the only places the page may ask about. */
+  listedDir(p) { return this.workspaces.list().includes(p); }
+
   /** The node a command is about: a node itself, or the row a right-click's context names. */
   resolve(arg) {
     if (!arg || typeof arg !== 'object') return undefined;
@@ -134,7 +140,14 @@ class GannetSidebar {
           const to = typeof m.owner === 'string' && typeof m.account === 'string' ? { owner: m.owner, account: m.account } : {};
           await cmd('gannet.newFolder', { path: m.path, name: m.name, ...to });
         }
+        // a folder already there, picked from the list: one folder name in a listed directory, nothing else
+        else if (m.act === 'pin' && m.path && oneName(m.name) && this.listedDir(m.path)) await cmd('gannet.pinFolder', { path: path.join(m.path, m.name) });
         return;
+      case 'listFolders': {   // the folders already in the directory, listed under the name box
+        if (!this.listFolders || !m.path || !this.listedDir(m.path)) return;
+        this.post({ type: 'folderChoices', path: m.path, items: this.listFolders(m.path) });
+        return;
+      }
       case 'listOwners': {   // the owners a new folder can go under: the owner rows the tree shows
         if (!this.tree.owners) return;
         const items = (await this.tree.owners()).map((o) => ({ owner: o.owner, account: o.account.login, description: o.own ? null : `via ${o.account.login}` }));
