@@ -296,3 +296,5 @@ MIT. See [LICENSE](LICENSE).
 [docs/notes/101-agentic-works.md](docs/notes/101-agentic-works.md): what Agentic Works is, how it was built, and what was verified.
 
 [docs/notes/110-connections.md](docs/notes/110-connections.md): when a connection is lost, and the Connections page.
+
+[docs/notes/111-open-chat.md](docs/notes/111-open-chat.md): Open chat, one Claude chat per Teams chat, ticket, page, PR and commit (a design, not built yet).
