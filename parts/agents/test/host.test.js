@@ -2774,6 +2774,148 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
+  // ---- the gateway budget (note 204): the host runs the company's budget command for the window's tabs on the company's
+  // gateway, and tells every page; the reading links to the company's usage page. Run for real against
+  // test/fixtures/fakeBudgetCommand.js.
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-budget-'));
+    const realFetch = globalThis.fetch, realHome = process.env.HOME;
+    try {
+      process.env.HOME = dir;
+      globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'router-auto' }] }), json: async () => ({ data: [{ id: 'router-auto' }] }) });   // the gateway, not reached
+      const file = path.join(dir, 'gateway-env'), company = path.join(dir, 'company.json');
+      const FAKE_BUDGET = path.join(__dirname, 'fixtures', 'fakeBudgetCommand.js'), FAKE_KEY = path.join(__dirname, 'fixtures', 'fakeKeyCommand.js');
+      const PUBLIC = 'https://public.example.com/llm-api', USAGE = 'https://ai.example.com/usage', COUNT = path.join(dir, 'runs'), KEY = 'sk-helper-0123456789abcdefghijklmn';
+      const R = JSON.stringify({ limit: 600, used: 83.91, resetsAt: new Date(Date.now() + 27.1 * 864e5).toISOString(), note: 'Temporary budget' });
+      const writeCompany = (gateway) => fs.writeFileSync(company, JSON.stringify({ name: 'Example Co', gateway: Object.assign({ name: 'Example Gateway', baseUrls: [PUBLIC], keyPage: 'https://ai.example.com/keys' }, gateway) }));
+      const gatewayAt = (base) => fs.writeFileSync(file, `export ANTHROPIC_BASE_URL=${base}\nexport ANTHROPIC_AUTH_TOKEN=sk-good\n`);
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'ok', R], usagePage: USAGE }); gatewayAt(PUBLIC);
+      const m = install(undefined, { config: { 'claude.gatewayEnv': file }, company }); await flush();
+      const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+      const req = (msg) => m.commands['perch.connectClaude.request'](msg);
+      // a gateway tab on the company's address: a reading, linked to the usage page
+      v.fire({ type: 'new', kind: 'claude', gateway: true }); await until(() => v.lastBudget() && v.lastBudget().text !== '—');
+      assert.deepStrictEqual([v.lastBudget().text, v.lastBudget().action, v.lastBudget().panel.note], ['27.1d 86%', 'page', 'Temporary budget']);
+      v.fire({ type: 'usagePage' }); assert.deepStrictEqual(m.ui.external.slice(-1), [USAGE]);
+      assert.ok(!m.ui.traces.some((l) => /83\.91|Temporary budget/.test(l)), 'no stdout in the trace');
+      // a turn's end, a refusal included, is the reader's turnEnded
+      { const calls = []; const orig = m.perch.budget.turnEnded; m.perch.budget.turnEnded = function () { calls.push(1); return orig.call(this); };
+        const s = m.perch.get(v.lastTabs().active); s.post({ kind: 'result', ok: false, error: 'error_during_execution' }); s.post({ kind: 'result', ok: true });
+        assert.strictEqual(calls.length, 2); m.perch.budget.turnEnded = orig; }
+      // the gateway file on another address: no budget, and nothing runs
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'count', COUNT, R] }); gatewayAt('https://own.example.net'); m.perch.sendTabs();
+      assert.strictEqual(v.lastBudget(), null); v.fire({ type: 'budgetRefresh' }); await wait(300); assert.strictEqual(fs.existsSync(COUNT), false);
+      // back on the company's address, then the budget command removed: null again
+      gatewayAt(PUBLIC); m.perch.sendTabs(); assert.notStrictEqual(v.lastBudget(), null);
+      writeCompany({}); m.perch.sendTabs(); assert.strictEqual(v.lastBudget(), null);
+      // signing in: WORKS_SIGN_IN reaches the helper
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'env', 'WORKS_SIGN_IN'] }); m.perch.sendTabs();
+      v.fire({ type: 'budgetSignIn' }); await until(() => v.lastBudget() && v.lastBudget().panel.note === '1');
+      assert.strictEqual(v.lastBudget().panel.note, '1', 'WORKS_SIGN_IN=1 reaches the helper');
+      // Get a key while a sign-in runs: refused
+      writeCompany({ keyCommand: [process.execPath, FAKE_KEY, 'ok', KEY], budgetCommand: [process.execPath, FAKE_BUDGET, 'sleep'] });
+      v.fire({ type: 'budgetSignIn' }); await until(() => m.perch.budget.signingIn);
+      assert.deepStrictEqual(await req({ type: 'getKey' }), [{ type: 'gatewayKeyFailed', text: 'A gateway sign-in is open in a window; finish it or close it, then try again.' }]);
+      m.perch.dispose();
+    } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  // ---- the gateway budget, the rest of the host's part: the reader follows the window (a gateway tab in view, the focus)
+  // and Get a key; the reading follows the meter's settings; the helper's environment; the log; a page that starts again.
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-budget-window-'));
+    const realFetch = globalThis.fetch, realHome = process.env.HOME;
+    try {
+      process.env.HOME = dir;
+      globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'router-auto' }] }), json: async () => ({ data: [{ id: 'router-auto' }] }) });   // the gateway takes any key
+      const file = path.join(dir, 'gateway-env'), company = path.join(dir, 'company.json');
+      const claudeDir = path.join(dir, '.claude'), settingsPath = path.join(claudeDir, 'settings.json');
+      const FAKE_BUDGET = path.join(__dirname, 'fixtures', 'fakeBudgetCommand.js'), FAKE_KEY = path.join(__dirname, 'fixtures', 'fakeKeyCommand.js');
+      const PUBLIC = 'https://public.example.com/llm-api', COUNT = path.join(dir, 'runs'), KEY = 'sk-helper-0123456789abcdefghijklmn';
+      const COUNTING = [process.execPath, FAKE_BUDGET, 'count', COUNT, JSON.stringify({ limit: 600, used: 83.91 })];
+      const writeCompany = (gateway, more) => fs.writeFileSync(company, JSON.stringify(Object.assign({ name: 'Example Co', gateway: Object.assign({ name: 'Example Gateway', baseUrls: [PUBLIC], keyPage: 'https://ai.example.com/keys' }, gateway) }, more)));
+      writeCompany({ budgetCommand: COUNTING }); fs.writeFileSync(file, `export ANTHROPIC_BASE_URL=${PUBLIC}\nexport ANTHROPIC_AUTH_TOKEN=sk-good\n`);
+      const m = install(undefined, { config: { 'claude.gatewayEnv': file }, company, meter: { claudeDir, settingsPath } }); await flush();
+      const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+      const req = (msg) => m.commands['perch.connectClaude.request'](msg);
+      const runs = () => (fs.existsSync(COUNT) ? fs.readFileSync(COUNT, 'utf8').split('\n').filter(Boolean).length : 0);
+      // what the host last told the reader, since it was last asked
+      const told = []; { const update = m.perch.budget.update; m.perch.budget.update = function (o) { told.push(o); return update.call(this, o); }; }
+      const lastTold = () => told.splice(0).pop();
+      // a Claude tab off the gateway: nothing to read for
+      v.fire({ type: 'new', kind: 'claude', gateway: false }); const plain = v.lastTabs().active;
+      assert.deepStrictEqual(lastTold(), { active: false, inView: false });
+      // a tab on it, shown in a window with focus: read at once
+      v.fire({ type: 'new', kind: 'claude', gateway: true }); const tab = v.lastTabs().active;
+      assert.deepStrictEqual(lastTold(), { active: true, inView: true });
+      await until(() => v.lastBudget() && v.lastBudget().text === '86%'); assert.strictEqual(runs(), 1);
+      // the meter's settings, as a page that starts again is told: the share used, the warning and error colors
+      m.changeConfig({ 'meter.display': 'used', 'meter.warnBelow': 90 }); v.fire({ type: 'ready' });
+      assert.deepStrictEqual([v.lastBudget().text, v.lastBudget().level], ['14%', 'warn']);
+      m.changeConfig({ 'meter.errorBelow': 87 }); v.fire({ type: 'ready' }); assert.strictEqual(v.lastBudget().level, 'error');
+      // another tab in front, the sidebar hidden, or the window without focus: out of view
+      v.fire({ type: 'activate', sid: plain }); assert.deepStrictEqual(lastTold(), { active: true, inView: false });
+      v.fire({ type: 'activate', sid: tab }); assert.deepStrictEqual(lastTold(), { active: true, inView: true });
+      v.view.visible = false; v.reveal(); assert.deepStrictEqual(lastTold(), { active: true, inView: false });
+      v.view.visible = true; v.reveal(); assert.deepStrictEqual(lastTold(), { active: true, inView: true });
+      m.vscode.window.state.focused = false; for (const f of m.ui.listeners.windowState) f({ focused: false });
+      assert.deepStrictEqual(lastTold(), { active: true, inView: false });
+      m.vscode.window.state.focused = true; for (const f of m.ui.listeners.windowState) f({ focused: true });
+      assert.deepStrictEqual(lastTold(), { active: true, inView: true });
+      // a gateway tab in an editor, hidden and shown again, while the sidebar shows the other tab
+      v.fire({ type: 'activate', sid: plain }); m.perch.addSession('claude', { gateway: true, location: 'editor' });
+      const panel = m.ui.panels.filter((x) => x.viewType === 'perch.session' && !x.disposed).pop();
+      assert.deepStrictEqual(lastTold(), { active: true, inView: true });
+      panel.show(false); assert.deepStrictEqual(lastTold(), { active: true, inView: false });
+      panel.show(true); assert.deepStrictEqual(lastTold(), { active: true, inView: true });
+      assert.strictEqual(runs(), 1, 'a reading under a minute old is not read again on coming into view');
+      // no usage page in the company file: nothing opens
+      v.fire({ type: 'usagePage' }); await flush(); assert.deepStrictEqual(m.ui.external, []);
+      // Get a key: the reader hears it start and end, and a key got is followed by a reading
+      const keyRuns = [];
+      for (const k of ['keyRunStarted', 'keyRunEnded']) { const f = m.perch.budget[k]; m.perch.budget[k] = function (...a) { keyRuns.push([k, ...a]); return f.apply(this, a); }; }
+      writeCompany({ budgetCommand: COUNTING, keyCommand: [process.execPath, FAKE_KEY, 'signin'] });
+      assert.deepStrictEqual(await req({ type: 'getKey' }), [{ type: 'gatewayKeyFailed', text: "The sign-in wasn't completed." }]);
+      writeCompany({ budgetCommand: COUNTING, keyCommand: [process.execPath, FAKE_KEY, 'ok', KEY] });
+      assert.deepStrictEqual((await req({ type: 'getKey' })).map((r) => r.type), ['gatewaySaved', 'state', 'saved']);
+      assert.deepStrictEqual(keyRuns, [['keyRunStarted'], ['keyRunEnded', false], ['keyRunStarted'], ['keyRunEnded', true]]);
+      await until(() => runs() === 2); assert.strictEqual(runs(), 2, 'read after the key');
+      // a failed run in the log: its mode, kind and reason (no colon without one), never the helper's output
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'fail'] }); v.fire({ type: 'budgetRefresh' });
+      await until(() => m.ui.traces.some((l) => l.includes('gateway budget: read failed')));
+      assert.ok(m.ui.traces.some((l) => l.endsWith(" gateway budget: read failed: the gateway can't be reached (on the VPN?)")), 'mode, kind, reason');
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'signin'] }); v.fire({ type: 'budgetRefresh' });
+      await until(() => m.ui.traces.some((l) => l.endsWith(' gateway budget: read signIn')));
+      assert.ok(m.ui.traces.some((l) => l.endsWith(' gateway budget: read signIn')), 'no reason: no colon');
+      // the address the Get started page saved, in the company's email variable
+      await m.globalState.update('agenticWorks.email', 'me.name@example.com');
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'env', 'EXAMPLE_EMAIL'] }, { email: { domain: 'example.com', env: 'EXAMPLE_EMAIL' } });
+      v.fire({ type: 'budgetRefresh' }); await until(() => v.lastBudget() && v.lastBudget().panel.note === 'me.name@example.com');
+      assert.strictEqual(v.lastBudget().panel.note, 'me.name@example.com');
+      assert.ok(!m.ui.traces.some((l) => /83\.91|me\.name/.test(l)), 'no figures and no address in the log');
+      // a reading is not a sign-in: no WORKS_SIGN_IN, so the helper opens no window
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'env', 'WORKS_SIGN_IN'] });
+      v.fire({ type: 'budgetRefresh' }); await until(() => v.lastBudget() && v.lastBudget().panel.note === 'unset');
+      assert.strictEqual(v.lastBudget().panel.note, 'unset');
+      // the budget command gone from the company file before the tabs are redrawn: a run asked for meanwhile runs nothing, and fails nothing
+      { const n = m.ui.traces.length; writeCompany({}); v.fire({ type: 'budgetRefresh' }); await wait(200);
+        assert.deepStrictEqual(m.ui.traces.slice(n).filter((l) => l.includes('gateway budget')), []); }
+      // Get a key while a sign-in runs: refused before the reader hears of a key run
+      writeCompany({ budgetCommand: [process.execPath, FAKE_BUDGET, 'sleep'], keyCommand: [process.execPath, FAKE_KEY, 'ok', KEY] }); m.perch.sendTabs();
+      v.fire({ type: 'budgetSignIn' }); await until(() => m.perch.budget.signingIn); keyRuns.length = 0;
+      assert.deepStrictEqual((await req({ type: 'getKey' })).map((r) => r.type), ['gatewayKeyFailed']);
+      assert.deepStrictEqual(keyRuns, [], 'refused first');
+      // the gateway file on another address: a page that starts again is told there is no budget
+      fs.writeFileSync(file, 'export ANTHROPIC_BASE_URL=https://own.example.net\nexport ANTHROPIC_AUTH_TOKEN=sk-good\n'); v.fire({ type: 'ready' });
+      assert.strictEqual(v.lastBudget(), null);
+      // closing the window stops the sign-in still running: a run stopped is not logged as a failure
+      m.perch.dispose(); await flush();
+      assert.ok(!m.ui.traces.some((l) => l.includes(' cancelled')), 'nothing logged for a run stopped');
+    } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
   // ---- Connect Claude with a company gateway: recommended, terminal claude on by default, recorded when the gateway is saved
   {
     const fs = require('fs'), os = require('os'), path = require('path');

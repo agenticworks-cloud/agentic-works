@@ -175,7 +175,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     promptCacheMinutes: (backend) => (box.cacheMinutes || ((backend || (box.bedrock ? 'api' : 'subscription')) === 'subscription' ? 60 : 5)),
     setBedrockSetting: (on, stash) => { if (box.failWrite) throw new Error(box.failWrite); box.writes.push(on); box.bedrock = on; stash.set('model', on ? undefined : 'stashed'); },
   };
-  const ui = { traces: [], statusMessages: [], pendingInputs: [], bars: [], warnings: [], infos: [], errors: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [] };
+  const ui = { traces: [], statusMessages: [], pendingInputs: [], bars: [], warnings: [], infos: [], errors: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [], windowState: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [] };
   // a list with a search box: the test chooses a row, or presses the button on one
   const makeList = () => {
     const on = { accept: [], button: [], hide: [] };
@@ -241,6 +241,9 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
       get activeTextEditor() { return ui.editor; },
       get visibleTextEditors() { return ui.visible !== undefined ? ui.visible : (ui.editor ? [ui.editor] : []); },
       onDidChangeActiveTextEditor: (f) => { ui.listeners.editor.push(f); return { dispose() {} }; },
+      // the window's focus: a test sets state.focused, then calls the listeners, as VS Code does
+      state: { focused: true },
+      onDidChangeWindowState: (f) => { ui.listeners.windowState.push(f); return { dispose() {} }; },
       // a terminal: what it was opened with, the lines typed into it, how often it was shown; dispose() is its closing, by
       // the user or as the program it runs ends
       createTerminal: (o) => { const t = { o, sent: [], shows: 0, exitStatus: undefined, show() { this.shows++; }, sendText(x) { this.sent.push(x); }, dispose() { if (this.exitStatus) return; this.exitStatus = { code: undefined }; for (const f of ui.listeners.closeTerminal.slice()) f(this); } }; ui.terminals.push(t); return t; },
@@ -320,6 +323,7 @@ function fakeView() {
     lastMeter: () => (got.filter((m) => m.type === 'meter').pop() || {}).meter,
     lastCodexMeter: () => (got.filter((m) => m.type === 'meter').pop() || {}).codex,
     lastCodex: () => (got.filter((m) => m.type === 'meter').pop() || {}).codex,
+    lastBudget: () => (got.filter((m) => m.type === 'budget').pop() || {}).budget,
     commands: (kind) => got.filter((m) => m.type === 'commands' && m.kind === kind).map((m) => m.list),
     tab: (id) => (got.filter((m) => m.type === 'tabs').pop().tabs.find((x) => x.id === id)),
     view: { webview: { options: {}, cspSource: 'x', html: '', asWebviewUri: (u) => ({ toString: () => 'vscode-resource://host' + u.path }), postMessage: (m) => got.push(JSON.parse(JSON.stringify(m))), onDidReceiveMessage: (f) => { onMsg = f; } }, onDidDispose: (f) => { onDispose = f; }, onDidChangeVisibility: (f) => { onVisible = f; }, visible: true, show() {} } };

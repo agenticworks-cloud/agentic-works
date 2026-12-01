@@ -21,6 +21,11 @@ const { createPermissionsHost, describeAllowed, ROWS: PERMISSION_ROWS } = requir
 const { checkKey, probeBaseUrls } = require('./gatewayCheck');
 const KeyCommand = require('./keyCommand');
 const KEY_ALREADY_RUNNING = 'A key is already being fetched; wait for it to finish.';
+// the gateway budget (note 204): the company's budget command, when it is run, and its reading in words
+const { runBudgetCommand } = require('./budgetCommand');
+const { BudgetReader } = require('./budgetReader');
+const Budget = require('./budget');
+const BUDGET_SIGN_IN_OPEN = 'A gateway sign-in is open in a window; finish it or close it, then try again.';
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { syncBarIcon } = require('./barIcon');
@@ -861,6 +866,8 @@ class Session {
       case 'responded': this.respondedAt = ev.at; this.view.sendTabs(); return;
       case 'result': {
         if (this.kind === 'claude' && this.gateway && ev.ok) gatewayAnswered();
+        // the gateway budget is read after every turn's end, a refusal too: one turned away for its budget most of all
+        if (this.kind === 'claude' && this.gateway) this.view.budget.turnEnded();
         if (typeof ev.cost === 'number') { this.costSoFar = ev.cost; this.view.persist(); }
         if (this.handoffSent) { this.handoff = null; this.handoffSent = false; this.view.persist(); }
         if (this.recordsSent) { this.records.splice(0, this.recordsSent); this.recordsSent = 0; this.view.persist(); }
@@ -1434,6 +1441,12 @@ class PerchView {
     // the answer of perch.connectionState: when the files and settings were last read, the number last raised and the answer it was raised for
     this.conn = { filesAt: this.now(), seen: {}, number: 0, raisedFor: '', queued: false, freshMs: CONNECTION_FRESH_MS };
     this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now() });
+    // the gateway budget (note 204): one reader for the window's tabs on the company's gateway; every page hears it change
+    this.budget = new BudgetReader({ run: (mode, o) => this.runBudget(mode, o), store: context.globalState,
+      onChange: () => this.raw({ type: 'budget', budget: this.budgetView() }), now: () => this.now(), log: (l) => this.trace(l) });
+    this.budgetShown = false;        // whether the pages were last told that the budget applies (budgetApplies)
+    // a gateway tab is in view only while its window has the focus (an older VS Code doesn't say)
+    this.windowWatch = vscode.window.onDidChangeWindowState ? vscode.window.onDidChangeWindowState(() => this.syncBudget()) : null;
     const storage = (context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'perch');   // the extension's own
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
@@ -1744,12 +1757,16 @@ class PerchView {
    * asked doesn't wait on a run that isn't its own. With the company file's email section, the address Agentic Works' Get
    * started page saved (globalState EMAIL_KEY, shared with Agentic Works) goes to the helper in the environment variable
    * email.env, never on its command line; it is never logged. While it runs, this.keyRun holds its last progress line
-   * (keyStatus) and the means to cancel it (cancelKey).
+   * (keyStatus) and the means to cancel it (cancelKey). Meanwhile the gateway budget's reader (note 204) starts nothing
+   * and stops a reading going; a reading follows a key got, or a reading stopped. While a sign-in from a gateway tab's
+   * footer is open, Get a key is refused.
    */
   async getCompanyKey(cg, post, { from = 'panel', where = 'gateway form' } = {}) {
     if (!cg.keyCommand) { await this.openKeyPage(cg, where); return null; }
     if (this.keyCommandRunning) { post({ type: 'keyFailed', text: KEY_ALREADY_RUNNING }); return null; }
+    if (this.budget.signingIn) { post({ type: 'keyFailed', text: BUDGET_SIGN_IN_OPEN }); return null; }
     this.keyCommandRunning = true;
+    this.budget.keyRunStarted();
     const run = this.keyRun = { abort: new AbortController(), progress: '' };
     let got;
     try {
@@ -1757,7 +1774,7 @@ class PerchView {
       const email = c.ok ? companyEmailEnv(c.company, this.context.globalState.get(EMAIL_KEY)) : {};
       got = await KeyCommand.runKeyCommand(cg.keyCommand, { timeoutMs: this.keyCommandTimeoutMs, env: { ...process.env, ...email },
         signal: run.abort.signal, onProgress: (line) => { run.progress = line; } });
-    } finally { this.keyCommandRunning = false; this.keyRun = null; }
+    } finally { this.keyCommandRunning = false; this.keyRun = null; this.budget.keyRunEnded(!!(got && got.ok)); }
     if (!got.ok) {
       if (!got.cancelled) this.trace(`${where}: the key helper: ${got.text}`);   // the reason only, masked as the page has it
       post({ type: 'keyFailed', text: got.text });
@@ -1767,6 +1784,48 @@ class PerchView {
   }
   /** Whether the gateway file's key may go to the company's gateway: only when the file is on one of the company's addresses. */
   companyKeyKept(gw, cg) { return !!(gw && gw.vars && Gateway.isOneOf(gw.vars.ANTHROPIC_BASE_URL, cg.baseUrls)); }
+
+  // the gateway budget (note 204): the company's budget command, run for this window's tabs on the company's gateway
+  /** Whether it applies: the company's gateway has a budget command, and the gateway file (`gw`, else read now) is on one of its addresses. */
+  budgetApplies(gw) {
+    const cg = this.companyGateway();
+    return !!(cg && cg.budgetCommand && this.companyKeyKept(gw === undefined ? this.gateway() : gw, cg));
+  }
+  /**
+   * The reader follows the window's tabs on the gateway: active while one is open and the budget applies, in view while
+   * one of them is shown and the window has the focus. The pages hear at once when the budget stops applying (the company
+   * file drops its command, the gateway file moves to another address) or starts to.
+   */
+  syncBudget(gw) {
+    const applies = this.budgetApplies(gw);
+    const tabs = applies ? this.sessions.filter((s) => s.kind === 'claude' && s.gateway) : [];
+    const focused = vscode.window.state ? !!vscode.window.state.focused : true;
+    this.budget.update({ active: tabs.length > 0, inView: tabs.length > 0 && focused && tabs.some((s) => this.isVisible(s)) });
+    if (applies === this.budgetShown) return;
+    this.budgetShown = applies;
+    this.raw({ type: 'budget', budget: applies ? this.budgetView() : null });
+  }
+  /** The budget as a gateway tab's footer and usage panel draw it (src/budget.js), with the meter's settings; null when it doesn't apply. */
+  budgetView() {
+    if (!this.budgetApplies()) return null;
+    const cg = this.companyGateway();
+    return Budget.budgetView(this.budget.state(), { now: this.now(), display: this.meter.cfg('display') || 'remaining',
+      warnBelow: this.meter.num('warnBelow', 25), errorBelow: this.meter.num('errorBelow', 10), usagePage: !!(cg && cg.usagePage) });
+  }
+  /**
+   * One run of the budget command, for the reader: 'read' unattended, or 'signIn', which may open a window. The company
+   * file is read at each run; without a budget command nothing runs, and the answer, 'cancelled', changes nothing. The
+   * helper's environment is the key helper's (getCompanyKey). A failed run is logged by its mode, kind and reason only:
+   * the helper's output and the figures never are.
+   */
+  async runBudget(mode, { signal, onProgress } = {}) {
+    const c = this.company(), cg = (c.ok && c.company.gateway) || null;
+    if (!cg || !cg.budgetCommand) return { ok: false, kind: 'cancelled', reason: '' };
+    const r = await runBudgetCommand(cg.budgetCommand, { signIn: mode === 'signIn', signal, onProgress,
+      env: { ...process.env, ...companyEmailEnv(c.company, this.context.globalState.get(EMAIL_KEY)) } });
+    if (!r.ok && r.kind !== 'cancelled') this.trace(`gateway budget: ${mode} ${r.kind}${r.reason ? `: ${r.reason}` : ''}`);
+    return r;
+  }
 
   /** Where the gateway's file is, by the setting or the default. */
   gatewayPath() { return Gateway.gatewayFile(cfg('claude.gatewayEnv')); }
@@ -1829,7 +1888,7 @@ class PerchView {
   }
 
   /** What a page needs to know of the gateway, with the tabs: whether to offer it, and whether it is in order. */
-  gatewayInfo() { const gw = this.gateway(); return { file: gw.file, exists: gw.exists, ok: gw.ok }; }
+  gatewayInfo(gw = this.gateway()) { return { file: gw.file, exists: gw.exists, ok: gw.ok }; }
   /**
    * Tells VS Code whether there is a gateway file, so the menus offer a tab on it only then (perch.gateway), and whether
    * it is usable, with a base URL and a token (perch.gatewayReady: Agentic Works' walkthrough ticks its gateway step on it).
@@ -2982,8 +3041,9 @@ class PerchView {
     this.mount(webviewView.webview);
     webviewView.webview.onDidReceiveMessage((msg) => this.onMessage(msg, null));
     webviewView.onDidDispose(() => { if (this.sidebar.view === webviewView) this.sidebar = { view: null, ready: false }; });
-    // in view again: the list of past sessions it shows when it holds no tab may have changed meanwhile
-    if (webviewView.onDidChangeVisibility) webviewView.onDidChangeVisibility(() => { if (webviewView.visible !== false) { this.sendPast(); this.refreshTicketProjects(); } });
+    // in view again: the list of past sessions it shows when it holds no tab may have changed meanwhile; in view or not:
+    // the gateway budget's reader is told (note 204)
+    if (webviewView.onDidChangeVisibility) webviewView.onDidChangeVisibility(() => { if (webviewView.visible !== false) { this.sendPast(); this.refreshTicketProjects(); } this.syncBudget(); });
   }
 
   /**
@@ -3058,7 +3118,7 @@ class PerchView {
     const icon = this.panelIcon(s, entry); if (icon) panel.iconPath = icon;
     this.mount(panel.webview);
     panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg, s.id));
-    panel.onDidChangeViewState(() => { if (panel.active) this.lockGroup(panel); if (panel.visible) this.refreshTicketProjects(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } });
+    panel.onDidChangeViewState(() => { if (panel.active) this.lockGroup(panel); if (panel.visible) this.refreshTicketProjects(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } this.syncBudget(); });
     if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(panel); });
     // closing the editor tab closes the session, unless the tab is going away for another reason (a move, or shutdown)
     panel.onDidDispose(() => {
@@ -3169,7 +3229,7 @@ class PerchView {
   }
   sendEvent(sid, ev) { const f = this.surface(this.get(sid)); if (f && f.ready) f.webview.postMessage({ type: 'event', sid, ev }); }
   sendTabs() {
-    const gw = this.gatewayInfo(); this.syncGatewayContext(); this.syncSessionContext();
+    const file = this.gateway(), gw = this.gatewayInfo(file); this.syncGatewayContext(); this.syncSessionContext(); this.syncBudget(file);
     if (this.sidebar.ready && this.sidebar.view) this.sidebar.view.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => s.toTab()), active: this.activeId, gateway: gw });
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
@@ -3202,6 +3262,7 @@ class PerchView {
         this.sendTabs();                 // no tabs are created for you: a fresh workspace starts empty
         const to = from ? this.panels.get(from).panel.webview : this.sidebar.view.webview;
         to.postMessage({ type: 'meter', meter: this.meter.state(), codex: this.meter.codexState() });
+        to.postMessage({ type: 'budget', budget: this.budgetView() });   // the gateway budget, for a gateway tab's footer (note 204)
         for (const k of Object.keys(this.commands)) if (this.commands[k].length) to.postMessage({ type: 'commands', kind: k, list: this.commands[k] });
         if (this.ticketProjects.length) to.postMessage({ type: 'ticketProjects', projects: this.ticketProjects });
         if (this.confluenceSite) to.postMessage({ type: 'confluenceSite', url: this.confluenceSite });
@@ -3230,6 +3291,11 @@ class PerchView {
       case 'meterToggle': if (msg.vendor === 'codex') this.meter.toggleCodexBackend(); else this.meter.toggleBackend(); return;
       case 'codexBackend': this.meter.chooseCodexBackend(String(msg.value || '')); return;   // the footer's menu under a Codex tab: ChatGPT, an API key, or Bedrock
       case 'meterLogin': this.meter.login(); return;
+      // a gateway tab's budget (note 204): the usage panel's refresh, sign in (the footer's or the panel's), and the company's
+      // usage page, which the page asks for by name: it never sends a URL
+      case 'budgetRefresh': this.budget.refresh(); return;
+      case 'budgetSignIn': this.budget.signIn(); return;
+      case 'usagePage': { const cg = this.companyGateway(); if (cg && cg.usagePage) Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(cg.usagePage))).catch((e) => this.trace(`usage page: ${(e && e.message) || e}`)); return; }
       case 'voiceStart': if (s) this.voice.start(s.id); return;
       case 'voiceStop': if (s) this.voice.stop(s.id); return;
       case 'voiceCancel': this.voice.cancel(); return;
@@ -3733,6 +3799,8 @@ class PerchView {
     for (const s of this.sessions) s.dispose();
     this.workingIcons.dropAll();     // the drawing's copy, while tabs still work: VS Code's restored tabs get a new one
     this.meter.dispose();
+    this.budget.dispose();           // a reading or a sign-in going is stopped, with its timers
+    if (this.windowWatch) this.windowWatch.dispose();
     this.voice.dispose();
     if (this.out) { try { this.out.dispose(); } catch (_) { /* already gone */ } }
   }
