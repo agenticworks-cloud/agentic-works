@@ -886,11 +886,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     dead-ends.
   - A company's own helper (outside this repo) writes plain reasons for its cases: a key limit, the page changed,
     the gateway unreachable.
-  - **Budget** *(2026-12-01)*: `gateway.budgetCommand` (optional, argv as `keyCommand`) names a program that prints the
-    person's gateway budget as one JSON object, which a gateway tab's footer shows
+  - **Budget — Built (1.1.27)** *(2026-12-01)*: `gateway.budgetCommand` (optional, argv as `keyCommand`) names a program
+    that prints the person's gateway budget as one JSON object, which a gateway tab's footer shows
     ([note 204](../../parts/agents/docs/notes/204-gateway-budget.md)).
-  - **Usage page** *(2026-12-01)*: `gateway.usagePage` (optional, an http or https URL, as `keyPage`) is the page the
-    budget reading opens when clicked ([note 204](../../parts/agents/docs/notes/204-gateway-budget.md)).
+  - **Usage page — Built (1.1.27)** *(2026-12-01)*: `gateway.usagePage` (optional, an http or https URL, as `keyPage`)
+    is the page the budget reading opens when clicked ([note 204](../../parts/agents/docs/notes/204-gateway-budget.md)).
   - **Built (0.5.1), and where it differs** *(my calls unless marked)*:
     - *Where it runs: the Agents part.* `getKey` (the panel's and `perch.connectClaude.request`'s) runs the helper
       when the company gateway has a `keyCommand` (`parts/agents/src/keyCommand.js`, spawn with no shell, stdin

@@ -1,6 +1,6 @@
 # 204 — The gateway budget in a gateway tab's footer
 
-Approved 2026-12-01. Built 2026-12-01 on branch works2 (see [Built](#built)).
+Approved 2026-12-01. Built 2026-12-01 on branch works2, and released in 1.1.27 (see [Built](#built)).
 
 A Claude tab on a subscription shows its usage window in the footer as `13.6h 40%`: the time until the window
 resets, then the share left. A Claude tab that runs through a company's LLM gateway shows `—` in that spot, because
@@ -350,8 +350,8 @@ These were left to the builder, or followed from the rules above; the plan settl
 
 ## Built
 
-Branch `works2`. There is no pull request: Sean merges the branch himself. The plan was deleted after commit
-`4c6e012`. The README links here: [README](../../README.md).
+Branch `works2`, released in 1.1.27. There is no pull request: the works session merged it into main (`d3be3c3`). The
+plan was deleted after commit `4c6e012`. The README links here: [README](../../README.md).
 
 **Where the code is** (the Agents part is `parts/agents/src/`):
 
