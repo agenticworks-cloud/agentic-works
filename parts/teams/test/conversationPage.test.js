@@ -599,6 +599,8 @@ test('open chat: the footer is the last thing in the page, only with chat: true;
   assert.strictEqual(p.d.body.lastElementChild, foot);
   assert.strictEqual(foot.hidden, false);
   assert.strictEqual(foot.querySelector('a').textContent, 'Ask');
+  // Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip"
+  assert.strictEqual(foot.querySelector('a').title, "Open this conversation's Claude chat and ask for the latest");
   assert.ok(foot.contains(foot.ownerDocument.querySelector('.chatnote')), 'the note is in the pinned footer');
   assert.ok(p.d.querySelector('.composer').compareDocumentPosition(foot) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, 'after the composer');
   p.send({ type: 'messages', reset: true, messages: [m('1', { link: true, mine: true, from: 'Sean Ahn' })] });
@@ -615,4 +617,7 @@ test('open chat: the footer is the last thing in the page, only with chat: true;
   q.send(INIT);
   q.send({ type: 'chat', chat: true });
   assert.strictEqual(q.d.querySelector('.footer').hidden, false, 'Perch started later');
+  const c = page();
+  c.send(Object.assign({}, CINIT, { chat: true }));
+  assert.strictEqual(c.d.querySelector('.footer a').title, "Open this channel's Claude chat and ask for the latest", 'a channel says so');
 });
