@@ -66,6 +66,15 @@ try {
   assert.ok(!fs.existsSync(stale), 'files older than 7 days are removed when an ask is written');
   assert.ok(fs.existsSync(path.join(dir, 'asked', 's4.txt')));
 
+  // an asked/ that can't be written loses nothing: the ask is still answered; a call with no id writes no line
+  const blocked = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
+  fs.writeFileSync(path.join(blocked, 'asked'), 'a file, not a folder');
+  r = respond(pre('gcloud secrets versions access latest --secret X'), { dir: blocked, env: {} });
+  assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'This reads a secret store (gcloud secrets versions access). If you allow it, the agent will see the secret.' });
+  fs.rmSync(blocked, { recursive: true, force: true });
+  respond(pre('vault read secret/x', { session_id: 's8', tool_use_id: undefined }), o);
+  assert.ok(!fs.existsSync(path.join(dir, 'asked', 's8.txt')), 'no id: no line');
+
   // a tab's own Claude Code steps aside; a claude its commands start, and a terminal, are checked
   const tab = { dir, env: { PERCH_SECRET_CHECK_HOST: '4242' }, ppid: 777, parentOf: (p) => (p === 777 ? 4242 : 1) };
   assert.strictEqual(respond(post(`x ${AKIA}`), tab), null);

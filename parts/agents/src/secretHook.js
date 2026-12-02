@@ -135,13 +135,17 @@ function respond(input, o) {
     if (event === 'PreToolUse') {
       const a = T.askFor(input.tool_name, input.tool_input, cfg);
       if (!a) return null;
-      if (a.decision === 'ask') remember(o.dir, input.session_id, input.tool_use_id);
+      // A registry that can't be written must not lose the ask: the call's output is then checked, the safe direction.
+      if (a.decision === 'ask' && typeof input.tool_use_id === 'string' && input.tool_use_id) {
+        try { remember(o.dir, input.session_id, input.tool_use_id); } catch { /* the ask still goes out */ }
+      }
       return { hookSpecificOutput: { hookEventName: event, permissionDecision: a.decision, permissionDecisionReason: a.reason } };
     }
     if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return null;
     if (wasAsked(o.dir, input.session_id, input.tool_use_id)) return null;
     return post(input, cfg, event);
   } catch {
+    // input may be a getter that throws, as the one that made the check fail
     let tool; try { tool = input.tool_name; } catch { /* unreadable */ }
     return { systemMessage: text.unchecked({ tool, why: 'error' }) };
   }
