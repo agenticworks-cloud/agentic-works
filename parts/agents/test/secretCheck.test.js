@@ -198,4 +198,28 @@ for (const [what, big] of [['dots', 'a.'.repeat(50000)], ['hyphens and pluses', 
   assert(ms < 1000, '100K characters of ' + what + ' in under a second (it took 1.9 s when the URL rule was quadratic): ' + ms + ' ms');
 }
 
+// ---- the assignment rule's names, code values and speed (note 112)
+{
+const V = j('Zq8vN2k', 'Lp4Rt7w');   // 14 characters, not code, not random-looking
+for (const key of ['accessToken', 'refreshToken', 'sessionToken', 'authToken', 'idToken', 'bearerToken', 'clientSecret',
+  'apiKey', 'api-key', 'x-api-key', 'secretKey', 'secret_key', 'SecretAccessKey', 'AWS_SECRET_ACCESS_KEY',
+  'aws_secret_access_key', 'privateKey', 'private_key', 'db_password', 'config.password', '--password'])
+  for (const text of [`${key}=${V}`, `"${key}": "${V}"`, `${key}: ${V}`])
+    assert.deepStrictEqual(findSecrets(text).map((h) => [h.name, h.value]), [['Secret assignment', V]], text);
+// words that only hold the names, and pagination tokens
+for (const text of [`tokenizer: ${V}`, `max_tokens: ${V}`, `secretary: ${V}`, `keyboard: ${V}`, `passwordless: ${V}`,
+  `NextToken: ${V}`, `"nextPageToken": "${V}"`, `next_page_token=${V}`, `pageToken: ${V}`, `continuation_token: ${V}`,
+  `aws_access_key_id = ${V}`, `password_hash: ${V}`])
+  assert.ok(!names(text).includes('Secret assignment'), text);
+// code, not a value: a call, a dotted name, a name and ;
+for (const text of ['token = jwt.encode(payload, key)', 'password = getpass.getpass()', 'token = request.headers.get("Authorization")',
+  'secret = self._load_secret(name)', 'let password = req.body.password;', 'api_key = settings.API_KEY', 'pwd: resolve(__dirname)',
+  'password = userInput;'])
+  assert.deepStrictEqual(names(text), [], 'code: ' + text);
+assert.deepStrictEqual(names('password = "' + j('settings.', 'API_KEY') + '"'), ['Secret assignment'], 'quoted, it is a value');
+// Review Focus 5: many matches cost the length of the text, not its square
+const t0 = Date.now(), many = findSecrets('password: '.repeat(200000));
+assert.ok(many.length > 90000 && Date.now() - t0 < 2000, `${many.length} matches in ${Date.now() - t0} ms`);
+}
+
 console.log('SECRET CHECK OK');

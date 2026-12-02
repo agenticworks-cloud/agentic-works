@@ -15,7 +15,7 @@ const RULES = [
   { id: 'jwt', name: 'JSON Web Token', description: 'Three dot-separated parts, the first two starting eyJ: a signed token.' },
   { id: 'private-key', name: 'Private key', description: 'A -----BEGIN … PRIVATE KEY----- block.' },
   { id: 'url-password', name: 'Password in a URL', description: 'A password written into an address, as in scheme://user:password@host.' },
-  { id: 'assignment', name: 'Secret assignment', description: 'password, passwd, pwd, secret, api_key, apikey, token or access_token, then = or :, then a value of 6 or more characters that is not a type name, a variable, an environment read, a path or a placeholder.' },
+  { id: 'assignment', name: 'Secret assignment', description: 'A name such as password, secret, token, api_key, access_token or client_secret (with any prefix, like db_password), then = or :, then a value of 6 or more characters that is not a type name, a variable, a call, a dotted name, an environment read, a path, a placeholder or a pagination token.' },
   { id: 'random', name: 'Random-looking string', description: 'One run of 32 or more letters, digits and +/_-= with a digit in it and at least 4 bits of entropy per character (corrected for a short sample); not words run together, a UUID, a hex hash, an integrity value, an address, a data: URI or a file path.' },
 ];
 
@@ -82,12 +82,12 @@ function findSecrets(text, { ignore = [] } = {}) {
   const ignores = [];
   for (const src of Array.isArray(ignore) ? ignore : []) { if (typeof src !== 'string' || !src) continue; try { ignores.push(new RegExp('^(?:' + src + ')$')); } catch (_) { /* invalid: skipped */ } }
   const name = (id) => { for (const r of RULES) if (r.id === id) return r.name; return id; };
-  const found = [], taken = [];   // taken: every span a rule matched, ignored ones too, so no later rule flags it again
-  const overlaps = (a, b) => taken.some((h) => a < h.end && h.start < b);
+  const found = [], taken = new Uint8Array(text.length);   // taken: one mark per character a rule matched, ignored ones too, so no later rule flags it again
+  const overlaps = (a, b) => { for (let i = a; i < b; i++) if (taken[i]) return true; return false; };
   const take = (rule, start, value) => {
     const end = start + value.length;
     if (!value || overlaps(start, end)) return;
-    taken.push({ start, end });
+    taken.fill(1, start, end);
     if (value.length <= 512 && ignores.some((re) => re.test(value))) return;
     found.push({ rule, name: name(rule), start, end, value });
   };
@@ -97,6 +97,15 @@ function findSecrets(text, { ignore = [] } = {}) {
   const GENERIC = /^(?:Optional|List|Dict|Set|Tuple|Union|Array|Record|Map|Promise|Sequence|Iterable|Mapping|Literal|ReadonlyArray)[[<]/;
   const NOT_A_VALUE = /^(?:[$<\/~]|\{\{|process\.env|os\.environ|env\.)/;
   const codeValue = (v) => TYPE.test(v) || GENERIC.test(v) || NOT_A_VALUE.test(v);
+  // an assignment that is code or a pagination token: a `token` after next, page, continuation, cursor, sync or resume;
+  // an unquoted value that is a call, a dotted name or a name and ;
+  const PAGING = /(?:^|[_.-])(?:next|page|continuation|cursor|sync|resume)[_.-]$/i;
+  const DOTTED = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+[;,)]*$/, NAME_SEMI = /^[A-Za-z_$][\w$]*;+$/;
+  const codeAssignment = (m, value, start) => {
+    if (/^token/i.test(m[0].slice(m[1].length)) && PAGING.test(m[1])) return true;
+    if (/["'`]/.test(text[start - 1])) return false;
+    return value.includes('(') || DOTTED.test(value) || NAME_SEMI.test(value);
+  };
   // the specific rules first, so a key in an assignment is named for what it is. `group`: the part of the match that is
   // the value (a URL's password, an assignment's value); 0 is the whole match
   const SPECIFIC = [
@@ -108,14 +117,15 @@ function findSecrets(text, { ignore = [] } = {}) {
     ['slack-token', /(?<![A-Za-z0-9])xox[bpar]-[A-Za-z0-9-]{10,}/g, 0],
     ['google-key', /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, 0],
     ['url-password', /(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/:@]*:([^\s/@]+)@[^\s/@]+/dg, 1],
-    ['assignment', /(?<![A-Za-z0-9])(?:password|passwd|pwd|secret|api_key|apikey|access_token|token)["']?[ \t]*[=:][ \t]*["'`]?([^\s"'`]{6,})/dgi, 1],
+    // the name: pieces ending in _ - or . (each chain is tried from its start only, so the cost stays linear), then a name word
+    ['assignment', /(?<![A-Za-z0-9][_.-])(?<![A-Za-z0-9])((?:[A-Za-z0-9]+[_.-])*)(?:password|passwd|pwd|secret|api[_-]?key|apikey|(?:access|refresh|session|auth|id|bearer)[_-]?token|client[_-]?secret|secret[_-]?(?:access[_-]?)?key|private[_-]?key|token)["']?[ \t]*[=:][ \t]*["'`]?([^\s"'`]{6,})/dgi, 2],
   ];
   for (const [rule, re, group] of SPECIFIC) {
     let m;
     while ((m = re.exec(text))) {
       const value = m[group], start = group ? m.indices[group][0] : m.index;
       if (rule === 'vendor-key' && !(/[0-9]/.test(value.slice(3)) || (/[a-z]/.test(value) && /[A-Z]/.test(value)))) continue;   // sk-learn-…: words, not a key
-      if (rule === 'assignment' && codeValue(value)) continue;
+      if (rule === 'assignment' && (codeValue(value) || codeAssignment(m, value, start))) continue;
       take(rule, start, value);
     }
   }
