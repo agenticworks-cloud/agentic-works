@@ -310,4 +310,4 @@ MIT. See [LICENSE](LICENSE).
 
 [docs/notes/112-secret-check-tool-output.md](docs/notes/112-secret-check-tool-output.md): the secret check on what tools return: an ask before a secret store is read, and keys kept from the agent.
 
-[docs/notes/113-agent-instructions.md](docs/notes/113-agent-instructions.md): where the instructions Claude and Codex read come from, and which of them Agentic Works, a company or the user should ship.
+[docs/notes/113-agent-instructions.md](docs/notes/113-agent-instructions.md): where the instructions Claude and Codex read come from, and which of them Agentic Works, a company or the user should ship. Its first recommendation, a skill of Agentic Works' own for the item in front, is built on works2, not yet merged or released.

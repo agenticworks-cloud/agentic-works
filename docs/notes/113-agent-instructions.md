@@ -2,9 +2,9 @@
 
 A survey, 2026-12-02, of the instructions Claude and Codex read on Sean's desktop, with main at 24a2b9e and the
 company's build of Agentic Works installed. For each one: where it is, who put it there, and where it should come
-from: Agentic Works, the company layer on top of it, or the user. Nothing in the code has been changed for it. The
-[recommendation](#recommendation) is my call; its first item is [designed](#design) at the end, with Sean, and
-approved by him.
+from: Agentic Works, the company layer on top of it, or the user. The survey changed no code. The
+[recommendation](#recommendation) is my call; its first item is [designed](#design) with Sean, approved by him, and
+[built](#built) on branch works2, not yet merged or released.
 
 | | |
 | --- | --- |
@@ -16,7 +16,8 @@ approved by him.
 | [Gaps](#gaps) | |
 | [Recommendation](#recommendation) | Who ships what, and in what order |
 | [What a new user gets](#new-user) | Before and after the recommendation |
-| [Design](#design) | Recommendation 1, with PRs and commits too: approved, being built |
+| [Design](#design) | Recommendation 1, with PRs and commits too: approved |
+| [Built](#built) | What was built on works2 and where, the build's calls, what is still open |
 
 <a id="asked"></a>
 
@@ -142,7 +143,8 @@ about its servers, its installer's folder and its repos. The user's own files ke
    already has. One skill: when the user says "this ticket" (or "this issue", "the epic"), "this page", or "the chat"
    (or "this conversation", "the thread") without naming one, read the part's file; change Jira or Confluence, or
    send in Teams, only when told. [Designed](#design) below, with PRs and commits added and any way of pointing at an
-   item; where the two differ, the design holds.
+   item, and [built](#built) on works2 (not merged or released; its acceptance round hasn't run). Where the build
+   differs from the first design, the design was changed to the build.
    - *Why a skill.* The pass copies to Claude's skills folder and to Codex's, so Codex gets it too (gap 2). It comes
      with each release, so it doesn't go stale (gap 4), and the pass already tells its own copy from one the user has
      edited. Nothing writes `~/.claude/CLAUDE.md`, as the parts' notes decided. And its body is read only when it's
@@ -185,7 +187,9 @@ changed.
 
 A new user, of Agentic Works alone or of the company's build, needs no instructions added by hand once
 recommendations 1 and 4 are built, and 2 for the hook. Not today: today the lines come only by pasting them from the
-parts' READMEs.
+parts' READMEs. Recommendation 1 is built on works2 ([Built](#built)); once released, the skill is what the table's
+"After" column gives for Agentic Works' own items, and Sean's lines stay until the [acceptance](#design-acceptance)
+round passes. 2 and 4 are not built.
 
 | | Today | After 1, 2 and 4 |
 | --- | --- | --- |
@@ -448,8 +452,8 @@ each header, as long as each part's check of which item a copy holds keeps worki
 
 ### Decided in planning *(my calls)*
 
-Made while planning the build ([the plan](../superpowers/plans/2026-12-02-agentic-works-items.md), deleted when the
-work merges); the build follows them.
+Made while planning the build; the build follows them. The plan itself is deleted: its last commit is efb3687, and
+`git show efb3687:docs/superpowers/plans/2026-12-02-agentic-works-items.md` reads it.
 
 1. **The time line** is `# Brought to the front: 2026-12-02T22:03:05Z`: UTC, to the second. It is the last of a copy's
    leading `#` lines, so each part's check of which item a copy holds, which reads its first three or four lines, is
@@ -477,3 +481,71 @@ work merges); the build follows them.
    runs on its own; it never throws, and exits 0.
 8. **The time line's code** is one small file, `src/frontTime.js`, the same in the Teams, Jira and Repos parts, as
    `company.js` is in two places; a test keeps the copies the same.
+
+<a id="built"></a>
+
+## Built
+
+Recommendation 1 as designed above, built on branch works2 in eight commits, one task each (the plan's last commit is
+efb3687, as in [Decided in planning](#design-planning)). Where the build and the design differed, the design above was
+changed to the build; the calls the build made are below. What the docs say is in the notes this build changed, so it
+is linked here, not repeated.
+
+**What was built, and where**
+
+- **The skill** (410221a): `skills/agentic-works-items/SKILL.md`, shipped in the `.vsix`. Its text is the design's:
+  the table of where each item is, behaviours 1 to 5, and how to read more.
+- **The pass for Agentic Works' own skills** (410221a, `src/skills.js`): copies each folder of `skills/` to
+  `~/.claude/skills/` and `~/.agents/skills/` at every start, with a company file or without one, recorded in
+  `~/.config/agentic-works/own-skills.json`. It runs before the company's pass, in its own `try`, and a failure is
+  logged as `Skills: the pass for Agentic Works' own failed: <error>`. Docs: the README, under the company file's
+  `skills`, and [note 101](101-agentic-works.md), *Skills from the company file*.
+- **The company file** (eace59c, `src/company.js` and its copy in `parts/agents/src/company.js`): `OWN_SKILL_IDS` lists
+  the own ids; a company skill with one is dropped with the note `skills[<i>].id: <id> is one of Agentic Works' own
+  skills; it is ignored`, and the file stays valid.
+- **The time line, Teams, Jira and Repos** (5c0bf0c, a4f6638, 9c9f368, 1cc1450): `src/frontTime.js`, the same file in
+  `parts/teams`, `parts/jira` and `parts/repos` (`test/frontTime.test.js` keeps them the same), writes the
+  `# Brought to the front:` line.
+  - Teams: `parts/teams/src/mirror.js`. The Teams part's notes 101 and 901 and its README.
+  - Jira: `parts/jira/src/mirror.js` for `current.jira`, `parts/jira/src/pageMirror.js` for `current.confluence`.
+    The Jira part's notes 101 and 102 and its README.
+  - Repos: `parts/repos/src/repoPanel.js` and `pageFiles.js` make `current-pr.md` and `current-commit.md`. Docs:
+    [note 109](109-repo-branch-and-commits.md), *What the chat is told*.
+  - Each part deletes its copies when it is switched off, and writes none after that.
+- **Uninstalling** (1c44b40, efb3687): `src/uninstall.js`, run by `vscode:uninstall` in `agentic-works.json` and
+  `package.json`: the secret check's uninstall, then the own skill's removal while unedited, then the five copies.
+  Docs: [note 112](112-secret-check-tool-output.md), the uninstall lines.
+- **Tests:** `test/skills.test.js`, `test/company.test.js`, `test/frontTime.test.js` and `test/uninstall.test.js`, and
+  each part's `mirror`, `pageMirror`, `pageFiles` and `repoPanel` tests. A test that touches skills or copies uses a
+  temporary home. The uninstall test plants the secret check in a temporary home and runs the script with an
+  environment built from scratch, so it never reaches the real home's settings *(my call)*.
+
+**Calls the build made** *(my calls)*
+
+1. A part's own `setCurrent` stamps the time. So the Jira part, which makes `current.jira` and `current.confluence`
+   again when the window gets its focus back and when the one in front of a focused window is loaded again, stamps it
+   then ([Decided in planning](#design-planning) 2, revised).
+2. The Repos part makes its copy when a repo tab is brought to the front with a page file: its page changes while in
+   front, the tab is made active (its page possibly still on screen in another group), or the window gets its focus
+   back with the tab active; each when the window is focused or the page was picked. Nothing is written once the part
+   is switched off.
+3. The Teams part makes its copy only when a conversation is loaded in front or its tab is made active. The window
+   getting its focus back only marks chats read there, so it doesn't stamp `current.teams`.
+4. A Repos page back for the same want after a failed read or write keeps its time.
+5. A pick is tied to the page it asked for: when that page's file is written in the front tab it is copied and
+   stamped then, even if the path didn't change; the pick is spent once the copy is written, and dropped when the tab
+   moves to another page.
+6. A Repos copy still holds its page while its first line's item prefix (`# PR #12 in owner/repo:`, `# Commit abc1234
+   in owner/repo:`) matches, so a retitled PR is the same page.
+7. Uninstalling leaves a folder found where a copy should be (Agentic Works never writes one) and logs it. Run as a
+   program, each failed step is logged to stderr.
+
+**Still open**
+
+- **The acceptance round** ([Acceptance](#design-acceptance)) has not run. It needs a release installed in the test
+  home and runs on Sean's go; until it passes, his own lines stay in his `~/.claude/CLAUDE.md`.
+- **The merge:** works2 is not merged; Sean merges it. Once it is, a docs-only commit here records how it landed.
+- **The release:** nothing is released; [note 101](101-agentic-works.md) says "built, not yet released".
+- Recommendations 2, 3, 4 and 5 are not built.
+
+The [README](../../README.md) says what a user sees: the company file's `skills`, and the Design list.
