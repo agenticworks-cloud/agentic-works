@@ -87,15 +87,26 @@ const run = (home) => spawnSync(process.execPath, [path.join(root, 'src', 'unins
   for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
 }
 
-// in process, with the temp home's env: a step that throws doesn't stop the next ones
+// a step that really throws (a folder where a copy should be) is logged; the others still run, in process and spawned
 {
   const s = setup();
-  fs.mkdirSync(path.join(s.home, OWN_RECORD + '.lock'), { recursive: true });   // makes the own-skill step trip
-  fs.rmSync(path.join(s.home, OWN_RECORD), { force: true });
+  const jira = path.join(s.home, '.jay', 'current.jira');
+  fs.rmSync(jira);
+  put(path.join(jira, 'inner.txt'), 'not ours\n');
   const logs = [];
   uninstallAll({ home: s.home, env: { HOME: s.home, USERPROFILE: s.home }, log: (l) => logs.push(l) });
   assert.ok(!exists(s.dir), 'the secret check went');
-  for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
+  assert.ok(!fs.readFileSync(s.file, 'utf8').includes('secretHook.js'), 'its entries went');
+  assert.ok(!exists(path.join(s.home, '.claude', 'skills', 'agentic-works-items')), 'the own skill went');
+  for (const c of COPIES.filter((c) => c !== '.jay/current.jira')) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
+  assert.ok(exists(path.join(jira, 'inner.txt')), 'the folder is left as it was');
+  assert.strictEqual(logs.filter((l) => l.includes('.jay/current.jira')).length, 1, logs.join('\n'));
+
+  const r = run(s.home);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(r.stderr.includes('.jay/current.jira'), 'run as a program, the failed step is logged to stderr');
+  assert.strictEqual(r.stderr.trim().split('\n').length, 1, r.stderr);
+  assert.ok(exists(path.join(jira, 'inner.txt')));
 }
 
 console.log('uninstall.test.js passed');

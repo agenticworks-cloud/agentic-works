@@ -1,7 +1,8 @@
 'use strict';
 // VS Code runs this after Agentic Works is uninstalled (vscode:uninstall, note 113): the secret check's uninstall
 // first (note 112), then Agentic Works' own skill (only while unedited) and the parts' copies. Each step is tried on
-// its own; run as a program it never fails, as VS Code ignores the answer.
+// its own, and a failed one is logged (to stderr as a program); run as a program it exits 0, as VS Code ignores the
+// answer. A folder where a copy should be isn't one Agentic Works wrote, so it is left and logged.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,6 +28,6 @@ function uninstallAll({ home, env, log = () => {} }) {
 module.exports = { COPIES, uninstallAll };
 
 if (require.main === module) {
-  try { uninstallAll({ home: os.homedir(), env: process.env }); } catch (_) { /* nothing more to do */ }
+  try { uninstallAll({ home: os.homedir(), env: process.env, log: (l) => console.error(l) }); } catch (_) { /* nothing more to do */ }
   process.exit(0);
 }
