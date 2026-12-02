@@ -108,10 +108,23 @@ function findSecrets(text, { ignore = [] } = {}) {
     if (/["'`]/.test(text[start - 1])) return false;
     return CALL.test(value) || DOTTED.test(value) || (/[ \t]/.test(text[start - 1]) && NAME_SEMI.test(value));
   };
+  // A private key's header, and its block: to the end of the first END marker that starts after the header, else the
+  // header alone. The END markers (overlapping ones too) are found in one pass, the first time a header is; headers come
+  // in order, so one pointer serves them all, and a text of headers with no END is read once, not to its end from each.
+  let ends = null, nextEnd = 0;
+  const keyEnd = (from) => {
+    if (!ends) {
+      ends = [];
+      const END = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
+      for (let e; (e = END.exec(text)); END.lastIndex = e.index + 1) ends.push([e.index, e.index + e[0].length]);
+    }
+    while (nextEnd < ends.length && ends[nextEnd][0] < from) nextEnd++;
+    return nextEnd < ends.length ? ends[nextEnd][1] : -1;
+  };
   // the specific rules first, so a key in an assignment is named for what it is. `group`: the part of the match that is
   // the value (a URL's password, an assignment's value); 0 is the whole match
   const SPECIFIC = [
-    ['private-key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)?/g, 0],
+    ['private-key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g, 0],   // the header; its block is keyEnd's
     ['jwt', /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{10,}/g, 0],
     ['github-token', /(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})(?![A-Za-z0-9_])/g, 0],
     ['vendor-key', /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g, 0],
@@ -125,7 +138,9 @@ function findSecrets(text, { ignore = [] } = {}) {
   for (const [rule, re, group] of SPECIFIC) {
     let m;
     while ((m = re.exec(text))) {
-      const value = m[group], start = group ? m.indices[group][0] : m.index;
+      let value = m[group];
+      const start = group ? m.indices[group][0] : m.index;
+      if (rule === 'private-key') { const end = keyEnd(re.lastIndex); if (end !== -1) { value = text.slice(start, end); re.lastIndex = end; } }
       if (rule === 'vendor-key' && !(/[0-9]/.test(value.slice(3)) || (/[a-z]/.test(value) && /[A-Z]/.test(value)))) continue;   // sk-learn-…: words, not a key
       if (rule === 'assignment' && (codeValue(value) || codeAssignment(m, value, start))) continue;
       take(rule, start, value);
