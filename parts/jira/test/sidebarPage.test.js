@@ -981,3 +981,118 @@ test('the Confluence side offers it signed out, or with its note, and not otherw
   p.send(cstate({ note: "Confluence isn't available with this sign-in" }, { connections: false }));
   assert.ok(connLink(p).hidden, 'not without the root');
 });
+
+// ---- the Recent drop-down under each search box
+const NOW = Date.parse('2027-02-01T12:00:00Z');
+const recentP = (side) => {
+  const p = side === 'confluence' ? page() : page();
+  p.w.Date.now = () => NOW;
+  p.send(side === 'confluence' ? cstate({}) : state());
+  const box = p.d.querySelector(side === 'confluence' ? 'input.conf-search' : 'input.search:not(.conf-search)');
+  const list = () => p.d.querySelector('.recent');
+  const asks = () => p.posted.filter((m) => m.type === (side === 'confluence' ? 'confRecent' : 'recent'));
+  const reply = (o) => p.send(Object.assign({ type: side === 'confluence' ? 'confRecentResults' : 'recentResults', id: asks().at(-1).id, items: [] }, o));
+  return { p, box, list, asks, reply, rowsOf: () => [...p.d.querySelectorAll('.recent .row')] };
+};
+const jt = (key, o) => Object.assign({ key, summary: key + ' title', at: NOW - 5 * 60000 }, o);
+
+test('recent: focusing the empty Jira box asks, shows Loading… the first time, then the rows with icon, key, summary and time', () => {
+  const r = recentP('jira');
+  assert.ok(!r.list() || r.list().hidden);
+  r.box.focus();
+  assert.strictEqual(r.asks().length, 1);
+  assert.ok(/^Recent/.test(r.list().textContent) && /Loading…/.test(r.list().textContent));
+  r.reply({ items: [jt('DEMO-9', { at: NOW }), jt('DEMO-8', { at: NOW - 3600e3 }), jt('DEMO-7', { at: NOW - 3 * 86400e3 }), jt('DEMO-6', { at: NOW - 14 * 86400e3 }), jt('DEMO-5', { at: null })] });
+  const rows = r.rowsOf();
+  assert.deepStrictEqual(rows.map((x) => x.dataset.key), ['DEMO-9', 'DEMO-8', 'DEMO-7', 'DEMO-6', 'DEMO-5']);
+  assert.deepStrictEqual(rows.map((x) => x.querySelector('.col-ago').textContent), ['now', '1 h', '3 d', '2 w', '']);
+  assert.strictEqual(rows[0].querySelector('.col-key').textContent, 'DEMO-9');
+  assert.strictEqual(rows[0].querySelector('.col-summary').textContent, 'DEMO-9 title');
+  assert.ok(!r.p.d.querySelector('.recent .type-icon'), 'no issue-type icon (Sean: "no icon")');
+  assert.strictEqual(r.p.d.querySelector('.recent .col-ago').textContent, 'now');
+  assert.ok(!r.p.d.querySelector('.recent .recent-note'), 'no note when Jira was read');
+  assert.ok(/box-shadow/.test(CSS) && /\.recent\b/.test(CSS));
+});
+
+test('recent: minutes show as "5 m"; the fallback shows its line; the tree stays underneath', () => {
+  const r = recentP('jira');
+  r.box.focus();
+  r.reply({ items: [jt('DEMO-9')], fallback: true });
+  assert.strictEqual(r.rowsOf()[0].querySelector('.col-ago').textContent, '5 m');
+  assert.strictEqual(r.p.d.querySelector('.recent .recent-note').textContent, "From VS Code only: Jira couldn't be read.");
+  assert.ok(r.p.d.querySelectorAll('.tree .row').length > 0, 'the tree is still drawn');
+});
+
+test('recent: each focus asks again; the last list shows at once and the latest answer wins', () => {
+  const r = recentP('jira');
+  r.box.focus(); r.reply({ items: [jt('DEMO-9')] });
+  r.box.blur(); assert.ok(!r.list() || r.list().hidden);
+  r.box.focus();
+  assert.strictEqual(r.asks().length, 2);
+  assert.deepStrictEqual(r.rowsOf().map((x) => x.dataset.key), ['DEMO-9'], 'the last list, not Loading…');
+  const second = r.asks()[1].id;
+  r.box.blur(); r.box.focus();
+  const third = r.asks()[2].id;
+  assert.ok(second < third);
+  r.p.send({ type: 'recentResults', id: second, items: [jt('OLD-1')] });
+  assert.deepStrictEqual(r.rowsOf().map((x) => x.dataset.key), ['DEMO-9'], 'an old answer is dropped');
+  r.p.send({ type: 'recentResults', id: third, items: [jt('NEW-1')] });
+  assert.deepStrictEqual(r.rowsOf().map((x) => x.dataset.key), ['NEW-1']);
+});
+
+test('recent: picking a row opens the ticket and closes the list; Up/Down/Enter work from the box', () => {
+  const r = recentP('jira');
+  r.box.focus(); r.reply({ items: [jt('DEMO-9'), jt('DEMO-8')] });
+  r.rowsOf()[1].dispatchEvent(new r.p.w.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  r.rowsOf()[1].click();
+  assert.deepStrictEqual(r.p.posted.at(-1), { type: 'open', key: 'DEMO-8' });
+  assert.ok(!r.list() || r.list().hidden);
+  r.box.click(); r.reply({ items: [jt('DEMO-9'), jt('DEMO-8')] });   // still focused: a click on the box asks again
+  const key = (k) => r.box.dispatchEvent(new r.p.w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  key('ArrowDown'); key('ArrowDown'); key('ArrowUp');
+  assert.deepStrictEqual(r.rowsOf().map((x) => x.classList.contains('active')), [true, false]);
+  key('ArrowDown');
+  key('Enter');
+  assert.deepStrictEqual(r.p.posted.at(-1), { type: 'open', key: 'DEMO-8' });
+  assert.ok(!r.list() || r.list().hidden);
+});
+
+test('recent: Esc, typing and blur close it; typing then searches as before', () => {
+  const r = recentP('jira');
+  r.box.focus(); r.reply({ items: [jt('DEMO-9')] });
+  r.box.dispatchEvent(new r.p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.ok(!r.list() || r.list().hidden);
+  r.box.blur(); r.box.focus(); r.reply({ items: [jt('DEMO-9')] });
+  r.box.value = 'wid'; r.box.dispatchEvent(new r.p.w.Event('input', { bubbles: true }));
+  assert.ok(!r.list() || r.list().hidden);
+  r.p.advance(400);
+  assert.strictEqual(r.p.posted.at(-1).type, 'search');
+  r.box.blur(); r.box.value = ''; r.box.dispatchEvent(new r.p.w.Event('input', { bubbles: true }));
+  r.box.focus(); r.reply({ items: [jt('DEMO-9')] });
+  r.box.blur();
+  assert.ok(!r.list() || r.list().hidden, 'blur not into the list closes it');
+});
+
+test('recent: titles and keys are text, never markup', () => {
+  const r = recentP('jira');
+  r.box.focus(); r.reply({ items: [jt('DEMO-9', { summary: '<b>bold</b><img src=x onerror=alert(1)>' })] });
+  const s = r.rowsOf()[0].querySelector('.col-summary');
+  assert.strictEqual(s.textContent, '<b>bold</b><img src=x onerror=alert(1)>');
+  assert.strictEqual(s.children.length, 0);
+});
+
+test('recent pages: the Confluence box shows pages only; picking opens the page tab; fallback line', () => {
+  const r = recentP('confluence');
+  r.box.focus();
+  assert.strictEqual(r.asks().length, 1);
+  assert.strictEqual(r.p.posted.filter((m) => m.type === 'recent').length, 0, 'never a Jira ask from this box');
+  r.reply({ items: [{ id: '55', title: '<b>Plan</b>', at: NOW - 2 * 3600e3 }, { id: '56', title: 'Notes', at: null }], fallback: true });
+  const rows = r.rowsOf();
+  assert.strictEqual(rows[0].querySelector('.col-title').textContent, '<b>Plan</b>');
+  assert.strictEqual(rows[0].querySelector('.col-title').children.length, 0);
+  assert.deepStrictEqual(rows.map((x) => x.querySelector('.col-ago').textContent), ['2 h', '']);
+  assert.strictEqual(r.p.d.querySelector('.recent .recent-note').textContent, "From VS Code only: Confluence couldn't be read.");
+  rows[1].click();
+  assert.deepStrictEqual(r.p.posted.at(-1), { type: 'openPage', id: '56' });
+  assert.ok(!r.list() || r.list().hidden);
+});

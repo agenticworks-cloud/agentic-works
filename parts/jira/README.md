@@ -52,6 +52,15 @@ jay works with Jira Cloud only. There are three ways to sign in:
   characters, jay also searches all of Jira and lists other matches
   under "Jira results". A full key, such as `DEMO-123`, offers "Open
   DEMO-123".
+- **Recent:** clicking the empty search box drops down the 10 tickets
+  you viewed most recently, in VS Code or in Jira in the browser (Jira's
+  own history), with how long ago. On the Confluence side the same box
+  lists pages. Up and Down move, Enter or a click opens the item as a
+  click in the tree does; typing, Esc or clicking away closes it. If
+  Jira can't be read, it lists the tickets opened in VS Code, and says
+  so (for pages, nothing: jay records no page views). The Confluence
+  list has no times, because its search doesn't give when a page was
+  viewed.
 - **Project picker:** type to filter by key or name. Your 5 most
   recent projects come first.
 - **Period picker:** a quarter, a sprint or a fix version (see

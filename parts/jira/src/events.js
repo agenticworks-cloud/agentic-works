@@ -107,10 +107,17 @@ function createEvents({ file, now = Date.now }) {
     fs.renameSync(tmp, file);
   }
 
+  /** The n tickets opened in VS Code most recently, newest first: [{ key, at }]. */
+  function recent(n) {
+    merge();
+    return Object.entries(data.tickets).filter(([, t]) => t && Number.isFinite(t.seen)).map(([key, t]) => ({ key, at: t.seen }))
+      .sort((a, b) => b.at - a.at).slice(0, n);
+  }
+
   /** The Confluence mentions state, merged with what other windows saved; change it in place, then save(). */
   function conf() { merge(); return data.confluence; }
 
-  return { observe, observeEpics, seen, state, rollup, badge, save, conf, now };
+  return { observe, observeEpics, seen, recent, state, rollup, badge, save, conf, now };
 }
 
 module.exports = { createEvents };
