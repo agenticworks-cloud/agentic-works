@@ -683,6 +683,11 @@ refreshing a stale index that `--no-optional-locks` keeps it from saving).
   read", listed the same way; a repo that has not answered in 10 s counts as not checked ("? 10 git couldn't read · 1
   not checked", each line saying which). "Checking 120 of 121…" while it runs. One clean clone: "A clone of X;
   nothing in it is uncommitted or unpushed."
+- A worktree's branch is counted once, in its repo (Sean, 2026-12-02, after a read-only run on `/git` showed two
+  worktrees repeating their repo's 586 and 56): deleting a worktree leaves its branch in its repo, so the worktree's
+  line has only its uncommitted files, and commits its own detached HEAD alone holds. A repo's own checkout counts
+  every local branch's commits no remote has, and its detached HEAD's. One clean worktree: "A worktree of ~/x, which
+  keeps its commits; nothing in it is uncommitted.", and Delete is enough.
 - **Delete** is on once every repo has answered or had its 10 s; a file, a link, or a folder with no repos is ready
   at once. The folder's own name (`git` for `/git`) is typed first only when something is at stake: a whole
   workspace, or a folder holding a repo with work on no remote, one git couldn't read, or one not checked. Delete
@@ -699,8 +704,10 @@ refreshing a stale index that `--no-optional-locks` keeps it from saving).
   again by the box). Never the home folder or a folder holding it; never a folder holding this extension or
   `process.execPath` (the VS Code server on a remote machine); nothing not there.
 - The Trash failing is said in the box; it does not fall back to deleting for good.
-- git is read only: `git --no-optional-locks status --porcelain` and `rev-list --count --branches --not --remotes`.
-  Repos are looked for three folders down, not in `node_modules`, links not followed. At most eight repos are asked
+- git is read only, each with `--no-optional-locks`: `status --porcelain`; `symbolic-ref -q HEAD` (whether HEAD is
+  detached); then `rev-list --count --branches [HEAD] --not --remotes`, HEAD only when detached; for a worktree, only
+  when detached, `rev-list --count HEAD --not --branches --remotes`. Repos are looked for three folders down, not in
+  `node_modules`, links not followed. Which ones are worktrees is read from disk before the check (`whoCounts`). At most eight repos are asked
   at once; one that has not answered in 10 s has its git stopped and counts as not checked, and holds up only its own
   place. The size walk gives way to the extension's other work every 2,000 entries, stops after 300,000 entries or
   3 s and says "over"; it and the check stop when the box closes.
@@ -714,6 +721,12 @@ Calls made while building it *(builder's calls)*:
   listed directory only.
 - A workspace line's bin sits left of New Folder and shows on hover only, so the line looks as it did.
 - "Unpushed" counts commits on any local branch that no remote-tracking branch has, so a branch never pushed counts.
+- 2026-12-02, who counts a repo's branches (`whoCounts`): a checkout whose `.git` is a folder. A worktree (its `.git`
+  a file) names its repo through its folder's `commondir`, compared by real path. A repo going with the folder that
+  has no checkout of its own there (a bare repo beside its worktrees) is counted by its first worktree; a checkout
+  whose `.git` names a git folder of its own elsewhere (a submodule's, `--separate-git-dir`) keeps its commits there.
+  A worktree whose repo is gone names none, and git can't read it either. A repo with no commit yet counts 0, not
+  unknown.
 - 2026-12-02: "Delete Recursively…" in title case, as the panel's other tooltips; the right-click menu keeps one title,
   **Delete…**, for files and folders alike.
 - The name is matched exactly, case and all. The box takes the focus when it opens (the name, when asked); clicking

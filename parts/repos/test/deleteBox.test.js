@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { createDeleteBox } = require('../src/deleteBox.js');
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gannet-box-'));
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gannet-box-')));   // a worktree's repo is named by its real path
 const until = async (what, ok, ms = 3000) => {
   const end = Date.now() + ms;
   while (!ok()) {
@@ -30,12 +30,14 @@ process.on('exit', (code) => { if (code === 0 && !finished) { console.error('DEL
     fs.mkdirSync(path.join(other, 'vsc', 'bin'), { recursive: true });
     fs.writeFileSync(path.join(ws, 'file.txt'), 'hello');
     const plain = path.join(ws, 'plain'), file = path.join(ws, 'file.txt');
-    // git: a is clean, b has 2 commits on no remote, slow never answers until it is stopped
+    // git: a is clean, b has 2 commits on no remote, slow never answers until it is stopped; m and its worktree w share
+    // m's branches, so git counts 5 on no remote in either
     const stopped = [];
     const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
       const n = path.basename(args[args.indexOf('-C') + 1]);
       if (n === 'slow') { opts.signal.addEventListener('abort', () => { stopped.push(n); reject(new Error('stopped')); }, { once: true }); return; }
-      setTimeout(() => resolve({ code: 0, stdout: args.includes('status') ? '' : (n === 'b' ? '2\n' : '0\n'), stderr: '' }), 5);
+      const out = args.includes('status') ? '' : args.includes('rev-list') && (n === 'm' || n === 'w') ? '5\n' : (n === 'b' ? '2\n' : '0\n');
+      setTimeout(() => resolve({ code: 0, stdout: out, stderr: '' }), 5);
     });
     const posted = [], removed = [];
     let fail = null, far = null, hold = null;
@@ -155,6 +157,22 @@ process.on('exit', (code) => { if (code === 0 && !finished) { console.error('DEL
     free();
     await going;
     assert.strictEqual(last(), null);
+
+    // a repo and its worktree (Sean, 2026-12-02): the repo's branches are counted once, on its own line; a worktree
+    // alone is clean, as deleting it leaves its branch in the repo
+    const pair = path.join(home, 'pair'), m = path.join(pair, 'm'), w = path.join(pair, 'w');
+    fs.mkdirSync(path.join(m, '.git', 'worktrees', 'w'), { recursive: true });
+    fs.writeFileSync(path.join(m, '.git', 'worktrees', 'w', 'commondir'), '../..\n');
+    fs.mkdirSync(w);
+    fs.writeFileSync(path.join(w, '.git'), `gitdir: ${path.join(m, '.git', 'worktrees', 'w')}\n`);
+    box.open({ path: pair, at: 'n:pair' });
+    await until('m and w', () => last().ready);
+    assert.deepStrictEqual(last().atStake.map((x) => [x.name, x.what]), [['m', '5 unpushed']]);
+    box.cancel(last().token);
+    box.open({ path: w, at: 'n:w' });
+    await until('w', () => last().ready);
+    assert.deepStrictEqual([last().clean, last().name], ['A worktree of ~/pair/m, which keeps its commits; nothing in it is uncommitted.', null]);
+    box.cancel(last().token);
     finished = true;
     console.log('DELETE BOX OK');
   } finally {

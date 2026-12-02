@@ -45,7 +45,8 @@ function createDeleteBox({ run, post, remove, workspaces, home, keep = [], remot
     send();
     const live = () => box === b && b.state === 'checking';
     if (!isLink) D.sizeOf(p, { signal: b.stop.signal }).then((s) => { if (s && live()) { b.size = s; send(); } }, () => {});
-    D.checkRepos(b.dirs, run, { limit, lateMs, signal: b.stop.signal, onEach: (r) => { if (live()) { b.repos.push(r); send(); } } }).catch(() => {});
+    const who = D.whoCounts(b.dirs, p);   // a repo with worktrees: its branches counted once
+    D.checkRepos(b.dirs, run, { limit, lateMs, signal: b.stop.signal, worktreeOf: (d) => who.get(d) || null, onEach: (r) => { if (live()) { b.repos.push(r); send(); } } }).catch(() => {});
   }
 
   /** Delete, from the page: only for the box open, once it is ready and the name, when asked, is typed. */

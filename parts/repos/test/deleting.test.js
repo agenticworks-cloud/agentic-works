@@ -42,10 +42,56 @@ process.on('exit', (code) => { if (code === 0 && !finished) { console.error('DEL
     const r = path.join(isec, 'research');
     git(r, 'init', '-q'); fs.writeFileSync(path.join(r, 'f'), '1'); git(r, 'add', '.'); git(r, 'commit', '-qm', 'one');
     const run = (cmd, args) => runProcess(cmd, args);
-    assert.deepStrictEqual(await D.repoState(r, run), { dir: r, full: null, changed: 0, unpushed: 1 });
+    assert.deepStrictEqual(await D.repoState(r, run), { dir: r, full: null, of: null, changed: 0, unpushed: 1 });
     fs.writeFileSync(path.join(r, 'g'), '2'); fs.writeFileSync(path.join(r, 'f'), '3');
     assert.strictEqual((await D.repoState(r, run)).changed, 2);
     assert.deepStrictEqual(await D.repoState(path.join(isec, 'deep', 'a', 'r'), run).then((s) => [s.changed, s.unpushed]), [null, null], 'git could not say');
+
+    // a worktree's branches are its repo's (Sean, 2026-12-02, so a repo with worktrees is counted once): the repo's own
+    // checkout counts every branch's commits no remote has; a worktree, its changed files and what its own detached
+    // HEAD alone holds, as deleting it leaves its branch in the repo
+    {
+      const at = path.join(fs.realpathSync(tmp), 'wt'), origin = path.join(at, 'origin.git');
+      const main = path.join(at, 'main'), feat = path.join(at, 'main-feat');
+      fs.mkdirSync(at);
+      git(at, 'init', '-q', '--bare', origin);
+      git(at, 'init', '-q', main);
+      fs.writeFileSync(path.join(main, 'f'), '1'); git(main, 'add', '.'); git(main, 'commit', '-qm', 'one');
+      git(main, 'remote', 'add', 'origin', origin); git(main, 'push', '-q', 'origin', 'HEAD');
+      git(main, 'worktree', 'add', '-q', '-b', 'feat', feat);
+      for (const n of ['a', 'b']) { fs.writeFileSync(path.join(feat, n), n); git(feat, 'add', '.'); git(feat, 'commit', '-qm', n); }
+      fs.writeFileSync(path.join(feat, 'f'), 'changed');
+      assert.deepStrictEqual([...D.whoCounts([main, feat], at)], [[main, null], [feat, main]], 'the repo counts its branches; the worktree names it');
+      assert.deepStrictEqual([...D.whoCounts([feat], feat)], [[feat, main]], 'the worktree alone: its repo stays, and keeps them');
+      const state = async (dir, opts) => { const s = await D.repoState(dir, run, opts); return [s.of, s.changed, s.unpushed]; };
+      assert.deepStrictEqual(await state(main), [null, 0, 2], 'feat\'s two commits, on the repo\'s line');
+      assert.deepStrictEqual(await state(feat, { of: main }), [main, 1, 0], 'not again on the worktree\'s');
+      // a detached HEAD's commits are on no branch: they go with its folder, so they are counted there
+      git(feat, 'checkout', '-q', '--detach'); git(feat, 'commit', '-qam', 'c');
+      assert.deepStrictEqual(await state(feat, { of: main }), [main, 0, 1]);
+      git(main, 'checkout', '-q', '--detach'); fs.writeFileSync(path.join(main, 'g'), 'g'); git(main, 'add', '.'); git(main, 'commit', '-qm', 'd');
+      assert.deepStrictEqual(await state(main), [null, 0, 3], 'its branches, and its own detached HEAD');
+      // a repo with no commit yet: nothing unpushed, not unknown
+      const empty = path.join(at, 'empty');
+      git(at, 'init', '-q', empty);
+      assert.deepStrictEqual(await state(empty), [null, 0, 0]);
+      // a bare repo beside its worktrees goes with their folder: counted once, by the first; one worktree alone, kept
+      const x = path.join(at, 'x'), bare = path.join(x, '.bare'), xa = path.join(x, 'a'), xb = path.join(x, 'b');
+      fs.mkdirSync(x);
+      git(at, 'clone', '-q', '--bare', origin, bare);
+      git(bare, 'worktree', 'add', '-q', '-b', 'wa', xa);
+      git(bare, 'worktree', 'add', '-q', '-b', 'wb', xb);
+      assert.deepStrictEqual([...D.whoCounts([xa, xb], x)], [[xa, null], [xb, bare]]);
+      assert.deepStrictEqual([...D.whoCounts([xb], xb)], [[xb, bare]]);
+      // a checkout whose .git names a git folder of its own elsewhere: kept there
+      const sep = path.join(at, 'sep'), sepGit = path.join(at, 'sep.git');
+      git(at, 'init', '-q', '--separate-git-dir', sepGit, sep);
+      assert.deepStrictEqual([...D.whoCounts([sep], sep)], [[sep, sepGit]]);
+      // a worktree whose repo is gone: nothing names it (git can't read it either)
+      const lost = path.join(at, 'lost');
+      fs.mkdirSync(lost); fs.writeFileSync(path.join(lost, '.git'), `gitdir: ${path.join(at, 'gone', '.git', 'worktrees', 'lost')}\n`);
+      assert.deepStrictEqual([...D.whoCounts([lost], at)], [[lost, null]]);
+    }
 
     // the size walk stops, and says so; it gives way to the extension's other work as it walks (Sean, 2026-12-02: "it
     // takes forever to generate the list on what's not pushed"), and stops when the box closes
@@ -133,6 +179,10 @@ process.on('exit', (code) => { if (code === 0 && !finished) { console.error('DEL
       const clone = D.boxModel(tools.dir, { home, total: 1, size: { bytes: 2048, cut: false }, repos: [tools] });
       assert.strictEqual(clone.clean, 'A clone of acme/tools; nothing in it is uncommitted or unpushed.');
       assert.strictEqual(clone.facts, '1 repo · 2.0 KB');
+      // one clean worktree: its commits are in its repo, which keeps them; Delete is enough
+      const wt = { dir: path.join(isec, 'tools-feat'), full: 'acme/tools', of: tools.dir, changed: 0, unpushed: 0 };
+      const lone = D.boxModel(wt.dir, { home, total: 1, repos: [wt] });
+      assert.deepStrictEqual([lone.clean, lone.name], ['A worktree of ~/isec/tools, which keeps its commits; nothing in it is uncommitted.', null]);
       assert.deepStrictEqual(D.boxModel(r, { home, total: 1, repos: [research] }).atStake.map((x) => x.name), ['research']);
       // in a remote window: for good; a link: only the link; a file
       const far = D.boxModel(isec, { home, remote: 'jupyter-sahn', workspace: true, total: 0, repos: [] });
