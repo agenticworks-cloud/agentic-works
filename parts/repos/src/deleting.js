@@ -47,20 +47,67 @@ function reposUnder(p) {
   return out.sort();
 }
 
+const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+
 /**
- * A repo's work on no remote: files changed (git status) and commits on no remote branch; null where git could not tell.
- * `signal` stops its git, and nothing more is asked after.
+ * The folder holding a checkout's commits, by its real path: its .git folder; for a worktree (its .git a file naming
+ * the worktree's own folder in its repo's .git), its repo's, which that folder's commondir names; for a checkout whose
+ * .git names a git folder of its own elsewhere, that one. null when it can't be read or isn't there.
  */
-async function repoState(dir, run, { signal } = {}) {
+function storeOf(dir) {
+  const dotgit = path.join(dir, '.git');
+  let st;
+  try { st = fs.statSync(dotgit); } catch { return null; }
+  if (st.isDirectory()) return real(dotgit);
+  let own = null;
+  try { const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotgit, 'utf8')); if (m) own = real(path.resolve(dir, m[1])); } catch { /* unreadable */ }
+  if (!own) return null;
+  let common = null;
+  try { common = real(path.resolve(own, fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim())); } catch { /* none: a repo's own */ }
+  return common || own;
+}
+
+/**
+ * Who counts each repo's branches, so a repo with worktrees is counted once (Sean, 2026-12-02). A checkout whose .git
+ * is a folder holds its repo's commits and counts them. A worktree holds none of them, and deleting it leaves its
+ * branch in its repo, so it names that repo, which keeps them, or counts them when it goes too. A repo going with `p`
+ * that has no checkout of its own there (a bare repo beside its worktrees) is counted by its first worktree.
+ * → Map of each of `dirs` (reposUnder's) → null where it counts its repo's branches, else the repo it is a worktree of.
+ */
+function whoCounts(dirs, p) {
+  const top = real(p) || path.resolve(p);
+  const store = new Map(dirs.map((d) => [d, storeOf(d)]));
+  const isOwn = (d) => store.get(d) !== null && store.get(d) === real(path.join(d, '.git'));
+  const counted = new Set(dirs.filter(isOwn).map((d) => store.get(d)));
+  const out = new Map();
+  for (const d of dirs) {
+    const s = store.get(d);
+    if (!s || isOwn(d)) out.set(d, null);
+    else if (within(s, top) && !counted.has(s)) { counted.add(s); out.set(d, null); }
+    else out.set(d, path.basename(s) === '.git' ? path.dirname(s) : s);
+  }
+  return out;
+}
+
+/**
+ * A repo's work on no remote: files changed (git status), and the commits no remote has that deleting it loses: every
+ * local branch's and a detached HEAD's. A worktree's branches stay in `of`, the repo it is a worktree of (whoCounts'),
+ * so a worktree counts only what its own detached HEAD alone holds. null where git could not tell. `signal` stops its
+ * git, and nothing more is asked after.
+ */
+async function repoState(dir, run, { signal, of = null } = {}) {
   const git = async (args) => {
     if (signal && signal.aborted) return null;
     try { const r = await run('git', ['--no-optional-locks', '-C', dir, ...args], signal ? { signal } : undefined); return r.code === 0 ? r.stdout : null; } catch { return null; }
   };
   const status = await git(['status', '--porcelain']);
-  const ahead = await git(['rev-list', '--count', '--branches', '--not', '--remotes']);
+  const detached = (await git(['symbolic-ref', '-q', 'HEAD'])) === null;   // a HEAD on no branch, or git can't tell
+  const ahead = !of ? await git(['rev-list', '--count', '--branches', ...(detached ? ['HEAD'] : []), '--not', '--remotes'])
+    : detached ? await git(['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes']) : '0';
   return {
     dir,
     full: parseOrigin(originOf(dir)),
+    of,
     changed: status == null ? null : status.split('\n').filter(Boolean).length,
     unpushed: ahead == null ? null : Number(ahead.trim()) || 0,
   };
@@ -70,9 +117,10 @@ async function repoState(dir, run, { signal } = {}) {
  * Asks git about each repo in `dirs` (repoState), `limit` at a time, and hands each answer to `onEach` as it comes. A
  * repo that has not answered in `lateMs` is handed on as late, with nothing known, and its git stopped, so one slow
  * repo holds up only its own place (Sean, 2026-12-02: "it takes forever to generate the list on what's not pushed").
- * `signal` stops it all: what runs is stopped, and nothing more starts or is handed on.
+ * `signal` stops it all: what runs is stopped, and nothing more starts or is handed on. `worktreeOf(dir)`: the repo a
+ * worktree's branches are counted in (whoCounts'), or null.
  */
-async function checkRepos(dirs, run, { limit = CHECK_LIMIT, lateMs = CHECK_LATE_MS, signal, onEach = () => {} } = {}) {
+async function checkRepos(dirs, run, { limit = CHECK_LIMIT, lateMs = CHECK_LATE_MS, signal, worktreeOf = () => null, onEach = () => {} } = {}) {
   const queue = [...dirs], out = [];
   const stopped = () => !!(signal && signal.aborted);
   const one = async (dir) => {
@@ -82,7 +130,7 @@ async function checkRepos(dirs, run, { limit = CHECK_LIMIT, lateMs = CHECK_LATE_
     const late = new Promise((resolve) => {
       timer = setTimeout(() => { resolve({ dir, full: parseOrigin(originOf(dir)), changed: null, unpushed: null, late: true }); own.abort(); }, lateMs);
     });
-    try { return await Promise.race([repoState(dir, run, { signal: own.signal }), late]); } finally {
+    try { return await Promise.race([repoState(dir, run, { signal: own.signal, of: worktreeOf(dir) }), late]); } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', stop);
     }
@@ -163,7 +211,8 @@ function boxModel(p, { home, remote = null, isDir = true, isLink = false, size =
     facts: isLink ? '' : [what, size ? `${size.cut ? 'over ' : ''}${human(size.bytes)}` : ''].filter(Boolean).join(' · '),
     atStake,
     unread,
-    clean: only ? `${only.full ? `A clone of ${only.full}` : 'A git repo'}; nothing in it is uncommitted or unpushed.` : null,
+    clean: !only ? null : only.of ? `A worktree of ${tilde(only.of, home)}, which keeps its commits; nothing in it is uncommitted.`
+      : `${only.full ? `A clone of ${only.full}` : 'A git repo'}; nothing in it is uncommitted or unpushed.`,
     checked: repos.length,
     total,
     ready: repos.length >= total,
@@ -171,4 +220,4 @@ function boxModel(p, { home, remote = null, isDir = true, isLink = false, size =
   };
 }
 
-module.exports = { refusal, reposUnder, repoState, checkRepos, sizeOf, boxModel, human, within };
+module.exports = { refusal, reposUnder, whoCounts, repoState, checkRepos, sizeOf, boxModel, human, within };

@@ -120,6 +120,9 @@ opens right under the line:
   more**, which opens the rest. Hover one for its full path. Then those git couldn't read. A repo that hasn't
   answered in 10 seconds counts as not checked, so one slow repo doesn't hold up the box. For one clean clone, the
   box says nothing in it is unpushed.
+- A worktree's branch is counted once, in its repo: deleting a worktree leaves its branch there, so the worktree
+  lists only its uncommitted files (and commits on no branch, from a detached HEAD). For one clean worktree, the box
+  says its repo keeps its commits, and **Delete** is enough.
 - **Delete** is there once every repo has answered or had its 10 seconds, and at once for a file, a link or a folder
   with no repos. For a whole workspace, or a folder holding work on no remote or a repo that couldn't be checked,
   type its name first (`git` for `/git`); then **Delete**, or Enter.
