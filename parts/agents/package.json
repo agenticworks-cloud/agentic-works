@@ -504,6 +504,15 @@
           "description": "Regular expressions for values the secret check never flags, such as a trace-id or build-id format. A value is let through when one of them matches it in full. An invalid expression is skipped, with a note in the tab. A folder's own .vscode/settings.json decides for the tabs working in it.",
           "scope": "resource"
         },
+        "agents.secretCheck.commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Regular expressions for commands the secret check asks about before an agent runs them, as it does for reading a secret store. The question says which expression matched. An invalid expression is skipped, with a note in the tab.",
+          "scope": "resource"
+        },
         "agents.codebaseIndex.enabled": {
           "type": "boolean",
           "default": false,
@@ -684,7 +693,8 @@
     "check": "for f in src/*.js test/*.js audio/src/*.js audio/test/*.js; do node --check \"$f\" || exit 1; done && python3 -m py_compile voice/server.py codeindex/indexer.py codeindex/server.py test/codeindex_test.py",
     "test": "npm run -s test:offline && node test/harness.mjs",
     "package": "vsce package",
-    "test:offline": "node test/meter.test.js && node test/phase.test.js && node test/explorer.test.js && node test/claudeAgent.test.js && node test/gateway.test.js && node test/gatewayCheck.test.js && node test/terminalClaude.test.js && node test/firstTab.test.js && node test/barIcon.test.js && node test/workingIcon.test.js && node test/splashIcon.test.js && node test/gatewayForm.test.js && node test/keyCommand.test.js && node test/budgetCommand.test.js && node test/budget.test.js && node test/budgetReader.test.js && node test/claudeConnections.test.js && node test/connectClaude.test.js && node test/relay.test.js && node test/prices.test.js && node test/codexMeter.test.js && node test/models.test.js && node test/binaries.test.js && node test/codeIndex.test.js && python3 test/codeindex_test.py && node test/codexAuth.test.js && node test/codexBedrock.test.js && node test/codexWatch.test.js && node test/markdown.test.js && node test/secretCheck.test.js && node test/topic.test.js && node test/settingsCarryOver.test.js && node test/sessionStore.test.js && node test/handoff.test.js && node test/prSessions.test.js && node test/itemChats.test.js && node test/voice.test.js && node audio/test/recorder.test.js && node audio/test/engine.test.js && node test/host.test.js && node test/page.test.js && node test/permissions.test.js"
+    "vscode:uninstall": "node ./src/secretHookInstall.js --uninstall",
+    "test:offline": "node test/meter.test.js && node test/phase.test.js && node test/explorer.test.js && node test/claudeAgent.test.js && node test/gateway.test.js && node test/gatewayCheck.test.js && node test/terminalClaude.test.js && node test/firstTab.test.js && node test/barIcon.test.js && node test/workingIcon.test.js && node test/splashIcon.test.js && node test/gatewayForm.test.js && node test/keyCommand.test.js && node test/budgetCommand.test.js && node test/budget.test.js && node test/budgetReader.test.js && node test/claudeConnections.test.js && node test/connectClaude.test.js && node test/relay.test.js && node test/prices.test.js && node test/codexMeter.test.js && node test/models.test.js && node test/binaries.test.js && node test/codeIndex.test.js && python3 test/codeindex_test.py && node test/codexAuth.test.js && node test/codexBedrock.test.js && node test/codexWatch.test.js && node test/markdown.test.js && node test/secretCheck.test.js && node test/toolSecrets.test.js && node test/secretHook.test.js && node test/secretHookInstall.test.js && node test/topic.test.js && node test/settingsCarryOver.test.js && node test/sessionStore.test.js && node test/handoff.test.js && node test/prSessions.test.js && node test/itemChats.test.js && node test/voice.test.js && node audio/test/recorder.test.js && node audio/test/engine.test.js && node test/host.test.js && node test/page.test.js && node test/permissions.test.js"
   },
   "devDependencies": {
     "jsdom": "^25.0.0"
