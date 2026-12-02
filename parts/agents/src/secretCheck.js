@@ -15,7 +15,7 @@ const RULES = [
   { id: 'jwt', name: 'JSON Web Token', description: 'Three dot-separated parts, the first two starting eyJ: a signed token.' },
   { id: 'private-key', name: 'Private key', description: 'A -----BEGIN … PRIVATE KEY----- block.' },
   { id: 'url-password', name: 'Password in a URL', description: 'A password written into an address, as in scheme://user:password@host.' },
-  { id: 'assignment', name: 'Secret assignment', description: 'A name such as password, secret, token, api_key, access_token or client_secret (with any prefix, like db_password), then = or :, then a value of 6 or more characters that is not a type name, a variable, a call, a dotted name, an environment read, a path, a placeholder or a pagination token.' },
+  { id: 'assignment', name: 'Secret assignment', description: 'A name such as password, secret, token, api_key, accessToken or client_secret, alone or after a prefix like db_, x- or config., then = or :, then a value of 6 or more characters. Not counted: a type name, a variable, an environment read, a path, a placeholder, a page token such as next_page_token, and unquoted code: a call, a subscript, a dotted name, or a name and ; after a space.' },
   { id: 'random', name: 'Random-looking string', description: 'One run of 32 or more letters, digits and +/_-= with a digit in it and at least 4 bits of entropy per character (corrected for a short sample); not words run together, a UUID, a hex hash, an integrity value, an address, a data: URI or a file path.' },
 ];
 
@@ -98,13 +98,15 @@ function findSecrets(text, { ignore = [] } = {}) {
   const NOT_A_VALUE = /^(?:[$<\/~]|\{\{|process\.env|os\.environ|env\.)/;
   const codeValue = (v) => TYPE.test(v) || GENERIC.test(v) || NOT_A_VALUE.test(v);
   // an assignment that is code or a pagination token: a `token` after next, page, continuation, cursor, sync or resume;
-  // an unquoted value that is a call, a dotted name or a name and ;
+  // an unquoted value that is a call or subscript, a dotted name, or a name and ; after a space or tab (with no space,
+  // as in a connection string's Password=...; or a shell's export X=...;, it is a value)
   const PAGING = /(?:^|[_.-])(?:next|page|continuation|cursor|sync|resume)[_.-]$/i;
+  const CALL = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*[([][\w$.,=()[\]]*;?$/;
   const DOTTED = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+[;,)]*$/, NAME_SEMI = /^[A-Za-z_$][\w$]*;+$/;
   const codeAssignment = (m, value, start) => {
     if (/^token/i.test(m[0].slice(m[1].length)) && PAGING.test(m[1])) return true;
     if (/["'`]/.test(text[start - 1])) return false;
-    return value.includes('(') || DOTTED.test(value) || NAME_SEMI.test(value);
+    return CALL.test(value) || DOTTED.test(value) || (/[ \t]/.test(text[start - 1]) && NAME_SEMI.test(value));
   };
   // the specific rules first, so a key in an assignment is named for what it is. `group`: the part of the match that is
   // the value (a URL's password, an assignment's value); 0 is the whole match

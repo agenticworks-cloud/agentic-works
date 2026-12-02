@@ -318,13 +318,16 @@ My calls, 2026-12-01, while writing the build plan; each answers an item above o
     `secretKey`, `secretAccessKey` and `privateKey`, with their `_` and `-` forms.
 
   What it no longer counts as a value:
-  - code: an unquoted call, a dotted name, or a name and `;` (`token = jwt.encode(payload, key)`,
-    `api_key = settings.API_KEY`). Today's rule flags these, and strict mode would stop the agent on most files that
-    handle logins;
+  - code: an unquoted call or subscript (a name or dotted name, then `(` or `[` and what goes in it), a dotted name,
+    or a name and `;` after a space (`token = jwt.encode(payload, key)`, `password = request.form["password"]`,
+    `api_key = settings.API_KEY`, `password = userInput;`). Today's rule flags these, and strict mode would stop the
+    agent on most files that handle logins. A name and `;` with no space before it is a value: a connection string's
+    `Password=…;`, a shell's `export DB_PASSWORD=…;`;
   - a pagination token: `next_page_token`, `NextToken`, `pageToken`.
 
-  An unquoted password with a dot in it (`Pa55.word`) is now missed. The composer gains all of this. Its matching is
-  made linear in the text's length: 100,000 matches took 8 s.
+  Now missed: an unquoted password shaped like code (`Pa55.word`, `Pa55(word)`), and a token of dot-joined pieces
+  each under 32 characters. Code written `password=userInput;` now counts as a value. The composer gains all of this.
+  Its matching is made linear in the text's length: 100,000 matches took 8 s.
 - **What a withheld output looks like.** Claude Code ignores a replacement that does not have the tool's own shape, so
   the shape stays:
   - the first string that held a value becomes the withheld line;

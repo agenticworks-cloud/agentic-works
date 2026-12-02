@@ -217,7 +217,15 @@ for (const text of ['token = jwt.encode(payload, key)', 'password = getpass.getp
   'password = userInput;'])
   assert.deepStrictEqual(names(text), [], 'code: ' + text);
 assert.deepStrictEqual(names('password = "' + j('settings.', 'API_KEY') + '"'), ['Secret assignment'], 'quoted, it is a value');
-// Review Focus 5: many matches cost the length of the text, not its square
+// code skips take code's shape: a password beside a ; or a ( is still a value
+const S1 = j('Tq9Kp2', '#x(Lw4Rm'), S2 = j('Tq9Kp2', '!x)Lw4Rm');
+for (const [text, value] of [[`Server=db;Password=${V};`, V + ';'], [`Driver={x};Uid=u;Pwd=${V};`, V + ';'], [`export DB_PASSWORD=${V}; ./run.sh`, V + ';'],
+  [`DB_PASSWORD=${S1}`, S1], [`password: ${S2}`, S2], [`password = "${S1}"`, S1], [`next_password=${V}`, V], [`page_access_token=${V}`, V]])
+  assert.deepStrictEqual(findSecrets(text).map((h) => [h.name, h.value]), [['Secret assignment', value]], text);
+for (const text of ['password = getPassword();', 'password = request.form["password"]', 'token = config["token"]',
+  'token = client.create_token(policies=["x"])', `next-token: ${V}`, `next.token=${V}`, `cursor_token: ${V}`, `sync_token: ${V}`, `resume_token: ${V}`])
+  assert.deepStrictEqual(names(text), [], 'code: ' + text);
+// many matches cost the length of the text, not its square: 100,000 of them took 8 s
 const t0 = Date.now(), many = findSecrets('password: '.repeat(200000));
 assert.ok(many.length > 90000 && Date.now() - t0 < 2000, `${many.length} matches in ${Date.now() - t0} ms`);
 }
