@@ -1,9 +1,10 @@
 # 111 — Open chat: a Claude chat for each Teams chat, ticket, page, PR and commit
 
 A design, 2026-12-01, from a conversation with Sean on works4, and what was built from it (stage 1, merged from
-works4). Where the build differed from the design, the text below says what was built. What Sean said or agreed is
-marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The plan the build followed was deleted at
-the end; its last commit is `4de1f39` (`git show 4de1f39:docs/superpowers/plans/2026-12-01-open-chat.md`).
+works4 and released in 1.1.31). Where the build differed from the design, the text below says what was built. What
+Sean said or agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The plan the build
+followed was deleted at the end; its last commit is `4de1f39`
+(`git show 4de1f39:docs/superpowers/plans/2026-12-01-open-chat.md`).
 
 ## Why
 
@@ -303,9 +304,9 @@ When it cannot (the failure paths that matter most). Separate cases, not one seq
 
 ## Built
 
-Stage 1, on works4, merged from works4. The code: the Agents part's `perch.openItemChat` (`parts/agents/src/extension.js`)
-and its record, claims and open-tabs files (`parts/agents/src/itemChats.js`); the specs in
-`parts/jira/src/openChat.js`, `parts/teams/src/openChat.js` (with `chatTabName` in `model.js`),
+Stage 1, on works4, merged from works4 and released in 1.1.31. The code: the Agents part's `perch.openItemChat`
+(`parts/agents/src/extension.js`) and its record, claims and open-tabs files (`parts/agents/src/itemChats.js`); the
+specs in `parts/jira/src/openChat.js`, `parts/teams/src/openChat.js` (with `chatTabName` in `model.js`),
 `parts/pull-requests/src/handoff.js` (`prChatSpec`) and `parts/repos/src/repoPanel.js`. Where the build and the
 design above differ, the build is described above, marked *(my call)*. The Agents part's own page,
 [parts/agents/README.md](../../parts/agents/README.md), has a paragraph on the command.
