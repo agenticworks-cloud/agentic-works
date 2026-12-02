@@ -507,10 +507,11 @@ Made while planning the build; the build follows them. The plan itself is delete
 ## Built
 
 Recommendation 1 as designed above, built on branch works2 in eight commits for six tasks, then the final
-whole-branch review's fixes (c5e8533, 922fccb, 386e70d, 2e768e5, f8b238a and this note's own update); the plan's last
-commit is efb3687, as in [Decided in planning](#design-planning). Where the build and the design differed, the design
-above was changed to the build; the calls the build made are below. What the docs say is in the notes this build
-changed, so it is linked here, not repeated.
+whole-branch review's fixes (c5e8533, 922fccb, 386e70d, 2e768e5, f8b238a, 4c9d650 and a6a3e7c); the plan's last
+commit is efb3687, as in [Decided in planning](#design-planning). It landed as
+[PR #5](https://github.com/agenticworks-cloud/agentic-works/pull/5), merged into main as 6001027 on 2026-12-02.
+Where the build and the design differed, the design above was changed to the build; the calls the build made are
+below. What the docs say is in the notes this build changed, so it is linked here, not repeated.
 
 **What was built, and where**
 
@@ -591,8 +592,9 @@ changed, so it is linked here, not repeated.
 
 - **The acceptance round** ([Acceptance](#design-acceptance)) has not run. It needs a release installed in the test
   home and runs on Sean's go; until it passes, his own lines stay in his `~/.claude/CLAUDE.md`.
-- **The merge:** works2 is not merged; Sean merges it. Once it is, a docs-only commit here records how it landed.
-- **The release:** nothing is released; [note 101](101-agentic-works.md) says "built, not yet released".
+- **On GitHub:** works2 is pushed for [PR #5](https://github.com/agenticworks-cloud/agentic-works/pull/5), and
+  merged into main here, which isn't pushed yet. Pushing main lands it, and GitHub then marks the PR merged.
+- **The release:** nothing is released; [note 101](101-agentic-works.md) says "merged, not yet released".
 - Recommendations 2, 3, 4 and 5 are not built.
 
 The [README](../../README.md) says what a user sees: the company file's `skills`, and the Design list.
