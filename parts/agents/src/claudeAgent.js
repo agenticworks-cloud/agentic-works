@@ -601,10 +601,10 @@ function valuesAndLines(found) {
  * Each finding is an event of kind `secretFound`, told to the tab if it can be: the replacement, the values kept and the
  * stop never wait on it. Once Claude Code has stopped waiting for the hook (`signal`), the original output has passed on:
  * nothing is replaced, a value it would withhold is said as one the agent may have seen (`mayHaveSeen`, why `time`),
- * naming its rules, and random-looking strings as not hidden. A held-back call is stopped first either way, as the stop
- * is the protection there; the signal is read after it, for the words only. The signal is read once what Claude Code
- * sent meanwhile has been read; a cancel that comes later is not seen, and `notReplaced` remains the backstop, as the
- * result passed on then still holds a value. A hook never throws: a failure says the output could not be checked, and
+ * naming its rules, and random-looking strings as not hidden. A held-back call is stopped either way, as the stop is the
+ * protection there; the signal is read just before the stop, for the words only, since the stop has Claude Code cancel
+ * the hook, which aborts the signal too. The signal is read once what Claude Code sent meanwhile has been read; a cancel
+ * that comes later is not seen, and `notReplaced` remains the backstop, as the result passed on then still holds a value. A hook never throws: a failure says the output could not be checked, and
  * lets the call through.
  * @param {ClaudeAgent} agent
  */
@@ -644,8 +644,13 @@ function secretHooks(agent) {
     const late = async () => { if (signal) await polled(); return !!(signal && signal.aborted); };
     if (event !== 'PostToolUse' || !canHide(agent.ccVersion)) {
       if (!withhold) { say('unhidden', tool, found, c.where); return {}; }
-      await agent._stop();   // the stop first: it is the protection here; the signal only chooses the words
-      if (await late()) say('mayHaveSeen', tool, found, c.where, 'time'); else say('heldBack', tool, found, c.where);
+      // the signal is read before the stop: Claude Code cancels the hooks it waits for when the turn is interrupted, this
+      // one too, so after the stop it is aborted whatever came before. The stop, the protection here, is made whatever the
+      // signal says, and before the hook returns, which Claude Code, while it waits, waits for; the signal only chooses the
+      // words.
+      const gone = await late();
+      await agent._stop();
+      if (gone) say('mayHaveSeen', tool, found, c.where, 'time'); else say('heldBack', tool, found, c.where);
       return {};
     }
     // a replacement stands only while Claude Code still waits for it

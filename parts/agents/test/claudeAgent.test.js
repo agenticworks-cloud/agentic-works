@@ -462,9 +462,9 @@ const refusals = (async () => {
     count = seen.length;
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash('hello'), 'u12'), 'u12', { signal: ac.signal }), {});
     assert.strictEqual(seen.length, count, 'Claude Code stopped waiting, but the check found nothing: nothing to say');
-    // a held-back call (a failed call, or a Claude Code too old to take a replacement) is stopped first, whether Claude
-    // Code still waits or not: the stop is the protection there. Only then is the signal read, for the words: kept back,
-    // or, once Claude Code has stopped waiting, may have been seen. A hide-only finding stops nothing.
+    // a held-back call (a failed call, or a Claude Code too old to take a replacement) is stopped, whether Claude Code
+    // still waits or not: the stop is the protection there. The signal, read just before it, chooses the words: kept
+    // back, or, once Claude Code has stopped waiting, may have been seen. A hide-only finding stops nothing.
     const held = stops.length, order = [], stop0 = a._stop, emit0 = a.emit;
     a._stop = async () => { order.push('stop'); await stop0(); }; a.emit = (ev) => { order.push(ev.outcome); emit0(ev); };
     const failedNow = (error, id, sig) => h.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: id, error }, id, { signal: sig });
@@ -480,6 +480,13 @@ const refusals = (async () => {
     order.length = 0;
     r = await failedNow(`Exit code 1\n${RAND}`, 'h4', ac.signal);
     assert.deepStrictEqual([r, order, stops.length], [{}, ['unhidden'], held + 3], 'hide-only, Claude Code no longer waiting: not hidden, nothing stopped');
+    // Claude Code cancels the hooks it waits for when the turn is interrupted, by the tab's own stop too (seen live, 2.1.321):
+    // an abort that follows the stop says nothing of whether Claude Code had stopped waiting, so it changes no word
+    order.length = 0;
+    const ownCancel = new AbortController();
+    a._stop = async () => { order.push('stop'); ownCancel.abort(); await stop0(); };
+    r = await failedNow(`Exit code 1\n${AKIA}`, 'h5', ownCancel.signal);
+    assert.deepStrictEqual([r, order, last(seen).outcome, 'why' in last(seen)], [{}, ['stop', 'heldBack'], 'heldBack', false], 'the stop cancels the hook: kept back all the same');
     a._stop = stop0; a.emit = emit0;
     // Claude Code stops waiting while the check runs: it says so in a message on its output, which the SDK reads line by
     // line (readline) and which comes in only when the event loop next polls for input. Here the hook is called from a
@@ -487,19 +494,26 @@ const refusals = (async () => {
     // written the cancel.
     {
       const { spawn } = require('child_process'), readline = require('readline'), fs = require('fs'), os = require('os'), path = require('path');
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-cancel-')), written = path.join(tmp, 'written');
-      const other = spawn(process.execPath, ['-e', `process.stdout.write('call\\n'); process.stdin.once('data', () => { const fs = require('fs'); fs.writeSync(1, 'cancel\\n'); fs.writeFileSync(${JSON.stringify(written)}, ''); });`]);
-      const cancel = new AbortController(), lines = readline.createInterface({ input: other.stdout });
-      const called = new Promise((resolve, reject) => {
-        other.on('error', reject); other.on('exit', () => reject(new Error('the other end ended first')));
-        lines.on('line', (line) => {
-          if (line === 'cancel') cancel.abort();
-          if (line === 'call') resolve(h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'c1'), 'c1', { signal: cancel.signal }));
+      const cancelDuring = async (call) => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-cancel-')), written = path.join(tmp, 'written');
+        const other = spawn(process.execPath, ['-e', `process.stdout.write('call\\n'); process.stdin.once('data', () => { const fs = require('fs'); fs.writeSync(1, 'cancel\\n'); fs.writeFileSync(${JSON.stringify(written)}, ''); });`]);
+        const cancel = new AbortController(), lines = readline.createInterface({ input: other.stdout });
+        const called = new Promise((resolve, reject) => {
+          other.on('error', reject); other.on('exit', () => reject(new Error('the other end ended first')));
+          lines.on('line', (line) => {
+            if (line === 'cancel') cancel.abort();
+            if (line === 'call') resolve(call(cancel.signal));
+          });
         });
-      });
-      a.opts.toolCheck.config = () => { other.stdin.write('go\n'); const t = Date.now(); while (!fs.existsSync(written) && Date.now() - t < 10000) { /* the check */ } return on; };
-      try { r = await called; } finally { a.opts.toolCheck.config = () => on; lines.close(); other.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+        a.opts.toolCheck.config = () => { other.stdin.write('go\n'); const t = Date.now(); while (!fs.existsSync(written) && Date.now() - t < 10000) { /* the check */ } return on; };
+        try { return await called; } finally { a.opts.toolCheck.config = () => on; lines.close(); other.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+      };
+      r = await cancelDuring((sig) => h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'c1'), 'c1', { signal: sig }));
       assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, last(seen).rules, a.replaced.has('c1')], [{}, 'mayHaveSeen', 'time', ['aws-key'], false], 'a cancel that came during the check');
+      // a failed call: the signal is read before the stop, once what came during the check has been read
+      const before = stops.length;
+      r = await cancelDuring((sig) => h.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'c2', error: `Exit code 1\n${AKIA}` }, 'c2', { signal: sig }));
+      assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, stops.length], [{}, 'mayHaveSeen', 'time', before + 1], 'a failed call, a cancel that came during the check: stopped all the same, and said');
     }
     // the user's no on the card: the call does not run, and nothing would pass for it if it did
     answer = { decision: 'deny' }; await pre('Bash', { command: 'op read op://v/i/f' }, 'd1'); await card('d1'); answer = { decision: 'allow' };

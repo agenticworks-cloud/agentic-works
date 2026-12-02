@@ -386,13 +386,15 @@ reviews found what the plan had not settled. Each answers an item above or narro
   (`continue: false`); there is no interrupt, so background tasks go on. A held-back call (a failed tool, or a Claude
   Code too old to replace) always stops the turn, whatever Claude Code's cancel signal says *(my call: the stop is the
   protection there, and the hook's answer changes nothing the agent sees)*. Claude Code's cancel signal says it has
-  stopped waiting for the hook, so the original output has gone on to the agent. On the replacement path (withheld or
-  hidden) it is read after the hook yields two turns of the event loop *(my call: one turn runs before the poll that
-  reads Claude Code's cancel line)*; on the held-back path, after the stop, and for the words only. Once Claude Code has
-  stopped waiting, nothing is replaced. A value the check would withhold is then said as one the agent may have seen
-  (*"…: Claude Code stopped waiting for the secret check. Treat it as exposed: rotate it."*), naming its rules, loud,
-  with **Not a secret** and **Why?** and no record for the next message *(my call: never claim it was kept back when it
-  was not)*. Random-looking strings are said as not hidden. The interrupt is for a failed tool, and for a
+  stopped waiting for the hook, so the original output has gone on to the agent. It is read after the hook yields two
+  turns of the event loop *(my call: one turn runs before the poll that reads Claude Code's cancel line)*; on the
+  held-back path, just before the stop, for the words only *(my call: the stop has Claude Code cancel the hooks it waits
+  for, this one too, so after the stop the signal is aborted whatever came before, as the live checks showed against
+  2.1.321; the stop still comes before the hook returns, which Claude Code, while it waits, waits for)*. Once Claude
+  Code has stopped waiting, nothing is replaced. A value the check would withhold is then said as one the agent may
+  have seen (*"…: Claude Code stopped waiting for the secret check. Treat it as exposed: rotate it."*), naming its
+  rules, loud, with **Not a secret** and **Why?** and no record for the next message *(my call: never claim it was kept
+  back when it was not)*. Random-looking strings are said as not hidden. The interrupt is for a failed tool, and for a
   Claude Code older than 2.1.321. That is the oldest version tried with replacement; older ones are treated as unable
   to replace. The terminal program reads the version from the session file (its last 256 KB, else its first 64 KB).
   When none is found, it does not replace either, and its message says it could not read the version, not that the
