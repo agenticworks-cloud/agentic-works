@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { respond, configFor, versionOf } = require('../src/secretHook');
+const { MAX_CHECK_CHARS } = require('../src/toolSecrets');
 const j = (...p) => p.join('');
 
 const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
@@ -48,6 +49,13 @@ try {
   r = respond(fail(`Exit code 1\n${RAND}`), o);
   assert.ok(r.systemMessage.startsWith('The output of Bash held')); assert.strictEqual(r.hookSpecificOutput, undefined);
   assert.strictEqual(respond(fail('Exit code 1'), o), null);
+  // a failed call's error is checked as an output is: a failed write's error repeats the agent's own input and is left
+  // alone; one too long is not checked; a value counts once, as its named rule's
+  assert.strictEqual(respond(fail(`String to replace not found in file.\nString: k = ${AKIA}`, { tool_name: 'Edit', tool_input: { file_path: '/w/a/f' } }), o), null, 'a failed Edit');
+  assert.deepStrictEqual(respond(fail('x'.repeat(MAX_CHECK_CHARS + 1)), o), { systemMessage: 'The secret check could not check the output of Bash: it is over 2,000,000 characters.' });
+  r = respond(fail(`Exit code 1\nid ${RAND}\npassword: ${RAND}`), o);
+  assert.deepStrictEqual([r.systemMessage, r.hookSpecificOutput.additionalContext], ['The agent has seen a secret assignment, in the output of a Bash command that failed. Treat it as exposed: rotate it.',
+    'This output held a secret assignment, which the user will rotate. Do not repeat it, use it, or write it anywhere.'], 'named in one place, random-looking in another');
   // a write of a placeholder is denied, and its id is not remembered as an ask
   r = respond({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: '/w/a', tool_name: 'Write', tool_input: { file_path: '/w/a/f', content: PH('AWS access key') }, tool_use_id: 'u9' }, o);
   assert.strictEqual(r.hookSpecificOutput.permissionDecision, 'deny');
@@ -66,8 +74,9 @@ try {
   assert.ok(!fs.existsSync(stale), 'files older than 7 days are removed when an ask is written');
   assert.ok(fs.existsSync(path.join(dir, 'asked', 's4.txt')));
   // a mode in which Claude Code may settle the ask with nobody's yes (bypassPermissions allows it, auto mode's classifier
-  // may, dontAsk refuses it): the ask is not remembered, so the call's output, if it runs, is checked
-  for (const mode of ['bypassPermissions', 'auto', 'dontAsk']) {
+  // may, dontAsk refuses it, and plan may be auto mode's still): the ask is not remembered, so the call's output, if it
+  // runs, is checked
+  for (const mode of ['bypassPermissions', 'auto', 'dontAsk', 'plan']) {
     r = respond(pre('gcloud secrets versions access latest --secret X', { session_id: 's6', tool_use_id: 'm-' + mode, permission_mode: mode }), o);
     assert.strictEqual(r.hookSpecificOutput.permissionDecision, 'ask', mode + ': it still asks');
     assert.strictEqual((respond(post(`x ${AKIA}`, { session_id: 's6', tool_use_id: 'm-' + mode }), o) || {}).continue, false, mode + ': its output is withheld');

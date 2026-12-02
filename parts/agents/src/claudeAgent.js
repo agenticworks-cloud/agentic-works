@@ -9,7 +9,7 @@ const { Relay } = require('./relay');
 const { gatewaySettings, offGatewaySettings, ownBackendSettings } = require('./gateway');
 const { probeBaseUrls } = require('./gatewayCheck');
 const { EDIT_TOOLS } = require('./permissions');
-const { askFor, checkOutput, checkText, named, whereOf, allowHashes, canHide, holdsAnyOf, text: secretText } = require('./toolSecrets');
+const { askFor, checkOutput, allowHashes, canHide, holdsAnyOf, text: secretText } = require('./toolSecrets');
 
 class AsyncQueue {
   constructor() { this.items = []; this.waiters = []; this.closed = false; }
@@ -176,7 +176,7 @@ class ClaudeAgent {
     try { answer = await wait; } finally { if (signal) signal.removeEventListener('abort', takenBack); }
     const res = permissionResult(toolName, input, answer, suggestions);
     // a call the secret check asked about (secretHooks): the user's yes lets its output through; any other answer leaves it checked
-    if (this.pendingAsks && o.toolUseID && this.pendingAsks.delete(o.toolUseID) && res.behavior === 'allow') this.asked.add(o.toolUseID);
+    if (o.toolUseID && this.pendingAsks.delete(o.toolUseID) && res.behavior === 'allow') this.asked.add(o.toolUseID);
     if (res.interrupt && !(signal && signal.aborted)) await this._stop();
     return res;
   }
@@ -343,7 +343,7 @@ class ClaudeAgent {
           // an output the secret check replaced (secretHooks): when what Claude Code passed on still holds a value it found,
           // Claude Code did not take the replacement, and the agent has seen it. The result is read once, whatever the
           // number of values (holdsAnyOf). The values are dropped either way.
-          const sent = this.replaced && this.replaced.get(b.tool_use_id);
+          const sent = this.replaced.get(b.tool_use_id);
           if (sent) {
             this.replaced.delete(b.tool_use_id);
             if (sent.holds(c)) this.emit(secretFound('notReplaced', sent.tool, sent.found, sent.where));
@@ -575,6 +575,15 @@ function secretFound(outcome, tool, found, where, why) {
 }
 
 /**
+ * What a result passed on is compared with, to tell whether it still holds a value found: the values, and each line of
+ * 16 or more characters of a value over several lines. A file reaches the agent with its lines numbered (Read), so a key
+ * over several lines is passed on line by line. At most twice the values' length, so the comparison stays linear.
+ */
+function valuesAndLines(found) {
+  return found.flatMap((f) => (/[\r\n]/.test(f.value) ? [f.value, ...f.value.split(/\r\n|\r|\n/).filter((l) => l.length >= 16)] : [f.value]));
+}
+
+/**
  * The secret check in a tab's own Claude Code (note 112): hooks the Agent SDK calls in this process. Each call reads the
  * tab's settings (`opts.toolCheck.config()`).
  * - Before Bash, Read and the write tools: a call that reads a secret store or a credential file, or that matches one of
@@ -582,22 +591,33 @@ function secretFound(outcome, tool, found, where, why) {
  *   it to `asked`); a call that runs with nobody's yes, in a mode that skips asks, is checked. A write that would put a
  *   placeholder back is refused.
  * - After any tool: a named rule's value has the output withheld and the turn end at that call (`continue: false`, so
- *   background tasks go on); random-looking strings alone are hidden where they are. A failed tool's output cannot be
- *   replaced, nor can any output of a Claude Code too old to take a replacement (`ccVersion`, from its start message): a
- *   named value interrupts the turn instead (`heldBack`), and random-looking strings pass, said so (`unhidden`).
+ *   background tasks go on); random-looking strings alone are hidden where they are. A failed tool's error is checked
+ *   as an output is (but for a write's, which repeats the agent's own input). It cannot be replaced, nor can any output
+ *   of a Claude Code too old to take a replacement (`ccVersion`, from its start message): a named value interrupts the
+ *   turn instead (`heldBack`), and random-looking strings pass, said so (`unhidden`).
  * - A replaced output's values are kept (`replaced`), with a test for them that reads a text once (holdsAnyOf), until
- *   Claude Code passes its result on, for `_onMessage` to tell whether Claude Code took the replacement.
- * Each finding is an event of kind `secretFound`. Once Claude Code has stopped waiting (`signal`), the original output
- * has passed on: it is said not checked, and nothing is claimed. A hook never throws: a failure says the output could
- * not be checked, and lets the call through.
+ *   Claude Code passes its result on, for `_onMessage` to tell whether Claude Code took the replacement. A value over
+ *   several lines counts by each of its lines too.
+ * Each finding is an event of kind `secretFound`, told to the tab if it can be: the replacement, the values kept and the
+ * stop never wait on it. Once Claude Code has stopped waiting (`signal`), the original output has passed on: it is said
+ * not checked, and nothing is claimed. The signal is read after the check, once what Claude Code sent meanwhile has
+ * been read; a cancel that comes later is not seen, and `notReplaced` remains the backstop, as the result passed on then
+ * still holds a value. A hook never throws: a failure says the output could not be checked, and lets the call through.
  * @param {ClaudeAgent} agent
  */
 function secretHooks(agent) {
   const toolOf = (input) => (input && typeof input.tool_name === 'string' ? input.tool_name : '');
+  // the finding, told to the tab if it can be: what protects the output (the replacement, the values kept, the stop) never
+  // waits on it
+  const say = (...finding) => { try { agent.emit(secretFound(...finding)); } catch (_) { /* the tab can't be told */ } };
+  // Claude Code says it stopped waiting (`signal`) in a message on its output, and a message that came while the check
+  // ran is read only when the event loop next polls for input. The first turn (setImmediate) ends before that poll; the
+  // second, after it.
+  const polled = () => new Promise((r) => setImmediate(r)).then(() => new Promise((r) => setImmediate(r)));
   // the call's id as its input says, else as Claude Code gives it beside the input
   const guarded = (fn) => async (input, toolUseId, options) => {
     try { return await fn(input, input.tool_use_id || toolUseId, options && options.signal); } catch (_) {
-      try { agent.emit(secretFound('unchecked', toolOf(input), [], [], 'error')); } catch (_) { /* the tab can't be told either */ }
+      say('unchecked', toolOf(input), [], [], 'error');
       return {};
     }
   };
@@ -611,26 +631,24 @@ function secretHooks(agent) {
     if (id) { agent.pendingAsks.delete(id); if (agent.asked.delete(id)) return {}; }   // asked, and the user said yes on the card
     const cfg = agent.opts.toolCheck.config(), tool = toolOf(input);
     if (!cfg || !cfg.enabled) return {};
-    let c;
-    if (event === 'PostToolUseFailure') {
-      const error = typeof input.error === 'string' ? input.error : '', found = checkText(error, cfg);
-      c = found.length ? { kind: named(found) ? 'withhold' : 'hide', found, where: whereOf(error, found) } : { kind: 'none' };
-    } else c = checkOutput(tool, input.tool_response, cfg);
+    // a failed call's error is checked as an output is: not that of a write (its error repeats the agent's own input),
+    // not past the size, each value once
+    const c = checkOutput(tool, event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response, cfg);
     if (c.kind === 'none') return {};
-    if (signal && signal.aborted) { agent.emit(secretFound('unchecked', tool, [], [], 'time')); return {}; }
-    if (c.kind === 'unchecked') { agent.emit(secretFound('unchecked', tool, [], [], c.why)); return {}; }
+    if (signal) await polled();
+    if (signal && signal.aborted) { say('unchecked', tool, [], [], 'time'); return {}; }
+    if (c.kind === 'unchecked') { say('unchecked', tool, [], [], c.why); return {}; }
     const found = c.found, withhold = c.kind === 'withhold';
     if (event !== 'PostToolUse' || !canHide(agent.ccVersion)) {
-      agent.emit(secretFound(withhold ? 'heldBack' : 'unhidden', tool, found, c.where));
+      say(withhold ? 'heldBack' : 'unhidden', tool, found, c.where);
       if (withhold) await agent._stop();
       return {};
     }
     const answer = { hookSpecificOutput: { hookEventName: event, updatedToolOutput: c.output, additionalContext: secretText.agentKept({ found }) } };
     if (withhold) Object.assign(answer, { continue: false, stopReason: secretText.kept({ found, tool }) });
     // the test for the values, built here beside the check, so the result Claude Code passes on is read once (_onMessage)
-    const entry = id ? { tool, found, where: c.where, holds: holdsAnyOf(found.map((f) => f.value)) } : null;
-    agent.emit(secretFound(withhold ? 'withheld' : 'hidden', tool, found, c.where));
-    if (entry) agent.replaced.set(id, entry);
+    if (id) agent.replaced.set(id, { tool, found, where: c.where, holds: holdsAnyOf(valuesAndLines(found)) });
+    say(withhold ? 'withheld' : 'hidden', tool, found, c.where);
     return answer;
   });
   return {

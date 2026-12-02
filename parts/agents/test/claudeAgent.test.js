@@ -384,6 +384,10 @@ const refusals = (async () => {
     assert.deepStrictEqual([a.pendingAsks.has('u1'), a.asked.has('u1')], [false, true], 'the user\'s yes on the card');
     assert.deepStrictEqual(await post(bash(`x ${AKIA}`), 'u1'), {}, 'allowed: its output passes');
     assert.ok(!a.asked.has('u1'), 'once');
+    // asked and allowed, but the call failed: its error passes too
+    await pre('Bash', { command: 'op read op://v/i/f' }, 'u13'); await card('u13');
+    const quiet = seen.length;
+    assert.deepStrictEqual([await failed(`Exit code 1\n${AKIA}`, 'u13'), seen.length, stops.length, a.asked.has('u13')], [{}, quiet, 0, false], 'an allowed call that failed');
     // asked, but the call ran with nobody's yes (a mode that skips asks never shows the card): its output is checked
     await pre('Bash', { command: 'op read op://v/i/f' }, 'p1');
     r = await post(bash(`x ${AKIA}`), 'p1');
@@ -406,6 +410,11 @@ const refusals = (async () => {
     assert.deepStrictEqual(r, { continue: false, stopReason: 'Kept from the agent: an AWS access key, in the output of Bash.', hookSpecificOutput: { hookEventName: 'PostToolUse',
       updatedToolOutput: bash("[Output withheld by Agentic Works' secret check: it held an AWS access key.]"), additionalContext: agentKept('an AWS access key') } }, 'the output in its tool\'s shape; Claude Code\'s stop and the agent\'s line');
     assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'withheld', tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['x [AWS access key, 20 characters]'], hashes: [sha(AKIA)] });
+    // a call Claude Code gives no id for: its output is withheld all the same, and nothing is kept, as no result could be
+    // matched to it
+    const kept = a.replaced.size;
+    r = await post(bash(`x ${AKIA}`), undefined);
+    assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput, a.replaced.size], [false, bash("[Output withheld by Agentic Works' secret check: it held an AWS access key.]"), kept], 'no id');
     // a Claude Code too old to take the replacement: the turn is interrupted before the output reaches the agent
     a.ccVersion = '2.1.300'; r = await post(bash(`x ${AKIA}`), 'u3'); assert.deepStrictEqual(stops, ['stop']); assert.strictEqual(last(seen).outcome, 'heldBack');
     assert.deepStrictEqual([r, a.replaced.has('u3')], [{}, false]);
@@ -435,20 +444,51 @@ const refusals = (async () => {
     assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'unchecked', tool: 'Bash', rules: [], names: [], where: [], hashes: [], why: 'error' });
     assert.deepStrictEqual([await pre('Bash', { command: 'op read op://v/i/f' }, 'e1'), last(seen).outcome, last(seen).why], [{}, 'unchecked', 'error'], 'before a call too');
     a.opts.toolCheck.config = () => on;
-    const loud = Object.assign({}, a, { emit: () => { throw new Error('the host failed'); } });
-    assert.deepStrictEqual(await secretHooks(loud).PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'e2'), 'e2', { signal }), {}, 'not even when the tab cannot be told');
-    assert.ok(!a.replaced.has('e2'), 'nothing claimed, so no values kept');
+    // the tab can't be told (its host fails): the output is protected all the same, and the values kept
+    const loud = Object.assign({}, a, { emit: () => { throw new Error('the host failed'); } }), lh = secretHooks(loud);
+    r = await lh.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'e2'), 'e2', { signal });
+    assert.deepStrictEqual([r.continue, (r.hookSpecificOutput || {}).updatedToolOutput, a.replaced.has('e2')], [false, bash("[Output withheld by Agentic Works' secret check: it held an AWS access key.]"), true], 'withheld, untold');
+    r = await lh.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'e3', error: `Exit code 1\n${AKIA}` }, 'e3', { signal });
+    assert.deepStrictEqual([r, stops.length], [{}, 3], 'a failed call\'s turn interrupted, untold');
     const ac = new AbortController(); ac.abort();
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'u8'), 'u8', { signal: ac.signal }), {}, 'Claude Code stopped waiting: nothing claimed');
     assert.deepStrictEqual([last(seen).outcome, last(seen).why], ['unchecked', 'time']);
-    assert.deepStrictEqual([a.replaced.has('u8'), stops.length], [false, 2]);
+    assert.deepStrictEqual([a.replaced.has('u8'), stops.length], [false, 3]);
     count = seen.length;
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash('hello'), 'u12'), 'u12', { signal: ac.signal }), {});
     assert.strictEqual(seen.length, count, 'Claude Code stopped waiting, but the check found nothing: nothing to say');
+    // Claude Code stops waiting while the check runs: it says so in a message on its output, which the SDK reads line by
+    // line (readline) and which comes in only when the event loop next polls for input. Here the hook is called from a
+    // line read off a pipe, as the SDK calls it, and the check (its settings, read first) runs until the other end has
+    // written the cancel.
+    {
+      const { spawn } = require('child_process'), readline = require('readline'), fs = require('fs'), os = require('os'), path = require('path');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-cancel-')), written = path.join(tmp, 'written');
+      const other = spawn(process.execPath, ['-e', `process.stdout.write('call\\n'); process.stdin.once('data', () => { const fs = require('fs'); fs.writeSync(1, 'cancel\\n'); fs.writeFileSync(${JSON.stringify(written)}, ''); });`]);
+      const cancel = new AbortController(), lines = readline.createInterface({ input: other.stdout });
+      const called = new Promise((resolve, reject) => {
+        other.on('error', reject); other.on('exit', () => reject(new Error('the other end ended first')));
+        lines.on('line', (line) => {
+          if (line === 'cancel') cancel.abort();
+          if (line === 'call') resolve(h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'c1'), 'c1', { signal: cancel.signal }));
+        });
+      });
+      a.opts.toolCheck.config = () => { other.stdin.write('go\n'); const t = Date.now(); while (!fs.existsSync(written) && Date.now() - t < 10000) { /* the check */ } return on; };
+      try { r = await called; } finally { a.opts.toolCheck.config = () => on; lines.close(); other.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+      assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, a.replaced.has('c1')], [{}, 'unchecked', 'time', false], 'a cancel that came during the check');
+    }
     // the user's no on the card: the call does not run, and nothing would pass for it if it did
     answer = { decision: 'deny' }; await pre('Bash', { command: 'op read op://v/i/f' }, 'd1'); await card('d1'); answer = { decision: 'allow' };
     assert.deepStrictEqual([a.pendingAsks.has('d1'), a.asked.has('d1')], [false, false]);
     assert.strictEqual((await post(bash(`x ${AKIA}`), 'd1')).continue, false, 'its output would be withheld');
+    // a failed call's error is checked as an output is: a failed write's error repeats the agent's own input and is left
+    // alone; one too long is not checked; a value counts once, as its named rule's
+    const failedAs = (tool, error, id) => h.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: tool, tool_input: {}, tool_use_id: id, error }, id, { signal });
+    count = seen.length; const stopped = stops.length;
+    assert.deepStrictEqual([await failedAs('Edit', `String to replace not found in file.\nString: k = ${AKIA}`, 'f1'), seen.length, stops.length], [{}, count, stopped], 'a failed Edit');
+    assert.deepStrictEqual([await failed('x'.repeat(MAX_CHECK_CHARS + 1), 'f2'), last(seen).outcome, last(seen).why, stops.length], [{}, 'unchecked', 'size', stopped], 'a failure too long to check');
+    await failed(`Exit code 1\nid ${RAND}\npassword: ${RAND}`, 'f3');
+    assert.deepStrictEqual([last(seen).outcome, last(seen).rules, last(seen).names, stops.length], ['heldBack', ['assignment'], ['Secret assignment'], stopped + 1], 'named in one place, random-looking in another');
     const events = JSON.stringify(seen);
     assert.ok(!events.includes(AKIA), 'no event holds the value');
     assert.ok(![RAND, A2].some((v) => events.includes(v)), 'nor any other value');
@@ -460,6 +500,15 @@ const refusals = (async () => {
     count = seen.filter((e) => e.kind === 'secretFound').length;
     P._onMessage.call(a, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'u5', content: [{ type: 'text', text: 'b ' + PH('Random-looking string') }, { type: 'text', text: 'done' }] }] } });
     assert.deepStrictEqual([seen.filter((e) => e.kind === 'secretFound').length, a.replaced.has('u5')], [count, false], 'the replacement taken: nothing to say, and the values dropped');
+    // a value over several lines (a private key) reaches the agent numbered line by line, as Read shows a file: each of
+    // its lines of 16 or more characters counts too. The key's lines are shorter than a random-looking string, so only
+    // the private key rule finds them.
+    const PEM = j('-----BEGIN ', 'RSA PRIVATE KEY-----\n', 'MIIEowIBAAKCAQEA7x\n', 'b3BlbnNzaC1rZXktdjEAAAA\n', '-----END RSA ', 'PRIVATE KEY-----');
+    r = await h.PostToolUse[0].hooks[0]({ hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: '/home/u/.ssh/id_rsa' }, tool_use_id: 'k1',
+      tool_response: { type: 'text', file: { filePath: '/home/u/.ssh/id_rsa', content: PEM, numLines: 4, startLine: 1, totalLines: 4 } } }, 'k1', { signal });
+    assert.deepStrictEqual([r.continue, last(seen).outcome, last(seen).rules], [false, 'withheld', ['private-key']]);
+    P._onMessage.call(a, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'k1', content: PEM.split('\n').map((l, i) => `${String(i + 1).padStart(6)}\t${l}`).join('\n') }] } });
+    assert.deepStrictEqual([last(seen).outcome, last(seen).rules, a.replaced.has('k1')], ['notReplaced', ['private-key'], false], 'a key passed on numbered');
     // the result is read once, whatever the number of values: 30,000 random-looking values found, a 256 KB result.
     // Each value is 39 lower-case letters and digits from a seeded generator, then a digit. One case, so that none reads
     // as words run together, which the random-looking rule leaves alone.

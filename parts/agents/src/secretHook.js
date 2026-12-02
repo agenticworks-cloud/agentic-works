@@ -12,9 +12,9 @@ const WEEK_MS = 7 * 24 * 3600 * 1000;
 const TAIL_BYTES = 256 * 1024, HEAD_BYTES = 64 * 1024;
 const DEFAULTS = () => ({ enabled: true, ignore: [], commands: [], allowed: [] });
 // Permission modes in which Claude Code may settle an ask with nobody's yes: bypassPermissions allows it, auto mode's
-// classifier may, dontAsk refuses it. An ask made in one of them is not remembered, so the call's output, if it runs,
-// is checked.
-const SKIPS_ASKS = new Set(['bypassPermissions', 'auto', 'dontAsk']);
+// classifier may, dontAsk refuses it, and plan may be auto mode's still (the input says plan while auto mode's classifier
+// settles asks). An ask made in one of them is not remembered, so the call's output, if it runs, is checked.
+const SKIPS_ASKS = new Set(['bypassPermissions', 'auto', 'dontAsk', 'plan']);
 
 /** The pid's parent: /proc/<pid>/stat, else `ps`, else null. The command name may hold spaces and `)`: split after the last one. */
 function parentOf(pid) {
@@ -101,17 +101,19 @@ function remember(dir, session, id) {
 }
 
 function post(input, cfg, event) {
-  const tool = input.tool_name;
-  if (event === 'PostToolUseFailure') {
-    const found = T.checkText(typeof input.error === 'string' ? input.error : '', cfg);
-    if (!found.length) return null;
-    if (!T.named(found)) return { systemMessage: text.unhidden({ found, tool }) };
-    return { systemMessage: text.seen({ found, tool }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
-  }
-  const c = T.checkOutput(tool, input.tool_response, cfg);
+  const tool = input.tool_name, failure = event === 'PostToolUseFailure';
+  // a failed call's error is checked as an output is: not that of a write (its error repeats the agent's own input), not
+  // past the size, each value once
+  const c = T.checkOutput(tool, failure ? (typeof input.error === 'string' ? input.error : '') : input.tool_response, cfg);
   if (c.kind === 'none') return null;
   if (c.kind === 'unchecked') return { systemMessage: text.unchecked({ tool, why: c.why }) };
-  const found = c.found, hide = T.canHide(versionOf(input.transcript_path));
+  const found = c.found;
+  if (failure) {
+    // an error can't be replaced: a named value has been seen, and random-looking strings passed
+    if (c.kind === 'hide') return { systemMessage: text.unhidden({ found, tool }) };
+    return { systemMessage: text.seen({ found, tool }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
+  }
+  const hide = T.canHide(versionOf(input.transcript_path));
   if (c.kind === 'withhold') {
     if (!hide) return { systemMessage: text.mayHaveSeen({ found, tool }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
     const kept = text.kept({ found, tool });
