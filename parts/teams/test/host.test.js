@@ -226,7 +226,9 @@ test('opening writes the mirror and current.teams', async () => {
   const text = fs.readFileSync(file, 'utf8');
   assert.ok(text.startsWith('# Teams chat: Design Team Chat\n# chat id: ' + PLAT));
   assert.ok(text.indexOf('older') < text.indexOf('newer'));
-  assert.strictEqual(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8'), text);
+  const cur = fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  assert.match(cur, /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m, 'with its time line');
+  assert.strictEqual(cur.replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), file);
   ui.panels.at(-1).dispose(); h.api.dispose();
 });
@@ -335,6 +337,28 @@ test('tabs come back after off/on', async () => {
   assert.deepStrictEqual(openRefs(), [PLAT, OTHER], 'the same two, at once and once');
   assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed).map((p) => p.title), ['Design Team Chat', 'Ops Chat']);
   h2.api.dispose();
+});
+
+test('switched off, current.teams goes, and stays gone; a window closing keeps it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT); await openTab(h, OTHER);
+  const cur = path.join(h.dir, '.chirp', 'current.teams');
+  assert.ok(fs.existsSync(cur));
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate();
+  await settle(60);
+  assert.ok(ui.panels.every((p) => p.disposed));
+  assert.strictEqual(fs.existsSync(cur), false, 'no tab brought another to the front afterwards');
+
+  ui.panels.length = 0;
+  const h2 = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h2, PLAT);
+  const keep = path.join(h2.dir, '.chirp', 'current.teams');
+  ext.deactivate();                                    // the window closing
+  for (const p of ui.panels) p.dispose();
+  await settle(60);
+  assert.ok(fs.existsSync(keep), 'a window closing keeps it');
 });
 
 test('a tab closed by the user is not reopened; the window closing keeps them', async () => {

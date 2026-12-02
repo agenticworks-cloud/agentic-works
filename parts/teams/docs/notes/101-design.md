@@ -247,9 +247,14 @@ installed. This is a separate change in the perch repo.
 **B. The pointer file.** chirp keeps `~/.chirp/current.teams` as a copy of
 the file for the chirp tab most recently in front (rewritten whenever
 that conversation's file is, and when another chirp tab comes to the
-front). It stays pointing at the last conversation after Sean clicks into
-a code file, so "what are they talking about?" still means the chat he
-just read. One line in Sean's global `~/.claude/CLAUDE.md` tells Claude:
+front). The copy carries a time line, `# Brought to the front: 2026-12-02T22:03:05Z`
+(UTC), after its five header lines: it is stamped when a conversation is loaded in front or its tab becomes active,
+not when the file is rewritten for new messages, so an agent holding several "current" copies (Jira, Repos, Teams)
+takes the latest. A copy written by an older version has no line; a rewrite keeps none, and the next time its
+conversation is brought to front stamps one *(my call)*. Switching Teams off in Agentic Works deletes the copy, once
+the tabs have closed *(my call)*; a window closing keeps it. It stays pointing at the last conversation after
+Sean clicks into a code file, so "what are they talking about?" still means the chat he just read. One line in
+Sean's global `~/.claude/CLAUDE.md` tells Claude:
 when asked about "the chat" or "this conversation" without another
 reference, read `~/.chirp/current.teams`. This covers the Claude Code
 panel, the Claude CLI in a terminal, perch, and Cursor alike. Adding
@@ -1140,7 +1145,8 @@ followed, each with a test that failed first:
 - **Short ids and indented text:** see "Files" above.
 - **`current.teams` per window:** a window refreshes it only while it
   still names that window's conversation, so a background window with a
-  busy chat can't take it over.
+  busy chat can't take it over, and a rewrite keeps the time line already in the file, so only a conversation
+  brought to the front is stamped *(my call)*.
 - **Emoji:** Teams sends them as `<emoji alt="🙂">` (seen in real
   messages), or as an `<img>` of item type Emoji. Both show as the
   character, in tabs and in files.
