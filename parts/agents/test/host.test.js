@@ -39,7 +39,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(/\.k\.glyph\.codex \{[^}]*blossom-white\.svg[^}]*background-color: currentColor;/.test(html), 'chatgpt glyph follows the theme text colour');
   assert(html.includes('<span class="k glyph claude"></span>') && !/<img/.test(html), 'glyphs replace the marketplace images');
   assert(/img-src x data:;/.test(html), 'CSP allows images from the webview origin, and those the user pastes, which the page holds as data');
-  assert.deepStrictEqual(v1.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', '/ext/openai.chatgpt']);
+  // and the head of a working tab's line, in the part's own storage (the copies of the company's working icon, and Claude's
+  // splash breathing)
+  const moving = (w) => require('path').join(w.context.globalStorageUri.fsPath, 'working-icons');
+  assert.deepStrictEqual(v1.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', '/ext/openai.chatgpt', moving(perch)]);
   let t = v1.lastTabs();
   assert.deepStrictEqual(t.tabs, [], 'starts with no tabs');
   assert.strictEqual(t.active, null, 'nothing active');
@@ -244,7 +247,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(v5.view.webview.html.includes('<img class="k img" data-kind="claude" alt="" src="vscode-resource://host/ext/anthropic.claude-code/resources/claude-logo.png">'), 'image when there is no glyph');
   assert(v5.view.webview.html.includes('<span class="k codex">X</span>'), 'letter when the extension ships no icon');
   assert(!/\.k\.glyph\.(claude|codex) \{/.test(v5.view.webview.html), 'no glyph rules without glyphs');
-  assert.deepStrictEqual(v5.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code']);
+  assert.deepStrictEqual(v5.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', moving(partial.perch)]);
   const none = install(undefined, { extensions: {} });
   const v6 = fakeView(); none.registered['perch.main'].resolveWebviewView(v6.view);
   assert(!/<img/.test(v6.view.webview.html) && !/class="k glyph (claude|codex)/.test(v6.view.webview.html), 'no vendor extensions, letters only; the LLM gateway glyph is its own');
@@ -305,10 +308,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-working-'));
     try {
       for (const f of ['mark-black.svg', 'mark-white.svg']) fs.writeFileSync(path.join(cdir, f), '<svg/>');
-      fs.writeFileSync(path.join(cdir, 'drawn-black.svg'), '<svg>drawn, black</svg>');
-      fs.writeFileSync(path.join(cdir, 'drawn-white.svg'), '<svg>drawn, white</svg>');
+      const ddir = path.join(cdir, 'drawn'); fs.mkdirSync(ddir);   // a folder of its own: the pages must be let read it
+      fs.writeFileSync(path.join(ddir, 'black.svg'), '<svg>drawn, black</svg>');
+      fs.writeFileSync(path.join(ddir, 'white.svg'), '<svg>drawn, white</svg>');
       const company = path.join(cdir, 'company.json');
-      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn-black.svg', dark: 'drawn-white.svg' } } }));
+      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn/black.svg', dark: 'drawn/white.svg' } } }));
       const gwFile = path.join(cdir, 'gateway-env');
       fs.writeFileSync(gwFile, 'export ANTHROPIC_BASE_URL=https://gw.example/llm-api\nexport ANTHROPIC_AUTH_TOKEN=t\n');
       const w = install(undefined, { config: { newTabs: 'editor', 'claude.gatewayEnv': gwFile }, company, globals: { 'perch.claude.newTabsOnGateway': true } }); await flush();
@@ -320,9 +324,16 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const first = await turn('hold while it is drawn');   // "hold": the fake agent works until finish()
       assert.deepStrictEqual(first.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'the company\'s working icon, light and dark');
       assert.deepStrictEqual(first.map((f) => path.dirname(f)), [copies, copies], 'a copy, in the part\'s own storage');
+      // the tab's page draws the same copy at the head of its working line, in place of the spinner (Sean, 2026-12-02:
+      // "do not show ... the spinner, replace with the animated claude or [company's] icons")
+      const seen = (pair) => ({ light: 'vscode-resource://host' + pair[0], dark: 'vscode-resource://host' + pair[1] });
+      const drawsOn = (t) => t.lastTabs().tabs[0].workIcon;
+      assert.deepStrictEqual(drawsOn(p), seen(first), 'its page: the tab\'s drawing');
+      assert.ok(p.webview.options.localResourceRoots.some((r) => r.fsPath === copies), 'which the page may show');
       created[created.length - 1].finish(); await flush();
       assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'the company\'s mark again once it is done');
       assert.ok(first.every((f) => !fs.existsSync(f)), 'and the turn\'s copy is gone');
+      assert.strictEqual(drawsOn(p), null, 'nothing to draw on a page not working');
       const second = await turn('hold it again');
       assert.ok(second.every((f, i) => f !== first[i] && fs.existsSync(f)), 'a new turn, a new copy, so the drawing starts over');
       // tabs working at once draw in step (Sean, 2026-12-01: "the animation is not synchronized between multiple of
@@ -337,6 +348,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], both, 'the tab already working shows the new copy too');
       assert.ok(both.every((f, i) => f !== second[i] && fs.existsSync(f)), 'a new copy, so both start over');
       assert.ok(second.every((f) => !fs.existsSync(f)), 'the copy before is removed');
+      assert.deepStrictEqual([drawsOn(p), drawsOn(r)], [seen(both), seen(both)], 'both pages are told of the new copy, the removed one no more');
       // a tab already drawing whose icon is asked for again keeps the drawing: none starts over (vendorChanged asks here;
       // nothing asks mid-turn today, since a working tab can't switch vendor)
       w.perch.vendorChanged(w.perch.sessions.find((x) => x.id === rid)); await flush();
@@ -354,6 +366,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       q.fire({ type: 'ready' }); await flush();
       q.fire({ type: 'send', sid: xid, text: 'hold and spin' }); await flush();
       assert.strictEqual(q.iconPath.id, 'loading~spin');
+      assert.strictEqual(drawsOn(q), null, 'and its page keeps its spinner');
       assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], third, 'a spinning tab starts no drawing over');
       const another = async (text) => {   // a new Claude tab, working
         await w.commands['perch.newClaude']();
@@ -372,8 +385,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.ok(closed.pair.every((f) => !fs.existsSync(f)), 'the last drawing tab closed: its copy is gone');
       // a drawing tab moved to the sidebar mid-turn is no tab: its copy goes too
       const moved = await another('hold, then move');
+      const side = fakeView(); w.registered['perch.main'].resolveWebviewView(side.view); side.fire({ type: 'ready' }); await flush();
       w.perch.move(moved.tid, 'sidebar'); await flush();
       assert.ok(moved.pair.every((f) => !fs.existsSync(f)), 'moved away: its copy is gone');
+      // in the sidebar it has no editor tab to draw in step with: its working line draws the company's file itself
+      assert.deepStrictEqual(side.tab(moved.tid).workIcon, { light: `vscode-resource://host${ddir}/black.svg`, dark: `vscode-resource://host${ddir}/white.svg` }, 'the sidebar: the company\'s working icon');
+      assert.ok(side.view.webview.options.localResourceRoots.some((r) => r.fsPath === ddir), 'which the sidebar may show');
       // the window going away: no copy outlives it
       const left = await another('hold to the end');
       assert.ok(left.pair.every((f) => fs.existsSync(f)));
@@ -418,6 +435,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const breath = a.t.iconPath.fsPath;
       assert.ok(breath && path.dirname(breath) === storage, `working: a file in the part's own storage, not ${JSON.stringify(a.t.iconPath)}`);
       assert.strictEqual(fs.readFileSync(breath, 'utf8'), breathing(SPLASH), 'Claude\'s splash, breathing');
+      // and its page breathes the same file at the head of its working line, in place of the spinner
+      const shows = (t) => t.lastTabs().tabs[0].workIcon, both = (f) => ({ light: 'vscode-resource://host' + f, dark: 'vscode-resource://host' + f });
+      assert.deepStrictEqual(shows(a.t), both(breath), 'its page: the splash breathing');
+      assert.ok(a.t.webview.options.localResourceRoots.some((r) => r.fsPath === storage), 'which the page may show');
       const b = await open(w), bRun = await b.send('hold alongside');
       assert.deepStrictEqual([a.t.iconPath.fsPath, b.t.iconPath.fsPath], [breath, breath], 'two working tabs show the one file: they breathe in step');
       aRun.finish(); await flush();
@@ -425,11 +446,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       b.t.fire({ type: 'setBackend', sid: b.sid, value: 'gateway' }); await flush();
       const drawn = [b.t.iconPath.light.fsPath, b.t.iconPath.dark.fsPath];
       assert.deepStrictEqual(drawn.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'put on the gateway mid-turn: the company\'s mark being drawn');
+      assert.deepStrictEqual(shows(b.t), { light: 'vscode-resource://host' + drawn[0], dark: 'vscode-resource://host' + drawn[1] }, 'its page draws it too');
       b.t.fire({ type: 'setBackend', sid: b.sid, value: 'subscription' }); await flush();
       assert.strictEqual(b.t.iconPath.fsPath, breath, 'off it again: breathing');
+      assert.deepStrictEqual(shows(b.t), both(breath), 'its page too');
       assert.ok(drawn.every((f) => !fs.existsSync(f)), 'no tab drawing: the drawing\'s copy is gone');
       bRun.finish(); await flush();
       assert.strictEqual(b.t.iconPath.fsPath, still);
+      assert.strictEqual(shows(b.t), null, 'done: nothing to show at the head of a line that isn\'t there');
       assert.ok(fs.existsSync(breath), 'the file stays, for the next turn and for other windows');
       w.perch.dispose();
       // Claude Code's icon no splash of rays: a working tab spins, and the log says why
@@ -437,6 +461,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const o = install(undefined, { config: { newTabs: 'editor' }, extensions }); await flush();
       const q = await open(o), qRun = await q.send('hold and spin');
       assert.strictEqual(q.t.iconPath.id, 'loading~spin', 'not a splash: VS Code\'s spinner');
+      assert.strictEqual(shows(q.t), null, 'and its page keeps its own spinner');
       assert.ok(o.ui.traces.some((l) => /isn't a splash of rays/.test(l)), o.ui.traces.slice(-3).join('\n'));
       qRun.finish(); await flush();
       assert.strictEqual(q.t.iconPath.fsPath, still, 'Claude\'s own icon, still, once done');
@@ -1107,7 +1132,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const p1 = m.ui.panels[0], c = m.perch.sessions[0].id;
     assert.deepStrictEqual([p1.viewType, p1.title, p1.viewColumn, p1.active, p1.options.retainContextWhenHidden, p1.options.enableScripts], ['perch.session', 'Claude 1', 2, true, true, true]);
     assert.strictEqual(p1.iconPath.path, '/ext/anthropic.claude-code/resources/claude-logo.svg', 'Claude\'s glyph carries its own colour');
-    assert.deepStrictEqual(p1.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', gpt]);
+    assert.deepStrictEqual(p1.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', gpt, require('path').join(m.context.globalStorageUri.fsPath, 'working-icons')]);
     assert.deepStrictEqual(side.lastTabs().tabs, [], 'it is not a tab of the sidebar view');
     assert.deepStrictEqual(m.memento._dump()['perch.sessions.v1'].sessions.map((x) => [x.location, x.paneled]), [['editor', true]]);
 
@@ -1602,6 +1627,25 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const rv = fakeView(); r.registered['perch.main'].resolveWebviewView(rv.view); rv.fire({ type: 'ready' }); await flush();
     assert.strictEqual(rv.tab('tab-t').topic, 'budget reader');
     r.perch.dispose(); m.perch.dispose();
+  }
+  {
+    // a topic with a label before it (Sean, 2026-12-02: the working line showed "new topic:", as Haiku had answered,
+    // echoing its prompt): shown, kept and given to Haiku without it, whether answered now or kept from before
+    const { EventEmitter } = require('events'), Topic = require('../src/topic');
+    const saved = { active: 'tab-l', counters: { claude: 1, codex: 1 }, sessions: [{ id: 'tab-l', kind: 'claude', title: 'L', titled: true, location: 'sidebar', topic: 'new topic: release notes' }] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ args, c }); return c; };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(v.tab('tab-l').topic, 'release notes', 'kept from before: shown without it');
+    const LONG = 'now make the tab icons draw while the agent works';
+    v.fire({ type: 'send', sid: 'tab-l', text: LONG }); await until(() => spawns.length);
+    assert.strictEqual(spawns[0].args[spawns[0].args.length - 1], Topic.prompt('release notes', LONG), 'and given to Haiku without it');
+    spawns[0].c.stdout.emit('data', '**New topic:** tab icons\n'); spawns[0].c.emit('close', 0, null);
+    await until(() => v.tab('tab-l').topic !== 'release notes');
+    assert.strictEqual(v.tab('tab-l').topic, 'tab icons', 'answered now: the topic alone');
+    assert.strictEqual(m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === 'tab-l').topic, 'tab icons', 'and kept so');
+    m.perch.dispose();
   }
   {
     // A Claude tab's topic runs where the tab runs: its program, and its process's environment and settings. A tab on the

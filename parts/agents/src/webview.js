@@ -77,6 +77,7 @@ ${glyphCss}
   .msg.waiting { font-style: italic; }
   .work { flex: none; display: flex; align-items: center; gap: 7px; padding: 2px 12px 6px; font-size: 12px; color: var(--vscode-descriptionForeground); }
   .work .sp { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--vscode-charts-orange); border-right-color: transparent; animation: spin .8s linear infinite; }
+  .work .wi { flex: none; width: 14px; height: 14px; }
   .work .what { color: var(--vscode-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .work .for { flex: none; font-variant-numeric: tabular-nums; }
   /* the tab's topic gives way first in a narrow pane: it shrinks a hundred times faster than what the tab is doing */
@@ -652,7 +653,9 @@ ${glyphCss}
     const pinned = el('div', 'pinned'); pinned.append(el('div', 'text')); pinned.hidden = true; pinned.title = 'The prompt this answer is for. Click to go to it.';
     const work = el('div', 'work'), what = el('span', 'what'), topic = el('span', 'topic'), took = el('span', 'for'); work.hidden = true; work.setAttribute('role', 'status');
     topic.hidden = true;
-    work.append(el('span', 'sp'), what, topic, took);
+    // the head of the line: the spinner, or in its place the tab's icon moving, as its editor tab's does (syncWork)
+    const ring = el('span', 'sp'), wi = el('img', 'wi'); wi.alt = ''; wi.hidden = true;
+    work.append(ring, wi, what, topic, took);
     const subs = el('div', 'subs'); subs.hidden = true;   // the running turn's sub-agents as a table, opened from the count at the foot
     const mx = el('div', 'subs mx'); mx.hidden = true;    // the whole session's usage, thread by thread, opened from the footer
     const ix = el('div', 'subs mx ix'); ix.hidden = true;  // the codebase search index, folder by folder, opened from the footer
@@ -660,11 +663,12 @@ ${glyphCss}
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
     root.append(pinned, log, dock, work, subs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, what, topic, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40; repin(p); });
     pinned.addEventListener('click', () => { if (p.pinnedTo) p.pinnedTo.scrollIntoView({ block: 'start' }); });
+    wi.addEventListener('error', () => { p.wiBroken = wi.getAttribute('src') || ''; syncWork(p.sid); });   // the spinner, till another file
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => pin(p)).observe(log);
     panes.set(tab.id, p); return p;
   }
@@ -707,6 +711,14 @@ ${glyphCss}
         if (p.subsOpen) subsTable(p.subs, sa.list);
       } else { p.took.title = ''; p.subs.hidden = true; }
     } else { p.doing = ''; p.asking = 0; p.subs.hidden = true; }
+    // the head of the line: while a turn runs and asks nothing, the tab's icon moving (workIcon: what its editor tab shows
+    // while it works, the company's mark being drawn or Claude's splash breathing), in the theme's light or dark; the
+    // spinner otherwise, or when the file can't be shown
+    const cls = document.body.classList, light = cls.contains('vscode-light') || cls.contains('vscode-high-contrast-light');
+    const icon = busy && !p.asking && t.workIcon ? String((light ? t.workIcon.light : t.workIcon.dark) || '') : '';
+    const moving = !!icon && icon !== p.wiBroken;
+    if (moving && p.wi.getAttribute('src') !== icon) p.wi.src = icon;
+    p.wi.hidden = !moving; p.ring.hidden = moving;
     if (was !== p.work.hidden) pin(p);
   }
   // A sub-agent in words: its name, its state, its reports, and what its own thread file has said: the model of its latest

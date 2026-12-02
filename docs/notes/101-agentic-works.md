@@ -1184,7 +1184,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     link; a tab given its own copy started over.
   - *The look* is the company's file, not Agentic Works'. Of three mockups Sean picked the mark written over a faint copy
     of itself, its first letter then its second, a pause, a fade, about 5 seconds a round, so a tab still reads as the
-    mark midway. The orange ring on the chat's working line and the pulsing dot on the sidebar's tab strip stay. Then
+    mark midway. The pulsing dot on the sidebar's tab strip stays; the orange ring on the chat's working line stayed
+    until the line moved as its tab does (below). Then
     the pause went *(Sean, 2026-12-01: "the icon stay too long, making it harder to [tell] from static ones, as soon as
     the draw is complete, start fading away")*: the fade starts as the second letter ends, about 4 seconds a round. That
     too is the company's file.
@@ -1221,6 +1222,34 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Checked:* from Claude Code 2.1.332's icon the splash has 12 rays, and in headless Chromium it breathes without a
     seam, as an image and as a CSS background (as VS Code shows a tab's icon), the two in step; it looks as mockup A
     did. Not yet seen on a VS Code tab.
+- **The working line moves as its tab does, and its topic has no label — Built (works, not yet released)**
+  *(Sean, 2026-12-02: "atm, after the spinner above the composer, the topic, it shows new topic:. do not show the new
+  topic: and the spinner, replace with the animated claude or [company's] icons", then "atm, the topic is not merge,
+  it's remove new topic:")*. While a turn runs, the working line above the message box starts with what the tab's
+  editor tab shows while it works, in place of the orange ring: the company's mark being drawn, or Claude's splash
+  breathing. Its topic shows without a label, and follows the conversation again.
+  - *The icon:* the editor tab's own file, so the two move together: the window's copy of the company's drawing (a new
+    one when a tab starts working, so the line starts over with the tab, its first letter first), or the one breathing
+    file. The light or dark file goes with the theme (a light or high-contrast light theme takes the light one). The
+    ring stays where nothing moves: red and still while the turn waits for an answer, grey and slow for background
+    tasks between turns, and for a tab whose editor tab spins (a Codex tab showing ChatGPT's glyph, a gateway tab whose
+    company file names no drawing, a Claude tab without Claude Code's splash). A file the page can't load leaves the
+    ring till a new one comes *(my call)*. The pages may read the Agents part's `working-icons` folder and the folder of
+    the company's drawing, as they read its marks' folder.
+  - *In the sidebar,* which has no editor tab to keep in step with, a tab on the gateway draws the company's file
+    itself, and one off it breathes *(my call)*.
+  - *The topic:* Haiku had answered "New topic: merge works4 handoff", echoing its prompt's "reply with a new topic",
+    and the label was kept. A label before the answer (`New topic:`, `**New topic:**`, `Topic:`, `New Topic -`, in any
+    case) is left out now: SAME behind one is SAME, and a label alone is no topic. A topic kept with one comes back
+    without it at the window's next start.
+  - *Why it stuck:* asked again with the label in the current topic, about a message that was itself about "new
+    topic:", Haiku answered SAME three times in three; with the label gone, a new topic ("composer spinner icons").
+    And once in three it explained itself first and gave the topic on a line of its own at the end, which was thrown
+    away as a sentence: such an answer is now read from its last line, when a blank line or a line ending as a sentence
+    or a label does sets it apart (a topic broken over two lines stays one topic). The prompt is as it was *(my call:
+    the answer is cleaned rather than the question changed)*.
+  - *Checked:* the Agents tests (the page's, the host's and the topic's), and Haiku's own answers to the prompt the tab
+    had sent, which are now read as the topics they meant. Not yet seen in VS Code.
 - **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
