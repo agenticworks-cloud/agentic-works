@@ -1587,6 +1587,61 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     r.perch.dispose(); m.perch.dispose();
   }
   {
+    // A Claude tab's topic runs where the tab runs: its program, and its process's environment and settings. A tab on the
+    // gateway asks the gateway, with its token in the environment and its Haiku slot, though nothing else can sign in here.
+    // A Codex tab asks as a new plain Claude tab would; with nothing to sign in with, it says so once, not each message.
+    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
+    const Gateway = require('../src/gateway');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-gw-')), file = path.join(tmp, 'env');
+    fs.writeFileSync(file, 'ANTHROPIC_BASE_URL=https://gw.acme.example\nANTHROPIC_AUTH_TOKEN=gw-token-1\nANTHROPIC_DEFAULT_HAIKU_MODEL=acme-haiku\n');
+    const hadKey = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+    const saved = { active: 'tab-g', counters: { claude: 1, codex: 1 }, sessions: [
+      { id: 'tab-g', kind: 'claude', title: 'G', titled: true, location: 'sidebar', gateway: true },
+      { id: 'tab-x', kind: 'codex', title: 'X', titled: true, location: 'sidebar' },
+    ] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'claude.gatewayEnv': file }, meter: { login: false } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ exe, args, o, c }); setImmediate(() => { c.stdout.emit('data', 'acme gateway topic'); c.emit('close', 0, null); }); return c; };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(m.perch.meter.canRun(), false, 'nothing to sign in with off the gateway');
+    const n0 = m.ui.traces.length;
+    v.fire({ type: 'send', sid: 'tab-g', text: 'look into why the gateway answers slowly at night' }); await until(() => spawns.length);
+    const g = spawns[0], i = g.args.indexOf('--settings');
+    assert.strictEqual(g.exe, '/opt/claude', "the tab's program");
+    assert.deepStrictEqual(g.args.slice(0, 8), ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config']);
+    assert(!g.args.includes('--resume'));
+    assert.deepStrictEqual(JSON.parse(g.args[i + 1]), Object.assign({ disableAllHooks: true }, Gateway.gatewaySettings(Gateway.gatewayEnv({ ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 'gw-token-1', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'acme-haiku' }), 'https://gw.acme.example')), "the tab's gateway settings, no hooks");
+    assert(!g.args.join(' ').includes('gw-token-1'), 'the token is never an argument');
+    assert.deepStrictEqual([g.o.env.ANTHROPIC_BASE_URL, g.o.env.ANTHROPIC_AUTH_TOKEN, g.o.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, g.o.env.CLAUDE_CODE_USE_BEDROCK], ['https://gw.acme.example', 'gw-token-1', 'acme-haiku', '0'], "the tab's environment: haiku is the gateway's Haiku");
+    await until(() => v.tab('tab-g').topic);
+    assert.strictEqual(v.tab('tab-g').topic, 'acme gateway topic', 'named though the window cannot sign in');
+    assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / topic of tab /.test(l)), []);
+
+    // a Codex tab: as a plain new Claude tab, which cannot sign in here; said once for the tab, not for each message
+    v.fire({ type: 'send', sid: 'tab-x', text: 'write a migration plan for the settings file format' });
+    v.fire({ type: 'send', sid: 'tab-x', text: 'and then a second plan for the older file format too' });
+    await flush(); await wait(10);
+    assert.strictEqual(spawns.length, 1, 'nothing run for it');
+    const said = m.ui.traces.slice(n0).filter((l) => / topic of tab tab-x /.test(l));
+    assert.strictEqual(said.length, 1, said.join('\n'));
+    assert(/not named: Claude has nothing to sign in with/.test(said[0]), said[0]);
+    m.perch.dispose();
+    if (hadKey !== undefined) process.env.ANTHROPIC_API_KEY = hadKey;
+
+    // a subscription tab on a machine that pins a gateway for every Claude Code: off it, as the tab's process is
+    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-pin-')), settingsPath = path.join(claudeDir, 'settings.json');
+    fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw.example' }, apiKeyHelper: '/bin/gw-key' }));
+    const p = install({ 'perch.sessions.v1': { active: 'tab-s', counters: { claude: 1, codex: 0 }, sessions: [{ id: 'tab-s', kind: 'claude', title: 'S', titled: true, location: 'sidebar' }] } },
+      { meter: { claudeDir, settingsPath }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const got = []; p.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; got.push({ args, o }); setImmediate(() => c.emit('close', 0, null)); return c; };
+    const pv = fakeView(); p.registered['perch.main'].resolveWebviewView(pv.view); pv.fire({ type: 'ready' }); await flush();
+    pv.fire({ type: 'send', sid: 'tab-s', text: 'look into why the build takes so long on this machine' }); await until(() => got.length);
+    const j = got[0].args.indexOf('--settings');
+    assert.deepStrictEqual(JSON.parse(got[0].args[j + 1]), Object.assign({ disableAllHooks: true }, Gateway.offGatewaySettings(false)), 'off the pinned gateway, no hooks');
+    assert.strictEqual(got[0].args.filter((x) => x === '--settings').length, 1);
+    p.perch.dispose();
+  }
+  {
     // perch.findPrSession and perch.openPrSession: kestrel asks which session made a PR, and opens it when its line is
     // clicked. Records in a throwaway Claude folder; the window's folder is process.cwd(), the sessions ran elsewhere.
     const fs = require('fs'), os = require('os'), path = require('path');

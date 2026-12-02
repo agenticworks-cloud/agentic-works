@@ -3,7 +3,7 @@
 const BINARY_VIEW = /\.(png|jpe?g|gif|webp|bmp|ico|pdf)$/i;
 const vscode = require('vscode');
 const { randomBytes, randomUUID } = require('crypto');
-const { ClaudeAgent } = require('./claudeAgent');
+const { ClaudeAgent, headlessLaunch } = require('./claudeAgent');
 const { CodexAgent } = require('./codexAgent');
 const { getHtml } = require('./webview');
 const { getGatewayFormHtml } = require('./gatewayForm');
@@ -879,6 +879,7 @@ class Session {
         return;
       }
       case 'gatewayResolved':        // the process found which of a company's addresses answers: for the host's listeners, not the page
+        this.gatewayUrl = ev.baseUrl;   // and for a headless run beside the tab (headlessClaude)
         for (const f of this.view.onGatewayResolved) { try { f(ev.baseUrl); } catch (e) { this.view.trace(`gateway resolved: ${(e && e.message) || e}`); } }
         return;
       case 'relay':                  // one response through the gateway: which model it came from, and what the gateway charged, for this turn
@@ -992,17 +993,10 @@ class Session {
     const prog = program(this.kind);
     if (prog.from === 'none') this.post({ kind: 'error', text: MISSING[this.kind] });
     if (this.kind === 'claude') {
-      // fixed for the life of the agent process: a process cannot change how it authenticated
-      this.backend = this.gateway ? 'gateway' : this.own || (this.view.meter ? this.view.meter.backend() : '');
-      const gw = this.gateway ? this.view.gateway() : null;
-      // the company's addresses are re-checked only when the file names one of them: the file's token is sent to each, and
-      // a gateway of another's must not have it sent to the company's hosts
-      const companyGw = gw ? this.view.companyGateway() : null;
-      const candidates = companyGw && Gateway.isOneOf(gw.vars.ANTHROPIC_BASE_URL, companyGw.baseUrls) ? companyGw.baseUrls.slice() : [];
+      const { backend, gw, pinned, opts: launch } = this.claudeLaunch();
+      this.backend = backend;   // fixed for the life of the agent process: a process cannot change how it authenticated
       if (gw) this.view.prices.load();   // the list prices a streamed response is priced at, for the turn's figure
-      const pinned = !gw && this.view.machinePinned();   // the machine pins a gateway for all Claude Code; a non-gateway tab must escape it
       this.pinnedAtStart = pinned;   // Claude Code reads settings.json again while it runs; a change to the pin restarts the tab (send)
-      const ownAws = !gw && this.own === 'api' ? this.view.claudeBedrock() : undefined;   // Bedrock's profile and region, from Connect Claude
       const launchCat = this.catalog();
       // a model saved under another backend's name (Bedrock's `us.anthropic.…` on the subscription, say) is given the name
       // this backend has for it, its 1M context kept; the tab keeps the name it runs
@@ -1019,16 +1013,7 @@ class Session {
         effort: (!this.effortInName() && this.effort) || undefined,   // on the gateway's list the effort is in the model's name
         executable: prog.path || undefined,
         costBefore: this.costSoFar === null ? undefined : this.costSoFar,
-        // a tab on the Anthropic API key: the key in its process's environment, never in its arguments
-        env: gw ? Gateway.gatewayEnv(gw.vars) : this.own === 'apiKey' ? { ANTHROPIC_API_KEY: this.view.anthropicKey() } : undefined,
-        // through the relay, which sees which model answers; to the first of the company's addresses that answers as the
-        // process starts (claudeAgent.resolveGatewayTarget), when the file names one of them, else to the file's
-        gateway: gw ? { target: gw.vars.ANTHROPIC_BASE_URL, candidates, key: Gateway.TOKEN_VARS.map((k) => gw.vars[k]).find(Boolean) || '' } : undefined,
-        // take a sub/API tab off the pinned gateway; a Bedrock tab of its own keeps the profile and region Connect Claude saved
-        offGateway: pinned && this.backend ? Object.assign({ bedrock: this.backend === 'api' }, ownAws ? { aws: ownAws } : {}) : undefined,
-        // a backend of the tab's own, as its process's settings, whatever the window's switch says; on Bedrock, the
-        // profile and region Connect Claude saved
-        backend: !gw && !pinned && this.own ? (this.own === 'api' ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
+        ...launch,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
@@ -1054,6 +1039,47 @@ class Session {
     }
     if (this.search) this.view.offerSearch();   // once a machine: search by meaning is an install, keywords are not
     return this.agent;
+  }
+
+  /**
+   * How this Claude tab's process reaches its backend, as ClaudeAgent takes it (env, gateway, offGateway, backend), with
+   * what that was decided from: the backend, the gateway file when on it, whether the machine pins a gateway. Read again
+   * at each call, as a new process would be started now.
+   */
+  claudeLaunch() {
+    const backend = this.gateway ? 'gateway' : this.own || (this.view.meter ? this.view.meter.backend() : '');
+    const gw = this.gateway ? this.view.gateway() : null;
+    // the company's addresses are re-checked only when the file names one of them: the file's token is sent to each, and
+    // a gateway of another's must not have it sent to the company's hosts
+    const companyGw = gw ? this.view.companyGateway() : null;
+    const candidates = companyGw && Gateway.isOneOf(gw.vars.ANTHROPIC_BASE_URL, companyGw.baseUrls) ? companyGw.baseUrls.slice() : [];
+    const pinned = !gw && this.view.machinePinned();   // the machine pins a gateway for all Claude Code; a non-gateway tab must escape it
+    const ownAws = !gw && this.own === 'api' ? this.view.claudeBedrock() : undefined;   // Bedrock's profile and region, from Connect Claude
+    const opts = {
+      // a tab on the Anthropic API key: the key in its process's environment, never in its arguments
+      env: gw ? Gateway.gatewayEnv(gw.vars) : this.own === 'apiKey' ? { ANTHROPIC_API_KEY: this.view.anthropicKey() } : undefined,
+      // through the relay, which sees which model answers; to the first of the company's addresses that answers as the
+      // process starts (claudeAgent.resolveGatewayTarget), when the file names one of them, else to the file's
+      gateway: gw ? { target: gw.vars.ANTHROPIC_BASE_URL, candidates, key: Gateway.TOKEN_VARS.map((k) => gw.vars[k]).find(Boolean) || '' } : undefined,
+      // take a sub/API tab off the pinned gateway; a Bedrock tab of its own keeps the profile and region Connect Claude saved
+      offGateway: pinned && backend ? Object.assign({ bedrock: backend === 'api' }, ownAws ? { aws: ownAws } : {}) : undefined,
+      // a backend of the tab's own, as its process's settings, whatever the window's switch says; on Bedrock, the
+      // profile and region Connect Claude saved
+      backend: !gw && !pinned && this.own ? (this.own === 'api' ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
+    };
+    return { backend, gw, pinned, opts };
+  }
+
+  /**
+   * A headless `claude -p` beside this Claude tab (its topic): the tab's program, and its process's environment and
+   * settings. On the gateway, the address the tab's process found answering, else the file's; never the tab's relay.
+   * @returns {{ exe: string, env: Record<string,string>, settings: object|null }}
+   */
+  headlessClaude() {
+    const prog = program('claude');
+    const { gw, opts } = this.claudeLaunch();
+    const launch = headlessLaunch(opts, gw ? this.gatewayUrl || gw.vars.ANTHROPIC_BASE_URL : undefined);
+    return Object.assign({ exe: prog.path || (prog.from === 'sdk' ? sdkClaude() : '') }, launch);
   }
 
   /** A message sent while the agent is working is queued. Claude Code queues it itself; for Codex, whose SDK takes one
@@ -2561,12 +2587,12 @@ class PerchView {
   }
 
   /** Run `claude` headless once, in `dir`, stopped after `ms`: { ok, out } or { why }, with stderr's tail either way. */
-  runHeadless(exe, args, dir, ms) {
+  runHeadless(exe, args, dir, ms, env = process.env) {
     return new Promise((resolve) => {
       let child, out = '', err = '', done = false;
       const end = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(Object.assign({ out, stderr: err }, r)); };
       const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
-      try { child = this.spawnClaude(exe, args, { cwd: dir, env: Object.assign({}, process.env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+      try { child = this.spawnClaude(exe, args, { cwd: dir, env: Object.assign({}, env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
       catch (e) { end({ why: 'claude could not start: ' + e.message }); return; }
       if (child.stdout) child.stdout.on('data', (d) => { out = (out + d).slice(-8000); });   // read always, so the pipe never fills
       if (child.stderr) child.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
@@ -2577,9 +2603,12 @@ class PerchView {
 
   /**
    * A tab's topic (src/topic.js), from a message the user has just sent: for one of six words or more, Haiku is asked once,
-   * headless, whether it starts another subject. As notePrMerged's run, but without the session (a fresh conversation
-   * with only the message in it), in the tab's folder. Claude's Haiku for a Codex tab too. Never awaited by the turn; a
-   * failure keeps the topic and is written to the output channel; when a later message has asked meanwhile, its answer wins.
+   * headless, whether it starts another subject: without the session (a fresh conversation with only the message in it),
+   * in the tab's folder, no tools, no MCP servers, no hooks. A Claude tab asks where it runs itself, on its own program,
+   * environment and settings (headlessClaude): on the gateway, the gateway's Haiku, and the tab working is the evidence it
+   * can sign in. A Codex tab asks as a new plain Claude tab would (notePrMerged's way); that it has nothing to sign in with
+   * is said once for the tab. Never awaited by the turn; a failure keeps the topic and is written to the output channel;
+   * when a later message has asked meanwhile, its answer wins.
    */
   async nameTopic(s, text) {
     if (!Topic.worthAsking(text)) return;
@@ -2588,13 +2617,25 @@ class PerchView {
       const tail = String(stderr || '').trim().split('\n').slice(-5).join('\n');
       this.trace(`topic of tab ${s.id.slice(0, 8)} "${s.title}": not named: ${why}` + (tail ? '\n' + tail : ''));
     };
-    const prog = program('claude');
-    const exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
+    let exe, env = process.env, settings;
+    if (s.kind === 'claude') {
+      const h = s.headlessClaude();
+      exe = h.exe; env = h.env;
+      settings = ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, h.settings || {}))];
+    } else {
+      const prog = program('claude');
+      exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
+      if (exe && this.meter && !this.meter.canRun()) {
+        if (s.topicNoSignIn) return;   // said already for this tab
+        s.topicNoSignIn = true;
+        return fail(this.cannotSignIn());
+      }
+      settings = this.headlessSettings();
+    }
     if (!exe) return fail(MISSING.claude);
-    if (this.meter && !this.meter.canRun()) return fail(this.cannotSignIn());
     const fs = require('fs'), dir = s.workdir();
-    const args = ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...this.headlessSettings(), Topic.prompt(s.topic, text)];
-    const ended = await this.runHeadless(exe, args, dir && fs.existsSync(dir) ? dir : require('os').homedir(), Number(process.env.PERCH_TOPIC_TIMEOUT_MS) || TOPIC_TIMEOUT_MS);
+    const args = ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...settings, Topic.prompt(s.topic, text)];
+    const ended = await this.runHeadless(exe, args, dir && fs.existsSync(dir) ? dir : require('os').homedir(), Number(process.env.PERCH_TOPIC_TIMEOUT_MS) || TOPIC_TIMEOUT_MS, env);
     if (!ended.ok) return fail(ended.why, ended.stderr);
     if (s.disposed || ask !== s.topicAsks) return;   // a later message's question is out: its answer is the one taken
     const got = Topic.parse(ended.out);
