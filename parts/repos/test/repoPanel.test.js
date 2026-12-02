@@ -1518,6 +1518,44 @@ async function until(what, ok) {
       assert.strictEqual(windowState.listeners.length, 0, 'the focus listener goes with the panels');
     }
 
+    // a tab made active is the user's own move: in a window that reports no focus, its page is copied, with the time
+    // then; a tab created active isn't made active, so neither its page drawn nor a view change while it stays active
+    // makes a copy (R13)
+    {
+      rm(); clock = T0;
+      fs.rmSync(BRANCHES, { force: true });
+      reset();
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'lee' } }), local, clientFor, branches, pages, now, isFocused: () => false });
+      const panel = await restored(inst, SHA);
+      assert.strictEqual(slurp(COMMIT_COPY), null, 'created active, its page drawn: no copy');
+      clock = T0 + 5000; panel._setActive(true);
+      assert.strictEqual(slurp(COMMIT_COPY), null, 'a view change while it stays active: no copy');
+      panel._setActive(false); clock = T0 + 10000; panel.reveal();
+      assert.strictEqual(slurp(COMMIT_COPY), withTime(fs.readFileSync(FILE, 'utf8'), timeLine(T0 + 10000)), 'made active: copied, with the time then');
+      inst.dispose(); panel.dispose();
+    }
+
+    // a tab restored on screen in another group, made active while its page is still read, in a window that reports
+    // no focus: the page is copied once it is there, with the time then, as a ticket's tab made active before its load
+    {
+      rm(); clock = T0;
+      fs.rmSync(BRANCHES, { force: true });
+      reset();
+      let release; answers.pullPage = (spec) => new Promise((res) => { release = () => res(pageOf(spec)); });
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'lee' } }), local, clientFor, branches, pages, now, isFocused: () => false });
+      const panel = vs._makePanel('gannet.repo', 'widgets');
+      panel.active = false;
+      await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, { repo: 'acme/widgets', number: 45 });
+      await until('asked', () => release);
+      clock = T0 + 5000; panel.reveal();
+      assert.strictEqual(slurp(PR_COPY), null, 'no page yet: no copy');
+      clock = T0 + 7000; release();
+      await until('the PR', () => body(panel).kind === 'pull'); await tick();
+      assert.strictEqual(slurp(PR_COPY), withTime(fs.readFileSync(path.join(PAGES, 'acme', 'widgets', 'pr-45.md'), 'utf8'), timeLine(T0 + 7000)), 'its page, once there: copied');
+      reset();
+      inst.dispose(); panel.dispose();
+    }
+
     // not focused but picked, by a pull message: a copy, and the pick is spent
     {
       rm(); clock = T0;
@@ -1527,8 +1565,8 @@ async function until(what, ok) {
       inst.dispose(); p.dispose();
     }
 
-    // the same PR picked again while it is shown, in an unfocused window: copied then, with that time; the tab made
-    // active again after, with no pick: no copy, the pick being spent (also by a command opening the PR already shown)
+    // in an unfocused window: the tab made active again, copied then (R13); the same PR picked again while it is shown,
+    // by a message or by a command opening it: copied then, with that time, the pick spent, so a read again keeps it
     {
       rm(); clock = T0;
       const { inst, p } = await onDevelop({ pages, now, isFocused: () => false });
@@ -1536,12 +1574,13 @@ async function until(what, ok) {
       await until('the PR', () => body(p).kind === 'pull');
       assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0));
       clock = T0 + 5000; p._setActive(false); p.reveal();
-      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0), 'made active, nothing picked: no copy');
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 5000), 'made active: copied, whatever focus the window reports');
       clock = T0 + 10000;
       await send(p, { type: 'pull', number: 45 });
       assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 10000), 'picked again: copied');
-      clock = T0 + 20000; p._setActive(false); p.reveal();
-      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 10000), 'the pick is spent');
+      clock = T0 + 20000;
+      await send(p, { type: 'refresh' });
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 10000), 'the pick is spent: read again, the line stays');
       clock = T0 + 30000;
       await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
       await tick();

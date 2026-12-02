@@ -320,14 +320,17 @@ The code as it was before this build:
   its tab is made active (even when its page was already on screen in another editor group), when the page in front
   of the tab changes, when the window gets its focus back with that tab the active editor, and when a page the user
   picked arrives in the tab in front, though it is the page already shown. It is copied then only when the window has
-  the focus, or the user picked that page: the tab's own PR or commit link, or a command that opens the tab on a PR.
-  A pick is tied to the page it asked for, and is dropped when the tab moves to another page; the copy that the
-  picked page's arrival makes spends it, and a copy that cannot be written leaves it *(my call)*. A page back after a
-  read or a page file's write that failed, with the tab still on the same page, is not brought to the front: its copy
-  keeps its time *(my call)*. A page read again keeps the copy's time, when the copy holds the same page: the first
-  line's `# PR #12 in owner/repo:` (or `# Commit abc1234 in owner/repo:`) matches, so a retitled PR is still the same
-  page *(my call)*. Another page's copy, perhaps made by another window, is left as it is. A copy that cannot be read
-  from the page file is not made, and the old one stays *(my call)*.
+  the focus, the tab was made active, or the user picked that page: the tab's own PR or commit link, or a command that
+  opens the tab on a PR. VS Code makes a tab active only for the user's own move, so a tab made active is copied
+  whatever focus the window reports, and one made active before its page is there picks that page; a tab restored or
+  created active isn't made active *(my call, from the final review: a tab made active in a window reporting no focus
+  wasn't copied)*. A pick is tied to the page it asked for, and is dropped when the tab moves to another page; the
+  copy that the picked page's arrival makes spends it, and a copy that cannot be written leaves it *(my call)*. A page
+  back after a read or a page file's write that failed, with the tab still on the same page, is not brought to the
+  front: its copy keeps its time *(my call)*. A page read again keeps the copy's time, when the copy holds the same
+  page: the first line's `# PR #12 in owner/repo:` (or `# Commit abc1234 in owner/repo:`) matches, so a retitled PR is
+  still the same page *(my call)*. Another page's copy, perhaps made by another window, is left as it is. A copy that
+  cannot be read from the page file is not made, and the old one stays *(my call)*.
 - **Closing a tab keeps the copies; switching the part off removes both,** and none is written after that, however the
   other tabs are closed or brought in front *(my call)*.
 

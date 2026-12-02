@@ -166,13 +166,15 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 
   /**
    * The tab's page, brought to the front (note 113): its file copied to current-pr.md or current-commit.md with the time
-   * line, when the window has the focus or the user picked this page, and the pick spent by a copy written. A read or a
-   * write that fails leaves the old copy, and the pick.
+   * line, when the window has the focus, the tab was just made active (`made`) or the user picked this page, and the
+   * pick spent by a copy written. A read or a write that fails leaves the old copy, and the pick.
    */
-  function copyFront(tab) {
+  function copyFront(tab, made = false) {
     const file = tab && tab.pageFile;
     const picked = !!(tab && tab.picked && sameWant(tab.picked, tab.want));
-    if (off || !file || !pages || typeof pages.read !== 'function' || !(isFocused() || picked)) return;
+    // VS Code makes a panel active only for the user's own move in this window, so its focus needs no check then, as
+    // for a ticket's tab (the Jira part's ticket.js)
+    if (off || !file || !pages || typeof pages.read !== 'function' || !(made || isFocused() || picked)) return;
     try {
       const text = pages.read(file.name);
       if (typeof text !== 'string') return;
@@ -184,15 +186,15 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
    * The Agents part told (perch.frontChanged) when what activePageFile() answers has changed; a refusal is ignored. A page
    * that has come to the front, by changing or with `bring` (its tab made active, the window's focus back, its picked
    * page written), is copied; not when it only changed back to the file the tab last had for what it wants (`kept`: the
-   * page after a read or a write that failed).
+   * page after a read or a write that failed). `made`: its tab was made active, so the copy needs no focus.
    */
-  function tell(bring = false, kept = false) {
+  function tell(bring = false, kept = false, made = false) {
     const shown = activePageFile();
     const file = shown ? shown.path : null;
     const changed = file !== told;
     if (!changed && !bring) return;
     told = file;
-    if (file && (bring || !kept)) copyFront(front);
+    if (file && (bring || !kept)) copyFront(front, made);
     if (!changed) return;
     try { Promise.resolve(vscode.commands.executeCommand('perch.frontChanged')).catch(() => {}); } catch (_) { /* no one to tell */ }
   }
@@ -587,7 +589,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
       branch: null, choices: [], missing: false, branchError: null, settled: false,
       pageFile: null,   // the page drawn, as a file for the chat: { path, label, name }
-      picked: null,     // the page the user picked (a pull or commit message, a command): copied once, focus or not
+      // the page the user picked (a pull or commit message, a command, the tab made active before it was there): copied
+      // once, focus or not
+      picked: null,
       last: null,       // { path, want }: the file last written for what it wants, so that a page back after a failed read is no new one
       wasActive: !!panel.active,
     };
@@ -602,7 +606,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       const made = !!panel.active && !tab.wasActive;   // the tab made active: its page is brought to the front
       tab.wasActive = !!panel.active;
       if (panel.active) front = tab;
-      tell(made);
+      // made active before its page is there: the page is picked, so copied once written, as a ticket's tab is
+      if (made && !tab.pageFile && (tab.want.kind === 'pull' || tab.want.kind === 'commit')) tab.picked = { ...tab.want };
+      tell(made, false, made);
       if (panel.visible) refreshIfStale(tab);
     });
     panel.onDidDispose(() => {
