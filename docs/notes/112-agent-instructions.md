@@ -14,6 +14,7 @@ from: Agentic Works, the company layer on top of it, or the user. Nothing has be
 | [The memory](#memory) | What earlier sessions saved, by subject |
 | [Gaps](#gaps) | |
 | [Recommendation](#recommendation) | Who ships what, and in what order |
+| [What a new user gets](#new-user) | Before and after the recommendation |
 
 <a id="asked"></a>
 
@@ -27,6 +28,10 @@ Sean, 2026-12-02, in order:
 3. "so far, we have been adding prompts to layers of memory like ~/.claude.md. check what we have put and where they
    should come from, agentic works or [his company's build]". Answered in chat.
 4. "create a new docs/notes with that and what's your recommendation?"
+5. "after this, a new [his company's build] or agentic works will work, without a new user adding prompts to memory,
+   right?" Answered in chat, then here: [What a new user gets](#new-user).
+6. "yes": to adding that answer here, to the Teams line in his `~/.claude/CLAUDE.md` (recommendation 5), and to
+   starting recommendation 1, its design first.
 
 <a id="method"></a>
 
@@ -66,7 +71,7 @@ the IDE context and the Ask prompts. Everything else in a tab is the vendor's ow
 | --- | --- | --- | --- | --- |
 | 1 | Jira: "this ticket", "this issue" or "the epic" without a key means `~/.jay/current.jira` | `~/.claude/CLAUDE.md` | Sean, by hand, as the Jira part asks ([its note 101](../../parts/jira/docs/notes/101-design.md): "Sean adds one line to `~/.claude/CLAUDE.md` himself. jay never writes it.") | Agentic Works |
 | 2 | Confluence: "this page" without a link means `~/.jay/current.confluence` | `~/.claude/CLAUDE.md` | Sean, by hand ([the Jira part's note 102](../../parts/jira/docs/notes/102-confluence.md)) | Agentic Works |
-| 3 | Teams: "the chat", "this conversation" or "the thread" without a name means `~/.chirp/current.teams` | **nowhere** | [The Teams part's note 901](../../parts/teams/docs/notes/901-setup.md), step 3, gives the line; the Teams part still writes the file | Agentic Works |
+| 3 | Teams: "the chat", "this conversation" or "the thread" without a name means `~/.chirp/current.teams` | **nowhere** at the survey; in `~/.claude/CLAUDE.md` since, by hand ([recommendation](#recommendation) 5) | [The Teams part's note 901](../../parts/teams/docs/notes/901-setup.md), step 3, gives the line; the Teams part still writes the file | Agentic Works |
 | 4 | A naming rule for one of the company's repos: call the company's build by its own name there | `~/.claude/CLAUDE.md` | Sean | The company: that repo's own `CLAUDE.md` (and an `AGENTS.md`) |
 | 5 | The company's Teams skill, `ms365-teams`: how to send with its Microsoft 365 MCP server, and a bug in that server to work around | `~/.claude/skills/` and `~/.agents/skills/` | Agentic Works' skills pass, from the company file's `skills`, recorded in `~/.config/agentic-works/skills.json`; the same bytes as the company repo's copy | The company ✔ |
 | 6 | The works folder's starter `CLAUDE.md`: "This folder is yours to try … in" | `~/works/CLAUDE.md` | The company's installer, once, into an empty folder, never again | The company ✔, with two catches ([gaps](#gaps) 3 and 4) |
@@ -99,7 +104,7 @@ this repo or in the company's repo read none of it: their memory folders are emp
 
 1. **The Teams line is missing.** "The chat" in the Claude Code panel or its CLI doesn't find `~/.chirp/current.teams`.
    Agentic Works' tabs still get the conversation in front through their IDE context, but not the last one once
-   another file is in front.
+   another file is in front. Added to Sean's file by hand the same day, until recommendation 1 ships.
 2. **Codex reads none of the lines added by hand.** They are in `~/.claude/CLAUDE.md` only, and there is no
    `~/.codex/AGENTS.md`. The Jira part's note names the Claude Code panel, its CLI and Cursor's own rules, not Codex.
    Codex does get the company's skill: the skills pass copies it to both folders.
@@ -158,3 +163,31 @@ about its servers, its installer's folder and its repos. The user's own files ke
 **Order:** the Teams line now, by hand. Then 1: it fixes gaps 1, 2 and 4 for every user, not only on this desktop.
 Then 3, with 1 or alone; 4, as one pull request in the company's repo; the memory; and 2 when the PRs part is next
 changed.
+
+<a id="new-user"></a>
+
+## What a new user gets
+
+A new user, of Agentic Works alone or of the company's build, needs no instructions added by hand once
+recommendations 1 and 4 are built, and 2 for the hook. Not today: today the lines come only by pasting them from the
+parts' READMEs.
+
+| | Today | After 1, 2 and 4 |
+| --- | --- | --- |
+| "This ticket", "this page", "the chat", with the item in front, in Agentic Works' tabs | The IDE context names the item's file | The same |
+| The same words once another file is in front, or in the Claude Code panel or its CLI | Only if the user pastes the lines | The skill (1) |
+| The same words in Codex | The IDE context only, in Agentic Works' tabs | The skill (1) |
+| The company's skills and MCP servers | From the company file | The same |
+| The works folder's starter | Claude only | Claude and Codex (4) |
+| The PR-origin hook | By hand; without it, the chat that made a PR is found by its transcripts, on that machine only ([note 111](111-open-chat.md)) | Agentic Works installs it after one yes (2) |
+| Sean's memory | Not needed: it's knowledge for building Agentic Works and the company's build, not for using them | The same; what developers need is in the two repos (3, 4) |
+
+What still isn't automatic after them:
+
+- **The skill is read only when a request matches its description.** Sean's lines stay until "where does this ticket
+  stand?" works through the skill in a Claude tab, the Claude Code panel and a Codex tab. If it doesn't, another
+  route is needed ([recommendation](#recommendation) 1, *Not chosen*).
+- **Cursor's own agent doesn't read these skills.** A Cursor user still adds the rule in Cursor's settings.
+- **Sign-ins** (the gateway key, GitHub, Jira, Teams) are still the user's to do, in Get started: steps, not prompts.
+- **Agentic Works alone, with no company file,** gets the skill from 1 (the pass runs without a company file, as 1
+  needs), but no company skills or MCP servers.
