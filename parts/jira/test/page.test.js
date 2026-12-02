@@ -107,7 +107,7 @@ test('open creates one panel titled with the page, renders it and writes the age
   assert.match(text, /Path: Demo Space Home › …/);
   assert.match(text, /Child page \(1003\)/);
   assert.match(text, /Bo Sample:\n  Looks good/);
-  assert.strictEqual(s.current(), text);
+  assert.strictEqual(s.current().replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(s.pages.frontFile(), s.file);
   assert.deepStrictEqual(s.shown, ['1001']);
   assert.ok(s.pages.has('1001'));

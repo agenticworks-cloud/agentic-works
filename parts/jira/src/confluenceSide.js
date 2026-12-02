@@ -421,7 +421,7 @@ function createConfluenceSide(o) {
     siteUrl: () => (s.running && siteUrl() ? siteUrl() : null),
     activePageFile: () => (cfg('agentFiles', true) === false ? pages.noFile('agent files off') : pages.frontFile()),
     restoreSaved: () => pages.restoreSaved(),
-    switchOff: () => pages.switchOff(),
+    switchOff: () => { pages.switchOff(); pageMirror.dropCurrent(); },
     windowClosing: () => pages.windowClosing(),
     dispose() { stop(); pages.dispose(); },
   };

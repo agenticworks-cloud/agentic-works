@@ -82,6 +82,7 @@ async function wiki(world, p, u, ok) {
   if (/^\/api\/v2\/spaces\/\d+\/pages$/.test(p)) return ok({ results: world.rootPages || [{ id: '1001', title: 'Demo Home' }], _links: {} });
   const m = /^\/api\/v2\/(?:pages|folders)\/(\d+)\/direct-children$/.exec(p);
   if (m) return ok({ results: (world.childPages || {})[m[1]] || [], _links: {} });
+  if (world.wikiPages && world.wikiPages[p]) return ok(world.wikiPages[p]);   // a page's own endpoints, when a test has them
   if (p === '/rest/api/search') {
     const cql = u.searchParams.get('cql');
     const all = (/^mention = currentUser\(\)/.test(cql) ? world.mentionHits : /^creator = currentUser\(\)/.test(cql) ? world.myPages : /^siteSearch ~ /.test(cql) ? world.confSearch : /^id in recentlyViewedContent\(10\) AND type = page$/.test(cql) ? world.recentPages : null) || [];
@@ -1326,6 +1327,45 @@ test('tabs come back after off/on', async () => {
   const page = ui.panels.find((p) => p.viewType === 'jay.page');
   page.webview._receive({ type: 'ready' }); await settle();
   assert.ok(h2.fetch.calls.some((c) => c.url.includes('/wiki/api/v2/pages/1001')), 'the page tab loads its page');
+});
+
+const WIKI_PAGE = { wikiPages: {
+  '/api/v2/pages/1001': { id: '1001', spaceId: '2001', title: 'Demo Home', status: 'current', authorId: 'acc-ann', createdAt: '2026-11-01T10:00:00.000Z',
+    version: { number: 3, authorId: 'acc-ann', createdAt: '2026-11-01T10:00:00.000Z' }, body: { atlas_doc_format: { value: JSON.stringify({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello' }] }] }) } },
+    _links: { webui: '/spaces/DEMO/pages/1001/Demo+Home' } },
+  '/api/v2/pages/1001/ancestors': { results: [] }, '/api/v2/pages/1001/properties': { results: [] },
+  '/api/v2/pages/1001/footer-comments': { results: [], _links: {} }, '/api/v2/pages/1001/inline-comments': { results: [], _links: {} },
+  '/api/v2/spaces/2001': DEMO_SPACE } };
+
+test('switched off, current.jira and current.confluence go and stay gone; a window closing keeps them', async () => {
+  const ws = memento();
+  const h = start({ confluence: true, ws, restoreGraceMs: 20, world: WIKI_PAGE }); await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  for (const p of ui.panels) p.webview._receive({ type: 'ready' });
+  await settle(150);
+  const jira = path.join(h.jayDir, 'current.jira'), conf = path.join(h.jayDir, 'current.confluence');
+  assert.deepStrictEqual([fs.existsSync(jira), fs.existsSync(conf)], [true, true], 'both copies exist before switching off');
+  assert.match(fs.readFileSync(jira, 'utf8'), /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+  assert.match(fs.readFileSync(conf, 'utf8'), /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate(); running.length = 0;
+  await settle(80);
+  assert.ok(ui.panels.every((p) => p.disposed));
+  assert.strictEqual(fs.existsSync(jira), false, 'no tab brought another ticket to the front afterwards');
+  assert.strictEqual(fs.existsSync(conf), false, 'no tab brought another page to the front afterwards');
+
+  const h2 = start({ confluence: true, restoreGraceMs: 20, world: WIKI_PAGE }); await settle();
+  h2.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  for (const p of ui.panels.filter((x) => !x.disposed)) p.webview._receive({ type: 'ready' });
+  await settle();
+  ext.deactivate(); running.length = 0;                       // the window closing
+  for (const p of ui.panels) p.dispose();
+  await settle(80);
+  assert.ok(fs.existsSync(path.join(h2.jayDir, 'current.jira')), 'a window closing keeps current.jira');
+  assert.ok(fs.existsSync(path.join(h2.jayDir, 'current.confluence')), 'and current.confluence');
 });
 
 // Sean, 2026-12-01: "let's fix the icon for jira editor tab. show the 2 arrow icon that we built, leave confluence

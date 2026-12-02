@@ -2,6 +2,7 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createMirror, formatIssue } = require('../src/mirror');
+const { timeLine } = require('../src/frontTime');
 
 const local = (y, m, d, h, mi) => new Date(y, m - 1, d, h, mi).toISOString();
 const browseUrl = (k) => `https://example.atlassian.net/browse/${k}`;
@@ -89,7 +90,7 @@ test('files are 600 in a 700 dir; clearAll removes issues, current, cache and se
   assert.strictEqual(p, path.join(dir, 'issues', 'DEMO-12.jira'));
   assert.strictEqual(m.pathFor('DEMO-12'), p);
   m.setCurrent(p);
-  assert.strictEqual(fs.readFileSync(path.join(dir, 'current.jira'), 'utf8'), fs.readFileSync(p, 'utf8'));
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'current.jira'), 'utf8').replace(/^# Brought to the front: .*\n/m, ''), fs.readFileSync(p, 'utf8'));
   for (const d of [dir, path.join(dir, 'issues')]) assert.strictEqual(mode(d), 0o700);
   for (const f of [p, path.join(dir, 'current.jira')]) assert.strictEqual(mode(f), 0o600);
   assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'issues')), ['DEMO-12.jira'], 'no temp files left');
@@ -147,4 +148,65 @@ test('Confluence pages section after the description, and none without pages', (
 test('a Confluence page URL or title with a newline stays on one line', () => {
   const out = formatIssue(ticket(), [], 0, chain(), browseUrl, [{ url: 'https://example.atlassian.net/wiki/spaces/DEMO/pages/1001/Plan\n## Comments (fake)', title: 'Release\nplan' }]);
   assert.ok(out.includes('## Confluence pages\n- Release plan — https://example.atlassian.net/wiki/spaces/DEMO/pages/1001/Plan ## Comments (fake)\n\n## Comments'), out);
+});
+
+// ---- the time line (note 113)
+const T1 = Date.UTC(2026, 11, 2, 22, 3, 5), T2 = Date.UTC(2026, 11, 2, 23, 0, 0);
+const NONE = { path: [], children: [], siblings: [], tree: [] };
+
+test('setCurrent writes the ticket with the time line after its three header lines', () => {
+  const dir = fresh(); const m = createMirror({ dir, browseUrl, now: () => T1 });
+  const p = m.write(ticket(), [], 0, chain()); m.setCurrent(p);
+  const own = fs.readFileSync(p, 'utf8').split('\n');
+  assert.deepStrictEqual(fs.readFileSync(path.join(dir, 'current.jira'), 'utf8').split('\n'),
+    [...own.slice(0, 3), timeLine(T1), ...own.slice(3)]);
+});
+
+test('a rewrite of the ticket in front keeps the first time line; the next setCurrent stamps again', () => {
+  const dir = fresh(); let t = T1; const m = createMirror({ dir, browseUrl, now: () => t });
+  const p = m.write(ticket(), [], 0, chain()); m.setCurrent(p);
+  t = T2;
+  m.write(ticket(), [comment('1', sam, local(2026, 11, 17, 14, 19), 'new')], 1, chain());
+  const cur = fs.readFileSync(path.join(dir, 'current.jira'), 'utf8');
+  assert.ok(cur.includes('  new'), 'the text follows');
+  assert.ok(cur.includes(timeLine(T1) + '\n') && !cur.includes(timeLine(T2)));
+  m.setCurrent(p);
+  assert.ok(fs.readFileSync(path.join(dir, 'current.jira'), 'utf8').includes(timeLine(T2)));
+});
+
+test('a rewrite of a copy with no time line keeps none, and the next setCurrent stamps one', () => {
+  const dir = fresh(); const m = createMirror({ dir, browseUrl, now: () => T1 });
+  const p = m.write(ticket(), [], 0, chain()); m.setCurrent(p);
+  const cur = path.join(dir, 'current.jira');
+  fs.writeFileSync(cur, fs.readFileSync(p, 'utf8'));
+  m.write(ticket(), [comment('1', sam, local(2026, 11, 17, 14, 19), 'new')], 1, chain());
+  assert.ok(fs.readFileSync(cur, 'utf8').includes('  new') && !fs.readFileSync(cur, 'utf8').includes('Brought to the front'));
+  m.setCurrent(p);
+  assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
+});
+
+test("a rewrite while another ticket's copy is in current.jira leaves it byte for byte, time line and all", () => {
+  const dir = fresh(); let t = T1;
+  const w1 = createMirror({ dir, browseUrl, now: () => t }), w2 = createMirror({ dir, browseUrl, now: () => t });
+  w1.setCurrent(w1.write(ticket(), [], 0, chain()));
+  t = T2;
+  w2.setCurrent(w2.write(iss('DEMO-5'), [], 0, NONE));
+  const before = fs.readFileSync(path.join(dir, 'current.jira'));
+  w1.write(ticket(), [comment('1', sam, local(2026, 11, 17, 14, 19), 'new')], 1, chain());
+  assert.ok(fs.readFileSync(path.join(dir, 'current.jira')).equals(before));
+  assert.ok(before.toString().includes(timeLine(T2)));
+});
+
+test('dropCurrent deletes current.jira, never throws, and a write does not bring it back', () => {
+  const dir = fresh(); const m = createMirror({ dir, browseUrl, now: () => T1 });
+  const p = m.write(ticket(), [], 0, chain()); m.setCurrent(p);
+  const cur = path.join(dir, 'current.jira');
+  m.dropCurrent();
+  assert.strictEqual(fs.existsSync(cur), false);
+  assert.ok(fs.existsSync(p), 'the ticket file stays');
+  m.dropCurrent();
+  m.write(ticket(), [], 0, chain());
+  assert.strictEqual(fs.existsSync(cur), false);
+  m.setCurrent(p);
+  assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });

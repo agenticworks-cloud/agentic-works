@@ -2,6 +2,7 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createPageMirror, formatPage } = require('../src/pageMirror');
+const { timeLine } = require('../src/frontTime');
 
 const local = (y, m, d, h, mi) => new Date(y, m - 1, d, h, mi).toISOString();
 const p = (t) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] });
@@ -96,7 +97,7 @@ test('files are 600 in 700 dirs, current only after setCurrent', () => {
   assert.strictEqual(mode(f), 0o600); assert.strictEqual(mode(path.dirname(f)), 0o700); assert.strictEqual(mode(dir), 0o700);
   assert.ok(!fs.existsSync(path.join(dir, 'current.confluence')));
   m.setCurrent(f);
-  assert.strictEqual(fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8'), EXPECTED);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8').replace(/^# Brought to the front: .*\n/m, ''), EXPECTED);
   assert.strictEqual(mode(path.join(dir, 'current.confluence')), 0o600);
   assert.strictEqual(m.pathFor('DEMO', '1001'), f);
 });
@@ -124,4 +125,66 @@ test('disabled writes nothing; closed and clearFiles remove', () => {
   assert.ok(fs.existsSync(path.join(dir, 'seen.json')));
   m.write(view()); m.clearAll();
   assert.ok(!fs.existsSync(path.join(dir, 'pages')));
+});
+
+// ---- the time line (note 113)
+const T1 = Date.UTC(2026, 11, 2, 22, 3, 5), T2 = Date.UTC(2026, 11, 2, 23, 0, 0);
+const mk = (now) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')); return { dir, m: createPageMirror({ dir, now }) }; };
+const otherView = () => { const v = view(); v.page = { ...v.page, id: '2002', title: 'Other', webUrl: 'https://example.atlassian.net/wiki/spaces/DEMO/pages/2002/Other' }; return v; };
+
+test('setCurrent writes the page with the time line after its three header lines', () => {
+  const { dir, m } = mk(() => T1);
+  const f = m.write(view()); m.setCurrent(f);
+  const own = fs.readFileSync(f, 'utf8').split('\n');
+  assert.deepStrictEqual(fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8').split('\n'),
+    [...own.slice(0, 3), timeLine(T1), ...own.slice(3)]);
+});
+
+test('a rewrite of the page in front keeps the first time line; the next setCurrent stamps again', () => {
+  let t = T1; const { dir, m } = mk(() => t);
+  const f = m.write(view()); m.setCurrent(f);
+  t = T2;
+  m.write(view({ footerTotal: 9 }));
+  const cur = fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8');
+  assert.ok(cur.includes('newest 1 of 9'), 'the text follows');
+  assert.ok(cur.includes(timeLine(T1) + '\n') && !cur.includes(timeLine(T2)));
+  m.setCurrent(f);
+  assert.ok(fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8').includes(timeLine(T2)));
+});
+
+test('a rewrite of a copy with no time line keeps none, and the next setCurrent stamps one', () => {
+  const { dir, m } = mk(() => T1);
+  const f = m.write(view()); m.setCurrent(f);
+  const cur = path.join(dir, 'current.confluence');
+  fs.writeFileSync(cur, fs.readFileSync(f, 'utf8'));
+  m.write(view({ footerTotal: 9 }));
+  assert.ok(fs.readFileSync(cur, 'utf8').includes('newest 1 of 9') && !fs.readFileSync(cur, 'utf8').includes('Brought to the front'));
+  m.setCurrent(f);
+  assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
+});
+
+test("a rewrite while another page's copy is in current.confluence leaves it byte for byte, time line and all", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')); let t = T1;
+  const w1 = createPageMirror({ dir, now: () => t }), w2 = createPageMirror({ dir, now: () => t });
+  w1.setCurrent(w1.write(view()));
+  t = T2;
+  w2.setCurrent(w2.write(otherView()));
+  const before = fs.readFileSync(path.join(dir, 'current.confluence'));
+  w1.write(view({ footerTotal: 9 }));
+  assert.ok(fs.readFileSync(path.join(dir, 'current.confluence')).equals(before));
+  assert.ok(before.toString().includes(timeLine(T2)));
+});
+
+test('dropCurrent deletes current.confluence, never throws, and a write does not bring it back', () => {
+  const { dir, m } = mk(() => T1);
+  const f = m.write(view()); m.setCurrent(f);
+  const cur = path.join(dir, 'current.confluence');
+  m.dropCurrent();
+  assert.strictEqual(fs.existsSync(cur), false);
+  assert.ok(fs.existsSync(f), 'the page file stays');
+  m.dropCurrent();
+  m.write(view());
+  assert.strictEqual(fs.existsSync(cur), false);
+  m.setCurrent(f);
+  assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });

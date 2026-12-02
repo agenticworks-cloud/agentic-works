@@ -97,7 +97,7 @@ test('open fetches, renders, writes the file, records seen and sets current when
   const text = fs.readFileSync(file, 'utf8');
   assert.match(text, /Sibling DEMO-2/);
   assert.deepStrictEqual(s.events.log.slice(0, 2), [['seen', 'DEMO-1'], ['save']]);
-  assert.strictEqual(s.current(), text);
+  assert.strictEqual(s.current().replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(s.tickets.frontFile(), file);
 });
 

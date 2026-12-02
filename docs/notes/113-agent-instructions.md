@@ -455,10 +455,13 @@ work merges); the build follows them.
    leading `#` lines, so each part's check of which item a copy holds, which reads its first three or four lines, is
    unchanged. Only the copies carry it, not the items' own files.
 2. **Brought to the front** is each time a part makes the copy for the item in front, as it does today: a tab made
-   active, an item opened or loaded in the active tab of a focused window, or one the user picked. A rewrite of the
-   same item's copy, for a change behind another tab or a re-read, keeps its time; the window getting its focus back
-   is not a bringing to the front. A copy written by an older Agentic Works has no time and keeps none, and the skill
-   counts a copy with no time as the oldest.
+   active, an item opened or loaded in the active tab of a focused window, or one the user picked. The Jira part also
+   makes its copy again for the ticket or page in front when the window gets its focus back, and when that item is
+   loaded again there; these count too: it is in front of the window being used, so no order within a window
+   changes, and the window used last wins *(my call, from the build; planning had said the focus coming back didn't
+   count)*. A rewrite of the same item's copy because the item changed or was read again (a chat's new message, a
+   ticket's reload behind another tab, a PR page read each minute) keeps its time. A copy written by an older
+   Agentic Works has no time and keeps none, and the skill counts a copy with no time as the oldest.
 3. **What switching off deletes:** the five copies only. The items' own files (`~/.chirp/chats/`, `~/.jay/issues/`,
    the repo pages) stay, as today: an agent is pointed at them only by a part's tab in front, which a part switched
    off doesn't have.
