@@ -479,8 +479,10 @@ reviews found what the plan had not settled. Each answers an item above or narro
     is as it was and the reason is returned) *(my call: a user with no hooks gets their file back)*. An entry left
     behind lets everything through, as its program is gone.
   - Nothing is installed on Windows; the tabs' own hooks run there too.
-  - `vscode:uninstall` is in `agentic-works.json`, from which the manifest is built, and in the Agents part's own
-    `package.json`, for the standalone Perch package.
+  - `vscode:uninstall` is in `agentic-works.json`, from which the manifest is built, where it runs `src/uninstall.js`:
+    this uninstall first, then the removal of Agentic Works' own skill and the parts' copies ([note
+    113](113-agent-instructions.md)). The Agents part's own `package.json`, for the standalone Perch package, runs
+    this one alone.
 - **Placeholders refused** are only those that name a rule (`[secret hidden: <rule name>]`, with the rule's real name),
   so a document can still show `[secret hidden: …]`. The refusal is decided before the asks *(my call: a refusal is
   stronger than an ask, and a placeholder written back corrupts the file)*.
