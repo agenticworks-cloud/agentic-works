@@ -2,8 +2,9 @@
 
 A survey, 2026-12-02, of the instructions Claude and Codex read on Sean's desktop, with main at 24a2b9e and the
 company's build of Agentic Works installed. For each one: where it is, who put it there, and where it should come
-from: Agentic Works, the company layer on top of it, or the user. Nothing has been changed for it. The
-[recommendation](#recommendation) at the end is my call, not yet agreed.
+from: Agentic Works, the company layer on top of it, or the user. Nothing in the code has been changed for it. The
+[recommendation](#recommendation) is my call; its first item is [designed](#design) at the end, with Sean, for him to
+approve.
 
 | | |
 | --- | --- |
@@ -15,6 +16,7 @@ from: Agentic Works, the company layer on top of it, or the user. Nothing has be
 | [Gaps](#gaps) | |
 | [Recommendation](#recommendation) | Who ships what, and in what order |
 | [What a new user gets](#new-user) | Before and after the recommendation |
+| [Design](#design) | Recommendation 1, with PRs and commits too: for Sean to approve |
 
 <a id="asked"></a>
 
@@ -32,6 +34,13 @@ Sean, 2026-12-02, in order:
    right?" Answered in chat, then here: [What a new user gets](#new-user).
 6. "yes": to adding that answer here, to the Teams line in his `~/.claude/CLAUDE.md` (recommendation 5), and to
    starting recommendation 1, its design first.
+7. Asked about the last time he asked an agent about something open in Agentic Works: "on teams, asking about "what
+   is his ask?"".
+8. To the playback of what it's for, and that "his" must work as well as "the chat": "looks good".
+9. Asked whether a PR or commit looked at last should be remembered once he clicks away: "once you click away? what
+   do you mean". Told it means another file clicked, or the tab closed or covered, while a chat, ticket or page keeps
+   a copy of the last one: "yes".
+10. To the playback of what it covers (chat, ticket, page, PR, commit) and how the agent behaves: "looks good".
 
 <a id="method"></a>
 
@@ -127,17 +136,18 @@ about its servers, its installer's folder and its repos. The user's own files ke
 1. **Agentic Works ships the three "in front" lines as a skill of its own** (rows 1 to 3), through the skills pass it
    already has. One skill: when the user says "this ticket" (or "this issue", "the epic"), "this page", or "the chat"
    (or "this conversation", "the thread") without naming one, read the part's file; change Jira or Confluence, or
-   send in Teams, only when told. Only for the parts that are on.
+   send in Teams, only when told. [Designed](#design) below, with PRs and commits added and any way of pointing at an
+   item; where the two differ, the design holds.
    - *Why a skill.* The pass copies to Claude's skills folder and to Codex's, so Codex gets it too (gap 2). It comes
      with each release, so it doesn't go stale (gap 4), and the pass already tells its own copy from one the user has
      edited. Nothing writes `~/.claude/CLAUDE.md`, as the parts' notes decided. And its body is read only when it's
      needed, while a line in `CLAUDE.md` is in every session.
    - *What it needs.* The pass runs today only with a valid company file. It would also run for Agentic Works' own
      skills without one, and a missing company file would still remove none of the company's. A company skill must
-     not be able to take the same id (the builder decides how).
+     not be able to take the same id (the design drops it, with a note).
    - *The risk.* A skill is used when a request matches its description; a `CLAUDE.md` line is always there. So ship
-     it, try "where does this ticket stand?" in a Claude tab, the Claude Code panel and a Codex tab, and only then
-     take the lines out of `~/.claude/CLAUDE.md`. Until then both can stay: they say the same thing.
+     it, try it in each place it must work (the design's [acceptance](#design-acceptance) round), and only then take
+     the lines out of `~/.claude/CLAUDE.md`. Until then both can stay: they say the same thing.
    - *Notes to change.* The Jira part's notes 101 and 102 and its README, and the Teams part's notes 101 and 901:
      "add this line" becomes "Agentic Works installs a skill; for an agent that doesn't read skills, such as
      Cursor's own, add this line". The company's own Teams setup page also tells users to add the line.
@@ -156,7 +166,7 @@ about its servers, its installer's folder and its repos. The user's own files ke
    starter as an `AGENTS.md` too (gap 3); move the naming rule (row 4) into that repo's `CLAUDE.md` and an
    `AGENTS.md`; move its facts out of memory into its docs.
 5. **The user's own files** keep only the user's preferences. Until 1 ships, add the Teams line to
-   `~/.claude/CLAUDE.md` (gap 1). After 1 and 4, rows 1, 2 and 4 come out of it. The memory: Agentic Works' and the
+   `~/.claude/CLAUDE.md` (gap 1). After 1 and 4, rows 1 to 4 come out of it. The memory: Agentic Works' and the
    company's subjects move as above, the stale perch entry goes, and the personal ones stay. The starter in the works
    folder: refresh or delete it by hand.
 
@@ -184,10 +194,242 @@ parts' READMEs.
 
 What still isn't automatic after them:
 
-- **The skill is read only when a request matches its description.** Sean's lines stay until "where does this ticket
-  stand?" works through the skill in a Claude tab, the Claude Code panel and a Codex tab. If it doesn't, another
-  route is needed ([recommendation](#recommendation) 1, *Not chosen*).
+- **The skill is read only when a request matches its description.** Sean's lines stay until the design's
+  [acceptance](#design-acceptance) round passes. If it doesn't, another route is needed
+  ([recommendation](#recommendation) 1, *Not chosen*).
 - **Cursor's own agent doesn't read these skills.** A Cursor user still adds the rule in Cursor's settings.
 - **Sign-ins** (the gateway key, GitHub, Jira, Teams) are still the user's to do, in Get started: steps, not prompts.
 - **Agentic Works alone, with no company file,** gets the skill from 1 (the pass runs without a company file, as 1
   needs), but no company skills or MCP servers.
+
+<a id="design"></a>
+
+## Design: what's in front, as a skill of Agentic Works' own
+
+Recommendation 1, designed with Sean on 2026-12-02, for him to approve before it is built. What it's for, what it
+covers and how the agent behaves are his, from the conversation ([Asked](#asked) 7 to 10). Everything marked *(my
+call)* is mine, and listed again in [The builder's calls](#design-calls).
+
+<a id="design-why"></a>
+
+### What it's for
+
+A new user, of Agentic Works alone or of a company's build, has a Teams chat, a Jira ticket, a Confluence page, a PR
+or a commit open, and asks an agent about it in their own words: without naming it, and without adding anything to a
+memory file first *(Sean)*. Sean's example: a Teams chat open, and "what is his ask?". He didn't say "the chat": "his"
+is someone in it. So any way of pointing at the item must work, not only the phrases in today's lines *(Sean)*.
+
+- **Goals.** It works in Agentic Works' Claude and Codex tabs, in the Claude Code panel, and in `claude` and `codex` in
+  a terminal *(Sean)*. It works after the item has left the front: another file clicked, the item's tab closed, or
+  another tab put over it *(Sean)*. Nothing is added by hand, and nothing writes `~/.claude/CLAUDE.md`.
+- **Non-goals.** Cursor's own agent, which doesn't read these skills: a Cursor user still adds the line in Cursor's
+  settings, so the parts' READMEs keep it for that. Acting: the skill finds and reads; it never sends, comments,
+  approves or merges by itself.
+- **Anti-goals.** An answer about the wrong item that doesn't say which item it read. A pass that touches the real home
+  in a test, or that removes a company's skill when the company file is briefly missing or invalid ([note
+  101](101-agentic-works.md), *Skills from the company file*, for why both matter).
+
+<a id="design-covers"></a>
+
+### What it covers *(Sean)*
+
+| Item | In front: the IDE context's label | The last one looked at | Kept by |
+| --- | --- | --- | --- |
+| A Teams chat or channel | Teams conversation | `~/.chirp/current.teams` | the Teams part, as today |
+| A Jira ticket | Jira ticket | `~/.jay/current.jira` | the Jira part, as today |
+| A Confluence page | Confluence page | `~/.jay/current.confluence` | the Jira part, as today |
+| A PR, on a repo tab | PR | `~/.cache/agentic-works/repo-pages/current-pr.md` | the Repos part, **new** |
+| A commit, on a repo tab | commit | `~/.cache/agentic-works/repo-pages/current-commit.md` | the Repos part, **new** |
+
+A PR opened from the Pull Requests part shows on a repo tab too, so it is covered the same way. The two new files'
+names and folder are *(my call)*.
+
+**New for all five:** each copy's header also carries the time its item was last brought to the front (behaviour 2).
+A copy is rewritten whenever its item changes, too (a chat's new message, even behind another tab; a ticket's reload;
+a PR page's read each minute), so its file's time says nothing of when it was looked at *(my call, from the builder
+check)*.
+
+<a id="design-behaves"></a>
+
+### How the agent behaves *(Sean, agreeing to my guesses)*
+
+First, what the conversation is already about wins: an item named earlier in it, or the item an Ask chat was opened
+for ([note 111](111-open-chat.md): its first prompt names it), so "what is his ask?" in a Teams chat's Ask chat stays
+on that chat whatever is in front. In a terminal in a git checkout, "this PR" or "this commit" may mean the branch's
+own; when that isn't the last one looked at, it asks which *(both my calls, from the builder check)*. Then:
+
+1. It takes the item in front, if there is one (in Agentic Works' tabs the IDE context names it); otherwise the last
+   one looked at.
+2. When the words could mean more than one kind ("his ask" could be someone in a chat, a ticket's reporter or a PR's
+   author), it takes the one looked at most recently, going by the time in each copy's header *(the time: my call)*.
+3. It says in a few words which item it read, "Your chat with Mia and Ben: …", so a wrong pick shows at once; for
+   one no longer in front, also when it was looked at, "Your chat with Mia and Ben, looked at 3 h ago: …", so a stale
+   one shows too *(that part: my call, from the builder check)*.
+4. It changes nothing unless told: no reply, comment, edit, approval or merge.
+5. With nothing to read (signed out, or nothing opened yet; for a part switched off, see [Open](#design-open)), it
+   says so in one line and names the part to open.
+
+<a id="design-made"></a>
+
+### How it's made *(my calls)*
+
+- **One skill, `agentic-works-items`,** in this repo at `skills/agentic-works-items/SKILL.md`, shipped in the `.vsix`
+  (`.vscodeignore` leaves `skills/` in). One skill rather than one per part, so a request like "what is his ask?",
+  which names no kind, has one description to match. Its text is the same whichever parts are on (what a part
+  switched off leaves behind: [Open](#design-open)).
+- **Its description** is what makes it load, so it carries the ways of pointing, Sean's own words first. A draft, to
+  be tuned by the [acceptance](#design-acceptance) round:
+  > Find which Teams chat, Jira ticket, Confluence page, pull request or commit the user means when they don't name
+  > it ("what is his ask?", "what does she want?", "the chat", "this ticket", "this page", "this PR", "this commit"):
+  > the one in front in Agentic Works, else the last one they looked at. Use it before answering about one, replying
+  > in one or changing one.
+- **Its body:** the table above (where each item is), behaviours 1 to 5, and how to read more: each file's header
+  names its item (ids, key or address), to use with whatever tools are connected (a Microsoft 365 or Jira MCP server,
+  `gh`); without one, the agent says which is missing.
+- **The pass** (`src/skills.js`) copies Agentic Works' own skills, from its own folder (`context.extensionPath`), at
+  every start, with a company file or without one; the company's as today, only with a valid company file. Today's
+  rules hold for both: a copy the user edited, or one Agentic Works never wrote, is left, with a line in the output;
+  and a missing or invalid company file removes none of the company's skills.
+  - *Its own record.* Agentic Works' own skills are recorded in a file of their own,
+    `~/.config/agentic-works/own-skills.json`, beside the company's `skills.json`. So the pass tells the two apart,
+    and an older Agentic Works on the same home (another editor, a rollback), which knows only `skills.json`, never
+    removes the own skill or drops its record.
+  - *An own skill a later release drops or renames* is removed as a dropped company skill is: only while unedited.
+  - *A company skill with the id of one of Agentic Works' own* is dropped with a note, as the company file's other
+    dropped values are, and the file stays valid: in `src/company.js` and its copy in the Agents part, where today
+    any bad `skills` entry makes the whole file invalid.
+  - *Uninstalling* Agentic Works leaves the skill, and the parts' last copies, which today stay until a sign-out; the
+    agent answers from them as from any copy no longer in front, naming the item and when it was looked at
+    (behaviour 3). Removing both at uninstall (VS Code's uninstall hook) is left out.
+- **The PR and commit copies** (the Repos part, beside its page files; [note 109](109-repo-branch-and-commits.md)):
+  when a repo tab's PR or commit page is in front in a focused window, its page file is copied to `current-pr.md` or
+  `current-commit.md`, written as the page files are (a temporary file renamed over it; the file 0600, the folder
+  0700). As for `current.jira`: the window where it is in front writes it, and a page the user picked is written even
+  when the window reports no focus; it is rewritten when that page's file is, while the copy still holds that page
+  (its first line, `# PR #12 in owner/repo: …`, says which); it is kept when the tab closes. A read that fails leaves
+  the old copy, whose header names its PR and time, so behaviour 3 shows a stale pick.
+- **The time brought to the front:** the Teams and Jira parts add it to the headers of `current.teams`, `current.jira`
+  and `current.confluence`, and the Repos part to its two copies, written when the item is brought to the front and
+  kept as the copy is rewritten. Their checks of which item a copy holds read its first lines, and must keep working.
+- **Tests** never run the pass on the real home, as today (the harness gives a fake). The own skill is tested on a
+  temporary home: copied without a company file, updated while unedited, left once edited, removed once no longer
+  shipped, a company skill with its id dropped with a note, the company's left alone with no valid company file, and
+  a `skills.json` written by an older pass leaving the own skill alone. The Repos part's copies are tested as the Jira
+  part's `current.jira` is, and each part's time line: written when its item is brought to the front, kept when the
+  copy is rewritten.
+- **Docs to change:** the Jira part's notes 101 and 102 and its README, and the Teams part's notes 101 and 901: "add
+  this line" becomes "Agentic Works installs a skill; for Cursor's own agent, add this line", and the copies' headers
+  gain their time line. [Note 109](109-repo-branch-and-commits.md) for the copies; [note 101](101-agentic-works.md),
+  *Skills from the company file*, for Agentic Works' own skills; the README; and recommendation 1 here, as built. The
+  company's own Teams setup page drops its line too, as the company's change.
+
+<a id="design-acceptance"></a>
+
+### Acceptance
+
+The gate before Sean's own lines (rows 1 to 3) come out of `~/.claude/CLAUDE.md`, on his go. In the test home
+(`aw-test-reset`), which has no such lines, with the release installed, each of these in a Claude tab, the Claude Code
+panel, `claude` in a terminal, a Codex tab and `codex` in a terminal:
+
+- "what is his ask?": a Teams chat in front, then again after clicking into a code file.
+- "where does this ticket stand?": a ticket, the same two ways.
+- "what's left on this PR?": a PR on a repo tab, the same two ways.
+- "what does this commit change?": a commit's page.
+- "what is his ask?" after looking at a chat and then a ticket, the chat getting new messages since: the ticket, as
+  the one brought to the front last.
+- "what is his ask?" in a Teams chat's Ask chat, with a ticket in front: that chat.
+- "what's left on this PR?" in a terminal in a checkout whose branch has a PR other than the last one looked at: it
+  asks which.
+- "what is his ask?" with the Teams part switched off: as [Open](#design-open) settles.
+
+Each answer names the item it read. A miss anywhere: the description is reworded and the round run again. A second
+miss goes back to Sean, with the routes not chosen in [recommendation](#recommendation) 1.
+
+<a id="design-flows"></a>
+
+### The flows
+
+At each start, Agentic Works' own skill and the company's:
+
+```
+ Agentic Works (start)        skills pass (src/skills.js)          ~/.claude/skills, ~/.agents/skills
+        |                                |                                         |
+        |-- the company file read: a skill with an own id dropped, with a note     |
+        |-- its own skills (always) ---->|                                         |
+        |-- the company's [valid company file]                                     |
+        |                                |-- agentic-works-items [missing, or as last written] -->|
+        |                                |   [edited by the user: left; a line in the output]     |
+        |                                |-- an own skill no longer shipped: removed [unedited] ->|
+        |                                |-- a company skill no longer listed: removed [unedited]>|
+        |                                |   [no valid company file: the company's left as they are]
+        |                                |-- own-skills.json and skills.json saved |
+```
+
+A PR looked at, then a code file, then a question in the Claude Code panel:
+
+```
+ user              repo tab (Repos part)        repo-pages folder         Claude Code panel          the skill
+  |-- open PR #12 ---->|                              |                           |                        |
+  |                    |-- pr-12.md ----------------->|                           |                        |
+  |                    |-- current-pr.md + the time ->| [in front: focused, or picked]                     |
+  |                    |   [no focus and not picked, or the read failed: the old copy stays]               |
+  |-- click src/a.js (the PR's tab leaves the front)  |                           |                        |
+  |-- "what's left on this PR?" ------------------------------------------------>|                        |
+  |                    |                              |                           |-- description matches ->|
+  |                    |                              |<-- the copies' times; current-pr.md read ---------|
+  |<-- "PR #12 in owner/repo: two checks failing, …" ----------------------------|                        |
+```
+
+The failure that matters most, the skill not loading:
+
+```
+ user                       Claude or Codex                      the skill          IDE context (Agentic Works' tabs)
+  |-- "what is his ask?" ------>|                                     |                           |
+  |                             | [the skill loads]                   |                           |
+  |                             |-- the conversation's item, else the one in front, else the copy brought to the front last
+  |<-- "Your chat with Mia and Ben: he asks for …" -------------------|                           |
+  |                             | [it doesn't load; an Agentic Works tab, the chat in front]      |
+  |                             |<-- Active file: …teams (Teams conversation) --------------------|
+  |<-- answered from the chat in front; after a click away, nothing to go on                      |
+  |                             | [it doesn't load; the panel or a terminal]                      |
+  |<-- "who do you mean?": caught by the acceptance round, and Sean's lines stay                  |
+```
+
+<a id="design-open"></a>
+
+### Open, for Sean
+
+**A part switched off.** Behaviour 5 says a part that is off leaves nothing to read. It doesn't today: switching the
+Teams or Jira part off keeps `current.teams` and `current.jira` (only Sign Out, or turning the part's agent files off,
+deletes them), and the agent would answer from that last copy. Two ways:
+
+- *Switching a part off deletes its copies,* as turning its agent files off does, and the Repos part's two copies
+  likewise. The switch itself deletes them, not a window closing. A window where the part is still on writes its copy
+  again when an item comes to the front there. *(My recommendation: off means agents don't read it.)*
+- *The copies stay,* and the agent answers from the last one, naming it and when it was looked at (behaviour 3);
+  behaviour 5 then drops "switched off".
+
+<a id="design-calls"></a>
+
+### The builder's calls
+
+For Sean to check; each is marked where it is made above. 4, 5, 8 and 10, and part of 7, came from the builder check.
+
+1. One skill for all five kinds, not one per part.
+2. Its id, `agentic-works-items`, and the draft description.
+3. The same text whichever parts are on.
+4. What the conversation is already about wins; in a checkout, "this PR" or "this commit" asks when the branch's own
+   isn't the last one looked at.
+5. "Most recently" goes by the time each copy's header carries, written when its item is brought to the front; an
+   answer from a copy no longer in front says when it was looked at.
+6. The new files' names and folder, beside the page files.
+7. The copies follow `current.jira`'s rules: the window where the page is in front writes it (or where it was picked,
+   without focus), it is rewritten while it still holds that page, and it is kept when the tab closes.
+8. Agentic Works' own skills in a record of their own, so an older Agentic Works never removes them; an own skill a
+   later release drops is removed while unedited.
+9. A company skill with the id of one of Agentic Works' own is dropped with a note; the company file stays valid.
+10. Uninstalling leaves the skill and the last copies, answered from as any copy no longer in front.
+11. The acceptance round in the test home, with one reword and a second round before going back to Sean.
+
+Left to the builder: the tests' layout, where in the Repos part the copy is made, and the time line's exact form in
+each header, as long as each part's check of which item a copy holds keeps working.
