@@ -1188,8 +1188,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the pause went *(Sean, 2026-12-01: "the icon stay too long, making it harder to [tell] from static ones, as soon as
     the draw is complete, start fading away")*: the fade starts as the second letter ends, about 4 seconds a round. That
     too is the company's file.
-- **The company's mark on a Claude tab only on the gateway; Claude's splash breathes — Built (works2, not yet
-  released)** *(Sean, 2026-12-01: "atm, it always shows [company's] mark icon on the chat tabs as long as they are on
+- **The company's mark on a Claude tab only on the gateway; Claude's splash breathes — Built (1.1.32)**
+  *(Sean, 2026-12-01: "atm, it always shows [company's] mark icon on the chat tabs as long as they are on
   claude. can we show claude icon if the mode is on sub or api? show the [company's] icon only on gw mode. and can we do
   claude icon animated as well")*. A Claude tab shows the company's mark (`icons.claude`), and its drawing while it
   works, only while the tab is on the gateway. On its subscription, on API / Bedrock, or following the window's setting
@@ -1454,7 +1454,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Confluence's section heads stand clear of their arrows (their entries, above); note 107's design for its own
     picture, a copy of the program (parked, not built).
   - **Checked.** `make test`, the installer's tests and `make release-test` pass on the release commit.
-- **Open chat — Built (works4, not yet released)** *(Sean, 2026-12-01; [note 111](111-open-chat.md), stage 1, works4)*. A
+- **Open chat — Built (1.1.31)** *(Sean, 2026-12-01; [note 111](111-open-chat.md), stage 1, works4)*. A
   footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
   part's `perch.openItemChat`.

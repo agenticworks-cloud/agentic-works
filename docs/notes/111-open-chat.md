@@ -37,10 +37,10 @@ one case of a general action.
   "the same just latest")*.
 - **The same look in every view:** a tiny footer at the bottom of the view with **Open chat** right-aligned *(Sean:
   "to keep the same look and feel and experience, do we want to use a tiny footer where it has a link to chat,
-  right aligned?")*, always worded **Open chat** *(Sean)*. Changed on 2026-12-01: the link reads **Ask**, the footer
-  is pinned to the bottom of the tab and has no rule above it *(Sean: "the open chat footer does not show up until
-  you scroll down the the end of page. can we make it pinned(or followed)? and remove the horizontal splitter above
-  it. and change the wording to "ask"")*. The feature keeps its name, Open chat.
+  right aligned?")*, always worded **Open chat** *(Sean)*. Changed on 2026-12-01, released in 1.1.32: the link reads
+  **Ask**, the footer is pinned to the bottom of the tab and has no rule above it *(Sean: "the open chat footer does
+  not show up until you scroll down the the end of page. can we make it pinned(or followed)? and remove the
+  horizontal splitter above it. and change the wording to "ask"")*. The feature keeps its name, Open chat.
 
 ## Non-goals
 
