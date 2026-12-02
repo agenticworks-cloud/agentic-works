@@ -149,7 +149,8 @@ files. Required keys are marked **required**.
   editor tabs show the file itself. A Claude tab shows the mark only while it is on the gateway: on its subscription
   or API it shows Claude's own icon, as the Claude Code extension has it. Keyed `ai` (an `.svg` only), the mark takes
   the bird's place on the activity bar from VS Code's next start, or from its first when the company file is there
-  before Agentic Works' installer runs. Keyed `working` (an `.svg` only, as it moves), the company's drawing of its
+  before Agentic Works' installer runs. An update is given the mark as it lands, and a window that still shows the
+  other icon offers a reload. Keyed `working` (an `.svg` only, as it moves), the company's drawing of its
   mark is the icon of a tab showing that mark while its agent works, and heads the working line above the tab's
   message box. The tabs drawing it in a window draw in step: one that starts working starts them all over, its first
   letter first. A working tab showing Claude's own icon shows Claude's splash breathing in both places, made from

@@ -29,7 +29,7 @@ const Budget = require('./budget');
 const BUDGET_SIGN_IN_OPEN = 'A gateway sign-in is open in a window; finish it or close it, then try again.';
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
-const { syncBarIcon } = require('./barIcon');
+const { startBarIcon } = require('./barIcon');
 const { workingIcons } = require('./workingIcon');
 const { splashIcons } = require('./splashIcon');
 const { chooseFirstTab } = require('./firstTab');
@@ -4214,8 +4214,9 @@ class PerchView {
 function activate(context) {
   watchEditors(context);
   const perch = new PerchView(context);
-  // the AI activity bar icon, from VS Code's next start: the company's mark (icons.ai), else the bird
-  syncBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
+  // the AI activity bar icon: the company's mark (icons.ai), else the bird; a newer version patched as it lands, and a
+  // reload offered when this window read the other one
+  startBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
   // perch.* settings were renamed agents.* (Agentic Works): the user's old values, once, at the scopes they were set at
   carryOverSettings(vscode, context.globalState, { from: 'perch', to: 'agents', keys: settingKeys(require('../package.json'), 'agents'), log: (l) => perch.trace(l) })
     .catch((e) => perch.trace(`settings: carry-over failed: ${(e && e.message) || e}`));
