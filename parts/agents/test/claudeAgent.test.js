@@ -1,7 +1,7 @@
 'use strict';
 // What Perch answers Claude Code's permission callback (canUseTool), for each choice the user makes in a tab.
 const assert = require('assert');
-const { permissionResult } = require('../src/claudeAgent.js');
+const { permissionResult, secretHooks } = require('../src/claudeAgent.js');
 
 const ask = { questions: [{ question: 'Proceed?', options: [{ label: 'Yes' }, { label: 'No' }] }] };
 const cmd = { command: 'ls' };
@@ -341,6 +341,115 @@ const refusals = (async () => {
     await edit(); assert.strictEqual(cards, 2, 'out of plan: the switch answers again');
     const fresh = { opts: a.opts, emit: () => {}, _stop: async () => {}, reportedMode: 'plan' };
     await P._ask.call(fresh, 'Edit', { file_path: '/git/w/a.js' }, {}); assert.strictEqual(cards, 3, 'an agent Claude Code said is in plan: the card');
+  }
+  // ---- The secret check in a tab's own Claude Code (note 112). Its hooks ask before a call that reads a secret store or a
+  // credential file, and let that call's output through. Otherwise a named rule's value is withheld from the agent and the
+  // turn ends at that call; a random-looking string is hidden where it is. A Claude Code too old to take a replacement,
+  // and a failed tool, have the turn interrupted instead. The result Claude Code then passes on is compared with what was
+  // found. Each finding is an event that names rules, never values. The samples and the placeholder are joined from
+  // pieces, so this source holds no whole key and no whole placeholder.
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const { MAX_CHECK_CHARS } = require('../src/toolSecrets');
+    const P = ClaudeAgent.prototype;
+    const sha = (v) => require('crypto').createHash('sha256').update(v).digest('hex');
+    const j = (...p) => p.join('');
+    const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
+    const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), A2 = j('ASIA', 'Y34FZKBOKMUTVV7A'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
+    const on = { enabled: true, ignore: [], commands: [], allowed: [] };
+    const bash = (out, err = '') => ({ stdout: out, stderr: err, interrupted: false, isImage: false });
+    const seen = [], stops = [], signal = new AbortController().signal;
+    // waiting and _taken: what _onMessage reads of every message, before its type
+    const a = { opts: { toolCheck: { config: () => on } }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); }, ccVersion: '2.1.333', asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
+    const h = secretHooks(a);
+    const pre = (tool, input, id, sideId = id) => h.PreToolUse[0].hooks[0](Object.assign({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input }, id ? { tool_use_id: id } : {}), sideId, { signal });
+    const postInput = (resp, id) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: resp, tool_use_id: id });
+    const post = (resp, id) => h.PostToolUse[0].hooks[0](postInput(resp, id), id, { signal });
+    const failed = (error, id) => h.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: id, error }, id, { signal });
+    const last = (evs) => evs[evs.length - 1];
+    const pick = (ev) => ({ kind: ev.kind, outcome: ev.outcome, tool: ev.tool, names: ev.names });
+    const agentKept = (what) => `Agentic Works' secret check kept back ${what} from this output. Do not try to read it another way; if you need it, ask the user.`;
+
+    assert.strictEqual(h.PreToolUse[0].matcher, 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', 'asks before commands, reads and writes');
+    assert.deepStrictEqual([h.PostToolUse[0].matcher, h.PostToolUseFailure[0].matcher], [undefined, undefined], 'checks every tool\'s output');
+    let r = await h.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'op read op://v/i/f' }, tool_use_id: 'u1' }, 'u1', { signal });
+    assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'This reads a secret store (op read). If you allow it, the agent will see the secret.' });
+    assert.deepStrictEqual(await post(bash(`x ${AKIA}`), 'u1'), {}, 'allowed: its output passes');
+    r = await pre('Read', { file_path: '/home/u/.aws/credentials' }, undefined, 'r1');
+    assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.asked.has('r1')], ['ask', true], 'an input without the call\'s id: the id given beside it');
+    r = await pre('Write', { file_path: 'x', content: 'k = ' + PH('AWS access key') }, 'w1');
+    assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.asked.has('w1')], ['deny', false], 'a placeholder written back is refused; a refusal is not an ask, so nothing passes for it');
+    assert.deepStrictEqual(await pre('Bash', { command: 'ls' }, 'l1'), {}, 'nothing to ask: nothing said');
+
+    // a tool that succeeded: its output is replaced and the turn ends at that call (continue: false). Nothing is
+    // interrupted, so background tasks go on.
+    r = await post(bash(`x ${AKIA}`), 'u2');
+    assert.strictEqual(r.continue, false); assert.ok(r.hookSpecificOutput.updatedToolOutput.stdout.startsWith('[Output withheld')); assert.deepStrictEqual(stops, []);
+    assert.deepStrictEqual(pick(last(seen)), { kind: 'secretFound', outcome: 'withheld', tool: 'Bash', names: ['AWS access key'] });
+    assert.ok(a.replaced.has('u2'));
+    assert.deepStrictEqual(r, { continue: false, stopReason: 'Kept from the agent: an AWS access key, in the output of Bash.', hookSpecificOutput: { hookEventName: 'PostToolUse',
+      updatedToolOutput: bash("[Output withheld by Agentic Works' secret check: it held an AWS access key.]"), additionalContext: agentKept('an AWS access key') } }, 'the output in its tool\'s shape; Claude Code\'s stop and the agent\'s line');
+    assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'withheld', tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['x [AWS access key, 20 characters]'], hashes: [sha(AKIA)] });
+    // a Claude Code too old to take the replacement: the turn is interrupted before the output reaches the agent
+    a.ccVersion = '2.1.300'; r = await post(bash(`x ${AKIA}`), 'u3'); assert.deepStrictEqual(stops, ['stop']); assert.strictEqual(last(seen).outcome, 'heldBack');
+    assert.deepStrictEqual([r, a.replaced.has('u3')], [{}, false]);
+    // a failed tool's output cannot be replaced, whatever the version: a named value interrupts the turn
+    a.ccVersion = '2.1.333'; r = await failed(`Exit code 1\n${AKIA}`, 'u4'); assert.strictEqual(stops.length, 2); assert.strictEqual(last(seen).outcome, 'heldBack');
+    assert.deepStrictEqual([r, last(seen).where], [{}, ['[AWS access key, 20 characters]']], 'where the value was, in the error');
+    // random-looking strings alone are hidden, and the turn goes on
+    r = await post(bash(`b ${RAND}`), 'u5'); assert.strictEqual(r.continue, undefined); assert.strictEqual(last(seen).outcome, 'hidden');
+    assert.deepStrictEqual(r, { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: bash('b ' + PH('Random-looking string')), additionalContext: agentKept('a random-looking string') } });
+    assert.ok(a.replaced.has('u5'));
+    await failed(`Exit code 1\n${RAND}`, 'u6'); assert.strictEqual(last(seen).outcome, 'unhidden'); assert.strictEqual(stops.length, 2);
+    a.ccVersion = '2.1.300'; r = await post(bash(`b ${RAND}`), 'u10'); a.ccVersion = '2.1.333';
+    assert.deepStrictEqual([r, last(seen).outcome, a.replaced.has('u10'), stops.length], [{}, 'unhidden', false, 2], 'too old to hide: said to have passed, nothing stopped');
+    // each rule once, in the order its values were found; each value's hash
+    await post(bash(`${RAND} ${AKIA} ${A2}`), 'u11');
+    assert.deepStrictEqual([last(seen).outcome, last(seen).rules, last(seen).names, last(seen).hashes], ['withheld', ['random', 'aws-key'], ['Random-looking string', 'AWS access key'], [sha(RAND), sha(AKIA), sha(A2)]]);
+    // an output too long to check: said, and let through
+    assert.deepStrictEqual(await post(bash('x'.repeat(MAX_CHECK_CHARS + 1)), 'u9'), {});
+    assert.deepStrictEqual([last(seen).outcome, last(seen).why], ['unchecked', 'size']);
+    // the check off for the tab's folder: nothing asks, nothing is checked, nothing is said
+    a.opts.toolCheck.config = () => Object.assign({}, on, { enabled: false });
+    let count = seen.length;
+    assert.deepStrictEqual([await pre('Bash', { command: 'op read op://v/i/f' }, 'o1'), await post(bash(`x ${AKIA}`), 'o2'), await failed(`Exit code 1\n${AKIA}`, 'o3')], [{}, {}, {}]);
+    assert.deepStrictEqual([seen.length, stops.length, a.asked.has('o1')], [count, 2, false], 'off');
+    // a hook never throws: a failure says the output could not be checked, and lets it through
+    a.opts.toolCheck.config = () => { throw new Error('x'); }; assert.deepStrictEqual(await post(bash('y'), 'u7'), {}); assert.strictEqual(last(seen).outcome, 'unchecked');
+    assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'unchecked', tool: 'Bash', rules: [], names: [], where: [], hashes: [], why: 'error' });
+    assert.deepStrictEqual([await pre('Bash', { command: 'op read op://v/i/f' }, 'e1'), last(seen).outcome, last(seen).why], [{}, 'unchecked', 'error'], 'before a call too');
+    a.opts.toolCheck.config = () => on;
+    const loud = Object.assign({}, a, { emit: () => { throw new Error('the host failed'); } });
+    assert.deepStrictEqual(await secretHooks(loud).PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'e2'), 'e2', { signal }), {}, 'not even when the tab cannot be told');
+    assert.ok(!a.replaced.has('e2'), 'nothing claimed, so no values kept');
+    const ac = new AbortController(); ac.abort();
+    assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'u8'), 'u8', { signal: ac.signal }), {}, 'Claude Code stopped waiting: nothing claimed');
+    assert.deepStrictEqual([last(seen).outcome, last(seen).why], ['unchecked', 'time']);
+    assert.deepStrictEqual([a.replaced.has('u8'), stops.length], [false, 2]);
+    count = seen.length;
+    assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash('hello'), 'u12'), 'u12', { signal: ac.signal }), {});
+    assert.strictEqual(seen.length, count, 'Claude Code stopped waiting, but the check found nothing: nothing to say');
+    const events = JSON.stringify(seen);
+    assert.ok(!events.includes(AKIA), 'no event holds the value');
+    assert.ok(![RAND, A2].some((v) => events.includes(v)), 'nor any other value');
+
+    // the result Claude Code passed on: the replacement, or the value (said as seen); the values are then dropped
+    P._onMessage.call(a, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'u2', content: `x ${AKIA}` }] } });
+    assert.strictEqual(last(seen).outcome, 'notReplaced'); assert.ok(!a.replaced.has('u2'));
+    assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'notReplaced', tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['x [AWS access key, 20 characters]'], hashes: [sha(AKIA)] });
+    count = seen.filter((e) => e.kind === 'secretFound').length;
+    P._onMessage.call(a, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'u5', content: [{ type: 'text', text: 'b ' + PH('Random-looking string') }, { type: 'text', text: 'done' }] }] } });
+    assert.deepStrictEqual([seen.filter((e) => e.kind === 'secretFound').length, a.replaced.has('u5')], [count, false], 'the replacement taken: nothing to say, and the values dropped');
+    // the version Claude Code says it is, in its start message: whether it can take a replacement
+    a.ccVersion = undefined;
+    P._onMessage.call(a, { type: 'system', subtype: 'init', claude_code_version: '2.1.333' }); assert.strictEqual(a.ccVersion, '2.1.333');
+    // the card says why a hook asked (the secret check's reason: what the call would show the agent); no other ask has one
+    const R = 'This reads a secret store (op read). If you allow it, the agent will see the secret.';
+    const said = [], b = { opts: { askPermission: async () => ({ decision: 'allow' }) }, emit: (e) => said.push(e), _stop: async () => {} };
+    await P._ask.call(b, 'Bash', { command: 'op read op://v/i/f' }, { decisionReasonType: 'hook', decisionReason: R });
+    await P._ask.call(b, 'Bash', { command: 'ls' }, { decisionReasonType: 'mode', decisionReason: 'the mode asks' });
+    await P._ask.call(b, 'Bash', { command: 'ls' }, {});
+    assert.deepStrictEqual(said.map((e) => [e.kind, e.reason, 'reason' in e]), [['permission', R, true], ['permission', undefined, false], ['permission', undefined, false]]);
   }
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });
