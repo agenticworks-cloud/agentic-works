@@ -1094,7 +1094,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     installer puts the file next to its company file.
   - *Where it shows:* the Agents part, wherever the kind's badge is (the New Claude Tab buttons, the + menu, the
     footer, the tab strip), as a mask of the light file tinted with the theme's text colour (a vendor's glyph keeps
-    its own tint); the editor tabs and the past-sessions list get the light and dark files as they are.
+    its own tint); the editor tabs and the past-sessions list get the light and dark files as they are. A Claude
+    tab's editor tab and strip badge show it only while the tab is on the gateway (works2, "The company's mark on a
+    Claude tab only on the gateway", below).
 - **The company's mark on the AI activity bar — Built (1.1.21)** *(Sean, 2026-11-29: "for
   [his company's] installer, can we change the perch icon on activity bar to [his company's] icon?")*.
   - *The file:* `icons.ai`, beside `claude` and `codex`: one file or `{ light, dark }`, an `.svg` only, since it is
@@ -1106,8 +1108,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agents part copies the light file over `media/ai.svg`, or the bird back when the company names none or the
     company file is gone. VS Code shows it from its next start (`parts/agents/src/barIcon.js`). Before the first
     start, Agentic Works' installer does the same for each installed Agentic Works when the company file is already
-    there (note [102](102-agentic-works-installer.md), step 6). An update comes in a new folder with the bird in it:
-    its first start shows the bird, and the mark comes back from the next. *(the approach Sean approved, 2026-11-29)*
+    there (note [102](102-agentic-works-installer.md), step 6). *(the approach Sean approved, 2026-11-29)*
+  - *Updates:* an update comes in a new folder beside the old one, with the bird in it, and VS Code restarts the
+    extension host within seconds, so its first window read the bird before the new version could copy the mark in.
+    So while the Agents part runs (Production only), it watches the extensions folder (or, where that can't be
+    watched, lists it every 5 s) and copies the wanted icon over a newer version's `parts/agents/media/ai.svg` as it
+    lands, waiting up to a minute for a folder still being unpacked; older versions and other extensions are left
+    alone. And when a window still read the other icon as it started (its start had to write the file), it offers a
+    reload once: "The company's icon shows after a reload." (or "The AI icon …" for the bird), with a Reload button.
+    *(2026-12-02, approved: patch as it lands, and ask once when that was too late)*
   - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
     the light one is copied.
 - **Teams and Jira in outline on the Activity Bar — Built (1.1.21)** *(Sean, 2026-11-29: "the
@@ -1182,10 +1191,72 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     link; a tab given its own copy started over.
   - *The look* is the company's file, not Agentic Works'. Of three mockups Sean picked the mark written over a faint copy
     of itself, its first letter then its second, a pause, a fade, about 5 seconds a round, so a tab still reads as the
-    mark midway. The orange ring on the chat's working line and the pulsing dot on the sidebar's tab strip stay. Then
+    mark midway. The pulsing dot on the sidebar's tab strip stays; the orange ring on the chat's working line stayed
+    until the line moved as its tab does (below). Then
     the pause went *(Sean, 2026-12-01: "the icon stay too long, making it harder to [tell] from static ones, as soon as
     the draw is complete, start fading away")*: the fade starts as the second letter ends, about 4 seconds a round. That
     too is the company's file.
+- **The company's mark on a Claude tab only on the gateway; Claude's splash breathes — Built (1.1.32)**
+  *(Sean, 2026-12-01: "atm, it always shows [company's] mark icon on the chat tabs as long as they are on
+  claude. can we show claude icon if the mode is on sub or api? show the [company's] icon only on gw mode. and can we do
+  claude icon animated as well")*. A Claude tab shows the company's mark (`icons.claude`), and its drawing while it
+  works, only while the tab is on the gateway. On its subscription, on API / Bedrock, or following the window's setting
+  (never the gateway), it shows Claude's own icon: still while it waits *(Sean: "for a tab that's not busy and on sub
+  or api mode, it should show s[t]atic claude icon")*, breathing while it works. Codex tabs are as they were.
+  - *Where:* the editor tab's icon, and the tab's badge in the sidebar's tab strip, which follows the route but doesn't
+    move. Every other Claude badge keeps the company's mark: the New Claude Tab buttons, the + menu, the footer and the
+    past-sessions list *(my call: they stand for Claude in the window, not for one tab's route)*.
+  - *A switch shows at once:* putting a tab on or off the gateway in its footer changes its icon right away, even
+    mid-turn, when its process only moves after the turn *(my call: the icon shows the choice, as the footer does)*.
+  - *The breathing* *(Sean, first: "the splash(claude) changing, show me the animation first"; of four mockups, the
+    rays breathing, the rays in turn, the terminal's spinner and the splash turning, he picked "A", the first)*: each
+    ray pulls in toward the middle, to 45% of its length, and back out, each at its own time (rounds of 1.4 to 1.9
+    seconds, their starts spread by the golden ratio), while the middle stays put. It is made as a tab starts working,
+    from the installed Claude Code extension's icon (its activity bar `.svg`), so Agentic Works ships nothing of
+    Claude's (`parts/agents/src/splashIcon.js`). The icon's one outline is split into rays: a tip is at least 60% as far
+    out as the farthest point, two tips are one ray's unless the outline between them comes in to under 70% of the
+    shorter, and a splash has five rays or more. The middle, inside the valleys between the rays, is drawn still; each
+    ray is the outline clipped to it and squeezed toward its base, along the way it points.
+  - *In step:* the file is named after what is in it, in the Agents part's storage (`working-icons`), so every
+    working Claude tab in a window shows the one file and VS Code runs one animation for it. The tabs breathe in step,
+    and a tab that starts working joins in *(my call: unlike the company's drawing, the breathing has no first letter
+    to start from)*. Other windows show the same file, each running its own animation. The file stays: one for each
+    icon Claude Code has had.
+  - *When it can't:* Claude Code isn't installed, or its icon isn't one outline making a splash of rays (a stroke, a
+    transform, a style of its own, fewer than five rays): a working tab spins, as before, and the log says why, once.
+    Without Claude Code, a tab off the gateway shows its letter in the tab strip and no icon on its editor tab, never
+    the company's mark *(my call)*.
+  - *Checked:* from Claude Code 2.1.332's icon the splash has 12 rays, and in headless Chromium it breathes without a
+    seam, as an image and as a CSS background (as VS Code shows a tab's icon), the two in step; it looks as mockup A
+    did. Not yet seen on a VS Code tab.
+- **The working line moves as its tab does, and its topic has no label — Built (works, not yet released)**
+  *(Sean, 2026-12-02: "atm, after the spinner above the composer, the topic, it shows new topic:. do not show the new
+  topic: and the spinner, replace with the animated claude or [company's] icons", then "atm, the topic is not merge,
+  it's remove new topic:")*. While a turn runs, the working line above the message box starts with what the tab's
+  editor tab shows while it works, in place of the orange ring: the company's mark being drawn, or Claude's splash
+  breathing. Its topic shows without a label, and follows the conversation again.
+  - *The icon:* the editor tab's own file, so the two move together: the window's copy of the company's drawing (a new
+    one when a tab starts working, so the line starts over with the tab, its first letter first), or the one breathing
+    file. The light or dark file goes with the theme (a light or high-contrast light theme takes the light one). The
+    ring stays where nothing moves: red and still while the turn waits for an answer, grey and slow for background
+    tasks between turns, and for a tab whose editor tab spins (a Codex tab showing ChatGPT's glyph, a gateway tab whose
+    company file names no drawing, a Claude tab without Claude Code's splash). A file the page can't load leaves the
+    ring till a new one comes *(my call)*. The pages may read the Agents part's `working-icons` folder and the folder of
+    the company's drawing, as they read its marks' folder.
+  - *In the sidebar,* which has no editor tab to keep in step with, a tab on the gateway draws the company's file
+    itself, and one off it breathes *(my call)*.
+  - *The topic:* Haiku had answered "New topic: merge works4 handoff", echoing its prompt's "reply with a new topic",
+    and the label was kept. A label before the answer (`New topic:`, `**New topic:**`, `Topic:`, `New Topic -`, in any
+    case) is left out now: SAME behind one is SAME, and a label alone is no topic. A topic kept with one comes back
+    without it at the window's next start.
+  - *Why it stuck:* asked again with the label in the current topic, about a message that was itself about "new
+    topic:", Haiku answered SAME three times in three; with the label gone, a new topic ("composer spinner icons").
+    And once in three it explained itself first and gave the topic on a line of its own at the end, which was thrown
+    away as a sentence: such an answer is now read from its last line, when a blank line or a line ending as a sentence
+    or a label does sets it apart (a topic broken over two lines stays one topic). The prompt is as it was *(my call:
+    the answer is cleaned rather than the question changed)*.
+  - *Checked:* the Agents tests (the page's, the host's and the topic's), and Haiku's own answers to the prompt the tab
+    had sent, which are now read as the topics they meant. Not yet seen in VS Code.
 - **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
@@ -1419,7 +1490,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Confluence's section heads stand clear of their arrows (their entries, above); note 107's design for its own
     picture, a copy of the program (parked, not built).
   - **Checked.** `make test`, the installer's tests and `make release-test` pass on the release commit.
-- **Open chat — Built (works4, not yet released)** *(Sean, 2026-12-01; [note 111](111-open-chat.md), stage 1, works4)*. A
+- **Open chat — Built (1.1.31)** *(Sean, 2026-12-01; [note 111](111-open-chat.md), stage 1, works4)*. A
   footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
   part's `perch.openItemChat`.

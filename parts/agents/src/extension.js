@@ -3,7 +3,7 @@
 const BINARY_VIEW = /\.(png|jpe?g|gif|webp|bmp|ico|pdf)$/i;
 const vscode = require('vscode');
 const { randomBytes, randomUUID } = require('crypto');
-const { ClaudeAgent } = require('./claudeAgent');
+const { ClaudeAgent, headlessLaunch } = require('./claudeAgent');
 const { CodexAgent } = require('./codexAgent');
 const { getHtml } = require('./webview');
 const { getGatewayFormHtml } = require('./gatewayForm');
@@ -16,6 +16,7 @@ const { VoiceHost } = require('./voiceHost');
 const { CodeIndex } = require('./codeIndex');
 const { resolveProgram, sdkCodex, sdkClaude, terminalRun } = require('./binaries');
 const codexAuth = require('./codexAuth');
+const { bedrockConfig, bedrockModel, configArgs } = require('./codexBedrock');
 const Gateway = require('./gateway');
 const { createPermissionsHost, describeAllowed, ROWS: PERMISSION_ROWS } = require('./permissions');
 const { checkKey, probeBaseUrls } = require('./gatewayCheck');
@@ -28,8 +29,9 @@ const Budget = require('./budget');
 const BUDGET_SIGN_IN_OPEN = 'A gateway sign-in is open in a window; finish it or close it, then try again.';
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
-const { syncBarIcon } = require('./barIcon');
+const { startBarIcon } = require('./barIcon');
 const { workingIcons } = require('./workingIcon');
+const { splashIcons } = require('./splashIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
@@ -37,6 +39,7 @@ const { listSessions, renameSession, deleteSession, forkSession, loadTranscript,
 const Handoff = require('./handoff');
 const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');
+const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
 const { phaseOfSkill, skillOfSlash, resolveSkill, workflowOf, ledgerOfInput, taskProgress } = require('./phase');
@@ -89,34 +92,53 @@ const VENDOR_EXTENSIONS = { claude: 'anthropic.claude-code', codex: 'openai.chat
 /**
  * Each vendor extension ships a glyph (its activity-bar icon, a single-colour shape) and a
  * marketplace image (the glyph inverted on a filled tile). The glyph is what the vendor shows
- * on its own tabs, so it is preferred; the image is the fallback.
- * @returns {{ icons: Record<string,{glyph?:string,image?:string}>, roots: any[] }}
+ * on its own tabs, so it is preferred; the image is the fallback. Where the company's mark is
+ * Claude's, Claude's own comes too, as `vendor`: a Claude tab off the gateway shows it (note 101).
+ * @returns {{ icons: Record<string,{glyph?:string,image?:string,tint?:string,vendor?:{glyph?:string,image?:string}}>, roots: any[] }}
  */
 function vendorIcons(webview, own = {}) {
   const icons = {}; const roots = [];
   for (const [kind, id] of Object.entries(VENDOR_EXTENSIONS)) {
+    const vendor = own[kind] && kind !== 'claude' ? null : vendorIcon(webview, id);
     if (own[kind]) {   // the company file's mark for this kind: its shape, in the theme's text colour
       icons[kind] = { glyph: webview.asWebviewUri(vscode.Uri.file(own[kind].light)).toString(), tint: 'var(--vscode-foreground)' };
       roots.push(vscode.Uri.file(require('path').dirname(own[kind].light)));
+      if (vendor) { icons[kind].vendor = vendor.entry; roots.push(vendor.root); } else if (kind === 'claude') icons[kind].vendor = {};   // no Claude Code: the letter, never the mark
       continue;
     }
-    try {
-      const ext = vscode.extensions.getExtension(id);
-      if (!ext || !ext.packageJSON) continue;               // not installed: the page falls back to a letter
-      const pj = ext.packageJSON;
-      const containers = (pj.contributes && pj.contributes.viewsContainers) || {};
-      const bar = [...(containers.activitybar || []), ...(containers.secondarySidebar || []), ...(containers.panel || [])]
-        .map((c) => c && c.icon).find((i) => typeof i === 'string' && /\.svg$/i.test(i));
-      const uri = (rel) => webview.asWebviewUri(vscode.Uri.joinPath(ext.extensionUri, rel)).toString();
-      const entry = {};
-      if (bar) entry.glyph = uri(bar);
-      if (typeof pj.icon === 'string' && pj.icon) entry.image = uri(pj.icon);
-      if (!entry.glyph && !entry.image) continue;
-      icons[kind] = entry;
-      roots.push(ext.extensionUri);
-    } catch (_) { /* fall back to the letter badge */ }
+    if (vendor) { icons[kind] = vendor.entry; roots.push(vendor.root); }
   }
   return { icons, roots };
+}
+
+/** The installed vendor extension `id`'s glyph and image, for a page, and the folder they are in; null if it has none. */
+function vendorIcon(webview, id) {
+  try {
+    const ext = vscode.extensions.getExtension(id);
+    if (!ext || !ext.packageJSON) return null;               // not installed: the page falls back to a letter
+    const pj = ext.packageJSON, bar = barGlyph(pj);
+    const uri = (rel) => webview.asWebviewUri(vscode.Uri.joinPath(ext.extensionUri, rel)).toString();
+    const entry = {};
+    if (bar) entry.glyph = uri(bar);
+    if (typeof pj.icon === 'string' && pj.icon) entry.image = uri(pj.icon);
+    return entry.glyph || entry.image ? { entry, root: ext.extensionUri } : null;
+  } catch (_) { return null; }   // fall back to the letter badge
+}
+
+/** A vendor extension's glyph, the first .svg icon of its views' containers, relative to the extension; or undefined. */
+function barGlyph(pj) {
+  const containers = (pj.contributes && pj.contributes.viewsContainers) || {};
+  return [...(containers.activitybar || []), ...(containers.secondarySidebar || []), ...(containers.panel || [])]
+    .map((c) => c && c.icon).find((i) => typeof i === 'string' && /\.svg$/i.test(i));
+}
+
+/** The file of the glyph of `kind`'s installed vendor extension; undefined if it isn't installed or has none. */
+function vendorGlyphFile(kind) {
+  try {
+    const ext = vscode.extensions.getExtension(VENDOR_EXTENSIONS[kind]);
+    const glyph = ext && ext.packageJSON && barGlyph(ext.packageJSON);
+    return glyph ? vscode.Uri.joinPath(ext.extensionUri, glyph).fsPath : undefined;
+  } catch (_) { return undefined; }
 }
 const MAX_HISTORY = 2000;
 const EXPLORER_TABS = ['sessions', 'skills', 'mcp', 'agents', 'commands'];   // the Perch view's explorer, when it holds no tab
@@ -157,8 +179,7 @@ function tabIcon(kind, own = {}) {
   try {
     const ext = vscode.extensions.getExtension(VENDOR_EXTENSIONS[kind]);
     if (!ext || !ext.packageJSON) return undefined;
-    const pj = ext.packageJSON, containers = (pj.contributes && pj.contributes.viewsContainers) || {};
-    const glyph = [...(containers.activitybar || []), ...(containers.secondarySidebar || []), ...(containers.panel || [])].map((c) => c && c.icon).find((i) => typeof i === 'string' && /\.svg$/i.test(i));
+    const pj = ext.packageJSON, glyph = barGlyph(pj);
     const at = (rel) => vscode.Uri.joinPath(ext.extensionUri, rel);
     const exists = (rel) => { try { return require('fs').existsSync(require('path').join(ext.extensionUri.fsPath || ext.extensionPath || '', rel)); } catch (_) { return false; } };
     if (glyph && /white/i.test(glyph)) {            // a white glyph is for dark themes; look for its dark twin
@@ -239,6 +260,9 @@ const WEBVIEW_FILES = [
   { viewType: 'gannet.repo', command: 'gannet.activeRepoPageFile', label: 'GitHub page' },
 ];
 let front = null, frontFile = null, frontLabel = null;   // the WEBVIEW_FILES entry in front, the file it answered, and its label
+// what the last answer for `front` was, for the output's line when nothing is attached; asks numbers the questions, so an
+// answer that comes after a later one's is dropped
+let frontAnswer = null, asks = 0;
 // A file can also be shown by a custom editor, which is no text editor either: a Markdown file opened rendered (VS Code's
 // preview as the tab's editor), an image. Its tab names the file, so it is the active file from the time its tab is in
 // front, while its group still shows that tab. It has no cursor and no selection.
@@ -269,21 +293,23 @@ function watchEditors(context) {
     else if (shownFile && !((tg && tg.all) || []).some((x) => customFile(x.activeTab) === shownFile)) shownFile = null;
     // a viewType is reported with a prefix (mainThreadWebview-jay.ticket), hence endsWith
     const hit = vt && WEBVIEW_FILES.find((w) => String(vt).endsWith(w.viewType));
-    if (hit && hit !== front) { front = hit; frontFile = null; frontLabel = null; }
+    if (hit && hit !== front) { front = hit; frontFile = null; frontLabel = null; frontAnswer = 'no answer yet'; }
     if (!front) return;
-    const asked = front;
+    const asked = front, n = ++asks;
     // asked again on every change while it is in front: the extension answers null once its tab is closed or off screen
     // the answer is a path, or { path, label }; a path holding a control character (a newline) could carry text into the
     // prompt, so it is no file, and a label is used only when it is a plain word or two
-    const set = (a) => {
-      if (front !== asked) return;
+    const set = (a, failed) => {
+      if (front !== asked || n !== asks) return;
       const p = a && typeof a === 'object' ? a.path : a, l = a && typeof a === 'object' ? a.label : null;
       frontFile = typeof p === 'string' && p && !/[\x00-\x1f\x7f]/.test(p) ? p : null;
       frontLabel = frontFile && typeof l === 'string' && /^[A-Za-z][A-Za-z ]{0,39}$/.test(l) ? l : null;
+      frontAnswer = failed ? `failed: ${(failed && failed.message) || failed}` : frontFile ? 'a file' : p ? 'no usable file' : 'no file';
     };
-    Promise.resolve(vscode.commands.executeCommand(asked.command)).then(set, () => set(null));
+    Promise.resolve(vscode.commands.executeCommand(asked.command)).then((a) => set(a), (e) => set(null, e || 'error'));
   };
-  // the Repos part tells when its answer changed (a move within its tab): asked again as on a change of tabs
+  // the Repos and Jira parts tell when their answer changed (a move within a tab, a ticket that finished loading): asked
+  // again as on a change of tabs, for whichever entry is in front
   context.subscriptions.push(vscode.commands.registerCommand('perch.frontChanged', tabs));
   if (tg && tg.onDidChangeTabs) context.subscriptions.push(tg.onDidChangeTabs(tabs));
   if (tg && tg.onDidChangeTabGroups) context.subscriptions.push(tg.onDidChangeTabGroups(tabs));
@@ -299,12 +325,12 @@ function contextEditor() {
 function ideContext(base = cwd()) {
   const path = require('path');
   if (front && frontFile) {
-    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile) };
+    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile), what: `${frontLabel || front.label} ${frontFile}` };
   }
   const within = (abs) => { const r = path.relative(base, abs); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : abs; };
   if (shownFile) {
     const file = within(shownFile);
-    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file) };
+    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file), what: `file ${file}` };
   }
   const ed = contextEditor();
   if (!ed || !ed.document || ed.document.uri.scheme !== 'file') return null;
@@ -312,15 +338,22 @@ function ideContext(base = cwd()) {
   const sel = ed.selection, lang = ed.document.languageId || '';
   const lines = ['', '', '<ide_context>', `Active file: ${file}` + (lang ? ` (${lang})` : '')];
   let tag = path.basename(file);     // the transcript's tag: the name, not the path; the agent gets the path
+  let what = `file ${file}`;         // the output's line: no text of the file's
   if (sel && !sel.isEmpty) {
     let text = ed.document.getText(sel); const a = sel.start.line + 1, b = sel.end.line + (sel.end.character === 0 && sel.end.line > sel.start.line ? 0 : 1);
     const cut = text.length > IDE_MAX_CHARS; if (cut) text = text.slice(0, IDE_MAX_CHARS);
     const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((x) => x.length + 1)));   // longer than any run inside
     lines.push(`Selection: lines ${a}-${b}` + (cut ? ` (first ${IDE_MAX_CHARS} characters)` : ''), fence + lang, text.replace(/\n$/, ''), fence);
     tag = `${path.basename(file)}:${a}` + (b > a ? `-${b}` : '');
+    what += `, lines ${a}-${b} selected`;
   } else if (sel) lines.push(`Cursor: line ${sel.active.line + 1}`);
   lines.push('</ide_context>');
-  return { block: lines.join('\n'), tag };
+  return { block: lines.join('\n'), tag, what };
+}
+/** Why ideContext() had nothing to attach, for the output's line: a webview tab in front whose extension named no file, or nothing. */
+function ideNothing() {
+  if (front) return `a ${front.viewType} tab in front; ${front.command} answered ${frontAnswer || 'no file'}`;
+  return 'no file or tab';
 }
 
 /**
@@ -340,6 +373,7 @@ function whenClosed(term) {
 }
 const MISSING = { claude: 'Perch runs the claude program that comes with the Claude Code extension, which is not installed here. Install it, or set agents.claude.executable to a claude program.', codex: 'Perch runs the codex program that comes with the ChatGPT extension, which is not installed here. Install it, or set agents.codex.executable to a codex program.' };
 const NOTE_TIMEOUT_MS = 120000;   // notePrMerged's headless run: stopped, and reported, if it has not ended by then
+const TOPIC_TIMEOUT_MS = 30000;   // a tab's topic: Haiku's answer is not waited for longer; the topic stays as it was
 const PR_NONE_TTL_MS = 10 * 60000;   // findPrSession: a PR no session was found for is looked for again after this long
 
 function cfg(key) { return vscode.workspace.getConfiguration('agents').get(key); }
@@ -397,7 +431,7 @@ function tabFill(spec) {
 }
 
 class Session {
-  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir, chosenOn, perBackend, itemKey, tip }) {
+  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir, chosenOn, perBackend, itemKey, tip, topic }) {
     this.view = view;
     this.id = id || randomUUID();
     this.kind = kind;
@@ -444,6 +478,11 @@ class Session {
     // ahead of the tab's own; '' for a plain tab. The claim on making the item's chat is held until its session id comes.
     this.itemKey = typeof itemKey === 'string' ? itemKey : '';
     this.tip = typeof tip === 'string' ? tip : '';
+    // a few words on what the tab is about, shown while it works (src/topic.js); kept across turns and with the tab.
+    // topicAsks counts the questions put to Haiku about it, so that only the latest message's answer is taken. One kept
+    // with a label before it ("new topic: ...", as Haiku had answered once) comes back without it.
+    this.topic = typeof topic === 'string' ? Topic.unlabel(topic) : '';
+    this.topicAsks = 0;
     this.claimFile = '';
     this.reconcile();
     this.agentSessionId = resume || null;
@@ -859,6 +898,7 @@ class Session {
         return;
       }
       case 'gatewayResolved':        // the process found which of a company's addresses answers: for the host's listeners, not the page
+        this.gatewayUrl = ev.baseUrl;   // and for a headless run beside the tab (headlessClaude)
         for (const f of this.view.onGatewayResolved) { try { f(ev.baseUrl); } catch (e) { this.view.trace(`gateway resolved: ${(e && e.message) || e}`); } }
         return;
       case 'relay':                  // one response through the gateway: which model it came from, and what the gateway charged, for this turn
@@ -995,23 +1035,19 @@ class Session {
   }
 
   ensureAgent() {
+    // a Claude process that has ended (its run over: a crash, its host gone while the window slept) reads no more messages:
+    // let it go, as a restart does, and start one that resumes the session (Sean, 2026-12-02)
+    if (this.agent && this.agent.ended) this.restart();
     if (this.agent) return this.agent;
     const emit = (ev) => this.post(ev);
     const resume = this.agentSessionId || undefined;
     const prog = program(this.kind);
     if (prog.from === 'none') this.post({ kind: 'error', text: MISSING[this.kind] });
     if (this.kind === 'claude') {
-      // fixed for the life of the agent process: a process cannot change how it authenticated
-      this.backend = this.gateway ? 'gateway' : this.own || (this.view.meter ? this.view.meter.backend() : '');
-      const gw = this.gateway ? this.view.gateway() : null;
-      // the company's addresses are re-checked only when the file names one of them: the file's token is sent to each, and
-      // a gateway of another's must not have it sent to the company's hosts
-      const companyGw = gw ? this.view.companyGateway() : null;
-      const candidates = companyGw && Gateway.isOneOf(gw.vars.ANTHROPIC_BASE_URL, companyGw.baseUrls) ? companyGw.baseUrls.slice() : [];
+      const { backend, gw, pinned, opts: launch } = this.claudeLaunch();
+      this.backend = backend;   // fixed for the life of the agent process: a process cannot change how it authenticated
       if (gw) this.view.prices.load();   // the list prices a streamed response is priced at, for the turn's figure
-      const pinned = !gw && this.view.machinePinned();   // the machine pins a gateway for all Claude Code; a non-gateway tab must escape it
       this.pinnedAtStart = pinned;   // Claude Code reads settings.json again while it runs; a change to the pin restarts the tab (send)
-      const ownAws = !gw && this.own === 'api' ? this.view.claudeBedrock() : undefined;   // Bedrock's profile and region, from Connect Claude
       const launchCat = this.catalog();
       // a model saved under another backend's name (Bedrock's `us.anthropic.…` on the subscription, say) is given the name
       // this backend has for it, its 1M context kept; the tab keeps the name it runs
@@ -1028,16 +1064,7 @@ class Session {
         effort: (!this.effortInName() && this.effort) || undefined,   // on the gateway's list the effort is in the model's name
         executable: prog.path || undefined,
         costBefore: this.costSoFar === null ? undefined : this.costSoFar,
-        // a tab on the Anthropic API key: the key in its process's environment, never in its arguments
-        env: gw ? Gateway.gatewayEnv(gw.vars) : this.own === 'apiKey' ? { ANTHROPIC_API_KEY: this.view.anthropicKey() } : undefined,
-        // through the relay, which sees which model answers; to the first of the company's addresses that answers as the
-        // process starts (claudeAgent.resolveGatewayTarget), when the file names one of them, else to the file's
-        gateway: gw ? { target: gw.vars.ANTHROPIC_BASE_URL, candidates, key: Gateway.TOKEN_VARS.map((k) => gw.vars[k]).find(Boolean) || '' } : undefined,
-        // take a sub/API tab off the pinned gateway; a Bedrock tab of its own keeps the profile and region Connect Claude saved
-        offGateway: pinned && this.backend ? Object.assign({ bedrock: this.backend === 'api' }, ownAws ? { aws: ownAws } : {}) : undefined,
-        // a backend of the tab's own, as its process's settings, whatever the window's switch says; on Bedrock, the
-        // profile and region Connect Claude saved
-        backend: !gw && !pinned && this.own ? (this.own === 'api' ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
+        ...launch,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
         toolCheck: { config: () => this.view.toolCheckConfig(this) },   // the secret check on this tab's tools (note 112)
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
@@ -1064,6 +1091,74 @@ class Session {
     }
     if (this.search) this.view.offerSearch();   // once a machine: search by meaning is an install, keywords are not
     return this.agent;
+  }
+
+  /**
+   * How this Claude tab's process reaches its backend, as ClaudeAgent takes it (env, gateway, offGateway, backend), with
+   * what that was decided from: the backend, the gateway file when on it, whether the machine pins a gateway. Read again
+   * at each call, as a new process would be started now.
+   */
+  claudeLaunch() {
+    const backend = this.gateway ? 'gateway' : this.own || (this.view.meter ? this.view.meter.backend() : '');
+    const gw = this.gateway ? this.view.gateway() : null;
+    // the company's addresses are re-checked only when the file names one of them: the file's token is sent to each, and
+    // a gateway of another's must not have it sent to the company's hosts
+    const companyGw = gw ? this.view.companyGateway() : null;
+    const candidates = companyGw && Gateway.isOneOf(gw.vars.ANTHROPIC_BASE_URL, companyGw.baseUrls) ? companyGw.baseUrls.slice() : [];
+    const pinned = !gw && this.view.machinePinned();   // the machine pins a gateway for all Claude Code; a non-gateway tab must escape it
+    const ownAws = !gw && this.own === 'api' ? this.view.claudeBedrock() : undefined;   // Bedrock's profile and region, from Connect Claude
+    const opts = {
+      // a tab on the Anthropic API key: the key in its process's environment, never in its arguments
+      env: gw ? Gateway.gatewayEnv(gw.vars) : this.own === 'apiKey' ? { ANTHROPIC_API_KEY: this.view.anthropicKey() } : undefined,
+      // through the relay, which sees which model answers; to the first of the company's addresses that answers as the
+      // process starts (claudeAgent.resolveGatewayTarget), when the file names one of them, else to the file's
+      gateway: gw ? { target: gw.vars.ANTHROPIC_BASE_URL, candidates, key: Gateway.TOKEN_VARS.map((k) => gw.vars[k]).find(Boolean) || '' } : undefined,
+      // take a sub/API tab off the pinned gateway; a Bedrock tab of its own keeps the profile and region Connect Claude saved
+      offGateway: pinned && backend ? Object.assign({ bedrock: backend === 'api' }, ownAws ? { aws: ownAws } : {}) : undefined,
+      // a backend of the tab's own, as its process's settings, whatever the window's switch says; on Bedrock, the
+      // profile and region Connect Claude saved
+      backend: !gw && !pinned && this.own ? (this.own === 'api' ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
+    };
+    return { backend, gw, pinned, opts };
+  }
+
+  /**
+   * A headless `claude -p` beside this Claude tab (its topic): the tab's program, and its process's environment and
+   * settings. On the gateway, the address the tab's process found answering, else the file's; never the tab's relay.
+   * @returns {{ exe: string, env: Record<string,string>, settings: object|null }}
+   */
+  headlessClaude() {
+    const prog = program('claude');
+    const { gw, opts } = this.claudeLaunch();
+    const launch = headlessLaunch(opts, gw ? this.gatewayUrl || gw.vars.ANTHROPIC_BASE_URL : undefined);
+    return Object.assign({ exe: prog.path || (prog.from === 'sdk' ? sdkClaude() : '') }, launch);
+  }
+
+  /**
+   * A headless `codex exec` beside this Codex tab (its topic): the tab's program, environment and backend, on the small
+   * model its catalog offers (Topic.smallModel), else the tab's own. On Bedrock, the tab's own model, in Bedrock's form:
+   * a small model may not be enabled there. Read-only, no web search, and ephemeral, so no thread joins the sessions list;
+   * what it prints on stdout is its last message. `cannot` says why it cannot run here, as send() would hold a message.
+   * @returns {{ exe: string, env: object, args: (prompt: string) => string[] } | { cannot: string }}
+   */
+  headlessCodex() {
+    const prog = program('codex');
+    const exe = prog.path || (prog.from === 'sdk' ? sdkCodex() : '');
+    if (!exe) return { cannot: MISSING.codex };
+    const meter = this.view.meter, backend = meter ? meter.codexBackend() : 'chatgpt', host = require('os').hostname();
+    if (backend === 'chatgpt' && !codexAuth.loggedIn()) return { cannot: `Codex is not logged in on ${host}` };
+    if (backend === 'chatgpt' && this.view.codexLoginRefused()) return { cannot: `Codex's login on ${host} was refused` };
+    if (backend === 'bedrock' && !meter.meter.apiCredentialsPresent()) return { cannot: `Codex is set to Amazon Bedrock on ${host}, and no AWS credentials were found there` };
+    const cat = this.view.catalog.codex;
+    const bedrock = backend === 'bedrock' ? this.view.codexBedrock() : null;
+    const slug = bedrock ? this.model || bedrock.defaultModel : Topic.smallModel(cat) || this.model;
+    const entry = slug && cat && Array.isArray(cat.models) ? cat.models.find((m) => m.value === slug) : null;
+    const model = bedrock ? bedrockModel(slug, bedrock.endpoint) : slug;
+    const low = !!(entry && Array.isArray(entry.efforts) && entry.efforts.includes('low'));
+    const env = Object.assign({}, process.env, backend === 'api' ? { CODEX_API_KEY: meter.codexApiKey() } : {});   // as the SDK gives the tab's process its key
+    const head = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '-s', 'read-only', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"'];
+    const tail = [...(model ? ['-m', model] : []), ...(low ? ['-c', 'model_reasoning_effort="low"'] : []), ...(bedrock ? configArgs(bedrockConfig(bedrock)) : [])];
+    return { exe, env, args: (prompt) => [...head, ...tail, prompt] };
   }
 
   /** A message sent while the agent is working is queued. Claude Code queues it itself; for Codex, whose SDK takes one
@@ -1132,6 +1227,7 @@ class Session {
       this.view.codexLogin(none ? undefined : `Codex's login on ${host} was refused.`);
       return;
     }
+    this.view.nameTopic(this, text).catch((e) => this.view.trace(`topic of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`));   // in the background: the turn does not wait for it
     const agent = this.ensureAgent();
     const thumbs = images.map((i) => i.thumb), sent = images.map((i) => ({ mime: i.mime, data: i.data }));
     // the first message after a switch carries the conversation before it (note 202); the transcript shows the words only
@@ -1147,6 +1243,8 @@ class Session {
     // made the block the session's name (Sean, 2026-12-01). A skill started by its slash command gets it, as a message does.
     const own = this.kind === 'claude' && builtinCommand(skillOfSlash(lead), this.view.commands.claude);
     const ctx = this.ide && !own ? ideContext(this.workdir()) : null;
+    // one line in the output for each message sent with IDE context on, so a message that went without it says why
+    if (this.ide) this.view.trace(`ide context: ${ctx ? ctx.what : own ? "none (one of Claude Code's own commands)" : `none (${ideNothing()})`}`);
     const full = ctx ? lead + ctx.block : lead, shown = { text, tag: ctx ? ctx.tag : undefined };
     // a workflow skill the user starts with its slash command: Claude Code runs it only when what is sent starts with it
     if (this.kind === 'claude') { const sk = skillOfSlash(full); this.setPhase(resolveSkill(sk, this.view.commands.claude), sk ? full.slice(sk.length + 1) : ''); }
@@ -1397,7 +1495,7 @@ class Session {
 
   toTab() {
     return {
-      id: this.id, kind: this.kind, title: this.title, tip: this.tip, busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
+      id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: this.topic, busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
       thread: !!this.agentSessionId,   // a session on record: its usage, thread by thread, can be read from the agent's files
       index: (vscode.workspace.workspaceFolders || []).length > 0,   // a folder is open: the footer offers the index's state and its switches
       mode: this.mode, modes: MODES[this.kind],
@@ -1453,7 +1551,7 @@ class Session {
     });
     return { kind, models: [model('', 'default' + (d && d.label ? ' · ' + d.label : ''), d), ...((cat && cat.models) || []).map((m) => model(m.value, m.label, m))] };
   }
-  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip }; }
+  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, topic: this.topic }; }
 
   /** Save a message's thumbnails with the tab, letting the oldest go once they would weigh too much. */
   keep(thumbs) {
@@ -1477,7 +1575,7 @@ class PerchView {
       tmp: () => cfg('permissions.tmp') !== false });   // read at each question, so a change counts from the next
     this.permissions.refresh();   // the Repos part's workspaces; a question never waits for it
     this.out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Perch') : null;   // View › Output › Perch
-    this.spawnClaude = require('child_process').spawn;   // notePrMerged's headless run; a test puts a fake in its place
+    this.spawnClaude = require('child_process').spawn;   // headless runs (notePrMerged, a tab's topic); a test puts a fake in its place
     this.runArgv = Connections.runArgv;   // Connect Claude's Bedrock check runs the AWS CLI with it; a test puts a fake in its place
     this.keyCommandTimeoutMs = KeyCommand.TIMEOUT_MS;   // the company's key helper's timeout; a test makes it short
     this.keyCommandRunning = false;   // one key helper at a time, for the panel and the page both
@@ -1520,9 +1618,13 @@ class PerchView {
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
     // a working tab's icon, the company's mark being drawn (icons.working): a copy each time a tab starts drawing, there
-    // too; those of windows that are gone are removed now
-    this.workingIcons = workingIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
+    // too; those of windows that are gone are removed now. The pages show them too, at the head of the working line
+    this.workingDir = require('path').join(storage, 'working-icons');
+    this.workingIcons = workingIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
+    // a working tab's icon when it shows Claude's own: Claude's splash breathing, made there from Claude Code's icon, one
+    // file for each such icon, kept (src/splashIcon.js)
+    this.splashIcons = splashIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -2541,31 +2643,82 @@ class PerchView {
     const exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
     if (!exe) return fail(MISSING.claude);
     if (!hit.cwd || !require('fs').existsSync(hit.cwd)) return fail(`the session's folder ${hit.cwd ? hit.cwd + ' is gone' : 'is not recorded'}`);
-    if (this.meter && !this.meter.canRun()) return fail(`Claude has nothing to sign in with on ${require('os').hostname()} (${this.meter.backend() === 'api' ? 'no API / Bedrock credentials' : 'not logged in'})`);
-    // a new plain tab's process: this window's environment, and, where the machine pins a gateway, the settings that take it
-    // off; and no hooks at all, so the note sets nothing else going (command-line settings rank above the user's files)
-    const pinned = this.machinePinned();
-    const settings = ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, pinned ? Gateway.offGatewaySettings(this.meter ? this.meter.backend() !== 'subscription' : false) : {}))];
+    if (this.meter && !this.meter.canRun()) return fail(this.cannotSignIn());
     const prompt = `For the record: PR ${pr.ref} (${pr.url}) was merged at ${hhmm} (via kestrel). Don't do anything about it now; reply only 'Noted.'`;
-    const args = ['-p', '--resume', sessionId, '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...settings, prompt];
-    const ms = Number(process.env.PERCH_NOTE_TIMEOUT_MS) || NOTE_TIMEOUT_MS;
-    const ended = await new Promise((resolve) => {
-      let child, err = '', done = false;
-      const end = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(Object.assign({ stderr: err }, r)); };
-      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
-      try { child = this.spawnClaude(exe, args, { cwd: hit.cwd, env: Object.assign({}, process.env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
-      catch (e) { end({ why: 'claude could not start: ' + e.message }); return; }
-      if (child.stdout) child.stdout.on('data', () => {});   // the answer ("Noted.") is not wanted; read so the pipe never fills
-      if (child.stderr) child.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
-      child.on('error', (e) => end({ why: 'claude could not start: ' + e.message }));
-      child.on('close', (code, signal) => end(code === 0 ? { ok: true } : { why: signal ? `claude ended on ${signal}` : `claude exited with code ${code}` }));
-    });
+    const args = ['-p', '--resume', sessionId, '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...this.headlessSettings(), prompt];
+    const ended = await this.runHeadless(exe, args, hit.cwd, Number(process.env.PERCH_NOTE_TIMEOUT_MS) || NOTE_TIMEOUT_MS);   // its answer ("Noted.") is not wanted
     if (!ended.ok) return fail(ended.why, ended.stderr);
     let title = '';
     try { const t = await titleOf('claude', sessionId, { dir: hit.cwd }); title = t && t.title; } catch (_) { /* untitled: its id */ }
     if (typeof vscode.window.setStatusBarMessage === 'function') vscode.window.setStatusBarMessage(`Noted the merge of ${pr.ref} in "${title || sessionId.slice(0, 8)}"`, 4000);
     this.trace(`notePrMerged ${pr.ref}: noted in session ${sessionId.slice(0, 8)}, headless`);
     return { result: 'background', sessionId };
+  }
+
+  /** Why a headless Claude Code cannot run here: nothing to sign in with on the window's backend. */
+  cannotSignIn() { return `Claude has nothing to sign in with on ${require('os').hostname()} (${this.meter.backend() === 'api' ? 'no API / Bedrock credentials' : 'not logged in'})`; }
+
+  /**
+   * A headless run's --settings: a new plain tab's process, that is this window's environment and, where the machine pins
+   * a gateway, the settings that take it off; and no hooks at all, so the run sets nothing else going (command-line
+   * settings rank above the user's files).
+   */
+  headlessSettings() {
+    const pinned = this.machinePinned();
+    return ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, pinned ? Gateway.offGatewaySettings(this.meter ? this.meter.backend() !== 'subscription' : false) : {}))];
+  }
+
+  /** Run `claude` headless once, in `dir`, stopped after `ms`: { ok, out } or { why }, with stderr's tail either way. */
+  runHeadless(exe, args, dir, ms, env = process.env) {
+    return new Promise((resolve) => {
+      let child, out = '', err = '', done = false;
+      const end = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(Object.assign({ out, stderr: err }, r)); };
+      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
+      try { child = this.spawnClaude(exe, args, { cwd: dir, env: Object.assign({}, env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+      catch (e) { end({ why: 'claude could not start: ' + e.message }); return; }
+      if (child.stdout) child.stdout.on('data', (d) => { out = (out + d).slice(-8000); });   // read always, so the pipe never fills
+      if (child.stderr) child.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
+      child.on('error', (e) => end({ why: 'claude could not start: ' + e.message }));
+      child.on('close', (code, signal) => end(code === 0 ? { ok: true } : { why: signal ? `claude ended on ${signal}` : `claude exited with code ${code}` }));
+    });
+  }
+
+  /**
+   * A tab's topic (src/topic.js), from a message the user has just sent: for one of six words or more, a small model is
+   * asked once, headless, whether it starts another subject: without the session (a fresh conversation with only the
+   * message in it), in the tab's folder. A Claude tab asks Haiku (no tools, no MCP servers, no hooks) where it runs itself, on its own program,
+   * environment and settings (headlessClaude): on the gateway, the gateway's Haiku, and the tab working is the evidence it
+   * can sign in. A Codex tab asks a small GPT model through its own program, login and backend (headlessCodex), so a
+   * machine with only Codex names its topics too. No program, or no way to sign in, is said once for the tab. Never
+   * awaited by the turn; a failure keeps the topic and is written to the output channel; when a later message has asked
+   * meanwhile, its answer wins.
+   */
+  async nameTopic(s, text) {
+    if (!Topic.worthAsking(text)) return;
+    const ask = ++s.topicAsks;
+    const fail = (why, stderr) => {
+      const tail = String(stderr || '').trim().split('\n').slice(-5).join('\n');
+      this.trace(`topic of tab ${s.id.slice(0, 8)} "${s.title}": not named: ${why}` + (tail ? '\n' + tail : ''));
+    };
+    let run;
+    if (s.kind === 'claude') {
+      const h = s.headlessClaude();
+      const settings = ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, h.settings || {}))];
+      run = h.exe ? { exe: h.exe, env: h.env, args: (prompt) => ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...settings, prompt] } : { cannot: MISSING.claude };
+    } else run = s.headlessCodex();
+    if (run.cannot) {   // no program, or no way to sign in: said once for the tab, not with every message
+      if (s.topicCannot) return;
+      s.topicCannot = true;
+      return fail(run.cannot);
+    }
+    const fs = require('fs'), dir = s.workdir();
+    const ended = await this.runHeadless(run.exe, run.args(Topic.prompt(s.topic, text)), dir && fs.existsSync(dir) ? dir : require('os').homedir(), Number(process.env.PERCH_TOPIC_TIMEOUT_MS) || TOPIC_TIMEOUT_MS, run.env);
+    if (!ended.ok) return fail(ended.why, ended.stderr);
+    if (s.disposed || ask !== s.topicAsks) return;   // a later message's question is out: its answer is the one taken
+    const got = Topic.parse(ended.out);
+    if (!got || got.same || got.topic === s.topic) return;
+    s.topic = got.topic;
+    this.persist(); this.sendTabs();
   }
 
   /** The + button: pick files, and mention them in the message by workspace-relative path. */
@@ -3274,8 +3427,11 @@ class PerchView {
 
   // ---- surfaces
   mount(webview) {
-    const { icons, roots } = vendorIcons(webview, this.companyIcons());
-    webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri, ...roots].filter(Boolean) };
+    const all = this.companyIcons(), { icons, roots } = vendorIcons(webview, all);
+    // the head of a working tab's line (workingFiles): the copies and Claude's splash breathing in the part's storage, and
+    // the company's working icon
+    const working = [this.workingDir, ...(all.working ? [all.working.light, all.working.dark].map((f) => require('path').dirname(f)) : [])];
+    webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri, ...roots, ...working.map((d) => vscode.Uri.file(d))].filter(Boolean) };
     webview.html = getHtml({ nonce: randomBytes(16).toString('hex'), cspSource: webview.cspSource, icons });
   }
 
@@ -3305,18 +3461,23 @@ class PerchView {
   }
   panelTitle(s) { return (s.attention ? '● ' : '') + s.title; }
   /**
-   * A tab's icon, its vendor's or the company's mark. While its agent works: when the tab shows the company's mark and the
-   * company file names a working icon (icons.working, the mark being drawn), the window's drawing, the one copy of that
-   * every such tab shows, so that they draw in step (startDrawing); otherwise VS Code's own spinner. Asked again while a
+   * A tab's icon: the company's mark where the company file has one for its kind, on a Claude tab only while the tab is
+   * on the gateway (note 101); otherwise its vendor's. While its agent works: when the tab shows the company's mark and
+   * the company file names a working icon (icons.working, the mark being drawn), the window's drawing, the one copy of
+   * that every such tab shows, so that they draw in step (startDrawing); when it shows Claude's splash, the splash
+   * breathing, one file every such tab shows (src/splashIcon.js); otherwise VS Code's own spinner. Asked again while a
    * tab draws, it keeps that drawing: none starts over.
    */
   panelIcon(s, e) {
-    const own = this.companyIcons();
-    const draws = !!(e && s.busy && own.working && own[s.kind]);
+    const all = this.companyIcons();
+    const own = all[s.kind] && (s.kind !== 'claude' || s.gateway) ? all : {};   // the marks this tab shows
+    const draws = !!(e && s.busy && all.working && own[s.kind]);
     if (draws && this.drawing.tabs.has(e)) return drawnIcon(this.drawing.pair);
     this.stopDrawing(e);
-    if (draws && this.startDrawing(e, own.working)) return drawnIcon(this.drawing.pair);
-    return s.busy ? new vscode.ThemeIcon('loading~spin') : tabIcon(s.kind, own);
+    if (draws && this.startDrawing(e, all.working)) return drawnIcon(this.drawing.pair);
+    if (!s.busy) return tabIcon(s.kind, own);
+    const breathing = s.kind === 'claude' && !own.claude ? this.splashIcons.file(vendorGlyphFile('claude')) : null;
+    return breathing ? vscode.Uri.file(breathing) : new vscode.ThemeIcon('loading~spin');
   }
 
   /**
@@ -3354,7 +3515,7 @@ class PerchView {
   }
 
   attachPanel(s, panel) {
-    const entry = { panel, ready: false, spinning: !!s.busy };
+    const entry = { panel, ready: false, spinning: !!s.busy, gw: !!s.gateway };
     this.panels.set(s.id, entry);
     s.paneled = true;
     panel.title = this.panelTitle(s);
@@ -3562,13 +3723,44 @@ class PerchView {
   sendEvent(sid, ev) { const f = this.surface(this.get(sid)); if (f && f.ready) f.webview.postMessage({ type: 'event', sid, ev }); }
   sendTabs() {
     const file = this.gateway(), gw = this.gatewayInfo(file); this.syncGatewayContext(); this.syncSessionContext(); this.syncBudget(file);
-    if (this.sidebar.ready && this.sidebar.view) this.sidebar.view.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => s.toTab()), active: this.activeId, gateway: gw });
+    const side = this.sidebar.ready && this.sidebar.view;
+    if (side) side.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => this.pageTab(s, null, side.webview)), active: this.activeId, gateway: gw });
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
       const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
-      if (e.spinning !== !!s.busy) { e.spinning = !!s.busy; e.panel.iconPath = this.panelIcon(s, e); }   // only when busy changes
-      if (e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [s.toTab()], active: sid, single: true, gateway: gw });
+      // only when busy changes, or the tab goes on or off the gateway (a Claude tab shows the company's mark only there)
+      if (e.spinning !== !!s.busy || e.gw !== !!s.gateway) { e.spinning = !!s.busy; e.gw = !!s.gateway; e.panel.iconPath = this.panelIcon(s, e); }
     }
+    // the pages after every icon: a tab that starts drawing gives every drawing tab a new copy, the one before removed
+    // (startDrawing), and each page's working line is told of the copy its tab shows
+    for (const [sid, e] of this.panels) {
+      const s = this.get(sid);
+      if (s && e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [this.pageTab(s, e, e.panel.webview)], active: sid, single: true, gateway: gw });
+    }
+  }
+  /**
+   * A tab as its page is told of it: with workIcon, the files the head of its working line shows in place of the spinner
+   * as the page may load them, { light, dark }, or null for the spinner (workingFiles).
+   */
+  pageTab(s, e, webview) {
+    const t = s.toTab(), f = this.workingFiles(s, e), uri = (p) => webview.asWebviewUri(vscode.Uri.file(p)).toString();
+    t.workIcon = f ? { light: uri(f.light), dark: uri(f.dark) } : null;
+    return t;
+  }
+  /**
+   * What the head of a working tab's line shows (Sean, 2026-12-02: "do not show ... the spinner, replace with the
+   * animated claude or [company's] icons"): the files its editor tab shows while it works (panelIcon), the window's
+   * drawing or Claude's splash breathing, { light, dark }; in the sidebar, which has no editor tab to draw in step with,
+   * the company's working icon itself. Null for the spinner: a tab not working, or one whose editor tab spins.
+   */
+  workingFiles(s, e) {
+    if (!s.busy) return null;
+    const all = this.companyIcons();
+    const own = all[s.kind] && (s.kind !== 'claude' || s.gateway) ? all : {};   // the marks this tab shows
+    if (all.working && own[s.kind]) return !e ? all.working : this.drawing.tabs.has(e) ? this.drawing.pair : null;
+    if (s.kind !== 'claude' || own.claude) return null;
+    const breathing = this.splashIcons.file(vendorGlyphFile('claude'));
+    return breathing ? { light: breathing, dark: breathing } : null;
   }
   replay(s) {
     this.sendEvent(s.id, { kind: 'clear' });
@@ -4147,8 +4339,9 @@ class PerchView {
 function activate(context) {
   watchEditors(context);
   const perch = new PerchView(context);
-  // the AI activity bar icon, from VS Code's next start: the company's mark (icons.ai), else the bird
-  syncBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
+  // the AI activity bar icon: the company's mark (icons.ai), else the bird; a newer version patched as it lands, and a
+  // reload offered when this window read the other one
+  startBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
   // perch.* settings were renamed agents.* (Agentic Works): the user's old values, once, at the scopes they were set at
   carryOverSettings(vscode, context.globalState, { from: 'perch', to: 'agents', keys: settingKeys(require('../package.json'), 'agents'), log: (l) => perch.trace(l) })
     .catch((e) => perch.trace(`settings: carry-over failed: ${(e && e.message) || e}`));

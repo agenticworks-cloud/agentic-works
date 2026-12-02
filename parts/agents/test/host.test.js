@@ -43,7 +43,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(/\.k\.glyph\.codex \{[^}]*blossom-white\.svg[^}]*background-color: currentColor;/.test(html), 'chatgpt glyph follows the theme text colour');
   assert(html.includes('<span class="k glyph claude"></span>') && !/<img/.test(html), 'glyphs replace the marketplace images');
   assert(/img-src x data:;/.test(html), 'CSP allows images from the webview origin, and those the user pastes, which the page holds as data');
-  assert.deepStrictEqual(v1.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', '/ext/openai.chatgpt']);
+  // and the head of a working tab's line, in the part's own storage (the copies of the company's working icon, and Claude's
+  // splash breathing)
+  const moving = (w) => require('path').join(w.context.globalStorageUri.fsPath, 'working-icons');
+  assert.deepStrictEqual(v1.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', '/ext/openai.chatgpt', moving(perch)]);
   let t = v1.lastTabs();
   assert.deepStrictEqual(t.tabs, [], 'starts with no tabs');
   assert.strictEqual(t.active, null, 'nothing active');
@@ -248,46 +251,75 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(v5.view.webview.html.includes('<img class="k img" data-kind="claude" alt="" src="vscode-resource://host/ext/anthropic.claude-code/resources/claude-logo.png">'), 'image when there is no glyph');
   assert(v5.view.webview.html.includes('<span class="k codex">X</span>'), 'letter when the extension ships no icon');
   assert(!/\.k\.glyph\.(claude|codex) \{/.test(v5.view.webview.html), 'no glyph rules without glyphs');
-  assert.deepStrictEqual(v5.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code']);
+  assert.deepStrictEqual(v5.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', moving(partial.perch)]);
   const none = install(undefined, { extensions: {} });
   const v6 = fakeView(); none.registered['perch.main'].resolveWebviewView(v6.view);
   assert(!/<img/.test(v6.view.webview.html) && !/class="k glyph (claude|codex)/.test(v6.view.webview.html), 'no vendor extensions, letters only; the LLM gateway glyph is its own');
 
   // a company file's icons.claude: the company's mark in place of Claude's, in the theme's text colour on the pages,
-  // light and dark on the editor tabs; Codex keeps its own
+  // light and dark on the editor tabs; Codex keeps its own. On a tab, only while the tab is on the gateway (Sean,
+  // 2026-12-01: "can we show claude icon if the mode is on sub or api? show the [company's] icon only on gw mode"): on
+  // its subscription or API a tab shows Claude's own, as its editor tab's icon and as its badge in the sidebar's tab
+  // strip, whose pages are given Claude's glyph beside the mark for it; a tab put on or off the gateway changes at once.
+  // Without Claude Code there is no glyph of Claude's: such a tab shows its letter on the pages, and no icon on its
+  // editor tab, never the mark
   {
     const cdir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-icons-'));
     for (const f of ['mark-black.svg', 'mark-white.svg']) require('fs').writeFileSync(require('path').join(cdir, f), '<svg/>');
     const company = require('path').join(cdir, 'company.json');
     require('fs').writeFileSync(company, JSON.stringify({ name: 'Example Co', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' } } }));
-    const ci = install(undefined, { config: { newTabs: 'editor' }, company }); await flush();
+    const ci = install(undefined, { config: { newTabs: 'editor' }, company, globals: { 'perch.claude.newTabsOnGateway': true } }); await flush();
     const v7 = fakeView(); ci.registered['perch.main'].resolveWebviewView(v7.view);
     const h = v7.view.webview.html;
     assert(h.includes(`.k.glyph.claude { -webkit-mask: url("vscode-resource://host${cdir}/mark-black.svg")`), String(h.match(/\.k\.glyph\.claude[^}]*}/)));
     assert(/\.k\.glyph\.claude \{[^}]*background-color: var\(--vscode-foreground\);/.test(h), 'the company mark in the theme text colour');
+    assert(h.includes('.k.glyph.claude.vendor { -webkit-mask: url("vscode-resource://host/ext/anthropic.claude-code/resources/claude-logo.svg")'), String(h.match(/\.k\.glyph\.claude\.vendor[^}]*}/)));
+    assert(/\.k\.glyph\.claude\.vendor \{[^}]*background-color: #D97757;/.test(h), 'and Claude\'s own glyph, in its orange, for a tab off the gateway');
     assert(/\.k\.glyph\.codex \{[^}]*blossom-white\.svg/.test(h), 'Codex keeps its own glyph');
+    assert(!/\.k\.glyph\.codex\.vendor/.test(h), 'with no mark of the company\'s in its place, no second one');
     assert(h.includes('<span class="k glyph claude"></span>'));
     assert(v7.view.webview.options.localResourceRoots.some((u) => u.path === cdir), 'the company folder may be read by the page');
+    assert(v7.view.webview.options.localResourceRoots.some((u) => u.path === '/ext/anthropic.claude-code'), 'and Claude Code\'s');
     await ci.commands['perch.newClaude']();
-    const ip = ci.ui.panels[0].iconPath;
-    assert.deepStrictEqual([ip.light.path, ip.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'the tab shows the company mark');
+    const tab = ci.ui.panels[0], sid = ci.perch.sessions[0].id, icon = () => (tab.iconPath.light ? [tab.iconPath.light.path, tab.iconPath.dark.path] : tab.iconPath.path);
+    const MARK = [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], CLAUDE = '/ext/anthropic.claude-code/resources/claude-logo.svg';
+    assert.deepStrictEqual(icon(), MARK, 'a tab on the gateway shows the company mark');
+    tab.fire({ type: 'ready' }); await flush();
+    for (const [value, want, what] of [['subscription', CLAUDE, 'on its subscription: Claude\'s own, at once'], ['gateway', MARK, 'back on the gateway: the mark'],
+      ['api', CLAUDE, 'on API or Bedrock: Claude\'s own']]) {
+      tab.fire({ type: 'setBackend', sid, value }); await flush();
+      assert.deepStrictEqual(icon(), want, what);
+    }
+    ci.perch.dispose();
+    const bare = install(undefined, { config: { newTabs: 'editor' }, company, extensions: {} }); await flush();
+    const v8 = fakeView(); bare.registered['perch.main'].resolveWebviewView(v8.view);
+    assert(v8.view.webview.html.includes('"claude":{"glyph":true,"image":"","vendor":{"glyph":false,"image":""}}'), String(v8.view.webview.html.match(/const ICONS = [^\n]*/)));
+    await bare.commands['perch.newClaude']();
+    assert.strictEqual(bare.perch.sessions[0].gateway, false, 'a new tab, off the gateway');
+    assert.strictEqual(bare.ui.panels[0].iconPath, undefined, 'its editor tab shows no icon, not the mark');
+    bare.perch.dispose();
     require('fs').rmSync(cdir, { recursive: true, force: true });
   }
 
   // a company file's icons.working: while a tab showing the company's mark works, its icon is that file, the mark being
   // drawn, as a copy in the part's storage (VS Code runs one animation for each file, so a new one starts the drawing
   // over): one for the window's drawing tabs, new each time a tab starts, removed when the last one stops, is closed or
-  // moves away; a tab showing a vendor's glyph keeps the spinner
+  // moves away; a tab showing a vendor's glyph keeps the spinner. The Claude tabs here are on the gateway, so they show
+  // the company's mark (new tabs start where the last one was put), and there is a gateway to send through: a tab on it
+  // with none holds its message
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-working-'));
     try {
       for (const f of ['mark-black.svg', 'mark-white.svg']) fs.writeFileSync(path.join(cdir, f), '<svg/>');
-      fs.writeFileSync(path.join(cdir, 'drawn-black.svg'), '<svg>drawn, black</svg>');
-      fs.writeFileSync(path.join(cdir, 'drawn-white.svg'), '<svg>drawn, white</svg>');
+      const ddir = path.join(cdir, 'drawn'); fs.mkdirSync(ddir);   // a folder of its own: the pages must be let read it
+      fs.writeFileSync(path.join(ddir, 'black.svg'), '<svg>drawn, black</svg>');
+      fs.writeFileSync(path.join(ddir, 'white.svg'), '<svg>drawn, white</svg>');
       const company = path.join(cdir, 'company.json');
-      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn-black.svg', dark: 'drawn-white.svg' } } }));
-      const w = install(undefined, { config: { newTabs: 'editor' }, company }); await flush();
+      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn/black.svg', dark: 'drawn/white.svg' } } }));
+      const gwFile = path.join(cdir, 'gateway-env');
+      fs.writeFileSync(gwFile, 'export ANTHROPIC_BASE_URL=https://gw.example/llm-api\nexport ANTHROPIC_AUTH_TOKEN=t\n');
+      const w = install(undefined, { config: { newTabs: 'editor', 'claude.gatewayEnv': gwFile }, company, globals: { 'perch.claude.newTabsOnGateway': true } }); await flush();
       const copies = path.join(w.context.globalStorageUri.fsPath, 'working-icons');
       await w.commands['perch.newClaude']();
       const p = w.ui.panels[0], sid = w.perch.sessions[0].id;
@@ -296,9 +328,16 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const first = await turn('hold while it is drawn');   // "hold": the fake agent works until finish()
       assert.deepStrictEqual(first.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'the company\'s working icon, light and dark');
       assert.deepStrictEqual(first.map((f) => path.dirname(f)), [copies, copies], 'a copy, in the part\'s own storage');
+      // the tab's page draws the same copy at the head of its working line, in place of the spinner (Sean, 2026-12-02:
+      // "do not show ... the spinner, replace with the animated claude or [company's] icons")
+      const seen = (pair) => ({ light: 'vscode-resource://host' + pair[0], dark: 'vscode-resource://host' + pair[1] });
+      const drawsOn = (t) => t.lastTabs().tabs[0].workIcon;
+      assert.deepStrictEqual(drawsOn(p), seen(first), 'its page: the tab\'s drawing');
+      assert.ok(p.webview.options.localResourceRoots.some((r) => r.fsPath === copies), 'which the page may show');
       created[created.length - 1].finish(); await flush();
       assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'the company\'s mark again once it is done');
       assert.ok(first.every((f) => !fs.existsSync(f)), 'and the turn\'s copy is gone');
+      assert.strictEqual(drawsOn(p), null, 'nothing to draw on a page not working');
       const second = await turn('hold it again');
       assert.ok(second.every((f, i) => f !== first[i] && fs.existsSync(f)), 'a new turn, a new copy, so the drawing starts over');
       // tabs working at once draw in step (Sean, 2026-12-01: "the animation is not synchronized between multiple of
@@ -313,6 +352,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], both, 'the tab already working shows the new copy too');
       assert.ok(both.every((f, i) => f !== second[i] && fs.existsSync(f)), 'a new copy, so both start over');
       assert.ok(second.every((f) => !fs.existsSync(f)), 'the copy before is removed');
+      assert.deepStrictEqual([drawsOn(p), drawsOn(r)], [seen(both), seen(both)], 'both pages are told of the new copy, the removed one no more');
       // a tab already drawing whose icon is asked for again keeps the drawing: none starts over (vendorChanged asks here;
       // nothing asks mid-turn today, since a working tab can't switch vendor)
       w.perch.vendorChanged(w.perch.sessions.find((x) => x.id === rid)); await flush();
@@ -330,6 +370,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       q.fire({ type: 'ready' }); await flush();
       q.fire({ type: 'send', sid: xid, text: 'hold and spin' }); await flush();
       assert.strictEqual(q.iconPath.id, 'loading~spin');
+      assert.strictEqual(drawsOn(q), null, 'and its page keeps its spinner');
       assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], third, 'a spinning tab starts no drawing over');
       const another = async (text) => {   // a new Claude tab, working
         await w.commands['perch.newClaude']();
@@ -348,14 +389,88 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.ok(closed.pair.every((f) => !fs.existsSync(f)), 'the last drawing tab closed: its copy is gone');
       // a drawing tab moved to the sidebar mid-turn is no tab: its copy goes too
       const moved = await another('hold, then move');
+      const side = fakeView(); w.registered['perch.main'].resolveWebviewView(side.view); side.fire({ type: 'ready' }); await flush();
       w.perch.move(moved.tid, 'sidebar'); await flush();
       assert.ok(moved.pair.every((f) => !fs.existsSync(f)), 'moved away: its copy is gone');
+      // in the sidebar it has no editor tab to draw in step with: its working line draws the company's file itself
+      assert.deepStrictEqual(side.tab(moved.tid).workIcon, { light: `vscode-resource://host${ddir}/black.svg`, dark: `vscode-resource://host${ddir}/white.svg` }, 'the sidebar: the company\'s working icon');
+      assert.ok(side.view.webview.options.localResourceRoots.some((r) => r.fsPath === ddir), 'which the sidebar may show');
       // the window going away: no copy outlives it
       const left = await another('hold to the end');
       assert.ok(left.pair.every((f) => fs.existsSync(f)));
       w.perch.dispose();
       assert.ok(left.pair.every((f) => !fs.existsSync(f)), 'the copy of a tab still working is removed as the window closes');
     } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
+  }
+
+  // Claude's splash breathing while a tab showing it works (Sean, 2026-12-01: "can we do claude icon animated as well",
+  // then "A": each ray pulling in and back out at its own time), made from the installed Claude Code's icon
+  // (src/splashIcon.js): one file in the part's storage that every such working tab shows, so they breathe in step, and
+  // that stays; Claude's still icon again when a turn ends. A tab put on the gateway mid-turn draws the company's mark at
+  // once, and off it breathes again. Claude Code's icon not a splash of rays: the tab spins, as before
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const { breathing } = require('../src/splashIcon');
+    const SPLASH = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#D97757" d="M14.772 10.852 L22 12 '
+      + 'L14.772 13.148 L17.657 17.657 L13.148 14.772 L12 23 L10.852 14.772 L5.636 18.364 L9.228 13.148 L2 12 L9.228 10.852 '
+      + 'L6.697 6.697 L10.852 9.228 L12 1 L13.148 9.228 L18.01 5.99 Z"/></svg>';   // 8 rays, drawn for the tests
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-splash-'));
+    try {
+      const claude = path.join(tmp, 'claude-code'), cdir = path.join(tmp, 'company');
+      fs.mkdirSync(path.join(claude, 'resources'), { recursive: true }); fs.mkdirSync(cdir);
+      const still = path.join(claude, 'resources', 'claude-logo.svg'); fs.writeFileSync(still, SPLASH);
+      for (const f of ['mark-black.svg', 'mark-white.svg']) fs.writeFileSync(path.join(cdir, f), '<svg/>');
+      fs.writeFileSync(path.join(cdir, 'drawn-black.svg'), '<svg>drawn, black</svg>');
+      fs.writeFileSync(path.join(cdir, 'drawn-white.svg'), '<svg>drawn, white</svg>');
+      const company = path.join(cdir, 'company.json');
+      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn-black.svg', dark: 'drawn-white.svg' } } }));
+      const extensions = { 'anthropic.claude-code': { __root: claude, contributes: { viewsContainers: { activitybar: [{ id: 'c', icon: 'resources/claude-logo.svg' }] } } } };
+      const w = install(undefined, { config: { newTabs: 'editor' }, extensions, company }); await flush();
+      const storage = path.join(w.context.globalStorageUri.fsPath, 'working-icons');
+      const open = async (win) => {   // a new Claude tab, on the window's backend, its page ready
+        await win.commands['perch.newClaude']();
+        const t = win.ui.panels[win.ui.panels.length - 1], sid = win.perch.sessions[win.perch.sessions.length - 1].id;
+        t.fire({ type: 'ready' }); await flush();
+        return { t, sid, send: async (text) => { t.fire({ type: 'send', sid, text }); await flush(); return created[created.length - 1]; } };
+      };
+      const a = await open(w);
+      assert.strictEqual(a.t.iconPath.fsPath, still, 'off the gateway, not working: Claude\'s own icon, still');
+      const aRun = await a.send('hold and breathe');   // "hold": the fake agent works until finish()
+      const breath = a.t.iconPath.fsPath;
+      assert.ok(breath && path.dirname(breath) === storage, `working: a file in the part's own storage, not ${JSON.stringify(a.t.iconPath)}`);
+      assert.strictEqual(fs.readFileSync(breath, 'utf8'), breathing(SPLASH), 'Claude\'s splash, breathing');
+      // and its page breathes the same file at the head of its working line, in place of the spinner
+      const shows = (t) => t.lastTabs().tabs[0].workIcon, both = (f) => ({ light: 'vscode-resource://host' + f, dark: 'vscode-resource://host' + f });
+      assert.deepStrictEqual(shows(a.t), both(breath), 'its page: the splash breathing');
+      assert.ok(a.t.webview.options.localResourceRoots.some((r) => r.fsPath === storage), 'which the page may show');
+      const b = await open(w), bRun = await b.send('hold alongside');
+      assert.deepStrictEqual([a.t.iconPath.fsPath, b.t.iconPath.fsPath], [breath, breath], 'two working tabs show the one file: they breathe in step');
+      aRun.finish(); await flush();
+      assert.deepStrictEqual([a.t.iconPath.fsPath, b.t.iconPath.fsPath], [still, breath], 'a tab done: still again, and the other breathes on');
+      b.t.fire({ type: 'setBackend', sid: b.sid, value: 'gateway' }); await flush();
+      const drawn = [b.t.iconPath.light.fsPath, b.t.iconPath.dark.fsPath];
+      assert.deepStrictEqual(drawn.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'put on the gateway mid-turn: the company\'s mark being drawn');
+      assert.deepStrictEqual(shows(b.t), { light: 'vscode-resource://host' + drawn[0], dark: 'vscode-resource://host' + drawn[1] }, 'its page draws it too');
+      b.t.fire({ type: 'setBackend', sid: b.sid, value: 'subscription' }); await flush();
+      assert.strictEqual(b.t.iconPath.fsPath, breath, 'off it again: breathing');
+      assert.deepStrictEqual(shows(b.t), both(breath), 'its page too');
+      assert.ok(drawn.every((f) => !fs.existsSync(f)), 'no tab drawing: the drawing\'s copy is gone');
+      bRun.finish(); await flush();
+      assert.strictEqual(b.t.iconPath.fsPath, still);
+      assert.strictEqual(shows(b.t), null, 'done: nothing to show at the head of a line that isn\'t there');
+      assert.ok(fs.existsSync(breath), 'the file stays, for the next turn and for other windows');
+      w.perch.dispose();
+      // Claude Code's icon no splash of rays: a working tab spins, and the log says why
+      fs.writeFileSync(still, '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="10" fill="#D97757"/></svg>');
+      const o = install(undefined, { config: { newTabs: 'editor' }, extensions }); await flush();
+      const q = await open(o), qRun = await q.send('hold and spin');
+      assert.strictEqual(q.t.iconPath.id, 'loading~spin', 'not a splash: VS Code\'s spinner');
+      assert.strictEqual(shows(q.t), null, 'and its page keeps its own spinner');
+      assert.ok(o.ui.traces.some((l) => /isn't a splash of rays/.test(l)), o.ui.traces.slice(-3).join('\n'));
+      qRun.finish(); await flush();
+      assert.strictEqual(q.t.iconPath.fsPath, still, 'Claude\'s own icon, still, once done');
+      o.perch.dispose();
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
 
   // a company file's icons.ai: an installed Agentic Works copies the light file over its own AI activity bar icon,
@@ -771,6 +886,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.editor = ed; v2.fire({ type: 'send', sid: x, text: 'nothing open' }); await flush();
       assert.strictEqual(cx.sent.pop(), 'nothing open', 'no editor, or an unsaved one: the message goes as written');
       assert.strictEqual(v2.events(x).filter((e) => e.kind === 'user').pop().tag, undefined);
+      assert.match(m.ui.traces.at(-1), / ide context: none \(no file or tab\)$/, 'and Perch\'s output says so');
     }
 
     // a chirp conversation in front (a webview tab, so there is no text editor) is the active file: chirp names its file
@@ -856,6 +972,22 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await tabsChanged();
       v2.fire({ type: 'send', sid: x, text: 'page closed' }); await flush();
       assert.strictEqual(cx.sent.pop(), 'page closed', 'a page jay no longer shows leaves the context unchanged');
+      // A ticket tab in front before it has loaded: jay answers null. Once it has loaded jay runs perch.frontChanged, and
+      // Perch asks again, though its own tab in another group is the active one now (seen on a remote window)
+      m.ui.answers = { 'jay.activeIssueFile': () => null };
+      m.ui.group = jayTab; await tabsChanged();
+      m.ui.group = () => ({ viewColumn: 2, activeTab: { label: 'Perch', input: { viewType: 'mainThreadWebview-perch.session' } }, tabs: [] }); await tabsChanged();
+      let n0 = m.ui.traces.length;
+      v2.fire({ type: 'send', sid: x, text: 'not loaded yet' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'not loaded yet');
+      assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / ide context: /.test(l)).map((l) => l.replace(/^\S+ /, '')),
+        ['ide context: none (a jay.ticket tab in front; jay.activeIssueFile answered no file)'], 'one line says why nothing was attached');
+      m.ui.answers = { 'jay.activeIssueFile': () => JAY };
+      await m.commands['perch.frontChanged'](); await flush();
+      n0 = m.ui.traces.length;
+      v2.fire({ type: 'send', sid: x, text: 'loaded now' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'loaded now\n\n<ide_context>\nActive file: ' + JAY + ' (Jira ticket)\n</ide_context>', 'asked again: the ticket\'s file');
+      assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / ide context: /.test(l)).map((l) => l.replace(/^\S+ /, '')), ['ide context: Jira ticket ' + JAY]);
       m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
     }
 
@@ -1004,7 +1136,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const p1 = m.ui.panels[0], c = m.perch.sessions[0].id;
     assert.deepStrictEqual([p1.viewType, p1.title, p1.viewColumn, p1.active, p1.options.retainContextWhenHidden, p1.options.enableScripts], ['perch.session', 'Claude 1', 2, true, true, true]);
     assert.strictEqual(p1.iconPath.path, '/ext/anthropic.claude-code/resources/claude-logo.svg', 'Claude\'s glyph carries its own colour');
-    assert.deepStrictEqual(p1.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', gpt]);
+    assert.deepStrictEqual(p1.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', gpt, require('path').join(m.context.globalStorageUri.fsPath, 'working-icons')]);
     assert.deepStrictEqual(side.lastTabs().tabs, [], 'it is not a tab of the sidebar view');
     assert.deepStrictEqual(m.memento._dump()['perch.sessions.v1'].sessions.map((x) => [x.location, x.paneled]), [['editor', true]]);
 
@@ -1400,6 +1532,211 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(JSON.parse(got[0][i + 1]), Object.assign({ disableAllHooks: true }, require('../src/gateway').offGatewaySettings(false)), 'one --settings: no hooks, and off the gateway');
     assert.strictEqual(got[0].filter((x) => x === '--settings').length, 1);
     g.perch.dispose();
+  }
+  {
+    // A tab's topic (src/topic.js): a message of six words or more asks Haiku, headless and in the background, whether it
+    // starts another subject; the answer is shown with the tab and kept with it. Shorter messages ask nothing.
+    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
+    const Topic = require('../src/topic');
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-'));
+    const saved = { active: 'tab-t', counters: { claude: 1, codex: 1 }, sessions: [
+      { id: 'tab-t', kind: 'claude', title: 'T', titled: true, location: 'sidebar', dir: work },
+      { id: 'tab-x', kind: 'codex', title: 'X', titled: true, location: 'sidebar' },
+    ] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'codex.executable': '/opt/codex' } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kills = []; c.kill = (sig) => { c.kills.push(sig); setImmediate(() => c.emit('close', null, sig)); }; spawns.push({ exe, args, o, c }); return c; };
+    const answer = (i, text, code = 0) => { if (text) spawns[i].c.stdout.emit('data', text); spawns[i].c.emit('close', code, null); };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const topic = (id) => v.tab(id).topic, kept = (id) => m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === id).topic;
+    assert.strictEqual(topic('tab-t'), '', 'none to begin with');
+
+    // short messages: no call, the topic stays
+    for (const text of ['yes', 'sub-agent', 'choose B', 'merged', 'write handoff note, copiable']) v.fire({ type: 'send', sid: 'tab-t', text });
+    await flush();
+    assert.strictEqual(spawns.length, 0, 'nothing asked for short messages');
+
+    // a long one: one run, on Haiku, without the session, in the tab's folder; the turn goes ahead without waiting for it
+    const LONG = 'please find out why the secret check fires on tool output';
+    const delays = [], realSetTimeout = global.setTimeout;
+    global.setTimeout = (f, ms, ...r) => { delays.push(ms); return realSetTimeout(f, ms, ...r); };
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG });
+    global.setTimeout = realSetTimeout;
+    await until(() => spawns.length);
+    assert.strictEqual(spawns.length, 1);
+    assert.strictEqual(spawns[0].exe, '/opt/claude');
+    assert.deepStrictEqual(spawns[0].args, ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}', Topic.prompt('', LONG)]);
+    assert(!spawns[0].args.includes('--resume'), 'the session is not loaded');
+    assert.strictEqual(spawns[0].o.cwd, work, "the tab's folder");
+    assert(delays.includes(30000), 'stopped after 30 s');
+    const sent = created[created.length - 1].sent;
+    assert.strictEqual(sent[sent.length - 1], LONG, 'the message went to the agent before any answer');
+    answer(0, 'secret check in tool output\n');
+    await until(() => topic('tab-t'));
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output', 'the answer reaches the page with the tab');
+    assert.strictEqual(kept('tab-t'), 'secret check in tool output', 'and is kept with it');
+
+    // SAME: the topic stays; the current topic is what Haiku is given
+    const LONG2 = 'and now check whether the same rule fires on the diff too';
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG2 }); await until(() => spawns.length > 1);
+    assert.strictEqual(spawns[1].args[spawns[1].args.length - 1], Topic.prompt('secret check in tool output', LONG2));
+    answer(1, 'SAME.\n'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output');
+
+    // a failure: the topic stays, and one line goes to the output channel
+    const n0 = m.ui.traces.length;
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG2 }); await until(() => spawns.length > 2);
+    spawns[2].c.stderr.emit('data', 'Error: overloaded\n'); answer(2, '', 1); await until(() => m.ui.traces.length > n0);
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output');
+    const tr = m.ui.traces.slice(n0);
+    assert.strictEqual(tr.length, 1, tr.join('\n'));
+    assert(/ topic of tab tab-t "T": not named: claude exited with code 1/.test(tr[0]) && /Error: overloaded/.test(tr[0]), tr[0]);
+    // too long: stopped and said so
+    process.env.PERCH_TOPIC_TIMEOUT_MS = '30';
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG2 }); await until(() => spawns.length > 3);
+    delete process.env.PERCH_TOPIC_TIMEOUT_MS;
+    await until(() => spawns[3].c.kills.length && m.ui.traces.length > n0 + 1);
+    assert.deepStrictEqual(spawns[3].c.kills, ['SIGKILL']);
+    assert(/not named: no answer in 30 ms; stopped/.test(m.ui.traces[m.ui.traces.length - 1]));
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output');
+
+    // two long messages, the first answered last, or first: the later message's answer wins either way
+    v.fire({ type: 'send', sid: 'tab-t', text: 'now switch over to the release notes for the panel' });
+    v.fire({ type: 'send', sid: 'tab-t', text: 'actually look at the login flow of the acme gateway first' });
+    await until(() => spawns.length > 5);
+    answer(5, 'acme login flow'); await until(() => topic('tab-t') === 'acme login flow');
+    answer(4, 'release notes'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'acme login flow', 'a stale answer is dropped');
+    v.fire({ type: 'send', sid: 'tab-t', text: 'now switch over to the release notes for the panel' });
+    v.fire({ type: 'send', sid: 'tab-t', text: 'and after that the budget reader needs a closer look' });
+    await until(() => spawns.length > 7);
+    answer(6, 'release notes'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'acme login flow', 'even when it comes first');
+    answer(7, 'budget reader'); await until(() => topic('tab-t') === 'budget reader');
+    // an answer that is no topic: ignored
+    v.fire({ type: 'send', sid: 'tab-t', text: 'and after that the budget reader needs a closer look' }); await until(() => spawns.length > 8);
+    answer(8, 'The user is asking about the budget reader and wants a closer look at it'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'budget reader');
+
+    // a Codex tab asks a small GPT model through its own program, in the window's folder
+    v.fire({ type: 'send', sid: 'tab-x', text: 'write a migration plan for the settings file format' }); await until(() => spawns.length > 9);
+    assert.deepStrictEqual([spawns[9].exe, spawns[9].args[0], spawns[9].args[spawns[9].args.indexOf('-m') + 1]], ['/opt/codex', 'exec', 'gpt-6-luna']);
+    assert(spawns[9].o.cwd && fs.existsSync(spawns[9].o.cwd));
+    answer(9, 'settings migration plan'); await until(() => topic('tab-x') === 'settings migration plan');
+    assert.strictEqual(topic('tab-t'), 'budget reader', 'each tab its own');
+
+    // kept across a window reload
+    const r = install(m.memento._dump(), {}); await flush();
+    assert.deepStrictEqual([r.perch.get('tab-t').topic, r.perch.get('tab-x').topic], ['budget reader', 'settings migration plan']);
+    const rv = fakeView(); r.registered['perch.main'].resolveWebviewView(rv.view); rv.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(rv.tab('tab-t').topic, 'budget reader');
+    r.perch.dispose(); m.perch.dispose();
+  }
+  {
+    // a topic with a label before it (Sean, 2026-12-02: the working line showed "new topic:", as Haiku had answered,
+    // echoing its prompt): shown, kept and given to Haiku without it, whether answered now or kept from before
+    const { EventEmitter } = require('events'), Topic = require('../src/topic');
+    const saved = { active: 'tab-l', counters: { claude: 1, codex: 1 }, sessions: [{ id: 'tab-l', kind: 'claude', title: 'L', titled: true, location: 'sidebar', topic: 'new topic: release notes' }] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ args, c }); return c; };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(v.tab('tab-l').topic, 'release notes', 'kept from before: shown without it');
+    const LONG = 'now make the tab icons draw while the agent works';
+    v.fire({ type: 'send', sid: 'tab-l', text: LONG }); await until(() => spawns.length);
+    assert.strictEqual(spawns[0].args[spawns[0].args.length - 1], Topic.prompt('release notes', LONG), 'and given to Haiku without it');
+    spawns[0].c.stdout.emit('data', '**New topic:** tab icons\n'); spawns[0].c.emit('close', 0, null);
+    await until(() => v.tab('tab-l').topic !== 'release notes');
+    assert.strictEqual(v.tab('tab-l').topic, 'tab icons', 'answered now: the topic alone');
+    assert.strictEqual(m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === 'tab-l').topic, 'tab icons', 'and kept so');
+    m.perch.dispose();
+  }
+  {
+    // A Claude tab's topic runs where the tab runs: its program, and its process's environment and settings. A tab on the
+    // gateway asks the gateway, with its token in the environment and its Haiku slot, though nothing else can sign in here.
+    // A Codex tab asks a small GPT model through its own program and login, whatever Claude's sign-in; with no way to sign
+    // in to Codex, it says so once, not each message.
+    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
+    const Gateway = require('../src/gateway');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-gw-')), file = path.join(tmp, 'env');
+    fs.writeFileSync(file, 'ANTHROPIC_BASE_URL=https://gw.acme.example\nANTHROPIC_AUTH_TOKEN=gw-token-1\nANTHROPIC_DEFAULT_HAIKU_MODEL=acme-haiku\n');
+    const hadKey = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+    const saved = { active: 'tab-g', counters: { claude: 1, codex: 1 }, sessions: [
+      { id: 'tab-g', kind: 'claude', title: 'G', titled: true, location: 'sidebar', gateway: true },
+      { id: 'tab-x', kind: 'codex', title: 'X', titled: true, location: 'sidebar' },
+    ] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'codex.executable': '/opt/codex', 'claude.gatewayEnv': file }, meter: { login: false } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ exe, args, o, c }); setImmediate(() => { c.stdout.emit('data', 'acme gateway topic'); c.emit('close', 0, null); }); return c; };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(m.perch.meter.canRun(), false, 'nothing to sign in with off the gateway');
+    const n0 = m.ui.traces.length;
+    v.fire({ type: 'send', sid: 'tab-g', text: 'look into why the gateway answers slowly at night' }); await until(() => spawns.length);
+    const g = spawns[0], i = g.args.indexOf('--settings');
+    assert.strictEqual(g.exe, '/opt/claude', "the tab's program");
+    assert.deepStrictEqual(g.args.slice(0, 8), ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config']);
+    assert(!g.args.includes('--resume'));
+    assert.deepStrictEqual(JSON.parse(g.args[i + 1]), Object.assign({ disableAllHooks: true }, Gateway.gatewaySettings(Gateway.gatewayEnv({ ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 'gw-token-1', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'acme-haiku' }), 'https://gw.acme.example')), "the tab's gateway settings, no hooks");
+    assert(!g.args.join(' ').includes('gw-token-1'), 'the token is never an argument');
+    assert.deepStrictEqual([g.o.env.ANTHROPIC_BASE_URL, g.o.env.ANTHROPIC_AUTH_TOKEN, g.o.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, g.o.env.CLAUDE_CODE_USE_BEDROCK], ['https://gw.acme.example', 'gw-token-1', 'acme-haiku', '0'], "the tab's environment: haiku is the gateway's Haiku");
+    await until(() => v.tab('tab-g').topic);
+    assert.strictEqual(v.tab('tab-g').topic, 'acme gateway topic', 'named though the window cannot sign in');
+    assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / topic of tab /.test(l)), []);
+
+    // a Codex tab: `codex exec`, its own program, on the small model its catalog offers, read-only, no web search, no
+    // session kept; the answer is what it prints. Claude's sign-in does not come into it.
+    const Topic = require('../src/topic');
+    const X1 = 'write a migration plan for the settings file format';
+    v.fire({ type: 'send', sid: 'tab-x', text: X1 }); await until(() => spawns.length > 1);
+    const x = spawns[1];
+    assert.strictEqual(x.exe, '/opt/codex', "the Codex tab's program, not claude");
+    const head = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '-s', 'read-only', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"'];
+    assert.deepStrictEqual(x.args, [...head, '-m', 'gpt-6-luna', '-c', 'model_reasoning_effort="low"', Topic.prompt('', X1)]);
+    assert.strictEqual(x.o.env.PATH, process.env.PATH, "the tab's environment");
+    await until(() => v.tab('tab-x').topic);
+    assert.strictEqual(v.tab('tab-x').topic, 'acme gateway topic');
+    // the small one not offered: the tab's own model, at low effort only if it has one; none chosen: Codex's own default
+    const tx = m.perch.get('tab-x');
+    m.perch.catalog.codex = { defaultModel: { label: 'GPT-6-Sol', slug: 'gpt-6-sol', efforts: ['low', 'high'] }, models: [{ value: 'gpt-6-sol', label: 'GPT-6-Sol', efforts: ['low', 'high'] }, { value: 'gpt-5.5', label: 'GPT-5.5', efforts: ['high'] }] };
+    const sendX = async (text) => { const n = spawns.length; v.fire({ type: 'send', sid: 'tab-x', text }); await until(() => spawns.length > n); return spawns[spawns.length - 1].args; };
+    tx.model = 'gpt-6-sol';
+    assert.deepStrictEqual(await sendX('and then a second plan for the older file format'), [...head, '-m', 'gpt-6-sol', '-c', 'model_reasoning_effort="low"', Topic.prompt('acme gateway topic', 'and then a second plan for the older file format')]);
+    tx.model = 'gpt-5.5';
+    assert.deepStrictEqual((await sendX('and a third plan for the format before that one')).slice(head.length, -1), ['-m', 'gpt-5.5'], 'no low effort on a model without it');
+    tx.model = '';
+    assert.deepStrictEqual((await sendX('and a fourth plan for the very first format of all')).slice(head.length, -1), [], "the tab's default: Codex's own");
+    // on Bedrock: the tab's own model, in Bedrock's form, with the settings the tab's process gets there
+    v.fire({ type: 'codexBackend', value: 'bedrock' }); await flush(); await flush();
+    tx.model = 'gpt-6-sol';
+    const b = await sendX('now the same plan again for the cloud copy of it');
+    assert.deepStrictEqual(b.slice(b.indexOf('-m'), b.indexOf('-m') + 2), ['-m', 'us.openai.gpt-6-sol']);
+    assert(b.includes('model_provider="amazon-bedrock-runtime"') && b.includes('features.apps=false'), b.join(' '));
+    v.fire({ type: 'codexBackend', value: 'chatgpt' }); await flush(); await flush();
+    // not signed in to Codex: nothing run, said once for the tab, not for each message
+    m.box.codexLoggedIn = false;
+    const n1 = spawns.length, t1 = m.ui.traces.length;
+    await m.perch.nameTopic(tx, 'one more long message about the settings file format');
+    await m.perch.nameTopic(tx, 'and yet another long message about the settings format');
+    assert.strictEqual(spawns.length, n1, 'nothing run');
+    const said = m.ui.traces.slice(t1).filter((l) => / topic of tab tab-x /.test(l));
+    assert.strictEqual(said.length, 1, said.join('\n'));
+    assert(/not named: Codex is not logged in/.test(said[0]), said[0]);
+    m.box.codexLoggedIn = true;
+    m.perch.dispose();
+    if (hadKey !== undefined) process.env.ANTHROPIC_API_KEY = hadKey;
+
+    // a subscription tab on a machine that pins a gateway for every Claude Code: off it, as the tab's process is
+    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-pin-')), settingsPath = path.join(claudeDir, 'settings.json');
+    fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw.example' }, apiKeyHelper: '/bin/gw-key' }));
+    const p = install({ 'perch.sessions.v1': { active: 'tab-s', counters: { claude: 1, codex: 0 }, sessions: [{ id: 'tab-s', kind: 'claude', title: 'S', titled: true, location: 'sidebar' }] } },
+      { meter: { claudeDir, settingsPath }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const got = []; p.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; got.push({ args, o }); setImmediate(() => c.emit('close', 0, null)); return c; };
+    const pv = fakeView(); p.registered['perch.main'].resolveWebviewView(pv.view); pv.fire({ type: 'ready' }); await flush();
+    pv.fire({ type: 'send', sid: 'tab-s', text: 'look into why the build takes so long on this machine' }); await until(() => got.length);
+    const j = got[0].args.indexOf('--settings');
+    assert.deepStrictEqual(JSON.parse(got[0].args[j + 1]), Object.assign({ disableAllHooks: true }, Gateway.offGatewaySettings(false)), 'off the pinned gateway, no hooks');
+    assert.strictEqual(got[0].args.filter((x) => x === '--settings').length, 1);
+    p.perch.dispose();
   }
   {
     // perch.findPrSession and perch.openPrSession: kestrel asks which session made a PR, and opens it when its line is
@@ -1836,6 +2173,28 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'send', sid: x, text: 'on we go' }); await flush();
     const again = created.filter((a) => a.claude).pop();
     assert.deepStrictEqual([again !== holding, again.o.resume, v.lastTabs().tabs.find((t) => t.id === x).backend], [true, 'sess-' + created.indexOf(holding), 'api']);
+    m.perch.dispose();
+  }
+
+  // ---- a Claude process that ended between turns (its host gone, a crash): the next message starts a fresh one, which
+  // resumes the session, rather than going into the old one's input, which nothing reads (Sean, 2026-12-02: a tab on a pod
+  // took every message and did nothing after its process had ended overnight)
+  {
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const x = v.lastTabs().active;
+    v.fire({ type: 'send', sid: x, text: 'hello' }); await flush();
+    const first = created.filter((a) => a.claude).pop();
+    assert.deepStrictEqual(first.sent.map(String), ['hello']);
+    // the process ends as the real agent's run does: ended, a status line, then not busy
+    first.ended = true; first.emit({ kind: 'status', text: 'session ended' }); first.emit({ kind: 'busy', busy: false }); await flush();
+    v.fire({ type: 'send', sid: x, text: 'still there?' }); await flush();
+    const next = created.filter((a) => a.claude).pop();
+    assert.deepStrictEqual([next !== first, first.disposed, first.sent.length], [true, true, 1], 'a new process; the ended one let go, and sent nothing more');
+    assert.deepStrictEqual([next.o.resume, next.sent.map(String)], ['sess-' + created.indexOf(first), ['still there?']], 'it resumes the session, with the message');
+    // a process still up is kept, as before
+    v.fire({ type: 'send', sid: x, text: 'and again' }); await flush();
+    assert.deepStrictEqual([created.filter((a) => a.claude).pop() === next, next.sent.map(String)], [true, ['still there?', 'and again']]);
     m.perch.dispose();
   }
 

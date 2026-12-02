@@ -3,6 +3,7 @@
 // dependency with jay's own tab as the fallback. jay still mirrors the ticket for the agent, and follows that page's editor tab
 // to know when it is the ticket in front (design 101, "Which view opens a ticket").
 const { KEY_RE } = require('./ticket');
+const { createFrontSignal } = require('./front');
 
 const EXTENSION = 'atlassian.atlascode';
 const COMMAND = 'atlascode.jira.showIssueForKey';
@@ -24,10 +25,12 @@ const passOn = (e) => e && (e.name === 'Offline' || e.status === 429 || e.status
  * @param o.view()       the jira.ticketView setting
  * @param o.markSeen(key) marks the ticket seen and saves
  * @param o.isFocused(), o.log(e), o.now(), o.timers ({ set, clear }; real timers by default)
+ * @param o.frontChanged()  optional: tells Perch to ask jay.activeIssueFile again (front.js)
  */
 function createAtlassianView(o) {
   const { vscode, tickets, mirror } = o;
   const timers = o.timers || realTimers;
+  const frontChanged = o.frontChanged || createFrontSignal(vscode);
   const tracked = new Set();      // keys opened in the Atlassian view in this window
   const shown = new Set();        // tracked keys whose Atlassian tab has been seen open
   const fetchedAt = new Map();    // key -> when it was last fetched for this view
@@ -61,6 +64,8 @@ function createAtlassianView(o) {
     if (g0 !== gen) { mirror.closed(key); return; }
     // closed while loading, with no jay tab for it: the file goes, as at the close
     if (!tracked.has(key) && !tickets.has(key)) { mirror.closed(key); return; }
+    // the file of the ticket in front is (re)written: Perch may have asked before it was there
+    if (front === key) frontChanged();
     const inFront = clicked || (front === key && showing(key));
     if (!inFront) return;
     if (clicked || o.isFocused()) o.markSeen(key);
@@ -75,6 +80,7 @@ function createAtlassianView(o) {
   }
 
   function toFront(key) {
+    if (front !== key) frontChanged();
     front = key;
     if (o.isFocused()) {
       const file = mirror.pathFor(key);
@@ -125,7 +131,7 @@ function createAtlassianView(o) {
 
   function drop(key) {
     tracked.delete(key); shown.delete(key); fetchedAt.delete(key);
-    if (front === key) front = null;
+    if (front === key) { front = null; frontChanged(); }
     if (!tickets.has(key)) mirror.closed(key);
   }
 

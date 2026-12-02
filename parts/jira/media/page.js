@@ -73,18 +73,21 @@
   const bodySec = el('section', 'page-body');
   const commentsSec = el('section', 'page-comments');
   // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 111) ----
-  const chatLink = el('a', 'link', 'Open chat');
+  const chatLink = el('a', 'link', 'Ask');   // Sean, 2026-12-01: "Ask", pinned to the bottom
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
+  // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
+  chatLink.title = "Open this page's Claude chat and ask for the latest";
   const openChat = () => post({ type: 'openChat' });
   chatLink.addEventListener('click', (e) => { e.preventDefault(); openChat(); });
   chatLink.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(); } });
   const chatFooter = el('div', 'footer'); chatFooter.hidden = true;
-  chatFooter.append(el('span', 'fill'), chatLink);
-  const chatNote = el('div', 'chatnote'); chatNote.hidden = true;
+  // the host's word on where the chat is, in the footer beside the link, so it is pinned with it
+  const chatNote = el('span', 'chatnote'); chatNote.hidden = true;
+  chatFooter.append(el('span', 'fill'), chatNote, chatLink);
   const showChat = (on) => { chatFooter.hidden = !on; };
-  /** What the host said of the chat, under the footer, until the next render. */
+  /** What the host said of the chat, beside the link, until the next render. */
   const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
-  document.body.append(banner, header, bodySec, commentsSec, chatFooter, chatNote);
+  document.body.append(banner, header, bodySec, commentsSec, chatFooter);
 
   function showBanner(text, onReload) {
     clear(banner);

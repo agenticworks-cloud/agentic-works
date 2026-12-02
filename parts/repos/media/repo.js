@@ -123,8 +123,12 @@
     + button('data-act="github" data-what="pull"', 'Open on GitHub ↗') + '</div>';
 
   /** The page's last line: Open chat for the PR (act 'chat') or the commit ('commitChat'), and what the host said of it. */
+  // pinned to the bottom of the tab, the host's note beside the link (Sean, 2026-12-01: "Ask", pinned, no rule above); on
+  // hover, what a click does (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
+  const ASK_TIPS = { chat: "Open this PR's Claude chat and ask for the latest", commitChat: "Open this commit's Claude chat and ask what it changes" };
   const footerHtml = (on, act, note) => !on ? '' : '<div class="footer"><span class="fill"></span>'
-    + `<a class="link" data-act="${act}" role="button" tabindex="0">Open chat</a></div>` + (note ? `<div class="chatnote">${esc(note)}</div>` : '');
+    + (note ? `<span class="chatnote">${esc(note)}</span>` : '')
+    + `<a class="link" data-act="${act}" role="button" tabindex="0"${ASK_TIPS[act] ? ` title="${ASK_TIPS[act]}"` : ''}>Ask</a></div>`;
 
   /**
    * Reviews and checks in one line. A PR the PRs panel tracks begins with what its line in the panel says, its links

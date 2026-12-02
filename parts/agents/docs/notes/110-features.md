@@ -801,7 +801,8 @@ so a provider would not have reached it either.
 ### Commands for other extensions
 
 `perch.frontChanged()` is run by the Repos part when the page its repo tab shows changes with no tab changing, a
-PR's page to the list say, and perch then asks again which file to name to a chat
+PR's page to the list say, and by jay when its ticket or page in front changes, finishes loading or closes; perch then
+asks again which file to name to a chat
 ([IDE context](104-architecture.md#n108); [note 109](../../../../docs/notes/109-repo-branch-and-commits.md)). It
 is declared in no package.json and is not in the palette.
 

@@ -140,9 +140,10 @@ const { GannetSidebar } = require('../src/sidebar.js');
       const n = view._posted.length;
       for (const id of ['w:/etc', 'w:' + path.join(gh, 'stuff'), 'w:' + gone]) await view._send({ type: 'expand', id });
       assert.strictEqual(view._posted.length, n, 'not a listed directory, or not there: nothing read');
+      // the row's id goes with it: its box opens under that row (2026-12-02)
       await view._send({ type: 'act', act: 'delete', id: stuff.id });
-      assert.deepStrictEqual(rec.executed.at(-1).id, 'gannet.delete');
-      assert.strictEqual(rec.executed.at(-1).args[0].path, path.join(gh, 'stuff'));
+      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.delete', args: [{ nodeId: stuff.id }] });
+      assert.strictEqual(sidebar.resolve(rec.executed.at(-1).args[0]).path, path.join(gh, 'stuff'));
       const ran = rec.executed.length;
       await view._send({ type: 'act', act: 'delete', id: view._posted.find((m) => m.type === 'rows' && m.parent == null).rows[0].id });
       await view._send({ type: 'ws', act: 'delete', path: '/etc' });
@@ -152,6 +153,35 @@ const { GannetSidebar } = require('../src/sidebar.js');
       const items = sidebar.workspaceItems();
       assert.ok(items.every((w) => w.deletable === (!w.missing && w.path !== fx.home)), JSON.stringify(items));
       fs.rmSync(path.join(gh, 'stuff'), { recursive: true, force: true });
+      // the box's Delete and Cancel go to the box (deleteBox.js), which knows which box is open; a page drawn again gets
+      // the box again
+      const calls = [];
+      sidebar.deleteBox = { go: async (t, name) => { calls.push(['go', t, name]); }, cancel: (t) => calls.push(['cancel', t]), resend: () => calls.push(['resend']) };
+      await view._send({ type: 'deleteGo', token: 4, name: 'stuff' });
+      await view._send({ type: 'deleteGo', token: 4 });
+      await view._send({ type: 'deleteCancel', token: 4 });
+      await view._send({ type: 'ready' });
+      assert.deepStrictEqual(calls, [['go', 4, 'stuff'], ['go', 4, ''], ['cancel', 4], ['resend']]);
+      sidebar.deleteBox = null;
+      await view._send({ type: 'deleteGo', token: 4, name: 'stuff' });
+      await view._send({ type: 'deleteCancel', token: 4 });
+      assert.strictEqual(calls.length, 4, 'no box: nothing');
+    }
+    // Sean, 2026-12-01: a workspace's rows come at once, its repos' changed counts after; when they come, the open
+    // folder is drawn again with them
+    {
+      fs.mkdirSync(path.join(gh, 'proj', '.git'), { recursive: true });
+      fx.tree.repoState = async () => ({ changed: 3 });
+      await view._send({ type: 'expand', id: 'w:' + gh });
+      const first = view._posted.at(-1);
+      assert.strictEqual(first.parent, 'w:' + gh);
+      assert.ok(!/changed/.test(first.rows.find((r) => r.label === 'proj').description), 'no count yet');
+      await new Promise((r) => setTimeout(r, 50));
+      const again = view._posted.filter((m) => m.type === 'rows' && m.parent === 'w:' + gh).at(-1);
+      assert.notStrictEqual(again, first, 'drawn again');
+      assert.match(again.rows.find((r) => r.label === 'proj').description, /3 changed/);
+      fx.tree.repoState = null;
+      fs.rmSync(path.join(gh, 'proj'), { recursive: true, force: true });
     }
     {
       const ownerA = { kind: 'owner', owner: 'co-e', account: { login: 'co-sahn' }, own: false };
@@ -331,6 +361,92 @@ const { GannetSidebar } = require('../src/sidebar.js');
       assert.strictEqual(link(), false, 'connected again: the link goes');
       sb.dispose();
       vscode._rec.commands.delete('agenticWorks.connections');
+    }
+    // a repo row's branch drop-down: the host lists, fetches and switches in the row's one checkout, which it finds
+    // itself from the row; the page names only the row and a branch the host lists again
+    {
+      const { execFileSync } = require('child_process');
+      const { runProcess } = require('../src/accounts.js');
+      const genv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+      const git = (cwd, ...a) => execFileSync('git', a, { cwd, env: genv, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+      const up = path.join(fx.home, 'up-acme');
+      fs.mkdirSync(up);
+      git(up, 'init', '-q', '-b', 'main');
+      git(up, 'commit', '-q', '--allow-empty', '-m', 'one');
+      git(up, 'branch', 'release');
+      git(fx.perch, 'init', '-q', '-b', 'main');
+      git(fx.perch, 'remote', 'add', 'origin', up);
+      git(fx.perch, 'fetch', '-q', 'origin');
+      git(fx.perch, 'reset', '-q', '--hard', 'origin/main');
+      git(fx.perch, 'branch', 'topic');
+      const runs = [];
+      const run = (cmd, args, opts = {}) => { runs.push(args.slice(2).join(' ')); return runProcess(cmd, args, { ...opts, env: { ...genv, ...(opts.env || {}) } }); };
+      const sb = new GannetSidebar({ vscode, tree: fx.tree, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext'), run });
+      vscode.window.registerWebviewViewProvider('gannet.branches', sb);
+      const v = vscode._resolveView('gannet.branches');
+      await v._send({ type: 'ready' });
+      const ownerRow = v._posted.find((m) => m.type === 'rows' && m.parent === null).rows.find((r) => r.contextValue === 'account-vscode');
+      await v._send({ type: 'expand', id: ownerRow.id });
+      const row = v._posted.at(-1).rows.find((r) => /^repo-local/.test(r.contextValue));
+      assert.strictEqual(row.branch, 'main', 'the row carries its branch');
+      assert.ok(!/github/.test(row.description || ''), 'no path in the description');
+      const last = (type) => v._posted.filter((m) => m.type === type).at(-1);
+
+      await v._send({ type: 'branches', id: row.id, query: '' });
+      assert.deepStrictEqual(last('branchList'), { type: 'branchList', id: row.id, query: '', current: 'main', local: [{ name: 'main', current: true }, { name: 'topic', current: false }], remote: [], more: 0, create: null });
+      await v._send({ type: 'branches', id: row.id, query: 'rel' });
+      assert.deepStrictEqual([last('branchList').remote, last('branchList').create], [['release'], 'rel']);
+
+      // a switch: the rows that show the repo are drawn again with the new branch
+      const before = v._posted.length;
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'topic' });
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'topic');
+      assert.deepStrictEqual(last('branchDone'), { type: 'branchDone', id: row.id });
+      const redrawn = v._posted.slice(before).filter((m) => m.type === 'rows' && m.parent === ownerRow.id).at(-1);
+      assert.strictEqual(redrawn.rows.find((r) => r.id === row.id).branch, 'topic');
+      // remote-only, then a new one
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'remote', name: 'release' });
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'release');
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'create', name: 'acme/new' });
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'acme/new');
+      // refused: the reason in the drop-down, nothing switched, no row drawn
+      const n = v._posted.length;
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: '--orphan=x' });
+      assert.strictEqual(v._posted.length, n + 1);
+      assert.strictEqual(last('branchError').id, row.id);
+      assert.ok(last('branchError').error);
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'acme/new');
+
+      // fetch: git fetch origin, said done, then the list for what is typed again
+      git(up, 'branch', 'later');
+      runs.length = 0;
+      await v._send({ type: 'branchFetch', id: row.id, query: 'lat' });
+      assert.ok(runs.includes('fetch origin'), runs.join('\n'));
+      assert.deepStrictEqual(last('branchFetched'), { type: 'branchFetched', id: row.id, query: 'lat', error: null });
+      assert.deepStrictEqual(last('branchList').remote, ['later']);
+      git(fx.perch, 'remote', 'set-url', 'origin', path.join(fx.home, 'no-such'));
+      await v._send({ type: 'branchFetch', id: row.id, query: 'lat' });
+      assert.ok(last('branchFetched').error, 'a failed fetch says why');
+
+      // what the host does not run for: rows that are not one checkout, unknown rows, a query that is not text
+      runs.length = 0;
+      const m = v._posted.length;
+      await v._send({ type: 'branches', id: ownerRow.id, query: '' });
+      await v._send({ type: 'branches', id: 'o:x:x/zzz', query: '' });
+      await v._send({ type: 'branchSwitch', id: ownerRow.id, kind: 'local', name: 'main' });
+      await v._send({ type: 'branchFetch', id: 'nope' });
+      await v._send({ type: 'branches', id: row.id, query: { toString: () => 'x' } });
+      assert.strictEqual(v._posted.length, m);
+      assert.deepStrictEqual(runs, []);
+      // several checkouts: the row has no branch to switch, and the host none to list
+      const second = path.join(fx.home, 'github', 'acme-copy');
+      fs.mkdirSync(second);
+      await fx.local.remember(row.id.split('/r:')[1], { path: second });
+      await v._send({ type: 'branches', id: row.id, query: '' });
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'main' });
+      assert.strictEqual(v._posted.length, m);
+      assert.deepStrictEqual(runs, []);
+      sb.dispose();
     }
     console.log('SIDEBAR OK');
   } finally { fx.cleanup(); }

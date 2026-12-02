@@ -8,6 +8,7 @@ const { chainOf } = require('./tree');
 const { confluenceLinksIn, parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
 const openChat = require('./openChat');
+const { createFrontSignal, createWhy } = require('./front');
 
 const VIEW_TYPE = 'jay.ticket';
 // A Jira issue key: the one pattern jay uses (the host here and in extension.js; media/sidebar.js keeps a copy)
@@ -34,6 +35,10 @@ class TicketTab {
     this.issue = null; this.comments = []; this.total = 0; this.loaded = false;
     this.editing = false; this.reread = false; this.transitionList = []; this.waiting = false;
     this.disposed = false; this.chat = false; this.chatTimer = null; this.chatTries = 0;
+    // active: as last seen, to tell the user making it active from other view changes. picked: the user opened it or made
+    // it active before it loaded, so its next load is in front whatever focus the window reports. toldUnfocused: that
+    // current.jira was left alone for the window's focus, said once until it is current again.
+    this.active = !!shell.isActive(); this.picked = false; this.toldUnfocused = false;
     shell.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
     shell.onDidChangeViewState(() => owner.viewChanged(this));
     shell.onDidDispose(() => owner.closed(this));
@@ -64,7 +69,7 @@ class TicketTab {
   }
 
   post(m) { if (!this.disposed) this.shell.webview.postMessage(m); }
-  inFront() { return this.owner.front === this && this.shell.isActive() && this.owner.isFocused(); }
+  inFront(picked = false) { return this.owner.front === this && this.shell.isActive() && (picked || this.owner.isFocused()); }
 
   /** Fetches the ticket, its newest comments and its neighbours; renders; mirrors. Throws if the ticket can't be read. */
   async load() {
@@ -82,7 +87,15 @@ class TicketTab {
     const file = this.owner.mirrorTicket(got);
     // opening counts as seen; new content later only while Sean can see it: the tab visible in the focused window
     if (first || (this.shell.isVisible() && this.owner.isFocused())) this.owner.markSeen(this.key);
-    if (this.inFront()) this.owner.mirror.setCurrent(file);
+    // The user's own opening proves this window has the focus, which a remote window has reported false. Only that first
+    // load skips the check: a later reload in a window behind another one must not take current.jira back (~/.jay is shared).
+    const picked = this.picked; this.picked = false;
+    if (this.inFront(picked)) { this.owner.mirror.setCurrent(file); this.toldUnfocused = false; }
+    else if (file && this.owner.front === this && this.shell.isActive() && !this.toldUnfocused) {
+      this.toldUnfocused = true;
+      this.owner.log(`current.jira: ${this.key} loaded in front, but the window reports no focus; not written`);
+    }
+    if (this.owner.front === this) this.owner.frontChanged();
   }
 
   async show() {
@@ -195,6 +208,7 @@ class TicketTab {
  * @param o.confluence, o.siteUrl(), o.openPage(url)  optional (design 102): the Confluence api, the site, and the page-tab opener (a boolean)
  * @param o.keepFile(key) optional: true when another view still shows key, so closing jay's tab keeps its file
  * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
+ * @param o.frontChanged()  optional: tells Perch to ask jay.activeIssueFile again (front.js)
  */
 function createTickets(o) {
   const { vscode, extensionUri } = o;
@@ -207,6 +221,7 @@ function createTickets(o) {
     log: o.log || (() => {}),
     chatEveryMs: o.chatEveryMs || 5000,
     open,
+    frontChanged: o.frontChanged || createFrontSignal(vscode),
     markSeen(key) { o.events.seen(key); o.events.save(); },
     priorities() {
       if (!prioritiesP) prioritiesP = o.api.priorities().catch((e) => { owner.log(e); prioritiesP = null; return []; });
@@ -279,19 +294,25 @@ function createTickets(o) {
     /** Writes what fetchTicket returned to ~/.jay/issues/<KEY>.jira; the file, or null with agent files off. */
     mirrorTicket(got) { return o.mirror.write(got.issue, got.comments, got.total, got.chain, got.pages); },
     viewChanged(tab) {
-      if (!tab.shell.isActive()) return;
+      const active = tab.shell.isActive(), became = active && !tab.active;
+      tab.active = active;
+      if (!active) { if (owner.front === tab) owner.frontChanged(); return; }
       owner.front = tab;
-      if (tab.loaded && owner.isFocused()) toFront(tab);
+      // VS Code makes a panel active only for the user's own move in this window, so its focus needs no check then
+      if (tab.loaded && (became || owner.isFocused())) toFront(tab);
+      else if (became) tab.picked = true;
+      owner.frontChanged();
     },
     closed(tab) {
       tab.disposed = true; clearInterval(tab.chatTimer);
       if (tabs.get(tab.key) === tab) { tabs.delete(tab.key); saved.closed(tab.key); }
-      if (owner.front === tab) owner.front = null;
+      if (owner.front === tab) { owner.front = null; owner.frontChanged(); }
       if (!(o.keepFile && o.keepFile(tab.key))) o.mirror.closed(tab.key);
     },
   };
 
   function toFront(tab) {
+    tab.toldUnfocused = false;
     owner.markSeen(tab.key);
     const file = o.mirror.pathFor(tab.key);
     if (file) o.mirror.setCurrent(file);
@@ -321,6 +342,7 @@ function createTickets(o) {
     tabs.set(key, tab);
     saved.opened(key, key, key);
     owner.front = tab;
+    owner.frontChanged();
     panel.webview.html = html(panel.webview);
     return tab;
   }
@@ -332,7 +354,9 @@ function createTickets(o) {
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, key, where,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] });
-    return attach(panel, key);
+    const tab = attach(panel, key);
+    tab.picked = !preserveFocus;
+    return tab;
   }
 
   // the open tabs, for a host that switches jay off and on again in one window (Agentic Works)
@@ -348,6 +372,11 @@ function createTickets(o) {
     const tab = owner.front;
     if (s.focused && tab && tab.loaded && tab.shell.isActive()) toFront(tab);
   });
+  const why = createWhy(owner.log, 'jay.activeIssueFile');
+  function noFile(reason) {
+    if (tabs.size) why(`${reason} (${tabs.size} ticket tab${tabs.size === 1 ? '' : 's'} open)`);
+    return null;
+  }
 
   return {
     open: (key) => { open(key); },
@@ -365,9 +394,16 @@ function createTickets(o) {
     /** The file of the jay tab most recently in front in this window, while it is open and on screen. */
     frontFile() {
       const t = owner.front;
-      if (!t || t.disposed || !t.loaded || !t.shell.isVisible()) return null;
-      return o.mirror.pathFor(t.key);
+      if (!t || t.disposed) return noFile('no ticket tab in front');
+      if (!t.loaded) return noFile(`${t.key} is not loaded yet`);
+      if (!t.shell.isVisible()) return noFile(`${t.key} is not visible`);
+      const file = o.mirror.pathFor(t.key);
+      if (!file) return noFile(`${t.key} has no mirror file`);
+      why(null);
+      return file;
     },
+    /** Null for the agent, logged once per reason while a ticket tab is open (jay.activeIssueFile with agent files off). */
+    noFile,
     /** Loads the tabs that were waiting for a sign-in. */
     resumeWaiting() { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
     disposeAll() { for (const tab of [...tabs.values()]) tab.shell.dispose(); },

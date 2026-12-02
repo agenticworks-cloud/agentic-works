@@ -7,6 +7,7 @@ const { KEY_RE } = require('./ticket');
 const { parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
 const openChat = require('./openChat');
+const { createFrontSignal, createWhy } = require('./front');
 
 const VIEW_TYPE = 'jay.page';
 const ID_RE = /^\d+$/;
@@ -37,6 +38,8 @@ class PageTab {
     this.owner = owner; this.pageId = pageId; this.shell = shell;
     this.page = null; this.spaceKey = null; this.footer = []; this.inline = []; this.loaded = false;
     this.editing = false; this.reread = false; this.waiting = false; this.disposed = false; this.scrollTo = null; this.chat = false; this.chatTimer = null; this.chatTries = 0;
+    // as a ticket tab's (ticket.js): the last active state seen, the user's own opening, and the no-focus line said once
+    this.active = !!shell.isActive(); this.picked = false; this.toldUnfocused = false;
     shell.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
     shell.onDidChangeViewState(() => owner.viewChanged(this));
     shell.onDidDispose(() => owner.closed(this));
@@ -67,7 +70,7 @@ class PageTab {
   }
 
   post(m) { if (!this.disposed) this.shell.webview.postMessage(m); }
-  inFront() { return this.owner.front === this && this.shell.isActive() && this.owner.isFocused(); }
+  inFront(picked = false) { return this.owner.front === this && this.shell.isActive() && (picked || this.owner.isFocused()); }
   reason() { return readOnlyReason(this.page, this.owner.access()); }
 
   /** Fetches the page and what goes with it; renders; mirrors. Throws if the page can't be read. */
@@ -88,7 +91,14 @@ class PageTab {
     const file = this.owner.mirror.write(got.view);
     // opening counts as shown; a re-render later only while Sean can see it
     if (first || (this.shell.isVisible() && this.owner.isFocused())) this.owner.onShown(this.pageId);
-    if (this.inFront()) this.owner.mirror.setCurrent(file);
+    // the user's own opening proves the window's focus on the first load only, as for a ticket tab
+    const picked = this.picked; this.picked = false;
+    if (this.inFront(picked)) { this.owner.mirror.setCurrent(file); this.toldUnfocused = false; }
+    else if (file && this.owner.front === this && this.shell.isActive() && !this.toldUnfocused) {
+      this.toldUnfocused = true;
+      this.owner.log(`current.confluence: page ${this.pageId} loaded in front, but the window reports no focus; not written`);
+    }
+    if (this.owner.front === this) this.owner.frontChanged();
   }
 
   async show() {
@@ -197,6 +207,7 @@ class PageTab {
  * @param o.isFocused()  whether this window has focus
  * @param o.siteUrl()    the site, for telling Confluence links from others
  * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
+ * @param o.frontChanged()  optional: tells Perch to ask jay.activePageFile again (front.js)
  */
 function createPages(o) {
   const { vscode, extensionUri } = o;
@@ -209,6 +220,7 @@ function createPages(o) {
     chatEveryMs: o.chatEveryMs || 5000,
     onShown: (id) => { if (o.onShown) o.onShown(id); },
     open,
+    frontChanged: o.frontChanged || createFrontSignal(vscode),
     /** The page, its space, path, first children, comments and names, as a tab shows and mirrors them. */
     async fetchPage(id) {
       const c = o.confluence;
@@ -230,19 +242,25 @@ function createPages(o) {
       return { page, space, path, names, footer, inline, view };
     },
     viewChanged(tab) {
-      if (!tab.shell.isActive()) return;
+      const active = tab.shell.isActive(), became = active && !tab.active;
+      tab.active = active;
+      if (!active) { if (owner.front === tab) owner.frontChanged(); return; }
       owner.front = tab;
-      if (tab.loaded && owner.isFocused()) toFront(tab);
+      // VS Code makes a panel active only for the user's own move in this window, so its focus needs no check then
+      if (tab.loaded && (became || owner.isFocused())) toFront(tab);
+      else if (became) tab.picked = true;
+      owner.frontChanged();
     },
     closed(tab) {
       tab.disposed = true; clearInterval(tab.chatTimer);
       if (tabs.get(tab.pageId) === tab) { tabs.delete(tab.pageId); saved.closed(tab.pageId); }
-      if (owner.front === tab) owner.front = null;
+      if (owner.front === tab) { owner.front = null; owner.frontChanged(); }
       if (tab.spaceKey) o.mirror.closed(tab.spaceKey, tab.pageId);
     },
   };
 
   function toFront(tab) {
+    tab.toldUnfocused = false;
     owner.onShown(tab.pageId);
     const file = o.mirror.pathFor(tab.spaceKey, tab.pageId);
     if (file) o.mirror.setCurrent(file);
@@ -269,6 +287,7 @@ function createPages(o) {
     tabs.set(pageId, tab);
     saved.opened(pageId, pageId, panel.title);
     owner.front = tab;
+    owner.frontChanged();
     panel.webview.html = html(panel.webview);
     return tab;
   }
@@ -293,7 +312,9 @@ function createPages(o) {
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, 'Confluence page', where,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] });
-    return attach(panel, id);
+    const tab = attach(panel, id);
+    tab.picked = !preserveFocus;
+    return tab;
   }
 
   // the open tabs, for a host that switches jay off and on again in one window (Agentic Works)
@@ -309,6 +330,11 @@ function createPages(o) {
     const tab = owner.front;
     if (s.focused && tab && tab.loaded && tab.shell.isActive()) toFront(tab);
   });
+  const why = createWhy(owner.log, 'jay.activePageFile');
+  function noFile(reason) {
+    if (tabs.size) why(`${reason} (${tabs.size} page tab${tabs.size === 1 ? '' : 's'} open)`);
+    return null;
+  }
 
   return {
     open,
@@ -324,9 +350,16 @@ function createPages(o) {
     /** The file of the page tab most recently in front in this window, while it is open and on screen. */
     frontFile() {
       const t = owner.front;
-      if (!t || t.disposed || !t.loaded || !t.shell.isVisible()) return null;
-      return o.mirror.pathFor(t.spaceKey, t.pageId);
+      if (!t || t.disposed) return noFile('no page tab in front');
+      if (!t.loaded) return noFile(`page ${t.pageId} is not loaded yet`);
+      if (!t.shell.isVisible()) return noFile(`page ${t.pageId} is not visible`);
+      const file = o.mirror.pathFor(t.spaceKey, t.pageId);
+      if (!file) return noFile(`page ${t.pageId} has no mirror file`);
+      why(null);
+      return file;
     },
+    /** Null for the agent, logged once per reason while a page tab is open (jay.activePageFile with agent files off). */
+    noFile,
     /** Loads the tabs that were waiting for a sign-in. */
     resumeWaiting() { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
     /** Confluence is not available with this sign-in: the waiting tabs say so; they still load if it comes back (resumeWaiting). */

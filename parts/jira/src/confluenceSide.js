@@ -28,6 +28,7 @@ const UNAVAILABLE = "Confluence isn't available with this sign-in";
 const OFFLINE = 'Offline, retrying';
 const THROTTLED = 'Confluence is throttling, retrying';
 const SEARCH_FAILED = 'Confluence search failed';
+const RECENT_MAX = 10;
 const MENTIONS_CQL = 'mention = currentUser() order by lastmodified desc';
 const MINE_CQL = 'creator = currentUser() and type = page order by created desc';
 const SIDES = new Set(['jira', 'confluence']);
@@ -62,7 +63,7 @@ function createConfluenceSide(o) {
   const pageMirror = createPageMirror({ dir: o.jayDir, enabled: () => cfg('agentFiles', true) !== false });
   const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.jayDir, 'cache'), now });
   const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
-    isFocused: o.isFocused, siteUrl, searchUsers: (q) => o.searchUsers(q),
+    isFocused: o.isFocused, frontChanged: o.frontChanged, siteUrl, searchUsers: (q) => o.searchUsers(q),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });
   const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId });
@@ -274,6 +275,18 @@ function createConfluenceSide(o) {
     } catch (e) { fail(); }
   }
 
+  /** The pages Sean viewed last, anywhere. jay records no page views of its own, so when Confluence can't say the list is empty. */
+  async function recent(c, m) {
+    if (typeof m.id !== 'number') return;
+    const { id } = m;
+    try {
+      if (!c || c.available !== true || !s.running) throw new Error('not available');
+      const r = await c.api.search('id in recentlyViewedContent(10) AND type = page', { limit: RECENT_MAX });
+      // the v1 search gives no time of viewing, and its lastModified is not it: no time
+      sidebar.reply({ type: 'confRecentResults', id, items: r.items.slice(0, RECENT_MAX).map((h) => ({ id: h.id, title: h.title, spaceKey: h.spaceKey, at: null })) });
+    } catch (e) { sidebar.reply({ type: 'confRecentResults', id, items: [], fallback: true }); }
+  }
+
   async function moreMine(c) {
     if (!c.mine || c.mine.items.length >= c.mine.total || c.busy.has('mine')) return;
     const g = gen;
@@ -309,6 +322,7 @@ function createConfluenceSide(o) {
       case 'openPage': if (on && s.running && (typeof m.url === 'string' || typeof m.id === 'string')) openHit(c, m.url, m.id).catch(log); return true;
       case 'openMention': if (on && typeof m.id === 'string') openMention(c, m.id).catch(log); return true;
       case 'confSearch': search(c, m); return true;
+      case 'confRecent': recent(c, m); return true;
       case 'toggleSection':
         if (SECTIONS.has(m.name)) {
           const next = { ...open(), [m.name]: !open()[m.name] };
@@ -405,7 +419,7 @@ function createConfluenceSide(o) {
       try { return await pages.open(hit.pageId, { commentId: hit.commentId }); } catch (e) { log(e); return true; }
     },
     siteUrl: () => (s.running && siteUrl() ? siteUrl() : null),
-    activePageFile: () => (cfg('agentFiles', true) === false ? null : pages.frontFile()),
+    activePageFile: () => (cfg('agentFiles', true) === false ? pages.noFile('agent files off') : pages.frontFile()),
     restoreSaved: () => pages.restoreSaved(),
     switchOff: () => pages.switchOff(),
     windowClosing: () => pages.windowClosing(),

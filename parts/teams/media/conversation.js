@@ -18,18 +18,22 @@
   const list = el('div', 'messages');
   const composer = el('div', 'composer');
   // ---- Open chat: the page's last line, when Perch can open the conversation's chat (design note 111) ----
-  const chatLink = el('a', 'link', 'Open chat');
+  const chatLink = el('a', 'link', 'Ask');   // Sean, 2026-12-01: "Ask"
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
+  // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip");
+  // a channel's says channel, once init says which this is
+  const askTip = (kind) => `Open this ${kind === 'channel' ? 'channel' : 'conversation'}'s Claude chat and ask for the latest`;
+  chatLink.title = askTip();
   const openChat = () => vscode.postMessage({ type: 'openChat' });
   chatLink.addEventListener('click', (e) => { e.preventDefault(); openChat(); });
   chatLink.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(); } });
   const chatFooter = el('div', 'footer'); chatFooter.hidden = true;
-  chatFooter.append(el('span', 'fill'), chatLink);
-  // the host's word on where the chat is, just above the footer so the footer stays last; cleared on the next init
-  const chatNote = el('div', 'chatnote'); chatNote.hidden = true;
+  // the host's word on where the chat is, in the footer beside the link; cleared on the next init
+  const chatNote = el('span', 'chatnote'); chatNote.hidden = true;
+  chatFooter.append(el('span', 'fill'), chatNote, chatLink);
   const showChat = (on) => { chatFooter.hidden = !on; };
   const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
-  d.body.append(header, list, composer, chatNote, chatFooter);
+  d.body.append(header, list, composer, chatFooter);
 
   /** Teams HTML parsed into a document of its own, where nothing in it runs or loads. */
   const inert = (html) => new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html').body;
@@ -217,7 +221,7 @@
     const m = e.data || {};
     if (m.type === 'init') {
       info = m;
-      showChat(m.chat === true); sayChat('');
+      showChat(m.chat === true); sayChat(''); chatLink.title = askTip(m.kind);
       title.textContent = m.title;
       members.textContent = (m.members || []).join(', ');
       vscode.setState({ ref: m.ref });

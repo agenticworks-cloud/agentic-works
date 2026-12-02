@@ -147,13 +147,22 @@ file. The tab row is the first line: there is no container icon row and no
 view title above it, because those belong to VS Code's sidebars and an
 extension cannot remove them. Tabs carry the vendor's icon, can be dragged,
 split, and reordered, and open beside your editor. The **+** in the editor
-title bar opens a new one. A working tab's icon turns into VS Code's
-spinner until the turn ends; a tab showing a company's mark shows that mark
-being drawn instead, when the company file has a drawing of it
-(`icons.working`). A tab waiting on a permission prompt or a question while
-hidden starts with `●`. A prompt Claude Code takes back, its turn stopped
-while the prompt was open, no longer counts as waiting. Closing the editor
-tab closes the session.
+title bar opens a new one. A Claude tab shows a company's mark
+(`icons.claude`) only while it is on the gateway; on its subscription or
+API it shows Claude's own icon, as does its badge in the sidebar's tab
+strip, and a switch in its footer shows at once. A working tab's icon turns
+into VS Code's spinner until the turn ends; a tab showing a company's mark
+shows that mark being drawn instead, when the company file has a drawing of
+it (`icons.working`), and a tab showing Claude's own shows Claude's splash
+breathing, each ray pulling in and out at its own time, made from the
+installed Claude Code's icon (`src/splashIcon.js`; the spinner without
+Claude Code, or when its icon isn't a splash of rays). The working line
+above the message box starts with the same moving icon in place of its
+spinner, or, in the sidebar, which has no editor tab, the company's drawing
+itself for a tab on the gateway. A tab waiting on a
+permission prompt or a question while hidden starts with `●`. A prompt
+Claude Code takes back, its turn stopped while the prompt was open, no
+longer counts as waiting. Closing the editor tab closes the session.
 
 **`sidebar`**: sessions are tabs inside the AI view, under the Perch
 icon in the activity bar.
@@ -215,7 +224,15 @@ attach it: up to eight to a message, each scaled down to at most 1568 px
 on its long side, the most the API keeps as is. A tab is titled from its first message,
 or by you (see below).
 While a session works, the foot of its transcript says what it is doing
-and for how long. A dot on a tab means it is working; a red dot means it is waiting on a
+and for how long, with the tab's topic between, dimmed: a few words a small
+model picks, in the background, from each message of six words or more you
+send (*Running Agent… · secret check in tool output · 3m 59s*). A Claude tab
+asks Haiku, on the tab's own backend; a Codex tab asks a small GPT model
+through its own Codex login. The topic is kept with the tab, and a message
+that goes on with it leaves it as it is. A label the model puts before the
+topic (*New topic:*) is left out, and an answer that explains itself first
+is read from its last line.
+A dot on a tab means it is working; a red dot means it is waiting on a
 permission prompt. Middle-click or × closes a tab and stops its agent.
 
 Tab icons are the vendors' own, read at runtime from the Claude Code and
@@ -636,7 +653,7 @@ cursor or selection to send. A repo's tab from the Repos part, while it shows a 
 named the same way, by a file with what the page shows, labelled `(PR)` or `(commit)`
 ([note 109](../../docs/notes/109-repo-branch-and-commits.md)).
 
-**Open chat.** The other parts' **Open chat** links (a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
+**Open chat.** The other parts' **Ask** links (on a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
 call the hidden command `perch.openItemChat`: it opens the item's one Claude chat, or makes it, and sends a prompt for
 the newest thing on the item; a chat open in another window is only named
 ([note 111](../../docs/notes/111-open-chat.md)).

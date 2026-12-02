@@ -15,7 +15,7 @@ function raw(key, o = {}) {
     assignee: o.assignee === undefined ? ME : o.assignee, reporter: OTHER,
     issuetype: o.epic ? { name: 'Epic', hierarchyLevel: 1 } : { name: 'Task', hierarchyLevel: 0 },
     parent: o.parent ? { key: o.parent } : undefined, labels: o.labels || [], description: o.description || null,
-    created: '2027-01-01T00:00:00.000+0000', updated: o.updated || '2027-01-02T00:00:00.000+0000',
+    created: '2027-01-01T00:00:00.000+0000', updated: o.updated || '2027-01-02T00:00:00.000+0000', lastViewed: o.lastViewed,
   } };
 }
 
@@ -25,7 +25,7 @@ function jira(world) {
   const fetch = async (url, init) => {
     const u = new URL(url);
     const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ url: String(url), method: init.method, auth: init.headers.Authorization, jql: body && body.jql, fields: body && body.fields });
+    calls.push({ url: String(url), method: init.method, auth: init.headers.Authorization, jql: body && body.jql, fields: body && body.fields, max: body && body.maxResults });
     const ok = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
     if (world.reject) return new Response('{}', { status: 401 });
     const w = /^(?:\/ex\/confluence\/[^/]+)?\/wiki(\/.*)$/.exec(u.pathname);
@@ -57,6 +57,7 @@ function jira(world) {
         return ok({ issues: pool.filter((i) => ks.includes(i.key)) });
       }
       if (world.search && /^text ~ /.test(jql)) return world.search(body, ok);
+      if (/^issuekey in issueHistory\(\) ORDER BY lastViewed DESC$/.test(jql)) return ok({ issues: (world.recent || []).slice(0, body.maxResults) });
       return ok({ issues: [] });
     }
     let m = /^\/rest\/api\/3\/issue\/([^/]+)\/remotelink$/.exec(p);
@@ -83,7 +84,7 @@ async function wiki(world, p, u, ok) {
   if (m) return ok({ results: (world.childPages || {})[m[1]] || [], _links: {} });
   if (p === '/rest/api/search') {
     const cql = u.searchParams.get('cql');
-    const all = (/^mention = currentUser\(\)/.test(cql) ? world.mentionHits : /^creator = currentUser\(\)/.test(cql) ? world.myPages : /^siteSearch ~ /.test(cql) ? world.confSearch : null) || [];
+    const all = (/^mention = currentUser\(\)/.test(cql) ? world.mentionHits : /^creator = currentUser\(\)/.test(cql) ? world.myPages : /^siteSearch ~ /.test(cql) ? world.confSearch : /^id in recentlyViewedContent\(10\) AND type = page$/.test(cql) ? world.recentPages : null) || [];
     const from = Number(u.searchParams.get('start')) || 0; const limit = Number(u.searchParams.get('limit')) || 25;
     return ok({ results: all.slice(from, from + limit), totalSize: all.length });
   }
@@ -527,6 +528,7 @@ test('activeIssueFile returns the front tab\'s file; null with agentFiles false'
   assert.ok(fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8').includes('DEMO-1'));
   ui.setConfig('jira.agentFiles', false);
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), null);
+  assert.strictEqual(ui.out.filter((l) => /jay\.activeIssueFile: .*agent files off/.test(l)).length, 1, 'why there is no file, in jay\'s output');
   assert.ok(!fs.existsSync(file), 'agent files removed');
   assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')));
   assert.ok(fs.existsSync(path.join(h.jayDir, 'seen.json')), 'seen state is not an agent file');
@@ -1436,6 +1438,8 @@ test('ticketView "atlassian": a click opens the Atlassian page, writes the file,
   assert.ok(fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8').includes('DEMO-1'));
   assert.ok(tabs['DEMO-1'], 'the Atlassian tab opened');
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), file);
+  const lastTold = ui.executed.map((c) => c[0]).lastIndexOf('perch.frontChanged');
+  assert.ok(lastTold > ui.executed.findIndex((c) => c[0] === ATL_COMMAND), 'Perch is told once the ticket in front is mirrored');
   const gets = h.fetch.calls.filter((c) => /\/issue\/DEMO-1(\?|$)/.test(c.url)).length;
   assert.strictEqual(gets, 1, 'the click fetched once; the tab appearing did not fetch again');
   assert.ok(h.fetch.calls.some((c) => /\/issue\/DEMO-1\/comment/.test(c.url) && /maxResults=50/.test(c.url)), 'the newest 50 comments');
@@ -2204,4 +2208,55 @@ test("the view's connections message opens the page at the Jira row", async () =
   h.view.webview._receive({ type: 'connections' });
   await settle();
   assert.deepStrictEqual(ui.executed, [['agenticWorks.connections', { row: 'jira' }]]);
+});
+
+// ---- recent items in the search boxes
+const recentReplies = (h, type) => h.view.webview.posted.filter((m) => m.type === type);
+
+test('recent tickets: the issueHistory JQL, 10 at most, with the time from lastViewed', async () => {
+  const hits = Array.from({ length: 12 }, (_, i) => raw(`OTH-${i + 1}`, { summary: `Seen ${i + 1}`, lastViewed: i === 0 ? '2027-01-15T11:00:00.000+0000' : undefined }));
+  const h = start({ world: { recent: hits } });
+  await settle();
+  h.view.webview._receive({ type: 'recent', id: 4 });
+  await settle();
+  const call = h.fetch.calls.filter((c) => c.jql && c.jql.startsWith('issuekey in issueHistory()')).at(-1);
+  assert.strictEqual(call.jql, 'issuekey in issueHistory() ORDER BY lastViewed DESC');
+  assert.ok(call.fields.includes('lastViewed') && !call.fields.includes('issuetype'));
+  assert.strictEqual(call.max, 10);
+  const [r] = recentReplies(h, 'recentResults');
+  assert.strictEqual(r.id, 4); assert.strictEqual(r.fallback, undefined);
+  assert.strictEqual(r.items.length, 10);
+  assert.deepStrictEqual(r.items[0], { key: 'OTH-1', summary: 'Seen 1', at: Date.parse('2027-01-15T11:00:00.000+0000') });
+  assert.strictEqual(r.items[1].at, null, 'no lastViewed in the answer: no time');
+});
+
+test('recent tickets: when Jira cannot be read, the tickets opened in VS Code are listed, newest first', async () => {
+  const h = start();
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  ui.panels.at(-1).webview._receive({ type: 'ready' });
+  await settle();
+  h.world.fail = (p, init) => (p === '/rest/api/3/search/jql' && /issueHistory/.test(JSON.parse(init.body).jql) ? new Response('{}', { status: 400 }) : null);
+  h.view.webview._receive({ type: 'recent', id: 5 });
+  await settle();
+  const r = recentReplies(h, 'recentResults').at(-1);
+  assert.strictEqual(r.id, 5); assert.strictEqual(r.fallback, true);
+  assert.deepStrictEqual(r.items.map((i) => i.key), ['DEMO-1']);
+  assert.ok(Number.isFinite(r.items[0].at));
+  h.view.webview._receive({ type: 'recent', id: 'x' }); await settle();
+  assert.strictEqual(recentReplies(h, 'recentResults').length, 1, 'a bad id: no reply');
+});
+
+test('recent pages: the recentlyViewedContent CQL, in the order returned; a failure falls back to an empty list', async () => {
+  const h = start({ confluence: true, world: { recentPages: [chit('7001', { title: 'Newest' }), chit('7002')] } });
+  await settle();
+  h.view.webview._receive({ type: 'confRecent', id: 3 }); await settle();
+  const call = wikiCalls(h).filter((c) => c.url.includes('/rest/api/search') && /^id in/.test(cqlOf(c))).at(-1);
+  assert.strictEqual(cqlOf(call), 'id in recentlyViewedContent(10) AND type = page');
+  assert.strictEqual(new URL(call.url).searchParams.get('limit'), '10');
+  const [r] = recentReplies(h, 'confRecentResults');
+  assert.deepStrictEqual(r, { type: 'confRecentResults', id: 3, items: [{ id: '7001', title: 'Newest', spaceKey: 'DEMO', at: null }, { id: '7002', title: 'Page 7002', spaceKey: 'DEMO', at: null }] });
+  h.world.wikiFail = (p) => (p === '/rest/api/search' ? new Response('{}', { status: 400 }) : null);
+  h.view.webview._receive({ type: 'confRecent', id: 4 }); await settle();
+  assert.deepStrictEqual(recentReplies(h, 'confRecentResults').at(-1), { type: 'confRecentResults', id: 4, items: [], fallback: true });
 });

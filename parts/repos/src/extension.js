@@ -24,6 +24,7 @@ const { createBranchStore } = require('./branchStore.js');
 const { createPageFiles } = require('./pageFiles.js');
 const { createPermissionsPanels } = require('./permissionsPanel.js');
 const D = require('./deleting.js');
+const { createDeleteBox } = require('./deleteBox.js');
 
 let state = null;
 
@@ -170,8 +171,15 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
 
   tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []), repoState: (dir) => D.repoState(dir, run) });
   const gfs = new GannetFs({ vscode, clientFor, accounts });
-  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost });
+  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost, run });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
+  const deleteBox = createDeleteBox({
+    run, home, keep: [__dirname, process.execPath], remove: removePath,
+    workspaces: () => workspaces.list(),
+    remote: () => (vscode.env.remoteName ? os.hostname() : null),
+    post: (box) => sidebar.post({ type: 'deleteBox', box }),
+  });
+  sidebar.deleteBox = deleteBox;
   if (out) context.subscriptions.push(out);
   state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar, panels };
 
@@ -343,36 +351,32 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   }
 
   // Delete… on a workspace's tree, or on a workspace directory itself (Sean, 2026-12-01: "on each node, we can add
-  // delete that deletes the folder/file"). Always asked first, in VS Code's modal, which says whether it goes to the
-  // Trash or for good (a remote window has no trash), and names any repo inside with work on no remote. Refused
-  // outside the listed directories, on the home folder or one holding it, and on one holding this VS Code.
-  async function deletePath(arg) {
-    const p = arg && typeof arg.path === 'string' ? path.resolve(arg.path) : null;
-    const no = D.refusal(p, { workspaces: workspaces.list(), home, keep: [__dirname, process.execPath] });
-    if (no) { vscode.window.showErrorMessage(`Repos: can't delete: ${no}.`); return; }
-    const st = fs.lstatSync(p);
-    const isLink = st.isSymbolicLink(), isDir = st.isDirectory();
-    const repos = isDir && !isLink ? await Promise.all(D.reposUnder(p).map((r) => D.repoState(r, run))) : [];
-    const size = isLink ? null : D.sizeOf(p);
-    const remote = vscode.env.remoteName ? os.hostname() : null;
-    const isWorkspace = workspaces.list().some((w) => path.resolve(w) === p);
-    const { title, detail } = D.confirmText(p, { home, remote, isDir, isLink, size, repos, workspace: isWorkspace });
-    const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, 'Delete');
-    if (pick !== 'Delete') return;
+  // delete that deletes the folder/file"). It asks in a box in the Repos view, right under the line it is about (Sean,
+  // 2026-12-02; deleteBox.js), which says whether it goes to the Trash or for good (a remote window has no trash) and
+  // names the repos inside with work on no remote as git answers. `arg`: a row's context, { nodeId } (its bin, or a
+  // right-click's), or { path } (a workspace's line, w:<path> as the page names it). Refused outside the listed
+  // directories, on the home folder or one holding it, and on one holding this VS Code: the box says so.
+  function deletePath(arg) {
+    const node = arg && arg.nodeId ? sidebar.resolve(arg) : arg;
+    const p = node && typeof node.path === 'string' ? node.path : null;
+    if (!p) { vscode.window.showErrorMessage("Repos: can't delete: not a path."); return; }   // no line to put a box under
+    deleteBox.open({ path: p, at: arg.nodeId || 'w:' + p });
+  }
+
+  // Delete, from the box: to the Trash, or for good on a remote host, as the box said. Throws what went wrong, for the
+  // box to say; then what Repos kept about it goes with it.
+  async function removePath(p, { forGood, workspace }) {
+    if (forGood) await fs.promises.rm(p, { recursive: true, force: false });
+    else await vscode.workspace.fs.delete(vscode.Uri.file(p), { recursive: true, useTrash: true });
     try {
-      if (remote) fs.rmSync(p, { recursive: true, force: false });   // no trash on a remote host: gone for good, as the box said
-      else await vscode.workspace.fs.delete(vscode.Uri.file(p), { recursive: true, useTrash: true });
-    } catch (e) {
-      vscode.window.showErrorMessage(`Repos: could not delete ${W.tilde(p, home)}: ${e.message}`);
-      return;
-    }
-    // what Repos kept about it goes with it: the list's entry, records of new folders, checkouts
-    if (isWorkspace) await workspaces.remove(p);
-    for (const r of newFolders.list()) if (D.within(path.resolve(r.path), p)) await newFolders.forget(r.path);
-    await local.forgetMissing();
-    // the window's folders that were in it go too, last first so the indexes hold
-    const gone = (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file' && D.within(path.resolve(f.uri.fsPath), p));
-    for (const f of gone.reverse()) vscode.workspace.updateWorkspaceFolders(f.index, 1);
+      // the list's entry, records of new folders, checkouts
+      if (workspace) await workspaces.remove(p);
+      for (const r of newFolders.list()) if (D.within(path.resolve(r.path), p)) await newFolders.forget(r.path);
+      await local.forgetMissing();
+      // the window's folders that were in it go too, last first so the indexes hold
+      const gone = (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file' && D.within(path.resolve(f.uri.fsPath), p));
+      for (const f of gone.reverse()) vscode.workspace.updateWorkspaceFolders(f.index, 1);
+    } catch (e) { log(e); }
     refreshAll();
   }
 
@@ -515,7 +519,8 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   })();
 }
 
-const NODE_COMMANDS = new Set(['gannet.delete', 'gannet.checkout', 'gannet.checkoutTo', 'gannet.openOnGitHub', 'gannet.revealLocal', 'gannet.addToWorkspace', 'gannet.pushAs', 'gannet.hideAccount', 'gannet.hideOwner', 'gannet.signIn', 'gannet.moveNewFolder', 'gannet.forgetNewFolder', 'gannet.showOwner', 'gannet.showAccount', 'gannet.addToRecent', 'gannet.removeFromRecent']);
+// gannet.delete is not here: it names the row itself, for its box to go under it
+const NODE_COMMANDS = new Set(['gannet.checkout', 'gannet.checkoutTo', 'gannet.openOnGitHub', 'gannet.revealLocal', 'gannet.addToWorkspace', 'gannet.pushAs', 'gannet.hideAccount', 'gannet.hideOwner', 'gannet.signIn', 'gannet.moveNewFolder', 'gannet.forgetNewFolder', 'gannet.showOwner', 'gannet.showAccount', 'gannet.addToRecent', 'gannet.removeFromRecent']);
 
 function activate(context) { return activateWith(context); }
 

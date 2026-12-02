@@ -63,7 +63,7 @@ assert.deepStrictEqual($$('.tab .k').map((k) => [k.tagName, k.className]), [['SP
 const css = [...d.querySelectorAll('style')].map((x) => x.textContent).join('\n');
 assert(/\.k\.glyph\.claude \{[^}]*claude\.svg[^}]*background-color: #D97757/.test(css), 'claude glyph is orange on transparent');
 assert(/\.k\.glyph\.codex \{[^}]*blossom\.svg[^}]*background-color: currentColor/.test(css), 'chatgpt glyph follows the text colour');
-assert.strictEqual($$('img').length, 0, 'no marketplace images when glyphs exist');
+assert.strictEqual($$('img:not(.wi)').length, 0, 'no marketplace images when glyphs exist');   // .wi: a working line's own (syncWork)
 
 ev('a', { kind: 'status', text: 'ready' }); ev('b', { kind: 'status', text: 'idle' });
 ev('a', { kind: 'user', text: 'hello a' }); ev('a', { kind: 'delta', text: 'par' }); ev('a', { kind: 'delta', text: 'tial' });
@@ -1010,6 +1010,34 @@ window.close();
   p3.w.close();
 }
 
+// ---- a company's mark in place of Claude's shows on a Claude tab only while the tab is on the gateway (Sean,
+// 2026-12-01: "show the [company's] icon only on gw mode"): in the tab strip, a tab off it shows Claude's own, its glyph (in its
+// orange), else its image, else its letter; a tab's badge follows it on and off the gateway; every other badge keeps
+// the mark
+{
+  const MARK = 'vscode-resource://host/mark.svg', FG = 'var(--vscode-foreground)';
+  const pm = page({ claude: { glyph: MARK, tint: FG, vendor: { glyph: ICONS.claude.glyph, image: ICONS.claude.image } }, codex: ICONS.codex });
+  const css = [...pm.d.querySelectorAll('style')].map((x) => x.textContent).join('\n');
+  assert(/\.k\.glyph\.claude \{[^}]*mark\.svg[^}]*background-color: var\(--vscode-foreground\)/.test(css), 'the mark, in the theme\'s text colour');
+  assert(/\.k\.glyph\.claude\.vendor \{[^}]*claude\.svg[^}]*background-color: #D97757/.test(css), 'Claude\'s own glyph, in its orange');
+  const strip = (tabs) => { pm.host({ type: 'tabs', tabs: tabs.map(([id, kind, gateway]) => tab({ id, kind, title: id, gateway })), active: tabs[0][0] }); return pm.$$('.tab .k').map((k) => k.className); };
+  assert.deepStrictEqual(strip([['g', 'claude', true], ['s', 'claude', false], ['x', 'codex', false]]), ['k glyph claude', 'k glyph claude vendor', 'k glyph codex'],
+    'on the gateway, the mark; off it, Claude\'s own; Codex, its own');
+  assert.deepStrictEqual(strip([['g', 'claude', true], ['s', 'claude', true]]), ['k glyph claude', 'k glyph claude'], 'put on the gateway: the mark');
+  assert.deepStrictEqual(strip([['g', 'claude', false], ['s', 'claude', true]]), ['k glyph claude vendor', 'k glyph claude'], 'and taken off it: Claude\'s own');
+  assert.deepStrictEqual(pm.$$('#empty .k').map((k) => k.className), ['k glyph claude', 'k glyph codex'], 'a new tab\'s buttons keep the mark');
+  pm.w.close();
+  // Claude Code with only its image: the image; no Claude Code: the letter, not the mark
+  const pi = page({ claude: { glyph: MARK, tint: FG, vendor: { image: ICONS.claude.image } }, codex: ICONS.codex });
+  pi.host({ type: 'tabs', tabs: [tab({ id: 's', kind: 'claude', title: 's' })], active: 's' });
+  assert.deepStrictEqual(pi.$$('.tab .k').map((k) => [k.tagName, k.getAttribute('src')]), [['IMG', ICONS.claude.image]]);
+  pi.w.close();
+  const pn = page({ claude: { glyph: MARK, tint: FG, vendor: {} }, codex: ICONS.codex });
+  pn.host({ type: 'tabs', tabs: [tab({ id: 's', kind: 'claude', title: 's' }), tab({ id: 'g', kind: 'claude', title: 'g', gateway: true })], active: 's' });
+  assert.deepStrictEqual(pn.$$('.tab .k').map((k) => [k.className, k.textContent]), [['k claude', 'C'], ['k glyph claude', '']]);
+  pn.w.close();
+}
+
 // ---- a double-click on a tab's name asks the host to rename it; it does not switch tabs or close anything
 {
   const p3 = page(ICONS); p3.out.length = 0;
@@ -1037,7 +1065,7 @@ window.close();
   p2.host({ type: 'meter', meter: { backendLabel: evil, backendTitle: evil, level: 'ok', action: 'refresh', lines: [evil], segments: [{ text: evil, level: 'ok', title: evil }] } });
   p2.$('#t-model').click(); p2.d.body.click(); p2.$('#t-mode').click(); p2.d.body.click(); p2.$('#t-slash').click();
   assert.strictEqual(p2.w.pwned, undefined, 'text from the host is never parsed as markup');
-  assert.strictEqual(p2.$$('img').length, 0); assert.strictEqual(p2.$$('script').length, 1, 'only the page script itself');
+  assert.deepStrictEqual(p2.$$('img').map((i) => i.className), ['wi'], 'no image but the working line\'s own'); assert.strictEqual(p2.$$('script').length, 1, 'only the page script itself');
   assert.strictEqual(p2.$('.tab .t').textContent, evil, 'it is shown as the text it is');
   const k = p2.d.querySelector('.tab .k');
   assert.deepStrictEqual([k.tagName, k.textContent], ['SPAN', 'C'], 'letters when the vendor icon is absent');
@@ -1138,6 +1166,74 @@ window.close();
   assert.deepStrictEqual(foot(), ['work', 'Working…', '2s · 1 in the background'], 'a turn says it is working, and counts what runs beside it');
   tabs6({ background: [] }); assert.strictEqual(foot(), null, 'all done: nothing');
   assert.strictEqual(tabEl().classList.contains('bg'), false);
+
+  // the tab's topic: after what it is doing, dimmed, cut short first when the pane is narrow; the whole of it in the tooltip
+  {
+    const topicEl = () => p6.$$('.pane')[0].querySelector('.work .topic');
+    const order = () => [...p6.$$('.pane')[0].querySelector('.work').children].map((n) => n.className);
+    tabs6({ busy: true, busySince: Date.now() - 239000, topic: 'secret check in tool output' });
+    e6({ kind: 'tool_start', name: 'Agent' });
+    assert.deepStrictEqual(foot(), ['work', 'Running Agent…', '3m 59s'], 'what it does and how long are as they were');
+    assert.deepStrictEqual(order(), ['sp', 'wi', 'what', 'topic', 'for'], 'between the two');
+    assert.deepStrictEqual([topicEl().hidden, topicEl().textContent, topicEl().title], [false, 'secret check in tool output', 'secret check in tool output']);
+    const css = p6.d.querySelector('style').textContent;
+    const rule = (css.match(/\.work \.topic \{[^}]*\}/) || [''])[0];
+    for (const want of ['overflow: hidden', 'text-overflow: ellipsis', 'white-space: nowrap', 'min-width: 0', 'descriptionForeground']) assert(rule.includes(want), want + ' in ' + rule);
+    // a prompt waiting on the user: still said
+    e6({ kind: 'permission', id: 'p9', tool: 'Bash', input: {} });
+    assert.deepStrictEqual([foot()[1], topicEl().hidden, topicEl().textContent], ['Waiting for your answer', false, 'secret check in tool output']);
+    p6.$$('.pane')[0].querySelector('.perm button').click();
+    // a new topic as the tab is redrawn
+    tabs6({ busy: true, busySince: Date.now(), topic: 'acme login flow' });
+    assert.deepStrictEqual([topicEl().hidden, topicEl().textContent], [false, 'acme login flow']);
+    // none: nothing
+    tabs6({ busy: true, busySince: Date.now(), topic: '' }); assert.strictEqual(topicEl().hidden, true);
+    // between turns, the background line is as it was
+    tabs6({ background: [run], topic: 'acme login flow' });
+    assert.deepStrictEqual([foot()[1], topicEl().hidden], ['In the background: Run the gate live and upload', true]);
+    tabs6({ topic: 'acme login flow' }); assert.strictEqual(foot(), null, 'idle: no line at all');
+  }
+
+  // in place of the spinner while a turn runs, the moving icon the host names for the tab, as its editor tab shows it
+  // (Sean, 2026-12-02: "do not show ... the spinner, replace with the animated claude or [company's] icons"): the light
+  // or dark file, as the theme is; the spinner where none is named, where it won't load, and for a turn waiting on the user
+  {
+    const work = () => p6.$$('.pane')[0].querySelector('.work'), ring = () => work().querySelector('.sp'), icon = () => work().querySelector('img.wi');
+    const shows = () => [ring().hidden, icon().hidden, icon().getAttribute('src') || ''];
+    const MOVING = { light: 'vscode-resource://host/w/light.svg', dark: 'vscode-resource://host/w/dark.svg' };
+    tabs6({ busy: true, busySince: Date.now(), workIcon: MOVING });
+    assert.deepStrictEqual(shows(), [true, false, MOVING.dark], 'a dark theme: the dark file, and no spinner');
+    assert.strictEqual(icon().alt, '', 'nothing to read in it');
+    p6.d.body.classList.add('vscode-light');
+    tabs6({ busy: true, busySince: Date.now(), workIcon: MOVING });
+    assert.deepStrictEqual(shows(), [true, false, MOVING.light], 'a light theme: the light one');
+    p6.d.body.classList.remove('vscode-light');
+    tabs6({ busy: true, busySince: Date.now(), workIcon: MOVING });
+    // waiting on the user: the red ring, as before
+    e6({ kind: 'permission', id: 'p10', tool: 'Bash', input: {} });
+    assert.deepStrictEqual(shows().slice(0, 2), [false, true], 'waiting on the user: the ring');
+    p6.$$('.pane')[0].querySelector('.perm button').click();
+    tabs6({ busy: true, busySince: Date.now(), workIcon: MOVING });
+    assert.deepStrictEqual(shows().slice(0, 2), [true, false], 'answered: the icon again');
+    // none named (a Codex tab, no Claude Code): the spinner
+    tabs6({ busy: true, busySince: Date.now(), workIcon: null });
+    assert.deepStrictEqual(shows().slice(0, 2), [false, true], 'none: the spinner');
+    // a file that won't load: the spinner, and it isn't tried again; a new one is
+    tabs6({ busy: true, busySince: Date.now(), workIcon: MOVING });
+    icon().dispatchEvent(new p6.w.Event('error'));
+    assert.deepStrictEqual(shows().slice(0, 2), [false, true], 'broken: the spinner');
+    tabs6({ busy: true, busySince: Date.now(), workIcon: MOVING });
+    assert.deepStrictEqual(shows().slice(0, 2), [false, true], 'still, the next time the line is drawn');
+    const NEXT = { light: 'vscode-resource://host/w2/light.svg', dark: 'vscode-resource://host/w2/dark.svg' };
+    tabs6({ busy: true, busySince: Date.now(), workIcon: NEXT });
+    assert.deepStrictEqual(shows(), [true, false, NEXT.dark], 'a new file is tried');
+    const css = p6.d.querySelector('style').textContent;
+    assert((css.match(/\.work \.wi \{[^}]*\}/) || [''])[0].includes('width: 14px'), 'the size of the spinner it stands in for');
+    // between turns, tasks in the background: the quiet spinner, as before
+    tabs6({ background: [run], workIcon: NEXT });
+    assert.deepStrictEqual(shows().slice(0, 2), [false, true], 'background tasks: the quiet spinner');
+    tabs6({});
+  }
 
   // a Codex turn's sub-agents: lines in the transcript for each start and end, and a count at the foot, each by name in its tooltip
   tabs6({}, { busy: true, busySince: Date.now() - 5000, subagents: { working: 2, finished: 1, interrupted: 0, list: [{ name: 'desk_audio', state: 'working', reports: 1 }, { name: 'desk_local', state: 'working', reports: 0 }, { name: 'desk_speech', state: 'finished', reports: 2 }] } });

@@ -461,6 +461,16 @@ test('Confluence pages: listed under their heading with textContent; a click pos
   assert.strictEqual(x.d.querySelector('.pages-section').hidden, true, 'a render without pages removes the list');
 });
 
+test('the Ask footer is pinned to the bottom of the tab, with no rule above it (Sean, 2026-12-01)', () => {
+  for (const f of ['ticket.css', 'page.css']) {
+    const rule = (read(f).match(/^\.footer \{[^}]*\}/m) || [''])[0];
+    assert.match(rule, /position: sticky/, f);
+    assert.match(rule, /bottom: 0/, f);
+    assert.match(rule, /background:/, f + ': opaque, so the page does not show through');
+    assert.doesNotMatch(rule, /border-top/, f);
+  }
+});
+
 test('open chat: the footer shows only with chat: true, clicks post openChat, notes show as text and clear on the next render', () => {
   const x = page();
   x.send(render());
@@ -468,7 +478,10 @@ test('open chat: the footer shows only with chat: true, clicks post openChat, no
   x.send(render({ chat: true }));
   const foot = x.d.querySelector('.footer');
   assert.strictEqual(foot.hidden, false);
-  assert.strictEqual(foot.textContent, 'Open chat');
+  assert.strictEqual(foot.querySelector('a').textContent, 'Ask');
+  // Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip"
+  assert.strictEqual(foot.querySelector('a').title, "Open this ticket's Claude chat and ask for the latest");
+  assert.ok(foot.contains(foot.ownerDocument.querySelector('.chatnote')), 'the note is in the pinned footer');
   x.click(foot.querySelector('a'));
   assert.deepStrictEqual(x.of('openChat'), [{ type: 'openChat' }]);
   assert.strictEqual(x.d.querySelector('.chatnote').hidden, true);

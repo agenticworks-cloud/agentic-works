@@ -61,6 +61,7 @@ class ClaudeAgent {
     this.queue = new AsyncQueue();
     this.query = null;
     this.alive = false;              // the process is up, between turns too (running is a turn in progress)
+    this.ended = false;              // the run is over (the process ended, or never started): it reads no more messages
     this.sessionId = opts.resume || null;
     this.running = false;
     this.pending = 0;                // messages sent and not yet answered
@@ -78,7 +79,7 @@ class ClaudeAgent {
   async _run() {
     let sdk;
     try { sdk = await import('@anthropic-ai/claude-agent-sdk'); }
-    catch (err) { this.emit({ kind: 'error', text: 'Claude Agent SDK not installed: ' + err.message + '. Run `make deps` in /git/perch.' }); return; }
+    catch (err) { this.ended = true; this.emit({ kind: 'error', text: 'Claude Agent SDK not installed: ' + err.message + '. Run `make deps` in /git/perch.' }); return; }
 
     // Claude Code's word on whether a turn is running (session_state_changed, read by _state) is only sent to a host
     // that asks for it. Without the flag the SDK has the CLI send it marked host-only, and swallows it.
@@ -92,20 +93,16 @@ class ClaudeAgent {
       const target = await resolveGatewayTarget(this.opts.gateway, { onProbed: (baseUrl) => this.emit({ kind: 'gatewayResolved', baseUrl }) });
       if (this.abort.signal.aborted) { this.emit({ kind: 'busy', busy: false }); return; }   // the tab closed while the addresses were asked
       try { this.relay = new Relay({ target, onCall: (c) => this.emit(Object.assign({ kind: 'relay' }, c)), onRefused: (r) => this.emit(Object.assign({ kind: 'gatewayRefused' }, r)) }); await this.relay.start(); env.ANTHROPIC_BASE_URL = this.relay.url(); }
-      catch (err) { this.emit({ kind: 'error', text: 'the gateway relay could not start: ' + String(err && err.message || err) }); this.emit({ kind: 'busy', busy: false }); return; }
+      catch (err) { this.ended = true; this.emit({ kind: 'error', text: 'the gateway relay could not start: ' + String(err && err.message || err) }); this.emit({ kind: 'busy', busy: false }); return; }
     }
+    const settings = launchSettings(this.opts, env.ANTHROPIC_BASE_URL);
     const options = {
       cwd: this.opts.cwd,
       permissionMode: this.opts.permissionMode || 'default',
       includePartialMessages: true,
       abortController: this.abort,
       env,
-      // Settings are applied over ~/.claude/settings.json, so they decide the backend whatever the machine pins there.
-      // Gateway: this process's own gateway variables. Otherwise (subscription / API / Bedrock): clear a pinned gateway
-      // so the tab is truly on the chosen backend, not the gateway the machine sets for every Claude Code.
-      ...(this.opts.gateway ? { settings: gatewaySettings(this.opts.env, env.ANTHROPIC_BASE_URL) }
-        : this.opts.offGateway ? { settings: offGatewaySettings(this.opts.offGateway.bedrock, process.env, this.opts.offGateway.aws) }
-        : this.opts.backend ? { settings: ownBackendSettings(this.opts.backend.bedrock, process.env, this.opts.backend.aws) } : {}),
+      ...(settings ? { settings } : {}),
       stderr: (d) => this.emit({ kind: 'stderr', text: String(d) }),
       canUseTool: (toolName, input, o) => this._ask(toolName, input, o || {}),
     };
@@ -132,7 +129,7 @@ class ClaudeAgent {
     } catch (err) {
       if (!this.abort.signal.aborted) this.emit({ kind: 'error', text: String(err && err.message || err) });
     } finally {
-      this.alive = false; this.running = false; this.pending = 0; this._settle();
+      this.alive = false; this.ended = true; this.running = false; this.pending = 0; this._settle();
       this.replaced.clear();   // no result can come now: the values found are dropped
       if (this.relay) { this.relay.stop(); this.relay = null; }
       this.emit({ kind: 'busy', busy: false });
@@ -669,4 +666,28 @@ function secretHooks(agent) {
   };
 }
 
-module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget, personOnly, secretHooks };
+/**
+ * The settings a tab's Claude Code is given for its backend, or null for none. They are applied over ~/.claude/settings.json,
+ * so they decide the backend whatever the machine pins there. Gateway: the process's own gateway variables, with `baseUrl`
+ * (the relay, or the gateway itself) as its address. Otherwise (subscription / API / Bedrock): clear a pinned gateway so
+ * the tab is truly on the chosen backend, not the gateway the machine sets for every Claude Code.
+ */
+function launchSettings(opts, baseUrl) {
+  return opts.gateway ? gatewaySettings(opts.env, baseUrl)
+    : opts.offGateway ? offGatewaySettings(opts.offGateway.bedrock, process.env, opts.offGateway.aws)
+    : opts.backend ? ownBackendSettings(opts.backend.bedrock, process.env, opts.backend.aws) : null;
+}
+
+/**
+ * A headless `claude -p` beside a tab (its topic): the environment and settings the tab's process is given, from the
+ * options a ClaudeAgent is made with. A gateway tab's run goes to `baseUrl`, the gateway's address, not through the relay,
+ * which would count its answer as the tab's.
+ * @returns {{ env: Record<string,string>, settings: object|null }}
+ */
+function headlessLaunch(opts, baseUrl) {
+  const env = Object.assign({}, process.env, opts.env || {});
+  if (opts.gateway && baseUrl) env.ANTHROPIC_BASE_URL = baseUrl;
+  return { env, settings: launchSettings(opts, opts.gateway ? baseUrl : undefined) };
+}
+
+module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget, personOnly, secretHooks, launchSettings, headlessLaunch };

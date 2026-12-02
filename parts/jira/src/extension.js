@@ -14,6 +14,7 @@ const { createMirror } = require('./mirror');
 const { createWriter } = require('./writes');
 const { createTickets, KEY_RE } = require('./ticket');
 const { createAtlassianView } = require('./atlassian');
+const { createFrontSignal } = require('./front');
 const { Sidebar } = require('./sidebar');
 const { createPoller } = require('./poller');
 const { createConfluenceSide } = require('./confluenceSide');
@@ -40,6 +41,7 @@ const LEGACY_PROJECTS = 'jay.lastProjects';   // the list as an older jay kept i
 const PATTERNS = require('../package.json').contributes.configuration.properties['jira.quarter.patterns'].default;
 const WRITES = ['saveText', 'addComment', 'editComment', 'setField', 'transition'];
 const SEARCH_MAX = 20;
+const RECENT_MAX = 10;   // the drop-down under the search boxes
 const COLUMN_NAMES = ['key', 'summary', 'assignee', 'status', 'type', 'priority', 'due', 'labels', 'estimate'];
 const DEFAULT_COLUMNS = ['key', 'summary', 'status'];
 const FILE_CHECK_MS = 30000;   // how often a token file that jay is signed out because of is stat'ed, whatever the watcher says
@@ -176,15 +178,17 @@ function activate(context, deps = {}) {
   const loader = createLoader({ api: apiRef, cacheDir: path.join(jayDir, 'cache'), now, fields: WITH_DESCRIPTION });
   const mirror = createMirror({ dir: jayDir, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k) });
   const periods = createPeriods({ api: apiRef, store, cfg, now });
-  const tickets = createTickets({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
+  // one perch.frontChanged for what the ticket tabs, the Atlassian view and the page tabs change in one tick
+  const frontChanged = createFrontSignal(vscode);
+  const tickets = createTickets({ frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
     getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, keepFile: (k) => atlassian.keeps(k),
     // Confluence is created below; these reach it lazily (design 102, "In Jira tickets")
     confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u) });
   // jira.ticketView: the one way a click in the sidebar opens a ticket (design 101, "Which view opens a ticket")
-  const atlassian = createAtlassianView({ vscode, tickets, mirror, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
+  const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
   // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
-  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused,
+  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused, frontChanged,
     timers: deps.timers, log, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q) });
 
@@ -624,6 +628,23 @@ function activate(context, deps = {}) {
     }
   }
 
+  /** The tickets Sean viewed last, anywhere (Jira's own history). If Jira can't say, the ones opened in VS Code, from jay's own record. */
+  async function recentJira(m) {
+    if (typeof m.id !== 'number') return;
+    const { id } = m;
+    try {
+      if (!s.api) throw new Error('signed out');
+      const found = await s.api.search('issuekey in issueHistory() ORDER BY lastViewed DESC', { fields: 'summary,lastViewed', max: RECENT_MAX });
+      const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
+      sidebar.reply({ type: 'recentResults', id, items: found.slice(0, RECENT_MAX).map((i) => ({ key: i.key, summary: i.summary, at: ms(i.lastViewed) })) });
+    } catch (e) {
+      const index = s.view ? s.view.index : new Map();
+      const mine = s.events ? s.events.recent(RECENT_MAX) : [];
+      sidebar.reply({ type: 'recentResults', id, fallback: true,
+        items: mine.map(({ key, at }) => { const i = index.get(key); return { key, summary: i ? i.summary : '', at }; }) });
+    }
+  }
+
   /** A project in the list; before this sign-in's list has come, also one remembered from the last, or the current one. */
   const knownProject = (key) => typeof key === 'string' && (s.projects.some((p) => p.key === key)
     || (!s.projectsLoaded && ((s.remembered && lastProjects().some((p) => p.key === key)) || key === store.get('jay.project'))));
@@ -641,6 +662,7 @@ function activate(context, deps = {}) {
       return;
     }
     if (m.type === 'search') { searchJira(m); return; }
+    if (m.type === 'recent') { recentJira(m); return; }
     if (m.type === 'setMode') { if (MODES.has(m.mode)) { store.update('jay.mode', m.mode); s.fresh = false; switchView(); } return; }
     if (m.type === 'setProject') { if (knownProject(m.key)) { store.update('jay.project', m.key); store.update('jay.recentProjects', [m.key, ...recentProjects().filter((k) => k !== m.key)].slice(0, 5)); switchView(); } return; }
     // setQuarter is the older name of setPeriod; either is checked against the picker's current choices
@@ -724,7 +746,7 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('jay.focusSearch', () => sidebar.focusSearch()),
     // after jay saw the Atlassian page fail and routed clicks to its own view: Sean signed in again there (design 101)
     vscode.commands.registerCommand('jay.useAtlassianView', () => atlassian.useAgain()),
-    vscode.commands.registerCommand('jay.activeIssueFile', () => (cfg('agentFiles', true) === false ? null : atlassian.frontFile() || tickets.frontFile())),
+    vscode.commands.registerCommand('jay.activeIssueFile', () => (cfg('agentFiles', true) === false ? tickets.noFile('agent files off') : atlassian.frontFile() || tickets.frontFile())),
     // for other extensions (perch): open a ticket as a sidebar click does; the project keys loaded for this sign-in
     vscode.commands.registerCommand('jay.openTicket', async (key) => {
       const k = typeof key === 'string' ? key.trim().toUpperCase() : '';
