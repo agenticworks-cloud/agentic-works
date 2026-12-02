@@ -38,6 +38,9 @@ work merges. If a decision changes during the build, change the design in the sa
 - The program lets everything through when it cannot run, and says so when it could not check an output.
 - Nothing is installed on Windows (`process.platform === 'win32'`); a tab's own hooks run everywhere.
 - Every new `test/*.test.js` is added to `test:offline` in `parts/agents/package.json`.
+- No test and no live check writes the real `~/.claude/settings.json` or `~/.local/share/perch/secret-check/`: a test
+  that activates the extension sets `HOME` to a temp folder (and unsets `CLAUDE_CONFIG_DIR`) before the first
+  activation, for its whole run; the live checks pass settings through the SDK, never through the user's file.
 - Verification: in `parts/agents`, `npm run -s check` and `npm run -s test:offline`; at the root, `make test`.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
@@ -384,6 +387,8 @@ assert.strictEqual(versionOf(tr), '2.1.333');
   - `FILES = ['secretHook.js', 'toolSecrets.js', 'secretCheck.js']`
   - `paths(env = process.env) -> { dir, file }`: `dir` = `<home>/.local/share/perch/secret-check`; `file` = `$CLAUDE_CONFIG_DIR/settings.json`, else `<home>/.claude/settings.json`
   - `entryCommand(node, dir) -> string`
+  - `entries(node, dir) -> { PreToolUse: [group], PostToolUse: [group], PostToolUseFailure: [group] }`: the three
+    matcher groups the test below spells out (`installEntries` appends these; Task 8 passes them to the SDK)
   - `installProgram({ dir, srcDir }) -> void`; `installEntries({ file, node, dir }) -> { ok, changed?, error? }`
   - `uninstall({ file, dir }) -> { ok, error? }`; `writeCheck(dir, data, mine: string[]) -> void` (`data`: `{ extension, enabled, ignore, commands, allowed, folders }`)
 
@@ -443,7 +448,7 @@ assert.strictEqual(fs.statSync(path.join(dir, 'check.json')).mode & 0o777, 0o600
   - `opts.toolCheck?: { config: () => CheckConfig }`. When given, `_run` sets `options.hooks = secretHooks(this)` and
     `env.PERCH_SECRET_CHECK_HOST = String(process.pid)` (Task 3 steps aside on it).
   - `secretHooks(agent) -> { PreToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [fn] }], PostToolUse: [{ hooks: [fn] }], PostToolUseFailure: [{ hooks: [fn] }] }`
-  - the event `{ kind: 'secretFound', outcome: 'withheld'|'heldBack'|'hidden'|'unhidden'|'unchecked'|'notReplaced', tool, names: string[], where: string[], hashes: string[], why?: string }` (`hashes` from `allowHashes`)
+  - the event `{ kind: 'secretFound', outcome: 'withheld'|'heldBack'|'hidden'|'unhidden'|'unchecked'|'notReplaced', tool, rules: string[], names: string[], where: string[], hashes: string[], why?: string }` (`rules`: the rule ids, each once, in first-found order, which Task 7 needs for `text.*` and **Why?**; `names` the same rules' names; `hashes` from `allowHashes`)
   - the permission event gains `reason` when `o.decisionReasonType === 'hook'` (`o.decisionReason`)
   - `agent.ccVersion` (`claude_code_version` from `init`), `agent.asked: Set<id>`, `agent.replaced: Map<id, { tool, found }>`
 
@@ -546,7 +551,7 @@ P._onMessage.call(a, { type: 'system', subtype: 'init', claude_code_version: '2.
 - Test: `parts/agents/test/host.test.js`, `parts/agents/test/page.test.js`
 
 **Interfaces:**
-- Consumes: Task 5's `secretFound` and the permission `reason`; Task 2's `text`, `maskText`, `RULES`; Task 6's `toolCheckConfig`.
+- Consumes: Task 5's `secretFound` (texts from its `rules`: `text.kept({ found: ev.rules.map((rule) => ({ rule })), tool: ev.tool })`) and the permission `reason`; Task 2's `text`, `maskText`, `RULES`; Task 6's `toolCheckConfig`.
 - Produces: note actions `secretNotSecret:<nid>` and `secretWhy:<nid>`.
 
 - [ ] **Step 1: Write the failing tests.** Host: a Claude tab's agent is made with `toolCheck` (its `config` is
@@ -574,7 +579,7 @@ P._onMessage.call(a, { type: 'system', subtype: 'init', claude_code_version: '2.
 - Modify: `parts/agents/test/harness.mjs`
 
 **Interfaces:**
-- Consumes: `ClaudeAgent` with `toolCheck`; `secretHookInstall` (`installProgram`, `entryCommand`, `writeCheck`); the SDK's `query`.
+- Consumes: `ClaudeAgent` with `toolCheck`; `secretHookInstall` (`installProgram`, `entries`, `writeCheck`); the SDK's `query`.
 
 - [ ] **Step 1: Add the checks**, model `haiku`, each in its own temp `cwd`. AWS's example key is in neither the
   source nor a prompt: the prompt has its base64 (`QUtJQUlPU0ZPRE5ON0VYQU1QTEU=`) and the command decodes it.
@@ -585,7 +590,8 @@ P._onMessage.call(a, { type: 'system', subtype: 'init', claude_code_version: '2.
   4. A tab: `gcloud secrets versions access latest --secret x`: a `permission` event whose `reason` begins
      `This reads a secret store`; answered deny.
   5. The program as a terminal gets it: the program installed in a temp folder, `query` with
-     `settings: { hooks: <the three entries> }` and no in-process hooks: the tool result is the withheld line. Then
+     `settings: { hooks: entries(process.execPath, <that folder>) }` and no in-process hooks: the tool result is the
+     withheld line. Then
      the same with `env.PERCH_SECRET_CHECK_HOST` = this process's pid: the program steps aside and the key comes
      through. If that half fails because Claude Code's process tree differs, report it as a concern: the fallback
      (checking twice) is safe.
