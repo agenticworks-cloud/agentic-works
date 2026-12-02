@@ -599,10 +599,12 @@ function valuesAndLines(found) {
  *   Claude Code passes its result on, for `_onMessage` to tell whether Claude Code took the replacement. A value over
  *   several lines counts by each of its lines too.
  * Each finding is an event of kind `secretFound`, told to the tab if it can be: the replacement, the values kept and the
- * stop never wait on it. Once Claude Code has stopped waiting (`signal`), the original output has passed on: it is said
- * not checked, and nothing is claimed. The signal is read after the check, once what Claude Code sent meanwhile has
- * been read; a cancel that comes later is not seen, and `notReplaced` remains the backstop, as the result passed on then
- * still holds a value. A hook never throws: a failure says the output could not be checked, and lets the call through.
+ * stop never wait on it. Only a replacement depends on Claude Code still waiting (`signal`): once it has stopped, the
+ * original output has passed on, so it is said not checked, and nothing is claimed. A held-back call is stopped and said
+ * so either way, as the hook's answer changes nothing the agent sees there. The signal is read after the check, once
+ * what Claude Code sent meanwhile has been read; a cancel that comes later is not seen, and `notReplaced` remains the
+ * backstop, as the result passed on then still holds a value. A hook never throws: a failure says the output could not
+ * be checked, and lets the call through.
  * @param {ClaudeAgent} agent
  */
 function secretHooks(agent) {
@@ -635,8 +637,6 @@ function secretHooks(agent) {
     // not past the size, each value once
     const c = checkOutput(tool, event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response, cfg);
     if (c.kind === 'none') return {};
-    if (signal) await polled();
-    if (signal && signal.aborted) { say('unchecked', tool, [], [], 'time'); return {}; }
     if (c.kind === 'unchecked') { say('unchecked', tool, [], [], c.why); return {}; }
     const found = c.found, withhold = c.kind === 'withhold';
     if (event !== 'PostToolUse' || !canHide(agent.ccVersion)) {
@@ -644,6 +644,9 @@ function secretHooks(agent) {
       if (withhold) await agent._stop();
       return {};
     }
+    // a replacement stands only while Claude Code still waits for it
+    if (signal) await polled();
+    if (signal && signal.aborted) { say('unchecked', tool, [], [], 'time'); return {}; }
     const answer = { hookSpecificOutput: { hookEventName: event, updatedToolOutput: c.output, additionalContext: secretText.agentKept({ found }) } };
     if (withhold) Object.assign(answer, { continue: false, stopReason: secretText.kept({ found, tool }) });
     // the test for the values, built here beside the check, so the result Claude Code passes on is read once (_onMessage)

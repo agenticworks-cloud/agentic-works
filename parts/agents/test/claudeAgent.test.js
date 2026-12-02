@@ -454,9 +454,19 @@ const refusals = (async () => {
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'u8'), 'u8', { signal: ac.signal }), {}, 'Claude Code stopped waiting: nothing claimed');
     assert.deepStrictEqual([last(seen).outcome, last(seen).why], ['unchecked', 'time']);
     assert.deepStrictEqual([a.replaced.has('u8'), stops.length], [false, 3]);
+    assert.deepStrictEqual([await h.PostToolUse[0].hooks[0](postInput(bash(`b ${RAND}`), 'u14'), 'u14', { signal: ac.signal }), last(seen).outcome, last(seen).why, a.replaced.has('u14')],
+      [{}, 'unchecked', 'time', false], 'nor hidden');
     count = seen.length;
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash('hello'), 'u12'), 'u12', { signal: ac.signal }), {});
     assert.strictEqual(seen.length, count, 'Claude Code stopped waiting, but the check found nothing: nothing to say');
+    // a held-back call (a failed call, or a Claude Code too old to take a replacement) is stopped and said so whether
+    // Claude Code still waits or not: the hook's answer changes nothing the agent sees there. Only a replacement depends
+    // on Claude Code still waiting.
+    const held = stops.length;
+    r = await h.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'h1', error: `Exit code 1\n${AKIA}` }, 'h1', { signal: ac.signal });
+    assert.deepStrictEqual([r, last(seen).outcome, stops.length], [{}, 'heldBack', held + 1], 'a failed call, Claude Code no longer waiting');
+    a.ccVersion = '2.1.300'; r = await h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'h2'), 'h2', { signal: ac.signal }); a.ccVersion = '2.1.333';
+    assert.deepStrictEqual([r, last(seen).outcome, stops.length, a.replaced.has('h2')], [{}, 'heldBack', held + 2, false], 'too old to take a replacement, Claude Code no longer waiting');
     // Claude Code stops waiting while the check runs: it says so in a message on its output, which the SDK reads line by
     // line (readline) and which comes in only when the event loop next polls for input. Here the hook is called from a
     // line read off a pipe, as the SDK calls it, and the check (its settings, read first) runs until the other end has
