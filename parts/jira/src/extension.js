@@ -40,6 +40,7 @@ const LEGACY_PROJECTS = 'jay.lastProjects';   // the list as an older jay kept i
 const PATTERNS = require('../package.json').contributes.configuration.properties['jira.quarter.patterns'].default;
 const WRITES = ['saveText', 'addComment', 'editComment', 'setField', 'transition'];
 const SEARCH_MAX = 20;
+const RECENT_MAX = 10;   // the drop-down under the search boxes
 const COLUMN_NAMES = ['key', 'summary', 'assignee', 'status', 'type', 'priority', 'due', 'labels', 'estimate'];
 const DEFAULT_COLUMNS = ['key', 'summary', 'status'];
 const FILE_CHECK_MS = 30000;   // how often a token file that jay is signed out because of is stat'ed, whatever the watcher says
@@ -624,6 +625,23 @@ function activate(context, deps = {}) {
     }
   }
 
+  /** The tickets Sean viewed last, anywhere (Jira's own history). If Jira can't say, the ones opened in VS Code, from jay's own record. */
+  async function recentJira(m) {
+    if (typeof m.id !== 'number') return;
+    const { id } = m;
+    try {
+      if (!s.api) throw new Error('signed out');
+      const found = await s.api.search('issuekey in issueHistory() ORDER BY lastViewed DESC', { fields: 'summary,issuetype,lastViewed', max: RECENT_MAX });
+      const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
+      sidebar.reply({ type: 'recentResults', id, items: found.slice(0, RECENT_MAX).map((i) => ({ key: i.key, summary: i.summary, type: i.type || null, at: ms(i.lastViewed) })) });
+    } catch (e) {
+      const index = s.view ? s.view.index : new Map();
+      const mine = s.events ? s.events.recent(RECENT_MAX) : [];
+      sidebar.reply({ type: 'recentResults', id, fallback: true,
+        items: mine.map(({ key, at }) => { const i = index.get(key); return { key, summary: i ? i.summary : '', type: (i && i.type) || null, at }; }) });
+    }
+  }
+
   /** A project in the list; before this sign-in's list has come, also one remembered from the last, or the current one. */
   const knownProject = (key) => typeof key === 'string' && (s.projects.some((p) => p.key === key)
     || (!s.projectsLoaded && ((s.remembered && lastProjects().some((p) => p.key === key)) || key === store.get('jay.project'))));
@@ -641,6 +659,7 @@ function activate(context, deps = {}) {
       return;
     }
     if (m.type === 'search') { searchJira(m); return; }
+    if (m.type === 'recent') { recentJira(m); return; }
     if (m.type === 'setMode') { if (MODES.has(m.mode)) { store.update('jay.mode', m.mode); s.fresh = false; switchView(); } return; }
     if (m.type === 'setProject') { if (knownProject(m.key)) { store.update('jay.project', m.key); store.update('jay.recentProjects', [m.key, ...recentProjects().filter((k) => k !== m.key)].slice(0, 5)); switchView(); } return; }
     // setQuarter is the older name of setPeriod; either is checked against the picker's current choices

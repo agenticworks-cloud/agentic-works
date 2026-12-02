@@ -16,7 +16,7 @@ function issueOf(raw, withDescription = true) {
     priority: f.priority ? { id: f.priority.id, name: f.priority.name } : null,
     estimate: (f.timetracking && f.timetracking.originalEstimate) || null,
     duedate: f.duedate || null, labels: f.labels || [], parentKey: f.parent ? f.parent.key : null,
-    created: f.created, updated: f.updated, description: withDescription ? f.description || null : undefined,
+    created: f.created, updated: f.updated, lastViewed: f.lastViewed || null, description: withDescription ? f.description || null : undefined,
   };
 }
 const commentOf = (c) => ({ id: c.id, author: person(c.author), created: c.created, updated: c.updated, body: c.body });

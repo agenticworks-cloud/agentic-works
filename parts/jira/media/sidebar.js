@@ -162,7 +162,8 @@
   const periodNote = el('div', 'period-note'); periodNote.hidden = true;
   const PERIOD_LABELS = { quarter: 'Quarter', sprint: 'Sprint', fixVersion: 'Fix version' };
   const searchBox = el('input', 'search'); searchBox.type = 'text'; searchBox.placeholder = 'Search key or title'; searchBox.setAttribute('aria-label', 'Search key or title');
-  controls.append(searchBox, projectBox.el, quarterSel, periodNote);
+  const searchWrap = el('div', 'search-wrap'); searchWrap.append(searchBox);   // the Recent drop-down hangs under the box
+  controls.append(searchWrap, projectBox.el, quarterSel, periodNote);
 
   const tree = el('div', 'tree'); tree.setAttribute('role', 'tree');
   d.body.append(account, error, signin, form, note, connLink, controls, tree);
@@ -380,7 +381,8 @@
   const confSearchBox = el('input', 'search conf-search'); confSearchBox.type = 'text'; confSearchBox.placeholder = 'Search pages'; confSearchBox.setAttribute('aria-label', 'Search pages');
   const spaceBox = combobox({ noun: 'space', nouns: 'spaces', label: 'Space', placeholder: 'Pick a space', items: () => conf().spaces, recent: () => conf().recentSpaces,
     current: () => (conf().space ? conf().space.key : null), choose: (key) => post({ type: 'setSpace', key }) });
-  confControls.append(confSearchBox, spaceBox.el);
+  const confSearchWrap = el('div', 'search-wrap'); confSearchWrap.append(confSearchBox);
+  confControls.append(confSearchWrap, spaceBox.el);
   const confTree = el('div', 'tree conf-tree'); confTree.setAttribute('role', 'tree');
   // a page URL or short link: the host checks it against the site (parsePageUrl); this only decides whether to offer "Open this page"
   const PAGE_URL_RE = /^https:\/\/[^\s/]+\/wiki\/(spaces\/[^/\s]+\/pages\/|pages\/viewpage\.action\?|x\/)\S*$/i;
@@ -524,5 +526,83 @@
     if (shownSide === 'confluence') { if (confTree.parentNode !== d.body) d.body.append(confControls, confTree); renderConfluence(); }
     else { confControls.remove(); confTree.remove(); render(); }
   }
+
+  // ---- Recent: focusing an empty search box drops down what Sean viewed last (Jira's tickets, Confluence's pages), anywhere.
+  // Asked fresh at each focus; the last list stays in memory meanwhile. The drop-down floats over the tree, which is not touched.
+  const agoText = (at, now) => {
+    if (!Number.isFinite(at)) return '';
+    const s = Math.max(0, (now - at) / 1000);
+    if (s < 60) return 'now';
+    if (s < 3600) return Math.floor(s / 60) + ' m';
+    if (s < 86400) return Math.floor(s / 3600) + ' h';
+    if (s < 7 * 86400) return Math.floor(s / 86400) + ' d';
+    return Math.floor(s / (7 * 86400)) + ' w';
+  };
+  const TYPE_MARK = { epic: ['epic', 'E'], story: ['story', 'S'], bug: ['bug', 'B'], 'sub-task': ['subtask', 's'], subtask: ['subtask', 's'] };
+  function typeIcon(name) {
+    const [cls, ch] = TYPE_MARK[String(name || '').toLowerCase()] || ['task', 'T'];
+    const i = el('span', 'type-icon type-' + cls, ch); i.title = String(name || 'Task');
+    return i;
+  }
+  // box: the search input; ask: the message to post; row(item) → the row's parts; open(item) → the message that opens it; noun: for the note
+  function recentList({ box, ask, row, open, source }) {
+    const list = el('div', 'recent'); list.setAttribute('role', 'listbox'); list.hidden = true;
+    box.parentNode.append(list);
+    const r = { items: null, fallback: false, reqId: 0, active: -1, shown: false };
+    const paintList = () => {
+      const kids = [el('div', 'section', 'Recent')];
+      if (r.fallback) kids.push(el('div', 'recent-note', 'From VS Code only: ' + source + " couldn't be read."));
+      if (r.items === null) kids.push(el('div', 'empty', 'Loading…'));
+      else if (!r.items.length) kids.push(el('div', 'empty', 'Nothing yet'));
+      else r.items.forEach((it, n) => {
+        const x = el('div', 'row recent-row' + (n === r.active ? ' active' : '')); x.setAttribute('role', 'option');
+        x.dataset.n = String(n); if (it.key) x.dataset.key = String(it.key);
+        x.append(...row(it, Date.now()));
+        kids.push(x);
+      });
+      list.replaceChildren(...kids);
+    };
+    const show = () => { r.shown = true; list.hidden = false; paintList(); };
+    const hide = () => { r.shown = false; list.hidden = true; r.active = -1; };
+    const pick = (it) => { hide(); post(open(it)); };
+    const opened = () => {
+      if (box.value.trim() !== '') return;
+      r.active = -1; show(); post({ type: ask, id: ++r.reqId });
+    };
+    box.addEventListener('focus', opened);
+    box.addEventListener('click', () => { if (!r.shown) opened(); });   // the box kept focus after Esc or a pick: clicking it asks again
+    box.addEventListener('blur', hide);   // a click on a row doesn't blur the box (mousedown below), so this is "away"
+    box.addEventListener('input', () => { if (box.value.trim() === '') { if (!r.shown) show(); } else hide(); });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { hide(); return; }
+      if (!r.shown || !r.items || !r.items.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        r.active = e.key === 'ArrowDown' ? Math.min(r.items.length - 1, r.active + 1) : Math.max(0, r.active - 1);
+        paintList();
+      } else if (e.key === 'Enter' && r.active >= 0) { e.preventDefault(); pick(r.items[r.active]); }
+    });
+    list.addEventListener('mousedown', (e) => e.preventDefault());
+    list.addEventListener('click', (e) => {
+      const x = e.target.closest && e.target.closest('.recent-row');
+      if (x && r.items && r.items[Number(x.dataset.n)]) pick(r.items[Number(x.dataset.n)]);
+    });
+    r.answer = (m) => {
+      if (m.id !== r.reqId) return;
+      r.items = Array.isArray(m.items) ? m.items : []; r.fallback = !!m.fallback;
+      if (r.active >= r.items.length) r.active = -1;
+      if (r.shown) paintList();
+    };
+    return r;
+  }
+  const jiraRecent = recentList({ box: searchBox, ask: 'recent', source: 'Jira', open: (it) => ({ type: 'open', key: it.key }),
+    row: (it, now) => [typeIcon(it.type), el('span', 'col-key', String(it.key)), el('span', 'col-summary', String(it.summary || '')), el('span', 'col-ago', agoText(it.at, now))] });
+  const confRecent = recentList({ box: confSearchBox, ask: 'confRecent', source: 'Confluence', open: (it) => ({ type: 'openPage', id: it.id }),
+    row: (it, now) => [el('span', 'col-title', String(it.title || '')), el('span', 'col-ago', agoText(it.at, now))] });
+  window.addEventListener('message', (e) => {
+    const m = e.data || {};
+    if (m.type === 'recentResults') jiraRecent.answer(m);
+    else if (m.type === 'confRecentResults') confRecent.answer(m);
+  });
   post({ type: 'ready' });
 })();
