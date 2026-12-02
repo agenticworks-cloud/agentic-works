@@ -3,8 +3,8 @@
 A survey, 2026-12-02, of the instructions Claude and Codex read on Sean's desktop, with main at 24a2b9e and the
 company's build of Agentic Works installed. For each one: where it is, who put it there, and where it should come
 from: Agentic Works, the company layer on top of it, or the user. Nothing in the code has been changed for it. The
-[recommendation](#recommendation) is my call; its first item is [designed](#design) at the end, with Sean, for him to
-approve.
+[recommendation](#recommendation) is my call; its first item is [designed](#design) at the end, with Sean, and
+approved by him.
 
 | | |
 | --- | --- |
@@ -16,7 +16,7 @@ approve.
 | [Gaps](#gaps) | |
 | [Recommendation](#recommendation) | Who ships what, and in what order |
 | [What a new user gets](#new-user) | Before and after the recommendation |
-| [Design](#design) | Recommendation 1, with PRs and commits too: for Sean to approve |
+| [Design](#design) | Recommendation 1, with PRs and commits too: approved, being built |
 
 <a id="asked"></a>
 
@@ -43,6 +43,9 @@ Sean, 2026-12-02, in order:
 10. To the playback of what it covers (chat, ticket, page, PR, commit) and how the agent behaves: "looks good".
 11. Asked, with two answers to pick from, what happens to a part's copies when the part is switched off: "Switching
     off deletes them", the one recommended ([A part switched off](#design-off)).
+12. To the design handed over with the builder's calls, and the point that call 10 (uninstalling leaves the skill and
+    the copies) sits awkwardly beside 11, now that main has an uninstall hook: "do as you recommend". The design is
+    approved, with call 10 changed: uninstalling removes them.
 
 <a id="method"></a>
 
@@ -208,9 +211,10 @@ What still isn't automatic after them:
 
 ## Design: what's in front, as a skill of Agentic Works' own
 
-Recommendation 1, designed with Sean on 2026-12-02, for him to approve before it is built. What it's for, what it
-covers, how the agent behaves and what switching a part off does are his, from the conversation ([Asked](#asked) 7
-to 11). Everything marked *(my call)* is mine, and listed again in [The builder's calls](#design-calls).
+Recommendation 1, designed with Sean on 2026-12-02 and approved by him the same day ([Asked](#asked) 12). What it's
+for, what it covers, how the agent behaves and what switching a part off does are his, from the conversation
+([Asked](#asked) 7 to 11). Everything marked *(my call)* is mine, and listed again in [The builder's
+calls](#design-calls); what planning decided is in [Decided in planning](#design-planning).
 
 <a id="design-why"></a>
 
@@ -300,9 +304,11 @@ own; when that isn't the last one looked at, it asks which *(both my calls, from
   - *A company skill with the id of one of Agentic Works' own* is dropped with a note, as the company file's other
     dropped values are, and the file stays valid: in `src/company.js` and its copy in the Agents part, where today
     any bad `skills` entry makes the whole file invalid.
-  - *Uninstalling* Agentic Works leaves the skill, and the parts' last copies, which today stay until a sign-out; the
-    agent answers from them as from any copy no longer in front, naming the item and when it was looked at
-    (behaviour 3). Removing both at uninstall (VS Code's uninstall hook) is left out.
+  - *Uninstalling* Agentic Works removes its own skill, while unedited, and the parts' copies, through VS Code's
+    uninstall hook (`vscode:uninstall`), which already removes the secret check's program and entries ([note
+    112](112-secret-check-tool-output.md)) *(Sean, taking my recommendation: [Asked](#asked) 12)*. An editor where
+    Agentic Works is still installed copies the skill again at its next start, and its parts write their copies again
+    when an item comes to the front there.
 - **The PR and commit copies** (the Repos part, beside its page files; [note 109](109-repo-branch-and-commits.md)):
   when a repo tab's PR or commit page is in front in a focused window, its page file is copied to `current-pr.md` or
   `current-commit.md`, written as the page files are (a temporary file renamed over it; the file 0600, the folder
@@ -431,8 +437,39 @@ For Sean to check; each is marked where it is made above. 4, 5, 8 and 10, and pa
 8. Agentic Works' own skills in a record of their own, so an older Agentic Works never removes them; an own skill a
    later release drops is removed while unedited.
 9. A company skill with the id of one of Agentic Works' own is dropped with a note; the company file stays valid.
-10. Uninstalling leaves the skill and the last copies, answered from as any copy no longer in front.
+10. Uninstalling removes the skill, while unedited, and the last copies *(changed by Sean, [Asked](#asked) 12: it
+    left them)*.
 11. The acceptance round in the test home, with one reword and a second round before going back to Sean.
 
 Left to the builder: the tests' layout, where in the Repos part the copy is made, and the time line's exact form in
 each header, as long as each part's check of which item a copy holds keeps working.
+
+<a id="design-planning"></a>
+
+### Decided in planning *(my calls)*
+
+Made while planning the build ([the plan](../superpowers/plans/2026-12-02-agentic-works-items.md), deleted when the
+work merges); the build follows them.
+
+1. **The time line** is `# Brought to the front: 2026-12-02T22:03:05Z`: UTC, to the second. It is the last of a copy's
+   leading `#` lines, so each part's check of which item a copy holds, which reads its first three or four lines, is
+   unchanged. Only the copies carry it, not the items' own files.
+2. **Brought to the front** is each time a part makes the copy for the item in front, as it does today: a tab made
+   active, an item opened or loaded in the active tab of a focused window, or one the user picked. A rewrite of the
+   same item's copy, for a change behind another tab or a re-read, keeps its time; the window getting its focus back
+   is not a bringing to the front. A copy written by an older Agentic Works has no time and keeps none, and the skill
+   counts a copy with no time as the oldest.
+3. **What switching off deletes:** the five copies only. The items' own files (`~/.chirp/chats/`, `~/.jay/issues/`,
+   the repo pages) stay, as today: an agent is pointed at them only by a part's tab in front, which a part switched
+   off doesn't have.
+4. **A repo page the user picked:** one reached by a click in the repo tab (its PR or commit links), or opened on a
+   PR or commit by a command, is copied even when the window reports no focus, as a ticket the user opened is.
+5. **The pass's two records:** `syncSkills` takes its record as an option. Agentic Works' own skills are recorded in
+   `own-skills.json`, with a lock of its own, and their pass runs before the company's at each start.
+6. **The own skills' ids** are listed in `src/company.js` (and its copy in the Agents part), where a company skill with
+   one is dropped; a test keeps the list the same as the folders under `skills/`.
+7. **The uninstall hook** runs `src/uninstall.js`: the secret check's uninstall, then the own skills' pass with none
+   (which removes each copy still as it was written), then the five copies deleted at their usual places. Each step
+   runs on its own; it never throws, and exits 0.
+8. **The time line's code** is one small file, `src/frontTime.js`, the same in the Teams, Jira and Repos parts, as
+   `company.js` is in two places; a test keeps the copies the same.
