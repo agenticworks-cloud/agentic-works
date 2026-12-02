@@ -196,6 +196,27 @@ const exists = (p) => { try { fs.lstatSync(p); return true; } catch (e) { return
   assert.deepStrictEqual(ownSkills(empty).map((k) => k.id), ['a', 'b'], 'folders with a SKILL.md, sorted');
 }
 
+// every SKILL.md under skills/ starts with frontmatter that parses as YAML: no value of a `key: value` line holds `: `
+// or ` #`, which an unquoted value can't (Codex skips a skill whose frontmatter doesn't parse); it has name and
+// description
+{
+  const dir = path.join(__dirname, '..', 'skills');
+  const files = fs.readdirSync(dir).map((d) => path.join(dir, d, 'SKILL.md')).filter((f) => fs.existsSync(f));
+  assert.ok(files.length, 'skills/ has a skill');
+  for (const f of files) {
+    const front = /^---\n([\s\S]*?)\n---\n/.exec(read(f));
+    assert.ok(front, `${f} starts with its frontmatter`);
+    const keys = [];
+    for (const line of front[1].split('\n')) {
+      const kv = /^([A-Za-z][\w-]*):(?: (.*))?$/.exec(line);
+      if (!kv) continue;
+      keys.push(kv[1]);
+      assert.ok(!/: |:$| #/.test(kv[2] || ''), `${f}: ${kv[1]}'s value holds ": " or " #", which YAML can't parse unquoted`);
+    }
+    for (const k of ['name', 'description']) assert.ok(keys.includes(k), `${f}: its frontmatter has ${k}`);
+  }
+}
+
 function ownSetup() {
   const s = setup();
   const src = path.join(s.home, 'pkg', 'skills', 'agentic-works-items');

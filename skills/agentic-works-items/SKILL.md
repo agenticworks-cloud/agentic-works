@@ -1,6 +1,6 @@
 ---
 name: agentic-works-items
-description: Find which Teams chat, Jira ticket, Confluence page, pull request or commit the user means when they don't name it ("what is his ask?", "what does she want?", "the chat", "this ticket", "this page", "this PR", "this commit"): the one in front in Agentic Works, else the last one they looked at. Use it before answering about one, replying in one or changing one.
+description: Find which Teams chat, Jira ticket, Confluence page, pull request or commit the user means when they don't name it ("what is his ask?", "what does she want?", "the chat", "this ticket", "this page", "this PR", "this commit") — the one in front in Agentic Works, else the last one they looked at. Use it before answering about one, replying in one or changing one.
 ---
 
 # Which item the user means
@@ -8,17 +8,23 @@ description: Find which Teams chat, Jira ticket, Confluence page, pull request o
 The user often points at a chat, ticket, page, pull request or commit without naming it. Work out which one before you
 answer. Follow these steps in order.
 
+The kind the user means is the one their words name ("this ticket" is a Jira ticket, "the chat" a Teams chat or
+channel, "this page" a Confluence page, "this PR" a pull request, "this commit" a commit); words that name no kind, like
+"what is his ask?", fit any kind.
+
 ## 1. What the conversation is already about
 
-If the conversation already names an item, stay on it. That includes an Ask chat that was opened for an item: its first
-prompt names the item, so "what is his ask?" in the Ask chat for a Teams chat stays on that chat, whatever is in front.
+If the conversation already names an item of the kind the user means, stay on it. That includes an Ask chat that was
+opened for an item: its first prompt names the item, so "what is his ask?" in the Ask chat for a Teams chat stays on
+that chat, whatever is in front.
 
 In a terminal in a git checkout, "this PR" or "this commit" may mean the branch's own. If that is not the last one the
 user looked at, ask which one they mean.
 
 ## 2. The item in front
 
-If the IDE context names an item in front (a Teams conversation, Jira ticket, Confluence page, PR or commit), take it.
+If the IDE context names an item in front (a Teams conversation, Jira ticket, Confluence page, PR or commit) of the kind
+the user means, take it. Otherwise go to step 3, even when something else is in front.
 
 ## 3. The last one looked at
 
