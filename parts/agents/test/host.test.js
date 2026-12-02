@@ -4151,12 +4151,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       s.attention = false; a.emit(found(outcome, outcome === 'unchecked' || outcome === 'mayHaveSeen' ? { why: 'time' } : {})); assert.strictEqual(s.attention, want, outcome + ' attention');
     }
     s.attention = false; a.emit(found('heldBack')); assert.strictEqual(s.attention, true); s.attention = false; a.emit(found('notReplaced')); assert.strictEqual(s.attention, true);
-    // the buttons
-    const allowed = []; m.perch.secretAllow = async (h) => { allowed.push(h); };
+    // the buttons: Not a secret remembers every hash of the note, then writes the program's settings once
     a.emit(found('hidden', { hashes: [H1, 'd'.repeat(64)] }));
     const hn = notes().pop(), before = v.events(c).length;
+    let writes = 0; const files0 = m.perch.secretFiles;
+    m.perch.secretFiles = function (...x) { writes++; return files0.apply(this, x); };
     v.fire({ type: 'noteAction', sid: c, action: 'secretNotSecret:' + hn.nid }); await flush();
-    assert.deepStrictEqual(allowed, [H1, 'd'.repeat(64)], 'each hash is allowed');
+    m.perch.secretFiles = files0;
+    assert.deepStrictEqual([m.globalState._dump()['perch.secretCheck.allowed'], writes], [[H1, 'd'.repeat(64)], 1], 'each hash is allowed, and the files written once');
     v.fire({ type: 'noteAction', sid: c, action: 'secretWhy:' + hn.nid }); await flush();
     const why = v.events(c).slice(before).filter((e) => e.kind === 'note').pop();
     assert(why.text.includes(RULES.find((r) => r.id === 'aws-key').description), 'Why? gives the rule\'s description');
@@ -5447,6 +5449,15 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m = mk({ workspaceFolders: ['/w/gamma'] }); await flush();
       assert.deepStrictEqual([folderOf('/w/gamma'), folderOf('/w/alpha')], [{ path: '/w/gamma' }, { path: '/w/alpha', enabled: false }]);
       m.perch.dispose();
+
+      // a throw before anything is written (no home folder to be found, say) goes to the trace, never out of activate()
+      {
+        const I = require('../src/secretHookInstall'), paths0 = I.paths;
+        I.paths = () => { throw new Error('no home folder'); };
+        try { m = mk({}); await flush(); } finally { I.paths = paths0; }
+        assert(m.ui.traces.some((t) => /secret check files: .*no home folder/.test(t)), 'said in the trace');
+        m.perch.dispose();
+      }
 
       // win32: nothing written
       fs.rmSync(path.dirname(checkFile), { recursive: true, force: true });

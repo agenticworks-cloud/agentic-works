@@ -6,9 +6,13 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const T = require('./toolSecrets');
+// A copy cut short, or mixed with another build's files, may lack ./toolSecrets or what this program needs of it. It
+// then can't run: everything passes, and an output is said not checked, in words of the program's own (main, below).
+let T = null;
+try { T = require('./toolSecrets'); } catch { /* it can't run */ }
+const COULD_NOT_RUN = "Agentic Works' secret check could not run, so this output was not checked.";
 
-const { text } = T;
+const { text } = T || {};
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const TAIL_BYTES = 256 * 1024, HEAD_BYTES = 64 * 1024;
 const DEFAULTS = () => ({ enabled: true, ignore: [], commands: [], allowed: [] });
@@ -173,16 +177,30 @@ function respond(input, o) {
 
 module.exports = { respond, configFor, versionOf };
 
+// Claude Code gets exit 0 and nothing on stderr whatever happens: when the check can't run, everything passes, and for an
+// output (PostToolUse, PostToolUseFailure) it says the output was not checked.
 if (require.main === module) {
-  let raw = '';
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (d) => { raw += d; });
-  process.stdin.on('error', () => process.exit(0));
-  process.stdin.on('end', () => {
-    try {
-      const answer = respond(JSON.parse(raw), { dir: process.env.PERCH_SECRET_CHECK_DIR || __dirname, env: process.env, ppid: process.ppid });
-      if (answer !== null) process.stdout.write(JSON.stringify(answer));
-    } catch { /* let everything through */ }
-    process.exitCode = 0;
-  });
+  try {
+    let raw = '';
+    process.stdout.on('error', () => { /* Claude Code stopped reading */ });
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (d) => { raw += d; });
+    process.stdin.on('error', () => process.exit(0));
+    process.stdin.on('end', () => {
+      let input = null, out = '';
+      try { input = JSON.parse(raw); } catch { /* nothing to answer */ }
+      try {
+        if (!T) throw new Error('./toolSecrets could not be loaded');
+        if (input !== null && typeof input === 'object') {
+          const answer = respond(input, { dir: process.env.PERCH_SECRET_CHECK_DIR || __dirname, env: process.env, ppid: process.ppid });
+          if (answer !== null) out = JSON.stringify(answer);
+        }
+      } catch {
+        const event = input !== null && typeof input === 'object' ? input.hook_event_name : undefined;
+        if (event === 'PostToolUse' || event === 'PostToolUseFailure') out = JSON.stringify({ systemMessage: COULD_NOT_RUN });
+      }
+      try { if (out) process.stdout.write(out); } catch { /* nothing more to do */ }
+      process.exitCode = 0;
+    });
+  } catch { process.exitCode = 0; }
 }

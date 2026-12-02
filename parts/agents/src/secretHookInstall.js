@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { readSettings, writeJson, shq } = require('./terminalClaude');
 
-const FILES = ['secretHook.js', 'toolSecrets.js', 'secretCheck.js'];
+const FILES = ['secretCheck.js', 'toolSecrets.js', 'secretHook.js'];   // copied in this order: each after what it needs
 const EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'];
 const OWN = '/perch/secret-check/secretHook.js';
 
@@ -46,10 +46,15 @@ function writeBeside(target, data, mode) {
   } catch (e) { try { fs.unlinkSync(tmp); } catch (_) { /* never made */ } throw e; }
 }
 
-/** Copy the program's three files from srcDir into dir. */
+/** Copy the program's three files from srcDir into dir, the program last; a file that is the same already is left. */
 function installProgram({ dir, srcDir }) {
   fs.mkdirSync(dir, { recursive: true });
-  for (const f of FILES) writeBeside(path.join(dir, f), fs.readFileSync(path.join(srcDir, f)), 0o644);
+  for (const f of FILES) {
+    const data = fs.readFileSync(path.join(srcDir, f)), target = path.join(dir, f);
+    let same = false;
+    try { same = fs.readFileSync(target).equals(data); } catch (_) { /* not there yet */ }
+    if (!same) writeBeside(target, data, 0o644);
+  }
 }
 
 const isOwn = (h) => !!h && typeof h.command === 'string' && h.command.includes(OWN);

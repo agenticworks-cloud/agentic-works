@@ -3422,8 +3422,11 @@ class PerchView {
    */
   secretFiles({ platform } = {}) {
     if ((platform || process.platform) === 'win32') return;
-    const I = require('./secretHookInstall'), { dir, file } = I.paths();
     const attempt = (what, f) => { try { return f(); } catch (e) { this.trace(`secret check files: ${what}: ${(e && e.message) || e}`); return null; } };
+    // inside the guard too: a throw here (a file missing, no home folder to be found) must not escape activate()
+    const where = attempt('paths', () => { const I = require('./secretHookInstall'); return { I, ...I.paths() }; });
+    if (where === null) return;
+    const { I, dir, file } = where;
     const user = (key, dflt) => { try { const v = vscode.workspace.getConfiguration('agents').inspect(key).globalValue; return v === undefined ? dflt : v; } catch (_) { return dflt; } };
     const skip = [];
     const own = (f) => {
@@ -3524,7 +3527,7 @@ class PerchView {
     if (which === 'secretNotSecret') {
       const hashes = this.secretHashes && this.secretHashes.get(nid);
       if (!hashes) { s.post({ kind: 'note', text: 'The secret check no longer has what it needs to remember that value. Choose Not a secret on the next note that names it.' }); return; }
-      for (const h of hashes) this.secretAllow(h);
+      this.secretAllow(hashes);
       return;
     }
     const note = s.history.find((e) => e.kind === 'note' && e.nid === nid);
@@ -3532,12 +3535,15 @@ class PerchView {
     const lines = rules.map((id) => SECRET_RULES.find((r) => r.id === id)).filter(Boolean).map((r) => `${r.name}: ${r.description}`);
     s.post({ kind: 'note', text: lines.length ? lines.join('\n') : 'No rule is named for this note: the secret check could not look at that output.' });
   }
-  async secretAllow(hash) {
-    const h = typeof hash === 'string' ? hash.toLowerCase() : '';
-    if (!/^[0-9a-f]{64}$/.test(h)) return;   // a hash and nothing else, so no value can be stored by mistake
-    const list = this.secretConfig().allowed;
-    if (list.includes(h)) return;
-    await this.context.globalState.update(SECRET_ALLOWED_KEY, list.concat(h));
+  /** Remember values the user said are not secrets, by their SHA-256: a hash or a list, all added, then said and written once. */
+  async secretAllow(hashes) {
+    const list = this.secretConfig().allowed, add = [];
+    for (const x of Array.isArray(hashes) ? hashes : [hashes]) {
+      const h = typeof x === 'string' ? x.toLowerCase() : '';
+      if (/^[0-9a-f]{64}$/.test(h) && !list.includes(h) && !add.includes(h)) add.push(h);   // a hash and nothing else, so no value can be stored by mistake
+    }
+    if (!add.length) return;
+    await this.context.globalState.update(SECRET_ALLOWED_KEY, list.concat(add));
     this.raw(this.secretMessage());
     this.secretFiles();
   }

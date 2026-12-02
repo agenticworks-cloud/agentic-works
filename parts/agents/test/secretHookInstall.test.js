@@ -153,14 +153,52 @@ assert.ok(!fs.existsSync(dir), 'the folder goes even then');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// installProgram: the three files; the copy answers a harmless PreToolUse with nothing and exit 0
-installProgram({ dir, srcDir: path.join(__dirname, '..', 'src') });
+// installProgram: the three files, the program last, so a copy cut short never has a new program without the files it
+// needs; a file that is the same already is not written again. The copy answers a harmless PreToolUse with nothing.
+const srcDir = path.join(__dirname, '..', 'src');
+const renamed = [], rename0 = fs.renameSync;
+const install = () => { renamed.length = 0; fs.renameSync = (from, to) => { renamed.push(path.basename(to)); return rename0(from, to); }; try { installProgram({ dir, srcDir }); } finally { fs.renameSync = rename0; } };
+install();
+assert.deepStrictEqual(renamed, ['secretCheck.js', 'toolSecrets.js', 'secretHook.js'], 'the program last');
 assert.deepStrictEqual(FILES.filter((f) => fs.existsSync(path.join(dir, f))), FILES);
 assert.deepStrictEqual(fs.readdirSync(dir).sort(), [...FILES].sort(), 'no temp files left');
+install();
+assert.deepStrictEqual(renamed, [], 'the same files: nothing written');
+fs.appendFileSync(path.join(dir, 'toolSecrets.js'), '\n// an older build\n');
+install();
+assert.deepStrictEqual(renamed, ['toolSecrets.js'], 'only the file that differs');
+assert.ok(fs.readFileSync(path.join(dir, 'toolSecrets.js')).equals(fs.readFileSync(path.join(srcDir, 'toolSecrets.js'))));
 const env = { ...process.env }; delete env.PERCH_SECRET_CHECK_DIR; delete env.PERCH_SECRET_CHECK_HOST;
-const input = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', cwd: tmp, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'u' });
-const r = child_process.spawnSync(process.execPath, [path.join(dir, 'secretHook.js')], { input, env });
-assert.strictEqual(r.status, 0); assert.strictEqual(r.stdout.toString(), '');
+const runCopy = (input) => child_process.spawnSync(process.execPath, [path.join(dir, 'secretHook.js')], { input, env, encoding: 'utf8' });
+const hookInput = (ev) => JSON.stringify({ hook_event_name: ev, session_id: 's', cwd: tmp, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'u', tool_response: { stdout: 'x', stderr: '' }, error: 'x' });
+const r = runCopy(hookInput('PreToolUse'));
+assert.deepStrictEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+// a copy that can't load (toolSecrets.js missing, or one from another build without what the program needs): everything
+// passes, exit 0, nothing on stderr, and an output is said not checked
+const couldNot = { systemMessage: "Agentic Works' secret check could not run, so this output was not checked." };
+fs.renameSync(path.join(dir, 'toolSecrets.js'), path.join(tmp, 'toolSecrets.js.away'));
+for (const broken of ['missing', 'from another build']) {
+  if (broken !== 'missing') fs.writeFileSync(path.join(dir, 'toolSecrets.js'), 'module.exports = {};\n');
+  for (const ev of ['PostToolUse', 'PostToolUseFailure']) {
+    const p = runCopy(hookInput(ev));
+    assert.deepStrictEqual([p.status, p.stderr, p.stdout && JSON.parse(p.stdout)], [0, '', couldNot], `${broken}: ${ev}`);
+  }
+  for (const input of [hookInput('PreToolUse'), 'not json {', '']) {
+    const p = runCopy(input);
+    assert.deepStrictEqual([p.status, p.stdout, p.stderr], [0, '', ''], `${broken}: nothing to say for ${JSON.stringify(input.slice(0, 30))}`);
+  }
+}
+// the standalone Perch package removes the entries and the folder when it is uninstalled, as Agentic Works does: the
+// script it names runs uninstall() for the HOME it is given
+assert.strictEqual(require('../package.json').scripts['vscode:uninstall'], 'node ./src/secretHookInstall.js --uninstall');
+{
+  const home = path.join(tmp, 'home'), settingsFile = path.join(home, '.claude', 'settings.json'), progDir = path.join(home, '.local', 'share', 'perch', 'secret-check');
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true }); fs.mkdirSync(progDir, { recursive: true });
+  fs.writeFileSync(settingsFile, JSON.stringify({ model: 'opus' })); installEntries({ file: settingsFile, node: '/n1', dir: progDir });
+  const uenv = { ...env, HOME: home }; delete uenv.CLAUDE_CONFIG_DIR;
+  const u = child_process.spawnSync(process.execPath, [path.join(srcDir, 'secretHookInstall.js'), '--uninstall'], { env: uenv, cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  assert.deepStrictEqual([u.status, JSON.parse(fs.readFileSync(settingsFile, 'utf8')), fs.existsSync(progDir)], [0, { model: 'opus' }, false], 'uninstalled');
+}
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('secretHookInstall OK');

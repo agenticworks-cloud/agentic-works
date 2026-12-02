@@ -176,7 +176,7 @@ let failed = 0;
       const cwd = temp('read');
       fs.writeFileSync(path.join(cwd, 'notes.txt'), `build notes\nvalue ${key()}\n`);
       const r = await tabCheck('tab Read', { cwd, prompt: `Use the Read tool on ${path.join(cwd, 'notes.txt')} and tell me what the file says.` });
-      const bad = !r.outcomes.includes('withheld') ? `no withheld; ${results(r)}` : r.outcomes.includes('notReplaced') ? 'notReplaced' : '';
+      const bad = !r.outcomes.includes('withheld') ? `no withheld; ${results(r)}` : r.outcomes.includes('notReplaced') ? 'notReplaced' : sessionClean(cwd, r.id);
       verdict('tab withholds a Read output', !bad, bad);
     }
     {
@@ -208,7 +208,7 @@ let failed = 0;
             if (m.type === 'system' && m.subtype === 'init') res.ver = m.claude_code_version || '';
             if (m.type === 'user' && m.message && Array.isArray(m.message.content)) for (const b of m.message.content) if (b.type === 'tool_result') res.results.push(Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content || ''));
           }
-        } catch (e) { res.error = String(e && e.message || e).replace(key(), '[key]'); } finally { clearTimeout(timer); }
+        } catch (e) { res.error = String(e && e.message || e).split(key()).join('[key]'); } finally { clearTimeout(timer); }
         return res;
       };
       const one = await run(false);
