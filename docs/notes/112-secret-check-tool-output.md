@@ -511,8 +511,8 @@ The proposal's acceptance, adjusted for what the tests found:
 
 ## Built
 
-On the branch `feat/secret-check-tool-output`, not yet merged. The code is in the Agents part
-(`parts/agents/src/`), with its tests in `parts/agents/test/`:
+On the branch `feat/secret-check-tool-output`, merged locally into main in 3470311; not yet released. The code is in
+the Agents part (`parts/agents/src/`), with its tests in `parts/agents/test/`:
 
 - `secretCheck.js`: the "Secret assignment" rule with the new names and the code skips, in linear time.
 - `toolSecrets.js`: what asks and what is kept from the agent (the matching of commands and files, the walk over a
