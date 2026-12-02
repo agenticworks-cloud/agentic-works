@@ -528,6 +528,7 @@ test('activeIssueFile returns the front tab\'s file; null with agentFiles false'
   assert.ok(fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8').includes('DEMO-1'));
   ui.setConfig('jira.agentFiles', false);
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), null);
+  assert.strictEqual(ui.out.filter((l) => /jay\.activeIssueFile: .*agent files off/.test(l)).length, 1, 'why there is no file, in jay\'s output');
   assert.ok(!fs.existsSync(file), 'agent files removed');
   assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')));
   assert.ok(fs.existsSync(path.join(h.jayDir, 'seen.json')), 'seen state is not an agent file');
@@ -1437,6 +1438,8 @@ test('ticketView "atlassian": a click opens the Atlassian page, writes the file,
   assert.ok(fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8').includes('DEMO-1'));
   assert.ok(tabs['DEMO-1'], 'the Atlassian tab opened');
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), file);
+  const lastTold = ui.executed.map((c) => c[0]).lastIndexOf('perch.frontChanged');
+  assert.ok(lastTold > ui.executed.findIndex((c) => c[0] === ATL_COMMAND), 'Perch is told once the ticket in front is mirrored');
   const gets = h.fetch.calls.filter((c) => /\/issue\/DEMO-1(\?|$)/.test(c.url)).length;
   assert.strictEqual(gets, 1, 'the click fetched once; the tab appearing did not fetch again');
   assert.ok(h.fetch.calls.some((c) => /\/issue\/DEMO-1\/comment/.test(c.url) && /maxResults=50/.test(c.url)), 'the newest 50 comments');

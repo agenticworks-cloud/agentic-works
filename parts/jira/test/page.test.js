@@ -46,6 +46,7 @@ function fakeWriter(result = { ok: true, kind: null, message: null, value: { ver
 function setup({ pages = [pg()], access = 'full', writerResult, extra = {} } = {}) {
   ui.panels.length = 0; ui.focused = true; ui.opened.length = 0; ui.executed.length = 0;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-page-'));
+  const logs = [];
   const map = new Map(pages.map((p) => [p.id, p]));
   const f = fakeConfluence(map); const w = fakeWriter(writerResult);
   const shown = []; const searched = [];
@@ -53,10 +54,10 @@ function setup({ pages = [pg()], access = 'full', writerResult, extra = {} } = {
   const pagesApi = createPages({
     vscode, extensionUri: vscode.Uri.file('/ext'), confluence: f.c, writer: w.writer, mirror, me: ME,
     onShown: (id) => shown.push(id), searchUsers: async (q) => { searched.push(q); return [{ accountId: 'acc-bo', displayName: 'Bo Sample' }]; },
-    access: () => access, isFocused: () => ui.focused, siteUrl: () => SITE, ...extra,
+    access: () => access, isFocused: () => ui.focused, siteUrl: () => SITE, log: (e) => logs.push(String(e)), ...extra,
   });
   const file = path.join(dir, 'pages', 'DEMO-1001.confluence');
-  return { dir, map, f, w, shown, searched, mirror, pages: pagesApi, file, current: () => { try { return fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8'); } catch (_) { return null; } } };
+  return { dir, map, f, w, shown, searched, mirror, pages: pagesApi, file, logs, current: () => { try { return fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8'); } catch (_) { return null; } } };
 }
 async function opened(s, id = '1001', o) {
   const ok = await s.pages.open(id, o);
@@ -67,6 +68,15 @@ async function opened(s, id = '1001', o) {
   return panel;
 }
 const posted = (panel, type) => panel.webview.posted.filter((m) => m.type === type);
+/** A tab VS Code brings back at startup (the serializer), not one the user opened. */
+async function restored(s, id = '1001') {
+  const panel = vscode.window.createWebviewPanel('jay.page', 'Confluence page', 1, {});
+  await ui.serializer.deserializeWebviewPanel(panel, { pageId: id });
+  panel.webview._receive({ type: 'ready' });
+  await settle();
+  return panel;
+}
+const told = () => ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
 const bump = (s, o = {}) => s.map.set('1001', pg({ version: { number: 13, authorId: 'acc-bo', createdAt: '2026-11-03T10:00:00.000Z' }, ...o }));
 
 test('open creates one panel titled with the page, renders it and writes the agent file', async () => {
@@ -270,7 +280,7 @@ test('links: Confluence pages open in jay with their comment, other https links 
   panel.webview._receive({ type: 'open', key: 'DEMO-7' });
   panel.webview._receive({ type: 'open', key: 'not a key' });
   await settle();
-  assert.deepStrictEqual(ui.executed, [['jay.openTicket', 'DEMO-7']]);
+  assert.deepStrictEqual(ui.executed.filter((c) => c[0] !== 'perch.frontChanged'), [['jay.openTicket', 'DEMO-7']]);
   // an open tab asked for a comment scrolls to it
   await s.pages.open('1001', { commentId: 'c1' }); await settle();
   assert.deepStrictEqual(posted(panel, 'scrollTo'), [{ type: 'scrollTo', commentId: 'c1' }]);
@@ -295,9 +305,9 @@ test('searchUsers answers with users and the request id', async () => {
 test('current.confluence and onShown follow the tab in front of the focused window; closing removes the file', async () => {
   const s = setup({ pages: [pg(), pg({ id: '1002', title: 'Other' })] });
   ui.focused = false;
-  const panel = await opened(s);
+  const panel = await restored(s);
   assert.ok(fs.existsSync(s.file));
-  assert.strictEqual(s.current(), null, 'unfocused: not current');
+  assert.strictEqual(s.current(), null, 'restored, unfocused: not current');
   assert.deepStrictEqual(s.shown, ['1001'], 'loading counts as shown');
   ui.setFocus(true);
   assert.match(s.current(), /page 1001/);
@@ -406,4 +416,40 @@ test('open chat: the re-check stops after twelve tries, for good, and when the t
     await settle();
     assert.ok(asked - n <= 1, 'closed: the re-check stops');
   } finally { vscode.commands.getCommands = get; }
+});
+
+test('page tabs: Perch is told when the page in front loads or closes', async () => {
+  const s = setup();
+  await s.pages.open('1001');
+  const panel = ui.panels.at(-1);
+  await settle();
+  ui.executed.length = 0;
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(told(), 1);
+  ui.executed.length = 0;
+  panel.dispose(); await settle();
+  assert.strictEqual(told(), 1);
+});
+
+test('page tabs: the user opening or picking a tab makes it current whatever focus the window reports; a restored one does not', async () => {
+  const s = setup({ pages: [pg(), pg({ id: '1002', title: 'Other' })] });
+  ui.focused = false;
+  const p1 = await restored(s);
+  assert.strictEqual(s.current(), null);
+  assert.ok(s.logs.some((l) => /current\.confluence.*1001.*no focus/.test(l)), s.logs.join('\n'));
+  await opened(s, '1002');
+  assert.match(s.current(), /page 1002/, 'opened by the user');
+  p1._setView(false, false);
+  p1._setView(true, true);
+  assert.match(s.current(), /page 1001/, 'made active by the user');
+});
+
+test('page tabs: frontFile says once why it has no file', async () => {
+  const s = setup();
+  await s.pages.open('1001');
+  assert.strictEqual(s.pages.frontFile(), null);
+  assert.strictEqual(s.pages.frontFile(), null);
+  const why = s.logs.filter((l) => /^jay\.activePageFile/.test(l));
+  assert.strictEqual(why.length, 1);
+  assert.match(why[0], /1001.*not loaded/);
 });
