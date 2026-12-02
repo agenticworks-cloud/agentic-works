@@ -250,30 +250,56 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(!/<img/.test(v6.view.webview.html) && !/class="k glyph (claude|codex)/.test(v6.view.webview.html), 'no vendor extensions, letters only; the LLM gateway glyph is its own');
 
   // a company file's icons.claude: the company's mark in place of Claude's, in the theme's text colour on the pages,
-  // light and dark on the editor tabs; Codex keeps its own
+  // light and dark on the editor tabs; Codex keeps its own. On a tab, only while the tab is on the gateway (Sean,
+  // 2026-12-01: "can we show claude icon if the mode is on sub or api? show the [company's] icon only on gw mode"): on
+  // its subscription or API a tab shows Claude's own, as its editor tab's icon and as its badge in the sidebar's tab
+  // strip, whose pages are given Claude's glyph beside the mark for it; a tab put on or off the gateway changes at once.
+  // Without Claude Code there is no glyph of Claude's: such a tab shows its letter on the pages, and no icon on its
+  // editor tab, never the mark
   {
     const cdir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-icons-'));
     for (const f of ['mark-black.svg', 'mark-white.svg']) require('fs').writeFileSync(require('path').join(cdir, f), '<svg/>');
     const company = require('path').join(cdir, 'company.json');
     require('fs').writeFileSync(company, JSON.stringify({ name: 'Example Co', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' } } }));
-    const ci = install(undefined, { config: { newTabs: 'editor' }, company }); await flush();
+    const ci = install(undefined, { config: { newTabs: 'editor' }, company, globals: { 'perch.claude.newTabsOnGateway': true } }); await flush();
     const v7 = fakeView(); ci.registered['perch.main'].resolveWebviewView(v7.view);
     const h = v7.view.webview.html;
     assert(h.includes(`.k.glyph.claude { -webkit-mask: url("vscode-resource://host${cdir}/mark-black.svg")`), String(h.match(/\.k\.glyph\.claude[^}]*}/)));
     assert(/\.k\.glyph\.claude \{[^}]*background-color: var\(--vscode-foreground\);/.test(h), 'the company mark in the theme text colour');
+    assert(h.includes('.k.glyph.claude.vendor { -webkit-mask: url("vscode-resource://host/ext/anthropic.claude-code/resources/claude-logo.svg")'), String(h.match(/\.k\.glyph\.claude\.vendor[^}]*}/)));
+    assert(/\.k\.glyph\.claude\.vendor \{[^}]*background-color: #D97757;/.test(h), 'and Claude\'s own glyph, in its orange, for a tab off the gateway');
     assert(/\.k\.glyph\.codex \{[^}]*blossom-white\.svg/.test(h), 'Codex keeps its own glyph');
+    assert(!/\.k\.glyph\.codex\.vendor/.test(h), 'with no mark of the company\'s in its place, no second one');
     assert(h.includes('<span class="k glyph claude"></span>'));
     assert(v7.view.webview.options.localResourceRoots.some((u) => u.path === cdir), 'the company folder may be read by the page');
+    assert(v7.view.webview.options.localResourceRoots.some((u) => u.path === '/ext/anthropic.claude-code'), 'and Claude Code\'s');
     await ci.commands['perch.newClaude']();
-    const ip = ci.ui.panels[0].iconPath;
-    assert.deepStrictEqual([ip.light.path, ip.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'the tab shows the company mark');
+    const tab = ci.ui.panels[0], sid = ci.perch.sessions[0].id, icon = () => (tab.iconPath.light ? [tab.iconPath.light.path, tab.iconPath.dark.path] : tab.iconPath.path);
+    const MARK = [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], CLAUDE = '/ext/anthropic.claude-code/resources/claude-logo.svg';
+    assert.deepStrictEqual(icon(), MARK, 'a tab on the gateway shows the company mark');
+    tab.fire({ type: 'ready' }); await flush();
+    for (const [value, want, what] of [['subscription', CLAUDE, 'on its subscription: Claude\'s own, at once'], ['gateway', MARK, 'back on the gateway: the mark'],
+      ['api', CLAUDE, 'on API or Bedrock: Claude\'s own']]) {
+      tab.fire({ type: 'setBackend', sid, value }); await flush();
+      assert.deepStrictEqual(icon(), want, what);
+    }
+    ci.perch.dispose();
+    const bare = install(undefined, { config: { newTabs: 'editor' }, company, extensions: {} }); await flush();
+    const v8 = fakeView(); bare.registered['perch.main'].resolveWebviewView(v8.view);
+    assert(v8.view.webview.html.includes('"claude":{"glyph":true,"image":"","vendor":{"glyph":false,"image":""}}'), String(v8.view.webview.html.match(/const ICONS = [^\n]*/)));
+    await bare.commands['perch.newClaude']();
+    assert.strictEqual(bare.perch.sessions[0].gateway, false, 'a new tab, off the gateway');
+    assert.strictEqual(bare.ui.panels[0].iconPath, undefined, 'its editor tab shows no icon, not the mark');
+    bare.perch.dispose();
     require('fs').rmSync(cdir, { recursive: true, force: true });
   }
 
   // a company file's icons.working: while a tab showing the company's mark works, its icon is that file, the mark being
   // drawn, as a copy in the part's storage (VS Code runs one animation for each file, so a new one starts the drawing
   // over): one for the window's drawing tabs, new each time a tab starts, removed when the last one stops, is closed or
-  // moves away; a tab showing a vendor's glyph keeps the spinner
+  // moves away; a tab showing a vendor's glyph keeps the spinner. The Claude tabs here are on the gateway, so they show
+  // the company's mark (new tabs start where the last one was put), and there is a gateway to send through: a tab on it
+  // with none holds its message
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-working-'));
@@ -283,7 +309,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       fs.writeFileSync(path.join(cdir, 'drawn-white.svg'), '<svg>drawn, white</svg>');
       const company = path.join(cdir, 'company.json');
       fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn-black.svg', dark: 'drawn-white.svg' } } }));
-      const w = install(undefined, { config: { newTabs: 'editor' }, company }); await flush();
+      const gwFile = path.join(cdir, 'gateway-env');
+      fs.writeFileSync(gwFile, 'export ANTHROPIC_BASE_URL=https://gw.example/llm-api\nexport ANTHROPIC_AUTH_TOKEN=t\n');
+      const w = install(undefined, { config: { newTabs: 'editor', 'claude.gatewayEnv': gwFile }, company, globals: { 'perch.claude.newTabsOnGateway': true } }); await flush();
       const copies = path.join(w.context.globalStorageUri.fsPath, 'working-icons');
       await w.commands['perch.newClaude']();
       const p = w.ui.panels[0], sid = w.perch.sessions[0].id;
@@ -352,6 +380,68 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       w.perch.dispose();
       assert.ok(left.pair.every((f) => !fs.existsSync(f)), 'the copy of a tab still working is removed as the window closes');
     } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
+  }
+
+  // Claude's splash breathing while a tab showing it works (Sean, 2026-12-01: "can we do claude icon animated as well",
+  // then "A": each ray pulling in and back out at its own time), made from the installed Claude Code's icon
+  // (src/splashIcon.js): one file in the part's storage that every such working tab shows, so they breathe in step, and
+  // that stays; Claude's still icon again when a turn ends. A tab put on the gateway mid-turn draws the company's mark at
+  // once, and off it breathes again. Claude Code's icon not a splash of rays: the tab spins, as before
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const { breathing } = require('../src/splashIcon');
+    const SPLASH = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#D97757" d="M14.772 10.852 L22 12 '
+      + 'L14.772 13.148 L17.657 17.657 L13.148 14.772 L12 23 L10.852 14.772 L5.636 18.364 L9.228 13.148 L2 12 L9.228 10.852 '
+      + 'L6.697 6.697 L10.852 9.228 L12 1 L13.148 9.228 L18.01 5.99 Z"/></svg>';   // 8 rays, drawn for the tests
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-splash-'));
+    try {
+      const claude = path.join(tmp, 'claude-code'), cdir = path.join(tmp, 'company');
+      fs.mkdirSync(path.join(claude, 'resources'), { recursive: true }); fs.mkdirSync(cdir);
+      const still = path.join(claude, 'resources', 'claude-logo.svg'); fs.writeFileSync(still, SPLASH);
+      for (const f of ['mark-black.svg', 'mark-white.svg']) fs.writeFileSync(path.join(cdir, f), '<svg/>');
+      fs.writeFileSync(path.join(cdir, 'drawn-black.svg'), '<svg>drawn, black</svg>');
+      fs.writeFileSync(path.join(cdir, 'drawn-white.svg'), '<svg>drawn, white</svg>');
+      const company = path.join(cdir, 'company.json');
+      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn-black.svg', dark: 'drawn-white.svg' } } }));
+      const extensions = { 'anthropic.claude-code': { __root: claude, contributes: { viewsContainers: { activitybar: [{ id: 'c', icon: 'resources/claude-logo.svg' }] } } } };
+      const w = install(undefined, { config: { newTabs: 'editor' }, extensions, company }); await flush();
+      const storage = path.join(w.context.globalStorageUri.fsPath, 'working-icons');
+      const open = async (win) => {   // a new Claude tab, on the window's backend, its page ready
+        await win.commands['perch.newClaude']();
+        const t = win.ui.panels[win.ui.panels.length - 1], sid = win.perch.sessions[win.perch.sessions.length - 1].id;
+        t.fire({ type: 'ready' }); await flush();
+        return { t, sid, send: async (text) => { t.fire({ type: 'send', sid, text }); await flush(); return created[created.length - 1]; } };
+      };
+      const a = await open(w);
+      assert.strictEqual(a.t.iconPath.fsPath, still, 'off the gateway, not working: Claude\'s own icon, still');
+      const aRun = await a.send('hold and breathe');   // "hold": the fake agent works until finish()
+      const breath = a.t.iconPath.fsPath;
+      assert.ok(breath && path.dirname(breath) === storage, `working: a file in the part's own storage, not ${JSON.stringify(a.t.iconPath)}`);
+      assert.strictEqual(fs.readFileSync(breath, 'utf8'), breathing(SPLASH), 'Claude\'s splash, breathing');
+      const b = await open(w), bRun = await b.send('hold alongside');
+      assert.deepStrictEqual([a.t.iconPath.fsPath, b.t.iconPath.fsPath], [breath, breath], 'two working tabs show the one file: they breathe in step');
+      aRun.finish(); await flush();
+      assert.deepStrictEqual([a.t.iconPath.fsPath, b.t.iconPath.fsPath], [still, breath], 'a tab done: still again, and the other breathes on');
+      b.t.fire({ type: 'setBackend', sid: b.sid, value: 'gateway' }); await flush();
+      const drawn = [b.t.iconPath.light.fsPath, b.t.iconPath.dark.fsPath];
+      assert.deepStrictEqual(drawn.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'put on the gateway mid-turn: the company\'s mark being drawn');
+      b.t.fire({ type: 'setBackend', sid: b.sid, value: 'subscription' }); await flush();
+      assert.strictEqual(b.t.iconPath.fsPath, breath, 'off it again: breathing');
+      assert.ok(drawn.every((f) => !fs.existsSync(f)), 'no tab drawing: the drawing\'s copy is gone');
+      bRun.finish(); await flush();
+      assert.strictEqual(b.t.iconPath.fsPath, still);
+      assert.ok(fs.existsSync(breath), 'the file stays, for the next turn and for other windows');
+      w.perch.dispose();
+      // Claude Code's icon no splash of rays: a working tab spins, and the log says why
+      fs.writeFileSync(still, '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="10" fill="#D97757"/></svg>');
+      const o = install(undefined, { config: { newTabs: 'editor' }, extensions }); await flush();
+      const q = await open(o), qRun = await q.send('hold and spin');
+      assert.strictEqual(q.t.iconPath.id, 'loading~spin', 'not a splash: VS Code\'s spinner');
+      assert.ok(o.ui.traces.some((l) => /isn't a splash of rays/.test(l)), o.ui.traces.slice(-3).join('\n'));
+      qRun.finish(); await flush();
+      assert.strictEqual(q.t.iconPath.fsPath, still, 'Claude\'s own icon, still, once done');
+      o.perch.dispose();
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
 
   // a company file's icons.ai: an installed Agentic Works copies the light file over its own AI activity bar icon,
