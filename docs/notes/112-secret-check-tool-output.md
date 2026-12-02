@@ -584,3 +584,9 @@ The output check still withholds what they print.
   would fix it.
 - In the user's settings, a `hooks` value that is not an object, or an event value that is not an array, is replaced by
   ours. Uninstall also removes the user's own empty event arrays and an empty `hooks` object.
+- A folder's file under `folders/` records its path as VS Code gives it, while the program compares resolved paths. A
+  folder whose path ends in a separator (a raw path in a workspace file) is never found, and terminals there use the
+  user-level settings. Resolving the path when writing would fix it.
+- The secret check leaves a linked or read-only `settings.json` alone, but choosing how Claude Code in a terminal runs
+  (gateway, API key, Bedrock or subscription) still writes the file the old way, so a link is replaced by a file. Any
+  of these writes splits a hard-linked `settings.json`.
