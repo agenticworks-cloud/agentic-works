@@ -674,6 +674,15 @@ working in it, and `Agents: Turn the Secret Check Off for This Folder`
 `Agents: Clear Secret-Check Exceptions` forgets every "Not a secret". The
 rules are in note 110.
 
+The same check covers what the agent's tools return: before a command
+reads a secret store or credential file it asks you, saying the agent
+will see the secret; after any tool, a value the rules find is kept from
+the agent and you get a note naming the rule, never the value. It runs
+in the tabs and, through hooks Perch keeps in `~/.claude/settings.json`,
+in Claude Code anywhere on the machine. `agents.secretCheck.commands`
+adds commands to ask about. The design and what was built are in
+[note 112](../../docs/notes/112-secret-check-tool-output.md).
+
 Not included: Codex's microphone. A webview cannot open the microphone;
 Codex does it with a companion extension that records natively. perch could
 do the same, but dictation also needs a speech-to-text service, which is a

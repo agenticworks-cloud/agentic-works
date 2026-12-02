@@ -1,8 +1,12 @@
 # 112 — The secret check on what tools return: ask before a secret store is read, keep keys from the agent
 
 A design, 2026-12-01, from a proposal Sean brought after an agent's command printed credentials, and from tests of what
-Claude Code's hooks can do. What Sean said or asked for is marked *(Sean)*; what I decided is marked *(my call)*, for
-him to check. Three choices were his; he took my recommendation on each (2026-12-01: "your recommendation").
+Claude Code's hooks can do; and what was built from it. Where the build differed from the design, the text below says
+what was built. What Sean said or asked for is marked *(Sean)*; what I decided is marked *(my call)*, for him to check.
+Three choices were his; he took my recommendation on each (2026-12-01: "your recommendation"). The plan the build
+followed was deleted at the end; its last commit is `daf7052`
+(`git show daf7052:docs/superpowers/plans/2026-12-01-secret-check-tool-output.md`). The Agents part's own page,
+[parts/agents/README.md](../../parts/agents/README.md), describes the secret check for its users.
 
 ## Why
 
@@ -134,7 +138,7 @@ For a tool that **failed**, the same in an Agents tab: its hook stops the turn b
 above), so the agent gets none of it. In a terminal nothing can be held back (below).
 
 **Only random-looking strings matched**: the rule is on for tool output *(Sean, taking my recommendation)*, and it only
-hides. Each such string is replaced, wherever it appears in the output, by `[secret hidden: Random-looking string]`,
+hides. Each such string is replaced, wherever it appears in the output, by `[secret hidden: <rule name>]`,
 with one note per tool call, and the turn goes on; a failed tool's output, which cannot be hidden, is let through with a
 quiet note. Command output has many long base64 runs that are not secrets (a file's contents from
 `gh api …/contents/…`, public keys in `known_hosts` or `*.pub`, `go.sum` hashes, signatures), and a hidden blob costs
@@ -310,7 +314,8 @@ My calls, 2026-12-01, while writing the build plan; each answers an item above o
   (`/bin/cat` is `cat`). Credential files narrow the table above. A file asks only when a command that prints it reads
   it (`cat`, `less`, `more`, `head`, `tail`, `bat`, `strings`, `xxd`, `od`, `hexdump`, `base64`, `grep`, `egrep`,
   `fgrep`, `rg`, `awk`, `sed`, `jq`, `yq`, or `openssl` `rsa`, `pkey`, `ec`, `pkcs8`, `pkcs12`), or the Read tool reads
-  it. A `.pem` asks only when its name holds "key": most `.pem` files are certificates. Private keys: `id_rsa`,
+  it. A `$(…)` stays in its word and keeps one level of nested parentheses (`$((1+2))` asks again)
+  *(my call)*. A `.pem` asks only when its name holds "key": most `.pem` files are certificates. Private keys: `id_rsa`,
   `id_dsa`, `id_ecdsa`, `id_ed25519`, alone or with a suffix, never `.pub`. A file that does not ask is still checked
   when it is read, and a private key in it is withheld.
 - **The "Secret assignment" rule.** New names:
@@ -327,8 +332,15 @@ My calls, 2026-12-01, while writing the build plan; each answers an item above o
   - a pagination token: `next_page_token`, `NextToken`, `pageToken`.
 
   Now missed: an unquoted password shaped like code (`Pa55.word`, `Pa55(word)`), and a token of dot-joined pieces
-  each under 32 characters. Code written `password=userInput;` now counts as a value. The composer gains all of this.
-  Its matching is made linear in the text's length: 100,000 matches took 8 s.
+  each under 32 characters *(my call: the design chose it to keep strict mode off code that handles logins)*. Code
+  written `password=userInput;` now counts as a value. The composer gains all of this. Its matching is made linear in
+  the text's length: 100,000 matches took 8 s.
+  - The page-token skip belongs to this rule only *(my call)*: a long page token (`NextToken`) is still hidden in
+    place as a random-looking string, and the rest of the output reaches the agent. If an agent cannot follow a long
+    page token, that is why.
+  - A value keeps a trailing `;` (`Password=<value>;` reports the value with it), as before this branch *(my call:
+    trimming would change the **Not a secret** hashes people already hold; a named find withholds the whole output
+    either way)*.
 - **What a withheld output looks like.** Claude Code ignores a replacement that does not have the tool's own shape, so
   the shape stays:
   - the first string that held a value becomes the withheld line;
@@ -339,13 +351,34 @@ My calls, 2026-12-01, while writing the build plan; each answers an item above o
     `image_data`; under `data` beside a binary type (a `mimeType`, `mediaType`, `media_type` or `type` such as
     `image/png`, or a `type` of `image` or `audio`); or under a key that is a binary type. Binary types are `image/`,
     `audio/`, `video/`, `font/`, `model/` and `application/`, except `application/` text: `json`, `xml`, `javascript`,
-    `ecmascript`, `x-www-form-urlencoded`, `yaml`, `x-yaml`, and any `+json` or `+xml`.
+    `ecmascript`, `x-www-form-urlencoded`, `yaml`, `x-yaml`, and any `+json` or `+xml`. `text/` is checked *(my call:
+    `text/plain` is printed output)*. Claude Code's own PDF (`file.base64`) and notebook (`image_data`) shapes carry no
+    type beside the payload, which is why those keys count alone.
+  - When output is withheld, a kept field (`url`, `filePath`, …) that contains any found value is emptied too *(my
+    call: a found value must not reach the agent through a kept field)*.
 
   In a tab, the tool's result as Claude Code passed it on is compared with what was found. If a value is still there,
   the note says the agent has seen it.
-- **Hiding** replaces a random-looking string where it was found and wherever else it appears in that output.
+- **Hiding** replaces a random-looking string where it was found and wherever else it appears in that output. A value
+  found by both the random rule and a named rule counts as named, at the position it was first found *(my call: any
+  named match withholds)*. The kept-field and where-line comparisons use every found value; the cap of 100 values is
+  only for hiding a value wherever else it appears in whole strings *(my call: kept fields and windows are short, and a
+  value must never reach the agent or the user's note unmasked)*. Kept fields are compared with all the values through
+  a small Aho-Corasick automaton *(my call: the native search per value took 12.3 s on 34,000 records with a value
+  each, past the 10 s timeout, so the original output would have passed)*; its build costs about 260 ms at 30,000
+  values and 600 ms at 60,000, which is accepted *(my call: real outputs hold few values)*.
+- **A tool that failed is checked as one that succeeded** *(my call)*: the same size cap, the same distinct values, the
+  same rules. A failed call of a tool that only repeats what the agent wrote (Non-goals) is not checked, its error
+  repeating the agent's own input.
+- **Whether the agent has seen a value.** The comparison with the tool's result as Claude Code passed it on counts a
+  value spanning lines also by each of its lines of 16 or more characters *(my call: a Read result reaches the model
+  line-numbered, and a private key spans lines; a long line of a key seen elsewhere can give a false "has seen")*.
 - **Stopping, in a tab.** For a tool that succeeded, the output is replaced and the hook stops the turn
-  (`continue: false`); there is no interrupt, so background tasks go on. The interrupt is for a failed tool, and for a
+  (`continue: false`); there is no interrupt, so background tasks go on. A held-back call (a failed tool, or a Claude
+  Code too old to replace) always stops the turn, whatever Claude Code's cancel signal says *(my call: the stop is the
+  protection there, and the hook's answer changes nothing the agent sees)*. The signal is read only when the output is
+  replaced (withheld or hidden), after the hook yields two turns of the event loop *(my call: one turn runs before the
+  poll that reads Claude Code's cancel line)*. The interrupt is for a failed tool, and for a
   Claude Code older than 2.1.321. That is the oldest version tried with replacement; older ones are treated as unable
   to replace. The terminal program reads the version from the session file (its last 256 KB, else its first 64 KB).
   When none is found, the version counts as too old.
@@ -354,8 +387,30 @@ My calls, 2026-12-01, while writing the build plan; each answers an item above o
   it. In a tab, when Claude Code stopped waiting for a hook, the note says the output could not be checked, never
   "kept back".
 - **The note.** It says where the value was: up to 40 characters before it on its line, with other values in them
-  masked, then the rule and the length. It shows at most five such lines. **Not a secret** is offered when the output
+  masked, then the rule and the length. It shows at most five such lines, then "…and n more", which the combined list
+  of a call's values also gets *(my call)*. **Not a secret** is offered when the output
   held at most 20 distinct values; a hidden base64 blob isn't worth remembering. **Why?** is always offered.
+- **Allowing an ask.** The output of a call passes unchecked only after a person said yes to our ask *(my call)*. In a
+  tab, the hook records the call as pending and the tab's card moves it to asked when the user allows that call.
+  In the program, an ask is not recorded when the hook input's permission mode skips asks (`bypassPermissions`), or
+  settles them without a person (`auto`, `plan`): a call that runs without the card had nobody's yes, so its output is
+  checked. Outside the tabs, a person's yes in auto or plan mode still has a named secret withheld (Follow-ups).
+- **What the tab keeps and shows.**
+  - A note keeps its rule ids with it (they are not secret), so **Why?** works after the window reloads. Its hashes live
+    only in host memory, keyed by the note's id: never in the note, the history, an event or a file. **Not a secret**
+    pressed after a reload, when the hashes are gone, posts a short note that the check no longer has what it needs to
+    remember that value, and to choose **Not a secret** on the next note that names it. Old notes keep their buttons,
+    so each is safe, and says something, when pressed again *(my call)*. **Why?** carries its rule ids in the button's
+    action id (`secretWhy:<note>:<rule,rule>`) and the host uses only ids it knows *(my call)*.
+  - A tool result's text is masked where the host first receives it, before it is stored in the tab's history or sent to
+    the page, and likewise when a session is loaded again; Claude Code's own 4,000-character cut of a result is left as
+    it is *(my call: the history is written to disk, and a found value is never stored; a key split by the cut shows
+    its first characters)*. With the check off, masking changes nothing.
+  - Masking is for Claude tabs only, live and from transcripts *(my call: the design builds Claude only, and a
+    `[secret: …]` mark with no note in a Codex tab would suggest the check ran there)*. A Codex tab shows its tool
+    results as before, including a key its agent printed.
+  - The note about an invalid expression names the setting it is in, `agents.secretCheck.ignore` or
+    `agents.secretCheck.commands` *(my call: a note naming the wrong list sends the user to the wrong place)*.
 - **A tab's own Claude Code and the entries.** The tab starts its Claude Code with `PERCH_SECRET_CHECK_HOST` set to the
   extension host's process id. The program steps aside when its Claude Code's parent is that process.
   - A `claude` started by a tab's command inherits the variable but has a different parent, so it is checked.
@@ -366,16 +421,28 @@ My calls, 2026-12-01, while writing the build plan; each answers an item above o
   - `check.json`, mode 600: `version`, `extension`, `enabled`, `ignore`, `commands`, `allowed` and `folders`. Each
     window keeps the other windows' folders;
   - `asked/<session>.txt`: the calls the user was asked about, so their output passes. Files over 7 days old are
-    removed.
+    removed. The file's name is the session id reduced to letters, digits and `-`; the tool call's id is one line, with
+    carriage returns and line feeds removed, compared exactly; the program reads the parent's id as the second field
+    after the last `)` in `/proc/<pid>/stat` *(my call)*.
+  - `check.json`'s top level holds the user-level values (the user setting, else the default); each open folder's entry
+    holds its resolved values, and a tab's check uses its own folder's *(my call: the top level is shared by every
+    window and serves Claude Code outside all of them, so one window's workspace or folder setting, an off switch above
+    all, must not reach it, and windows must not overwrite each other)*. It is written beside and renamed, mode 600 from
+    the start *(my call: the program reads it on every call and must never see half a file)*.
 - **Entries.**
   - PreToolUse for `Bash|Read|Write|Edit|MultiEdit|NotebookEdit`; PostToolUse and PostToolUseFailure for `*`; timeout
     10 s.
   - They are added only when Claude Code's settings folder exists: a user with only Codex gets no `~/.claude/`.
-  - A settings file that is not plain JSON gets an information message at each start.
+  - A settings file that is not plain JSON, not an object or unreadable is left untouched, and an information message
+    says Claude Code outside the tabs is unchecked: once per activation, the reason in the trace *(my call)*.
+  - Uninstall removes our entries, the event keys they leave empty and a `hooks` object they leave empty, and the
+    program folder, even when the file is not plain JSON (then the file is untouched and the error is returned) *(my
+    call: a user with no hooks gets their file back)*.
   - Nothing is installed on Windows; the tabs' own hooks run there too.
   - `vscode:uninstall` is in `agentic-works.json`, from which the manifest is built.
-- **Placeholders refused** are only those that name a rule (`[secret hidden: Random-looking string]`), so a document
-  can still show `[secret hidden: …]`.
+- **Placeholders refused** are only those that name a rule (`[secret hidden: <rule name>]`, with the rule's real name),
+  so a document can still show `[secret hidden: …]`. The refusal is decided before the asks *(my call: a refusal is
+  stronger than an ask, and a placeholder written back corrupts the file)*.
 - **Not checked in this build:** whether Claude Code's own VS Code extension shows the hook's message (Follow-ups). An
   output too large to keep inline needs nothing special: when the agent reads the file Claude Code saved it to, that
   Read is checked like any other.
@@ -396,6 +463,29 @@ The proposal's acceptance, adjusted for what the tests found:
 - A Write or a heredoc holding a placeholder is refused.
 - Installing twice, updating, and a moved `node` leave exactly one set of Agentic Works entries; a user's own hooks for
   the same events are kept; a file that is not plain JSON is left alone.
+- No test and no live check writes the real `~/.claude/settings.json` or `~/.local/share/perch/secret-check/` *(my
+  call: activation now writes them)*. A test that activates the extension sets `HOME` to a temporary folder and unsets
+  `CLAUDE_CONFIG_DIR` before the first activation, for its whole run; the live checks pass the hooks through the SDK,
+  never through the user's file.
+
+## Built
+
+On the branch `feat/secret-check-tool-output`, not yet merged. The code is in the Agents part
+(`parts/agents/src/`), with its tests in `parts/agents/test/`:
+
+- `secretCheck.js`: the "Secret assignment" rule with the new names and the code skips, in linear time.
+- `toolSecrets.js`: what asks and what is kept from the agent (the matching of commands and files, the walk over a
+  tool's output, withholding, hiding, the placeholder refusal, the size cap). It needs only `secretCheck.js`.
+- `secretHook.js`: the program Claude Code runs on each tool call outside the tabs. It needs only `toolSecrets.js` and
+  node's own modules; the three files are copied alone.
+- `secretHookInstall.js`: copies the program, writes `check.json`, and adds, updates and removes our entries in
+  `~/.claude/settings.json`.
+- `claudeAgent.js`: a Claude tab's own hooks (`options.hooks`), the card's reason, and the stop and interrupt.
+- `extension.js`: the host's `check.json` and the entries kept current, the tab's notes (**Not a secret**, **Why?**),
+  and the masking of what a tab shows.
+- `harness.mjs`: live checks against the real Claude Code; they passed against 2.1.321.
+
+Where the build and the design above differ, the build is described above, marked *(my call)*.
 
 ## Follow-ups
 
@@ -408,3 +498,34 @@ The proposal's acceptance, adjusted for what the tests found:
   output alike.
 - Whether Claude Code's own VS Code extension shows the hook's messages; if not, how its users learn that output was
   kept back.
+
+**Detection misses** the build left:
+
+- A spaced `Password = <value>;` is not caught.
+- A name ending in `_TOKEN` that reads as paging, such as `CURSOR_TOKEN`, is skipped.
+- A bare name, as in `password = user_input`, still counts as a value.
+- A token of dot-joined pieces, each under 32 characters, is missed.
+
+**Commands that do not ask** though they read a secret store or credential file:
+
+- `sudo -u root cat …`;
+- a `|` inside quotes;
+- heredoc lines;
+- `if … then`;
+- the prefixes `env`, `time` and `!`;
+- `echo $(…)`;
+- `X=$(cat …); echo $X`.
+
+The output check still withholds what they print.
+
+**Other gaps:**
+
+- A file-path key under `image/`, `audio/`, `video/`, `font/`, `model/` or `application/` reads as a binary payload and
+  is not checked.
+- Outside the tabs, in auto or plan mode, asks are not recorded. A person's yes still has a named secret withheld, and
+  the card's "If you allow it, the agent will see the secret" is then inaccurate. The reason needs wording for modes
+  where nobody may answer.
+- After Claude Code stops waiting for a hook, a found named value is said to be unchecked ("time") without naming the
+  rule. The original output went on to the agent.
+- In the user's settings, a `hooks` value that is not an object, or an event value that is not an array, is replaced by
+  ours. Uninstall also removes the user's own empty event arrays and an empty `hooks` object.
