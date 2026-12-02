@@ -215,6 +215,10 @@ files. Required keys are marked **required**.
   folder of that name it never wrote, is left alone, with a line in the Agentic Works output channel. A skill dropped from
   the file is removed at the next start. A source holding a link isn't used.
 
+  Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`) are copied the same way at every
+  start, with a company file or without one, and recorded in `~/.config/agentic-works/own-skills.json`. A copy you
+  edited, or a folder of that name Agentic Works never wrote, is left alone.
+
 ```json
 {
   "name": "Example Co",

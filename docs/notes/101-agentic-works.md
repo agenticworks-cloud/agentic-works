@@ -986,6 +986,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agentic Works', record or not, so a pass cut short or another window's loses nothing; the record is saved after each
     change, and a lock file (taken over after a minute) keeps windows from running passes at once. A source with a
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
+  - *Agentic Works' own skills* ([note 113](113-agent-instructions.md)): the same pass copies each folder of the
+    extension's own `skills/` (`ownSkills`, today `agentic-works-items`) to the same two places, at every start, with a
+    company file or without one. Its record is `~/.config/agentic-works/own-skills.json`, with a lock of its own beside
+    it, so the two kinds never touch each other's copies. An edited copy, or a folder of that name Agentic Works never
+    wrote, is left as for the company's; a skill no longer shipped is removed.
   - *Tests:* under the test harness (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`, set by `test/vscodeStub.js` and `make
     test`) a start runs no pass unless the test gives one (`activate(base, { syncSkills })`). Before, every start in
     the tests ran the real one on the home with the test's company file, which lists no skills: a `make test` on

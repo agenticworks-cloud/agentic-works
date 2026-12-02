@@ -39,6 +39,9 @@ module.exports = {
 };\n`,
     );
   }
+  // Agentic Works' own skills, as the extension's folder holds them
+  fs.mkdirSync(path.join(root, 'skills', 'agentic-works-items'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'skills', 'agentic-works-items', 'SKILL.md'), '---\nname: agentic-works-items\n---\n');
   return root;
 }
 
@@ -616,9 +619,14 @@ test('under the test harness, a start leaves the home\'s skills and its Get star
     await s.extension.deactivate();
     // a test that wants the pass gives it, and gets the company's skills
     const calls = [];
-    const t = await pageSetup({ ...EXAMPLE, skills: [{ id: 'acme-skill', source }] }, {}, {}, { syncSkills: (skills) => { calls.push(skills.map((k) => k.id)); return null; } });
-    assert.deepStrictEqual(calls, [['acme-skill']]);
+    const t = await pageSetup({ ...EXAMPLE, skills: [{ id: 'acme-skill', source }] }, {}, {}, { syncSkills: (skills, opts) => { calls.push([skills.map((k) => k.id), opts.record]); return null; } });
+    assert.deepStrictEqual(calls, [[['agentic-works-items'], '.config/agentic-works/own-skills.json'], [['acme-skill'], '.config/agentic-works/skills.json']]);
     await t.extension.deactivate();
+    // with no company file, a start makes one call: the own one
+    const none = [];
+    const u = await pageSetup(null, {}, {}, { syncSkills: (skills, opts) => { none.push([skills.map((k) => k.id), opts.record]); return null; } });
+    assert.deepStrictEqual(none, [[['agentic-works-items'], '.config/agentic-works/own-skills.json']]);
+    await u.extension.deactivate();
   } finally {
     for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     fs.rmSync(home, { recursive: true, force: true });

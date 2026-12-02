@@ -739,11 +739,17 @@ function activate(context, options = {}) {
   r.company = readCompany(file);
   if (!r.company.ok && !r.company.missing) r.log(`${file} is not a valid company file: ${r.company.error}`);
   if (r.company.ok) for (const note of r.company.notes || []) r.log(`${file}: ${note}`);
+  // Agentic Works' own skills, copied at every start, with a company file or without one
+  try {
+    r.ownSkills = r.syncSkills(skills.ownSkills(context.extensionPath), { log: (l) => r.log(l), record: skills.OWN_RECORD, gone: 'no longer shipped with Agentic Works' });
+  } catch (err) {
+    r.log(`Skills: the pass for Agentic Works' own failed: ${errorText(err)}`);
+  }
   // the company's skills, copied (or, once dropped from the file, removed) at each start; a missing or invalid file
   // changes none (one briefly absent mustn't remove them)
   if (r.company.ok) {
     try {
-      r.skills = r.syncSkills(r.company.company.skills, { log: (l) => r.log(l) });
+      r.skills = r.syncSkills(r.company.company.skills, { log: (l) => r.log(l), record: skills.RECORD });
     } catch (err) {
       r.log(`Skills: the pass failed: ${errorText(err)}`);
     }
