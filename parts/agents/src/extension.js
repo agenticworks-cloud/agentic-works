@@ -794,7 +794,7 @@ class Session {
 
   post(ev) {
     // a key in a tool's output is never kept or shown (note 112): masked where the host first has it, before the history and the page
-    if (ev.kind === 'tool_result' && typeof ev.text === 'string') ev = Object.assign({}, ev, { text: maskText(ev.text, this.view.toolCheckConfig(this)) });
+    if (this.kind === 'claude' && ev.kind === 'tool_result' && typeof ev.text === 'string') ev = Object.assign({}, ev, { text: maskText(ev.text, this.view.toolCheckConfig(this)) });
     if (this.kind === 'claude' && (ev.kind === 'tool_use' || ev.kind === 'tool_result')) this.watchSkill(ev);   // the workflow phase (note 203)
     // Codex's own word that its ChatGPT login was refused (revoked, invalidated, ended): acted on once the error is shown
     const refusedLogin = ev.kind === 'error' && this.kind === 'codex' && !(this.view.meter && this.view.meter.codexBackend() !== 'chatgpt') && codexAuth.refused(ev.text);
@@ -985,8 +985,9 @@ class Session {
     if (loud && !this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
     return Object.assign({ kind: 'note', nid, text: [line, ...where].join('\n'), rules, actions: [...(hashes.length ? [{ id: 'secretNotSecret:' + nid, label: 'Not a secret' }] : []), { id: 'secretWhy:' + nid + (rules.length ? ':' + rules.join(',') : ''), label: 'Why?' }] }, loud ? { level: 'warn' } : {});
   }
-  /** Past events as they are shown: a tool's result with a key in it, masked. */
+  /** Past events as they are shown: a Claude tab's tool result with a key in it, masked (a Codex tab is not checked, and shows what it had). */
   maskPast(events) {
+    if (this.kind !== 'claude') return events;
     const cfg = this.view.toolCheckConfig(this);
     for (const e of Array.isArray(events) ? events : []) if (e && e.kind === 'tool_result' && typeof e.text === 'string') e.text = maskText(e.text, cfg);
     return events;

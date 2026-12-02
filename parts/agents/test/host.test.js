@@ -4112,7 +4112,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active; const s = m.perch.get(c);
     v.fire({ type: 'new', kind: 'codex' }); const cx = v.lastTabs().active;
     v.fire({ type: 'send', sid: cx, text: 'hi' }); await flush();
-    assert.strictEqual(created[created.length - 1].o.toolCheck, undefined, 'a Codex tab is given no check');
+    const cxa = created[created.length - 1];
+    assert.strictEqual(cxa.o.toolCheck, undefined, 'a Codex tab is given no check');
     v.fire({ type: 'activate', sid: c });
     v.fire({ type: 'send', sid: c, text: 'hello' }); await flush();
     const a = created[created.length - 1];
@@ -4173,6 +4174,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const tr = v.events(c).filter((e) => e.kind === 'tool_result').pop();
     assert.strictEqual(tr.text, 'KEY=[secret: AWS access key] ok');
     assert(!JSON.stringify(s.history).includes(KEY) && !JSON.stringify(m.memento._dump()).includes(KEY), 'masked in the history too');
+    cxa.emit({ kind: 'tool_result', id: 'k9', text: 'KEY=' + KEY, truncated: false, isError: false });
+    assert.strictEqual(v.events(cx).filter((e) => e.kind === 'tool_result').pop().text, 'KEY=' + KEY, 'a Codex tab shows its results as they were');
     m.store.transcripts['sess-old'] = { events: [{ kind: 'user', text: 'run it' }, { kind: 'tool_result', id: 'k2', text: 'KEY=' + KEY, isError: false }], earlier: 0 };
     v.fire({ type: 'new', kind: 'claude' }); const o = m.perch.get(v.lastTabs().active);
     await o.loadPast('sess-old');
