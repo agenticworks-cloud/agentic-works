@@ -70,6 +70,7 @@ const S = vscode.TreeItemCollapsibleState;
     assert.deepStrictEqual(await labels(roots[0]), ['hub', '...'], "co-e's own, not co-sahn's");
     const [rookeryNode, perchNode, allNode] = await tree.getChildren(sean);
     assert.ok(!item(perchNode).description, 'no "private" after the name (Sean: "remove the private")');
+    assert.strictEqual(item(perchNode).branch, undefined, 'only on GitHub: no branch');
     assert.strictEqual(item(rookeryNode).description, 'archived');
     assert.strictEqual(item(perchNode).contextValue, 'repo-remote');
     assert.strictEqual(item(perchNode).iconPath.id, 'github-alt', 'the Octocat without the circle');
@@ -208,7 +209,9 @@ const S = vscode.TreeItemCollapsibleState;
       await local.remember('seanahn/perch', { path: p2, login: null, byGannet: false });
       const perch = { kind: 'repo', account: accountList[1], repo: R('seanahn/perch', { private: true }) };
       const it = item(perch);
-      assert.strictEqual(it.description, `~/github · ${other}`);
+      // no disk path on the row: how many copies, the paths in the tooltip; no branch label to switch
+      assert.strictEqual(it.description, '2 copies');
+      assert.strictEqual(it.branch, undefined, 'several checkouts: no one branch to switch');
       assert.strictEqual(it.iconPath.id, 'github-alt');
       assert.strictEqual(it.iconPath.color.id, 'charts.green');
       assert.strictEqual(it.contextValue, 'repo-multi');
@@ -234,13 +237,25 @@ const S = vscode.TreeItemCollapsibleState;
       // one left: it is the repo's checkout again
       fs.rmSync(p1, { recursive: true });
       assert.strictEqual(item(perch).contextValue, 'repo-local-foreign');
-      assert.strictEqual(item(perch).description, other);
+      // one checkout: its branch as the row's label to switch, here a detached HEAD's short sha; no path
+      assert.ok(!item(perch).description, item(perch).description);
+      assert.strictEqual(item(perch).branch, '0123456');
+      assert.strictEqual(item(perch).tooltip, `${p2} · detached at 0123456`);
+      fs.writeFileSync(path.join(p2, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+      assert.strictEqual(item(perch).branch, 'main', 'read again as the row is drawn');
+      const old = { ...perch, repo: { ...perch.repo, archived: true } };
+      assert.deepStrictEqual([item(old).description, item(old).branch], ['archived', 'main'], 'archived stays');
+      fs.writeFileSync(path.join(p2, '.git', 'HEAD'), 'garbage\n');
+      assert.ok(!item(perch).branch, 'unreadable: no label');
+      fs.writeFileSync(path.join(p2, '.git', 'HEAD'), '0123456789abcdef0123456789abcdef01234567\n');
       assert.deepStrictEqual((await tree.getChildren(perch)).map((n) => item(n).label), ['f.txt']);
       // a checkout outside every workspace shows the folder it sits in
       const lone = path.join(tmp, 'elsewhere', 'perch');
       fs.mkdirSync(lone, { recursive: true });
       await local.remember('seanahn/perch', { path: lone });
-      assert.strictEqual(item(perch).description, `${other} · ${path.join(tmp, 'elsewhere')}`);
+      assert.strictEqual(item(perch).description, '2 copies', 'outside every workspace: counted the same');
+      assert.strictEqual(item({ ...perch, repo: { ...perch.repo, archived: true } }).description, 'archived · 2 copies');
+      assert.strictEqual(item(perch).tooltip, `${p2} · detached at 0123456\n${lone}`, 'each path with its branch');
     }
 
     // Review Focus 2: an owner spelled two ways is one node

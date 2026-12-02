@@ -19,11 +19,11 @@ REPOS                                [+ account] [⟳]
           + Add Workspace…
  GITHUB
  ▾ (org) co-e                via co-sahn
-   ▸ (cat) atlas           ~
+   ▸ (cat) atlas           main ▾                (checked out once: its branch)
    ▸ ...                     312           (co-e's other repos, not in Recent)
  ▸ (person) co-sahn
  ▾ (person) seanahn
-   ▾ (green cat) perch       /git · ~/github       (checked out twice: one row each)
+   ▾ (green cat) perch       2 copies              (checked out twice: one row each)
      ▾ /git/perch
        ▸ src
          (file) README.md
@@ -58,9 +58,12 @@ REPOS                                [+ account] [⟳]
   is told you are looking at. The button is **PRs and Commits**, or **Commits** with the PRs part switched off.
   The design: [note 106](../../docs/notes/106-repo-panel.md) and
   [note 109](../../docs/notes/109-repo-branch-and-commits.md).
-- **Checked out.** A repo checked out on this machine has a green Octocat, and lists where its checkouts are. One
-  checkout expands to its files on disk; several expand to one row per checkout. Hovering shows each checkout's
-  path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
+- **Checked out.** A repo checked out on this machine has a green Octocat. One checkout shows its branch, `main ▾`,
+  and expands to its files on disk; several show **2 copies** and expand to one row per checkout. Hovering shows each
+  checkout's path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
+- **Switching branches.** Click a checkout's branch for a list under the row: its local branches, the current one
+  ticked, the one committed to last first; type to narrow them, to search origin's branches (**Fetch, then search
+  again** fetches first), or to create a branch of that name. Git's error, if it refuses, shows in the list.
 - **Files.** Folders have only an arrow; files have a file icon. Expanding a folder of a repo that is only on
   GitHub fetches just that folder. Files open read-only. A `.md` file opens as its rendered page, as it does from
   the Explorer; **Edit** in its tab row, or Ctrl+Shift+V (Cmd+Shift+V on a Mac), shows its text, and **Preview**

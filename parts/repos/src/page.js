@@ -84,6 +84,25 @@ const CSS = `
   .dbtn:disabled { opacity: 0.5; cursor: default; }
   .dbtn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
   .delbox .hint { margin: 6px 0 0; }
+  /* a repo's branch, after its description: a label that opens the branch drop-down under the row */
+  .branch { margin-left: 6px; flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: 0.92em;
+    color: var(--vscode-descriptionForeground); border-radius: 3px; padding: 0 3px; cursor: pointer; }
+  .branch:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+  /* the drop-down, as the Delete… box: a bordered box under the row, its left edge under the row's icon */
+  .brmenu { margin: 2px 4px 6px; padding: 4px 0; border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35)));
+    border-radius: 4px; background: var(--vscode-editorWidget-background, transparent); color: var(--vscode-editorWidget-foreground, inherit);
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); cursor: default; line-height: 22px; }
+  input.brfilter { display: block; width: calc(100% - 8px); height: 22px; box-sizing: border-box; margin: 0 4px 4px; padding: 0 4px; font: inherit; user-select: text;
+    color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); outline: none; }
+  input.brfilter::placeholder { color: var(--vscode-input-placeholderForeground); }
+  .brhead { padding: 0 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--vscode-descriptionForeground); }
+  .bropt { display: flex; align-items: center; height: 22px; padding: 0 8px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .bropt:hover { background: var(--vscode-list-hoverBackground); }
+  .bropt.sel { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+  .bropt.current { font-weight: 600; }
+  .bropt .mark { width: 16px; min-width: 16px; display: inline-flex; justify-content: center; margin-right: 4px; }
+  .brnote { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 24px; color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+  .brmenu .hint { margin: 4px 4px 0; overflow-wrap: anywhere; user-select: text; }
   #tree { outline: none; }
   /* sticky scroll, as Explorer's: the parents of the row at the top, pinned over it; a strip of no height, so the tree
      under it does not move, whose rows hang down over the tree */
@@ -91,6 +110,7 @@ const CSS = `
   #sticky .rows { background: var(--vscode-sideBar-background, var(--vscode-editor-background));
     box-shadow: 0 6px 6px -6px var(--vscode-scrollbar-shadow, rgba(0, 0, 0, 0.4)); }
   #sticky .acts { display: none !important; }
+  #sticky .branch { pointer-events: none; }   /* a pinned row only scrolls to its row */
   #tree:focus .row.focused { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px;
     background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
 `;

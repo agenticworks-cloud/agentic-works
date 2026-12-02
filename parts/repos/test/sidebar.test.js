@@ -362,6 +362,92 @@ const { GannetSidebar } = require('../src/sidebar.js');
       sb.dispose();
       vscode._rec.commands.delete('agenticWorks.connections');
     }
+    // a repo row's branch drop-down: the host lists, fetches and switches in the row's one checkout, which it finds
+    // itself from the row; the page names only the row and a branch the host lists again
+    {
+      const { execFileSync } = require('child_process');
+      const { runProcess } = require('../src/accounts.js');
+      const genv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+      const git = (cwd, ...a) => execFileSync('git', a, { cwd, env: genv, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+      const up = path.join(fx.home, 'up-acme');
+      fs.mkdirSync(up);
+      git(up, 'init', '-q', '-b', 'main');
+      git(up, 'commit', '-q', '--allow-empty', '-m', 'one');
+      git(up, 'branch', 'release');
+      git(fx.perch, 'init', '-q', '-b', 'main');
+      git(fx.perch, 'remote', 'add', 'origin', up);
+      git(fx.perch, 'fetch', '-q', 'origin');
+      git(fx.perch, 'reset', '-q', '--hard', 'origin/main');
+      git(fx.perch, 'branch', 'topic');
+      const runs = [];
+      const run = (cmd, args, opts = {}) => { runs.push(args.slice(2).join(' ')); return runProcess(cmd, args, { ...opts, env: { ...genv, ...(opts.env || {}) } }); };
+      const sb = new GannetSidebar({ vscode, tree: fx.tree, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext'), run });
+      vscode.window.registerWebviewViewProvider('gannet.branches', sb);
+      const v = vscode._resolveView('gannet.branches');
+      await v._send({ type: 'ready' });
+      const ownerRow = v._posted.find((m) => m.type === 'rows' && m.parent === null).rows.find((r) => r.contextValue === 'account-vscode');
+      await v._send({ type: 'expand', id: ownerRow.id });
+      const row = v._posted.at(-1).rows.find((r) => /^repo-local/.test(r.contextValue));
+      assert.strictEqual(row.branch, 'main', 'the row carries its branch');
+      assert.ok(!/github/.test(row.description || ''), 'no path in the description');
+      const last = (type) => v._posted.filter((m) => m.type === type).at(-1);
+
+      await v._send({ type: 'branches', id: row.id, query: '' });
+      assert.deepStrictEqual(last('branchList'), { type: 'branchList', id: row.id, query: '', current: 'main', local: [{ name: 'main', current: true }, { name: 'topic', current: false }], remote: [], more: 0, create: null });
+      await v._send({ type: 'branches', id: row.id, query: 'rel' });
+      assert.deepStrictEqual([last('branchList').remote, last('branchList').create], [['release'], 'rel']);
+
+      // a switch: the rows that show the repo are drawn again with the new branch
+      const before = v._posted.length;
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'topic' });
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'topic');
+      assert.deepStrictEqual(last('branchDone'), { type: 'branchDone', id: row.id });
+      const redrawn = v._posted.slice(before).filter((m) => m.type === 'rows' && m.parent === ownerRow.id).at(-1);
+      assert.strictEqual(redrawn.rows.find((r) => r.id === row.id).branch, 'topic');
+      // remote-only, then a new one
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'remote', name: 'release' });
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'release');
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'create', name: 'acme/new' });
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'acme/new');
+      // refused: the reason in the drop-down, nothing switched, no row drawn
+      const n = v._posted.length;
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: '--orphan=x' });
+      assert.strictEqual(v._posted.length, n + 1);
+      assert.strictEqual(last('branchError').id, row.id);
+      assert.ok(last('branchError').error);
+      assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'acme/new');
+
+      // fetch: git fetch origin, said done, then the list for what is typed again
+      git(up, 'branch', 'later');
+      runs.length = 0;
+      await v._send({ type: 'branchFetch', id: row.id, query: 'lat' });
+      assert.ok(runs.includes('fetch origin'), runs.join('\n'));
+      assert.deepStrictEqual(last('branchFetched'), { type: 'branchFetched', id: row.id, query: 'lat', error: null });
+      assert.deepStrictEqual(last('branchList').remote, ['later']);
+      git(fx.perch, 'remote', 'set-url', 'origin', path.join(fx.home, 'no-such'));
+      await v._send({ type: 'branchFetch', id: row.id, query: 'lat' });
+      assert.ok(last('branchFetched').error, 'a failed fetch says why');
+
+      // what the host does not run for: rows that are not one checkout, unknown rows, a query that is not text
+      runs.length = 0;
+      const m = v._posted.length;
+      await v._send({ type: 'branches', id: ownerRow.id, query: '' });
+      await v._send({ type: 'branches', id: 'o:x:x/zzz', query: '' });
+      await v._send({ type: 'branchSwitch', id: ownerRow.id, kind: 'local', name: 'main' });
+      await v._send({ type: 'branchFetch', id: 'nope' });
+      await v._send({ type: 'branches', id: row.id, query: { toString: () => 'x' } });
+      assert.strictEqual(v._posted.length, m);
+      assert.deepStrictEqual(runs, []);
+      // several checkouts: the row has no branch to switch, and the host none to list
+      const second = path.join(fx.home, 'github', 'acme-copy');
+      fs.mkdirSync(second);
+      await fx.local.remember(row.id.split('/r:')[1], { path: second });
+      await v._send({ type: 'branches', id: row.id, query: '' });
+      await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'main' });
+      assert.strictEqual(v._posted.length, m);
+      assert.deepStrictEqual(runs, []);
+      sb.dispose();
+    }
     console.log('SIDEBAR OK');
   } finally { fx.cleanup(); }
 })().catch((e) => { console.error(e); process.exit(1); });

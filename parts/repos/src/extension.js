@@ -171,7 +171,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
 
   tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []), repoState: (dir) => D.repoState(dir, run) });
   const gfs = new GannetFs({ vscode, clientFor, accounts });
-  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost });
+  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost, run });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
   const deleteBox = createDeleteBox({
     run, home, keep: [__dirname, process.execPath], remove: removePath,
