@@ -221,7 +221,13 @@ attach it: up to eight to a message, each scaled down to at most 1568 px
 on its long side, the most the API keeps as is. A tab is titled from its first message,
 or by you (see below).
 While a session works, the foot of its transcript says what it is doing
-and for how long. A dot on a tab means it is working; a red dot means it is waiting on a
+and for how long, with the tab's topic between, dimmed: a few words a small
+model picks, in the background, from each message of six words or more you
+send (*Running Agent… · secret check in tool output · 3m 59s*). A Claude tab
+asks Haiku, on the tab's own backend; a Codex tab asks a small GPT model
+through its own Codex login. The topic is kept with the tab, and a message
+that goes on with it leaves it as it is.
+A dot on a tab means it is working; a red dot means it is waiting on a
 permission prompt. Middle-click or × closes a tab and stops its agent.
 
 Tab icons are the vendors' own, read at runtime from the Claude Code and

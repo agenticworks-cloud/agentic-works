@@ -1161,6 +1161,33 @@ window.close();
   tabs6({ background: [] }); assert.strictEqual(foot(), null, 'all done: nothing');
   assert.strictEqual(tabEl().classList.contains('bg'), false);
 
+  // the tab's topic: after what it is doing, dimmed, cut short first when the pane is narrow; the whole of it in the tooltip
+  {
+    const topicEl = () => p6.$$('.pane')[0].querySelector('.work .topic');
+    const order = () => [...p6.$$('.pane')[0].querySelector('.work').children].map((n) => n.className);
+    tabs6({ busy: true, busySince: Date.now() - 239000, topic: 'secret check in tool output' });
+    e6({ kind: 'tool_start', name: 'Agent' });
+    assert.deepStrictEqual(foot(), ['work', 'Running Agent…', '3m 59s'], 'what it does and how long are as they were');
+    assert.deepStrictEqual(order(), ['sp', 'what', 'topic', 'for'], 'between the two');
+    assert.deepStrictEqual([topicEl().hidden, topicEl().textContent, topicEl().title], [false, 'secret check in tool output', 'secret check in tool output']);
+    const css = p6.d.querySelector('style').textContent;
+    const rule = (css.match(/\.work \.topic \{[^}]*\}/) || [''])[0];
+    for (const want of ['overflow: hidden', 'text-overflow: ellipsis', 'white-space: nowrap', 'min-width: 0', 'descriptionForeground']) assert(rule.includes(want), want + ' in ' + rule);
+    // a prompt waiting on the user: still said
+    e6({ kind: 'permission', id: 'p9', tool: 'Bash', input: {} });
+    assert.deepStrictEqual([foot()[1], topicEl().hidden, topicEl().textContent], ['Waiting for your answer', false, 'secret check in tool output']);
+    p6.$$('.pane')[0].querySelector('.perm button').click();
+    // a new topic as the tab is redrawn
+    tabs6({ busy: true, busySince: Date.now(), topic: 'acme login flow' });
+    assert.deepStrictEqual([topicEl().hidden, topicEl().textContent], [false, 'acme login flow']);
+    // none: nothing
+    tabs6({ busy: true, busySince: Date.now(), topic: '' }); assert.strictEqual(topicEl().hidden, true);
+    // between turns, the background line is as it was
+    tabs6({ background: [run], topic: 'acme login flow' });
+    assert.deepStrictEqual([foot()[1], topicEl().hidden], ['In the background: Run the gate live and upload', true]);
+    tabs6({ topic: 'acme login flow' }); assert.strictEqual(foot(), null, 'idle: no line at all');
+  }
+
   // a Codex turn's sub-agents: lines in the transcript for each start and end, and a count at the foot, each by name in its tooltip
   tabs6({}, { busy: true, busySince: Date.now() - 5000, subagents: { working: 2, finished: 1, interrupted: 0, list: [{ name: 'desk_audio', state: 'working', reports: 1 }, { name: 'desk_local', state: 'working', reports: 0 }, { name: 'desk_speech', state: 'finished', reports: 2 }] } });
   assert.deepStrictEqual(foot(1), ['work', 'Working…', '5s · sub-agents: 2 working, 1 done']);

@@ -54,4 +54,20 @@ function bedrockModel(slug, endpoint) {
   return (endpoint === 'runtime' ? 'us.' : '') + 'openai.' + s;
 }
 
-module.exports = { PROVIDERS, MANTLE_REGION, bedrockSettings, bedrockConfig, bedrockModel };
+/**
+ * --config overrides as `codex exec` takes them on its command line, for a run without the SDK (a tab's topic): one `-c
+ * key=value` for each leaf, its key dotted, its value in TOML, as the SDK writes them (serializeConfigOverrides).
+ */
+function configArgs(config, prefix = '') {
+  const out = [];
+  const key = (k) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k));
+  for (const [k, v] of Object.entries(config || {})) {
+    if (v === undefined) continue;
+    const at = prefix ? prefix + '.' + key(k) : key(k);
+    if (v && typeof v === 'object' && !Array.isArray(v)) out.push(...configArgs(v, at));
+    else out.push('-c', at + '=' + (typeof v === 'string' ? JSON.stringify(v) : String(v)));
+  }
+  return out;
+}
+
+module.exports = { PROVIDERS, MANTLE_REGION, bedrockSettings, bedrockConfig, bedrockModel, configArgs };

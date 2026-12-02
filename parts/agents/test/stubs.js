@@ -23,6 +23,7 @@ const CATALOGS = {
 const CODEX_LIMITS = (a, b) => [{ kind: 'session', label: '5h', name: '5h session', percent: a, resetsAt: new Date(Date.now() + 2 * 3600000 + 60000).toISOString(), model: null }, { kind: 'weekly_all', label: 'wk', name: 'Weekly', percent: b, resetsAt: new Date(Date.now() + 150 * 3600000).toISOString(), model: null }];
 const flush = () => new Promise((r) => setImmediate(r));   // lets the async catalog load settle
 const realMeter = origLoad.call(Module, require.resolve('../src/meter.js'), module, false);
+const realClaudeAgent = origLoad.call(Module, require.resolve('../src/claudeAgent.js'), module, false);
 const realModels = origLoad.call(Module, require.resolve('../src/models.js'), module, false);   // the loaders are faked; the pure helpers are real
 const realStore = origLoad.call(Module, require.resolve('../src/sessionStore.js'), module, false);   // the records are faked; names and times are real
 const HOUR = 3600000;
@@ -274,7 +275,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   };
   Module._load = function (req, parent, isMain) {
     if (req === 'vscode') return vscodeStub;
-    if (req === './claudeAgent') return { ClaudeAgent: FakeAgent };
+    if (req === './claudeAgent') return Object.assign({}, realClaudeAgent, { ClaudeAgent: FakeAgent });   // the pure helpers are real
     if (req === './codexAgent') return { CodexAgent: FakeAgent };
     if (req === './meter') return Object.assign({}, realMeter, { createMeter: () => fakeMeter });   // real formatting and summary, fake machine
     if (req === './voice') return { VoiceEngine: FakeEngine, DEFAULT_HOME: '/home/u/.local/share/perch/voice' };
@@ -307,6 +308,9 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   if (meter && meter.secrets) for (const [k, v] of Object.entries(meter.secrets)) Map.prototype.set.call(secrets, k, v);
   const context = { subscriptions: [], workspaceState: memento, globalState, secrets, extensionUri: { path: '/ext/fennets.perch' }, globalStorageUri: { fsPath: storageDir() }, ...contextFields };
   const perch = ext.activate(context);
+  // headless runs of claude (a tab's topic, a merge noted) never reach a real program: this one ends at once, saying
+  // nothing, so a topic is left as it was. A test that wants to see them puts its own in its place.
+  perch.spawnClaude = () => { const { EventEmitter } = require('events'); const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; setImmediate(() => c.emit('close', 0, null)); return c; };
   const changeConfig = (patch) => { Object.assign(cfgBox, patch); for (const f of ui.listeners.config) f({ affectsConfiguration: (sec) => Object.keys(patch).some((k) => ('agents.' + k).startsWith(sec)) }); };
   const waitingTab = (label) => { const t = { label, input: { viewType: 'mainThreadWebview-perch.session' } }; ui.waiting.push(t); return t; };
   const restorePanel = (sid, title) => { const p = makePanel('perch.session', title || 'restored', { viewColumn: 2, preserveFocus: true }, {}); ui.serializers['perch.session'].deserializeWebviewPanel(p, sid === undefined ? undefined : { sid }); return p; };
