@@ -1,7 +1,8 @@
 'use strict';
-// Skills (src/skills.js): the company file's skills copied to ~/.claude/skills/<id>/ and ~/.agents/skills/<id>/,
-// recorded in ~/.config/agentic-works/skills.json; a copy the user edited, or one Agentic Works never wrote, is left alone; a skill
-// dropped from the company file is removed.
+// Skills (src/skills.js): the company file's skills and Agentic Works' own (its skills/ folder) copied to
+// ~/.claude/skills/<id>/ and ~/.agents/skills/<id>/, each kind with a record of its own (~/.config/agentic-works/
+// skills.json and own-skills.json); a copy the user edited, or one Agentic Works never wrote, is left alone; a skill
+// dropped from the company file, or no longer shipped, is removed. The own skills' frontmatter parses as YAML.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -194,6 +195,17 @@ const exists = (p) => { try { fs.lstatSync(p); return true; } catch (e) { return
   fs.writeFileSync(path.join(empty, 'skills', 'a', 'SKILL.md'), 'a\n');
   fs.writeFileSync(path.join(empty, 'skills', 'stray.txt'), 'x\n');
   assert.deepStrictEqual(ownSkills(empty).map((k) => k.id), ['a', 'b'], 'folders with a SKILL.md, sorted');
+}
+
+// a folder whose name isn't a valid id is no skill of Agentic Works' own: the record drops such a name, so its copies
+// would never be touched again
+{
+  const root = setup().home;
+  for (const id of ['Bad Name', 'good-one']) {
+    fs.mkdirSync(path.join(root, 'skills', id), { recursive: true });
+    fs.writeFileSync(path.join(root, 'skills', id, 'SKILL.md'), `${id}\n`);
+  }
+  assert.deepStrictEqual(ownSkills(root).map((k) => k.id), ['good-one']);
 }
 
 // every SKILL.md under skills/ starts with frontmatter that parses as YAML: no value of a `key: value` line holds `: `

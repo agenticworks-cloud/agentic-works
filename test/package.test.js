@@ -17,6 +17,10 @@ for (const f of [
   'extension/package.json',
   'extension/src/extension.js',
   'extension/parts/agents/src/extension.js',
+  // Agentic Works' own skill (a missing skills/ folder would remove it from the home at the next start: no longer
+  // shipped), and what VS Code runs after an uninstall (vscode:uninstall)
+  'extension/skills/agentic-works-items/SKILL.md',
+  'extension/src/uninstall.js',
   // the Get started page's step details, read at runtime (src/stepDetails.js)
   'extension/media/getstarted/github.md',
   'extension/media/getstarted/email.md',

@@ -120,12 +120,13 @@ function lock(file) {
   return false;
 }
 
-// Agentic Works' own skills: each folder under <root>/skills/ holding a SKILL.md, sorted by id.
+// Agentic Works' own skills: each folder under <root>/skills/ named with a valid id and holding a SKILL.md, sorted by
+// id. A folder with another name isn't one: the record would drop it, and its copies would never be touched again.
 function ownSkills(root) {
   const dir = path.join(root, 'skills');
   let names;
   try { names = fs.readdirSync(dir); } catch (e) { return []; }
-  return names.sort().filter((id) => exists(path.join(dir, id, 'SKILL.md'))).map((id) => ({ id, source: path.join(dir, id) }));
+  return names.sort().filter((id) => ID.test(id) && exists(path.join(dir, id, 'SKILL.md'))).map((id) => ({ id, source: path.join(dir, id) }));
 }
 
 /**

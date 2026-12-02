@@ -71,8 +71,9 @@ class AgenticWorks {
   // signed in to (tests never run this machine's gh: under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, set by the test stubs and
   // `make test`, an Agentic Works made without one throws; the name is one nobody sets by accident)
   // `spawnGh`: child_process.spawn for GitHub's sign-in (a fake in tests; under the same flag, the real one throws)
-  // `syncSkills`: src/skills.js's pass, which copies the company's skills into the home at each start (a fake in tests;
-  // under the same flag, none runs: a test's company file, with no skills, would remove the home's)
+  // `syncSkills`: src/skills.js's pass, which copies Agentic Works' own skills and the company's into the home at each
+  // start (a fake in tests; under the same flag, none runs: a test's company file, with no skills, would remove the
+  // home's)
   // `gitAddress`: src/gitIdentity.js's setCompanyGitAddress, which writes to git's global config (a fake in tests; under
   // the same flag, the real one refuses)
   constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress } = {}) {

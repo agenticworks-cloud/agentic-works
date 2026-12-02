@@ -109,4 +109,18 @@ const run = (home) => spawnSync(process.execPath, [path.join(root, 'src', 'unins
   assert.ok(exists(path.join(jira, 'inner.txt')));
 }
 
+// the secret check's uninstall that must leave the settings file (not plain JSON here) answers { ok: false } and never
+// throws: logged as a failed step all the same, and the later steps still run
+{
+  const s = setup();
+  fs.writeFileSync(s.file, '{ not json');
+  const logs = [];
+  uninstallAll({ home: s.home, env: { HOME: s.home, USERPROFILE: s.home }, log: (l) => logs.push(l) });
+  assert.deepStrictEqual(logs.filter((l) => l.startsWith('Uninstall: secret check')), [`Uninstall: secret check: ${s.file} is not plain JSON`]);
+  assert.strictEqual(fs.readFileSync(s.file, 'utf8'), '{ not json', 'the settings file is left as it is');
+  assert.ok(!exists(s.dir), 'the program\'s folder goes all the same');
+  assert.ok(!exists(path.join(s.home, '.claude', 'skills', 'agentic-works-items')), 'the own skill went');
+  for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
+}
+
 console.log('uninstall.test.js passed');

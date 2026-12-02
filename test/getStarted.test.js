@@ -633,6 +633,23 @@ test('under the test harness, a start leaves the home\'s skills and its Get star
   }
 });
 
+// the own skills' pass has a try of its own: when it throws, that is logged and the company's pass still runs
+test('a start whose pass for Agentic Works\' own skills throws logs it, and still runs the company\'s', async () => {
+  const calls = [];
+  const syncSkills = (skills, opts) => {
+    calls.push([skills.map((k) => k.id), opts.record]);
+    if (calls.length === 1) throw new Error('the own pass broke');
+    return null;
+  };
+  const s = await pageSetup({ ...EXAMPLE, skills: [{ id: 'acme-skill', source: 'acme-skill' }] }, {}, {}, { syncSkills });
+  assert.deepStrictEqual(calls, [[['agentic-works-items'], '.config/agentic-works/own-skills.json'], [['acme-skill'], '.config/agentic-works/skills.json']]);
+  const failed = s.ui.out.filter((l) => l.startsWith("Skills: the pass for Agentic Works' own failed: "));
+  assert.strictEqual(failed.length, 1, s.ui.out.join('\n'));
+  assert.ok(failed[0].includes('the own pass broke'), failed[0]);
+  assert.ok(!s.ui.out.some((l) => l.startsWith('Skills: the pass failed')), 'the company\'s pass ran without failing');
+  await s.extension.deactivate();
+});
+
 test('the skills and request guards read AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: without it, a start runs the real pass, and the request is the home\'s', async () => {
   const env = setup();
   const { AgenticWorks, getStartedRequestFile } = env.extension;

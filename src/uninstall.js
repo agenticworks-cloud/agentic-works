@@ -20,7 +20,8 @@ const COPIES = [
 
 function uninstallAll({ home, env, log = () => {} }) {
   const step = (name, fn) => { try { fn(); } catch (e) { log(`Uninstall: ${name}: ${e.message}`); } };
-  step('secret check', () => uninstall(paths(env)));
+  // the secret check's uninstall answers a failure ({ ok: false, error }) instead of throwing: logged as the others are
+  step('secret check', () => { const r = uninstall(paths(env)); if (r && r.ok === false) throw new Error(r.error || r.reason); });
   step('own skill', () => syncSkills([], { home, record: OWN_RECORD, gone: 'gone with Agentic Works', log }));
   for (const c of COPIES) step(c, () => fs.rmSync(path.join(home, c), { force: true }));
 }
