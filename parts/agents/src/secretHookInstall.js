@@ -64,27 +64,58 @@ function withoutOwn(groups) {
   return out;
 }
 
-/** Add the entries to the settings file (after the user's own); does nothing when Claude Code has no folder. */
+/**
+ * Why a settings file that needs a change must be left as it is: 'link', a symbolic link (a dotfile manager's), which a
+ * write beside it and a rename would cut; 'readOnly', one the user can't write, or that no one may (mode), which is their
+ * no. Null when it may be written, or is not there yet (then it is made).
+ */
+function untouchable(file) {
+  let st;
+  try { st = fs.lstatSync(file); } catch (_) { return null; }
+  if (st.isSymbolicLink()) return 'link';
+  if (!(st.mode & 0o222)) return 'readOnly';
+  try { fs.accessSync(file, fs.constants.W_OK); } catch (_) { return 'readOnly'; }
+  return null;
+}
+const UNTOUCHABLE = { link: 'is a symbolic link', readOnly: 'is read-only' };
+
+/** `next` written to the settings file, unless the file must be left as it is: then the refusal, else null. */
+function writeSettingsFile(file, next) {
+  const why = untouchable(file);
+  if (why) return { ok: false, reason: why, error: `${file} ${UNTOUCHABLE[why]}` };
+  writeJson(file, next);
+  return null;
+}
+
+/**
+ * Add the entries to the settings file (after the user's own); does nothing when Claude Code has no folder. A file that
+ * would need a change it can't safely have is left as it is, and the answer says why: { ok: false, reason, error }, where
+ * `reason` is 'notPlain' (not plain JSON, or not an object), 'unreadable', 'link' or 'readOnly' (untouchable). A link or
+ * a read-only file that holds the entries already needs nothing.
+ */
 function installEntries({ file, node, dir }) {
   if (!fs.existsSync(path.dirname(file))) return { ok: true, changed: false };
   const r = readSettings(file);
-  if (!r.ok) return { ok: false, error: r.error };
+  if (!r.ok) return { ok: false, reason: r.reason, error: r.error };
   const next = JSON.parse(JSON.stringify(r.json));
   const hooks = next.hooks && typeof next.hooks === 'object' && !Array.isArray(next.hooks) ? next.hooks : (next.hooks = {});
   const add = entries(node, dir);
   for (const ev of EVENTS) hooks[ev] = [...withoutOwn(Array.isArray(hooks[ev]) ? hooks[ev] : []), ...add[ev]];
   if (JSON.stringify(next) === JSON.stringify(r.json)) return { ok: true, changed: false };
-  writeJson(file, next);
-  return { ok: true, changed: true };
+  return writeSettingsFile(file, next) || { ok: true, changed: true };
 }
 
-/** Remove our entries and the program's folder. A settings file that isn't plain JSON is left as it is. */
+/**
+ * Remove our entries and the program's folder. A settings file that isn't plain JSON, can't be read, is a link or is
+ * read-only is left as it is, with installEntries' reasons; anything else that fails has reason 'error'. The folder goes
+ * either way, and with it the program the entries run, so an entry left behind lets everything through.
+ */
 function uninstall({ file, dir }) {
   let result = { ok: true };
   try {
     if (fs.existsSync(file)) {
       const r = readSettings(file);
-      if (!r.ok) result = { ok: false, error: r.error };
+      if (!r.ok) result = { ok: false, reason: r.reason, error: r.error };
       else if (r.json.hooks && typeof r.json.hooks === 'object' && !Array.isArray(r.json.hooks)) {
         const next = JSON.parse(JSON.stringify(r.json));
         for (const ev of EVENTS) {
@@ -93,11 +124,11 @@ function uninstall({ file, dir }) {
           if (left.length) next.hooks[ev] = left; else delete next.hooks[ev];
         }
         if (!Object.keys(next.hooks).length) delete next.hooks;
-        if (JSON.stringify(next) !== JSON.stringify(r.json)) writeJson(file, next);
+        if (JSON.stringify(next) !== JSON.stringify(r.json)) result = writeSettingsFile(file, next) || result;
       }
     }
-  } catch (e) { result = { ok: false, error: e.message }; }
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { if (result.ok) result = { ok: false, error: e.message }; }
+  } catch (e) { result = { ok: false, reason: 'error', error: e.message }; }
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { if (result.ok) result = { ok: false, reason: 'error', error: e.message }; }
   return result;
 }
 

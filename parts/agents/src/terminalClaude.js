@@ -45,17 +45,20 @@ function desiredSettings(way, o = {}) {
   }
 }
 
-/** The file as a JSON object; a missing file is `{}`; anything else (comments, an array, unreadable) is not ok. */
+/**
+ * The file as a JSON object; a missing file is `{}`; anything else is not ok, with a `reason`: 'unreadable', or
+ * 'notPlain' (comments, an array).
+ */
 function readSettings(file) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
     if (e && e.code === 'ENOENT') return { ok: true, json: {} };
-    return { ok: false, missing: false, error: `${file} could not be read: ${e.message}` };
+    return { ok: false, missing: false, reason: 'unreadable', error: `${file} could not be read: ${e.message}` };
   }
   let json;
   // the parser's message is left out: it quotes the file around the fault, and the file may hold a key
-  try { json = JSON.parse(text); } catch (_) { return { ok: false, missing: false, error: `${file} is not plain JSON` }; }
-  if (!isObject(json)) return { ok: false, missing: false, error: `${file} does not hold a JSON object` };
+  try { json = JSON.parse(text); } catch (_) { return { ok: false, missing: false, reason: 'notPlain', error: `${file} is not plain JSON` }; }
+  if (!isObject(json)) return { ok: false, missing: false, reason: 'notPlain', error: `${file} does not hold a JSON object` };
   return { ok: true, json };
 }
 

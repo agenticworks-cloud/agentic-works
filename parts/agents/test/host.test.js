@@ -5391,6 +5391,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert(home.startsWith(os.tmpdir()) && path.basename(home).startsWith('perch-host-'), 'a temp HOME for the whole run');
     const readCheck = () => JSON.parse(fs.readFileSync(checkFile, 'utf8'));
     const extDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-ext-'));
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-claude-config-')), dotfile = path.join(home, 'dotfiles-settings.json');   // temp, as HOME is
     const mk = (opts) => install(undefined, Object.assign({ workspaceFolders: ['/w/alpha', '/w/beta'], context: { extensionPath: extDir } }, opts));
     const ours = (j) => Object.values(j.hooks).flat().flatMap((g) => g.hooks).filter((h) => h.command.includes('/perch/secret-check/')).length;
     try {
@@ -5459,7 +5460,35 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(fs.readFileSync(settings, 'utf8'), bad, 'left alone');
       assert.deepStrictEqual(m.ui.infos.filter((x) => /plain JSON/.test(x)), ['~/.claude/settings.json isn\'t plain JSON, so Agentic Works didn\'t add the secret check there: Claude Code outside the Agents tabs runs without it.'], 'said once per activation');
       m.perch.dispose();
-    } finally { fs.rmSync(claude, { recursive: true, force: true }); fs.rmSync(extDir, { recursive: true, force: true }); }
+
+      // a link (a dotfile manager's), a read-only file and one that can't be read: each left as it is, with one message
+      // saying why
+      const said = (why) => [`~/.claude/settings.json ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`];
+      const twice = async (mm) => { mm.changeConfig({ 'secretCheck.commands': ['^x'] }); mm.changeConfig({ 'secretCheck.commands': ['^y'] }); await flush(); };
+      fs.rmSync(settings); fs.writeFileSync(dotfile, '{"theme":"dark"}'); fs.symlinkSync(dotfile, settings);
+      m = mk({}); await flush(); await twice(m);
+      assert.deepStrictEqual([fs.lstatSync(settings).isSymbolicLink(), fs.readFileSync(dotfile, 'utf8')], [true, '{"theme":"dark"}'], 'still a link, its target unchanged');
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('is a link'), 'a link: said once');
+      m.perch.dispose();
+      fs.rmSync(settings); fs.writeFileSync(settings, '{"theme":"dark"}'); fs.chmodSync(settings, 0o444);
+      m = mk({}); await flush(); await twice(m);
+      assert.deepStrictEqual([fs.readFileSync(settings, 'utf8'), fs.statSync(settings).mode & 0o777], ['{"theme":"dark"}', 0o444], 'unchanged in content and mode');
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('is read-only'), 'read-only: said once');
+      m.perch.dispose();
+      fs.chmodSync(settings, 0o644); fs.rmSync(settings); fs.mkdirSync(settings);
+      m = mk({}); await flush(); await twice(m);
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('couldn\'t be read'), 'a folder in its place: said once');
+      m.perch.dispose();
+      fs.rmSync(settings, { recursive: true });
+      // Claude Code's folder outside the home folder: named whole
+      process.env.CLAUDE_CONFIG_DIR = elsewhere; fs.writeFileSync(path.join(elsewhere, 'settings.json'), bad);
+      m = mk({}); await flush();
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), [`${path.join(elsewhere, 'settings.json')} isn't plain JSON, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`]);
+      m.perch.dispose();
+    } finally {
+      delete process.env.CLAUDE_CONFIG_DIR;
+      for (const d of [claude, extDir, elsewhere, dotfile]) fs.rmSync(d, { recursive: true, force: true });
+    }
   }
 
   // the invalid-expression note names the setting each skipped expression is in

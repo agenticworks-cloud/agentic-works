@@ -3441,7 +3441,10 @@ class PerchView {
       this.trace(`secret check files: entries: ${r.error}`);
       if (!this.secretFilesSaid) {
         this.secretFilesSaid = true;
-        vscode.window.showInformationMessage("~/.claude/settings.json isn't plain JSON, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.");
+        const path = require('path'), home = path.resolve(process.env.HOME || require('os').homedir());   // as paths() reads it
+        const shown = file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file;
+        const why = { link: 'is a link', readOnly: 'is read-only', unreadable: "couldn't be read" }[r.reason] || "isn't plain JSON";
+        vscode.window.showInformationMessage(`${shown} ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`);
       }
     }
   }
