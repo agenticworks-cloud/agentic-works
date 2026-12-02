@@ -298,3 +298,5 @@ MIT. See [LICENSE](LICENSE).
 [docs/notes/110-connections.md](docs/notes/110-connections.md): when a connection is lost, and the Connections page.
 
 [docs/notes/111-open-chat.md](docs/notes/111-open-chat.md): Open chat, one Claude chat per Teams chat, ticket, page, PR and commit, found again with one click.
+
+[docs/notes/112-secret-check-tool-output.md](docs/notes/112-secret-check-tool-output.md): the secret check on what tools return: an ask before a secret store is read, and keys kept from the agent.
