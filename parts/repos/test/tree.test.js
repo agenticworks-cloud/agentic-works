@@ -432,6 +432,137 @@ const S = vscode.TreeItemCollapsibleState;
       await new Promise((r) => setTimeout(r, 400));
       assert.deepStrictEqual(filled, [ws], 'nothing changed: no second update');
     }
+    // At a start the owners came only after gh auth status and each account's pushed list and organizations, one
+    // account after another (3 s). They are drawn at once from what the last fetch kept on disk, and fetched again in
+    // the background, every account at once; the tree is drawn again only when something differs.
+    {
+      const dir = fs.mkdtempSync(path.join(tmp, 'kept-'));
+      const lists = { alpha: { orgs: ['acme'], pushed: [R('acme/hub'), R('alpha/notes')], all: [] }, beta: { orgs: [], pushed: [R('beta/tool')], all: [] } };
+      let accts = [{ login: 'alpha', source: 'gh' }, { login: 'beta', source: 'vscode' }];
+      const net = [];
+      let hold = null;   // set: each pushed list waits for it to open
+      const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+      const acctsK = { list: async () => { net.push(['list']); return accts; } };
+      const clientK = (login) => ({
+        listOrgs: async () => { net.push(['orgs', login]); const v = lists[login]; if (v instanceof Error) throw v; return v.orgs; },
+        listRepos: async ({ sort }) => {
+          net.push(['repos', login, sort]);
+          if (hold) await hold.p;
+          const v = lists[login]; if (v instanceof Error) throw v;
+          return sort === 'pushed' ? v.pushed : v.all;
+        },
+      });
+      const mk = (o = {}) => make({ accounts: acctsK, clientFor: clientK, cache: createRepoCache(dir), ...o });
+      const settle = () => new Promise((r) => setTimeout(r, 20));
+      const pushedAsked = () => net.filter((c) => c[0] === 'repos' && c[2] === 'pushed').map((c) => c[1]);
+      const kids = async (t, owner) => labels(await ownerNode(owner, t), t);
+
+      // nothing kept: drawn after the fetch, as before, with the accounts fetched at once
+      const t1 = mk();
+      hold = gate();
+      const first = labels(undefined, t1);
+      await settle();
+      assert.deepStrictEqual(pushedAsked().sort(), ['alpha', 'beta'], 'both accounts asked before either answered');
+      hold.open(); hold = null;
+      assert.deepStrictEqual(await first, ['acme', 'alpha', 'beta']);
+      const kept = createRepoCache(dir);
+      assert.deepStrictEqual(kept.getAccounts().accounts, accts, 'the account list kept');
+      assert.deepStrictEqual(kept.getOwners('alpha').pushed.map((r) => r.fullName), ['acme/hub', 'alpha/notes']);
+      assert.deepStrictEqual(kept.getOwners('alpha').orgs, ['acme']);
+
+      // kept: the owners and their rows are drawn without asking gh or GitHub anything
+      net.length = 0;
+      const reported = [];
+      const t2 = mk({ onAccounts: (l) => reported.push(l.map((a) => a.login)) });
+      let fired2 = 0; t2.onDidChangeTreeData(() => { fired2++; });
+      assert.deepStrictEqual(await labels(undefined, t2), ['acme', 'alpha', 'beta']);
+      assert.deepStrictEqual(await kids(t2, 'acme'), ['hub', '...']);
+      assert.deepStrictEqual(net, [], 'no gh, no GitHub for the drawing');
+      assert.ok(reported.length && reported.every((l) => l.join() === 'alpha,beta'), 'each drawing reports the kept accounts');
+      const reportedBefore = reported.length;
+      assert.ok(t2.bg, 'a fetch in the background');
+      await t2.bg;
+      assert.deepStrictEqual(net.filter((c) => c[0] === 'list').length, 1, 'the accounts read once');
+      assert.deepStrictEqual(pushedAsked().sort(), ['alpha', 'beta']);
+      assert.strictEqual(fired2, 0, 'nothing differs: not drawn again');
+      assert.strictEqual(reported.length, reportedBefore, 'the same accounts: not reported again');
+      net.length = 0;
+      await labels(undefined, t2);
+      assert.ok(!t2.bg && !net.length, 'fetched this session: no second background fetch');
+
+      // the background fetches run at once, one at a time
+      hold = gate();
+      const t3 = mk();
+      await labels(undefined, t3);
+      const bg3 = t3.bg;
+      await settle();
+      assert.deepStrictEqual(pushedAsked().sort(), ['alpha', 'beta'], 'both accounts asked before either answered');
+      await labels(undefined, t3);
+      assert.strictEqual(t3.bg, bg3, 'one background fetch at a time');
+      assert.strictEqual(pushedAsked().length, 2);
+      hold.open(); hold = null;
+      await bg3;
+
+      // something differs: drawn again, and kept
+      lists.beta.pushed = [R('beta/tool'), R('beta/new')];
+      const t4 = mk();
+      let fired4 = 0; t4.onDidChangeTreeData(() => { fired4++; });
+      assert.deepStrictEqual(await kids(t4, 'beta'), ['tool', '...'], 'the kept list first');
+      await t4.bg;
+      assert.strictEqual(fired4, 1, 'drawn again');
+      assert.deepStrictEqual(await kids(t4, 'beta'), ['tool', 'new', '...']);
+      assert.deepStrictEqual(createRepoCache(dir).getOwners('beta').pushed.map((r) => r.fullName), ['beta/tool', 'beta/new']);
+
+      // hidden accounts and owners stay hidden when drawn from what was kept
+      const th = mk({ hiddenAccounts: () => ['beta'], hiddenOwners: () => ['acme'] });
+      assert.deepStrictEqual(await labels(undefined, th), ['alpha', 'Hidden']);
+      await th.bg;
+
+      // GitHub fails in the background: the kept rows stay, and the account's state says why
+      lists.beta = new GitHubError('rate', 403, 'rate', { retryAt: new Date(2026, 10, 25, 14, 5) });
+      let noted = 0;
+      const t5 = mk({ onProblem: () => { noted++; } });
+      let fired5 = 0; t5.onDidChangeTreeData(() => { fired5++; });
+      await labels(undefined, t5);
+      await t5.bg;
+      assert.strictEqual(noted, 1);
+      assert.strictEqual(t5.problems.get('beta').state, 'throttled');
+      assert.strictEqual(fired5, 0, 'nothing new to draw');
+      assert.deepStrictEqual(await labels(undefined, t5), ['acme', 'alpha', 'beta']);
+      assert.deepStrictEqual(await kids(t5, 'beta'), ['tool', 'new', '...'], 'the kept rows, not an error');
+      await t5.bg;
+      assert.deepStrictEqual(createRepoCache(dir).getOwners('beta').pushed.map((r) => r.fullName), ['beta/tool', 'beta/new'], 'kept through the error');
+
+      // ⟳: everything fetched again before drawing, and kept
+      lists.beta = { orgs: [], pushed: [R('beta/fresh')], all: [] };
+      net.length = 0;
+      t5.refresh();
+      assert.deepStrictEqual(await kids(t5, 'beta'), ['fresh', '...'], 'fetched, not the kept list');
+      assert.ok(net.some((c) => c[0] === 'list'));
+      assert.deepStrictEqual(createRepoCache(dir).getOwners('beta').pushed.map((r) => r.fullName), ['beta/fresh']);
+      assert.ok(!t5.problems.has('beta'), 'fine again');
+
+      // an account gone from gh and VS Code goes once the fresh list is in
+      accts = [{ login: 'alpha', source: 'gh' }];
+      const reported6 = [];
+      const t6 = mk({ onAccounts: (l) => reported6.push(l.map((a) => a.login)) });
+      let fired6 = 0; t6.onDidChangeTreeData(() => { fired6++; });
+      assert.deepStrictEqual(await labels(undefined, t6), ['acme', 'alpha', 'beta']);
+      await t6.bg;
+      assert.strictEqual(fired6, 1);
+      assert.deepStrictEqual(reported6, [['alpha', 'beta'], ['alpha']], 'the kept accounts, then the fresh ones');
+      assert.deepStrictEqual(await labels(undefined, t6), ['acme', 'alpha']);
+      assert.deepStrictEqual(createRepoCache(dir).getAccounts().accounts, accts);
+
+      // a kept file that cannot be read counts as none: drawn after the fetch
+      fs.writeFileSync(path.join(dir, 'accounts.json'), '{"accounts": [');
+      fs.writeFileSync(path.join(dir, 'owners-alpha.json'), '{"pushed": [');
+      net.length = 0;
+      const t7 = mk();
+      assert.deepStrictEqual(await labels(undefined, t7), ['acme', 'alpha']);
+      assert.ok(net.some((c) => c[0] === 'list'), 'fetched to draw');
+      assert.ok(!t7.bg, 'nothing kept was drawn: no background fetch');
+    }
     console.log('TREE OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });
