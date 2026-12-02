@@ -34,4 +34,13 @@ function parse(answer) {
   return { topic };
 }
 
-module.exports = { words, worthAsking, prompt, parse, MIN_WORDS, MAX_MESSAGE };
+// Codex's small models, by the word in their names that says so (gpt-6-luna, a -mini, a -nano): its catalog gives no prices
+const SMALL = /(^|[-_. ])(luna|mini|nano)($|[-_. ])/i;
+
+/** The model a Codex tab names its topic with: the first small one its catalog lists (newest first), else ''. */
+function smallModel(catalog) {
+  const m = (catalog && Array.isArray(catalog.models) ? catalog.models : []).find((x) => x && SMALL.test(String(x.value || '')));
+  return m ? m.value : '';
+}
+
+module.exports = { words, worthAsking, prompt, parse, smallModel, MIN_WORDS, MAX_MESSAGE };

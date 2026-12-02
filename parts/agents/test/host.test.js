@@ -1497,7 +1497,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       { id: 'tab-t', kind: 'claude', title: 'T', titled: true, location: 'sidebar', dir: work },
       { id: 'tab-x', kind: 'codex', title: 'X', titled: true, location: 'sidebar' },
     ] };
-    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'codex.executable': '/opt/codex' } }); await flush();
     const spawns = [];
     m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kills = []; c.kill = (sig) => { c.kills.push(sig); setImmediate(() => c.emit('close', null, sig)); }; spawns.push({ exe, args, o, c }); return c; };
     const answer = (i, text, code = 0) => { if (text) spawns[i].c.stdout.emit('data', text); spawns[i].c.emit('close', code, null); };
@@ -1572,9 +1572,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     answer(8, 'The user is asking about the budget reader and wants a closer look at it'); await flush(); await wait(10);
     assert.strictEqual(topic('tab-t'), 'budget reader');
 
-    // a Codex tab asks Claude's Haiku the same way, in the window's folder
+    // a Codex tab asks a small GPT model through its own program, in the window's folder
     v.fire({ type: 'send', sid: 'tab-x', text: 'write a migration plan for the settings file format' }); await until(() => spawns.length > 9);
-    assert.deepStrictEqual(spawns[9].args.slice(0, 4), ['-p', '--model', 'haiku', '--max-turns']);
+    assert.deepStrictEqual([spawns[9].exe, spawns[9].args[0], spawns[9].args[spawns[9].args.indexOf('-m') + 1]], ['/opt/codex', 'exec', 'gpt-6-luna']);
     assert(spawns[9].o.cwd && fs.existsSync(spawns[9].o.cwd));
     answer(9, 'settings migration plan'); await until(() => topic('tab-x') === 'settings migration plan');
     assert.strictEqual(topic('tab-t'), 'budget reader', 'each tab its own');
@@ -1589,7 +1589,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   {
     // A Claude tab's topic runs where the tab runs: its program, and its process's environment and settings. A tab on the
     // gateway asks the gateway, with its token in the environment and its Haiku slot, though nothing else can sign in here.
-    // A Codex tab asks as a new plain Claude tab would; with nothing to sign in with, it says so once, not each message.
+    // A Codex tab asks a small GPT model through its own program and login, whatever Claude's sign-in; with no way to sign
+    // in to Codex, it says so once, not each message.
     const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
     const Gateway = require('../src/gateway');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-gw-')), file = path.join(tmp, 'env');
@@ -1599,7 +1600,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       { id: 'tab-g', kind: 'claude', title: 'G', titled: true, location: 'sidebar', gateway: true },
       { id: 'tab-x', kind: 'codex', title: 'X', titled: true, location: 'sidebar' },
     ] };
-    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'claude.gatewayEnv': file }, meter: { login: false } }); await flush();
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'codex.executable': '/opt/codex', 'claude.gatewayEnv': file }, meter: { login: false } }); await flush();
     const spawns = [];
     m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ exe, args, o, c }); setImmediate(() => { c.stdout.emit('data', 'acme gateway topic'); c.emit('close', 0, null); }); return c; };
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
@@ -1617,14 +1618,45 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(v.tab('tab-g').topic, 'acme gateway topic', 'named though the window cannot sign in');
     assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / topic of tab /.test(l)), []);
 
-    // a Codex tab: as a plain new Claude tab, which cannot sign in here; said once for the tab, not for each message
-    v.fire({ type: 'send', sid: 'tab-x', text: 'write a migration plan for the settings file format' });
-    v.fire({ type: 'send', sid: 'tab-x', text: 'and then a second plan for the older file format too' });
-    await flush(); await wait(10);
-    assert.strictEqual(spawns.length, 1, 'nothing run for it');
-    const said = m.ui.traces.slice(n0).filter((l) => / topic of tab tab-x /.test(l));
+    // a Codex tab: `codex exec`, its own program, on the small model its catalog offers, read-only, no web search, no
+    // session kept; the answer is what it prints. Claude's sign-in does not come into it.
+    const Topic = require('../src/topic');
+    const X1 = 'write a migration plan for the settings file format';
+    v.fire({ type: 'send', sid: 'tab-x', text: X1 }); await until(() => spawns.length > 1);
+    const x = spawns[1];
+    assert.strictEqual(x.exe, '/opt/codex', "the Codex tab's program, not claude");
+    const head = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '-s', 'read-only', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"'];
+    assert.deepStrictEqual(x.args, [...head, '-m', 'gpt-6-luna', '-c', 'model_reasoning_effort="low"', Topic.prompt('', X1)]);
+    assert.strictEqual(x.o.env.PATH, process.env.PATH, "the tab's environment");
+    await until(() => v.tab('tab-x').topic);
+    assert.strictEqual(v.tab('tab-x').topic, 'acme gateway topic');
+    // the small one not offered: the tab's own model, at low effort only if it has one; none chosen: Codex's own default
+    const tx = m.perch.get('tab-x');
+    m.perch.catalog.codex = { defaultModel: { label: 'GPT-6-Sol', slug: 'gpt-6-sol', efforts: ['low', 'high'] }, models: [{ value: 'gpt-6-sol', label: 'GPT-6-Sol', efforts: ['low', 'high'] }, { value: 'gpt-5.5', label: 'GPT-5.5', efforts: ['high'] }] };
+    const sendX = async (text) => { const n = spawns.length; v.fire({ type: 'send', sid: 'tab-x', text }); await until(() => spawns.length > n); return spawns[spawns.length - 1].args; };
+    tx.model = 'gpt-6-sol';
+    assert.deepStrictEqual(await sendX('and then a second plan for the older file format'), [...head, '-m', 'gpt-6-sol', '-c', 'model_reasoning_effort="low"', Topic.prompt('acme gateway topic', 'and then a second plan for the older file format')]);
+    tx.model = 'gpt-5.5';
+    assert.deepStrictEqual((await sendX('and a third plan for the format before that one')).slice(head.length, -1), ['-m', 'gpt-5.5'], 'no low effort on a model without it');
+    tx.model = '';
+    assert.deepStrictEqual((await sendX('and a fourth plan for the very first format of all')).slice(head.length, -1), [], "the tab's default: Codex's own");
+    // on Bedrock: the tab's own model, in Bedrock's form, with the settings the tab's process gets there
+    v.fire({ type: 'codexBackend', value: 'bedrock' }); await flush(); await flush();
+    tx.model = 'gpt-6-sol';
+    const b = await sendX('now the same plan again for the cloud copy of it');
+    assert.deepStrictEqual(b.slice(b.indexOf('-m'), b.indexOf('-m') + 2), ['-m', 'us.openai.gpt-6-sol']);
+    assert(b.includes('model_provider="amazon-bedrock-runtime"') && b.includes('features.apps=false'), b.join(' '));
+    v.fire({ type: 'codexBackend', value: 'chatgpt' }); await flush(); await flush();
+    // not signed in to Codex: nothing run, said once for the tab, not for each message
+    m.box.codexLoggedIn = false;
+    const n1 = spawns.length, t1 = m.ui.traces.length;
+    await m.perch.nameTopic(tx, 'one more long message about the settings file format');
+    await m.perch.nameTopic(tx, 'and yet another long message about the settings format');
+    assert.strictEqual(spawns.length, n1, 'nothing run');
+    const said = m.ui.traces.slice(t1).filter((l) => / topic of tab tab-x /.test(l));
     assert.strictEqual(said.length, 1, said.join('\n'));
-    assert(/not named: Claude has nothing to sign in with/.test(said[0]), said[0]);
+    assert(/not named: Codex is not logged in/.test(said[0]), said[0]);
+    m.box.codexLoggedIn = true;
     m.perch.dispose();
     if (hadKey !== undefined) process.env.ANTHROPIC_API_KEY = hadKey;
 

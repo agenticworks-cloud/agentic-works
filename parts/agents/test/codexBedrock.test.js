@@ -25,4 +25,10 @@ assert.strictEqual(B.bedrockModel('global.openai.gpt-6-luna', 'mantle'), 'global
 assert.strictEqual(B.bedrockModel('', 'mantle'), undefined);
 assert.strictEqual(B.bedrockModel(undefined, 'mantle'), undefined);
 
+// ---- the same settings as `codex exec` takes them, for a run without the SDK (a tab's topic): one --config each, in TOML
+assert.deepStrictEqual(B.configArgs(B.bedrockConfig({ provider: 'amazon-bedrock-runtime', region: 'us-west-2', profile: 'dev' })),
+  ['-c', 'model_provider="amazon-bedrock-runtime"', '-c', 'model_providers.amazon-bedrock-runtime.aws.region="us-west-2"', '-c', 'model_providers.amazon-bedrock-runtime.aws.profile="dev"', '-c', 'features.apps=false']);
+assert.deepStrictEqual(B.configArgs({ web_search: 'disabled', n: 2, skip: undefined, 'a.b': { 'x y': 'q"t' } }), ['-c', 'web_search="disabled"', '-c', 'n=2', '-c', '"a.b"."x y"="q\\"t"']);
+assert.deepStrictEqual(B.configArgs({}), []);
+
 console.log('CODEX BEDROCK OK');

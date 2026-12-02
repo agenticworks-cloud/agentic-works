@@ -16,6 +16,7 @@ const { VoiceHost } = require('./voiceHost');
 const { CodeIndex } = require('./codeIndex');
 const { resolveProgram, sdkCodex, sdkClaude, terminalRun } = require('./binaries');
 const codexAuth = require('./codexAuth');
+const { bedrockConfig, bedrockModel, configArgs } = require('./codexBedrock');
 const Gateway = require('./gateway');
 const { createPermissionsHost, describeAllowed, ROWS: PERMISSION_ROWS } = require('./permissions');
 const { checkKey, probeBaseUrls } = require('./gatewayCheck');
@@ -1080,6 +1081,33 @@ class Session {
     const { gw, opts } = this.claudeLaunch();
     const launch = headlessLaunch(opts, gw ? this.gatewayUrl || gw.vars.ANTHROPIC_BASE_URL : undefined);
     return Object.assign({ exe: prog.path || (prog.from === 'sdk' ? sdkClaude() : '') }, launch);
+  }
+
+  /**
+   * A headless `codex exec` beside this Codex tab (its topic): the tab's program, environment and backend, on the small
+   * model its catalog offers (Topic.smallModel), else the tab's own. On Bedrock, the tab's own model, in Bedrock's form:
+   * a small model may not be enabled there. Read-only, no web search, and ephemeral, so no thread joins the sessions list;
+   * what it prints on stdout is its last message. `cannot` says why it cannot run here, as send() would hold a message.
+   * @returns {{ exe: string, env: object, args: (prompt: string) => string[] } | { cannot: string }}
+   */
+  headlessCodex() {
+    const prog = program('codex');
+    const exe = prog.path || (prog.from === 'sdk' ? sdkCodex() : '');
+    if (!exe) return { cannot: MISSING.codex };
+    const meter = this.view.meter, backend = meter ? meter.codexBackend() : 'chatgpt', host = require('os').hostname();
+    if (backend === 'chatgpt' && !codexAuth.loggedIn()) return { cannot: `Codex is not logged in on ${host}` };
+    if (backend === 'chatgpt' && this.view.codexLoginRefused()) return { cannot: `Codex's login on ${host} was refused` };
+    if (backend === 'bedrock' && !meter.meter.apiCredentialsPresent()) return { cannot: `Codex is set to Amazon Bedrock on ${host}, and no AWS credentials were found there` };
+    const cat = this.view.catalog.codex;
+    const bedrock = backend === 'bedrock' ? this.view.codexBedrock() : null;
+    const slug = bedrock ? this.model || bedrock.defaultModel : Topic.smallModel(cat) || this.model;
+    const entry = slug && cat && Array.isArray(cat.models) ? cat.models.find((m) => m.value === slug) : null;
+    const model = bedrock ? bedrockModel(slug, bedrock.endpoint) : slug;
+    const low = !!(entry && Array.isArray(entry.efforts) && entry.efforts.includes('low'));
+    const env = Object.assign({}, process.env, backend === 'api' ? { CODEX_API_KEY: meter.codexApiKey() } : {});   // as the SDK gives the tab's process its key
+    const head = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '-s', 'read-only', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"'];
+    const tail = [...(model ? ['-m', model] : []), ...(low ? ['-c', 'model_reasoning_effort="low"'] : []), ...(bedrock ? configArgs(bedrockConfig(bedrock)) : [])];
+    return { exe, env, args: (prompt) => [...head, ...tail, prompt] };
   }
 
   /** A message sent while the agent is working is queued. Claude Code queues it itself; for Codex, whose SDK takes one
@@ -2602,13 +2630,14 @@ class PerchView {
   }
 
   /**
-   * A tab's topic (src/topic.js), from a message the user has just sent: for one of six words or more, Haiku is asked once,
-   * headless, whether it starts another subject: without the session (a fresh conversation with only the message in it),
-   * in the tab's folder, no tools, no MCP servers, no hooks. A Claude tab asks where it runs itself, on its own program,
+   * A tab's topic (src/topic.js), from a message the user has just sent: for one of six words or more, a small model is
+   * asked once, headless, whether it starts another subject: without the session (a fresh conversation with only the
+   * message in it), in the tab's folder. A Claude tab asks Haiku (no tools, no MCP servers, no hooks) where it runs itself, on its own program,
    * environment and settings (headlessClaude): on the gateway, the gateway's Haiku, and the tab working is the evidence it
-   * can sign in. A Codex tab asks as a new plain Claude tab would (notePrMerged's way); that it has nothing to sign in with
-   * is said once for the tab. Never awaited by the turn; a failure keeps the topic and is written to the output channel;
-   * when a later message has asked meanwhile, its answer wins.
+   * can sign in. A Codex tab asks a small GPT model through its own program, login and backend (headlessCodex), so a
+   * machine with only Codex names its topics too. No program, or no way to sign in, is said once for the tab. Never
+   * awaited by the turn; a failure keeps the topic and is written to the output channel; when a later message has asked
+   * meanwhile, its answer wins.
    */
   async nameTopic(s, text) {
     if (!Topic.worthAsking(text)) return;
@@ -2617,25 +2646,19 @@ class PerchView {
       const tail = String(stderr || '').trim().split('\n').slice(-5).join('\n');
       this.trace(`topic of tab ${s.id.slice(0, 8)} "${s.title}": not named: ${why}` + (tail ? '\n' + tail : ''));
     };
-    let exe, env = process.env, settings;
+    let run;
     if (s.kind === 'claude') {
       const h = s.headlessClaude();
-      exe = h.exe; env = h.env;
-      settings = ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, h.settings || {}))];
-    } else {
-      const prog = program('claude');
-      exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
-      if (exe && this.meter && !this.meter.canRun()) {
-        if (s.topicNoSignIn) return;   // said already for this tab
-        s.topicNoSignIn = true;
-        return fail(this.cannotSignIn());
-      }
-      settings = this.headlessSettings();
+      const settings = ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, h.settings || {}))];
+      run = h.exe ? { exe: h.exe, env: h.env, args: (prompt) => ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...settings, prompt] } : { cannot: MISSING.claude };
+    } else run = s.headlessCodex();
+    if (run.cannot) {   // no program, or no way to sign in: said once for the tab, not with every message
+      if (s.topicCannot) return;
+      s.topicCannot = true;
+      return fail(run.cannot);
     }
-    if (!exe) return fail(MISSING.claude);
     const fs = require('fs'), dir = s.workdir();
-    const args = ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...settings, Topic.prompt(s.topic, text)];
-    const ended = await this.runHeadless(exe, args, dir && fs.existsSync(dir) ? dir : require('os').homedir(), Number(process.env.PERCH_TOPIC_TIMEOUT_MS) || TOPIC_TIMEOUT_MS, env);
+    const ended = await this.runHeadless(run.exe, run.args(Topic.prompt(s.topic, text)), dir && fs.existsSync(dir) ? dir : require('os').homedir(), Number(process.env.PERCH_TOPIC_TIMEOUT_MS) || TOPIC_TIMEOUT_MS, run.env);
     if (!ended.ok) return fail(ended.why, ended.stderr);
     if (s.disposed || ask !== s.topicAsks) return;   // a later message's question is out: its answer is the one taken
     const got = Topic.parse(ended.out);

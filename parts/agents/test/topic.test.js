@@ -34,4 +34,12 @@ assert.deepStrictEqual(Topic.parse('one two three four five six'), { topic: 'one
 for (const a of ['', '  ', '...', '""', 'one two three four five six seven', 'a'.repeat(41), 'The message is about something else entirely and so here is a long topic', undefined, null])
   assert.strictEqual(Topic.parse(a), null, JSON.stringify(a));
 
+// ---- a Codex tab's small model: the first fast, cheap one its catalog lists (newest first), else none
+const cat = (...slugs) => ({ defaultModel: { label: '', slug: '' }, models: slugs.map((v) => ({ value: v, label: v.toUpperCase(), efforts: ['low', 'medium'] })) });
+assert.strictEqual(Topic.smallModel(cat('gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna')), 'gpt-6-luna', 'the newest of the small ones');
+assert.strictEqual(Topic.smallModel(cat('gpt-7', 'gpt-7-mini', 'gpt-7-nano')), 'gpt-7-mini');
+assert.strictEqual(Topic.smallModel(cat('gpt-6.2-sol', 'gpt-6.2-astra')), '', 'none offered');
+assert.strictEqual(Topic.smallModel(cat('lunatic-1')), '', 'a word, not a part of one');
+assert.strictEqual(Topic.smallModel(null), '');
+
 console.log('TOPIC OK');
