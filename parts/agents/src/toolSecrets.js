@@ -16,15 +16,17 @@ const MIN_HIDE_VERSION = '2.1.321';   // the oldest Claude Code tried with updat
 const MAX_CHECK_CHARS = 2000000;      // an output longer than this, in all, is not checked, and the user is told
 const MAX_WHERE = 5;                  // lines saying where values were
 const MAX_ALLOW = 20;                 // Not a secret is offered for at most this many distinct values
-const MAX_ELSEWHERE = 100;            // distinct values also hidden wherever else they appear, not only where found
+const MAX_ELSEWHERE = 100;            // distinct values also hidden wherever else they appear in a whole string
 
 /** Tools whose output repeats what the agent wrote: not checked. */
 const SKIP_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'TodoWrite']);
 /** Fields that name an output rather than hold it: a withheld output keeps them when they held no value. */
 const KEEP_KEYS = new Set(['type', 'mode', 'kind', 'status', 'filePath', 'file_path', 'path', 'url', 'uri', 'query', 'tool_use_id',
   'agentId', 'agentType', 'mimeType', 'mediaType', 'media_type', 'codeText', 'resolvedModel', 'staleReadFileStateHint']);
-/** A hidden value's placeholder, which names a rule; the `[secret hidden: …]` a document uses is not one. */
-const PLACEHOLDER_RE = new RegExp('\\[secret hidden: (?:' + RULES.map((r) => r.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\\]');
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const HIDDEN = '[secret hidden: ';   // a hidden value's placeholder: this, then its rule's name, then ]
+/** A hidden value's placeholder. It names a rule: the same words with … in place of the name, as a document may show, are not one. */
+const PLACEHOLDER_RE = new RegExp(escapeRe(HIDDEN) + '(?:' + RULES.map((r) => escapeRe(r.name)).join('|') + ')\\]');
 
 // ---- before a tool runs
 
@@ -42,8 +44,12 @@ const STORES = [
 // Commands that print a file they are given (openssl only with these); a program that uses a key (ssh -i) does not ask.
 const READERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'bat', 'strings', 'xxd', 'od', 'hexdump', 'base64', 'grep', 'egrep', 'fgrep', 'rg', 'awk', 'sed', 'jq', 'yq']);
 const OPENSSL_READS = new Set(['rsa', 'pkey', 'ec', 'pkcs8', 'pkcs12']);
-const WORD = /(?:[^\s'"]|'[^']*'|"[^"]*")+/g;   // a command's word; a quoted stretch, spaces and all, is part of its word
-const ENV_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;     // NAME=value before a command
+// Where a command list splits: |, &, ;, &&, || and line breaks, but not at a redirection's & (2>&1, &>file).
+const SEPARATOR = /&&|\|\||[|;\n]|(?<![<>])&(?!>)/;
+const WORD = /(?:[^\s'"()]|'[^']*'|"[^"]*")+/g;   // a command's word: a quoted stretch, spaces and all, is part of it; ( and ) end it
+const ENV_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;       // NAME=value before a command
+const unquote = (w) => w.replace(/['"]/g, '');
+const baseName = (w) => w.slice(w.lastIndexOf('/') + 1);   // /usr/local/bin/vault is vault
 
 const reasons = {
   store: (label) => `This reads a secret store (${label}). If you allow it, the agent will see the secret.`,
@@ -64,20 +70,23 @@ function credentialFile(path) {
 }
 
 /**
- * Why a Bash command asks, or null. Its parts (between |, ;, &&, || and line breaks), each after any leading NAME=value
- * words and sudo, are tried for a secret store, then for a credential file a reader is given; then each of the user's
- * expressions that compiles is tried on the whole command. The first match wins, in that order.
+ * Why a Bash command asks, or null. Its parts (between |, &, ;, &&, || and line breaks, a leading ( or { dropped), each
+ * after any leading NAME=value words and sudo and by its command's base name, are tried for a secret store, then for a
+ * credential file a reader is given; then each of the user's expressions that compiles is tried on the whole command.
+ * The first match wins, in that order.
  */
 function commandReason(command, commands) {
   const parts = [];
-  for (const part of command.split(/&&|\|\||[|;\n]/)) {
-    const words = [...part.matchAll(WORD)];
+  for (const raw of command.split(SEPARATOR)) {
+    const part = raw.replace(/^[\s({]+/, ''), words = [...part.matchAll(WORD)];
     let i = 0;
-    while (i < words.length && (ENV_WORD.test(words[i][0]) || words[i][0] === 'sudo')) i++;
-    if (i < words.length) parts.push({ text: part.slice(words[i].index), words: words.slice(i).map((m) => m[0].replace(/['"]/g, '')) });
+    while (i < words.length && (ENV_WORD.test(words[i][0]) || baseName(unquote(words[i][0])) === 'sudo')) i++;
+    if (i === words.length) continue;
+    const cmd = baseName(unquote(words[i][0]));
+    parts.push({ text: cmd + part.slice(words[i].index + words[i][0].length), cmd, args: words.slice(i + 1).map((m) => unquote(m[0])) });
   }
   for (const [label, re] of STORES) if (parts.some((p) => re.test(p.text))) return reasons.store(label);
-  for (const { words: [cmd, ...args] } of parts) {
+  for (const { cmd, args } of parts) {
     if (!READERS.has(cmd) && !(cmd === 'openssl' && OPENSSL_READS.has(args[0]))) continue;
     const file = args.find((a) => credentialFile(a));
     if (file !== undefined) return reasons.file(file);
@@ -122,16 +131,33 @@ function askFor(tool, input, cfg) {
 
 // ---- after a tool runs
 
-// A binary payload is neither checked nor changed (the random-looking rule would hide it and break the image): a string
-// under base64, data or blob beside a type, or under a key that is a binary media type (image/png; text/plain is checked).
-const PAYLOAD_KEYS = new Set(['base64', 'data', 'blob']), MEDIA_TYPE_KEYS = ['type', 'mimeType', 'mediaType', 'media_type'];
-const MEDIA_KEY = /^(?:application|audio|font|image|model|video)\/[a-z0-9][a-z0-9.+-]*$/i;
-const binary = (key, parent) => typeof key === 'string'
-  && (PAYLOAD_KEYS.has(key) ? MEDIA_TYPE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(parent, k)) : MEDIA_KEY.test(key));
+// A binary payload is neither checked, nor changed, nor counted toward MAX_CHECK_CHARS: the random-looking rule would
+// hide it and break the image. It is a string under base64, blob or image_data (Read's image and PDF, a notebook
+// cell's image); under data beside a binary type (a mimeType, mediaType, media_type or type such as image/png, or a type
+// of image or audio: an MCP image); or under a key that is a binary type.
+const PAYLOAD_KEYS = new Set(['base64', 'blob', 'image_data']), DATA_TYPE_KEYS = ['mimeType', 'mediaType', 'media_type', 'type'];
+const MEDIA_TYPE = /^([A-Za-z]+)\/([A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*)\s*(?:;.*)?$/;   // type/subtype, a ;parameter aside
+const APPLICATION_TEXT = /^(?:json|xml|javascript|ecmascript|x-www-form-urlencoded|yaml|x-yaml|.+\+json|.+\+xml)$/i;
+
+/** Whether `t` is a binary type: image/, audio/, video/, font/, model/, or application/ but for its text types. */
+function binaryType(t) {
+  const m = typeof t === 'string' ? MEDIA_TYPE.exec(t) : null;
+  if (!m) return false;
+  const type = m[1].toLowerCase();
+  return ['image', 'audio', 'video', 'font', 'model'].includes(type) || (type === 'application' && !APPLICATION_TEXT.test(m[2]));
+}
+
+function binary(key, parent) {
+  if (typeof key !== 'string') return false;
+  if (PAYLOAD_KEYS.has(key)) return true;
+  if (key === 'data') return DATA_TYPE_KEYS.some((k) => binaryType(parent[k])) || parent.type === 'image' || parent.type === 'audio';
+  return binaryType(key);
+}
 
 /**
  * A copy of `value` with each string in it but binary payloads replaced by `visit(string, key)`: depth first, array items
- * by index and object values by key order. Keys are never touched; numbers, booleans and null stay.
+ * by index and object values by key order; numbers, booleans and null stay. Keys are neither checked nor changed, so a
+ * value held only in a key passes: Claude Code's own tools use fixed key names, and MCP output arrives as content blocks.
  */
 function walk(value, visit, key, parent) {
   if (typeof value === 'string') return binary(key, parent) ? value : visit(value, key);
@@ -155,97 +181,113 @@ function checker(cfg) {
 }
 
 /**
- * The values in `text` the check finds: findSecrets with `ignore`, less those the user said are not secrets.
- * @param {string} text
+ * The values in `s` the check finds: findSecrets with `ignore`, less those the user said are not secrets.
+ * @param {string} s
  * @param {CheckConfig} cfg
  * @returns {Array<Found & { start: number, end: number }>}  in order of where they start
  */
-function checkText(text, cfg) {
-  return checker(cfg)(text);
-}
-
-/** Each value once, in the order found, with the rule that found it first. */
-function distinct(found) {
-  const byValue = new Map();
-  for (const f of found) if (!byValue.has(f.value)) byValue.set(f.value, { rule: f.rule, name: f.name, value: f.value });
-  return [...byValue.values()];
+function checkText(s, cfg) {
+  return checker(cfg)(s);
 }
 
 /**
- * The stretches of `text` to replace, in order: the spans the check found, and each place one of `values` appears (each
- * looked for once, through the text), merged where they overlap so no part of a value is left; each is named for its
- * first span.
+ * Each value once, in the order found. A value that both the random-looking rule and a named rule found counts as the
+ * named rule's, so the output that holds it is withheld, not hidden.
  */
-function regions(text, spans, values) {
-  const all = spans.slice();
-  for (const v of values) {
-    if (!v.value || v.value.length > text.length) continue;
-    for (let i = text.indexOf(v.value); i !== -1; i = text.indexOf(v.value, i + v.value.length)) all.push({ start: i, end: i + v.value.length, name: v.name });
+function distinct(found) {
+  const byValue = new Map();
+  for (const f of found) {
+    const had = byValue.get(f.value);
+    if (!had) byValue.set(f.value, { rule: f.rule, name: f.name, value: f.value });
+    else if (had.rule === 'random' && f.rule !== 'random') Object.assign(had, { rule: f.rule, name: f.name });
   }
-  all.sort((a, b) => a.start - b.start || b.end - a.end);
+  return [...byValue.values()];
+}
+
+/** Stretches of a string, in order, merged where they overlap so no part of a value is left between them; each is named for its first. */
+function merged(stretches) {
+  stretches.sort((a, b) => a.start - b.start || b.end - a.end);
   const out = [];
-  for (const s of all) {
+  for (const g of stretches) {
     const last = out[out.length - 1];
-    if (last && s.start < last.end) last.end = Math.max(last.end, s.end);
-    else out.push({ start: s.start, end: s.end, name: s.name });
+    if (last && g.start < last.end) last.end = Math.max(last.end, g.end);
+    else out.push({ start: g.start, end: g.end, name: g.name });
   }
   return out;
 }
 
-function replaceRegions(text, regs, mark) {
-  if (!regs.length) return text;
+/** The stretches of `s` to replace: the spans the check found, and each place one of `values` appears (each looked for once, through `s`). */
+function regions(s, spans, values) {
+  const all = spans.slice();
+  for (const v of values) {
+    if (!v.value || v.value.length > s.length) continue;
+    for (let i = s.indexOf(v.value); i !== -1; i = s.indexOf(v.value, i + v.value.length)) all.push({ start: i, end: i + v.value.length, name: v.name });
+  }
+  return merged(all);
+}
+
+function replaceRegions(s, regs, mark) {
+  if (!regs.length) return s;
   const out = [];
   let pos = 0;
-  for (const g of regs) { out.push(text.slice(pos, g.start), mark(g)); pos = g.end; }
-  out.push(text.slice(pos));
+  for (const g of regs) { out.push(s.slice(pos, g.start), mark(g)); pos = g.end; }
+  out.push(s.slice(pos));
   return out.join('');
 }
 
 /**
- * At most `limit` lines saying where values were, one per span: up to 40 characters before it on its line, each value in
- * them shown whole as its rule and length (never a part of it), then its own rule and length. `spans` in order of start;
- * `regs` from `regions`. Each line looks at its 40 characters only, so the cost follows the text's length.
+ * At most `limit` lines saying where values were, one per span (in order of start): up to 40 characters before it on
+ * its line, each of `values` that reaches into them shown whole as its rule and length (never a part of it), then its
+ * own rule and length. Every value is compared, but only with the stretch of `s` that could hold one reaching a line's
+ * 40 characters.
  */
-function whereLines(text, spans, regs, limit) {
+function whereLines(s, spans, values, limit) {
   const mark = (name, n) => `[${name}, ${n} characters]`;
-  const lines = [];
-  let r = 0;   // the first stretch that may reach into the current line; lines start later and later
-  for (const f of spans) {
-    if (lines.length >= limit) break;
+  return spans.slice(0, limit).map((f) => {
     let from = Math.max(0, f.start - 40);
-    for (let k = f.start - 1; k >= from; k--) if (text[k] === '\n' || text[k] === '\r') { from = k + 1; break; }
-    while (r < regs.length && regs[r].end <= from) r++;
-    let line = '', pos = from;
-    for (let k = r; k < regs.length && regs[k].start < f.start; k++) {
-      line += text.slice(pos, Math.max(pos, regs[k].start)) + mark(regs[k].name, regs[k].end - regs[k].start);
-      pos = Math.max(pos, regs[k].end);
+    for (let k = f.start - 1; k >= from; k--) if (s[k] === '\n' || s[k] === '\r') { from = k + 1; break; }
+    const near = [];   // a value that reaches into [from, f.start) lies within [from - its length + 1, f.start + its length - 1)
+    if (from < f.start) {
+      for (const v of values) {
+        const n = v.value.length;
+        if (!n) continue;
+        const lo = Math.max(0, from - n + 1), piece = s.slice(lo, f.start + n - 1);
+        for (let i = piece.indexOf(v.value); i !== -1 && lo + i < f.start; i = piece.indexOf(v.value, i + 1)) near.push({ start: lo + i, end: lo + i + n, name: v.name });
+      }
     }
-    lines.push(line + text.slice(pos, Math.max(pos, f.start)) + mark(f.name, f.end - f.start));
-  }
-  return lines;
+    let line = '', pos = from;
+    for (const g of merged(near)) { line += s.slice(pos, Math.max(pos, g.start)) + mark(g.name, g.end - g.start); pos = Math.max(pos, g.end); }
+    return line + s.slice(pos, Math.max(pos, f.start)) + mark(f.name, f.end - f.start);
+  });
 }
 
 /**
- * Where the values `found` in `text` were, for the user's note: a line per value, at most MAX_WHERE, then
- * "…and <n> more".
- * @param {string} text
+ * Where the values `found` in `s` were, for the user's note: a line per value, at most MAX_WHERE, then "…and <n> more".
+ * @param {string} s
  * @param {Array<Found & { start: number, end: number }>} found  from checkText
  * @returns {string[]}
  */
-function whereOf(text, found) {
-  text = typeof text === 'string' ? text : '';
+function whereOf(s, found) {
+  s = typeof s === 'string' ? s : '';
   const spans = (Array.isArray(found) ? found : []).filter((f) => f && Number.isInteger(f.start) && f.end > f.start).sort((a, b) => a.start - b.start);
-  const lines = whereLines(text, spans, regions(text, spans, distinct(spans).slice(0, MAX_ELSEWHERE)), MAX_WHERE);
+  const lines = whereLines(s, spans, distinct(spans), MAX_WHERE);
   if (spans.length > MAX_WHERE) lines.push(`…and ${spans.length - MAX_WHERE} more`);
   return lines;
 }
 
+/** Whether `s` holds one of the values in `byLength` (a length → the Set of values that long): each length is tried along `s` once. */
+function holdsAny(s, byLength) {
+  for (const [n, set] of byLength) for (let i = 0; i + n <= s.length; i++) if (set.has(s.slice(i, i + n))) return true;
+  return false;
+}
+
 /**
  * What the agent may have of a tool's output. `none`: all of it. `withhold` (a named rule matched): none of it; the first
- * string that held a value says so, every other string is emptied but for the fields that name the output and held no
+ * string that held a value says so, every other string is emptied but for the fields that name the output and hold no
  * value. `hide` (random-looking strings only): each found value is replaced by its placeholder where found, and the
  * first MAX_ELSEWHERE wherever else they appear. Either way the replacement keeps the tool's shape, or Claude Code would
- * pass the original on. `unchecked`: too long to check. The response given is never changed.
+ * pass the original on. `unchecked`: too long to check. Keys are neither checked nor changed (see `walk`); the response
+ * given is never changed.
  * @param {string} tool
  * @param {any} response  the tool's output, as Claude Code gives it to a hook
  * @param {CheckConfig} cfg
@@ -254,7 +296,7 @@ function whereOf(text, found) {
  */
 function checkOutput(tool, response, cfg) {
   if (!cfg || !cfg.enabled || SKIP_TOOLS.has(tool)) return { kind: 'none' };
-  const strings = [];   // each string checked, in walk order: { s, key, spans, regs }
+  const strings = [];   // each string checked, in walk order: { s, key, spans }
   let size = 0;
   walk(response, (s, key) => { strings.push({ s, key }); size += s.length; return s; });
   if (size > MAX_CHECK_CHARS) return { kind: 'unchecked', why: 'size' };
@@ -262,33 +304,35 @@ function checkOutput(tool, response, cfg) {
   let count = 0;
   for (const x of strings) { x.spans = check(x.s); count += x.spans.length; }
   if (!count) return { kind: 'none' };
-  const found = distinct(strings.flatMap((x) => x.spans)), values = found.slice(0, MAX_ELSEWHERE);
-  const regsOf = (x) => x.regs || (x.regs = regions(x.s, x.spans, values));
+  const found = distinct(strings.flatMap((x) => x.spans));
   const where = [];
-  for (const x of strings) if (x.spans.length && where.length < MAX_WHERE) where.push(...whereLines(x.s, x.spans, regsOf(x), MAX_WHERE - where.length));
+  for (const x of strings) if (x.spans.length && where.length < MAX_WHERE) where.push(...whereLines(x.s, x.spans, found, MAX_WHERE - where.length));
   if (count > MAX_WHERE) where.push(`…and ${count - MAX_WHERE} more`);
   let i = 0;
   if (named(found)) {
+    const byLength = new Map();   // every value, not only the first MAX_ELSEWHERE: a kept field is short
+    for (const v of found) { if (!byLength.has(v.value.length)) byLength.set(v.value.length, new Set()); byLength.get(v.value.length).add(v.value); }
     const first = strings.findIndex((x) => x.spans.length), line = text.withheldLine({ found });
-    const keep = (x) => typeof x.key === 'string' && KEEP_KEYS.has(x.key) && !x.spans.length && !values.some((v) => x.s.includes(v.value));
+    const keep = (x) => typeof x.key === 'string' && KEEP_KEYS.has(x.key) && !x.spans.length && !holdsAny(x.s, byLength);
     const output = walk(response, () => { const n = i++; return n === first ? line : keep(strings[n]) ? strings[n].s : ''; });
     return { kind: 'withhold', found, where, output };
   }
-  const output = walk(response, () => { const x = strings[i++]; return replaceRegions(x.s, regsOf(x), (g) => '[secret hidden: ' + g.name + ']'); });
+  const values = found.slice(0, MAX_ELSEWHERE);
+  const output = walk(response, () => { const x = strings[i++]; return replaceRegions(x.s, regions(x.s, x.spans, values), (g) => HIDDEN + g.name + ']'); });
   return { kind: 'hide', found, where, output };
 }
 
 /**
- * `text` with each value the check finds shown as `[secret: <rule name>]`, where found and wherever else it appears;
+ * `s` with each value the check finds shown as `[secret: <rule name>]`, where found and wherever else it appears;
  * unchanged when the check is off.
- * @param {string} text
+ * @param {string} s
  * @param {CheckConfig} cfg
  * @returns {string}
  */
-function maskText(text, cfg) {
-  if (typeof text !== 'string' || !cfg || !cfg.enabled) return text;
-  const spans = checkText(text, cfg);
-  return spans.length ? replaceRegions(text, regions(text, spans, distinct(spans).slice(0, MAX_ELSEWHERE)), (g) => '[secret: ' + g.name + ']') : text;
+function maskText(s, cfg) {
+  if (typeof s !== 'string' || !cfg || !cfg.enabled) return s;
+  const spans = checkText(s, cfg);
+  return spans.length ? replaceRegions(s, regions(s, spans, distinct(spans).slice(0, MAX_ELSEWHERE)), (g) => '[secret: ' + g.name + ']') : s;
 }
 
 /** Whether any of `found` is a named rule's (all but "Random-looking string"): the output is withheld, not hidden. */
@@ -345,7 +389,7 @@ const text = {
   agentSeen: ({ found } = {}) => `This output held ${phrases(found)}, which the user will rotate. Do not repeat it, use it, or write it anywhere.`,
   withheldLine: ({ found } = {}) => `[Output withheld by Agentic Works' secret check: it held ${phrases(found)}.]`,
   record: ({ found, tool } = {}) => `For the record: the secret check stopped your last ${tool} call because its output held ${phrases(found)}; you were not given that output. Do not print secrets; if you need one, ask the user.`,
-  placeholderDeny: () => 'This would write a [secret hidden: …] placeholder, which stands for a value the secret check kept from you. Write around it: change only the lines you need, or ask the user.',
+  placeholderDeny: () => `This would write a ${HIDDEN}…] placeholder, which stands for a value the secret check kept from you. Write around it: change only the lines you need, or ask the user.`,
 };
 
 module.exports = {

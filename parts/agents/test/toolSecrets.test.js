@@ -74,6 +74,7 @@ const t0 = Date.now();
 assert.deepStrictEqual(T.checkOutput('Bash', bash('x'.repeat(T.MAX_CHECK_CHARS + 1)), on), { kind: 'unchecked', why: 'size' });
 c = T.checkOutput('Bash', bash(Array.from({ length: 30000 }, (_, i) => `password: pw${i}x${i * 7919}`).join('\n')), on);
 assert.strictEqual(c.kind, 'withhold'); assert.strictEqual(c.where.length, T.MAX_WHERE + 1); assert.match(c.where[T.MAX_WHERE], /^…and \d+ more$/);
+assert.strictEqual(c.where[T.MAX_WHERE], '…and 29994 more', '29,999 values (pw0x0 is too short to be one), 5 of them shown');
 assert.deepStrictEqual(T.allowHashes(c.found), [], 'too many to offer Not a secret');
 assert.ok(Date.now() - t0 < 3000, `checked in ${Date.now() - t0} ms`);
 // versions, phrases, where, masking; no text holds the value
@@ -102,7 +103,7 @@ assert.deepStrictEqual(c.output[1], { type: 'image', data: RAND.repeat(4), mimeT
 c = T.checkOutput('WebFetch', { result: `k ${AKIA} ${RAND}`, url: `https://acme.example/?k=${RAND}` }, on);
 assert.deepStrictEqual(c.output, { result: line(c), url: '' });
 assert.strictEqual(read.file.content, `A=1\nKEY=${AKIA}\n`, 'the response given is not changed');
-// a key shaped like a binary media type holds a payload; text, and a file name, under such a key are checked
+// a key that is a binary type holds a payload; a text type, or a file name, as a key is checked
 assert.deepStrictEqual(T.checkOutput('mcp__acme__nb', { data: { 'image/png': RAND.repeat(4), 'text/plain': 'ok' } }, on), { kind: 'none' });
 assert.strictEqual(T.checkOutput('mcp__acme__nb', { data: { 'text/plain': `k ${AKIA}` } }, on).kind, 'withhold');
 assert.strictEqual(T.checkOutput('mcp__acme__files', { 'src/main.js': `k ${AKIA}` }, on).kind, 'withhold');
@@ -124,5 +125,45 @@ assert.strictEqual(T.text.seen({ found: aws, tool: 'WebFetch' }), 'The agent has
 assert.strictEqual(T.text.mayHaveSeen({ found: aws, tool: 'Bash' }), 'The agent may have seen an AWS access key, in the output of Bash: this Claude Code is older than 2.1.321. Treat it as exposed: rotate it.');
 assert.deepStrictEqual(['size', 'error', 'time'].map((why) => T.text.unchecked({ tool: 'Read', why })), ['The secret check could not check the output of Read: it is over 2,000,000 characters.',
   'The secret check could not check the output of Read: the check failed.', 'The secret check could not check the output of Read: Claude Code stopped waiting for it.']);
+assert.strictEqual(T.text.hidden({ found: [{ rule: 'random' }], tool: 'Bash' }), 'Hidden from the agent: a random-looking string, in the output of Bash.');
+assert.strictEqual(T.text.notReplaced({ found: aws, tool: 'Read' }), "The agent has seen an AWS access key, in the output of Read: Claude Code did not take the secret check's replacement. Treat it as exposed: rotate it.");
+assert.strictEqual(T.text.unhidden({ found: [{ rule: 'random' }], tool: 'Bash' }), 'The output of Bash held a random-looking string that the secret check could not hide; if it is a key, treat it as exposed.');
+assert.strictEqual(T.text.agentKept({ found: aws }), "Agentic Works' secret check kept back an AWS access key from this output. Do not try to read it another way; if you need it, ask the user.");
+assert.strictEqual(T.text.agentSeen({ found: aws }), 'This output held an AWS access key, which the user will rotate. Do not repeat it, use it, or write it anywhere.');
+assert.strictEqual(T.text.record({ found: aws, tool: 'Bash' }), 'For the record: the secret check stopped your last Bash call because its output held an AWS access key; you were not given that output. Do not print secrets; if you need one, ask the user.');
+assert.strictEqual(T.text.placeholderDeny({}), 'This would write a ' + PH('…') + ' placeholder, which stands for a value the secret check kept from you. Write around it: change only the lines you need, or ask the user.');
+// a hidden output's where lines; the Read tool on a private key and on a .pem named for a key
+c = T.checkOutput('Bash', bash(`blob ${RAND} end`, `again ${RAND}`), on);
+assert.deepStrictEqual(c.where, ['blob [Random-looking string, 40 characters]', 'again [Random-looking string, 40 characters]']);
+for (const p of ['/home/u/.ssh/id_ed25519', '/w/deploy/server-key.pem'])
+  assert.deepStrictEqual(T.askFor('Read', { file_path: p }, on), { decision: 'ask', reason: `This reads a credential file (${p}). If you allow it, the agent will see what it holds.` }, p);
+
+// a value the random rule found first and a named rule later counts as the named rule's: the output is withheld
+c = T.checkOutput('Bash', bash(`id ${RAND}\npassword: ${RAND}\nuser_pw_hint: hunter2`), on);
+assert.deepStrictEqual([c.kind, c.found.map((f) => f.rule), c.output.stdout], ['withhold', ['assignment'], line(c)]);
+assert.deepStrictEqual(T.checkOutput('Bash', bash(`id ${RAND}`, `password: ${RAND}`), on).found.map((f) => f.rule), ['assignment'], 'across strings too');
+// payloads in Claude Code's own shapes (Read's PDF, a notebook cell's image) are neither checked nor counted toward the size
+const B64 = Buffer.from(Uint8Array.from({ length: 3000 }, (_, i) => (i * 2654435761) >>> 24)).toString('base64');
+assert.strictEqual(T.checkOutput('Bash', bash(B64), on).kind, 'hide', 'the sample payload, as text, is random-looking');
+assert.deepStrictEqual(T.checkOutput('Read', { type: 'pdf', file: { filePath: '/w/a.pdf', base64: B64, originalSize: 3000 } }, on), { kind: 'none' });
+assert.deepStrictEqual(T.checkOutput('Read', { type: 'pdf', file: { filePath: '/w/b.pdf', base64: 'QUJD'.repeat(T.MAX_CHECK_CHARS / 4 + 1), originalSize: 1 } }, on), { kind: 'none' }, 'none, not unchecked');
+const cell = { cellType: 'code', source: 'plot()', execution_count: 1, cell_id: 'c1', language: 'python',
+  outputs: [{ output_type: 'display_data', text: '<Figure>', image: { image_data: B64, media_type: 'image/png' } }] };
+assert.deepStrictEqual(T.checkOutput('Read', { type: 'notebook', file: { filePath: '/w/a.ipynb', cells: [cell] } }, on), { kind: 'none' });
+// data is a payload only beside a binary type; text under data, or under an application/json key, is checked
+for (const [label, r] of [['data beside type message', [{ type: 'message', data: `key ${AKIA}` }]],
+  ['data beside text/plain', { type: 'text', media_type: 'text/plain', data: `key ${AKIA}` }], ['an application/json key', { 'application/json': `key ${AKIA}` }]])
+  assert.strictEqual(T.checkOutput('mcp__acme__x', r, on).kind, 'withhold', label);
+// every found value, not only the first 100, is compared with a kept field and with a where line's 40 characters
+c = T.checkOutput('WebFetch', { result: `${many.join(' ')} ${AKIA}`, url: `https://acme.example/?k=${many[110]}` }, on);
+assert.deepStrictEqual([c.kind, c.output.url], ['withhold', '']);
+c = T.checkOutput('Bash', bash(`https://acme.example/${many[110]} ${AKIA}`, many.join(' ')), on);
+assert.strictEqual(c.where[0], '[Random-looking string, 43 characters] [AWS access key, 20 characters]');
+// a background job, a subshell or a group, a command named by its path: each part still asks; a redirection's & splits nothing
+for (const [cmd, label] of [['sleep 1 & vault read secret/x', 'vault read'], ['(vault read secret/x)', 'vault read'], ['{ vault read secret/x; }', 'vault read'],
+  ['/usr/local/bin/vault read secret/x', 'vault read']])
+  assert.deepStrictEqual(ask(cmd), { decision: 'ask', reason: `This reads a secret store (${label}). If you allow it, the agent will see the secret.` }, cmd);
+for (const cmd of ['/bin/cat ~/.aws/credentials', 'cat ~/.aws/credentials 2>&1 | head', 'cat 2>&1 ~/.aws/credentials', '(cat ~/.aws/credentials)'])
+  assert.deepStrictEqual(ask(cmd), { decision: 'ask', reason: 'This reads a credential file (~/.aws/credentials). If you allow it, the agent will see what it holds.' }, cmd);
 
 console.log('toolSecrets OK');

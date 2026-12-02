@@ -305,13 +305,14 @@ Answered in the next section.
 
 My calls, 2026-12-01, while writing the build plan; each answers an item above or narrows one.
 
-- **Commands that ask.** Each part of a pipeline or command list is tried, after any leading `NAME=value` and `sudo`.
-  Credential files narrow the table above. A file asks only when a command that prints it reads it (`cat`, `less`,
-  `more`, `head`, `tail`, `bat`, `strings`, `xxd`, `od`, `hexdump`, `base64`, `grep`, `egrep`, `fgrep`, `rg`, `awk`,
-  `sed`, `jq`, `yq`, or `openssl` `rsa`, `pkey`, `ec`, `pkcs8`, `pkcs12`), or the Read tool reads it. A `.pem` asks only
-  when its name holds "key": most `.pem` files are certificates. Private keys: `id_rsa`, `id_dsa`, `id_ecdsa`,
-  `id_ed25519`, alone or with a suffix, never `.pub`. A file that does not ask is still checked when it is read, and a
-  private key in it is withheld.
+- **Commands that ask.** Each part of a pipeline or command list is tried (split at `|`, `&`, `;`, `&&`, `||` and new
+  lines, a leading `(` or `{` dropped), after any leading `NAME=value` and `sudo`, by its command's base name
+  (`/bin/cat` is `cat`). Credential files narrow the table above. A file asks only when a command that prints it reads
+  it (`cat`, `less`, `more`, `head`, `tail`, `bat`, `strings`, `xxd`, `od`, `hexdump`, `base64`, `grep`, `egrep`,
+  `fgrep`, `rg`, `awk`, `sed`, `jq`, `yq`, or `openssl` `rsa`, `pkey`, `ec`, `pkcs8`, `pkcs12`), or the Read tool reads
+  it. A `.pem` asks only when its name holds "key": most `.pem` files are certificates. Private keys: `id_rsa`,
+  `id_dsa`, `id_ecdsa`, `id_ed25519`, alone or with a suffix, never `.pub`. A file that does not ask is still checked
+  when it is read, and a private key in it is withheld.
 - **The "Secret assignment" rule.** New names:
   - a prefix of pieces ending in `_`, `-` or `.`: `db_password`, `GITHUB_TOKEN`, `x-api-key`, `config.password`;
   - `accessToken`, `refreshToken`, `sessionToken`, `authToken`, `idToken`, `bearerToken`, `clientSecret`, `apiKey`,
@@ -333,8 +334,12 @@ My calls, 2026-12-01, while writing the build plan; each answers an item above o
   - the first string that held a value becomes the withheld line;
   - every other string is emptied, except fields that name the output rather than hold it (`type`, `filePath`, `url`,
     `query`, an agent's id, …) when they held no value;
-  - images and other base64 payloads are neither checked nor changed: the random-looking rule would hide them and break
-    the image.
+  - images and other base64 payloads are neither checked, nor changed, nor counted toward the size limit: the
+    random-looking rule would hide them and break the image. A payload is a string under `base64`, `blob` or
+    `image_data`; under `data` beside a binary type (a `mimeType`, `mediaType`, `media_type` or `type` such as
+    `image/png`, or a `type` of `image` or `audio`); or under a key that is a binary type. Binary types are `image/`,
+    `audio/`, `video/`, `font/`, `model/` and `application/`, except `application/` text: `json`, `xml`, `javascript`,
+    `ecmascript`, `x-www-form-urlencoded`, `yaml`, `x-yaml`, and any `+json` or `+xml`.
 
   In a tab, the tool's result as Claude Code passed it on is compared with what was found. If a value is still there,
   the note says the agent has seen it.
