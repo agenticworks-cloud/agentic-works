@@ -153,6 +153,22 @@ const { GannetSidebar } = require('../src/sidebar.js');
       assert.ok(items.every((w) => w.deletable === (!w.missing && w.path !== fx.home)), JSON.stringify(items));
       fs.rmSync(path.join(gh, 'stuff'), { recursive: true, force: true });
     }
+    // Sean, 2026-12-01: a workspace's rows come at once, its repos' changed counts after; when they come, the open
+    // folder is drawn again with them
+    {
+      fs.mkdirSync(path.join(gh, 'proj', '.git'), { recursive: true });
+      fx.tree.repoState = async () => ({ changed: 3 });
+      await view._send({ type: 'expand', id: 'w:' + gh });
+      const first = view._posted.at(-1);
+      assert.strictEqual(first.parent, 'w:' + gh);
+      assert.ok(!/changed/.test(first.rows.find((r) => r.label === 'proj').description), 'no count yet');
+      await new Promise((r) => setTimeout(r, 50));
+      const again = view._posted.filter((m) => m.type === 'rows' && m.parent === 'w:' + gh).at(-1);
+      assert.notStrictEqual(again, first, 'drawn again');
+      assert.match(again.rows.find((r) => r.label === 'proj').description, /3 changed/);
+      fx.tree.repoState = null;
+      fs.rmSync(path.join(gh, 'proj'), { recursive: true, force: true });
+    }
     {
       const ownerA = { kind: 'owner', owner: 'co-e', account: { login: 'co-sahn' }, own: false };
       const ownerB = { kind: 'owner', owner: 'seanahn', account: { login: 'seanahn' }, own: true };

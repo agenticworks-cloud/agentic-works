@@ -25,6 +25,8 @@ class GannetSidebar {
     this.store = createRowStore(tree);
     this.view = null;
     tree.onDidChangeTreeData(() => { this.store.clear(); this.post({ type: 'reset' }); });
+    // a workspace folder's repos have their changed counts now (asked after its rows were drawn): its rows again
+    if (tree.onWsFilled) tree.onWsFilled((dir) => this.redrawFolder(dir).catch(() => { /* drawn as it was */ }));
     // the PRs part's switch sets the title of the button on every repo's line that opens its tab, PRs and Commits or
     // Commits (note 109); the Agents part's, whether a workspace's line has the shield that opens its Permissions tab
     // (note 108)
@@ -98,6 +100,15 @@ class GannetSidebar {
     if (arg.kind) return arg;
     if (arg.nodeId) return this.store.node(arg.nodeId);
     return undefined;
+  }
+
+  /** A workspace folder's rows drawn again, where it is open: its root (w:<path>) or a folder inside a workspace. */
+  async redrawFolder(dir) {
+    const ids = this.store.idsWhere((n) => (n.kind === 'wsRoot' || (n.kind === 'disk' && n.ws)) && n.path === dir);
+    for (const id of ids) {
+      const rows = await this.store.children(id);
+      if (rows) this.post({ type: 'rows', parent: id, rows });
+    }
   }
 
   async _handle(m) {

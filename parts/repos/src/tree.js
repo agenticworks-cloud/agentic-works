@@ -15,6 +15,9 @@ const pad = (n) => String(n).padStart(2, '0');
 const byName = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
 
 /** A folder on disk as tree nodes: folders first, .git hidden; a missing folder says so. */
+const WS_GIT_AT_ONCE = 4;      // git status runs at once for a workspace folder's repos
+const WS_FRESH_MS = 30000;      // a repo's changed count asked this recently is not asked again
+
 function diskChildren(dir) {
   let ents = [];
   try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return [{ kind: 'info', label: 'Not found on disk' }]; }
@@ -45,7 +48,7 @@ const checkoutLine = (c) => [c.path, branchOf(c.path), c.login && `pushes as ${c
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();   // GitHub names ignore case
 
 class GannetTree {
-  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null, onAccounts = () => {}, onProblem = () => {}, repoState = null }) {
+  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null, onAccounts = () => {}, onProblem = () => {}, repoState = null, clock = () => Date.now() }) {
     this.repoState = repoState;     // a workspace's repo: (dir) => { changed } as git says, for its row; none: not asked
     this.onAccounts = onAccounts;   // the accounts as the last read listed them, after each read of the owners
     this.onProblem = onProblem;     // an account's error was shown, or went
@@ -57,6 +60,13 @@ class GannetTree {
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
     this.refreshedAt = 0;   // a kept list fetched before this is read again from GitHub when All repos opens
+    // a workspace repo's changed count, asked after its folder's rows are drawn (wsDir): path -> { changed, at }
+    this.clock = clock;
+    this.wsCounts = new Map();
+    this.wsQueue = []; this.wsRunning = 0;
+    this.wsPending = new Map();   // folder -> { left, moved }: what is still being asked for it, and whether a count changed
+    this.wsFilledEmitter = new vscode.EventEmitter();
+    this.onWsFilled = this.wsFilledEmitter.event;   // a folder whose rows have new counts: the sidebar draws them again
     this.clear();
   }
 
@@ -287,16 +297,49 @@ class GannetTree {
   /**
    * A workspace directory's folder on disk, as the Workspaces section's tree draws it (Sean, 2026-12-01): its folders
    * and files, each one deletable; a folder that is a git repo carries its GitHub repo and how many files git says are
-   * changed, asked of each repo at once.
+   * changed. One level at a time, and at once: git is asked after, in the background, at most WS_GIT_AT_ONCE runs at a
+   * time (a folder of 101 repos took 25 s when it waited for them), and the folder's rows are drawn again when the
+   * counts come (onWsFilled). A count asked within WS_FRESH_MS is not asked again.
    */
   async wsDir(dir) {
     const kids = diskChildren(dir).map((n) => (n.kind === 'disk' ? { ...n, ws: true } : n));
-    await Promise.all(kids.map(async (n) => {
-      if (n.kind !== 'disk' || !n.dir || !fs.existsSync(path.join(n.path, '.git'))) return;
-      n.repo = { full: parseOrigin(originOf(n.path)), changed: null };
-      if (this.repoState) { try { n.repo.changed = (await this.repoState(n.path)).changed; } catch { /* left unsaid */ } }
-    }));
+    const now = this.clock(), ask = [];
+    for (const n of kids) {
+      if (n.kind !== 'disk' || !n.dir || !fs.existsSync(path.join(n.path, '.git'))) continue;
+      const had = this.wsCounts.get(n.path);
+      n.repo = { full: parseOrigin(originOf(n.path)), changed: had ? had.changed : null };
+      if (this.repoState && (!had || now - had.at >= WS_FRESH_MS) && !this.wsQueue.some((q) => q.path === n.path)) ask.push(n.path);
+    }
+    if (ask.length) this.askCounts(dir, ask);
     return kids;
+  }
+
+  /** Queue git status for a folder's repos; when the last one is back, the folder is drawn again if a count moved. */
+  askCounts(dir, paths) {
+    const p = this.wsPending.get(dir) || { left: 0, moved: false };
+    p.left += paths.length; this.wsPending.set(dir, p);
+    // asked now, so a draw meanwhile does not ask again; the count it had stays shown until the new one comes
+    for (const q of paths) this.wsCounts.set(q, { changed: (this.wsCounts.get(q) || {}).changed ?? null, at: this.clock() });
+    for (const q of paths) this.wsQueue.push({ path: q, dir });
+    this.pumpCounts();
+  }
+
+  pumpCounts() {
+    while (this.wsRunning < WS_GIT_AT_ONCE && this.wsQueue.length) {
+      const { path: q, dir } = this.wsQueue.shift();
+      this.wsRunning++;
+      Promise.resolve().then(() => this.repoState(q)).then((r) => r && r.changed, () => null).then((changed) => {
+        this.wsRunning--;
+        const before = (this.wsCounts.get(q) || {}).changed ?? null;
+        this.wsCounts.set(q, { changed: changed ?? null, at: this.clock() });
+        const p = this.wsPending.get(dir);
+        if (p) {
+          if ((changed ?? null) !== before) p.moved = true;
+          if (--p.left <= 0) { this.wsPending.delete(dir); if (p.moved) this.wsFilledEmitter.fire(dir); }
+        }
+        this.pumpCounts();
+      });
+    }
   }
 
   errorNode(e, node) {
@@ -436,4 +479,4 @@ class GannetTree {
   }
 }
 
-module.exports = { GannetTree, LARGE, diskChildren, diskTreeItem, byName };
+module.exports = { GannetTree, WS_GIT_AT_ONCE, WS_FRESH_MS, LARGE, diskChildren, diskTreeItem, byName };
