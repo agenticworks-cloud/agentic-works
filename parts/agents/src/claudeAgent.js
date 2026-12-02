@@ -566,7 +566,7 @@ async function resolveGatewayTarget(gateway, { fetch, onProbed } = {}) {
  * The secret check's event (note 112): what it found in a tool's output, and what became of it. It names rules, never
  * values: `rules` the ids, each once, in the order found, and `names` the same rules' names; `where` the lines saying
  * where the values were, each shown as its rule and length; `hashes` the values' SHA-256, to offer Not a secret. `why`
- * only for an output not checked: size, error or time.
+ * for an output not checked (size or error), and for one the agent may have seen (time: Claude Code stopped waiting).
  */
 function secretFound(outcome, tool, found, where, why) {
   const rules = [], names = [];
@@ -599,12 +599,13 @@ function valuesAndLines(found) {
  *   Claude Code passes its result on, for `_onMessage` to tell whether Claude Code took the replacement. A value over
  *   several lines counts by each of its lines too.
  * Each finding is an event of kind `secretFound`, told to the tab if it can be: the replacement, the values kept and the
- * stop never wait on it. Only a replacement depends on Claude Code still waiting (`signal`): once it has stopped, the
- * original output has passed on, so it is said not checked, and nothing is claimed. A held-back call is stopped and said
- * so either way, as the hook's answer changes nothing the agent sees there. The signal is read after the check, once
- * what Claude Code sent meanwhile has been read; a cancel that comes later is not seen, and `notReplaced` remains the
- * backstop, as the result passed on then still holds a value. A hook never throws: a failure says the output could not
- * be checked, and lets the call through.
+ * stop never wait on it. Once Claude Code has stopped waiting for the hook (`signal`), the original output has passed on:
+ * nothing is replaced, a value it would withhold is said as one the agent may have seen (`mayHaveSeen`, why `time`),
+ * naming its rules, and random-looking strings as not hidden. A held-back call is stopped first either way, as the stop
+ * is the protection there; the signal is read after it, for the words only. The signal is read once what Claude Code
+ * sent meanwhile has been read; a cancel that comes later is not seen, and `notReplaced` remains the backstop, as the
+ * result passed on then still holds a value. A hook never throws: a failure says the output could not be checked, and
+ * lets the call through.
  * @param {ClaudeAgent} agent
  */
 function secretHooks(agent) {
@@ -639,14 +640,16 @@ function secretHooks(agent) {
     if (c.kind === 'none') return {};
     if (c.kind === 'unchecked') { say('unchecked', tool, [], [], c.why); return {}; }
     const found = c.found, withhold = c.kind === 'withhold';
+    // whether Claude Code has stopped waiting for this hook, so the original output has gone on to the agent
+    const late = async () => { if (signal) await polled(); return !!(signal && signal.aborted); };
     if (event !== 'PostToolUse' || !canHide(agent.ccVersion)) {
-      say(withhold ? 'heldBack' : 'unhidden', tool, found, c.where);
-      if (withhold) await agent._stop();
+      if (!withhold) { say('unhidden', tool, found, c.where); return {}; }
+      await agent._stop();   // the stop first: it is the protection here; the signal only chooses the words
+      if (await late()) say('mayHaveSeen', tool, found, c.where, 'time'); else say('heldBack', tool, found, c.where);
       return {};
     }
     // a replacement stands only while Claude Code still waits for it
-    if (signal) await polled();
-    if (signal && signal.aborted) { say('unchecked', tool, [], [], 'time'); return {}; }
+    if (await late()) { if (withhold) say('mayHaveSeen', tool, found, c.where, 'time'); else say('unhidden', tool, found, c.where); return {}; }
     const answer = { hookSpecificOutput: { hookEventName: event, updatedToolOutput: c.output, additionalContext: secretText.agentKept({ found }) } };
     if (withhold) Object.assign(answer, { continue: false, stopReason: secretText.kept({ found, tool }) });
     // the test for the values, built here beside the check, so the result Claude Code passes on is read once (_onMessage)

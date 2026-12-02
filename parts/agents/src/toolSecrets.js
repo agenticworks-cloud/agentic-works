@@ -406,6 +406,13 @@ const WHY = new Map([
   ['error', 'the check failed'],
   ['time', 'Claude Code stopped waiting for it'],
 ]);
+// why the agent may have seen a value the check would have kept back: its Claude Code is too old to take a replacement
+// (the default), its version could not be read (no session file), or Claude Code stopped waiting for a tab's hook
+const MAY_HAVE_SEEN = new Map([
+  ['version', `this Claude Code is older than ${MIN_HIDE_VERSION}`],
+  ['unknown', "the secret check could not read this Claude Code's version, so it did not replace the output"],
+  ['time', 'Claude Code stopped waiting for the secret check'],
+]);
 
 /** The rules that found `found`, each once, in the order found: "an AWS access key, a JSON Web Token and a random-looking string". */
 function phrases(found) {
@@ -420,7 +427,7 @@ const text = {
   kept: ({ found, tool } = {}) => `Kept from the agent: ${phrases(found)}, in the output of ${tool}.`,
   hidden: ({ found, tool } = {}) => `Hidden from the agent: ${phrases(found)}, in the output of ${tool}.`,
   seen: ({ found, tool } = {}) => `The agent has seen ${phrases(found)}, in the output of ${failed(tool)}. Treat it as exposed: rotate it.`,
-  mayHaveSeen: ({ found, tool } = {}) => `The agent may have seen ${phrases(found)}, in the output of ${tool}: this Claude Code is older than ${MIN_HIDE_VERSION}. Treat it as exposed: rotate it.`,
+  mayHaveSeen: ({ found, tool, why } = {}) => `The agent may have seen ${phrases(found)}, in the output of ${tool}: ${MAY_HAVE_SEEN.get(why) || MAY_HAVE_SEEN.get('version')}. Treat it as exposed: rotate it.`,
   notReplaced: ({ found, tool } = {}) => `The agent has seen ${phrases(found)}, in the output of ${tool}: Claude Code did not take the secret check's replacement. Treat it as exposed: rotate it.`,
   unhidden: ({ found, tool } = {}) => `The output of ${tool} held ${phrases(found)} that the secret check could not hide; if it is a key, treat it as exposed.`,
   unchecked: ({ tool, why } = {}) => `The secret check could not check the output of ${tool}: ${WHY.get(why) || WHY.get('error')}.`,

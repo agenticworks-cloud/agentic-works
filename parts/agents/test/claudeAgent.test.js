@@ -450,23 +450,37 @@ const refusals = (async () => {
     assert.deepStrictEqual([r.continue, (r.hookSpecificOutput || {}).updatedToolOutput, a.replaced.has('e2')], [false, bash("[Output withheld by Agentic Works' secret check: it held an AWS access key.]"), true], 'withheld, untold');
     r = await lh.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'e3', error: `Exit code 1\n${AKIA}` }, 'e3', { signal });
     assert.deepStrictEqual([r, stops.length], [{}, 3], 'a failed call\'s turn interrupted, untold');
+    // Claude Code stopped waiting for the hook (its signal): the original output has gone on to the agent, so nothing is
+    // replaced or kept. A value the check would withhold is said as one the agent may have seen, naming its rules, with
+    // where it was and Not a secret's hashes; a hide-only finding as not hidden; nothing found, nothing said.
     const ac = new AbortController(); ac.abort();
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'u8'), 'u8', { signal: ac.signal }), {}, 'Claude Code stopped waiting: nothing claimed');
-    assert.deepStrictEqual([last(seen).outcome, last(seen).why], ['unchecked', 'time']);
+    assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'mayHaveSeen', tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['x [AWS access key, 20 characters]'], hashes: [sha(AKIA)], why: 'time' });
     assert.deepStrictEqual([a.replaced.has('u8'), stops.length], [false, 3]);
-    assert.deepStrictEqual([await h.PostToolUse[0].hooks[0](postInput(bash(`b ${RAND}`), 'u14'), 'u14', { signal: ac.signal }), last(seen).outcome, last(seen).why, a.replaced.has('u14')],
-      [{}, 'unchecked', 'time', false], 'nor hidden');
+    assert.deepStrictEqual([await h.PostToolUse[0].hooks[0](postInput(bash(`b ${RAND}`), 'u14'), 'u14', { signal: ac.signal }), last(seen).outcome, last(seen).rules, 'why' in last(seen), a.replaced.has('u14')],
+      [{}, 'unhidden', ['random'], false, false], 'nor hidden: said as not hidden');
     count = seen.length;
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash('hello'), 'u12'), 'u12', { signal: ac.signal }), {});
     assert.strictEqual(seen.length, count, 'Claude Code stopped waiting, but the check found nothing: nothing to say');
-    // a held-back call (a failed call, or a Claude Code too old to take a replacement) is stopped and said so whether
-    // Claude Code still waits or not: the hook's answer changes nothing the agent sees there. Only a replacement depends
-    // on Claude Code still waiting.
-    const held = stops.length;
-    r = await h.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'h1', error: `Exit code 1\n${AKIA}` }, 'h1', { signal: ac.signal });
-    assert.deepStrictEqual([r, last(seen).outcome, stops.length], [{}, 'heldBack', held + 1], 'a failed call, Claude Code no longer waiting');
+    // a held-back call (a failed call, or a Claude Code too old to take a replacement) is stopped first, whether Claude
+    // Code still waits or not: the stop is the protection there. Only then is the signal read, for the words: kept back,
+    // or, once Claude Code has stopped waiting, may have been seen. A hide-only finding stops nothing.
+    const held = stops.length, order = [], stop0 = a._stop, emit0 = a.emit;
+    a._stop = async () => { order.push('stop'); await stop0(); }; a.emit = (ev) => { order.push(ev.outcome); emit0(ev); };
+    const failedNow = (error, id, sig) => h.PostToolUseFailure[0].hooks[0]({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: id, error }, id, { signal: sig });
+    r = await failedNow(`Exit code 1\n${AKIA}`, 'h1', ac.signal);
+    assert.deepStrictEqual([r, last(seen), order, stops.length], [{}, { kind: 'secretFound', outcome: 'mayHaveSeen', tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['[AWS access key, 20 characters]'], hashes: [sha(AKIA)], why: 'time' },
+      ['stop', 'mayHaveSeen'], held + 1], 'a failed call, Claude Code no longer waiting: stopped, then said');
+    order.length = 0;
     a.ccVersion = '2.1.300'; r = await h.PostToolUse[0].hooks[0](postInput(bash(`x ${AKIA}`), 'h2'), 'h2', { signal: ac.signal }); a.ccVersion = '2.1.333';
-    assert.deepStrictEqual([r, last(seen).outcome, stops.length, a.replaced.has('h2')], [{}, 'heldBack', held + 2, false], 'too old to take a replacement, Claude Code no longer waiting');
+    assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, order, a.replaced.has('h2')], [{}, 'mayHaveSeen', 'time', ['stop', 'mayHaveSeen'], false], 'too old to take a replacement, Claude Code no longer waiting');
+    order.length = 0;
+    r = await failedNow(`Exit code 1\n${AKIA}`, 'h3', signal);
+    assert.deepStrictEqual([r, order, 'why' in last(seen)], [{}, ['stop', 'heldBack'], false], 'still waiting: stopped, then said kept back');
+    order.length = 0;
+    r = await failedNow(`Exit code 1\n${RAND}`, 'h4', ac.signal);
+    assert.deepStrictEqual([r, order, stops.length], [{}, ['unhidden'], held + 3], 'hide-only, Claude Code no longer waiting: not hidden, nothing stopped');
+    a._stop = stop0; a.emit = emit0;
     // Claude Code stops waiting while the check runs: it says so in a message on its output, which the SDK reads line by
     // line (readline) and which comes in only when the event loop next polls for input. Here the hook is called from a
     // line read off a pipe, as the SDK calls it, and the check (its settings, read first) runs until the other end has
@@ -485,7 +499,7 @@ const refusals = (async () => {
       });
       a.opts.toolCheck.config = () => { other.stdin.write('go\n'); const t = Date.now(); while (!fs.existsSync(written) && Date.now() - t < 10000) { /* the check */ } return on; };
       try { r = await called; } finally { a.opts.toolCheck.config = () => on; lines.close(); other.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
-      assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, a.replaced.has('c1')], [{}, 'unchecked', 'time', false], 'a cancel that came during the check');
+      assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, last(seen).rules, a.replaced.has('c1')], [{}, 'mayHaveSeen', 'time', ['aws-key'], false], 'a cancel that came during the check');
     }
     // the user's no on the card: the call does not run, and nothing would pass for it if it did
     answer = { decision: 'deny' }; await pre('Bash', { command: 'op read op://v/i/f' }, 'd1'); await card('d1'); answer = { decision: 'allow' };

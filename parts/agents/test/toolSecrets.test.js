@@ -124,6 +124,12 @@ assert.strictEqual(T.text.kept({ found: aws, tool: 'Bash' }), 'Kept from the age
 assert.strictEqual(T.text.seen({ found: aws, tool: 'Bash' }), 'The agent has seen an AWS access key, in the output of a Bash command that failed. Treat it as exposed: rotate it.');
 assert.strictEqual(T.text.seen({ found: aws, tool: 'WebFetch' }), 'The agent has seen an AWS access key, in the output of WebFetch, which failed. Treat it as exposed: rotate it.');
 assert.strictEqual(T.text.mayHaveSeen({ found: aws, tool: 'Bash' }), 'The agent may have seen an AWS access key, in the output of Bash: this Claude Code is older than 2.1.321. Treat it as exposed: rotate it.');
+// why it may have: the version (the default), a version not read (no session file), Claude Code no longer waiting
+assert.deepStrictEqual(['version', 'unknown', 'time', 'other'].map((why) => T.text.mayHaveSeen({ found: aws, tool: 'Bash', why })), [
+  'The agent may have seen an AWS access key, in the output of Bash: this Claude Code is older than 2.1.321. Treat it as exposed: rotate it.',
+  "The agent may have seen an AWS access key, in the output of Bash: the secret check could not read this Claude Code's version, so it did not replace the output. Treat it as exposed: rotate it.",
+  'The agent may have seen an AWS access key, in the output of Bash: Claude Code stopped waiting for the secret check. Treat it as exposed: rotate it.',
+  'The agent may have seen an AWS access key, in the output of Bash: this Claude Code is older than 2.1.321. Treat it as exposed: rotate it.']);
 assert.deepStrictEqual(['size', 'error', 'time'].map((why) => T.text.unchecked({ tool: 'Read', why })), ['The secret check could not check the output of Read: it is over 2,000,000 characters.',
   'The secret check could not check the output of Read: the check failed.', 'The secret check could not check the output of Read: Claude Code stopped waiting for it.']);
 assert.strictEqual(T.text.hidden({ found: [{ rule: 'random' }], tool: 'Bash' }), 'Hidden from the agent: a random-looking string, in the output of Bash.');

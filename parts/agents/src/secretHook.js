@@ -126,9 +126,10 @@ function post(input, cfg, event) {
     if (c.kind === 'hide') return { systemMessage: text.unhidden({ found, tool }) };
     return { systemMessage: text.seen({ found, tool }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
   }
-  const hide = T.canHide(versionOf(input.transcript_path));
+  // a version not read (no session file) counts as one too old: a replacement an older Claude Code can't take is lost
+  const version = versionOf(input.transcript_path), hide = T.canHide(version);
   if (c.kind === 'withhold') {
-    if (!hide) return { systemMessage: text.mayHaveSeen({ found, tool }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
+    if (!hide) return { systemMessage: text.mayHaveSeen({ found, tool, why: version === undefined ? 'unknown' : 'version' }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
     const kept = text.kept({ found, tool });
     return { continue: false, stopReason: kept, systemMessage: kept, hookSpecificOutput: { hookEventName: event, updatedToolOutput: c.output, additionalContext: text.agentKept({ found }) } };
   }

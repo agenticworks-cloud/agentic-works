@@ -4137,12 +4137,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert(!JSON.stringify(v.got).includes(H1) && !JSON.stringify(m.memento._dump()).includes(H1), 'a hash reaches neither the page nor the history on disk');
     assert(!JSON.stringify(s.history).includes(H1), 'nor the history');
     assert(!v.events(c).some((e) => e.kind === 'secretFound'), 'the event itself is not shown');
+    // Claude Code stopped waiting for the hook, so the agent may have seen what the check would have kept back: said loud,
+    // naming the rule, with both buttons; no record, as the check stopped nothing
+    a.emit(found('mayHaveSeen', { why: 'time' }));
+    const mh = notes().pop();
+    assert.strictEqual(mh.text, 'The agent may have seen an AWS access key, in the output of Bash: Claude Code stopped waiting for the secret check. Treat it as exposed: rotate it.\nline 3: an AWS access key, 20 characters');
+    assert.deepStrictEqual([mh.level, mh.actions.map((x) => x.label), mh.rules], ['warn', ['Not a secret', 'Why?'], ['aws-key']]);
     // the record goes with the next message, for withheld and held back only
     assert.deepStrictEqual(s.records, [T.record({ found: [{ rule: 'aws-key' }], tool: 'Bash' }), T.record({ found: [{ rule: 'aws-key' }], tool: 'Bash' })], 'withheld and held back');
     // attention: a tab not in view
     v.fire({ type: 'new', kind: 'claude' });
-    for (const [outcome, want] of [['hidden', false], ['unhidden', false], ['unchecked', false], ['withheld', true]]) {
-      s.attention = false; a.emit(found(outcome, outcome === 'unchecked' ? { why: 'time' } : {})); assert.strictEqual(s.attention, want, outcome + ' attention');
+    for (const [outcome, want] of [['hidden', false], ['unhidden', false], ['unchecked', false], ['withheld', true], ['mayHaveSeen', true]]) {
+      s.attention = false; a.emit(found(outcome, outcome === 'unchecked' || outcome === 'mayHaveSeen' ? { why: 'time' } : {})); assert.strictEqual(s.attention, want, outcome + ' attention');
     }
     s.attention = false; a.emit(found('heldBack')); assert.strictEqual(s.attention, true); s.attention = false; a.emit(found('notReplaced')); assert.strictEqual(s.attention, true);
     // the buttons

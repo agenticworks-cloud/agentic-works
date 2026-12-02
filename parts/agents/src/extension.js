@@ -973,10 +973,11 @@ class Session {
   secretNote(ev) {
     const T = secretText, tool = String(ev.tool || 'a tool'), rules = (Array.isArray(ev.rules) ? ev.rules : []).filter((r) => typeof r === 'string');
     const found = rules.map((rule) => ({ rule }));
-    const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced }[ev.outcome];
-    const line = ev.outcome === 'unchecked' ? T.unchecked({ tool, why: ev.why }) : body ? body({ found, tool }) : '';
+    // mayHaveSeen: Claude Code stopped waiting for the hook (why time), so the original output went on to the agent
+    const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced, mayHaveSeen: T.mayHaveSeen }[ev.outcome];
+    const line = ev.outcome === 'unchecked' ? T.unchecked({ tool, why: ev.why }) : body ? body({ found, tool, why: ev.why }) : '';
     if (!line) return null;
-    const loud = ev.outcome === 'withheld' || ev.outcome === 'heldBack' || ev.outcome === 'notReplaced';
+    const loud = ev.outcome === 'withheld' || ev.outcome === 'heldBack' || ev.outcome === 'notReplaced' || ev.outcome === 'mayHaveSeen';
     const where = (Array.isArray(ev.where) ? ev.where : []).filter((w) => typeof w === 'string');
     const hashes = (Array.isArray(ev.hashes) ? ev.hashes : []).filter((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h));
     const nid = 'secret-' + randomBytes(6).toString('hex');

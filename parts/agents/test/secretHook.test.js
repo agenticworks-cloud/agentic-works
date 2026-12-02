@@ -39,7 +39,16 @@ try {
   assert.strictEqual(r.continue, undefined); assert.strictEqual(r.hookSpecificOutput.updatedToolOutput.stdout, 'b ' + PH('Random-looking string'));
   assert.ok(r.systemMessage.startsWith('Hidden from the agent'));
   r = respond(post(`x ${AKIA}`, { transcript_path: oldTr }), o);
-  assert.ok(r.systemMessage.startsWith('The agent may have seen an AWS access key')); assert.strictEqual(r.hookSpecificOutput.updatedToolOutput, undefined);
+  assert.strictEqual(r.systemMessage, 'The agent may have seen an AWS access key, in the output of Bash: this Claude Code is older than 2.1.321. Treat it as exposed: rotate it.');
+  assert.strictEqual(r.hookSpecificOutput.updatedToolOutput, undefined);
+  // no session file (claude -p --no-session-persistence, an SDK program that keeps none), or one with no version in it:
+  // the version can't be read, so nothing is replaced, and the user is told that, not that the version is old
+  const noVersion = path.join(dir, 'no-version.jsonl'); fs.writeFileSync(noVersion, '{"type":"user"}\n');
+  for (const x of [{ transcript_path: undefined }, { transcript_path: path.join(dir, 'missing.jsonl') }, { transcript_path: noVersion }]) {
+    r = respond(post(`x ${AKIA}`, x), o);
+    assert.strictEqual(r.systemMessage, "The agent may have seen an AWS access key, in the output of Bash: the secret check could not read this Claude Code's version, so it did not replace the output. Treat it as exposed: rotate it.", JSON.stringify(x));
+    assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput, r.hookSpecificOutput.additionalContext], [undefined, undefined, 'This output held an AWS access key, which the user will rotate. Do not repeat it, use it, or write it anywhere.']);
+  }
   r = respond(post(`b ${RAND}`, { transcript_path: oldTr }), o);
   assert.ok(r.systemMessage.startsWith('The output of Bash held')); assert.strictEqual(r.hookSpecificOutput, undefined);
   assert.strictEqual(respond(post('nothing here'), o), null);
