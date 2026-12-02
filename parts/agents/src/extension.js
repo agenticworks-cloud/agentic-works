@@ -477,8 +477,9 @@ class Session {
     this.itemKey = typeof itemKey === 'string' ? itemKey : '';
     this.tip = typeof tip === 'string' ? tip : '';
     // a few words on what the tab is about, shown while it works (src/topic.js); kept across turns and with the tab.
-    // topicAsks counts the questions put to Haiku about it, so that only the latest message's answer is taken.
-    this.topic = typeof topic === 'string' ? topic : '';
+    // topicAsks counts the questions put to Haiku about it, so that only the latest message's answer is taken. One kept
+    // with a label before it ("new topic: ...", as Haiku had answered once) comes back without it.
+    this.topic = typeof topic === 'string' ? Topic.unlabel(topic) : '';
     this.topicAsks = 0;
     this.claimFile = '';
     this.reconcile();
@@ -1582,12 +1583,13 @@ class PerchView {
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
     // a working tab's icon, the company's mark being drawn (icons.working): a copy each time a tab starts drawing, there
-    // too; those of windows that are gone are removed now
-    this.workingIcons = workingIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
+    // too; those of windows that are gone are removed now. The pages show them too, at the head of the working line
+    this.workingDir = require('path').join(storage, 'working-icons');
+    this.workingIcons = workingIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
     // a working tab's icon when it shows Claude's own: Claude's splash breathing, made there from Claude Code's icon, one
     // file for each such icon, kept (src/splashIcon.js)
-    this.splashIcons = splashIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
+    this.splashIcons = splashIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -3390,8 +3392,11 @@ class PerchView {
 
   // ---- surfaces
   mount(webview) {
-    const { icons, roots } = vendorIcons(webview, this.companyIcons());
-    webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri, ...roots].filter(Boolean) };
+    const all = this.companyIcons(), { icons, roots } = vendorIcons(webview, all);
+    // the head of a working tab's line (workingFiles): the copies and Claude's splash breathing in the part's storage, and
+    // the company's working icon
+    const working = [this.workingDir, ...(all.working ? [all.working.light, all.working.dark].map((f) => require('path').dirname(f)) : [])];
+    webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri, ...roots, ...working.map((d) => vscode.Uri.file(d))].filter(Boolean) };
     webview.html = getHtml({ nonce: randomBytes(16).toString('hex'), cspSource: webview.cspSource, icons });
   }
 
@@ -3594,14 +3599,44 @@ class PerchView {
   sendEvent(sid, ev) { const f = this.surface(this.get(sid)); if (f && f.ready) f.webview.postMessage({ type: 'event', sid, ev }); }
   sendTabs() {
     const file = this.gateway(), gw = this.gatewayInfo(file); this.syncGatewayContext(); this.syncSessionContext(); this.syncBudget(file);
-    if (this.sidebar.ready && this.sidebar.view) this.sidebar.view.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => s.toTab()), active: this.activeId, gateway: gw });
+    const side = this.sidebar.ready && this.sidebar.view;
+    if (side) side.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => this.pageTab(s, null, side.webview)), active: this.activeId, gateway: gw });
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
       const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
       // only when busy changes, or the tab goes on or off the gateway (a Claude tab shows the company's mark only there)
       if (e.spinning !== !!s.busy || e.gw !== !!s.gateway) { e.spinning = !!s.busy; e.gw = !!s.gateway; e.panel.iconPath = this.panelIcon(s, e); }
-      if (e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [s.toTab()], active: sid, single: true, gateway: gw });
     }
+    // the pages after every icon: a tab that starts drawing gives every drawing tab a new copy, the one before removed
+    // (startDrawing), and each page's working line is told of the copy its tab shows
+    for (const [sid, e] of this.panels) {
+      const s = this.get(sid);
+      if (s && e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [this.pageTab(s, e, e.panel.webview)], active: sid, single: true, gateway: gw });
+    }
+  }
+  /**
+   * A tab as its page is told of it: with workIcon, the files the head of its working line shows in place of the spinner
+   * as the page may load them, { light, dark }, or null for the spinner (workingFiles).
+   */
+  pageTab(s, e, webview) {
+    const t = s.toTab(), f = this.workingFiles(s, e), uri = (p) => webview.asWebviewUri(vscode.Uri.file(p)).toString();
+    t.workIcon = f ? { light: uri(f.light), dark: uri(f.dark) } : null;
+    return t;
+  }
+  /**
+   * What the head of a working tab's line shows (Sean, 2026-12-02: "do not show ... the spinner, replace with the
+   * animated claude or [company's] icons"): the files its editor tab shows while it works (panelIcon), the window's
+   * drawing or Claude's splash breathing, { light, dark }; in the sidebar, which has no editor tab to draw in step with,
+   * the company's working icon itself. Null for the spinner: a tab not working, or one whose editor tab spins.
+   */
+  workingFiles(s, e) {
+    if (!s.busy) return null;
+    const all = this.companyIcons();
+    const own = all[s.kind] && (s.kind !== 'claude' || s.gateway) ? all : {};   // the marks this tab shows
+    if (all.working && own[s.kind]) return !e ? all.working : this.drawing.tabs.has(e) ? this.drawing.pair : null;
+    if (s.kind !== 'claude' || own.claude) return null;
+    const breathing = this.splashIcons.file(vendorGlyphFile('claude'));
+    return breathing ? { light: breathing, dark: breathing } : null;
   }
   replay(s) {
     this.sendEvent(s.id, { kind: 'clear' });
