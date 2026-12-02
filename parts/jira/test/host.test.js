@@ -2218,12 +2218,12 @@ test('recent tickets: the issueHistory JQL, 10 at most, with the time from lastV
   await settle();
   const call = h.fetch.calls.filter((c) => c.jql && c.jql.startsWith('issuekey in issueHistory()')).at(-1);
   assert.strictEqual(call.jql, 'issuekey in issueHistory() ORDER BY lastViewed DESC');
-  assert.ok(call.fields.includes('lastViewed') && call.fields.includes('issuetype'));
+  assert.ok(call.fields.includes('lastViewed') && !call.fields.includes('issuetype'));
   assert.strictEqual(call.max, 10);
   const [r] = recentReplies(h, 'recentResults');
   assert.strictEqual(r.id, 4); assert.strictEqual(r.fallback, undefined);
   assert.strictEqual(r.items.length, 10);
-  assert.deepStrictEqual(r.items[0], { key: 'OTH-1', summary: 'Seen 1', type: 'Task', at: Date.parse('2027-01-15T11:00:00.000+0000') });
+  assert.deepStrictEqual(r.items[0], { key: 'OTH-1', summary: 'Seen 1', at: Date.parse('2027-01-15T11:00:00.000+0000') });
   assert.strictEqual(r.items[1].at, null, 'no lastViewed in the answer: no time');
 });
 

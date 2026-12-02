@@ -631,14 +631,14 @@ function activate(context, deps = {}) {
     const { id } = m;
     try {
       if (!s.api) throw new Error('signed out');
-      const found = await s.api.search('issuekey in issueHistory() ORDER BY lastViewed DESC', { fields: 'summary,issuetype,lastViewed', max: RECENT_MAX });
+      const found = await s.api.search('issuekey in issueHistory() ORDER BY lastViewed DESC', { fields: 'summary,lastViewed', max: RECENT_MAX });
       const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
-      sidebar.reply({ type: 'recentResults', id, items: found.slice(0, RECENT_MAX).map((i) => ({ key: i.key, summary: i.summary, type: i.type || null, at: ms(i.lastViewed) })) });
+      sidebar.reply({ type: 'recentResults', id, items: found.slice(0, RECENT_MAX).map((i) => ({ key: i.key, summary: i.summary, at: ms(i.lastViewed) })) });
     } catch (e) {
       const index = s.view ? s.view.index : new Map();
       const mine = s.events ? s.events.recent(RECENT_MAX) : [];
       sidebar.reply({ type: 'recentResults', id, fallback: true,
-        items: mine.map(({ key, at }) => { const i = index.get(key); return { key, summary: i ? i.summary : '', type: (i && i.type) || null, at }; }) });
+        items: mine.map(({ key, at }) => { const i = index.get(key); return { key, summary: i ? i.summary : '', at }; }) });
     }
   }
 

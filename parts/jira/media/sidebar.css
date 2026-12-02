@@ -82,8 +82,3 @@ button.signin { margin: 8px; }
 .recent .recent-row.active { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
 .recent .col-summary, .recent .col-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: inherit; }
 .recent .col-ago { margin-left: auto; }
-.type-icon { flex: none; width: 14px; height: 14px; line-height: 14px; text-align: center; font-size: 10px; font-weight: 700; border-radius: 2px; color: #fff; background: var(--vscode-charts-blue); }
-.type-icon.type-epic { background: var(--vscode-charts-purple); }
-.type-icon.type-bug { background: var(--vscode-charts-red); }
-.type-icon.type-story { background: var(--vscode-charts-green); }
-.type-icon.type-subtask { background: var(--vscode-charts-orange); }

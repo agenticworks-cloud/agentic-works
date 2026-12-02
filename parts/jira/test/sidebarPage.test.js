@@ -994,7 +994,7 @@ const recentP = (side) => {
   const reply = (o) => p.send(Object.assign({ type: side === 'confluence' ? 'confRecentResults' : 'recentResults', id: asks().at(-1).id, items: [] }, o));
   return { p, box, list, asks, reply, rowsOf: () => [...p.d.querySelectorAll('.recent .row')] };
 };
-const jt = (key, o) => Object.assign({ key, summary: key + ' title', type: 'Bug', at: NOW - 5 * 60000 }, o);
+const jt = (key, o) => Object.assign({ key, summary: key + ' title', at: NOW - 5 * 60000 }, o);
 
 test('recent: focusing the empty Jira box asks, shows Loading… the first time, then the rows with icon, key, summary and time', () => {
   const r = recentP('jira');
@@ -1002,13 +1002,13 @@ test('recent: focusing the empty Jira box asks, shows Loading… the first time,
   r.box.focus();
   assert.strictEqual(r.asks().length, 1);
   assert.ok(/^Recent/.test(r.list().textContent) && /Loading…/.test(r.list().textContent));
-  r.reply({ items: [jt('DEMO-9', { at: NOW }), jt('DEMO-8', { at: NOW - 3600e3 }), jt('DEMO-7', { type: 'Epic', at: NOW - 3 * 86400e3 }), jt('DEMO-6', { at: NOW - 14 * 86400e3 }), jt('DEMO-5', { at: null })] });
+  r.reply({ items: [jt('DEMO-9', { at: NOW }), jt('DEMO-8', { at: NOW - 3600e3 }), jt('DEMO-7', { at: NOW - 3 * 86400e3 }), jt('DEMO-6', { at: NOW - 14 * 86400e3 }), jt('DEMO-5', { at: null })] });
   const rows = r.rowsOf();
   assert.deepStrictEqual(rows.map((x) => x.dataset.key), ['DEMO-9', 'DEMO-8', 'DEMO-7', 'DEMO-6', 'DEMO-5']);
   assert.deepStrictEqual(rows.map((x) => x.querySelector('.col-ago').textContent), ['now', '1 h', '3 d', '2 w', '']);
   assert.strictEqual(rows[0].querySelector('.col-key').textContent, 'DEMO-9');
   assert.strictEqual(rows[0].querySelector('.col-summary').textContent, 'DEMO-9 title');
-  assert.ok(rows[0].querySelector('.type-icon.type-bug') && rows[2].querySelector('.type-icon.type-epic'));
+  assert.ok(!r.p.d.querySelector('.recent .type-icon'), 'no issue-type icon (Sean: "no icon")');
   assert.strictEqual(r.p.d.querySelector('.recent .col-ago').textContent, 'now');
   assert.ok(!r.p.d.querySelector('.recent .recent-note'), 'no note when Jira was read');
   assert.ok(/box-shadow/.test(CSS) && /\.recent\b/.test(CSS));

@@ -538,12 +538,6 @@
     if (s < 7 * 86400) return Math.floor(s / 86400) + ' d';
     return Math.floor(s / (7 * 86400)) + ' w';
   };
-  const TYPE_MARK = { epic: ['epic', 'E'], story: ['story', 'S'], bug: ['bug', 'B'], 'sub-task': ['subtask', 's'], subtask: ['subtask', 's'] };
-  function typeIcon(name) {
-    const [cls, ch] = TYPE_MARK[String(name || '').toLowerCase()] || ['task', 'T'];
-    const i = el('span', 'type-icon type-' + cls, ch); i.title = String(name || 'Task');
-    return i;
-  }
   // box: the search input; ask: the message to post; row(item) → the row's parts; open(item) → the message that opens it; noun: for the note
   function recentList({ box, ask, row, open, source }) {
     const list = el('div', 'recent'); list.setAttribute('role', 'listbox'); list.hidden = true;
@@ -596,7 +590,7 @@
     return r;
   }
   const jiraRecent = recentList({ box: searchBox, ask: 'recent', source: 'Jira', open: (it) => ({ type: 'open', key: it.key }),
-    row: (it, now) => [typeIcon(it.type), el('span', 'col-key', String(it.key)), el('span', 'col-summary', String(it.summary || '')), el('span', 'col-ago', agoText(it.at, now))] });
+    row: (it, now) => [el('span', 'col-key', String(it.key)), el('span', 'col-summary', String(it.summary || '')), el('span', 'col-ago', agoText(it.at, now))] });
   const confRecent = recentList({ box: confSearchBox, ask: 'confRecent', source: 'Confluence', open: (it) => ({ type: 'openPage', id: it.id }),
     row: (it, now) => [el('span', 'col-title', String(it.title || '')), el('span', 'col-ago', agoText(it.at, now))] });
   window.addEventListener('message', (e) => {
