@@ -857,6 +857,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.editor = ed; v2.fire({ type: 'send', sid: x, text: 'nothing open' }); await flush();
       assert.strictEqual(cx.sent.pop(), 'nothing open', 'no editor, or an unsaved one: the message goes as written');
       assert.strictEqual(v2.events(x).filter((e) => e.kind === 'user').pop().tag, undefined);
+      assert.match(m.ui.traces.at(-1), / ide context: none \(no file or tab\)$/, 'and Perch\'s output says so');
     }
 
     // a chirp conversation in front (a webview tab, so there is no text editor) is the active file: chirp names its file
@@ -942,6 +943,22 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await tabsChanged();
       v2.fire({ type: 'send', sid: x, text: 'page closed' }); await flush();
       assert.strictEqual(cx.sent.pop(), 'page closed', 'a page jay no longer shows leaves the context unchanged');
+      // A ticket tab in front before it has loaded: jay answers null. Once it has loaded jay runs perch.frontChanged, and
+      // Perch asks again, though its own tab in another group is the active one now (seen on a remote window)
+      m.ui.answers = { 'jay.activeIssueFile': () => null };
+      m.ui.group = jayTab; await tabsChanged();
+      m.ui.group = () => ({ viewColumn: 2, activeTab: { label: 'Perch', input: { viewType: 'mainThreadWebview-perch.session' } }, tabs: [] }); await tabsChanged();
+      let n0 = m.ui.traces.length;
+      v2.fire({ type: 'send', sid: x, text: 'not loaded yet' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'not loaded yet');
+      assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / ide context: /.test(l)).map((l) => l.replace(/^\S+ /, '')),
+        ['ide context: none (a jay.ticket tab in front; jay.activeIssueFile answered no file)'], 'one line says why nothing was attached');
+      m.ui.answers = { 'jay.activeIssueFile': () => JAY };
+      await m.commands['perch.frontChanged'](); await flush();
+      n0 = m.ui.traces.length;
+      v2.fire({ type: 'send', sid: x, text: 'loaded now' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'loaded now\n\n<ide_context>\nActive file: ' + JAY + ' (Jira ticket)\n</ide_context>', 'asked again: the ticket\'s file');
+      assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / ide context: /.test(l)).map((l) => l.replace(/^\S+ /, '')), ['ide context: Jira ticket ' + JAY]);
       m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
     }
 

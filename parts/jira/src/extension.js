@@ -14,6 +14,7 @@ const { createMirror } = require('./mirror');
 const { createWriter } = require('./writes');
 const { createTickets, KEY_RE } = require('./ticket');
 const { createAtlassianView } = require('./atlassian');
+const { createFrontSignal } = require('./front');
 const { Sidebar } = require('./sidebar');
 const { createPoller } = require('./poller');
 const { createConfluenceSide } = require('./confluenceSide');
@@ -177,15 +178,17 @@ function activate(context, deps = {}) {
   const loader = createLoader({ api: apiRef, cacheDir: path.join(jayDir, 'cache'), now, fields: WITH_DESCRIPTION });
   const mirror = createMirror({ dir: jayDir, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k) });
   const periods = createPeriods({ api: apiRef, store, cfg, now });
-  const tickets = createTickets({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
+  // one perch.frontChanged for what the ticket tabs, the Atlassian view and the page tabs change in one tick
+  const frontChanged = createFrontSignal(vscode);
+  const tickets = createTickets({ frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
     getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, keepFile: (k) => atlassian.keeps(k),
     // Confluence is created below; these reach it lazily (design 102, "In Jira tickets")
     confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u) });
   // jira.ticketView: the one way a click in the sidebar opens a ticket (design 101, "Which view opens a ticket")
-  const atlassian = createAtlassianView({ vscode, tickets, mirror, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
+  const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
   // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
-  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused,
+  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused, frontChanged,
     timers: deps.timers, log, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q) });
 
@@ -743,7 +746,7 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('jay.focusSearch', () => sidebar.focusSearch()),
     // after jay saw the Atlassian page fail and routed clicks to its own view: Sean signed in again there (design 101)
     vscode.commands.registerCommand('jay.useAtlassianView', () => atlassian.useAgain()),
-    vscode.commands.registerCommand('jay.activeIssueFile', () => (cfg('agentFiles', true) === false ? null : atlassian.frontFile() || tickets.frontFile())),
+    vscode.commands.registerCommand('jay.activeIssueFile', () => (cfg('agentFiles', true) === false ? tickets.noFile('agent files off') : atlassian.frontFile() || tickets.frontFile())),
     // for other extensions (perch): open a ticket as a sidebar click does; the project keys loaded for this sign-in
     vscode.commands.registerCommand('jay.openTicket', async (key) => {
       const k = typeof key === 'string' ? key.trim().toUpperCase() : '';
