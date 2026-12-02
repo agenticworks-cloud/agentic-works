@@ -359,9 +359,14 @@ const refusals = (async () => {
     const on = { enabled: true, ignore: [], commands: [], allowed: [] };
     const bash = (out, err = '') => ({ stdout: out, stderr: err, interrupted: false, isImage: false });
     const seen = [], stops = [], signal = new AbortController().signal;
+    let answer = { decision: 'allow' };   // the user's answer on a card
     // waiting and _taken: what _onMessage reads of every message, before its type
-    const a = { opts: { toolCheck: { config: () => on } }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); }, ccVersion: '2.1.333', asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
+    const a = { opts: { toolCheck: { config: () => on }, askPermission: async () => answer }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); }, ccVersion: '2.1.333',
+      pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
     const h = secretHooks(a);
+    // the card Claude Code shows for the secret check's ask (canUseTool, from the hook's ask), with the call's id beside it
+    const R = 'This reads a secret store (op read). If you allow it, the agent will see the secret.';
+    const card = (id) => P._ask.call(a, 'Bash', { command: 'op read op://v/i/f' }, { decisionReasonType: 'hook', decisionReason: R, toolUseID: id });
     const pre = (tool, input, id, sideId = id) => h.PreToolUse[0].hooks[0](Object.assign({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input }, id ? { tool_use_id: id } : {}), sideId, { signal });
     const postInput = (resp, id) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: resp, tool_use_id: id });
     const post = (resp, id) => h.PostToolUse[0].hooks[0](postInput(resp, id), id, { signal });
@@ -374,11 +379,22 @@ const refusals = (async () => {
     assert.deepStrictEqual([h.PostToolUse[0].matcher, h.PostToolUseFailure[0].matcher], [undefined, undefined], 'checks every tool\'s output');
     let r = await h.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'op read op://v/i/f' }, tool_use_id: 'u1' }, 'u1', { signal });
     assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'This reads a secret store (op read). If you allow it, the agent will see the secret.' });
+    assert.deepStrictEqual([a.pendingAsks.has('u1'), a.asked.has('u1')], [true, false], 'asked: nothing passes until the user says yes');
+    await card('u1');
+    assert.deepStrictEqual([a.pendingAsks.has('u1'), a.asked.has('u1')], [false, true], 'the user\'s yes on the card');
     assert.deepStrictEqual(await post(bash(`x ${AKIA}`), 'u1'), {}, 'allowed: its output passes');
+    assert.ok(!a.asked.has('u1'), 'once');
+    // asked, but the call ran with nobody's yes (a mode that skips asks never shows the card): its output is checked
+    await pre('Bash', { command: 'op read op://v/i/f' }, 'p1');
+    r = await post(bash(`x ${AKIA}`), 'p1');
+    assert.deepStrictEqual([r.continue, last(seen).outcome, a.pendingAsks.has('p1'), a.asked.has('p1')], [false, 'withheld', false, false]);
+    // a yes on any other card lets no output through
+    await P._ask.call(a, 'Bash', { command: 'ls' }, { toolUseID: 'x1' });
+    assert.ok(!a.asked.has('x1'));
     r = await pre('Read', { file_path: '/home/u/.aws/credentials' }, undefined, 'r1');
-    assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.asked.has('r1')], ['ask', true], 'an input without the call\'s id: the id given beside it');
+    assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.pendingAsks.has('r1')], ['ask', true], 'an input without the call\'s id: the id given beside it');
     r = await pre('Write', { file_path: 'x', content: 'k = ' + PH('AWS access key') }, 'w1');
-    assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.asked.has('w1')], ['deny', false], 'a placeholder written back is refused; a refusal is not an ask, so nothing passes for it');
+    assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.pendingAsks.has('w1'), a.asked.has('w1')], ['deny', false, false], 'a placeholder written back is refused; a refusal is not an ask, so nothing passes for it');
     assert.deepStrictEqual(await pre('Bash', { command: 'ls' }, 'l1'), {}, 'nothing to ask: nothing said');
 
     // a tool that succeeded: its output is replaced and the turn ends at that call (continue: false). Nothing is
@@ -413,7 +429,7 @@ const refusals = (async () => {
     a.opts.toolCheck.config = () => Object.assign({}, on, { enabled: false });
     let count = seen.length;
     assert.deepStrictEqual([await pre('Bash', { command: 'op read op://v/i/f' }, 'o1'), await post(bash(`x ${AKIA}`), 'o2'), await failed(`Exit code 1\n${AKIA}`, 'o3')], [{}, {}, {}]);
-    assert.deepStrictEqual([seen.length, stops.length, a.asked.has('o1')], [count, 2, false], 'off');
+    assert.deepStrictEqual([seen.length, stops.length, a.pendingAsks.has('o1')], [count, 2, false], 'off');
     // a hook never throws: a failure says the output could not be checked, and lets it through
     a.opts.toolCheck.config = () => { throw new Error('x'); }; assert.deepStrictEqual(await post(bash('y'), 'u7'), {}); assert.strictEqual(last(seen).outcome, 'unchecked');
     assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'unchecked', tool: 'Bash', rules: [], names: [], where: [], hashes: [], why: 'error' });
@@ -429,6 +445,10 @@ const refusals = (async () => {
     count = seen.length;
     assert.deepStrictEqual(await h.PostToolUse[0].hooks[0](postInput(bash('hello'), 'u12'), 'u12', { signal: ac.signal }), {});
     assert.strictEqual(seen.length, count, 'Claude Code stopped waiting, but the check found nothing: nothing to say');
+    // the user's no on the card: the call does not run, and nothing would pass for it if it did
+    answer = { decision: 'deny' }; await pre('Bash', { command: 'op read op://v/i/f' }, 'd1'); await card('d1'); answer = { decision: 'allow' };
+    assert.deepStrictEqual([a.pendingAsks.has('d1'), a.asked.has('d1')], [false, false]);
+    assert.strictEqual((await post(bash(`x ${AKIA}`), 'd1')).continue, false, 'its output would be withheld');
     const events = JSON.stringify(seen);
     assert.ok(!events.includes(AKIA), 'no event holds the value');
     assert.ok(![RAND, A2].some((v) => events.includes(v)), 'nor any other value');
@@ -440,11 +460,26 @@ const refusals = (async () => {
     count = seen.filter((e) => e.kind === 'secretFound').length;
     P._onMessage.call(a, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'u5', content: [{ type: 'text', text: 'b ' + PH('Random-looking string') }, { type: 'text', text: 'done' }] }] } });
     assert.deepStrictEqual([seen.filter((e) => e.kind === 'secretFound').length, a.replaced.has('u5')], [count, false], 'the replacement taken: nothing to say, and the values dropped');
+    // the result is read once, whatever the number of values: 30,000 random-looking values found, a 256 KB result.
+    // Each value is 39 lower-case letters and digits from a seeded generator, then a digit. One case, so that none reads
+    // as words run together, which the random-looking rule leaves alone.
+    let seed = 112;
+    const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const ALNUM = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    const many = Array.from({ length: 30000 }, () => Array.from({ length: 39 }, () => ALNUM[Math.floor(rnd() * 36)]).join('') + Math.floor(rnd() * 10));
+    r = await post(bash(many.join(' ')), 't1');
+    assert.deepStrictEqual([last(seen).outcome, a.replaced.get('t1').found.length], ['hidden', 30000]);
+    const passed = r.hookSpecificOutput.updatedToolOutput.stdout.slice(0, 256 * 1024);
+    count = seen.filter((e) => e.kind === 'secretFound').length;
+    const t0 = process.hrtime.bigint();
+    P._onMessage.call(a, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: passed }] } });
+    const took = Number(process.hrtime.bigint() - t0) / 1e6;
+    assert.ok(took < 100, `30,000 values compared with a 256 KB result in ${took.toFixed(0)} ms`);
+    assert.deepStrictEqual([seen.filter((e) => e.kind === 'secretFound').length, a.replaced.has('t1')], [count, false], 'the replacement taken');
     // the version Claude Code says it is, in its start message: whether it can take a replacement
     a.ccVersion = undefined;
     P._onMessage.call(a, { type: 'system', subtype: 'init', claude_code_version: '2.1.333' }); assert.strictEqual(a.ccVersion, '2.1.333');
     // the card says why a hook asked (the secret check's reason: what the call would show the agent); no other ask has one
-    const R = 'This reads a secret store (op read). If you allow it, the agent will see the secret.';
     const said = [], b = { opts: { askPermission: async () => ({ decision: 'allow' }) }, emit: (e) => said.push(e), _stop: async () => {} };
     await P._ask.call(b, 'Bash', { command: 'op read op://v/i/f' }, { decisionReasonType: 'hook', decisionReason: R });
     await P._ask.call(b, 'Bash', { command: 'ls' }, { decisionReasonType: 'mode', decisionReason: 'the mode asks' });

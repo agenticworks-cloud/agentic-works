@@ -198,6 +198,12 @@ c = T.checkOutput('mcp__acme__x', { text: j('password: ', 'acme-pw-1111 secret: 
   url: 'https://acme.example/?u=' + 'acme-pw-2222x', uri: 'https://acme.example/?u=' + 'zeta-pq-9990', query: 'acme' }, on);
 assert.deepStrictEqual(c.output, { text: line(c), url: '', uri: '', query: 'acme' });
 assert.deepStrictEqual(T.checkOutput('mcp__acme__x', { text: j('secret: ', 'pw-2222x'), query: 'pw-' + '2222x' }, on).output.query, '');
+// holdsAnyOf, which a tab also uses to tell whether Claude Code passed a replaced output on (claudeAgent.js): whether a
+// string holds any of the values. abce holds bce, found after the branch toward abcd fails at e. An empty list or an
+// empty value holds nothing.
+const holds = T.holdsAnyOf(['abcd', 'bce', AKIA]);
+assert.deepStrictEqual(['abce', 'abcx', `key ${AKIA}.`, AKIA.slice(1), ''].map(holds), [true, false, true, false, false]);
+assert.deepStrictEqual([T.holdsAnyOf([])('abc'), T.holdsAnyOf([''])('abc')], [false, false]);
 // a key with a character no media subtype has (a file name with _) is checked, not taken for a binary type
 assert.strictEqual(T.checkOutput('mcp__acme__files', { 'model/my_settings.py': "DB_PASSWORD = '" + "acme-pw-2026'" }, on).kind, 'withhold');
 

@@ -11,6 +11,10 @@ const { text } = T;
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const TAIL_BYTES = 256 * 1024, HEAD_BYTES = 64 * 1024;
 const DEFAULTS = () => ({ enabled: true, ignore: [], commands: [], allowed: [] });
+// Permission modes in which Claude Code may settle an ask with nobody's yes: bypassPermissions allows it, auto mode's
+// classifier may, dontAsk refuses it. An ask made in one of them is not remembered, so the call's output, if it runs,
+// is checked.
+const SKIPS_ASKS = new Set(['bypassPermissions', 'auto', 'dontAsk']);
 
 /** The pid's parent: /proc/<pid>/stat, else `ps`, else null. The command name may hold spaces and `)`: split after the last one. */
 function parentOf(pid) {
@@ -136,7 +140,7 @@ function respond(input, o) {
       const a = T.askFor(input.tool_name, input.tool_input, cfg);
       if (!a) return null;
       // A registry that can't be written must not lose the ask: the call's output is then checked, the safe direction.
-      if (a.decision === 'ask' && typeof input.tool_use_id === 'string' && input.tool_use_id) {
+      if (a.decision === 'ask' && typeof input.tool_use_id === 'string' && input.tool_use_id && !SKIPS_ASKS.has(input.permission_mode)) {
         try { remember(o.dir, input.session_id, input.tool_use_id); } catch { /* the ask still goes out */ }
       }
       return { hookSpecificOutput: { hookEventName: event, permissionDecision: a.decision, permissionDecisionReason: a.reason } };

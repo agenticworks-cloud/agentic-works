@@ -432,6 +432,6 @@ const text = {
 };
 
 module.exports = {
-  askFor, checkOutput, checkText, named, allowHashes, maskText, whereOf, phrases, canHide, text,
+  askFor, checkOutput, checkText, named, allowHashes, maskText, whereOf, phrases, canHide, text, holdsAnyOf,
   MIN_HIDE_VERSION, MAX_CHECK_CHARS, MAX_WHERE, MAX_ALLOW, SKIP_TOOLS, KEEP_KEYS, PLACEHOLDER_RE,
 };

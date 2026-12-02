@@ -65,6 +65,18 @@ try {
   respond(pre('vault read secret/x', { session_id: 's4', tool_use_id: 'u1' }), o);
   assert.ok(!fs.existsSync(stale), 'files older than 7 days are removed when an ask is written');
   assert.ok(fs.existsSync(path.join(dir, 'asked', 's4.txt')));
+  // a mode in which Claude Code may settle the ask with nobody's yes (bypassPermissions allows it, auto mode's classifier
+  // may, dontAsk refuses it): the ask is not remembered, so the call's output, if it runs, is checked
+  for (const mode of ['bypassPermissions', 'auto', 'dontAsk']) {
+    r = respond(pre('gcloud secrets versions access latest --secret X', { session_id: 's6', tool_use_id: 'm-' + mode, permission_mode: mode }), o);
+    assert.strictEqual(r.hookSpecificOutput.permissionDecision, 'ask', mode + ': it still asks');
+    assert.strictEqual((respond(post(`x ${AKIA}`, { session_id: 's6', tool_use_id: 'm-' + mode }), o) || {}).continue, false, mode + ': its output is withheld');
+  }
+  // a mode in which a person answers: their yes lets the output through, as before
+  for (const mode of ['default', 'acceptEdits']) {
+    respond(pre('gcloud secrets versions access latest --secret X', { session_id: 's6', tool_use_id: 'm-' + mode, permission_mode: mode }), o);
+    assert.strictEqual(respond(post(`x ${AKIA}`, { session_id: 's6', tool_use_id: 'm-' + mode }), o), null, mode);
+  }
 
   // an asked/ that can't be written loses nothing: the ask is still answered; a call with no id writes no line
   const blocked = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
