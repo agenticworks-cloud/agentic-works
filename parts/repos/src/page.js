@@ -54,6 +54,36 @@ const CSS = `
   .hint { margin: 0 4px 2px 46px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }
   .hint.error { background: var(--vscode-inputValidation-errorBackground); border-color: var(--vscode-inputValidation-errorBorder); }
   .hint.info { background: var(--vscode-inputValidation-infoBackground); border-color: var(--vscode-inputValidation-infoBorder); }
+  /* the Delete… box, right under the line it is about (Sean, 2026-12-02); its left edge under that line's icon */
+  .delbox { margin: 2px 4px 6px 46px; padding: 6px 8px 8px; border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35)));
+    border-radius: 4px; background: var(--vscode-editorWidget-background, transparent); color: var(--vscode-editorWidget-foreground, inherit);
+    line-height: 1.45; white-space: normal; overflow-wrap: anywhere; cursor: default; user-select: text; outline: none; }
+  .delbox:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  .dtitle { font-weight: 600; }
+  .dfacts, .dprog, .busy { color: var(--vscode-descriptionForeground); }
+  .dhead { margin-top: 6px; font-weight: 600; }
+  .dhead.warn { color: var(--vscode-editorWarning-foreground, inherit); }
+  .drepo { display: flex; gap: 8px; padding-left: 14px; white-space: nowrap; }
+  .drepo .dname { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .drepo .dwhat { margin-left: auto; flex: none; color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+  .dmore { padding-left: 14px; color: var(--vscode-textLink-foreground); cursor: pointer; width: fit-content; }
+  .dmore:hover { text-decoration: underline; }
+  .dmore:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+  .dprog, .busy { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .dask { margin-top: 8px; }
+  .dkey { font-family: var(--vscode-editor-font-family, monospace); font-weight: 600; }
+  input.delname { display: block; width: 100%; height: 22px; box-sizing: border-box; margin-top: 4px; padding: 0 4px; font: inherit; user-select: text;
+    color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); outline: none; }
+  input.delname:focus { border-color: var(--vscode-focusBorder); }
+  .dbtns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+  .dbtn { font: inherit; padding: 2px 12px; border-radius: 2px; cursor: pointer; border: 1px solid var(--vscode-button-border, transparent);
+    color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  .dbtn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+  .dbtn.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+  .dbtn.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+  .dbtn:disabled { opacity: 0.5; cursor: default; }
+  .dbtn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  .delbox .hint { margin: 6px 0 0; }
   #tree { outline: none; }
   /* sticky scroll, as Explorer's: the parents of the row at the top, pinned over it; a strip of no height, so the tree
      under it does not move, whose rows hang down over the tree */
