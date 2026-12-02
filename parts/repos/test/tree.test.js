@@ -399,6 +399,39 @@ const S = vscode.TreeItemCollapsibleState;
         assert.ok(!names4.includes('co-e/sec') && names4.length === 10 && names4[9] === 'co-e/p10', names4.join(' '));
       } finally { repoLists['co-sahn'] = saved; }
     }
+    // Sean, 2026-12-01: a workspace with many repos opened only after git status had run in every one (25 s for ~/git's
+    // 101). A folder's rows come at once; each repo's changed count is asked after, at most 4 at a time, and the rows
+    // are drawn again when they come; a folder opened again within 30 s is not asked again.
+    {
+      const ws = path.join(tmp, 'many');
+      for (let i = 0; i < 9; i++) fs.mkdirSync(path.join(ws, 'r' + i, '.git'), { recursive: true });
+      fs.mkdirSync(path.join(ws, 'plain'));
+      let running = 0, most = 0; const asked = [], held = [];
+      const repoState = (dir) => { asked.push(path.basename(dir)); running++; most = Math.max(most, running);
+        return new Promise((resolve) => held.push(() => { running--; resolve({ changed: Number(path.basename(dir).slice(1)) }); })); };
+      let now = 1000000;
+      const t = new GannetTree({ vscode, accounts: { list: async () => [] }, clientFor: () => null, recent: null, local: null, cache: null, workspaces: null, home, repoState, clock: () => now });
+      const filled = []; t.onWsFilled((dir) => filled.push(dir));
+      const first = await t.wsDir(ws);
+      assert.strictEqual(first.length, 10, 'the rows come without waiting for git');
+      assert.ok(first.filter((n) => n.repo).every((n) => n.repo.changed == null), 'no count yet');
+      await new Promise((r) => setImmediate(r));
+      assert.strictEqual(running, 4, 'at most 4 git runs at a time');
+      while (held.length) { held.shift()(); await new Promise((r) => setImmediate(r)); }
+      await new Promise((r) => setTimeout(r, 400));   // the update is sent after the asks settle
+      assert.strictEqual(most, 4);
+      assert.deepStrictEqual(asked.slice().sort(), ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8']);
+      assert.deepStrictEqual(filled, [ws], 'one update for the folder');
+      const again = await t.wsDir(ws);
+      assert.strictEqual(again.find((n) => path.basename(n.path) === 'r7').repo.changed, 7, 'the counts are kept');
+      await new Promise((r) => setTimeout(r, 50));
+      assert.strictEqual(asked.length, 9, 'opened again within 30 s: not asked again');
+      now += 31000; await t.wsDir(ws); await new Promise((r) => setImmediate(r));
+      assert.strictEqual(asked.length, 13, 'after 30 s: asked again, 4 at a time');
+      while (held.length) { held.shift()(); await new Promise((r) => setImmediate(r)); }
+      await new Promise((r) => setTimeout(r, 400));
+      assert.deepStrictEqual(filled, [ws], 'nothing changed: no second update');
+    }
     console.log('TREE OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

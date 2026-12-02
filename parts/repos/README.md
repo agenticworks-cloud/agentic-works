@@ -87,7 +87,9 @@ Each workspace line also has a shield button (shown while the Agents part is on)
 [note 108](../../docs/notes/108-permissions.md).
 
 Each workspace is also a tree of its folders and files, closed at first: click its line to open it. A clone in it
-shows with the cat, its repo and how many files are changed. **Delete…** (the bin on hover, or right-click) deletes
+shows with the cat, its repo and how many files are changed. Each folder opens one level at a time and at once;
+the changed counts come a moment later, git being asked four repos at a time, so a folder of a hundred clones
+does not wait for all of them. **Delete…** (the bin on hover, or right-click) deletes
 a folder or file in it, or the workspace directory itself, which also takes it off the list. It always asks first,
 in VS Code's own dialog, and the dialog says:
 
