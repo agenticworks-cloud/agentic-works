@@ -218,6 +218,7 @@ files. Required keys are marked **required**.
   Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`) are copied the same way at every
   start, with a company file or without one, and recorded in `~/.config/agentic-works/own-skills.json`. A copy you
   edited, or a folder of that name Agentic Works never wrote, is left alone.
+  A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
 
 ```json
 {

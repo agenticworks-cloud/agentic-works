@@ -991,6 +991,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     company file or without one. Its record is `~/.config/agentic-works/own-skills.json`, with a lock of its own beside
     it, so the two kinds never touch each other's copies. An edited copy, or a folder of that name Agentic Works never
     wrote, is left as for the company's; a skill no longer shipped is removed.
+    A company skill with the id of one of them is dropped with a note (`OWN_SKILL_IDS` in `src/company.js`), and the
+    company file stays valid.
   - *Tests:* under the test harness (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`, set by `test/vscodeStub.js` and `make
     test`) a start runs no pass unless the test gives one (`activate(base, { syncSkills })`). Before, every start in
     the tests ran the real one on the home with the test's company file, which lists no skills: a `make test` on
