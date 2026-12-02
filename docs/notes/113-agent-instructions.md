@@ -41,6 +41,8 @@ Sean, 2026-12-02, in order:
    do you mean". Told it means another file clicked, or the tab closed or covered, while a chat, ticket or page keeps
    a copy of the last one: "yes".
 10. To the playback of what it covers (chat, ticket, page, PR, commit) and how the agent behaves: "looks good".
+11. Asked, with two answers to pick from, what happens to a part's copies when the part is switched off: "Switching
+    off deletes them", the one recommended ([A part switched off](#design-off)).
 
 <a id="method"></a>
 
@@ -207,8 +209,8 @@ What still isn't automatic after them:
 ## Design: what's in front, as a skill of Agentic Works' own
 
 Recommendation 1, designed with Sean on 2026-12-02, for him to approve before it is built. What it's for, what it
-covers and how the agent behaves are his, from the conversation ([Asked](#asked) 7 to 10). Everything marked *(my
-call)* is mine, and listed again in [The builder's calls](#design-calls).
+covers, how the agent behaves and what switching a part off does are his, from the conversation ([Asked](#asked) 7
+to 11). Everything marked *(my call)* is mine, and listed again in [The builder's calls](#design-calls).
 
 <a id="design-why"></a>
 
@@ -266,8 +268,8 @@ own; when that isn't the last one looked at, it asks which *(both my calls, from
    one no longer in front, also when it was looked at, "Your chat with Mia and Ben, looked at 3 h ago: …", so a stale
    one shows too *(that part: my call, from the builder check)*.
 4. It changes nothing unless told: no reply, comment, edit, approval or merge.
-5. With nothing to read (signed out, or nothing opened yet; for a part switched off, see [Open](#design-open)), it
-   says so in one line and names the part to open.
+5. With nothing to read (signed out, nothing opened yet, or the part [switched off](#design-off), which deletes its
+   copies *(Sean)*), it says so in one line and names the part to open.
 
 <a id="design-made"></a>
 
@@ -275,8 +277,8 @@ own; when that isn't the last one looked at, it asks which *(both my calls, from
 
 - **One skill, `agentic-works-items`,** in this repo at `skills/agentic-works-items/SKILL.md`, shipped in the `.vsix`
   (`.vscodeignore` leaves `skills/` in). One skill rather than one per part, so a request like "what is his ask?",
-  which names no kind, has one description to match. Its text is the same whichever parts are on (what a part
-  switched off leaves behind: [Open](#design-open)).
+  which names no kind, has one description to match. Its text is the same whichever parts are on: a part
+  [switched off](#design-off) leaves nothing to read.
 - **Its description** is what makes it load, so it carries the ways of pointing, Sean's own words first. A draft, to
   be tuned by the [acceptance](#design-acceptance) round:
   > Find which Teams chat, Jira ticket, Confluence page, pull request or commit the user means when they don't name
@@ -316,12 +318,13 @@ own; when that isn't the last one looked at, it asks which *(both my calls, from
   shipped, a company skill with its id dropped with a note, the company's left alone with no valid company file, and
   a `skills.json` written by an older pass leaving the own skill alone. The Repos part's copies are tested as the Jira
   part's `current.jira` is, and each part's time line: written when its item is brought to the front, kept when the
-  copy is rewritten.
+  copy is rewritten. Switching each part off deletes its copies; a window where the part is still on writes its copy
+  again when an item comes to the front there.
 - **Docs to change:** the Jira part's notes 101 and 102 and its README, and the Teams part's notes 101 and 901: "add
-  this line" becomes "Agentic Works installs a skill; for Cursor's own agent, add this line", and the copies' headers
-  gain their time line. [Note 109](109-repo-branch-and-commits.md) for the copies; [note 101](101-agentic-works.md),
-  *Skills from the company file*, for Agentic Works' own skills; the README; and recommendation 1 here, as built. The
-  company's own Teams setup page drops its line too, as the company's change.
+  this line" becomes "Agentic Works installs a skill; for Cursor's own agent, add this line", the copies' headers gain
+  their time line, and switching the part off deletes its copies. [Note 109](109-repo-branch-and-commits.md) for the
+  copies; [note 101](101-agentic-works.md), *Skills from the company file*, for Agentic Works' own skills; the README;
+  and recommendation 1 here, as built. The company's own Teams setup page drops its line too, as the company's change.
 
 <a id="design-acceptance"></a>
 
@@ -340,7 +343,8 @@ panel, `claude` in a terminal, a Codex tab and `codex` in a terminal:
 - "what is his ask?" in a Teams chat's Ask chat, with a ticket in front: that chat.
 - "what's left on this PR?" in a terminal in a checkout whose branch has a PR other than the last one looked at: it
   asks which.
-- "what is his ask?" with the Teams part switched off: as [Open](#design-open) settles.
+- "what is his ask?" after looking at a chat, then switching the Teams part off: nothing to read, said in one line
+  naming the Teams part ([A part switched off](#design-off)).
 
 Each answer names the item it read. A miss anywhere: the description is reworded and the round run again. A second
 miss goes back to Sean, with the routes not chosen in [recommendation](#recommendation) 1.
@@ -395,19 +399,18 @@ The failure that matters most, the skill not loading:
   |<-- "who do you mean?": caught by the acceptance round, and Sean's lines stay                  |
 ```
 
-<a id="design-open"></a>
+<a id="design-off"></a>
 
-### Open, for Sean
+### A part switched off *(Sean, taking my recommendation)*
 
-**A part switched off.** Behaviour 5 says a part that is off leaves nothing to read. It doesn't today: switching the
-Teams or Jira part off keeps `current.teams` and `current.jira` (only Sign Out, or turning the part's agent files off,
-deletes them), and the agent would answer from that last copy. Two ways:
+Off means agents don't read it. Switching a part off deletes its copies, as turning its agent files off does: the
+Teams part's `current.teams`, the Jira part's `current.jira` and `current.confluence`, and the Repos part's
+`current-pr.md` and `current-commit.md`. Today only Sign Out, or turning the part's agent files off, deletes them, so
+an agent would answer from a part that is off. The switch itself deletes them, not a window closing. A window where
+the part is still on writes its copy again when an item comes to the front there.
 
-- *Switching a part off deletes its copies,* as turning its agent files off does, and the Repos part's two copies
-  likewise. The switch itself deletes them, not a window closing. A window where the part is still on writes its copy
-  again when an item comes to the front there. *(My recommendation: off means agents don't read it.)*
-- *The copies stay,* and the agent answers from the last one, naming it and when it was looked at (behaviour 3);
-  behaviour 5 then drops "switched off".
+Not chosen: keeping the copies, with the agent answering from the last one and naming it and when it was looked at
+(behaviour 3).
 
 <a id="design-calls"></a>
 
