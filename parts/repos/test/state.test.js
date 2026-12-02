@@ -119,6 +119,23 @@ function await_() { /* memento updates are synchronous in the fake */ }
     assert.ok(!fs.existsSync(path.join(dir, 'repos-seanahn.json')));
     createRepoCache(dir).forget('seanahn');   // twice is fine
     createRepoCache(path.join(dir, 'new', 'deep')).set('x', []);   // the folder is made
+    // the last account list, and each account's recently pushed repos and organizations, kept beside it
+    const c = createRepoCache(dir);
+    assert.strictEqual(c.getAccounts(), undefined, 'none kept yet');
+    c.setAccounts([{ login: 'alpha', source: 'gh' }]);
+    const acc = createRepoCache(dir).getAccounts();
+    assert.deepStrictEqual(acc.accounts, [{ login: 'alpha', source: 'gh' }]);
+    assert.ok(!Number.isNaN(Date.parse(acc.fetchedAt)), acc.fetchedAt);
+    assert.strictEqual(c.getOwners('alpha'), undefined);
+    c.setOwners('alpha', { pushed: [repo('acme/hub')], orgs: ['acme'] });
+    const own = createRepoCache(dir).getOwners('alpha');
+    assert.deepStrictEqual([own.pushed, own.orgs], [[repo('acme/hub')], ['acme']]);
+    assert.ok(!Number.isNaN(Date.parse(own.fetchedAt)), own.fetchedAt);
+    assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.tmp')), 'no temp file left');
+    fs.writeFileSync(path.join(dir, 'accounts.json'), '{"accounts": [');
+    assert.strictEqual(c.getAccounts(), undefined, 'a half-written file reads as absent');
+    fs.writeFileSync(path.join(dir, 'owners-alpha.json'), '{"pushed": 5, "orgs": []}');
+    assert.strictEqual(c.getOwners('alpha'), undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 

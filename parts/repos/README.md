@@ -37,6 +37,8 @@ REPOS                                [+ account] [⟳]
   one out of the list and never signs anything out; **Hide Owner** (the open eye on hover, or right-click, on an organization or a `via` owner)
   keeps that owner out. Whatever you hid is listed under **Hidden**, the last row (only when something is
   hidden); the closed eye on one shows it again. The eye says what the row is, as on the PRs panel's rows.
+  The accounts, and each one's recent repos and organizations, are kept on disk too, so a start draws these rows at
+  once from the last fetch and fetches them again in the background, every account at once, drawing them again only if something changed.
 - **Recent repos.** Under an owner come up to 10 repos: the ones you opened or checked out in Gannet first, then
   the ones checked out on this machine, most recently worked on first (the last commit, checkout, pull or staging
   in that checkout), then GitHub's recently pushed. Then **...**, the row with two cats: the rest of that owner's
