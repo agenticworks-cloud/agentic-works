@@ -28,17 +28,25 @@ function pageName(repo, want) {
   return want.kind === 'pull' ? `${base}/pr-${want.number}.md` : null;
 }
 
+// the copies of the page in front, one per label (note 113), beside the page files
+const CURRENT = { PR: 'current-pr.md', commit: 'current-commit.md' };
+
 function createPageFiles({ dir = DEFAULT_DIR, fs = require('fs') } = {}) {
   const root = path.resolve(dir);
+  /** The file `name` names under the folder; null for a name that would land outside it. */
+  const inside = (name) => {
+    let file;
+    try { file = path.resolve(root, name); } catch { return null; }
+    return file.startsWith(root + path.sep) ? file : null;
+  };
   return {
     /**
      * `text` as the file `name` names under the folder, through a temporary file beside it renamed over it; its path.
      * Null for a name that would land outside the folder, `<dir>-evil/x.md` as well as `../x.md`, and for any failure.
      */
     write(name, text) {
-      let file;
-      try { file = path.resolve(root, name); } catch { return null; }
-      if (!file.startsWith(root + path.sep)) return null;
+      const file = inside(name);
+      if (!file) return null;
       const tmp = `${file}.${process.pid}.tmp`;
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -51,6 +59,18 @@ function createPageFiles({ dir = DEFAULT_DIR, fs = require('fs') } = {}) {
         try { fs.unlinkSync(tmp); } catch { /* nothing to remove */ }
         return null;
       }
+    },
+    /** The text of the file `name` names under the folder; null when there is none, it cannot be read or `name` is outside. */
+    read(name) {
+      const file = inside(name);
+      if (!file) return null;
+      try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+    },
+    /** The file `name` names under the folder removed; nothing for one that is not there, a folder or outside. */
+    remove(name) {
+      const file = inside(name);
+      if (!file) return;
+      try { fs.unlinkSync(file); } catch { /* nothing to remove */ }
     },
   };
 }
@@ -148,4 +168,4 @@ function pullText({ repo, page }) {
   return `${out.join('\n')}\n`;
 }
 
-module.exports = { DEFAULT_DIR, pageName, createPageFiles, commitText, pullText };
+module.exports = { DEFAULT_DIR, CURRENT, pageName, createPageFiles, commitText, pullText };

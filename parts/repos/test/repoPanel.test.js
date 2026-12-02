@@ -16,6 +16,7 @@ const { createLocalRepos } = require('../src/localRepos.js');
 const { createBranchStore } = require('../src/branchStore.js');
 const { createPageFiles, commitText, pullText } = require('../src/pageFiles.js');
 const { GitHubError } = require('../src/github.js');
+const { timeLine, timeLineOf, withTime } = require('../src/frontTime.js');
 
 // acme/widgets has two copies, the first in a folder named as the design's /git/widgets
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-panel-'));
@@ -974,7 +975,7 @@ async function until(what, ok) {
     fs.rmSync(BRANCHES, { force: true });
     reset(); calls.length = 0; ghCalls.length = 0;
     answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages, now: o.now, isFocused: o.isFocused });
     await inst.open({ repo: 'acme/widgets', account: 'lee' });
     const p = rec.panels.at(-1);
     await until('develop\'s list', () => body(p).kind === 'list' && body(p).branch === 'develop');
@@ -1447,6 +1448,143 @@ async function until(what, ok) {
     await send(p, { type: 'refresh' });
     assert.deepStrictEqual([body(p).kind, inst.activePageFile(), told.length], ['commit', null, t + 1]);
     inst.dispose(); p.dispose();
+  }
+
+  // ---- the two copies (note 113): current-pr.md and current-commit.md, the page in front, with when it was brought there
+  {
+    const PR_COPY = path.join(PAGES, 'current-pr.md');
+    const COMMIT_COPY = path.join(PAGES, 'current-commit.md');
+    const rm = () => { fs.rmSync(PR_COPY, { force: true }); fs.rmSync(COMMIT_COPY, { force: true }); };
+    const slurp = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
+    const T0 = Date.parse('2026-12-02T22:03:05Z');
+    let clock = T0;
+    const now = () => clock;
+    const windowState = new vs.EventEmitter();
+    vs.window.state = { focused: true };
+    vs.window.onDidChangeWindowState = windowState.event;
+    const focus = (focused) => { vs.window.state = { focused }; windowState.fire({ focused }); };
+    // a tab VS Code brings back after a reload, on a page, with nothing picked
+    const restored = async (inst, sha) => {
+      const panel = vs._makePanel('gannet.repo', 'widgets');
+      await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, { repo: 'acme/widgets', sha });
+      await until('the commit', () => posts(panel).length && body(panel).kind === 'commit');
+      return panel;
+    };
+
+    // a PR page drawn in the active tab of a focused window: the page's text with the time line after its title; read
+    // again a minute on, it keeps the line; another PR's copy there is left byte for byte; a commit has its own copy;
+    // the tab closed, both stay
+    {
+      rm(); clock = T0;
+      const { inst, p } = await onDevelop({ pages, now });
+      await send(p, { type: 'pull', number: 45 });
+      const text = pullText({ repo: 'acme/widgets', page: body(p).page });
+      const copy = slurp(PR_COPY);
+      assert.strictEqual(copy, withTime(text, timeLine(T0)));
+      assert.deepStrictEqual(copy.split('\n').slice(0, 2), [text.split('\n')[0], '# Brought to the front: 2026-12-02T22:03:05Z']);
+      assert.strictEqual(fs.statSync(PR_COPY).mode & 0o777, 0o600);
+      assert.strictEqual(slurp(COMMIT_COPY), null, 'a PR is no commit');
+      clock = T0 + 60000;
+      await send(p, { type: 'refresh' });
+      assert.strictEqual(slurp(PR_COPY), copy, 'read again: the line stays');
+      const other = '# PR #46 in acme/widgets: Another\n# Brought to the front: 2026-12-02T23:00:00Z\n\nbody\n';
+      fs.writeFileSync(PR_COPY, other);
+      await send(p, { type: 'refresh' });
+      assert.strictEqual(slurp(PR_COPY), other, 'another item\'s copy, as it was');
+      await send(p, { type: 'commit', sha: SHA });
+      assert.strictEqual(slurp(COMMIT_COPY), withTime(commitText({ repo: 'acme/widgets', branch: 'develop', commit: body(p).commit, pr: body(p).pr }), timeLine(T0 + 60000)));
+      p.dispose();
+      assert.ok(slurp(PR_COPY) !== null && slurp(COMMIT_COPY) !== null, 'the tab closed: both stay');
+      inst.dispose();
+    }
+
+    // not focused and not picked: no copy; the window gets its focus back: the copy, with the time then
+    {
+      rm(); clock = T0; let focused = false;
+      fs.rmSync(BRANCHES, { force: true });
+      reset();
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'lee' } }), local, clientFor, branches, pages, now, isFocused: () => focused });
+      const panel = await restored(inst, SHA);
+      assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' });
+      assert.strictEqual(slurp(COMMIT_COPY), null, 'no focus, nothing picked');
+      clock = T0 + 5000; focused = true; focus(true);
+      assert.strictEqual(slurp(COMMIT_COPY), withTime(fs.readFileSync(FILE, 'utf8'), timeLine(T0 + 5000)));
+      // another editor in front when the focus comes back: nothing
+      rm(); panel._setActive(false); clock = T0 + 9000; focus(true);
+      assert.strictEqual(slurp(COMMIT_COPY), null, 'the tab is not the active editor');
+      inst.dispose(); panel.dispose();
+      assert.strictEqual(windowState.listeners.length, 0, 'the focus listener goes with the panels');
+    }
+
+    // not focused but picked, by a pull message: a copy, and the pick is spent
+    {
+      rm(); clock = T0;
+      const { inst, p } = await onDevelop({ pages, now, isFocused: () => false });
+      await send(p, { type: 'pull', number: 45 });
+      assert.strictEqual(slurp(PR_COPY), withTime(fs.readFileSync(path.join(PAGES, 'acme', 'widgets', 'pr-45.md'), 'utf8'), timeLine(T0)));
+      rm(); clock = T0 + 1000;
+      await send(p, { type: 'commits' });
+      await send(p, { type: 'list' });
+      assert.strictEqual(slurp(PR_COPY), null, 'spent');
+      inst.dispose(); p.dispose();
+    }
+
+    // opened on a PR by a command: picked
+    {
+      rm(); clock = T0;
+      const { inst, p } = await onDevelop({ pages, now, isFocused: () => false });
+      await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+      await until('the PR', () => body(p).kind === 'pull');
+      assert.ok(timeLineOf(slurp(PR_COPY)), 'a copy');
+      inst.dispose(); p.dispose();
+    }
+
+    // the tab made active again after another editor was active, its page unchanged: a new copy, with the later time
+    {
+      rm(); clock = T0;
+      const { inst, p } = await onDevelop({ pages, now });
+      await send(p, { type: 'commit', sha: SHA });
+      assert.strictEqual(timeLineOf(slurp(COMMIT_COPY)), timeLine(T0));
+      clock = T0 + 30000; p._setActive(false);
+      assert.strictEqual(timeLineOf(slurp(COMMIT_COPY)), timeLine(T0), 'another editor active: no copy');
+      assert.deepStrictEqual(inst.activePageFile(), { path: FILE, label: 'commit' }, 'still on screen');
+      clock = T0 + 60000; p.reveal();
+      assert.strictEqual(slurp(COMMIT_COPY), withTime(fs.readFileSync(FILE, 'utf8'), timeLine(T0 + 60000)));
+      inst.dispose(); p.dispose();
+    }
+
+    // a read that fails leaves the copy
+    {
+      rm(); clock = T0; let fail = false;
+      const flaky = { write: pages.write, remove: pages.remove, read: (n) => (fail ? null : pages.read(n)) };
+      const { inst, p } = await onDevelop({ pages: flaky, now });
+      await send(p, { type: 'pull', number: 45 });
+      const copy = slurp(PR_COPY);
+      assert.ok(copy);
+      fail = true; clock = T0 + 60000;
+      await send(p, { type: 'refresh' });
+      assert.strictEqual(slurp(PR_COPY), copy);
+      inst.dispose(); p.dispose();
+    }
+
+    // switched off: both copies go, and the tabs closing afterwards write none, nor a page read again
+    {
+      rm(); clock = T0;
+      const { inst, p } = await onDevelop({ pages, now });
+      await send(p, { type: 'commit', sha: SHA });
+      await inst.open({ repo: 'acme/gears', account: 'lee', number: 7 });
+      const g = rec.panels.at(-1);
+      await until('the PR', () => posts(g).length && body(g).kind === 'pull');
+      assert.ok(slurp(PR_COPY) !== null && slurp(COMMIT_COPY) !== null, 'two copies');
+      inst.switchOff();
+      assert.deepStrictEqual([slurp(PR_COPY), slurp(COMMIT_COPY)], [null, null], 'switched off: both gone');
+      await send(p, { type: 'refresh' });   // a page read again
+      g.dispose(); p.reveal(); focus(true);   // as VS Code brings the other tab in front
+      p.dispose(); inst.dispose();
+      await tick();
+      assert.deepStrictEqual([slurp(PR_COPY), slurp(COMMIT_COPY)], [null, null]);
+    }
+    rm();
   }
 
   // the Agents part not there: the word to it fails, and nothing breaks

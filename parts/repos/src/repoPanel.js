@@ -13,7 +13,8 @@ const { cleanHtml } = require('./clean');
 const { branchOf } = require('./localRepos');
 const { wordsOf, encodePath } = require('./github');
 const { readCommits, readCommit, isSha } = require('./repoCommits');
-const { pageName, commitText, pullText } = require('./pageFiles');
+const { CURRENT, pageName, commitText, pullText } = require('./pageFiles');
+const { timeLine, timeLineOf, withTime } = require('./frontTime');
 const repoBranch = require('./repoBranch');
 
 const VIEW_TYPE = 'gannet.repo';
@@ -95,12 +96,14 @@ function errorOf(e) {
  * @param o.local           the checkouts (createLocalRepos), for the header's place and the copy chooser
  * @param o.clientFor       login → the Repos part's GitHub client (github.js): the repo's branches, read for the tab
  * @param o.branches        the branch kept for each repo (createBranchStore): { get(repo), set(repo, branch) }
- * @param o.pages           the pages' files for the chat (createPageFiles): { write(name, text) }; without it, none
+ * @param o.pages           the pages' files for the chat (createPageFiles): { write, read, remove }; without it, none
+ * @param o.now             the time, for the copies' time line
+ * @param o.isFocused       whether the window has the focus
  * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part to start
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  * @param o.settleMs        how soon a PR whose merge state GitHub has not yet worked out is read again
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
@@ -108,6 +111,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   let stopped = false;
   let front = null;   // the tab last in front (note 109, call 25), until it closes
   let told = null;    // the path the Agents part was last told of, or null for none
+  let off = false;    // switched off: no copy is made again
   // the PRs part's switch: while it is off, where open PRs go is neither asked nor waited for (note 109, call 17)
   const prsOn = () => vscode.workspace.getConfiguration('agenticWorks').get('pullRequests.enabled', true) !== false;
 
@@ -160,12 +164,33 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     return { path: tab.pageFile.path, label: tab.pageFile.label };
   }
 
-  /** The Agents part told (perch.frontChanged) when what activePageFile() answers has changed; a refusal is ignored. */
-  function tell() {
-    const now = activePageFile();
-    const file = now ? now.path : null;
-    if (file === told) return;
+  /**
+   * The tab's page, brought to the front (note 113): its file copied to current-pr.md or current-commit.md with the time
+   * line, when the window has the focus or the user picked it, and the pick spent. A read that fails leaves the old copy.
+   */
+  function copyFront(tab) {
+    const file = tab && tab.pageFile;
+    if (off || !file || !pages || typeof pages.read !== 'function' || !(isFocused() || tab.picked)) return;
+    try {
+      const text = pages.read(file.name);
+      if (typeof text !== 'string') return;
+      tab.picked = false;
+      pages.write(CURRENT[file.label], withTime(text, timeLine(now())));
+    } catch (_) { /* no copy */ }
+  }
+
+  /**
+   * The Agents part told (perch.frontChanged) when what activePageFile() answers has changed; a refusal is ignored. A page
+   * that has come to the front, by changing or with `bring` (its tab made active, the window's focus back), is copied.
+   */
+  function tell(bring = false) {
+    const shown = activePageFile();
+    const file = shown ? shown.path : null;
+    const changed = file !== told;
+    if (!changed && !bring) return;
     told = file;
+    if (file) copyFront(front);
+    if (!changed) return;
     try { Promise.resolve(vscode.commands.executeCommand('perch.frontChanged')).catch(() => {}); } catch (_) { /* no one to tell */ }
   }
 
@@ -184,21 +209,36 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   }
 
   /**
+   * The copy of the same item written again from the page read again, keeping its time line (note 113): only when its
+   * first line, the title, is the new text's. Another item's copy, from this window or another, is left as it is, and a
+   * read that fails writes nothing.
+   */
+  function keepTime(label, text) {
+    if (off || !pages || typeof pages.read !== 'function') return;
+    const old = pages.read(CURRENT[label]);
+    if (typeof old === 'string' && old.split('\n')[0] === text.split('\n')[0]) pages.write(CURRENT[label], withTime(text, timeLineOf(old)));
+  }
+
+  /**
    * A page just drawn, written for the chat from what was drawn (pageFiles.js), so nothing is asked again; past the
    * reading's live(). A commit's file is named from the hash GitHub gave, not the one asked for, which may be short,
    * and only for what is a hash. A file that cannot be written leaves no page named.
    */
   function writePage(tab, want, body) {
     const commit = body.kind === 'commit';
+    const label = commit ? 'commit' : 'PR';
     const page = commit ? { kind: 'commit', sha: body.commit && body.commit.sha } : want;
+    const name = pages && (!commit || isSha(page.sha)) ? pageName(tab.repo, page) : null;
     let file = null;
-    if (pages && (!commit || isSha(page.sha))) {
+    if (name) {
       try {
-        file = pages.write(pageName(tab.repo, page), commit
-          ? commitText({ repo: tab.repo, branch: body.branch, commit: body.commit, pr: body.pr }) : pullText({ repo: tab.repo, page: body.page }));
+        const text = commit
+          ? commitText({ repo: tab.repo, branch: body.branch, commit: body.commit, pr: body.pr }) : pullText({ repo: tab.repo, page: body.page });
+        file = pages.write(name, text);
+        if (typeof file === 'string') keepTime(label, text);
       } catch (_) { /* no file */ }
     }
-    tab.pageFile = typeof file === 'string' ? { path: file, label: commit ? 'commit' : 'PR' } : null;
+    tab.pageFile = typeof file === 'string' ? { path: file, label, name } : null;
     tell();
   }
 
@@ -473,8 +513,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         case 'otherBranch': await otherBranch(tab); return;
         case 'list': await show(tab, LIST, tab.list); return;
         case 'commits': await show(tab, COMMITS, tab.commits); return;
-        case 'pull': if (isNumber(m.number)) await read(tab, { kind: 'pull', number: m.number }); return;
-        case 'commit': if (isSha(m.sha)) await read(tab, { kind: 'commit', sha: m.sha }); return;
+        case 'pull': if (isNumber(m.number)) { tab.picked = true; await read(tab, { kind: 'pull', number: m.number }); } return;
+        case 'commit': if (isSha(m.sha)) { tab.picked = true; await read(tab, { kind: 'commit', sha: m.sha }); } return;
         case 'act': await act(tab, m.which); return;
         case 'chat': {
           const number = shownPull(tab);
@@ -534,7 +574,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       reading: 0, readAt: null, settles: 0, settleTimer: null, settleDue: false,
       // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
       branch: null, choices: [], missing: false, branchError: null, settled: false,
-      pageFile: null,   // the page drawn, as a file for the chat: { path, label }
+      pageFile: null,   // the page drawn, as a file for the chat: { path, label, name }
+      picked: false,    // the user picked its page (a pull or commit message, a command): copied once, focus or not
+      wasActive: !!panel.active,
     };
     tabs.set(tab.key, tab);
     if (panel.active) { front = tab; tell(); }
@@ -544,8 +586,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     panel.webview.html = htmlFor(panel.webview);
     panel.webview.onDidReceiveMessage((m) => onMessage(tab, m));
     panel.onDidChangeViewState(() => {
+      const made = !!panel.active && !tab.wasActive;   // the tab made active: its page is brought to the front
+      tab.wasActive = !!panel.active;
       if (panel.active) front = tab;
-      tell();
+      tell(made);
       if (panel.visible) refreshIfStale(tab);
     });
     panel.onDidDispose(() => {
@@ -594,6 +638,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     if (tab) {
       const changed = tab.account !== spec.account;
       if (changed) { tab.account = spec.account; tab.list = tab.commits = null; keep(key, spec.account); }
+      if (want) tab.picked = true;
       if (want || changed) read(tab, want || tab.want, { settle: changed });   // another account: GitHub read again with it
       tab.panel.reveal();
       refreshIfStale(tab);   // VS Code may say nothing of a reveal of the tab in view
@@ -604,7 +649,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, titleOf(spec.repo), column === 'beside' ? vscode.ViewColumn.Beside : column,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
     keep(key, spec.account);
-    read(attach(panel, spec.repo, spec.account), want || (prsOn() ? LIST : COMMITS), { settle: true });
+    const made = attach(panel, spec.repo, spec.account);
+    if (want) made.picked = true;
+    read(made, want || (prsOn() ? LIST : COMMITS), { settle: true });
     // the new tab has a page by now, so the old one's closing keeps the account
     if (old.length && typeof vscode.window.tabGroups.close === 'function') {
       try { await vscode.window.tabGroups.close(old.map((o) => o.tab), true); } catch (_) { /* clicked, it closes itself */ }
@@ -641,6 +688,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     if (forgot) retitle();
   }) : null;
 
+  // the window's focus back: the page in front of the tab being used is brought to the front again
+  const windowWatch = vscode.window && typeof vscode.window.onDidChangeWindowState === 'function'
+    ? vscode.window.onDidChangeWindowState((w) => { if (!stopped && w && w.focused && front && front.panel.active) tell(true); }) : null;
+
   const poll = setInterval(() => { for (const tab of tabs.values()) refreshIfStale(tab); }, pollMs);
   if (poll.unref) poll.unref();
 
@@ -650,7 +701,11 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     /** For gannet.activeRepoPageFile: { path, label: 'commit' | 'PR' } for the page in front, or null. */
     activePageFile,
     /** Switched off with the window open (the part's confirmStop said yes): the stop that follows closes the tabs. */
-    switchOff() { switchingOff = true; },
+    switchOff() {
+      switchingOff = true;
+      off = true;
+      if (pages && typeof pages.remove === 'function') for (const name of Object.values(CURRENT)) pages.remove(name);
+    },
     /**
      * The part stops. Switched off, its tabs close and are forgotten, as if closed by hand; otherwise the window is
      * closing, and they are left to VS Code and kept, so that they come back after a reload.
@@ -662,6 +717,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       for (const tab of tabs.values()) clearTimeout(tab.settleTimer);
       registration.dispose();
       if (watch) watch.dispose();
+      if (windowWatch) windowWatch.dispose();
     },
   };
 }
