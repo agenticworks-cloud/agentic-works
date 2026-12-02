@@ -1,0 +1,164 @@
+'use strict';
+// The program Claude Code runs as a command hook on each tool call made outside the extension's tabs (note 112). It
+// reads the hook's JSON on stdin and prints an answer. Inside a tab the tab's own hooks do the work, so it steps aside.
+// It requires only ./toolSecrets and node's own modules: it is copied alone, next to the two files it needs.
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const T = require('./toolSecrets');
+
+const { text } = T;
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const TAIL_BYTES = 256 * 1024, HEAD_BYTES = 64 * 1024;
+const DEFAULTS = () => ({ enabled: true, ignore: [], commands: [], allowed: [] });
+
+/** The pid's parent: /proc/<pid>/stat, else `ps`, else null. The command name may hold spaces and `)`: split after the last one. */
+function parentOf(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const ppid = Number(stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[1]);
+    if (Number.isInteger(ppid)) return ppid;
+  } catch { /* try ps */ }
+  try {
+    const ppid = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    if (Number.isInteger(ppid)) return ppid;
+  } catch { /* unknown */ }
+  return null;
+}
+
+function readCheck(dir) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(dir, 'check.json'), 'utf8'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  } catch { return null; }
+}
+
+const list = (v) => (Array.isArray(v) ? v : []);
+
+/**
+ * The settings for a call in `cwd`: the innermost folder holding it (path-wise), else the window's. `allowed` is always
+ * the top level's. No file: on, no exceptions.
+ * @param {object|null} check  the parsed check.json
+ * @param {string} cwd
+ * @returns {{ enabled: boolean, ignore: string[], commands: string[], allowed: string[] }}
+ */
+function configFor(check, cwd) {
+  if (!check || typeof check !== 'object') return DEFAULTS();
+  let src = check;
+  const folders = check.folders && typeof check.folders === 'object' ? check.folders : {};
+  let best = null;
+  for (const f of Object.keys(folders)) {
+    const inside = typeof cwd === 'string' && (cwd === f || cwd.startsWith(f.endsWith(path.sep) ? f : f + path.sep));
+    if (inside && (best === null || f.length > best.length) && folders[f] && typeof folders[f] === 'object') best = f;
+  }
+  if (best !== null) src = folders[best];
+  return { enabled: src.enabled !== false, ignore: list(src.ignore), commands: list(src.commands), allowed: list(check.allowed) };
+}
+
+/**
+ * The Claude Code version a transcript names: the last `"version":"x.y.z"` in its final 256 KB, else in its first 64 KB.
+ * @param {string} transcriptPath
+ * @returns {string|undefined}
+ */
+function versionOf(transcriptPath) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath) return undefined;
+  let fd;
+  try {
+    fd = fs.openSync(transcriptPath, 'r');
+    const size = fs.fstatSync(fd).size;
+    const read = (start, len) => {
+      const buf = Buffer.alloc(Math.min(len, size - start));
+      fs.readSync(fd, buf, 0, buf.length, start);
+      return buf.toString('utf8');
+    };
+    const last = (s) => { let v; for (const m of s.matchAll(/"version"\s*:\s*"(\d+\.\d+\.\d+[^"]*)"/g)) v = m[1]; return v; };
+    return last(read(Math.max(0, size - TAIL_BYTES), TAIL_BYTES)) || last(read(0, HEAD_BYTES));
+  } catch { return undefined; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+}
+
+const idFile = (dir, session) => path.join(dir, 'asked', (String(session || '').replace(/[^A-Za-z0-9-]/g, '') || 'none') + '.txt');
+const oneLine = (s) => String(s).replace(/[\r\n]/g, '');
+
+function wasAsked(dir, session, id) {
+  if (typeof id !== 'string' || !id) return false;
+  try { return fs.readFileSync(idFile(dir, session), 'utf8').split('\n').includes(oneLine(id)); } catch { return false; }
+}
+
+function remember(dir, session, id) {
+  const file = idFile(dir, session);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, oneLine(id) + '\n');
+  try {
+    for (const name of fs.readdirSync(path.dirname(file))) {
+      const p = path.join(path.dirname(file), name);
+      try { if (Date.now() - fs.statSync(p).mtimeMs > WEEK_MS) fs.unlinkSync(p); } catch { /* ignored */ }
+    }
+  } catch { /* ignored */ }
+}
+
+function post(input, cfg, event) {
+  const tool = input.tool_name;
+  if (event === 'PostToolUseFailure') {
+    const found = T.checkText(typeof input.error === 'string' ? input.error : '', cfg);
+    if (!found.length) return null;
+    if (!T.named(found)) return { systemMessage: text.unhidden({ found, tool }) };
+    return { systemMessage: text.seen({ found, tool }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
+  }
+  const c = T.checkOutput(tool, input.tool_response, cfg);
+  if (c.kind === 'none') return null;
+  if (c.kind === 'unchecked') return { systemMessage: text.unchecked({ tool, why: c.why }) };
+  const found = c.found, hide = T.canHide(versionOf(input.transcript_path));
+  if (c.kind === 'withhold') {
+    if (!hide) return { systemMessage: text.mayHaveSeen({ found, tool }), hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
+    const kept = text.kept({ found, tool });
+    return { continue: false, stopReason: kept, systemMessage: kept, hookSpecificOutput: { hookEventName: event, updatedToolOutput: c.output, additionalContext: text.agentKept({ found }) } };
+  }
+  if (!hide) return { systemMessage: text.unhidden({ found, tool }) };
+  return { systemMessage: text.hidden({ found, tool }), hookSpecificOutput: { hookEventName: event, updatedToolOutput: c.output, additionalContext: text.agentKept({ found }) } };
+}
+
+/**
+ * The answer for one hook call, or null for nothing to say.
+ * @param {object} input  the hook's JSON
+ * @param {{ dir: string, env?: object, ppid?: number, parentOf?: (pid: number) => number|null }} o
+ * @returns {object|null}
+ */
+function respond(input, o) {
+  try {
+    const env = o.env || {};
+    if (env.PERCH_SECRET_CHECK_HOST && (o.parentOf || parentOf)(o.ppid) === Number(env.PERCH_SECRET_CHECK_HOST)) return null;
+    const check = readCheck(o.dir);
+    if (check && check.extension && !fs.existsSync(check.extension)) return null;
+    const cfg = configFor(check, input.cwd);
+    if (!cfg.enabled) return null;
+    const event = input.hook_event_name;
+    if (event === 'PreToolUse') {
+      const a = T.askFor(input.tool_name, input.tool_input, cfg);
+      if (!a) return null;
+      if (a.decision === 'ask') remember(o.dir, input.session_id, input.tool_use_id);
+      return { hookSpecificOutput: { hookEventName: event, permissionDecision: a.decision, permissionDecisionReason: a.reason } };
+    }
+    if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return null;
+    if (wasAsked(o.dir, input.session_id, input.tool_use_id)) return null;
+    return post(input, cfg, event);
+  } catch {
+    let tool; try { tool = input.tool_name; } catch { /* unreadable */ }
+    return { systemMessage: text.unchecked({ tool, why: 'error' }) };
+  }
+}
+
+module.exports = { respond, configFor, versionOf };
+
+if (require.main === module) {
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (d) => { raw += d; });
+  process.stdin.on('error', () => process.exit(0));
+  process.stdin.on('end', () => {
+    try {
+      const answer = respond(JSON.parse(raw), { dir: process.env.PERCH_SECRET_CHECK_DIR || __dirname, env: process.env, ppid: process.ppid });
+      if (answer !== null) process.stdout.write(JSON.stringify(answer));
+    } catch { /* let everything through */ }
+    process.exitCode = 0;
+  });
+}
