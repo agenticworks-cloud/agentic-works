@@ -258,6 +258,9 @@ const WEBVIEW_FILES = [
   { viewType: 'gannet.repo', command: 'gannet.activeRepoPageFile', label: 'GitHub page' },
 ];
 let front = null, frontFile = null, frontLabel = null;   // the WEBVIEW_FILES entry in front, the file it answered, and its label
+// what the last answer for `front` was, for the output's line when nothing is attached; asks numbers the questions, so an
+// answer that comes after a later one's is dropped
+let frontAnswer = null, asks = 0;
 // A file can also be shown by a custom editor, which is no text editor either: a Markdown file opened rendered (VS Code's
 // preview as the tab's editor), an image. Its tab names the file, so it is the active file from the time its tab is in
 // front, while its group still shows that tab. It has no cursor and no selection.
@@ -288,21 +291,23 @@ function watchEditors(context) {
     else if (shownFile && !((tg && tg.all) || []).some((x) => customFile(x.activeTab) === shownFile)) shownFile = null;
     // a viewType is reported with a prefix (mainThreadWebview-jay.ticket), hence endsWith
     const hit = vt && WEBVIEW_FILES.find((w) => String(vt).endsWith(w.viewType));
-    if (hit && hit !== front) { front = hit; frontFile = null; frontLabel = null; }
+    if (hit && hit !== front) { front = hit; frontFile = null; frontLabel = null; frontAnswer = 'no answer yet'; }
     if (!front) return;
-    const asked = front;
+    const asked = front, n = ++asks;
     // asked again on every change while it is in front: the extension answers null once its tab is closed or off screen
     // the answer is a path, or { path, label }; a path holding a control character (a newline) could carry text into the
     // prompt, so it is no file, and a label is used only when it is a plain word or two
-    const set = (a) => {
-      if (front !== asked) return;
+    const set = (a, failed) => {
+      if (front !== asked || n !== asks) return;
       const p = a && typeof a === 'object' ? a.path : a, l = a && typeof a === 'object' ? a.label : null;
       frontFile = typeof p === 'string' && p && !/[\x00-\x1f\x7f]/.test(p) ? p : null;
       frontLabel = frontFile && typeof l === 'string' && /^[A-Za-z][A-Za-z ]{0,39}$/.test(l) ? l : null;
+      frontAnswer = failed ? `failed: ${(failed && failed.message) || failed}` : frontFile ? 'a file' : p ? 'no usable file' : 'no file';
     };
-    Promise.resolve(vscode.commands.executeCommand(asked.command)).then(set, () => set(null));
+    Promise.resolve(vscode.commands.executeCommand(asked.command)).then((a) => set(a), (e) => set(null, e || 'error'));
   };
-  // the Repos part tells when its answer changed (a move within its tab): asked again as on a change of tabs
+  // the Repos and Jira parts tell when their answer changed (a move within a tab, a ticket that finished loading): asked
+  // again as on a change of tabs, for whichever entry is in front
   context.subscriptions.push(vscode.commands.registerCommand('perch.frontChanged', tabs));
   if (tg && tg.onDidChangeTabs) context.subscriptions.push(tg.onDidChangeTabs(tabs));
   if (tg && tg.onDidChangeTabGroups) context.subscriptions.push(tg.onDidChangeTabGroups(tabs));
@@ -318,12 +323,12 @@ function contextEditor() {
 function ideContext(base = cwd()) {
   const path = require('path');
   if (front && frontFile) {
-    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile) };
+    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile), what: `${frontLabel || front.label} ${frontFile}` };
   }
   const within = (abs) => { const r = path.relative(base, abs); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : abs; };
   if (shownFile) {
     const file = within(shownFile);
-    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file) };
+    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file), what: `file ${file}` };
   }
   const ed = contextEditor();
   if (!ed || !ed.document || ed.document.uri.scheme !== 'file') return null;
@@ -331,15 +336,22 @@ function ideContext(base = cwd()) {
   const sel = ed.selection, lang = ed.document.languageId || '';
   const lines = ['', '', '<ide_context>', `Active file: ${file}` + (lang ? ` (${lang})` : '')];
   let tag = path.basename(file);     // the transcript's tag: the name, not the path; the agent gets the path
+  let what = `file ${file}`;         // the output's line: no text of the file's
   if (sel && !sel.isEmpty) {
     let text = ed.document.getText(sel); const a = sel.start.line + 1, b = sel.end.line + (sel.end.character === 0 && sel.end.line > sel.start.line ? 0 : 1);
     const cut = text.length > IDE_MAX_CHARS; if (cut) text = text.slice(0, IDE_MAX_CHARS);
     const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((x) => x.length + 1)));   // longer than any run inside
     lines.push(`Selection: lines ${a}-${b}` + (cut ? ` (first ${IDE_MAX_CHARS} characters)` : ''), fence + lang, text.replace(/\n$/, ''), fence);
     tag = `${path.basename(file)}:${a}` + (b > a ? `-${b}` : '');
+    what += `, lines ${a}-${b} selected`;
   } else if (sel) lines.push(`Cursor: line ${sel.active.line + 1}`);
   lines.push('</ide_context>');
-  return { block: lines.join('\n'), tag };
+  return { block: lines.join('\n'), tag, what };
+}
+/** Why ideContext() had nothing to attach, for the output's line: a webview tab in front whose extension named no file, or nothing. */
+function ideNothing() {
+  if (front) return `a ${front.viewType} tab in front; ${front.command} answered ${frontAnswer || 'no file'}`;
+  return 'no file or tab';
 }
 
 /**
@@ -1195,6 +1207,8 @@ class Session {
     // made the block the session's name (Sean, 2026-12-01). A skill started by its slash command gets it, as a message does.
     const own = this.kind === 'claude' && builtinCommand(skillOfSlash(lead), this.view.commands.claude);
     const ctx = this.ide && !own ? ideContext(this.workdir()) : null;
+    // one line in the output for each message sent with IDE context on, so a message that went without it says why
+    if (this.ide) this.view.trace(`ide context: ${ctx ? ctx.what : own ? "none (one of Claude Code's own commands)" : `none (${ideNothing()})`}`);
     const full = ctx ? lead + ctx.block : lead, shown = { text, tag: ctx ? ctx.tag : undefined };
     // a workflow skill the user starts with its slash command: Claude Code runs it only when what is sent starts with it
     if (this.kind === 'claude') { const sk = skillOfSlash(full); this.setPhase(resolveSkill(sk, this.view.commands.claude), sk ? full.slice(sk.length + 1) : ''); }
