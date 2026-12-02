@@ -1488,6 +1488,105 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     g.perch.dispose();
   }
   {
+    // A tab's topic (src/topic.js): a message of six words or more asks Haiku, headless and in the background, whether it
+    // starts another subject; the answer is shown with the tab and kept with it. Shorter messages ask nothing.
+    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
+    const Topic = require('../src/topic');
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-'));
+    const saved = { active: 'tab-t', counters: { claude: 1, codex: 1 }, sessions: [
+      { id: 'tab-t', kind: 'claude', title: 'T', titled: true, location: 'sidebar', dir: work },
+      { id: 'tab-x', kind: 'codex', title: 'X', titled: true, location: 'sidebar' },
+    ] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kills = []; c.kill = (sig) => { c.kills.push(sig); setImmediate(() => c.emit('close', null, sig)); }; spawns.push({ exe, args, o, c }); return c; };
+    const answer = (i, text, code = 0) => { if (text) spawns[i].c.stdout.emit('data', text); spawns[i].c.emit('close', code, null); };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const topic = (id) => v.tab(id).topic, kept = (id) => m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === id).topic;
+    assert.strictEqual(topic('tab-t'), '', 'none to begin with');
+
+    // short messages: no call, the topic stays
+    for (const text of ['yes', 'sub-agent', 'choose B', 'merged', 'write handoff note, copiable']) v.fire({ type: 'send', sid: 'tab-t', text });
+    await flush();
+    assert.strictEqual(spawns.length, 0, 'nothing asked for short messages');
+
+    // a long one: one run, on Haiku, without the session, in the tab's folder; the turn goes ahead without waiting for it
+    const LONG = 'please find out why the secret check fires on tool output';
+    const delays = [], realSetTimeout = global.setTimeout;
+    global.setTimeout = (f, ms, ...r) => { delays.push(ms); return realSetTimeout(f, ms, ...r); };
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG });
+    global.setTimeout = realSetTimeout;
+    await until(() => spawns.length);
+    assert.strictEqual(spawns.length, 1);
+    assert.strictEqual(spawns[0].exe, '/opt/claude');
+    assert.deepStrictEqual(spawns[0].args, ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}', Topic.prompt('', LONG)]);
+    assert(!spawns[0].args.includes('--resume'), 'the session is not loaded');
+    assert.strictEqual(spawns[0].o.cwd, work, "the tab's folder");
+    assert(delays.includes(30000), 'stopped after 30 s');
+    const sent = created[created.length - 1].sent;
+    assert.strictEqual(sent[sent.length - 1], LONG, 'the message went to the agent before any answer');
+    answer(0, 'secret check in tool output\n');
+    await until(() => topic('tab-t'));
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output', 'the answer reaches the page with the tab');
+    assert.strictEqual(kept('tab-t'), 'secret check in tool output', 'and is kept with it');
+
+    // SAME: the topic stays; the current topic is what Haiku is given
+    const LONG2 = 'and now check whether the same rule fires on the diff too';
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG2 }); await until(() => spawns.length > 1);
+    assert.strictEqual(spawns[1].args[spawns[1].args.length - 1], Topic.prompt('secret check in tool output', LONG2));
+    answer(1, 'SAME.\n'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output');
+
+    // a failure: the topic stays, and one line goes to the output channel
+    const n0 = m.ui.traces.length;
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG2 }); await until(() => spawns.length > 2);
+    spawns[2].c.stderr.emit('data', 'Error: overloaded\n'); answer(2, '', 1); await until(() => m.ui.traces.length > n0);
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output');
+    const tr = m.ui.traces.slice(n0);
+    assert.strictEqual(tr.length, 1, tr.join('\n'));
+    assert(/ topic of tab tab-t "T": not named: claude exited with code 1/.test(tr[0]) && /Error: overloaded/.test(tr[0]), tr[0]);
+    // too long: stopped and said so
+    process.env.PERCH_TOPIC_TIMEOUT_MS = '30';
+    v.fire({ type: 'send', sid: 'tab-t', text: LONG2 }); await until(() => spawns.length > 3);
+    delete process.env.PERCH_TOPIC_TIMEOUT_MS;
+    await until(() => spawns[3].c.kills.length && m.ui.traces.length > n0 + 1);
+    assert.deepStrictEqual(spawns[3].c.kills, ['SIGKILL']);
+    assert(/not named: no answer in 30 ms; stopped/.test(m.ui.traces[m.ui.traces.length - 1]));
+    assert.strictEqual(topic('tab-t'), 'secret check in tool output');
+
+    // two long messages, the first answered last, or first: the later message's answer wins either way
+    v.fire({ type: 'send', sid: 'tab-t', text: 'now switch over to the release notes for the panel' });
+    v.fire({ type: 'send', sid: 'tab-t', text: 'actually look at the login flow of the acme gateway first' });
+    await until(() => spawns.length > 5);
+    answer(5, 'acme login flow'); await until(() => topic('tab-t') === 'acme login flow');
+    answer(4, 'release notes'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'acme login flow', 'a stale answer is dropped');
+    v.fire({ type: 'send', sid: 'tab-t', text: 'now switch over to the release notes for the panel' });
+    v.fire({ type: 'send', sid: 'tab-t', text: 'and after that the budget reader needs a closer look' });
+    await until(() => spawns.length > 7);
+    answer(6, 'release notes'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'acme login flow', 'even when it comes first');
+    answer(7, 'budget reader'); await until(() => topic('tab-t') === 'budget reader');
+    // an answer that is no topic: ignored
+    v.fire({ type: 'send', sid: 'tab-t', text: 'and after that the budget reader needs a closer look' }); await until(() => spawns.length > 8);
+    answer(8, 'The user is asking about the budget reader and wants a closer look at it'); await flush(); await wait(10);
+    assert.strictEqual(topic('tab-t'), 'budget reader');
+
+    // a Codex tab asks Claude's Haiku the same way, in the window's folder
+    v.fire({ type: 'send', sid: 'tab-x', text: 'write a migration plan for the settings file format' }); await until(() => spawns.length > 9);
+    assert.deepStrictEqual(spawns[9].args.slice(0, 4), ['-p', '--model', 'haiku', '--max-turns']);
+    assert(spawns[9].o.cwd && fs.existsSync(spawns[9].o.cwd));
+    answer(9, 'settings migration plan'); await until(() => topic('tab-x') === 'settings migration plan');
+    assert.strictEqual(topic('tab-t'), 'budget reader', 'each tab its own');
+
+    // kept across a window reload
+    const r = install(m.memento._dump(), {}); await flush();
+    assert.deepStrictEqual([r.perch.get('tab-t').topic, r.perch.get('tab-x').topic], ['budget reader', 'settings migration plan']);
+    const rv = fakeView(); r.registered['perch.main'].resolveWebviewView(rv.view); rv.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(rv.tab('tab-t').topic, 'budget reader');
+    r.perch.dispose(); m.perch.dispose();
+  }
+  {
     // perch.findPrSession and perch.openPrSession: kestrel asks which session made a PR, and opens it when its line is
     // clicked. Records in a throwaway Claude folder; the window's folder is process.cwd(), the sessions ran elsewhere.
     const fs = require('fs'), os = require('os'), path = require('path');

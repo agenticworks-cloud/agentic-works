@@ -36,6 +36,7 @@ const Prices = require('./prices');
 const { shortModel } = require('./relay');
 const { listSessions, renameSession, deleteSession, forkSession, loadTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
+const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
 const { phaseOfSkill, skillOfSlash, resolveSkill, workflowOf, ledgerOfInput, taskProgress } = require('./phase');
@@ -357,6 +358,7 @@ function whenClosed(term) {
 }
 const MISSING = { claude: 'Perch runs the claude program that comes with the Claude Code extension, which is not installed here. Install it, or set agents.claude.executable to a claude program.', codex: 'Perch runs the codex program that comes with the ChatGPT extension, which is not installed here. Install it, or set agents.codex.executable to a codex program.' };
 const NOTE_TIMEOUT_MS = 120000;   // notePrMerged's headless run: stopped, and reported, if it has not ended by then
+const TOPIC_TIMEOUT_MS = 30000;   // a tab's topic: Haiku's answer is not waited for longer; the topic stays as it was
 const PR_NONE_TTL_MS = 10 * 60000;   // findPrSession: a PR no session was found for is looked for again after this long
 
 function cfg(key) { return vscode.workspace.getConfiguration('agents').get(key); }
@@ -414,7 +416,7 @@ function tabFill(spec) {
 }
 
 class Session {
-  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir, chosenOn, perBackend, itemKey, tip }) {
+  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, gateway, own, gatewayCost, gatewayEstimate, periods, left, handoff, records, dir, chosenOn, perBackend, itemKey, tip, topic }) {
     this.view = view;
     this.id = id || randomUUID();
     this.kind = kind;
@@ -461,6 +463,10 @@ class Session {
     // ahead of the tab's own; '' for a plain tab. The claim on making the item's chat is held until its session id comes.
     this.itemKey = typeof itemKey === 'string' ? itemKey : '';
     this.tip = typeof tip === 'string' ? tip : '';
+    // a few words on what the tab is about, shown while it works (src/topic.js); kept across turns and with the tab.
+    // topicAsks counts the questions put to Haiku about it, so that only the latest message's answer is taken.
+    this.topic = typeof topic === 'string' ? topic : '';
+    this.topicAsks = 0;
     this.claimFile = '';
     this.reconcile();
     this.agentSessionId = resume || null;
@@ -1116,6 +1122,7 @@ class Session {
       this.view.codexLogin(none ? undefined : `Codex's login on ${host} was refused.`);
       return;
     }
+    this.view.nameTopic(this, text).catch((e) => this.view.trace(`topic of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`));   // in the background: the turn does not wait for it
     const agent = this.ensureAgent();
     const thumbs = images.map((i) => i.thumb), sent = images.map((i) => ({ mime: i.mime, data: i.data }));
     // the first message after a switch carries the conversation before it (note 202); the transcript shows the words only
@@ -1381,7 +1388,7 @@ class Session {
 
   toTab() {
     return {
-      id: this.id, kind: this.kind, title: this.title, tip: this.tip, busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
+      id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: this.topic, busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
       thread: !!this.agentSessionId,   // a session on record: its usage, thread by thread, can be read from the agent's files
       index: (vscode.workspace.workspaceFolders || []).length > 0,   // a folder is open: the footer offers the index's state and its switches
       mode: this.mode, modes: MODES[this.kind],
@@ -1437,7 +1444,7 @@ class Session {
     });
     return { kind, models: [model('', 'default' + (d && d.label ? ' · ' + d.label : ''), d), ...((cat && cat.models) || []).map((m) => model(m.value, m.label, m))] };
   }
-  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip }; }
+  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, gateway: this.gateway, own: this.own, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, topic: this.topic }; }
 
   /** Save a message's thumbnails with the tab, letting the oldest go once they would weigh too much. */
   keep(thumbs) {
@@ -1461,7 +1468,7 @@ class PerchView {
       tmp: () => cfg('permissions.tmp') !== false });   // read at each question, so a change counts from the next
     this.permissions.refresh();   // the Repos part's workspaces; a question never waits for it
     this.out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Perch') : null;   // View › Output › Perch
-    this.spawnClaude = require('child_process').spawn;   // notePrMerged's headless run; a test puts a fake in its place
+    this.spawnClaude = require('child_process').spawn;   // headless runs (notePrMerged, a tab's topic); a test puts a fake in its place
     this.runArgv = Connections.runArgv;   // Connect Claude's Bedrock check runs the AWS CLI with it; a test puts a fake in its place
     this.keyCommandTimeoutMs = KeyCommand.TIMEOUT_MS;   // the company's key helper's timeout; a test makes it short
     this.keyCommandRunning = false;   // one key helper at a time, for the panel and the page both
@@ -2528,31 +2535,72 @@ class PerchView {
     const exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
     if (!exe) return fail(MISSING.claude);
     if (!hit.cwd || !require('fs').existsSync(hit.cwd)) return fail(`the session's folder ${hit.cwd ? hit.cwd + ' is gone' : 'is not recorded'}`);
-    if (this.meter && !this.meter.canRun()) return fail(`Claude has nothing to sign in with on ${require('os').hostname()} (${this.meter.backend() === 'api' ? 'no API / Bedrock credentials' : 'not logged in'})`);
-    // a new plain tab's process: this window's environment, and, where the machine pins a gateway, the settings that take it
-    // off; and no hooks at all, so the note sets nothing else going (command-line settings rank above the user's files)
-    const pinned = this.machinePinned();
-    const settings = ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, pinned ? Gateway.offGatewaySettings(this.meter ? this.meter.backend() !== 'subscription' : false) : {}))];
+    if (this.meter && !this.meter.canRun()) return fail(this.cannotSignIn());
     const prompt = `For the record: PR ${pr.ref} (${pr.url}) was merged at ${hhmm} (via kestrel). Don't do anything about it now; reply only 'Noted.'`;
-    const args = ['-p', '--resume', sessionId, '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...settings, prompt];
-    const ms = Number(process.env.PERCH_NOTE_TIMEOUT_MS) || NOTE_TIMEOUT_MS;
-    const ended = await new Promise((resolve) => {
-      let child, err = '', done = false;
-      const end = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(Object.assign({ stderr: err }, r)); };
-      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
-      try { child = this.spawnClaude(exe, args, { cwd: hit.cwd, env: Object.assign({}, process.env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
-      catch (e) { end({ why: 'claude could not start: ' + e.message }); return; }
-      if (child.stdout) child.stdout.on('data', () => {});   // the answer ("Noted.") is not wanted; read so the pipe never fills
-      if (child.stderr) child.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
-      child.on('error', (e) => end({ why: 'claude could not start: ' + e.message }));
-      child.on('close', (code, signal) => end(code === 0 ? { ok: true } : { why: signal ? `claude ended on ${signal}` : `claude exited with code ${code}` }));
-    });
+    const args = ['-p', '--resume', sessionId, '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...this.headlessSettings(), prompt];
+    const ended = await this.runHeadless(exe, args, hit.cwd, Number(process.env.PERCH_NOTE_TIMEOUT_MS) || NOTE_TIMEOUT_MS);   // its answer ("Noted.") is not wanted
     if (!ended.ok) return fail(ended.why, ended.stderr);
     let title = '';
     try { const t = await titleOf('claude', sessionId, { dir: hit.cwd }); title = t && t.title; } catch (_) { /* untitled: its id */ }
     if (typeof vscode.window.setStatusBarMessage === 'function') vscode.window.setStatusBarMessage(`Noted the merge of ${pr.ref} in "${title || sessionId.slice(0, 8)}"`, 4000);
     this.trace(`notePrMerged ${pr.ref}: noted in session ${sessionId.slice(0, 8)}, headless`);
     return { result: 'background', sessionId };
+  }
+
+  /** Why a headless Claude Code cannot run here: nothing to sign in with on the window's backend. */
+  cannotSignIn() { return `Claude has nothing to sign in with on ${require('os').hostname()} (${this.meter.backend() === 'api' ? 'no API / Bedrock credentials' : 'not logged in'})`; }
+
+  /**
+   * A headless run's --settings: a new plain tab's process, that is this window's environment and, where the machine pins
+   * a gateway, the settings that take it off; and no hooks at all, so the run sets nothing else going (command-line
+   * settings rank above the user's files).
+   */
+  headlessSettings() {
+    const pinned = this.machinePinned();
+    return ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, pinned ? Gateway.offGatewaySettings(this.meter ? this.meter.backend() !== 'subscription' : false) : {}))];
+  }
+
+  /** Run `claude` headless once, in `dir`, stopped after `ms`: { ok, out } or { why }, with stderr's tail either way. */
+  runHeadless(exe, args, dir, ms) {
+    return new Promise((resolve) => {
+      let child, out = '', err = '', done = false;
+      const end = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(Object.assign({ out, stderr: err }, r)); };
+      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
+      try { child = this.spawnClaude(exe, args, { cwd: dir, env: Object.assign({}, process.env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+      catch (e) { end({ why: 'claude could not start: ' + e.message }); return; }
+      if (child.stdout) child.stdout.on('data', (d) => { out = (out + d).slice(-8000); });   // read always, so the pipe never fills
+      if (child.stderr) child.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
+      child.on('error', (e) => end({ why: 'claude could not start: ' + e.message }));
+      child.on('close', (code, signal) => end(code === 0 ? { ok: true } : { why: signal ? `claude ended on ${signal}` : `claude exited with code ${code}` }));
+    });
+  }
+
+  /**
+   * A tab's topic (src/topic.js), from a message the user has just sent: for one of six words or more, Haiku is asked once,
+   * headless, whether it starts another subject. As notePrMerged's run, but without the session (a fresh conversation
+   * with only the message in it), in the tab's folder. Claude's Haiku for a Codex tab too. Never awaited by the turn; a
+   * failure keeps the topic and is written to the output channel; when a later message has asked meanwhile, its answer wins.
+   */
+  async nameTopic(s, text) {
+    if (!Topic.worthAsking(text)) return;
+    const ask = ++s.topicAsks;
+    const fail = (why, stderr) => {
+      const tail = String(stderr || '').trim().split('\n').slice(-5).join('\n');
+      this.trace(`topic of tab ${s.id.slice(0, 8)} "${s.title}": not named: ${why}` + (tail ? '\n' + tail : ''));
+    };
+    const prog = program('claude');
+    const exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
+    if (!exe) return fail(MISSING.claude);
+    if (this.meter && !this.meter.canRun()) return fail(this.cannotSignIn());
+    const fs = require('fs'), dir = s.workdir();
+    const args = ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...this.headlessSettings(), Topic.prompt(s.topic, text)];
+    const ended = await this.runHeadless(exe, args, dir && fs.existsSync(dir) ? dir : require('os').homedir(), Number(process.env.PERCH_TOPIC_TIMEOUT_MS) || TOPIC_TIMEOUT_MS);
+    if (!ended.ok) return fail(ended.why, ended.stderr);
+    if (s.disposed || ask !== s.topicAsks) return;   // a later message's question is out: its answer is the one taken
+    const got = Topic.parse(ended.out);
+    if (!got || got.same || got.topic === s.topic) return;
+    s.topic = got.topic;
+    this.persist(); this.sendTabs();
   }
 
   /** The + button: pick files, and mention them in the message by workspace-relative path. */

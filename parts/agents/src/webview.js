@@ -79,6 +79,9 @@ ${glyphCss}
   .work .sp { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--vscode-charts-orange); border-right-color: transparent; animation: spin .8s linear infinite; }
   .work .what { color: var(--vscode-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .work .for { flex: none; font-variant-numeric: tabular-nums; }
+  /* the tab's topic gives way first in a narrow pane: it shrinks a hundred times faster than what the tab is doing */
+  .work .topic { flex: 0 100 auto; min-width: 0; color: var(--vscode-descriptionForeground); opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .work .topic::before, .work .topic:not([hidden]) + .for:not(:empty)::before { content: '· '; }
   .work.ask .sp { border-color: var(--vscode-charts-red); animation: none; }
   .work.bg .sp { border-color: var(--vscode-descriptionForeground); border-right-color: transparent; animation-duration: 2.4s; opacity: .7; }
   .work.bg .what { color: var(--vscode-descriptionForeground); }
@@ -647,8 +650,9 @@ ${glyphCss}
     const root = el('div', 'pane'); root.hidden = true;
     const log = el('div', 'log');
     const pinned = el('div', 'pinned'); pinned.append(el('div', 'text')); pinned.hidden = true; pinned.title = 'The prompt this answer is for. Click to go to it.';
-    const work = el('div', 'work'), what = el('span', 'what'), took = el('span', 'for'); work.hidden = true; work.setAttribute('role', 'status');
-    work.append(el('span', 'sp'), what, took);
+    const work = el('div', 'work'), what = el('span', 'what'), topic = el('span', 'topic'), took = el('span', 'for'); work.hidden = true; work.setAttribute('role', 'status');
+    topic.hidden = true;
+    work.append(el('span', 'sp'), what, topic, took);
     const subs = el('div', 'subs'); subs.hidden = true;   // the running turn's sub-agents as a table, opened from the count at the foot
     const mx = el('div', 'subs mx'); mx.hidden = true;    // the whole session's usage, thread by thread, opened from the footer
     const ix = el('div', 'subs mx ix'); ix.hidden = true;  // the codebase search index, folder by folder, opened from the footer
@@ -656,7 +660,7 @@ ${glyphCss}
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
     root.append(pinned, log, dock, work, subs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, what, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, what, topic, took, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40; repin(p); });
@@ -674,6 +678,9 @@ ${glyphCss}
     const bg = (t && Array.isArray(t.background)) ? t.background : [];
     p.work.hidden = !busy && !bg.length;
     p.work.title = bg.length ? bg.map((x) => x.description + (x.since ? ' · ' + span(Date.now() - x.since) : '')).join('\\n') : '';
+    // the tab's topic (src/topic.js), a few words on what the session is about, while a turn runs, asking included
+    const topic = busy && t && typeof t.topic === 'string' ? t.topic : '';
+    p.topic.textContent = topic; p.topic.title = topic; p.topic.hidden = !topic;
     if (!busy && bg.length) {     // between turns, what runs on in the background (Claude Code's tasks): quieter than a turn
       p.doing = ''; p.asking = 0; p.subs.hidden = true;
       p.work.className = 'work bg';
