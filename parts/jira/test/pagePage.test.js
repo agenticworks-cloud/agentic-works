@@ -379,7 +379,8 @@ test('open chat: the footer shows only with chat: true, clicks post openChat, no
   x.send(render({ chat: true }));
   const foot = x.d.querySelector('.footer');
   assert.strictEqual(foot.hidden, false);
-  assert.strictEqual(foot.textContent, 'Open chat');
+  assert.strictEqual(foot.querySelector('a').textContent, 'Ask');
+  assert.ok(foot.contains(foot.ownerDocument.querySelector('.chatnote')), 'the note is in the pinned footer');
   x.click(foot.querySelector('a'));
   assert.deepStrictEqual(x.of('openChat'), [{ type: 'openChat' }]);
   assert.strictEqual(x.d.querySelector('.chatnote').hidden, true);

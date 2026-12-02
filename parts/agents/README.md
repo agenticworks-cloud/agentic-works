@@ -636,7 +636,7 @@ cursor or selection to send. A repo's tab from the Repos part, while it shows a 
 named the same way, by a file with what the page shows, labelled `(PR)` or `(commit)`
 ([note 109](../../docs/notes/109-repo-branch-and-commits.md)).
 
-**Open chat.** The other parts' **Open chat** links (a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
+**Open chat.** The other parts' **Ask** links (on a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
 call the hidden command `perch.openItemChat`: it opens the item's one Claude chat, or makes it, and sends a prompt for
 the newest thing on the item; a chat open in another window is only named
 ([note 111](../../docs/notes/111-open-chat.md)).

@@ -37,7 +37,10 @@ one case of a general action.
   "the same just latest")*.
 - **The same look in every view:** a tiny footer at the bottom of the view with **Open chat** right-aligned *(Sean:
   "to keep the same look and feel and experience, do we want to use a tiny footer where it has a link to chat,
-  right aligned?")*, always worded **Open chat** *(Sean)*.
+  right aligned?")*, always worded **Open chat** *(Sean)*. Changed on 2026-12-01: the link reads **Ask**, the footer
+  is pinned to the bottom of the tab and has no rule above it *(Sean: "the open chat footer does not show up until
+  you scroll down the the end of page. can we make it pinned(or followed)? and remove the horizontal splitter above
+  it. and change the wording to "ask"")*. The feature keeps its name, Open chat.
 
 ## Non-goals
 
@@ -57,8 +60,9 @@ one case of a general action.
 
 ## What it looks like
 
-Each item view gets a footer: one thin line at the bottom, in the description colour, with **Open chat** as a link
-on the right *(Sean)*. It is the same in all five views. None of them had a footer before, so it is new in each:
+Each item view gets a footer: one thin line at the bottom, in the description colour, with **Ask** as a link on the
+right *(Sean)*. It is pinned to the bottom of the tab (CSS `position: sticky`, opaque), so it shows without scrolling
+to the end, and has no rule above it *(Sean)*; in Teams it was at the bottom already, under the composer. It is the same in all five views. None of them had a footer before, so it is new in each:
 
 | View | Part | Footer |
 |---|---|---|
@@ -69,9 +73,9 @@ on the right *(Sean)*. It is the same in all five views. None of them had a foot
 | A commit's page in a repo tab | Repos (gannet) | new |
 
 The footer shows only while the Agents part runs (its command is there); without it there is no link *(my call; the PR page's old Open its chat
-was likewise shown only while Perch's command was there)*. A note about where the chat is (below) shows in the same place in every view: under the footer
-in Jira, Confluence and Repos; in Teams *above* the footer, so the footer stays the last line *(my call; the design
-first said under it)*.
+was likewise shown only while Perch's command was there)*. A note about where the chat is (below) shows in the same place in every view: in the footer, just left of
+**Ask**, so it is pinned with it *(my call; it was first a line under the footer, which a pinned footer would have
+left at the end of the page)*.
 
 ## Which chat a click opens
 
@@ -107,7 +111,7 @@ spell a repo differently):
 3. **Otherwise a new chat** is made: a Claude tab in the folder below, named as below, and recorded.
 4. **Then, every time, the prompt is sent** to that chat, once it is shown and ready (below).
 
-- **The chat is open in another window** of this machine: the click only says so, in a line under the footer
+- **The chat is open in another window** of this machine: the click only says so, in the footer, beside the link
   ("Its chat is open in the works window"), and sends nothing *(Sean)*. Two copies of one session would both write
   its transcript. How a window tells the others is in *How the parts connect*. A result with no window name says
   "another window", never "undefined" *(my call)*.
@@ -211,7 +215,7 @@ Parts call each other only through commands, and a call to a part that is off fa
   given), the folder, the tab, the name and the prompt. It returns `{ result, window? }`, the result one of
   `opened`, `created`, `busy` (shown, not sent), `elsewhere` (open in another window, named), `pending` (being made,
   from this or another window) or `none` (bad input, or an error; the command never throws). `opened` is a chat that already existed (or was found
-  for the PR) and was sent the prompt; `created` is a new one. The notes under the footer: "Its chat is open in the
+  for the PR) and was sent the prompt; `created` is a new one. The notes beside the link: "Its chat is open in the
   «window» window.", "Its chat is being opened in the «window» window.", "Couldn't open its chat; see the Agents
   output." A window's name is its workspace's name, else its folder's *(my call)*; with neither, "another window". A record
   whose tab has moved to Codex gives `busy`.
@@ -296,7 +300,7 @@ When it cannot (the failure paths that matter most). Separate cases, not one seq
    |-- Open chat ---->|                               |                                 |
    |                  |-- perch.openItemChat -------->|-- claim; new tab; send --------->|
    |                  |<-- created --------------------|                                 |
-   |<-- the chat tab says what went wrong, as for any message (nothing under the footer) -----|
+   |<-- the chat tab says what went wrong, as for any message (nothing in the footer) -----|
    |                  |                               |<-- turn ends, no session id -----|
    |                  |                               |-- let the claim go; no record    |
    |-- Open chat (again) -->|-- perch.openItemChat -->|-- a new chat is made (no record) |
@@ -317,7 +321,7 @@ design above differ, the build is described above, marked *(my call)*. The Agent
   click opens or resumes the old session.
 - There is no migration from the single-map key `perch.itemChats.v1` that the branch used before the per-item keys;
   nobody used it.
-- Teams, signed out: a click logs the failure and shows no note under the footer.
+- Teams, signed out: a click logs the failure and shows no note in the footer.
 
 ## Left to the builder (as built)
 

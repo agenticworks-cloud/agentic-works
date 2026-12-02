@@ -123,8 +123,9 @@
     + button('data-act="github" data-what="pull"', 'Open on GitHub ↗') + '</div>';
 
   /** The page's last line: Open chat for the PR (act 'chat') or the commit ('commitChat'), and what the host said of it. */
+  // pinned to the bottom of the tab, the host's note beside the link (Sean, 2026-12-01: "Ask", pinned, no rule above)
   const footerHtml = (on, act, note) => !on ? '' : '<div class="footer"><span class="fill"></span>'
-    + `<a class="link" data-act="${act}" role="button" tabindex="0">Open chat</a></div>` + (note ? `<div class="chatnote">${esc(note)}</div>` : '');
+    + (note ? `<span class="chatnote">${esc(note)}</span>` : '') + `<a class="link" data-act="${act}" role="button" tabindex="0">Ask</a></div>`;
 
   /**
    * Reviews and checks in one line. A PR the PRs panel tracks begins with what its line in the panel says, its links
