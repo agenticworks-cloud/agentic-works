@@ -70,9 +70,10 @@ assert.deepStrictEqual(T.checkOutput('Write', { content: AKIA }, on), { kind: 'n
 assert.deepStrictEqual(T.checkOutput('Bash', bash(AKIA), w({ ignore: ['AKIA[A-Z0-9]{16}'] })), { kind: 'none' });
 assert.deepStrictEqual(T.checkOutput('Bash', bash(AKIA), w({ allowed: [sha256Hex(AKIA)] })), { kind: 'none' }, 'Not a secret');
 // a large output is not checked, and is said to be; thousands of matches are checked quickly
+const lines = Array.from({ length: 30000 }, (_, i) => `password: pw${i}x${i * 7919}`), thirty = lines.join('\n');
 const t0 = Date.now();
 assert.deepStrictEqual(T.checkOutput('Bash', bash('x'.repeat(T.MAX_CHECK_CHARS + 1)), on), { kind: 'unchecked', why: 'size' });
-c = T.checkOutput('Bash', bash(Array.from({ length: 30000 }, (_, i) => `password: pw${i}x${i * 7919}`).join('\n')), on);
+c = T.checkOutput('Bash', bash(thirty), on);
 assert.strictEqual(c.kind, 'withhold'); assert.strictEqual(c.where.length, T.MAX_WHERE + 1); assert.match(c.where[T.MAX_WHERE], /^…and \d+ more$/);
 assert.strictEqual(c.where[T.MAX_WHERE], '…and 29994 more', '29,999 values (pw0x0 is too short to be one), 5 of them shown');
 assert.deepStrictEqual(T.allowHashes(c.found), [], 'too many to offer Not a secret');
@@ -165,5 +166,39 @@ for (const [cmd, label] of [['sleep 1 & vault read secret/x', 'vault read'], ['(
   assert.deepStrictEqual(ask(cmd), { decision: 'ask', reason: `This reads a secret store (${label}). If you allow it, the agent will see the secret.` }, cmd);
 for (const cmd of ['/bin/cat ~/.aws/credentials', 'cat ~/.aws/credentials 2>&1 | head', 'cat 2>&1 ~/.aws/credentials', '(cat ~/.aws/credentials)'])
   assert.deepStrictEqual(ask(cmd), { decision: 'ask', reason: 'This reads a credential file (~/.aws/credentials). If you allow it, the agent will see what it holds.' }, cmd);
+
+// a NAME=$(…) before a command is one word, $((…)) and a $(…) inside one too, so the command after it still asks (a
+// subshell's own parentheses still end a word: the subshell and redirection cases above)
+const store = (label) => `This reads a secret store (${label}). If you allow it, the agent will see the secret.`;
+for (const [cmd, reason] of [['FOO=$(date) vault read secret/x', store('vault read')],
+  ['D=$(pwd) cat ~/.aws/credentials', 'This reads a credential file (~/.aws/credentials). If you allow it, the agent will see what it holds.'],
+  ['T=$(<~/.vault-token) vault read secret/x', store('vault read')],
+  ['P=$(whoami) aws secretsmanager get-secret-value --secret-id X', store('aws secretsmanager get-secret-value')],
+  ['N=$((1+2)) vault read secret/x', store('vault read')], ['X=$(basename $(pwd)) vault read secret/x', store('vault read')]])
+  assert.deepStrictEqual(ask(cmd), { decision: 'ask', reason }, cmd);
+// a kept field is compared with every value in time that follows the field's length, whatever the values' number and
+// lengths: 1,000 values of distinct lengths, 30,000 values, each beside a long url; 10,000 kept urls beside 10,000 values
+const longUrl = ('https://acme.example/?q=' + 'pw1x'.repeat(2000)).slice(0, 8000);
+const lengths = Array.from({ length: 1000 }, (_, i) => 'password: pw' + i + 'x' + 'k'.repeat(20 + i)).join('\n');   // 24 to 1,025 characters each
+const records = lines.slice(0, 10000).map((text, i) => ({ type: 'text', text, url: 'https://acme.example/r/' + i }));
+const timed = (f) => { const t = Date.now(), r = f(); return [r, Date.now() - t]; };
+let ms;
+[c, ms] = timed(() => T.checkOutput('WebFetch', { result: lengths, url: longUrl }, on));
+assert.deepStrictEqual([c.kind, c.found.length, c.output.url], ['withhold', 1000, longUrl]);
+assert.ok(ms < 500, `1,000 values of distinct lengths checked in ${ms} ms`);
+[c, ms] = timed(() => T.checkOutput('WebFetch', { result: thirty, url: longUrl }, on));
+assert.deepStrictEqual([c.kind, c.found.length, c.output.url], ['withhold', 29999, longUrl]);
+assert.ok(ms < 500, `30,000 values checked in ${ms} ms`);
+[c, ms] = timed(() => T.checkOutput('mcp__acme__list', records, on));
+assert.deepStrictEqual([c.kind, c.output[2]], ['withhold', { type: 'text', text: '', url: 'https://acme.example/r/2' }]);
+assert.ok(ms < 500, `10,000 kept urls checked in ${ms} ms`);
+// ... and a kept field is emptied for a value that starts inside the start of another (acme-pw-2222x holds pw-2222x),
+// one that ends inside it (zeta-pq-9990 holds eta-pq), and one that is all of the field
+c = T.checkOutput('mcp__acme__x', { text: j('password: ', 'acme-pw-1111 secret: ', 'pw-2222x token: ', 'zeta-pq-9999 pwd: ', 'eta-pq'),
+  url: 'https://acme.example/?u=' + 'acme-pw-2222x', uri: 'https://acme.example/?u=' + 'zeta-pq-9990', query: 'acme' }, on);
+assert.deepStrictEqual(c.output, { text: line(c), url: '', uri: '', query: 'acme' });
+assert.deepStrictEqual(T.checkOutput('mcp__acme__x', { text: j('secret: ', 'pw-2222x'), query: 'pw-' + '2222x' }, on).output.query, '');
+// a key with a character no media subtype has (a file name with _) is checked, not taken for a binary type
+assert.strictEqual(T.checkOutput('mcp__acme__files', { 'model/my_settings.py': "DB_PASSWORD = '" + "acme-pw-2026'" }, on).kind, 'withhold');
 
 console.log('toolSecrets OK');

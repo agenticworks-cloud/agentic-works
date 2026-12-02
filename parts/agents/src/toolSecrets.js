@@ -46,7 +46,9 @@ const READERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'bat', 'strings'
 const OPENSSL_READS = new Set(['rsa', 'pkey', 'ec', 'pkcs8', 'pkcs12']);
 // Where a command list splits: |, &, ;, &&, || and line breaks, but not at a redirection's & (2>&1, &>file).
 const SEPARATOR = /&&|\|\||[|;\n]|(?<![<>])&(?!>)/;
-const WORD = /(?:[^\s'"()]|'[^']*'|"[^"]*")+/g;   // a command's word: a quoted stretch, spaces and all, is part of it; ( and ) end it
+// A command's word. A quoted stretch, spaces and all, is part of it, and so is a $(…), with one level of ( ) inside it
+// ($((1+2)), $(basename $(pwd))): FOO=$(date) is one word before the command. A subshell's own ( and ) end a word.
+const WORD = /(?:\$\((?:[^()]|\([^()]*\))*\)|[^\s'"()]|'[^']*'|"[^"]*")+/g;
 const ENV_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;       // NAME=value before a command
 const unquote = (w) => w.replace(/['"]/g, '');
 const baseName = (w) => w.slice(w.lastIndexOf('/') + 1);   // /usr/local/bin/vault is vault
@@ -136,7 +138,9 @@ function askFor(tool, input, cfg) {
 // cell's image); under data beside a binary type (a mimeType, mediaType, media_type or type such as image/png, or a type
 // of image or audio: an MCP image); or under a key that is a binary type.
 const PAYLOAD_KEYS = new Set(['base64', 'blob', 'image_data']), DATA_TYPE_KEYS = ['mimeType', 'mediaType', 'media_type', 'type'];
-const MEDIA_TYPE = /^([A-Za-z]+)\/([A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*)\s*(?:;.*)?$/;   // type/subtype, a ;parameter aside
+// type/subtype, a ;parameter aside. The subtype takes letters, digits, . + and - only, so a file name with _ in it
+// (model/my_settings.py) is not taken for a type.
+const MEDIA_TYPE = /^([a-z]+)\/([a-z0-9][a-z0-9.+-]*)\s*(?:;.*)?$/i;
 const APPLICATION_TEXT = /^(?:json|xml|javascript|ecmascript|x-www-form-urlencoded|yaml|x-yaml|.+\+json|.+\+xml)$/i;
 
 /** Whether `t` is a binary type: image/, audio/, video/, font/, model/, or application/ but for its text types. */
@@ -275,10 +279,42 @@ function whereOf(s, found) {
   return lines;
 }
 
-/** Whether `s` holds one of the values in `byLength` (a length → the Set of values that long): each length is tried along `s` once. */
-function holdsAny(s, byLength) {
-  for (const [n, set] of byLength) for (let i = 0; i + n <= s.length; i++) if (set.has(s.slice(i, i + n))) return true;
-  return false;
+/**
+ * A test of whether a string holds one of `values` that reads the string once, whatever the number of values and their
+ * lengths (Aho-Corasick); building it reads each value once. The values make a tree, a node per character, and each
+ * node links to the node of the longest proper suffix of its text that the tree holds: when the next character has no
+ * branch, the reading goes on from there rather than from the start.
+ */
+function holdsAnyOf(values) {
+  const size = values.reduce((n, v) => n + v.length, 1);
+  // A node's first branch is its character `key` and node `kid` (0: none, as the root is no node's branch); others are in
+  // `more`, by node. Most nodes have one branch, so this stays small. `fail`: the suffix's node. `ends`: a value ends
+  // there, or at its suffix.
+  const key = new Uint16Array(size), kid = new Int32Array(size), fail = new Int32Array(size), ends = new Uint8Array(size), more = new Map();
+  const branch = (n, c) => (kid[n] && key[n] === c ? kid[n] : more.has(n) ? more.get(n).get(c) : undefined);
+  let count = 1;
+  for (const v of values) {
+    let n = 0;
+    for (let i = 0; i < v.length; i++) {
+      const c = v.charCodeAt(i);
+      let m = branch(n, c);
+      if (m === undefined) {
+        m = count++;
+        if (!kid[n]) { key[n] = c; kid[n] = m; } else { if (!more.has(n)) more.set(n, new Map()); more.get(n).set(c, m); }
+      }
+      n = m;
+    }
+    if (v) ends[n] = 1;
+  }
+  const step = (n, c) => { for (;;) { const m = branch(n, c); if (m !== undefined) return m; if (!n) return 0; n = fail[n]; } };
+  const order = [0];   // breadth first: a node's suffix is nearer the root, so it is linked first
+  const link = (n, c, m) => { if (n) { fail[m] = step(fail[n], c); ends[m] |= ends[fail[m]]; } order.push(m); };
+  for (let q = 0; q < order.length; q++) {
+    const n = order[q];
+    if (kid[n]) link(n, key[n], kid[n]);
+    if (more.has(n)) for (const [c, m] of more.get(n)) link(n, c, m);
+  }
+  return (s) => { for (let i = 0, n = 0; i < s.length; i++) if (ends[n = step(n, s.charCodeAt(i))]) return true; return false; };
 }
 
 /**
@@ -310,10 +346,13 @@ function checkOutput(tool, response, cfg) {
   if (count > MAX_WHERE) where.push(`…and ${count - MAX_WHERE} more`);
   let i = 0;
   if (named(found)) {
-    const byLength = new Map();   // every value, not only the first MAX_ELSEWHERE: a kept field is short
-    for (const v of found) { if (!byLength.has(v.value.length)) byLength.set(v.value.length, new Set()); byLength.get(v.value.length).add(v.value); }
+    // a field that names the output, where the check found nothing, is kept unless it holds a value found elsewhere:
+    // compared with every value that could fit in one, not only the first MAX_ELSEWHERE
+    const naming = (x) => typeof x.key === 'string' && KEEP_KEYS.has(x.key) && !x.spans.length;
+    const longest = strings.reduce((n, x) => (naming(x) ? Math.max(n, x.s.length) : n), 0);
+    const holdsAny = holdsAnyOf(found.map((v) => v.value).filter((v) => v.length <= longest));
     const first = strings.findIndex((x) => x.spans.length), line = text.withheldLine({ found });
-    const keep = (x) => typeof x.key === 'string' && KEEP_KEYS.has(x.key) && !x.spans.length && !holdsAny(x.s, byLength);
+    const keep = (x) => naming(x) && !holdsAny(x.s);
     const output = walk(response, () => { const n = i++; return n === first ? line : keep(strings[n]) ? strings[n].s : ''; });
     return { kind: 'withhold', found, where, output };
   }
