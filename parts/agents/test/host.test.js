@@ -4100,6 +4100,91 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // ---- the secret check on tool output (note 112): a Claude tab's agent is given the check; what it found is a note
+  {
+    const j = (...p) => p.join('');
+    const KEY = j('AKIA', 'IOSFODNN7', 'EXAMPLE');   // AWS's published example key, joined at run time
+    const H1 = 'c'.repeat(64);
+    const { text: T } = require('../src/toolSecrets');
+    const { RULES } = require('../src/secretCheck');
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active; const s = m.perch.get(c);
+    v.fire({ type: 'new', kind: 'codex' }); const cx = v.lastTabs().active;
+    v.fire({ type: 'send', sid: cx, text: 'hi' }); await flush();
+    assert.strictEqual(created[created.length - 1].o.toolCheck, undefined, 'a Codex tab is given no check');
+    v.fire({ type: 'activate', sid: c });
+    v.fire({ type: 'send', sid: c, text: 'hello' }); await flush();
+    const a = created[created.length - 1];
+    assert.deepStrictEqual(Object.keys(a.o.toolCheck), ['config'], 'a Claude tab\'s agent is made with the check');
+    assert.deepStrictEqual(a.o.toolCheck.config(), m.perch.toolCheckConfig(s), 'its settings are the tab\'s folder\'s');
+    const found = (outcome, extra) => Object.assign({ kind: 'secretFound', outcome, tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['line 3: an AWS access key, 20 characters'], hashes: [H1] }, extra);
+    const notes = () => v.events(c).filter((e) => e.kind === 'note' && /^secret-/.test(e.nid || ''));
+    const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced };
+    for (const outcome of Object.keys(body)) {
+      a.emit(found(outcome));
+      const n = notes().pop();
+      assert.strictEqual(n.text, body[outcome]({ found: [{ rule: 'aws-key' }], tool: 'Bash' }) + '\nline 3: an AWS access key, 20 characters', outcome);
+      assert.strictEqual(n.level, ['withheld', 'heldBack', 'notReplaced'].includes(outcome) ? 'warn' : undefined, outcome + ' level');
+      assert.deepStrictEqual(n.actions.map((x) => x.label), ['Not a secret', 'Why?']);
+      assert.deepStrictEqual(n.rules, ['aws-key'], 'the rule ids stay with the note');
+    }
+    a.emit(found('unchecked', { why: 'size', rules: [], names: [], hashes: [], where: [] }));
+    const u = notes().pop();
+    assert.strictEqual(u.text, T.unchecked({ tool: 'Bash', why: 'size' }));
+    assert.deepStrictEqual(u.actions.map((x) => x.label), ['Why?'], 'no Not a secret without hashes');
+    assert(!JSON.stringify(v.got).includes(H1) && !JSON.stringify(m.memento._dump()).includes(H1), 'a hash reaches neither the page nor the history on disk');
+    assert(!JSON.stringify(s.history).includes(H1), 'nor the history');
+    assert(!v.events(c).some((e) => e.kind === 'secretFound'), 'the event itself is not shown');
+    // the record goes with the next message, for withheld and held back only
+    assert.deepStrictEqual(s.records, [T.record({ found: [{ rule: 'aws-key' }], tool: 'Bash' }), T.record({ found: [{ rule: 'aws-key' }], tool: 'Bash' })], 'withheld and held back');
+    // attention: a tab not in view
+    v.fire({ type: 'new', kind: 'claude' });
+    for (const [outcome, want] of [['hidden', false], ['unhidden', false], ['unchecked', false], ['withheld', true]]) {
+      s.attention = false; a.emit(found(outcome, outcome === 'unchecked' ? { why: 'time' } : {})); assert.strictEqual(s.attention, want, outcome + ' attention');
+    }
+    s.attention = false; a.emit(found('heldBack')); assert.strictEqual(s.attention, true); s.attention = false; a.emit(found('notReplaced')); assert.strictEqual(s.attention, true);
+    // the buttons
+    const allowed = []; m.perch.secretAllow = async (h) => { allowed.push(h); };
+    a.emit(found('hidden', { hashes: [H1, 'd'.repeat(64)] }));
+    const hn = notes().pop(), before = v.events(c).length;
+    v.fire({ type: 'noteAction', sid: c, action: 'secretNotSecret:' + hn.nid }); await flush();
+    assert.deepStrictEqual(allowed, [H1, 'd'.repeat(64)], 'each hash is allowed');
+    v.fire({ type: 'noteAction', sid: c, action: 'secretWhy:' + hn.nid }); await flush();
+    const why = v.events(c).slice(before).filter((e) => e.kind === 'note').pop();
+    assert(why.text.includes(RULES.find((r) => r.id === 'aws-key').description), 'Why? gives the rule\'s description');
+    // after a reload the hashes are gone: Not a secret says so; Why? still works from the note's rule ids
+    const r = install(m.memento._dump()); await flush();
+    const rs = r.perch.get(c);
+    assert(rs, 'the tab is back after a reload');
+    {
+      const rallowed = []; r.perch.secretAllow = async (h) => { rallowed.push(h); };
+      const rv = fakeView(); r.registered['perch.main'].resolveWebviewView(rv.view); rv.fire({ type: 'ready' }); await flush();
+      rv.fire({ type: 'noteAction', sid: c, action: 'secretNotSecret:' + hn.nid }); await flush();
+      assert.deepStrictEqual(rallowed, [], 'no hash: nothing is allowed');
+      assert(/Not a secret/.test(rv.events(c).filter((e) => e.kind === 'note').pop().text), 'and the note says what to do');
+      rv.fire({ type: 'noteAction', sid: c, action: hn.actions[1].id }); await flush();
+      assert(rv.events(c).filter((e) => e.kind === 'note').pop().text.includes(RULES.find((x) => x.id === 'aws-key').description), 'Why? after a reload');
+      r.perch.dispose();
+    }
+    // a tool result holding a key is shown masked, live and from a transcript
+    a.emit({ kind: 'tool_use', id: 'k1', name: 'Bash', input: { command: 'env' } });
+    a.emit({ kind: 'tool_result', id: 'k1', text: 'KEY=' + KEY + ' ok', truncated: false, isError: false });
+    const tr = v.events(c).filter((e) => e.kind === 'tool_result').pop();
+    assert.strictEqual(tr.text, 'KEY=[secret: AWS access key] ok');
+    assert(!JSON.stringify(s.history).includes(KEY) && !JSON.stringify(m.memento._dump()).includes(KEY), 'masked in the history too');
+    m.store.transcripts['sess-old'] = { events: [{ kind: 'user', text: 'run it' }, { kind: 'tool_result', id: 'k2', text: 'KEY=' + KEY, isError: false }], earlier: 0 };
+    v.fire({ type: 'new', kind: 'claude' }); const o = m.perch.get(v.lastTabs().active);
+    await o.loadPast('sess-old');
+    const lp = o.history.filter((e) => e.kind === 'tool_result');
+    assert(lp.every((e) => !e.text.includes(KEY)), 'a transcript\'s results are masked');
+    const past = { events: [{ kind: 'tool_result', id: 'k3', text: KEY }], earlier: 0 };
+    o.resumed = { kind: 'note' }; o.history.push(o.resumed);
+    m.store.transcripts['sess-old'] = past; await o.loadPast('sess-old');
+    assert.deepStrictEqual(o.history.filter((e) => e.id === 'k3').map((e) => e.text), ['[secret: AWS access key]'], 'loadPast masks what it shows');
+    m.perch.dispose();
+  }
+
   // ---- a question from Claude: the answers go back to the agent, and the transcript keeps what was answered
   {
     const m = install(); await flush();

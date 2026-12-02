@@ -35,6 +35,8 @@ const Prices = require('./prices');
 const { shortModel } = require('./relay');
 const { listSessions, renameSession, deleteSession, forkSession, loadTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
+const { text: secretText, maskText } = require('./toolSecrets');
+const { RULES: SECRET_RULES } = require('./secretCheck');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
 const { phaseOfSkill, skillOfSlash, resolveSkill, workflowOf, ledgerOfInput, taskProgress } = require('./phase');
@@ -502,7 +504,7 @@ class Session {
         const key = p.kind + ':' + p.resume;
         if (!p.resume || records.has(key)) continue;
         const past = await loadTranscript(p.kind, p.resume, { dir: this.workdir(), limit: Infinity });
-        records.set(key, Handoff.stretches(past.events)); phases.set(key, past.phase || null);
+        records.set(key, Handoff.stretches(this.maskPast(past.events))); phases.set(key, past.phase || null);
         if (p.kind === 'claude') this.keepPhase(p.resume, past.phase);
       }
     } catch (_) { return; }   // the note stays: the agents have the transcript, the page does not
@@ -619,6 +621,7 @@ class Session {
     if (!this.disposed && past && this.agentSessionId === id) this.recordPhase(past.phase);
     const at = this.history.indexOf(this.resumed);
     if (this.disposed || at < 0 || !past || !past.events.length) return;
+    this.maskPast(past.events);
     // the transcript speaks for itself; only what is missing from it is said, where it is missing
     const cut = past.earlier ? [{ kind: 'note', text: `${past.earlier} earlier entries are not shown, the agent still has them` }] : [];
     // the record has the images themselves, too large to show; the thumbnails saved with the tab rejoin the last messages that had images
@@ -790,6 +793,8 @@ class Session {
   }
 
   post(ev) {
+    // a key in a tool's output is never kept or shown (note 112): masked where the host first has it, before the history and the page
+    if (ev.kind === 'tool_result' && typeof ev.text === 'string') ev = Object.assign({}, ev, { text: maskText(ev.text, this.view.toolCheckConfig(this)) });
     if (this.kind === 'claude' && (ev.kind === 'tool_use' || ev.kind === 'tool_result')) this.watchSkill(ev);   // the workflow phase (note 203)
     // Codex's own word that its ChatGPT login was refused (revoked, invalidated, ended): acted on once the error is shown
     const refusedLogin = ev.kind === 'error' && this.kind === 'codex' && !(this.view.meter && this.view.meter.codexBackend() !== 'chatgpt') && codexAuth.refused(ev.text);
@@ -947,6 +952,7 @@ class Session {
       case 'allowed':   // the tab's switches answered: a note in the transcript, not a card, and nothing to attend to
         ev = { kind: 'note', text: describeAllowed(ev.tool, ev.input, ev.from, require('os').homedir()) };
         this.history.push(ev); break;
+      case 'secretFound': ev = this.secretNote(ev); if (!ev) return; this.history.push(ev); break;   // the check's finding as a note; its hashes stay here
       case 'permission': case 'question':
         if (!this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
         this.history.push(ev); break;
@@ -958,6 +964,32 @@ class Session {
     if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
     this.view.sendEvent(this.id, ev);
     if (refusedLogin) this.loginRefused();
+  }
+
+  /**
+   * What the secret check found in a tool's output (ClaudeAgent's secretFound), as a note: what happened, where, and the
+   * buttons. The rule ids stay with the note (they are not secret); the hashes stay in the host's memory, by the note's id.
+   */
+  secretNote(ev) {
+    const T = secretText, tool = String(ev.tool || 'a tool'), rules = (Array.isArray(ev.rules) ? ev.rules : []).filter((r) => typeof r === 'string');
+    const found = rules.map((rule) => ({ rule }));
+    const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced }[ev.outcome];
+    const line = ev.outcome === 'unchecked' ? T.unchecked({ tool, why: ev.why }) : body ? body({ found, tool }) : '';
+    if (!line) return null;
+    const loud = ev.outcome === 'withheld' || ev.outcome === 'heldBack' || ev.outcome === 'notReplaced';
+    const where = (Array.isArray(ev.where) ? ev.where : []).filter((w) => typeof w === 'string');
+    const hashes = (Array.isArray(ev.hashes) ? ev.hashes : []).filter((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h));
+    const nid = 'secret-' + randomBytes(6).toString('hex');
+    if (hashes.length) this.view.keepHashes(nid, hashes);
+    if ((ev.outcome === 'withheld' || ev.outcome === 'heldBack') && rules.length) { this.records.push(T.record({ found, tool })); this.view.persist(); }
+    if (loud && !this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
+    return Object.assign({ kind: 'note', nid, text: [line, ...where].join('\n'), rules, actions: [...(hashes.length ? [{ id: 'secretNotSecret:' + nid, label: 'Not a secret' }] : []), { id: 'secretWhy:' + nid + (rules.length ? ':' + rules.join(',') : ''), label: 'Why?' }] }, loud ? { level: 'warn' } : {});
+  }
+  /** Past events as they are shown: a tool's result with a key in it, masked. */
+  maskPast(events) {
+    const cfg = this.view.toolCheckConfig(this);
+    for (const e of Array.isArray(events) ? events : []) if (e && e.kind === 'tool_result' && typeof e.text === 'string') e.text = maskText(e.text, cfg);
+    return events;
   }
 
   ensureAgent() {
@@ -1005,6 +1037,7 @@ class Session {
         // profile and region Connect Claude saved
         backend: !gw && !pinned && this.own ? (this.own === 'api' ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
+        toolCheck: { config: () => this.view.toolCheckConfig(this) },   // the secret check on this tab's tools (note 112)
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
@@ -3464,6 +3497,27 @@ class PerchView {
     vscode.window.showInformationMessage(`Perch: the secret check is ${on ? 'on' : 'off'} for ${name(f)}.`);
     return true;
   }
+  /** The hashes a secret note offers as Not a secret, in memory only, by the note's id: the newest 200 notes' (not in the note, the history or any file). */
+  keepHashes(nid, hashes) {
+    this.secretHashes = this.secretHashes || new Map();
+    this.secretHashes.set(nid, hashes);
+    while (this.secretHashes.size > 200) this.secretHashes.delete(this.secretHashes.keys().next().value);
+  }
+  /** A secret note's buttons (Not a secret, Why?); an old note's are pressed again, or after a reload, with nothing to act on. */
+  secretAction(s, action) {
+    const [, which, nid, named] = /^(secretNotSecret|secretWhy):(secret-[0-9a-f]+)(?::([a-z-]+(?:,[a-z-]+)*))?$/.exec(action) || [];
+    if (!s || !which) return;
+    if (which === 'secretNotSecret') {
+      const hashes = this.secretHashes && this.secretHashes.get(nid);
+      if (!hashes) { s.post({ kind: 'note', text: 'The secret check no longer has what it needs to remember that value. Choose Not a secret on the next note that names it.' }); return; }
+      for (const h of hashes) this.secretAllow(h);
+      return;
+    }
+    const note = s.history.find((e) => e.kind === 'note' && e.nid === nid);
+    const rules = note && Array.isArray(note.rules) ? note.rules : named ? named.split(',') : [];   // the ids ride in the button's id too: a window reloaded has no note to read them from
+    const lines = rules.map((id) => SECRET_RULES.find((r) => r.id === id)).filter(Boolean).map((r) => `${r.name}: ${r.description}`);
+    s.post({ kind: 'note', text: lines.length ? lines.join('\n') : 'No rule is named for this note: the secret check could not look at that output.' });
+  }
   async secretAllow(hash) {
     const h = typeof hash === 'string' ? hash.toLowerCase() : '';
     if (!/^[0-9a-f]{64}$/.test(h)) return;   // a hash and nothing else, so no value can be stored by mistake
@@ -3566,7 +3620,8 @@ class PerchView {
       case 'openPage': this.openPage(msg.url); return;   // a link to a page of jay's Confluence site
       case 'openTicket': this.openTicket(msg.key); return;   // a Jira ticket key in a message, a link for a project jay knows
       case 'noteAction':             // a button under a note: the gateway file, or this tab off the gateway. Old notes keep their buttons, so each is safe to press again
-        if (msg.action === 'gatewayFile') this.openGatewayFile();
+        if (typeof msg.action === 'string' && /^secret(NotSecret|Why):/.test(msg.action)) this.secretAction(s, msg.action);   // the secret check's notes (note 112)
+        else if (msg.action === 'gatewayFile') this.openGatewayFile();
         else if (msg.action === 'gatewayLeave') { if (s && s.gateway) s.setGateway(false); }
         else if (msg.action === 'gatewayKey') vscode.commands.executeCommand('perch.connectClaude');   // the gateway panel, where Get a key is
         // the ways into Claude and Codex. A button may be an old note's: each acts only on what still applies

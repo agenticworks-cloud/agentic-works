@@ -487,6 +487,7 @@ type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
 // ---- permission prompt
 ev('a', { kind: 'permission', id: 'p1', tool: 'Write', input: { file_path: '/x' }, hasSuggestions: false });
 assert.deepStrictEqual([...paneA.querySelectorAll('.perm button')].map((b) => b.textContent), ['Allow', 'Deny'], 'no Always without suggestions');
+assert.strictEqual(paneA.querySelectorAll('.perm .reason').length, 0, 'no reason, no line');
 paneA.querySelector('.perm button').click();
 assert.deepStrictEqual(out.pop(), { type: 'permission', sid: 'a', id: 'p1', decision: 'allow' });
 assert.strictEqual(paneA.querySelectorAll('.perm').length, 0, 'answered prompt collapses');
@@ -499,6 +500,11 @@ assert.deepStrictEqual([paneA.querySelectorAll('.perm').length, p2card.className
 ev('a', { kind: 'taken_back', id: 'p1' });   // answered already: nothing to settle
 ev('a', { kind: 'taken_back', id: 'nope' });   // never shown here
 assert.deepStrictEqual([...paneA.querySelectorAll('.msg.status')].slice(-2).map((d) => d.textContent), ['Write: allow', 'Bash: taken back']);
+ev('a', { kind: 'permission', id: 'pr', tool: 'Bash', input: { command: 'cat x' }, reason: '<b>This reads a store</b>', hasSuggestions: false });
+{ const card = [...paneA.querySelectorAll('.perm')].pop(), r = card.querySelectorAll('.reason');
+  assert.strictEqual(r.length, 1, 'a reason shows once'); assert.strictEqual(r[0].textContent, '<b>This reads a store</b>', 'as text'); assert.strictEqual(r[0].querySelectorAll('b').length, 0, 'never as markup');
+  card.querySelector('button').click(); out.pop(); }
+assert.strictEqual(paneA.querySelectorAll('.perm .reason').length, 0, 'gone with the card');
 
 // ---- a question from the agent: choices as buttons, a line of your own, one answer for all
 {
