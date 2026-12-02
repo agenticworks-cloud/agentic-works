@@ -1108,8 +1108,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agents part copies the light file over `media/ai.svg`, or the bird back when the company names none or the
     company file is gone. VS Code shows it from its next start (`parts/agents/src/barIcon.js`). Before the first
     start, Agentic Works' installer does the same for each installed Agentic Works when the company file is already
-    there (note [102](102-agentic-works-installer.md), step 6). An update comes in a new folder with the bird in it:
-    its first start shows the bird, and the mark comes back from the next. *(the approach Sean approved, 2026-11-29)*
+    there (note [102](102-agentic-works-installer.md), step 6). *(the approach Sean approved, 2026-11-29)*
+  - *Updates:* an update comes in a new folder beside the old one, with the bird in it, and VS Code restarts the
+    extension host within seconds, so its first window read the bird before the new version could copy the mark in.
+    So while the Agents part runs (Production only), it watches the extensions folder (or, where that can't be
+    watched, lists it every 5 s) and copies the wanted icon over a newer version's `parts/agents/media/ai.svg` as it
+    lands, waiting up to a minute for a folder still being unpacked; older versions and other extensions are left
+    alone. And when a window still read the other icon as it started (its start had to write the file), it offers a
+    reload once: "The company's icon shows after a reload." (or "The AI icon …" for the bird), with a Reload button.
+    *(2026-12-02, approved: patch as it lands, and ask once when that was too late)*
   - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
     the light one is copied.
 - **Teams and Jira in outline on the Activity Bar — Built (1.1.21)** *(Sean, 2026-11-29: "the
