@@ -17,6 +17,9 @@
     "AI",
     "Chat"
   ],
+  "scripts": {
+    "vscode:uninstall": "node ./parts/agents/src/secretHookInstall.js --uninstall"
+  },
   "main": "./src/extension.js",
   "activationEvents": [
     "onStartupFinished",

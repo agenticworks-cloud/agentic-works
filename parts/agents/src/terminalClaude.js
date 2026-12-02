@@ -163,4 +163,4 @@ function syncTerminalBaseUrl(file, baseUrl, written) {
   return { changed: true, written: w };
 }
 
-module.exports = { BASE_URL_KEY, WRITTEN_KEY, desiredSettings, readSettings, planSettings, writeSettings, maskValue, syncTerminalBaseUrl };
+module.exports = { BASE_URL_KEY, WRITTEN_KEY, desiredSettings, readSettings, planSettings, writeSettings, writeJson, shq, maskValue, syncTerminalBaseUrl };
