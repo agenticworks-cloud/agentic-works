@@ -125,6 +125,9 @@ which folder it was.
 pressing Enter). A slash command's own text is checked like any message. What an agent's tools return (files it
 reads, commands it runs), in Claude tabs and in Claude Code anywhere on the machine, is checked by the same rules and
 settings, and asks before a secret store is read: see [note 112](../../../../docs/notes/112-secret-check-tool-output.md).
+Outside the tabs there are exceptions: a failed command's output, and output in a session that keeps no session file,
+are warned about, not kept from the agent; and on Windows nothing is installed, so only the tabs are checked there.
+Uninstalling the extension removes the hooks it keeps in `~/.claude/settings.json`.
 
 ---
 
@@ -779,11 +782,11 @@ so a provider would not have reached it either.
 | File | When | Safeguards |
 | --- | --- | --- |
 | `~/.claude/settings.json` | The backend switch | One key. Atomic. Refuses unparseable files |
-| `~/.claude/settings.json` | The secret check's hooks ([note 112](../../../../docs/notes/112-secret-check-tool-output.md)) | Three hook entries (PreToolUse, PostToolUse, PostToolUseFailure), our own only: the user's are never changed or reordered. Atomic. A file that is not plain JSON is left alone. Not on Windows |
+| `~/.claude/settings.json` | The secret check's hooks ([note 112](../../../../docs/notes/112-secret-check-tool-output.md)) | Three hook entries (PreToolUse, PostToolUse, PostToolUseFailure), our own only: the user's are never changed or reordered. Atomic. A file that is not plain JSON, can't be read, or is a link or read-only is left alone, with a message saying why. Removed on uninstall. Not on Windows |
 | `~/.claude.json` | Terminal login fallback | Marks onboarding complete. Keeps an existing theme |
 | The gateway file, `~/.config/gateway-claude/env` by default | "Open the File", when there is none | From a template with empty values. Mode 600. Never over an existing file |
 | `~/.local/share/perch/voice/` | Voice setup | With consent |
-| `~/.local/share/perch/secret-check/` | The secret check's hooks | The program (three small files), `check.json` (mode 600: settings and **Not a secret** hashes, never a value), and `asked/` (calls the user was asked about; files over 7 days old removed). Removed on uninstall |
+| `~/.local/share/perch/secret-check/` | The secret check's hooks | The program (three small files), `check.json` (mode 600: the user-level settings and **Not a secret** hashes, never a value), `folders/` (one file for each workspace folder open in a window, named by the SHA-256 of its path, mode 600: its path and the settings it sets), and `asked/` (calls the user was asked about; files over 7 days old removed). Removed on uninstall |
 
 ### What leaves the machine
 

@@ -679,8 +679,12 @@ reads a secret store or credential file it asks you, saying the agent
 will see the secret; after any tool, a value the rules find is kept from
 the agent and you get a note naming the rule, never the value. It runs
 in the tabs and, through hooks Perch keeps in `~/.claude/settings.json`,
-in Claude Code anywhere on the machine. `agents.secretCheck.commands`
-adds commands to ask about. The design and what was built are in
+in Claude Code anywhere on the machine. Outside the tabs, a failed
+command's output, and output in a session that keeps no session file,
+reach the agent, and you get a warning instead; on Windows nothing is
+installed, so only the tabs are checked. Uninstalling the extension
+removes the hooks. `agents.secretCheck.commands` adds commands to ask
+about. The design and what was built are in
 [note 112](../../docs/notes/112-secret-check-tool-output.md).
 
 Not included: Codex's microphone. A webview cannot open the microphone;
