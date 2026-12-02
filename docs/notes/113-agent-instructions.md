@@ -257,7 +257,8 @@ names and folder are *(my call)*.
 **New for all five:** each copy's header also carries the time its item was last brought to the front (behaviour 2).
 A copy is rewritten whenever its item changes, too (a chat's new message, even behind another tab; a ticket's reload;
 a PR page's read each minute), so its file's time says nothing of when it was looked at *(my call, from the builder
-check)*.
+check)*. After a restart, a Teams or Jira copy catches up only once its item is brought to the front again
+([Built](#built), known limits).
 
 <a id="design-behaves"></a>
 
@@ -474,9 +475,11 @@ Made while planning the build; the build follows them. The plan itself is delete
    unchanged. Only the copies carry it, not the items' own files.
 2. **Brought to the front** is each time a part makes the copy for the item in front: a tab made active, an item opened
    or loaded in the active tab of a focused window, or one the user picked. A load brings its item to the front only in
-   the active tab, and only when the window is focused or the user picked the item: a tab restored in the background or
-   in an unfocused window, or one on screen in another group, isn't brought to the front by its load *(my call, from the
-   final review: the Teams part, and the Jira part in the Atlassian extension's view, had stamped such loads)*. Each
+   the active tab, when the window is focused or the user picked the item; an item the user picked is brought to the
+   front as it arrives, too (the Atlassian page a click opened, a picked repo page written in the repo tab in front). A
+   tab restored in the background or in an unfocused window, or one on screen in another group, isn't brought to the
+   front by its load *(my call, from the final review: the Teams part, and the Jira part in the Atlassian extension's
+   view, had stamped such loads)*. Each
    part also makes its copy again for the item in front when the window gets its focus back, and the Jira part when its
    ticket or page is loaded again there; these count too: it is in front of the window being used, so no order within a
    window changes, and the window used last wins *(my call, from the build and the final review; planning had said the
@@ -572,6 +575,17 @@ changed, so it is linked here, not repeated.
 10. The kind rule: the conversation's item and the item in front count only when they are of the kind the user's
     words name; words that name no kind, like "what is his ask?", take any (behaviour 1; the skill's steps 1 and 2)
     *(from the final review)*.
+
+**Known limits** *(accepted, from the final review's re-review)*
+
+- **After a restart, a Teams or Jira copy catches up only once its item is brought to the front again.** Until then,
+  a chat's new messages and a ticket's reloads don't reach the copy: it keeps the content and the time it had. A
+  window rewrites a copy only for the item it last made the copy of itself, since it started. The Repos copy is
+  matched by its first line (call 6), so it has no such gap. A fix, not built: a load that doesn't bring its item to
+  the front takes the copy over when the copy holds that item, keeping its time.
+- **A tab that VS Code makes active itself counts as made active,** in all three parts. VS Code does this when the
+  editor before the tab closes: for example, a part switched off in another window closes its tabs in this one too.
+  The copy is stamped then.
 
 **Still open**
 
