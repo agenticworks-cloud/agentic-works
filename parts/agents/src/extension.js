@@ -3351,20 +3351,65 @@ class PerchView {
 
   /**
    * The composer's secret check (note 110), as the pages need it: on or off, the user's ignore expressions that compile
-   * (the others are noted in the tabs), and the hashes of values the user said are not secrets. Both settings are read
-   * for a folder when one is given (their scope is resource: a folder's own .vscode/settings.json decides for the tabs
-   * working in it), else as the window sees them. The hashes are the same everywhere.
+   * (the others are noted in the tabs), and the hashes of values the user said are not secrets. The commands that the
+   * check asks about (note 112) are read the same way. Both lists are read for a folder when one is given (their scope
+   * is resource: a folder's own .vscode/settings.json decides for the tabs working in it), else as the window sees
+   * them. `invalid` holds each expression that does not compile, with the setting it is in. The hashes are the same
+   * everywhere.
    */
   secretConfig(folder) {
     let get = cfg;
     if (folder) { try { const c = vscode.workspace.getConfiguration('agents', folder.uri); get = (k) => c.get(k); } catch (_) { /* the window's value */ } }
-    const raw = get('secretCheck.ignore'), ignore = [], invalid = [];
+    const invalid = [], list = (name) => this.validExpressions(get('secretCheck.' + name), name, invalid);
+    const allowed = this.context.globalState.get(SECRET_ALLOWED_KEY);
+    return { enabled: get('secretCheck.enabled') !== false, ignore: list('ignore'), commands: list('commands'), invalid, allowed: Array.isArray(allowed) ? allowed : [] };
+  }
+  /** The expressions in `raw` that compile; the others go to `invalid`, with the name of the setting. */
+  validExpressions(raw, setting, invalid) {
+    const ok = [];
     for (const x of Array.isArray(raw) ? raw : []) {
       if (typeof x !== 'string' || !x) continue;
-      try { new RegExp(x); ignore.push(x); } catch (_) { invalid.push(x); }
+      try { new RegExp(x); ok.push(x); } catch (_) { invalid.push({ setting, text: x }); }
     }
-    const allowed = this.context.globalState.get(SECRET_ALLOWED_KEY);
-    return { enabled: get('secretCheck.enabled') !== false, ignore, invalid, allowed: Array.isArray(allowed) ? allowed : [] };
+    return ok;
+  }
+  /** What the program that checks tool output needs for a tab: its folder's values, as the page's check has them. */
+  toolCheckConfig(s) {
+    const { enabled, ignore, commands, allowed } = this.secretConfig(this.sessionFolder(s));
+    return { enabled, ignore, commands, allowed };
+  }
+  /**
+   * Keep what Claude Code runs outside the tabs current (note 112): the program, check.json and the entries in
+   * ~/.claude/settings.json. check.json's top level is the user's own values (the global setting, else the default),
+   * as it serves every window and Claude Code run outside them all; each of this window's folders has its own entry.
+   * A failure goes to the trace; a settings file that cannot be changed is said once per activation.
+   */
+  secretFiles({ platform } = {}) {
+    if ((platform || process.platform) === 'win32') return;
+    const I = require('./secretHookInstall'), { dir, file } = I.paths();
+    const attempt = (what, f) => { try { return f(); } catch (e) { this.trace(`secret check files: ${what}: ${(e && e.message) || e}`); return null; } };
+    const user = (key, dflt) => { try { const v = vscode.workspace.getConfiguration('agents').inspect(key).globalValue; return v === undefined ? dflt : v; } catch (_) { return dflt; } };
+    const folders = vscode.workspace.workspaceFolders || [], mine = folders.map((f) => f.uri.fsPath), skip = [];
+    const entry = {};
+    for (const f of folders) { const c = this.secretConfig(f); entry[f.uri.fsPath] = { enabled: c.enabled, ignore: c.ignore, commands: c.commands }; }
+    const data = {
+      extension: this.context.extensionPath || this.root,
+      enabled: user('secretCheck.enabled', true) !== false,
+      ignore: this.validExpressions(user('secretCheck.ignore', []), 'ignore', skip),
+      commands: this.validExpressions(user('secretCheck.commands', []), 'commands', skip),
+      allowed: this.secretConfig().allowed,
+      folders: entry,
+    };
+    if (attempt('program', () => I.installProgram({ dir, srcDir: __dirname })) === null) return;
+    attempt('check.json', () => I.writeCheck(dir, data, mine));
+    const r = attempt('entries', () => I.installEntries({ file, node: process.execPath, dir }));
+    if (r && !r.ok) {
+      this.trace(`secret check files: entries: ${r.error}`);
+      if (!this.secretFilesSaid) {
+        this.secretFilesSaid = true;
+        vscode.window.showInformationMessage("~/.claude/settings.json isn't plain JSON, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.");
+      }
+    }
   }
   /** The workspace folder a tab works in: the innermost one holding its working directory, or null (none, or outside them all). */
   sessionFolder(s) {
@@ -3384,14 +3429,17 @@ class PerchView {
     for (const s of this.sessions) { const t = this.secretConfig(this.sessionFolder(s)); perTab[s.id] = { enabled: t.enabled, ignore: t.ignore }; }
     return { type: 'secretCheck', enabled: c.enabled, ignore: c.ignore, allowed: c.allowed, perTab };
   }
-  /** An expression in agents.secretCheck.ignore that does not compile: said once in a tab, and again only if the list changes. */
+  /** An expression in agents.secretCheck.ignore or .commands that does not compile: said once in a tab, and again only if the list changes. */
   secretNote(s) {
     const { invalid } = this.secretConfig(this.sessionFolder(s)), key = JSON.stringify(invalid);
     if (!invalid.length || s.secretNoted === key) return;
     s.secretNoted = key;
-    s.post({ kind: 'note', level: 'warn', text: `The secret check skips ${invalid.length === 1 ? 'an expression' : 'expressions'} in agents.secretCheck.ignore that ${invalid.length === 1 ? 'is' : 'are'} not valid: ${invalid.map((x) => JSON.stringify(x)).join(', ')}.` });
+    for (const setting of ['ignore', 'commands']) {
+      const bad = invalid.filter((x) => x.setting === setting);
+      if (bad.length) s.post({ kind: 'note', level: 'warn', text: `The secret check skips ${bad.length === 1 ? 'an expression' : 'expressions'} in agents.secretCheck.${setting} that ${bad.length === 1 ? 'is' : 'are'} not valid: ${bad.map((x) => JSON.stringify(x.text)).join(', ')}.` });
+    }
   }
-  secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); }
+  secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); this.secretFiles(); }
   /**
    * Turn the secret check on or off for one folder, in that folder's own settings: the WorkspaceFolder target, as
    * codebase search's per-folder switch does; in a window of one folder, the Workspace target (the same file). The folder
@@ -3423,10 +3471,12 @@ class PerchView {
     if (list.includes(h)) return;
     await this.context.globalState.update(SECRET_ALLOWED_KEY, list.concat(h));
     this.raw(this.secretMessage());
+    this.secretFiles();
   }
   async clearSecretExceptions() {
     await this.context.globalState.update(SECRET_ALLOWED_KEY, []);
     this.raw(this.secretMessage());
+    this.secretFiles();
     vscode.window.showInformationMessage('Perch: the secret check has forgotten every value you said was not a secret.');
   }
 
@@ -4097,6 +4147,7 @@ function activate(context) {
     { dispose: () => perch.dispose() },
   );
   perch.start();
+  perch.secretFiles();
   perch.syncGatewayContext();
   perch.syncSessionContext();   // perch.sessionOpen from the start: the tabs restored count   // perch.gateway and perch.gatewayReady from the start: the walkthrough's gateway step is done when a gateway already is
   // an installer's first start: after the wait for restored tabs, so a tab VS Code brings back counts as open

@@ -1,4 +1,8 @@
 'use strict';
+// R3: every activation writes the secret check's files under HOME, so the whole run has a HOME of its own, before
+// anything is required, and no CLAUDE_CONFIG_DIR: the developer's ~/.claude and ~/.local/share/perch are never touched
+process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-host-'));
+delete process.env.CLAUDE_CONFIG_DIR;
 process.env.PERCH_RESTORE_GRACE_MS = '60';   // the wait for VS Code to bring back editor tabs, shortened
 process.env.PERCH_UNLOCK_DELAY_MS = '10';    // and the wait before a group that Perch tabs have left is unlocked
 // Codex on Bedrock takes the machine's AWS profile and region before Claude Code's settings (src/codexBedrock.js): the
@@ -5199,7 +5203,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const props = Object.keys(require('../package.json').contributes.configuration.properties);
     const clash = props.filter((a) => props.some((b) => b.startsWith(a + '.')));
     assert.deepStrictEqual(clash, [], 'no setting is the parent of another: ' + clash.join(', '));
-    assert(props.includes('agents.secretCheck.enabled') && props.includes('agents.secretCheck.ignore'), 'the secret check\'s two settings');
+    assert(props.includes('agents.secretCheck.enabled') && props.includes('agents.secretCheck.ignore') && props.includes('agents.secretCheck.commands'), 'the secret check\'s three settings');
   }
 
   // the composer's secret check (note 110): the settings and the remembered hashes go to every page; "Not a secret" is
@@ -5288,6 +5292,96 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.addSession('claude', { location: 'sidebar' });
     await m.commands['perch.secretCheck.offForFolder']();
     assert.deepStrictEqual(m.ui.configUpdates.filter((u) => u[0] === 'secretCheck.enabled'), [['secretCheck.enabled', false, 2, '/w/only']], 'one folder: the Workspace target');
+    m.perch.dispose();
+  }
+
+  // ---- the secret check for tool output (note 112): the host keeps check.json and the entries in Claude Code's settings
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const home = process.env.HOME, claude = path.join(home, '.claude'), settings = path.join(claude, 'settings.json');
+    const checkFile = path.join(home, '.local', 'share', 'perch', 'secret-check', 'check.json');
+    assert(home.startsWith(os.tmpdir()) && path.basename(home).startsWith('perch-host-'), 'a temp HOME for the whole run');
+    const readCheck = () => JSON.parse(fs.readFileSync(checkFile, 'utf8'));
+    const extDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-ext-'));
+    const mk = (opts) => install(undefined, Object.assign({ workspaceFolders: ['/w/alpha', '/w/beta'], context: { extensionPath: extDir } }, opts));
+    const ours = (j) => Object.values(j.hooks).flat().flatMap((g) => g.hooks).filter((h) => h.command.includes('/perch/secret-check/')).length;
+    try {
+      // no ~/.claude: check.json is written, settings.json is not made
+      assert(!fs.existsSync(claude));
+      fs.rmSync(path.dirname(checkFile), { recursive: true, force: true });   // the earlier tests' windows left their folders in it
+      let m = mk({ config: { 'secretCheck.commands': ['^cat '] } }); await flush();
+      assert(!fs.existsSync(settings), 'no ~/.claude, no settings.json made');
+      let c = readCheck();
+      assert.deepStrictEqual([c.version, c.extension, c.enabled, c.ignore, c.commands, c.allowed], [1, extDir, true, [], ['^cat '], []], 'the user level, from the global value');
+      assert.deepStrictEqual(Object.keys(c.folders).sort(), ['/w/alpha', '/w/beta'], 'a key for each workspace folder');
+      assert.deepStrictEqual(c.folders['/w/alpha'], { enabled: true, ignore: [], commands: ['^cat '] });
+      for (const f of ['secretHook.js', 'toolSecrets.js', 'secretCheck.js']) assert(fs.existsSync(path.join(path.dirname(checkFile), f)), f + ' installed');
+      // a change to the setting rewrites it; an invalid expression never reaches it
+      m.changeConfig({ 'secretCheck.commands': ['^cat ', '(bad', '^ssh '], 'secretCheck.ignore': ['(worse'] }); await flush();
+      c = readCheck();
+      assert.deepStrictEqual([c.commands, c.ignore], [['^cat ', '^ssh '], []], 'valid expressions only');
+      // a folder's own values go to its entry only; the top level is the user's
+      m.ui.folderConfig['/w/beta'] = { 'secretCheck.enabled': false };
+      m.changeConfig({ 'secretCheck.enabled': true }); await flush();
+      c = readCheck();
+      assert.deepStrictEqual([c.enabled, c.folders['/w/alpha'].enabled, c.folders['/w/beta'].enabled], [true, true, false]);
+      // "Not a secret" and the clear command
+      const H = 'b'.repeat(64);
+      await m.perch.secretAllow(H);
+      assert.deepStrictEqual(readCheck().allowed, [H], 'allowed follows Not a secret');
+      await m.commands['perch.clearSecretExceptions']();
+      assert.deepStrictEqual(readCheck().allowed, [], 'and the clear command');
+      // toolCheckConfig: a tab's folder's values, the CheckConfig fields only
+      const s1 = m.perch.addSession('claude', { dir: '/w/beta/x' }), s2 = m.perch.addSession('claude', { dir: '/elsewhere' });
+      assert.deepStrictEqual(m.perch.toolCheckConfig(s1), { enabled: false, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
+      assert.deepStrictEqual(m.perch.toolCheckConfig(s2), { enabled: true, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
+      // the note names the setting of each skipped expression
+      m.ui.folderConfig['/w/beta'] = {};
+      m.perch.dispose();
+
+      // the user's off switch in the workspace does not reach the top level
+      m = mk({ config: { 'secretCheck.enabled': true } }); await flush();
+      m.ui.workspaceConfig = { 'secretCheck.enabled': false };
+      m.perch.secretFiles();
+      assert.strictEqual(readCheck().enabled, true, 'the top level is the user level');
+      m.perch.dispose();
+
+      // win32: nothing written
+      fs.rmSync(path.dirname(checkFile), { recursive: true, force: true });
+      m = mk({}); await flush(); fs.rmSync(path.dirname(checkFile), { recursive: true, force: true });
+      m.perch.secretFiles({ platform: 'win32' });
+      assert(!fs.existsSync(checkFile), 'nothing on Windows');
+      m.perch.dispose();
+
+      // with ~/.claude: the three entries, once, after two activations
+      fs.mkdirSync(claude);
+      fs.writeFileSync(settings, JSON.stringify({ theme: 'dark', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }] } }));
+      m = mk({}); await flush(); m.perch.dispose();
+      m = mk({}); await flush(); m.perch.dispose();
+      const st = JSON.parse(fs.readFileSync(settings, 'utf8'));
+      assert.strictEqual(st.theme, 'dark');
+      assert(JSON.stringify(st).includes('echo mine'), 'the user\'s own entry kept');
+      assert.strictEqual(ours(st), 3, 'three entries of ours, once');
+
+      // not plain JSON: left alone, one message
+      const bad = '{ // a comment\n  "theme": "dark",\n}\n';
+      fs.writeFileSync(settings, bad);
+      m = mk({}); await flush();
+      m.changeConfig({ 'secretCheck.commands': ['^x'] }); m.changeConfig({ 'secretCheck.commands': ['^y'] }); await flush();
+      assert.strictEqual(fs.readFileSync(settings, 'utf8'), bad, 'left alone');
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /plain JSON/.test(x)), ['~/.claude/settings.json isn\'t plain JSON, so Agentic Works didn\'t add the secret check there: Claude Code outside the Agents tabs runs without it.'], 'said once per activation');
+      m.perch.dispose();
+    } finally { fs.rmSync(claude, { recursive: true, force: true }); fs.rmSync(extDir, { recursive: true, force: true }); }
+  }
+
+  // the invalid-expression note names the setting each skipped expression is in
+  {
+    const m = install(undefined, { config: { newTabs: 'editor', 'secretCheck.ignore': ['(a'], 'secretCheck.commands': ['(b'] } }); await flush();
+    const s = m.perch.addSession('claude'); const posted = []; s.post = (e) => posted.push(e);
+    m.perch.secretNote(s);
+    assert.deepStrictEqual(posted.map((e) => e.text), [
+      'The secret check skips an expression in agents.secretCheck.ignore that is not valid: "(a".',
+      'The secret check skips an expression in agents.secretCheck.commands that is not valid: "(b".'], 'one sentence for each setting');
     m.perch.dispose();
   }
 

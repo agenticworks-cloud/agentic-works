@@ -504,6 +504,15 @@
           "description": "Regular expressions for values the secret check never flags, such as a trace-id or build-id format. A value is let through when one of them matches it in full. An invalid expression is skipped, with a note in the tab. A folder's own .vscode/settings.json decides for the tabs working in it.",
           "scope": "resource"
         },
+        "agents.secretCheck.commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Regular expressions for commands the secret check asks about before an agent runs them, as it does for reading a secret store. The question says which expression matched. An invalid expression is skipped, with a note in the tab.",
+          "scope": "resource"
+        },
         "agents.codebaseIndex.enabled": {
           "type": "boolean",
           "default": false,
