@@ -2,6 +2,7 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createMirror, shortId, fileName, HISTORY_CAP } = require('../src/mirror');
+const { timeLine } = require('../src/frontTime');
 
 const mk = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-mirror-')), '.chirp');
 const local = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).toISOString();
@@ -130,7 +131,7 @@ test('current follows', () => {
   const cur = path.join(dir, 'current.teams');
   const p = m.write(CHAT, [msg('1', 'A', local(2026, 1, 1, 1, 1), 'one')]);
   m.setCurrent(p);
-  assert.strictEqual(fs.readFileSync(cur, 'utf8'), fs.readFileSync(p, 'utf8'));
+  assert.strictEqual(fs.readFileSync(cur, 'utf8').replace(/^# Brought to the front: .*\n/m, ''), fs.readFileSync(p, 'utf8'));
   assert.strictEqual(fs.statSync(cur).mode & 0o777, 0o600);
   m.write(CHAT, [msg('1', 'A', local(2026, 1, 1, 1, 1), 'one'), msg('2', 'A', local(2026, 1, 1, 1, 2), 'two')]);
   assert.ok(fs.readFileSync(cur, 'utf8').includes('two'));
@@ -226,4 +227,75 @@ test('clearAll also removes conversation files from earlier sessions', () => {
   const fresh = createMirror({ dir });   // a later session: it never wrote that file
   fresh.clearAll();
   assert.strictEqual(fs.existsSync(a), false);
+});
+
+// ---- the time line (note 113)
+const T1 = Date.UTC(2026, 11, 2, 22, 3, 5), T2 = Date.UTC(2026, 11, 2, 23, 0, 0);
+const CHANNEL = { kind: 'channel', id: '19:q@thread.tacv2', teamId: 'T', team: 'Product Team', name: 'General' };
+
+test('setCurrent writes the conversation with the time line after its five header lines', () => {
+  const dir = mk(); const m = createMirror({ dir, now: () => T1 });
+  const p = m.write(CHAT, [msg('1', 'A', local(2026, 1, 1, 1, 1), 'one')]);
+  m.setCurrent(p);
+  const own = fs.readFileSync(p, 'utf8').split('\n');
+  assert.deepStrictEqual(fs.readFileSync(path.join(dir, 'current.teams'), 'utf8').split('\n'),
+    [...own.slice(0, 5), timeLine(T1), ...own.slice(5)]);
+});
+
+test('a rewrite of the conversation in front keeps the first time line', () => {
+  const dir = mk(); let t = T1; const m = createMirror({ dir, now: () => t });
+  m.setCurrent(m.write(CHAT, []));
+  t = T2;
+  m.write(CHAT, [msg('2', 'B', local(2026, 1, 1, 1, 2), 'two')]);
+  const cur = fs.readFileSync(path.join(dir, 'current.teams'), 'utf8');
+  assert.ok(cur.includes('two'), 'the text follows');
+  assert.ok(cur.includes(timeLine(T1) + '\n'));
+  assert.ok(!cur.includes(timeLine(T2)));
+});
+
+test('a rewrite of a copy that has no time line keeps none, and the next setCurrent stamps one', () => {
+  const dir = mk(); const m = createMirror({ dir, now: () => T1 });
+  const p = m.write(CHAT, []); m.setCurrent(p);
+  const cur = path.join(dir, 'current.teams');
+  fs.writeFileSync(cur, fs.readFileSync(p, 'utf8'));
+  m.write(CHAT, [msg('2', 'B', local(2026, 1, 1, 1, 2), 'two')]);
+  assert.ok(!fs.readFileSync(cur, 'utf8').includes('Brought to the front'));
+  m.setCurrent(p);
+  assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
+});
+
+test('a write while another conversation is in current.teams leaves the file byte for byte', () => {
+  const dir = mk(); let t = T1;
+  const w1 = createMirror({ dir, now: () => t }), w2 = createMirror({ dir, now: () => t });
+  const p1 = w1.write(CHAT, []); w1.setCurrent(p1);
+  t = T2;
+  w2.setCurrent(w2.write(CHANNEL, []));
+  const before = fs.readFileSync(path.join(dir, 'current.teams'));
+  w1.write(CHAT, [msg('3', 'A', local(2026, 1, 1, 1, 3), 'three')]);
+  assert.ok(fs.readFileSync(path.join(dir, 'current.teams')).equals(before));
+  assert.ok(before.toString().includes(timeLine(T2)));
+});
+
+test('stillOurs finds a chat and a channel with the line present', () => {
+  const dir = mk(); let t = T1; const m = createMirror({ dir, now: () => t });
+  for (const [conv, word] of [[CHAT, 'chat'], [CHANNEL, 'channel']]) {
+    m.setCurrent(m.write(conv, []));
+    t += 1000;
+    m.write(conv, [msg('9', 'A', local(2026, 1, 1, 1, 9), 'fresh ' + word)]);
+    assert.ok(fs.readFileSync(path.join(dir, 'current.teams'), 'utf8').includes('fresh ' + word), word);
+  }
+});
+
+test('dropCurrent deletes the copy, never throws, and a later setCurrent writes it again', () => {
+  const dir = mk(); const m = createMirror({ dir, now: () => T1 });
+  const p = m.write(CHAT, []); m.setCurrent(p);
+  const cur = path.join(dir, 'current.teams');
+  m.dropCurrent();
+  assert.strictEqual(fs.existsSync(cur), false);
+  assert.ok(fs.existsSync(p), 'the conversation file stays');
+  m.dropCurrent();
+  m.write(CHAT, [msg('4', 'A', local(2026, 1, 1, 1, 4), 'four')]);
+  assert.strictEqual(fs.existsSync(cur), false, 'a write does not bring it back');
+  m.setCurrent(p);
+  assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });

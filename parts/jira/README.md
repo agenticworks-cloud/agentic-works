@@ -84,8 +84,11 @@ a search box, a space box, your mentions, your pages and the space's page
 tree. Clicking a page opens it as a tab, where you can read it, edit it
 and comment, for example on `https://example.atlassian.net/wiki/spaces/ENG/pages/12345`.
 
-The page in front is written to `~/.jay/current.confluence`. To let an
-agent use it, add a line like this to your CLAUDE.md:
+The page in front is written to `~/.jay/current.confluence`, with a
+`# Brought to the front:` line saying when; switching jay off in Agentic
+Works deletes it. Agentic Works installs a skill that tells its agents to
+read it; for Cursor's own agent, add a line like this to its rules (or,
+for Claude Code without Agentic Works, to your CLAUDE.md):
 
 ```
 - Confluence: when I say "this page" without a link, read ~/.jay/current.confluence (written by jay); change Confluence only when I say so.
@@ -194,9 +197,12 @@ outside those isn't seen.
 ## The agent hook
 
 Each open ticket is written as plain text to `~/.jay/issues/<KEY>.jira`,
-and `~/.jay/current.jira` is the one most recently in front. To have
-your agent use it, add this line to `~/.claude/CLAUDE.md` (jay never
-writes it):
+and `~/.jay/current.jira` is the one most recently in front, with a
+`# Brought to the front:` line saying when; switching jay off in Agentic
+Works deletes it. Agentic Works installs a skill that tells its agents to
+read it; for Cursor's own agent, add this line to its rules (or, for
+Claude Code without Agentic Works, to `~/.claude/CLAUDE.md`). jay never
+writes those files:
 
 ```
 - Jira: when I say "this ticket", "this issue" or "the epic" without a key, read ~/.jay/current.jira (written by jay); change Jira only when I say so, with the Jira MCP server and the keys in it.
@@ -221,7 +227,7 @@ Everything is under `~/.jay`, with directories mode 700 and files mode
   wrote it and is never shown to another.
 - `issues/*.jira`: one file per open ticket tab (jay's, or an
   Atlassian page jay opened), removed when the tab closes.
-- `current.jira`: the ticket most recently in front.
+- `current.jira`: the ticket most recently in front, with the time it was brought to the front.
 - `seen.json`: when you last looked at each ticket.
 
 Set `jira.agentFiles` to `false` to stop writing `issues/` and

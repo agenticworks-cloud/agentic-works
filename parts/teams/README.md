@@ -126,7 +126,8 @@ so chats never wait on channels:
 
 Each open conversation is written as plain text to `~/.chirp/chats/` or
 `~/.chirp/channels/`, and `~/.chirp/current.teams` is the one most
-recently in front. The files are readable only by you. This lets an
+recently in front (with a `# Brought to the front:` line saying when;
+switching Teams off in Agentic Works deletes it). The files are readable only by you. This lets an
 agent beside chirp know which conversation you mean by "the chat". Set
 `teams.agentFiles` to `false` to turn it off; the files are deleted
 when you do.

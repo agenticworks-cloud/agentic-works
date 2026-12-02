@@ -724,7 +724,7 @@ function activate(context, deps = {}) {
     stopFileCheck();
     // a window closing: the tabs stay, VS Code disposes the panels itself, and the serializer restores them after a reload.
     // Switched off with the window open (Agentic Works): they close, and are kept to open again when jay is switched on.
-    if (switchingOff) { tickets.switchOff(); conf.switchOff(); } else { tickets.windowClosing(); conf.windowClosing(); }
+    if (switchingOff) { tickets.switchOff(); conf.switchOff(); mirror.dropCurrent(); } else { tickets.windowClosing(); conf.windowClosing(); }
     tickets.dispose(); atlassian.dispose(); conf.dispose();
   }
 

@@ -96,6 +96,8 @@ function fakeVscode(opts = {}) {
       dispose() { if (this.disposed) return; this.disposed = true; disposed.fire(); },
       // another tab of its group taken (false) or this one again (true), as VS Code tells it
       _setVisible(v) { this.visible = v; this.active = v; viewState.fire({ webviewPanel: this }); },
+      // this tab made active (true) or another editor (false), on screen all the same, as VS Code tells it
+      _setActive(a) { this.active = a; viewState.fire({ webviewPanel: this }); },
       onDidDispose: disposed.event, onDidChangeViewState: viewState.event,
     };
   }

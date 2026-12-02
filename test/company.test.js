@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { companyFile, readCompany } = require('../src/company');
+const { companyFile, readCompany, OWN_SKILL_IDS } = require('../src/company');
 
 const EXAMPLE = { name: 'Example Co',
   gateway: { name: 'Example Gateway', baseUrls: ['https://ai.example.com/llm-api', 'https://public.example.com/llm-api'],
@@ -354,6 +354,23 @@ invalid({ ...clone(EXAMPLE), title: 3 }, 'title');
 invalid({ ...clone(EXAMPLE), steps: [] }, 'steps');
 invalid({ ...clone(EXAMPLE), steps: { gateway: '' } }, 'steps.gateway');
 invalid({ ...clone(EXAMPLE), steps: { tools: 5 } }, 'steps.tools');
+
+// a skill with the id of one of Agentic Works' own is dropped with a note; the file stays valid
+{
+  const own = "is one of Agentic Works' own skills; it is ignored";
+  const r = read({ name: 'T', skills: [{ id: 'agentic-works-items', source: 'x' }, { id: 'acme-skill', source: 'skills/acme' }] });
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
+  assert.deepStrictEqual(r.company.skills.map((s) => s.id), ['acme-skill']);
+  assert.deepStrictEqual(r.notes, [`skills[0].id: agentic-works-items ${own}`]);
+  const twice = read({ name: 'T', skills: [{ id: 'agentic-works-items', source: 'x' }, { id: 'agentic-works-items', source: 'y' }] });
+  assert.strictEqual(twice.ok, true, JSON.stringify(twice));
+  assert.deepStrictEqual(twice.company.skills, []);
+  assert.deepStrictEqual(twice.notes, [`skills[0].id: agentic-works-items ${own}`, `skills[1].id: agentic-works-items ${own}`]);
+  assert.strictEqual(read({ name: 'T', skills: [{ id: 'agentic-works-items', source: 'x' }, { id: 'Acme', source: 'y' }] }).ok, false);
+  const skillsDir = path.join(__dirname, '..', 'skills');
+  const shipped = fs.readdirSync(skillsDir).filter((d) => fs.existsSync(path.join(skillsDir, d, 'SKILL.md'))).sort();
+  assert.deepStrictEqual(OWN_SKILL_IDS, shipped);
+}
 
 // the two copies are identical
 const root = path.join(__dirname, '..');

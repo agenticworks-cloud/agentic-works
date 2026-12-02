@@ -82,6 +82,7 @@ async function wiki(world, p, u, ok) {
   if (/^\/api\/v2\/spaces\/\d+\/pages$/.test(p)) return ok({ results: world.rootPages || [{ id: '1001', title: 'Demo Home' }], _links: {} });
   const m = /^\/api\/v2\/(?:pages|folders)\/(\d+)\/direct-children$/.exec(p);
   if (m) return ok({ results: (world.childPages || {})[m[1]] || [], _links: {} });
+  if (world.wikiPages && world.wikiPages[p]) return ok(world.wikiPages[p]);   // a page's own endpoints, when a test has them
   if (p === '/rest/api/search') {
     const cql = u.searchParams.get('cql');
     const all = (/^mention = currentUser\(\)/.test(cql) ? world.mentionHits : /^creator = currentUser\(\)/.test(cql) ? world.myPages : /^siteSearch ~ /.test(cql) ? world.confSearch : /^id in recentlyViewedContent\(10\) AND type = page$/.test(cql) ? world.recentPages : null) || [];
@@ -1328,6 +1329,45 @@ test('tabs come back after off/on', async () => {
   assert.ok(h2.fetch.calls.some((c) => c.url.includes('/wiki/api/v2/pages/1001')), 'the page tab loads its page');
 });
 
+const WIKI_PAGE = { wikiPages: {
+  '/api/v2/pages/1001': { id: '1001', spaceId: '2001', title: 'Demo Home', status: 'current', authorId: 'acc-ann', createdAt: '2026-11-01T10:00:00.000Z',
+    version: { number: 3, authorId: 'acc-ann', createdAt: '2026-11-01T10:00:00.000Z' }, body: { atlas_doc_format: { value: JSON.stringify({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello' }] }] }) } },
+    _links: { webui: '/spaces/DEMO/pages/1001/Demo+Home' } },
+  '/api/v2/pages/1001/ancestors': { results: [] }, '/api/v2/pages/1001/properties': { results: [] },
+  '/api/v2/pages/1001/footer-comments': { results: [], _links: {} }, '/api/v2/pages/1001/inline-comments': { results: [], _links: {} },
+  '/api/v2/spaces/2001': DEMO_SPACE } };
+
+test('switched off, current.jira and current.confluence go and stay gone; a window closing keeps them', async () => {
+  const ws = memento();
+  const h = start({ confluence: true, ws, restoreGraceMs: 20, world: WIKI_PAGE }); await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  for (const p of ui.panels) p.webview._receive({ type: 'ready' });
+  await settle(150);
+  const jira = path.join(h.jayDir, 'current.jira'), conf = path.join(h.jayDir, 'current.confluence');
+  assert.deepStrictEqual([fs.existsSync(jira), fs.existsSync(conf)], [true, true], 'both copies exist before switching off');
+  assert.match(fs.readFileSync(jira, 'utf8'), /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+  assert.match(fs.readFileSync(conf, 'utf8'), /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate(); running.length = 0;
+  await settle(80);
+  assert.ok(ui.panels.every((p) => p.disposed));
+  assert.strictEqual(fs.existsSync(jira), false, 'no tab brought another ticket to the front afterwards');
+  assert.strictEqual(fs.existsSync(conf), false, 'no tab brought another page to the front afterwards');
+
+  const h2 = start({ confluence: true, restoreGraceMs: 20, world: WIKI_PAGE }); await settle();
+  h2.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  for (const p of ui.panels.filter((x) => !x.disposed)) p.webview._receive({ type: 'ready' });
+  await settle();
+  ext.deactivate(); running.length = 0;                       // the window closing
+  for (const p of ui.panels) p.dispose();
+  await settle(80);
+  assert.ok(fs.existsSync(path.join(h2.jayDir, 'current.jira')), 'a window closing keeps current.jira');
+  assert.ok(fs.existsSync(path.join(h2.jayDir, 'current.confluence')), 'and current.confluence');
+});
+
 // Sean, 2026-12-01: "let's fix the icon for jira editor tab. show the 2 arrow icon that we built, leave confluence
 // page's icon as it is"
 test("a ticket tab shows the Activity Bar's two chevrons, made or restored; a Confluence page tab keeps VS Code's", async () => {
@@ -1567,6 +1607,59 @@ test('ticketView: closing the tracked Atlassian tab removes its file', async () 
   // no longer tracked: a new "react" tab with that title is ignored until it is clicked again
   ui.openTab({ label: 'DEMO-1', viewType: ATL_TYPE }); await settle();
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), null);
+});
+
+// current.jira from the Atlassian view (root note 113, from the final review): the click's own load, or a load of the
+// ticket in the active editor, in a focused window; one on screen in another group is fetched again but keeps its time
+test('ticketView: a ticket on screen in another group, a code file the active editor: the tab poll fetches it again and current.jira keeps its time; as the active editor, it is stamped again', async (tt) => {
+  const { timeLine, timeLineOf } = require('../src/frontTime');
+  const real = Date.now; const at = { t: Date.parse('2027-01-15T12:00:00Z') };   // the time current.jira is stamped with
+  Date.now = () => at.t;
+  tt.after(() => { Date.now = real; });
+  const h = start({ config: { 'jira.ticketView': 'atlassian' } });
+  const tabs = atlassian();
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  const current = () => fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8');
+  const first = current();
+  assert.strictEqual(timeLineOf(first), timeLine(at.t));
+  // a second group, made the active one with a code file: DEMO-1's page stays on screen in the first
+  const tg = vscode.window.tabGroups; const main = tg.activeTabGroup;
+  const side = { viewColumn: 2, isActive: true, tabs: [], activeTab: null };
+  tg.all.push(side); main.isActive = false; tg.activeTabGroup = side;
+  tt.after(() => { tg.all.splice(tg.all.indexOf(side), 1); tg.activeTabGroup = main; main.isActive = true; });
+  ui.setActiveTab({ uri: vscode.Uri.file('/work/a.js') }); await settle();
+  assert.strictEqual(await ui.commands['jay.activeIssueFile'](), path.join(h.jayDir, 'issues', 'DEMO-1.jira'), 'still the ticket on screen');
+  const gets = () => h.fetch.calls.filter((c) => /\/issue\/DEMO-1(\?|$)/.test(c.url)).length;
+  const before = gets();
+  h.clock.t += 31000; at.t += 31000;
+  h.api.pollers[1].kick(); await settle();
+  assert.strictEqual(gets(), before + 1, 'the tab poll fetched it again');
+  assert.strictEqual(current(), first, 'current.jira byte for byte');
+  // its group active again, DEMO-1 the active editor: the tab poll's load stamps it again
+  side.isActive = false; main.isActive = true; tg.activeTabGroup = main;
+  ui.activateTab(tabs['DEMO-1']); await settle();
+  h.clock.t += 31000; at.t += 31000;
+  h.api.pollers[1].kick(); await settle();
+  assert.strictEqual(gets(), before + 2);
+  assert.strictEqual(timeLineOf(current()), timeLine(at.t), 'stamped with the later time');
+});
+
+test('ticketView: a load still running when jay is switched off writes no current.jira, marks nothing seen and tells Perch nothing', async () => {
+  const h = start({ config: { 'jira.ticketView': 'atlassian' } });
+  atlassian();
+  await settle();
+  const held = gate(); h.world.hold = { '/rest/api/3/issue/DEMO-1': held.p };
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  assert.ok(h.fetch.calls.some((c) => new URL(c.url).pathname === '/rest/api/3/issue/DEMO-1'), 'the click\'s load waits on Jira');
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate();   // switched off: current.jira deleted, the Atlassian view disposed
+  const told = ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
+  held.release(); await settle();
+  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')), 'the ticket\'s own file may stay (Decided 3)');
+  assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')), 'no current.jira');
+  assert.strictEqual(seenAt(h, 'DEMO-1'), null, 'nothing marked seen');
+  assert.strictEqual(ui.executed.filter((c) => c[0] === 'perch.frontChanged').length, told, 'Perch not told');
 });
 
 // ---- commands for other extensions (perch): jay.openTicket, jay.projectKeys

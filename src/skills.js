@@ -1,11 +1,13 @@
 'use strict';
-// Skills: the company file's agent skills (company.skills), each a folder holding SKILL.md, copied to Claude Code's
+// Skills: agent skills, each a folder holding SKILL.md, copied to Claude Code's
 // skills folder (~/.claude/skills/<id>/) and the one Codex reads (~/.agents/skills/<id>/). What Agentic Works copied is
 // recorded in ~/.config/agentic-works/skills.json (each file's SHA-256 and whether it is executable), so a later pass can tell
 // its own copy from one the user edited: it replaces or removes only a copy still as it left it. A copy that already
 // matches the source is Agentic Works' whatever the record says (a pass cut short, or another window's). A skill dropped from
 // the company file is removed. A folder of the same name that Agentic Works never wrote is the user's and is never touched.
 // One pass at a time across windows: a lock file beside the record.
+// The pass serves two kinds, each with a record of its own (and so its own lock): the company file's skills
+// (company.skills, RECORD) and Agentic Works' own, from its skills/ folder (ownSkills, OWN_RECORD).
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -13,6 +15,7 @@ const path = require('node:path');
 
 const TARGETS = ['.claude/skills', '.agents/skills'];
 const RECORD = '.config/agentic-works/skills.json';
+const OWN_RECORD = '.config/agentic-works/own-skills.json';
 const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;   // as company.js checks it
 const MAX_ENTRIES = 200;
 const MAX_BYTES = 1024 * 1024;
@@ -117,13 +120,23 @@ function lock(file) {
   return false;
 }
 
+// Agentic Works' own skills: each folder under <root>/skills/ named with a valid id and holding a SKILL.md, sorted by
+// id. A folder with another name isn't one: the record would drop it, and its copies would never be touched again.
+function ownSkills(root) {
+  const dir = path.join(root, 'skills');
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) { return []; }
+  return names.sort().filter((id) => ID.test(id) && exists(path.join(dir, id, 'SKILL.md'))).map((id) => ({ id, source: path.join(dir, id) }));
+}
+
 /**
  * One pass: every skill in `skills` copied where it isn't yet or is out of date, every recorded one no longer listed
  * removed. Returns { installed, updated, removed, kept } (lines "<id> in ~/<folder>"), or { busy: true } while another
- * window's pass runs; logs each change and each copy left alone.
+ * window's pass runs; logs each change and each copy left alone. `record` (from `home`) is this kind's record, and
+ * `gone` reads after "is" for a skill no longer listed.
  */
-function syncSkills(skills, { home = os.homedir(), log = () => {} } = {}) {
-  const recordFile = path.join(home, RECORD);
+function syncSkills(skills, { home = os.homedir(), log = () => {}, record: recordPath = RECORD, gone = 'no longer in the company file' } = {}) {
+  const recordFile = path.join(home, recordPath);
   const out = { installed: [], updated: [], removed: [], kept: [] };
   if (!skills.length && !exists(recordFile)) return out;   // nothing to do, and nothing written
   fs.mkdirSync(path.dirname(recordFile), { recursive: true, mode: 0o700 });
@@ -185,14 +198,14 @@ function syncSkills(skills, { home = os.homedir(), log = () => {} } = {}) {
           try {
             fs.rmSync(dir, { recursive: true, force: true });
             out.removed.push(at);
-            log(`Skills: ${at} removed (no longer in the company file)`);
+            log(`Skills: ${at} removed (${gone})`);
           } catch (e) {
             log(`Skills: ${at} couldn't be removed: ${e.message}`);
             continue;   // kept in the record: tried again next pass
           }
         } else if (now !== null) {
           out.kept.push(at);
-          log(`Skills: ${at} is no longer in the company file but was edited; left as it is`);
+          log(`Skills: ${at} is ${gone} but was edited; left as it is`);
         }
         delete targets[t];
         save();
@@ -205,4 +218,4 @@ function syncSkills(skills, { home = os.homedir(), log = () => {} } = {}) {
   }
 }
 
-module.exports = { syncSkills, TARGETS, RECORD };
+module.exports = { syncSkills, ownSkills, TARGETS, RECORD, OWN_RECORD };

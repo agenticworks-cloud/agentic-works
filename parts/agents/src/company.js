@@ -394,7 +394,7 @@ function validate(data, home, notes = [], dir = home) {
     const seen = new Set();
     company.mcpServers = data.mcpServers.map((s, i) => server(s, i, seen, home, notes));
   }
-  if (data.skills !== undefined) company.skills = skills(data.skills, home, dir);
+  if (data.skills !== undefined) company.skills = skills(data.skills, home, dir, notes);
   return company;
 }
 
@@ -402,18 +402,23 @@ function validate(data, home, notes = [], dir = home) {
 // to ~/.claude/skills/<id>/ and ~/.agents/skills/<id>/. The id is the skill's name (Agent Skills: lowercase letters,
 // digits and single hyphens, at most 64); source is a folder, ~ expanded, a relative one from the company file's folder.
 const SKILL_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-function skills(v, home, dir) {
+// The ids of Agentic Works' own skills (its skills/ folder, copied by src/skills.js): a company entry with one is dropped, with a note.
+const OWN_SKILL_IDS = ['agentic-works-items'];
+function skills(v, home, dir, notes) {
   if (!Array.isArray(v)) throw new Invalid('skills', 'must be an array');
   const seen = new Set();
-  return v.map((k, i) => {
+  const out = [];
+  v.forEach((k, i) => {
     const at = `skills[${i}]`;
     if (!isObject(k)) throw new Invalid(at, 'must be an object');
     if (!isString(k.id) || !SKILL_ID.test(k.id) || k.id.length > 64) throw new Invalid(`${at}.id`, 'must be lowercase letters, digits and single hyphens, at most 64');
+    if (OWN_SKILL_IDS.includes(k.id)) { notes.push(`${at}.id: ${k.id} is one of Agentic Works' own skills; it is ignored`); return; }
     if (seen.has(k.id)) throw new Invalid(`${at}.id`, `${k.id} appears twice`);
     seen.add(k.id);
     if (!isString(k.source) || !k.source) throw new Invalid(`${at}.source`, 'must be a non-empty string');
-    return { id: k.id, source: path.resolve(dir, expand(k.source, home)) };
+    out.push({ id: k.id, source: path.resolve(dir, expand(k.source, home)) });
   });
+  return out;
 }
 
 function readCompany(file, { home = os.homedir() } = {}) {
@@ -455,4 +460,4 @@ function companyEmailEnv(company, value) {
   return v && company.email.env ? { [company.email.env]: v } : {};
 }
 
-module.exports = { companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY };
+module.exports = { companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY, OWN_SKILL_IDS };

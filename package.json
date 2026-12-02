@@ -18,7 +18,7 @@
     "Chat"
   ],
   "scripts": {
-    "vscode:uninstall": "node ./parts/agents/src/secretHookInstall.js --uninstall"
+    "vscode:uninstall": "node ./src/uninstall.js"
   },
   "main": "./src/extension.js",
   "activationEvents": [

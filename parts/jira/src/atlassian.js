@@ -42,6 +42,7 @@ function createAtlassianView(o) {
   let broken = false;
   let toldLost = false;            // that notice, once per window session
   const watches = new Map();       // key -> { timer, tab, loaded: Promise<boolean> }
+  let disposed = false;            // switched off, or the window closing: a load still running then does nothing more
 
   const groups = () => (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
   const allTabs = () => groups().flatMap((g) => g.tabs || []);
@@ -57,10 +58,17 @@ function createAtlassianView(o) {
     tickets.open(key);
   }
 
-  /** Fetches and mirrors key; on a click (or in front, focused) marks it seen and makes it current.jira. Throws if it can't be read. */
+  /**
+   * Fetches and mirrors key; on a click (or in front, focused) marks it seen. In a focused window, the click's own load, or
+   * a load of the ticket in the active editor, makes it current.jira: one only on screen in another group is fetched again
+   * but keeps its time (root note 113). Throws if it can't be read.
+   */
   async function load(key, clicked) {
     const g0 = gen;
     const { file } = await tickets.loadAndMirror(key);
+    // switched off meanwhile: no copy, nothing seen, no word to Perch; the ticket's own file stays, as switching off keeps
+    // the items' own files (root note 113)
+    if (disposed) return;
     if (g0 !== gen) { mirror.closed(key); return; }
     // closed while loading, with no jay tab for it: the file goes, as at the close
     if (!tracked.has(key) && !tickets.has(key)) { mirror.closed(key); return; }
@@ -69,7 +77,7 @@ function createAtlassianView(o) {
     const inFront = clicked || (front === key && showing(key));
     if (!inFront) return;
     if (clicked || o.isFocused()) o.markSeen(key);
-    if (file && o.isFocused()) mirror.setCurrent(file);
+    if (file && o.isFocused() && (clicked || trackedKeyOf(activeTab()) === key)) mirror.setCurrent(file);
   }
 
   function refreshIfDue(key) {
@@ -193,7 +201,7 @@ function createAtlassianView(o) {
     clear() { gen++; tracked.clear(); shown.clear(); fetchedAt.clear(); front = null; for (const k of [...watches.keys()]) unwatch(k); },
     /** jay.useAtlassianView: Sean signed in again in the Atlassian extension; clicks go to its page again. */
     useAgain() { broken = false; },
-    dispose() { for (const s of subs) s.dispose(); for (const k of [...watches.keys()]) unwatch(k); },
+    dispose() { disposed = true; for (const s of subs) s.dispose(); for (const k of [...watches.keys()]) unwatch(k); },
   };
 }
 

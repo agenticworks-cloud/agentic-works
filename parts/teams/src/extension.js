@@ -625,7 +625,7 @@ function activate(context, deps = {}) {
     try { await guarded(pollChats)(); } catch (_) { /* shown as a status; the poller backs off */ }
   }
   function dispose() {
-    if (switchingOff) saved.switchOff(() => conversations.closeAll()); else saved.windowClosing();
+    if (switchingOff) { saved.switchOff(() => conversations.closeAll()); mirror.dropCurrent(); } else saved.windowClosing();
     saved.dispose();
     for (const p of pollers) p.stop(); stopWatching();
     setSignedIn(false);

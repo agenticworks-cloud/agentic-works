@@ -986,6 +986,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agentic Works', record or not, so a pass cut short or another window's loses nothing; the record is saved after each
     change, and a lock file (taken over after a minute) keeps windows from running passes at once. A source with a
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
+  - *Agentic Works' own skills* ([note 113](113-agent-instructions.md)): the same pass copies each folder of the
+    extension's own `skills/` (`ownSkills`, today `agentic-works-items`) to the same two places, at every start, with a
+    company file or without one; a folder whose name isn't a valid id isn't copied, as its record would drop it. Its
+    record is `~/.config/agentic-works/own-skills.json`, with a lock of its own beside it, so the two kinds never touch
+    each other's copies. An edited copy, or a folder of that name Agentic Works never wrote, is left as for the
+    company's; a skill no longer shipped is removed.
+    A company skill with the id of one of them is dropped with a note (`OWN_SKILL_IDS` in `src/company.js`), and the
+    company file stays valid.
   - *Tests:* under the test harness (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`, set by `test/vscodeStub.js` and `make
     test`) a start runs no pass unless the test gives one (`activate(base, { syncSkills })`). Before, every start in
     the tests ran the real one on the home with the test's company file, which lists no skills: a `make test` on
@@ -1494,7 +1502,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
   part's `perch.openItemChat`.
-- **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 designed, for Sean to approve**
+- **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 built on works2, not yet merged
+  or released**
   *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note 113](113-agent-instructions.md)
   lists what Claude and Codex read on Sean's desktop, who put each one there, and whether Agentic Works, the company
   layer or the user should ship it. In short: the Jira and Confluence lines in `~/.claude/CLAUDE.md` and the
@@ -1502,8 +1511,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   day; Codex reads none of the lines; the company's Teams skill already comes through the company file. The
   recommendation: Agentic Works ships the three lines as a skill of its own, through its skills pass, so Claude and
   Codex both get them. Its design, with PRs and commits too, is agreed with Sean in what it's for, what it covers, how
-  the agent behaves and what switching a part off does (it deletes the part's copies); the builder's calls wait for
-  his approval, and nothing is built.
+  the agent behaves and what switching a part off does (it deletes the part's copies). Sean approved it, with
+  uninstalling removing the skill and the copies too. It is built on works2, with its acceptance round still to run;
+  see [note 113](113-agent-instructions.md#built).
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

@@ -4,6 +4,7 @@
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
 const { htmlToText } = require('./html');
 const { quoteOf } = require('./quotes');
+const { timeLine, timeLineOf, withTime } = require('./frontTime');
 
 const HISTORY_CAP = 300;
 const SHORT_ID_LEN = 6;
@@ -56,8 +57,9 @@ function formatChannel(conv, posts) {
   return head.join('\n') + '\n' + (body.length ? '\n' + body.join('\n\n') + '\n' : '');
 }
 
-/** @param enabled() whether files are written at all (setting teams.agentFiles) */
-function createMirror({ dir, enabled = () => true }) {
+/** @param enabled() whether files are written at all (setting teams.agentFiles)
+ *  @param now() the time for current.teams's time line (when its conversation was brought to the front) */
+function createMirror({ dir, enabled = () => true, now = Date.now }) {
   const entries = new Map();   // conversation id -> { path, open }
   let current = null;
 
@@ -82,25 +84,31 @@ function createMirror({ dir, enabled = () => true }) {
     if (!e) { e = { path: desired, open: true }; entries.set(conv.id, e); }
     e.open = true;
     atomic(e.path, conv.kind === 'channel' ? formatChannel(conv, items) : formatChat(conv, items));
-    if (current === e.path && stillOurs(conv)) setCurrent(e.path);
+    if (current === e.path) {
+      // current.teams is rewritten only while it still shows this conversation (another window may have taken it since),
+      // and keeps the time line it has: the conversation was brought to the front then, not now
+      let was = null; try { was = fs.readFileSync(path.join(dir, 'current.teams'), 'utf8'); } catch (_) { /* none */ }
+      if (was === null || shows(was, conv)) atomic(path.join(dir, 'current.teams'), withTime(fs.readFileSync(e.path, 'utf8'), timeLineOf(was || '')));
+    }
     return e.path;
   }
 
-  /** Whether current.teams still shows this conversation: another window may have taken it since. */
-  function stillOurs(conv) {
-    let head = '';
-    try { head = fs.readFileSync(path.join(dir, 'current.teams'), 'utf8').split('\n', 4).join('\n'); } catch (_) { return true; }
-    return head.includes(`# ${conv.kind === 'channel' ? 'channel' : 'chat'} id: ${conv.id}\n`);
+  /** Whether the copy's text is this conversation's. */
+  function shows(text, conv) {
+    return text.split('\n', 4).join('\n').includes(`# ${conv.kind === 'channel' ? 'channel' : 'chat'} id: ${conv.id}\n`);
   }
 
+  /** The conversation's file becomes current.teams, with the time line of now: it was just brought to the front. */
   function setCurrent(file) {
     if (!file || !enabled()) return;
     current = file;
-    atomic(path.join(dir, 'current.teams'), fs.readFileSync(file, 'utf8'));
+    atomic(path.join(dir, 'current.teams'), withTime(fs.readFileSync(file, 'utf8'), timeLine(now())));
   }
 
   return {
     write, setCurrent,
+    /** Deletes current.teams (Teams switched off) and forgets which conversation was in front. Never throws. */
+    dropCurrent() { current = null; try { fs.unlinkSync(path.join(dir, 'current.teams')); } catch (_) { /* none */ } },
     closed(convId) { const e = entries.get(convId); if (e) e.open = false; },
     pathFor(convId) { const e = enabled() && entries.get(convId); return e ? e.path : null; },
     /** Deletes every file this mirror wrote, and current.teams (signing out). Other files in the directory stay. */
