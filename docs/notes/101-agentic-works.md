@@ -1094,7 +1094,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     installer puts the file next to its company file.
   - *Where it shows:* the Agents part, wherever the kind's badge is (the New Claude Tab buttons, the + menu, the
     footer, the tab strip), as a mask of the light file tinted with the theme's text colour (a vendor's glyph keeps
-    its own tint); the editor tabs and the past-sessions list get the light and dark files as they are.
+    its own tint); the editor tabs and the past-sessions list get the light and dark files as they are. A Claude
+    tab's editor tab and strip badge show it only while the tab is on the gateway (works2, "The company's mark on a
+    Claude tab only on the gateway", below).
 - **The company's mark on the AI activity bar — Built (1.1.21)** *(Sean, 2026-11-29: "for
   [his company's] installer, can we change the perch icon on activity bar to [his company's] icon?")*.
   - *The file:* `icons.ai`, beside `claude` and `codex`: one file or `{ light, dark }`, an `.svg` only, since it is
@@ -1186,6 +1188,39 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the pause went *(Sean, 2026-12-01: "the icon stay too long, making it harder to [tell] from static ones, as soon as
     the draw is complete, start fading away")*: the fade starts as the second letter ends, about 4 seconds a round. That
     too is the company's file.
+- **The company's mark on a Claude tab only on the gateway; Claude's splash breathes — Built (works2, not yet
+  released)** *(Sean, 2026-12-01: "atm, it always shows [company's] mark icon on the chat tabs as long as they are on
+  claude. can we show claude icon if the mode is on sub or api? show the [company's] icon only on gw mode. and can we do
+  claude icon animated as well")*. A Claude tab shows the company's mark (`icons.claude`), and its drawing while it
+  works, only while the tab is on the gateway. On its subscription, on API / Bedrock, or following the window's setting
+  (never the gateway), it shows Claude's own icon: still while it waits *(Sean: "for a tab that's not busy and on sub
+  or api mode, it should show s[t]atic claude icon")*, breathing while it works. Codex tabs are as they were.
+  - *Where:* the editor tab's icon, and the tab's badge in the sidebar's tab strip, which follows the route but doesn't
+    move. Every other Claude badge keeps the company's mark: the New Claude Tab buttons, the + menu, the footer and the
+    past-sessions list *(my call: they stand for Claude in the window, not for one tab's route)*.
+  - *A switch shows at once:* putting a tab on or off the gateway in its footer changes its icon right away, even
+    mid-turn, when its process only moves after the turn *(my call: the icon shows the choice, as the footer does)*.
+  - *The breathing* *(Sean, first: "the splash(claude) changing, show me the animation first"; of four mockups, the
+    rays breathing, the rays in turn, the terminal's spinner and the splash turning, he picked "A", the first)*: each
+    ray pulls in toward the middle, to 45% of its length, and back out, each at its own time (rounds of 1.4 to 1.9
+    seconds, their starts spread by the golden ratio), while the middle stays put. It is made as a tab starts working,
+    from the installed Claude Code extension's icon (its activity bar `.svg`), so Agentic Works ships nothing of
+    Claude's (`parts/agents/src/splashIcon.js`). The icon's one outline is split into rays: a tip is at least 60% as far
+    out as the farthest point, two tips are one ray's unless the outline between them comes in to under 70% of the
+    shorter, and a splash has five rays or more. The middle, inside the valleys between the rays, is drawn still; each
+    ray is the outline clipped to it and squeezed toward its base, along the way it points.
+  - *In step:* the file is named after what is in it, in the Agents part's storage (`working-icons`), so every
+    working Claude tab in a window shows the one file and VS Code runs one animation for it. The tabs breathe in step,
+    and a tab that starts working joins in *(my call: unlike the company's drawing, the breathing has no first letter
+    to start from)*. Other windows show the same file, each running its own animation. The file stays: one for each
+    icon Claude Code has had.
+  - *When it can't:* Claude Code isn't installed, or its icon isn't one outline making a splash of rays (a stroke, a
+    transform, a style of its own, fewer than five rays): a working tab spins, as before, and the log says why, once.
+    Without Claude Code, a tab off the gateway shows its letter in the tab strip and no icon on its editor tab, never
+    the company's mark *(my call)*.
+  - *Checked:* from Claude Code 2.1.332's icon the splash has 12 rays, and in headless Chromium it breathes without a
+    seam, as an image and as a CSS background (as VS Code shows a tab's icon), the two in step; it looks as mockup A
+    did. Not yet seen on a VS Code tab.
 - **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's

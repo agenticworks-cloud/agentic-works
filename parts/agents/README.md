@@ -147,13 +147,19 @@ file. The tab row is the first line: there is no container icon row and no
 view title above it, because those belong to VS Code's sidebars and an
 extension cannot remove them. Tabs carry the vendor's icon, can be dragged,
 split, and reordered, and open beside your editor. The **+** in the editor
-title bar opens a new one. A working tab's icon turns into VS Code's
-spinner until the turn ends; a tab showing a company's mark shows that mark
-being drawn instead, when the company file has a drawing of it
-(`icons.working`). A tab waiting on a permission prompt or a question while
-hidden starts with `●`. A prompt Claude Code takes back, its turn stopped
-while the prompt was open, no longer counts as waiting. Closing the editor
-tab closes the session.
+title bar opens a new one. A Claude tab shows a company's mark
+(`icons.claude`) only while it is on the gateway; on its subscription or
+API it shows Claude's own icon, as does its badge in the sidebar's tab
+strip, and a switch in its footer shows at once. A working tab's icon turns
+into VS Code's spinner until the turn ends; a tab showing a company's mark
+shows that mark being drawn instead, when the company file has a drawing of
+it (`icons.working`), and a tab showing Claude's own shows Claude's splash
+breathing, each ray pulling in and out at its own time, made from the
+installed Claude Code's icon (`src/splashIcon.js`; the spinner without
+Claude Code, or when its icon isn't a splash of rays). A tab waiting on a
+permission prompt or a question while hidden starts with `●`. A prompt
+Claude Code takes back, its turn stopped while the prompt was open, no
+longer counts as waiting. Closing the editor tab closes the session.
 
 **`sidebar`**: sessions are tabs inside the AI view, under the Perch
 icon in the activity bar.

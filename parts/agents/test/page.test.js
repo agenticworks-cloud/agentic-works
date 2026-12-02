@@ -1004,6 +1004,34 @@ window.close();
   p3.w.close();
 }
 
+// ---- a company's mark in place of Claude's shows on a Claude tab only while the tab is on the gateway (Sean,
+// 2026-12-01: "show the [company's] icon only on gw mode"): in the tab strip, a tab off it shows Claude's own, its glyph (in its
+// orange), else its image, else its letter; a tab's badge follows it on and off the gateway; every other badge keeps
+// the mark
+{
+  const MARK = 'vscode-resource://host/mark.svg', FG = 'var(--vscode-foreground)';
+  const pm = page({ claude: { glyph: MARK, tint: FG, vendor: { glyph: ICONS.claude.glyph, image: ICONS.claude.image } }, codex: ICONS.codex });
+  const css = [...pm.d.querySelectorAll('style')].map((x) => x.textContent).join('\n');
+  assert(/\.k\.glyph\.claude \{[^}]*mark\.svg[^}]*background-color: var\(--vscode-foreground\)/.test(css), 'the mark, in the theme\'s text colour');
+  assert(/\.k\.glyph\.claude\.vendor \{[^}]*claude\.svg[^}]*background-color: #D97757/.test(css), 'Claude\'s own glyph, in its orange');
+  const strip = (tabs) => { pm.host({ type: 'tabs', tabs: tabs.map(([id, kind, gateway]) => tab({ id, kind, title: id, gateway })), active: tabs[0][0] }); return pm.$$('.tab .k').map((k) => k.className); };
+  assert.deepStrictEqual(strip([['g', 'claude', true], ['s', 'claude', false], ['x', 'codex', false]]), ['k glyph claude', 'k glyph claude vendor', 'k glyph codex'],
+    'on the gateway, the mark; off it, Claude\'s own; Codex, its own');
+  assert.deepStrictEqual(strip([['g', 'claude', true], ['s', 'claude', true]]), ['k glyph claude', 'k glyph claude'], 'put on the gateway: the mark');
+  assert.deepStrictEqual(strip([['g', 'claude', false], ['s', 'claude', true]]), ['k glyph claude vendor', 'k glyph claude'], 'and taken off it: Claude\'s own');
+  assert.deepStrictEqual(pm.$$('#empty .k').map((k) => k.className), ['k glyph claude', 'k glyph codex'], 'a new tab\'s buttons keep the mark');
+  pm.w.close();
+  // Claude Code with only its image: the image; no Claude Code: the letter, not the mark
+  const pi = page({ claude: { glyph: MARK, tint: FG, vendor: { image: ICONS.claude.image } }, codex: ICONS.codex });
+  pi.host({ type: 'tabs', tabs: [tab({ id: 's', kind: 'claude', title: 's' })], active: 's' });
+  assert.deepStrictEqual(pi.$$('.tab .k').map((k) => [k.tagName, k.getAttribute('src')]), [['IMG', ICONS.claude.image]]);
+  pi.w.close();
+  const pn = page({ claude: { glyph: MARK, tint: FG, vendor: {} }, codex: ICONS.codex });
+  pn.host({ type: 'tabs', tabs: [tab({ id: 's', kind: 'claude', title: 's' }), tab({ id: 'g', kind: 'claude', title: 'g', gateway: true })], active: 's' });
+  assert.deepStrictEqual(pn.$$('.tab .k').map((k) => [k.className, k.textContent]), [['k claude', 'C'], ['k glyph claude', '']]);
+  pn.w.close();
+}
+
 // ---- a double-click on a tab's name asks the host to rename it; it does not switch tabs or close anything
 {
   const p3 = page(ICONS); p3.out.length = 0;

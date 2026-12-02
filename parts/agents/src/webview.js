@@ -15,10 +15,17 @@ function cssUrl(v) { return String(v).replace(/[^A-Za-z0-9:/._~?#@!$&*+,;=%-]/g,
 
 function getHtml({ nonce, cspSource, icons = {} }) {
   const kinds = Object.keys(LETTER);
-  const glyphCss = kinds.filter((k) => icons[k] && icons[k].glyph).map((k) =>
-    `  .k.glyph.${k} { -webkit-mask: url("${cssUrl(icons[k].glyph)}") center / contain no-repeat; mask: url("${cssUrl(icons[k].glyph)}") center / contain no-repeat; background-color: ${icons[k].tint || TINT[k]}; }`).join('\n');
-  // what the page script needs: which kinds have a glyph rule, and the image URI to fall back to
-  const forPage = {}; for (const k of kinds) if (icons[k]) forPage[k] = { glyph: !!icons[k].glyph, image: icons[k].image || '' };
+  const maskCss = (sel, glyph, tint) => `  ${sel} { -webkit-mask: url("${cssUrl(glyph)}") center / contain no-repeat; mask: url("${cssUrl(glyph)}") center / contain no-repeat; background-color: ${tint}; }`;
+  // a kind's glyph; where the company's mark is in its place, the vendor's own beside it (.vendor), for a Claude tab off
+  // the gateway (note 101)
+  const glyphCss = [...kinds.filter((k) => icons[k] && icons[k].glyph).map((k) => maskCss(`.k.glyph.${k}`, icons[k].glyph, icons[k].tint || TINT[k])),
+    ...kinds.filter((k) => icons[k] && icons[k].vendor && icons[k].vendor.glyph).map((k) => maskCss(`.k.glyph.${k}.vendor`, icons[k].vendor.glyph, TINT[k]))].join('\n');
+  // what the page script needs: which kinds have a glyph rule, and the image URI to fall back to; the vendor's own too
+  const forPage = {};
+  for (const k of kinds) if (icons[k]) {
+    const v = icons[k].vendor;
+    forPage[k] = { glyph: !!icons[k].glyph, image: icons[k].image || '', ...(v ? { vendor: { glyph: !!v.glyph, image: v.image || '' } } : {}) };
+  }
   // static badge for markup written in this template; the script builds the rest with badge()
   const badge = (kind) => { const i = icons[kind] || {};
     if (i.glyph) return `<span class="k glyph ${kind}"></span>`;
@@ -622,9 +629,12 @@ ${glyphCss}
     }
     if (!list.length) rows.append(el('div', 'none', 'No ' + ETABS.find((t) => t[0] === k)[1].toLowerCase().replace('mcp', 'MCP servers') + ' here.'));
   }
-  function badge(kind) {
-    const i = ICONS[kind];
-    if (i && i.glyph) { const s = document.createElement('span'); s.className = 'k glyph ' + kind; return s; }
+  // a kind's badge; for a tab, given: where the company's mark is in the vendor's place, a tab off the gateway shows the
+  // vendor's own (Sean, 2026-12-01: "show the [company's] icon only on gw mode")
+  function badge(kind, tab) {
+    const own = !!(tab && !tab.gateway && ICONS[kind] && ICONS[kind].vendor);
+    const i = own ? ICONS[kind].vendor : ICONS[kind];
+    if (i && i.glyph) { const s = document.createElement('span'); s.className = 'k glyph ' + kind + (own ? ' vendor' : ''); return s; }
     if (!i || !i.image) return letter(kind);
     const img = document.createElement('img'); img.className = 'k img'; img.alt = ''; img.dataset.kind = kind; img.src = i.image;
     img.addEventListener('error', () => img.replaceWith(letter(kind)), { once: true });
@@ -983,7 +993,7 @@ ${glyphCss}
       // a tab that has been on both vendors says so: the way it went in the tooltip, the other's colour beside its mark (note 202)
       const went = Array.isArray(t.path) && t.path.length > 1 ? t.path.map((v) => VNAME[v] || v).join(' → ') : t.kind;
       d.title = (t.tip ? t.tip + ' · ' : '') + t.title + ' · ' + went + (t.gateway ? ' · LLM gateway' : '') + ' · double-click to rename';
-      const k = el('span', 'kw'); k.append(badge(t.kind));
+      const k = el('span', 'kw'); k.append(badge(t.kind, t));
       if (went !== t.kind) { const other = t.kind === 'claude' ? 'codex' : 'claude'; const dot = el('span', 'vdot ' + other); k.append(dot); }
       const tt = el('span', 't', t.title), b = el('span', 'b'), x = el('span', 'x', '×');
       x.title = 'Close tab';

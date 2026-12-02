@@ -30,6 +30,7 @@ const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { syncBarIcon } = require('./barIcon');
 const { workingIcons } = require('./workingIcon');
+const { splashIcons } = require('./splashIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
@@ -87,34 +88,53 @@ const VENDOR_EXTENSIONS = { claude: 'anthropic.claude-code', codex: 'openai.chat
 /**
  * Each vendor extension ships a glyph (its activity-bar icon, a single-colour shape) and a
  * marketplace image (the glyph inverted on a filled tile). The glyph is what the vendor shows
- * on its own tabs, so it is preferred; the image is the fallback.
- * @returns {{ icons: Record<string,{glyph?:string,image?:string}>, roots: any[] }}
+ * on its own tabs, so it is preferred; the image is the fallback. Where the company's mark is
+ * Claude's, Claude's own comes too, as `vendor`: a Claude tab off the gateway shows it (note 101).
+ * @returns {{ icons: Record<string,{glyph?:string,image?:string,tint?:string,vendor?:{glyph?:string,image?:string}}>, roots: any[] }}
  */
 function vendorIcons(webview, own = {}) {
   const icons = {}; const roots = [];
   for (const [kind, id] of Object.entries(VENDOR_EXTENSIONS)) {
+    const vendor = own[kind] && kind !== 'claude' ? null : vendorIcon(webview, id);
     if (own[kind]) {   // the company file's mark for this kind: its shape, in the theme's text colour
       icons[kind] = { glyph: webview.asWebviewUri(vscode.Uri.file(own[kind].light)).toString(), tint: 'var(--vscode-foreground)' };
       roots.push(vscode.Uri.file(require('path').dirname(own[kind].light)));
+      if (vendor) { icons[kind].vendor = vendor.entry; roots.push(vendor.root); } else if (kind === 'claude') icons[kind].vendor = {};   // no Claude Code: the letter, never the mark
       continue;
     }
-    try {
-      const ext = vscode.extensions.getExtension(id);
-      if (!ext || !ext.packageJSON) continue;               // not installed: the page falls back to a letter
-      const pj = ext.packageJSON;
-      const containers = (pj.contributes && pj.contributes.viewsContainers) || {};
-      const bar = [...(containers.activitybar || []), ...(containers.secondarySidebar || []), ...(containers.panel || [])]
-        .map((c) => c && c.icon).find((i) => typeof i === 'string' && /\.svg$/i.test(i));
-      const uri = (rel) => webview.asWebviewUri(vscode.Uri.joinPath(ext.extensionUri, rel)).toString();
-      const entry = {};
-      if (bar) entry.glyph = uri(bar);
-      if (typeof pj.icon === 'string' && pj.icon) entry.image = uri(pj.icon);
-      if (!entry.glyph && !entry.image) continue;
-      icons[kind] = entry;
-      roots.push(ext.extensionUri);
-    } catch (_) { /* fall back to the letter badge */ }
+    if (vendor) { icons[kind] = vendor.entry; roots.push(vendor.root); }
   }
   return { icons, roots };
+}
+
+/** The installed vendor extension `id`'s glyph and image, for a page, and the folder they are in; null if it has none. */
+function vendorIcon(webview, id) {
+  try {
+    const ext = vscode.extensions.getExtension(id);
+    if (!ext || !ext.packageJSON) return null;               // not installed: the page falls back to a letter
+    const pj = ext.packageJSON, bar = barGlyph(pj);
+    const uri = (rel) => webview.asWebviewUri(vscode.Uri.joinPath(ext.extensionUri, rel)).toString();
+    const entry = {};
+    if (bar) entry.glyph = uri(bar);
+    if (typeof pj.icon === 'string' && pj.icon) entry.image = uri(pj.icon);
+    return entry.glyph || entry.image ? { entry, root: ext.extensionUri } : null;
+  } catch (_) { return null; }   // fall back to the letter badge
+}
+
+/** A vendor extension's glyph, the first .svg icon of its views' containers, relative to the extension; or undefined. */
+function barGlyph(pj) {
+  const containers = (pj.contributes && pj.contributes.viewsContainers) || {};
+  return [...(containers.activitybar || []), ...(containers.secondarySidebar || []), ...(containers.panel || [])]
+    .map((c) => c && c.icon).find((i) => typeof i === 'string' && /\.svg$/i.test(i));
+}
+
+/** The file of the glyph of `kind`'s installed vendor extension; undefined if it isn't installed or has none. */
+function vendorGlyphFile(kind) {
+  try {
+    const ext = vscode.extensions.getExtension(VENDOR_EXTENSIONS[kind]);
+    const glyph = ext && ext.packageJSON && barGlyph(ext.packageJSON);
+    return glyph ? vscode.Uri.joinPath(ext.extensionUri, glyph).fsPath : undefined;
+  } catch (_) { return undefined; }
 }
 const MAX_HISTORY = 2000;
 const EXPLORER_TABS = ['sessions', 'skills', 'mcp', 'agents', 'commands'];   // the Perch view's explorer, when it holds no tab
@@ -155,8 +175,7 @@ function tabIcon(kind, own = {}) {
   try {
     const ext = vscode.extensions.getExtension(VENDOR_EXTENSIONS[kind]);
     if (!ext || !ext.packageJSON) return undefined;
-    const pj = ext.packageJSON, containers = (pj.contributes && pj.contributes.viewsContainers) || {};
-    const glyph = [...(containers.activitybar || []), ...(containers.secondarySidebar || []), ...(containers.panel || [])].map((c) => c && c.icon).find((i) => typeof i === 'string' && /\.svg$/i.test(i));
+    const pj = ext.packageJSON, glyph = barGlyph(pj);
     const at = (rel) => vscode.Uri.joinPath(ext.extensionUri, rel);
     const exists = (rel) => { try { return require('fs').existsSync(require('path').join(ext.extensionUri.fsPath || ext.extensionPath || '', rel)); } catch (_) { return false; } };
     if (glyph && /white/i.test(glyph)) {            // a white glyph is for dark themes; look for its dark twin
@@ -1488,6 +1507,9 @@ class PerchView {
     // too; those of windows that are gone are removed now
     this.workingIcons = workingIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
+    // a working tab's icon when it shows Claude's own: Claude's splash breathing, made there from Claude Code's icon, one
+    // file for each such icon, kept (src/splashIcon.js)
+    this.splashIcons = splashIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -3270,18 +3292,23 @@ class PerchView {
   }
   panelTitle(s) { return (s.attention ? '● ' : '') + s.title; }
   /**
-   * A tab's icon, its vendor's or the company's mark. While its agent works: when the tab shows the company's mark and the
-   * company file names a working icon (icons.working, the mark being drawn), the window's drawing, the one copy of that
-   * every such tab shows, so that they draw in step (startDrawing); otherwise VS Code's own spinner. Asked again while a
+   * A tab's icon: the company's mark where the company file has one for its kind, on a Claude tab only while the tab is
+   * on the gateway (note 101); otherwise its vendor's. While its agent works: when the tab shows the company's mark and
+   * the company file names a working icon (icons.working, the mark being drawn), the window's drawing, the one copy of
+   * that every such tab shows, so that they draw in step (startDrawing); when it shows Claude's splash, the splash
+   * breathing, one file every such tab shows (src/splashIcon.js); otherwise VS Code's own spinner. Asked again while a
    * tab draws, it keeps that drawing: none starts over.
    */
   panelIcon(s, e) {
-    const own = this.companyIcons();
-    const draws = !!(e && s.busy && own.working && own[s.kind]);
+    const all = this.companyIcons();
+    const own = all[s.kind] && (s.kind !== 'claude' || s.gateway) ? all : {};   // the marks this tab shows
+    const draws = !!(e && s.busy && all.working && own[s.kind]);
     if (draws && this.drawing.tabs.has(e)) return drawnIcon(this.drawing.pair);
     this.stopDrawing(e);
-    if (draws && this.startDrawing(e, own.working)) return drawnIcon(this.drawing.pair);
-    return s.busy ? new vscode.ThemeIcon('loading~spin') : tabIcon(s.kind, own);
+    if (draws && this.startDrawing(e, all.working)) return drawnIcon(this.drawing.pair);
+    if (!s.busy) return tabIcon(s.kind, own);
+    const breathing = s.kind === 'claude' && !own.claude ? this.splashIcons.file(vendorGlyphFile('claude')) : null;
+    return breathing ? vscode.Uri.file(breathing) : new vscode.ThemeIcon('loading~spin');
   }
 
   /**
@@ -3319,7 +3346,7 @@ class PerchView {
   }
 
   attachPanel(s, panel) {
-    const entry = { panel, ready: false, spinning: !!s.busy };
+    const entry = { panel, ready: false, spinning: !!s.busy, gw: !!s.gateway };
     this.panels.set(s.id, entry);
     s.paneled = true;
     panel.title = this.panelTitle(s);
@@ -3442,7 +3469,8 @@ class PerchView {
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
       const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
-      if (e.spinning !== !!s.busy) { e.spinning = !!s.busy; e.panel.iconPath = this.panelIcon(s, e); }   // only when busy changes
+      // only when busy changes, or the tab goes on or off the gateway (a Claude tab shows the company's mark only there)
+      if (e.spinning !== !!s.busy || e.gw !== !!s.gateway) { e.spinning = !!s.busy; e.gw = !!s.gateway; e.panel.iconPath = this.panelIcon(s, e); }
       if (e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [s.toTab()], active: sid, single: true, gateway: gw });
     }
   }
