@@ -57,6 +57,7 @@ class ClaudeAgent {
     this.queue = new AsyncQueue();
     this.query = null;
     this.alive = false;              // the process is up, between turns too (running is a turn in progress)
+    this.ended = false;              // the run is over (the process ended, or never started): it reads no more messages
     this.sessionId = opts.resume || null;
     this.running = false;
     this.pending = 0;                // messages sent and not yet answered
@@ -71,7 +72,7 @@ class ClaudeAgent {
   async _run() {
     let sdk;
     try { sdk = await import('@anthropic-ai/claude-agent-sdk'); }
-    catch (err) { this.emit({ kind: 'error', text: 'Claude Agent SDK not installed: ' + err.message + '. Run `make deps` in /git/perch.' }); return; }
+    catch (err) { this.ended = true; this.emit({ kind: 'error', text: 'Claude Agent SDK not installed: ' + err.message + '. Run `make deps` in /git/perch.' }); return; }
 
     // Claude Code's word on whether a turn is running (session_state_changed, read by _state) is only sent to a host
     // that asks for it. Without the flag the SDK has the CLI send it marked host-only, and swallows it.
@@ -82,7 +83,7 @@ class ClaudeAgent {
       const target = await resolveGatewayTarget(this.opts.gateway, { onProbed: (baseUrl) => this.emit({ kind: 'gatewayResolved', baseUrl }) });
       if (this.abort.signal.aborted) { this.emit({ kind: 'busy', busy: false }); return; }   // the tab closed while the addresses were asked
       try { this.relay = new Relay({ target, onCall: (c) => this.emit(Object.assign({ kind: 'relay' }, c)), onRefused: (r) => this.emit(Object.assign({ kind: 'gatewayRefused' }, r)) }); await this.relay.start(); env.ANTHROPIC_BASE_URL = this.relay.url(); }
-      catch (err) { this.emit({ kind: 'error', text: 'the gateway relay could not start: ' + String(err && err.message || err) }); this.emit({ kind: 'busy', busy: false }); return; }
+      catch (err) { this.ended = true; this.emit({ kind: 'error', text: 'the gateway relay could not start: ' + String(err && err.message || err) }); this.emit({ kind: 'busy', busy: false }); return; }
     }
     const options = {
       cwd: this.opts.cwd,
@@ -121,7 +122,7 @@ class ClaudeAgent {
     } catch (err) {
       if (!this.abort.signal.aborted) this.emit({ kind: 'error', text: String(err && err.message || err) });
     } finally {
-      this.alive = false; this.running = false; this.pending = 0; this._settle();
+      this.alive = false; this.ended = true; this.running = false; this.pending = 0; this._settle();
       if (this.relay) { this.relay.stop(); this.relay = null; }
       this.emit({ kind: 'busy', busy: false });
     }

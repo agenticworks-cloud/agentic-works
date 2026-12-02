@@ -1925,6 +1925,28 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // ---- a Claude process that ended between turns (its host gone, a crash): the next message starts a fresh one, which
+  // resumes the session, rather than going into the old one's input, which nothing reads (Sean, 2026-12-02: a tab on a pod
+  // took every message and did nothing after its process had ended overnight)
+  {
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const x = v.lastTabs().active;
+    v.fire({ type: 'send', sid: x, text: 'hello' }); await flush();
+    const first = created.filter((a) => a.claude).pop();
+    assert.deepStrictEqual(first.sent.map(String), ['hello']);
+    // the process ends as the real agent's run does: ended, a status line, then not busy
+    first.ended = true; first.emit({ kind: 'status', text: 'session ended' }); first.emit({ kind: 'busy', busy: false }); await flush();
+    v.fire({ type: 'send', sid: x, text: 'still there?' }); await flush();
+    const next = created.filter((a) => a.claude).pop();
+    assert.deepStrictEqual([next !== first, first.disposed, first.sent.length], [true, true, 1], 'a new process; the ended one let go, and sent nothing more');
+    assert.deepStrictEqual([next.o.resume, next.sent.map(String)], ['sess-' + created.indexOf(first), ['still there?']], 'it resumes the session, with the message');
+    // a process still up is kept, as before
+    v.fire({ type: 'send', sid: x, text: 'and again' }); await flush();
+    assert.deepStrictEqual([created.filter((a) => a.claude).pop() === next, next.sent.map(String)], [true, ['still there?', 'and again']]);
+    m.perch.dispose();
+  }
+
   // ---- Claude with nothing to authenticate with: the first message is held back, the way in offered, the text put back
   {
     const m = install(undefined, { meter: { login: false }, remote: 'ssh-remote', config: { 'claude.executable': '/opt/claude' } }); await flush();

@@ -980,6 +980,9 @@ class Session {
   }
 
   ensureAgent() {
+    // a Claude process that has ended (its run over: a crash, its host gone while the window slept) reads no more messages:
+    // let it go, as a restart does, and start one that resumes the session (Sean, 2026-12-02)
+    if (this.agent && this.agent.ended) this.restart();
     if (this.agent) return this.agent;
     const emit = (ev) => this.post(ev);
     const resume = this.agentSessionId || undefined;
