@@ -166,30 +166,33 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 
   /**
    * The tab's page, brought to the front (note 113): its file copied to current-pr.md or current-commit.md with the time
-   * line, when the window has the focus or the user picked it, and the pick spent. A read that fails leaves the old copy.
+   * line, when the window has the focus or the user picked this page, and the pick spent by a copy written. A read or a
+   * write that fails leaves the old copy, and the pick.
    */
   function copyFront(tab) {
     const file = tab && tab.pageFile;
-    if (off || !file || !pages || typeof pages.read !== 'function' || !(isFocused() || tab.picked)) return;
+    const picked = !!(tab && tab.picked && sameWant(tab.picked, tab.want));
+    if (off || !file || !pages || typeof pages.read !== 'function' || !(isFocused() || picked)) return;
     try {
       const text = pages.read(file.name);
       if (typeof text !== 'string') return;
-      tab.picked = false;
-      pages.write(CURRENT[file.label], withTime(text, timeLine(now())));
+      if (typeof pages.write(CURRENT[file.label], withTime(text, timeLine(now()))) === 'string') tab.picked = null;
     } catch (_) { /* no copy */ }
   }
 
   /**
    * The Agents part told (perch.frontChanged) when what activePageFile() answers has changed; a refusal is ignored. A page
-   * that has come to the front, by changing or with `bring` (its tab made active, the window's focus back), is copied.
+   * that has come to the front, by changing or with `bring` (its tab made active, the window's focus back, its picked
+   * page written), is copied; not when it only changed back to the file the tab last had for what it wants (`kept`: the
+   * page after a read or a write that failed).
    */
-  function tell(bring = false) {
+  function tell(bring = false, kept = false) {
     const shown = activePageFile();
     const file = shown ? shown.path : null;
     const changed = file !== told;
     if (!changed && !bring) return;
     told = file;
-    if (file) copyFront(front);
+    if (file && (bring || !kept)) copyFront(front);
     if (!changed) return;
     try { Promise.resolve(vscode.commands.executeCommand('perch.frontChanged')).catch(() => {}); } catch (_) { /* no one to tell */ }
   }
@@ -210,13 +213,15 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 
   /**
    * The copy of the same item written again from the page read again, keeping its time line (note 113): only when its
-   * first line, the title, is the new text's. Another item's copy, from this window or another, is left as it is, and a
+   * first line up to the colon after the repo (`# PR #12 in acme/widgets:`), which says which page it holds, is the new
+   * text's; a retitled page is the same page. Another item's copy, from this window or another, is left as it is, and a
    * read that fails writes nothing.
    */
   function keepTime(label, text) {
     if (off || !pages || typeof pages.read !== 'function') return;
     const old = pages.read(CURRENT[label]);
-    if (typeof old === 'string' && old.split('\n')[0] === text.split('\n')[0]) pages.write(CURRENT[label], withTime(text, timeLineOf(old)));
+    const item = (t) => (/^# (?:PR #\d+|Commit [0-9a-f]+) in [^:\n]*:/.exec(t) || [null])[0];
+    if (typeof old === 'string' && item(old) && item(old) === item(text)) pages.write(CURRENT[label], withTime(text, timeLineOf(old)));
   }
 
   /**
@@ -239,7 +244,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       } catch (_) { /* no file */ }
     }
     tab.pageFile = typeof file === 'string' ? { path: file, label, name } : null;
-    tell();
+    const kept = typeof file === 'string' && !!tab.last && tab.last.path === file && sameWant(tab.last.want, want);
+    if (typeof file === 'string') tab.last = { path: file, want: { ...want } };
+    // the page the user picked arriving in the tab in front is brought to the front, though its path is the same
+    tell(front === tab && !!tab.picked && sameWant(tab.picked, want), kept);
   }
 
   /** Whether Perch can open an item's chat, asked on each draw. */
@@ -301,7 +309,11 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       const seq = ++tab.seq;
       const moved = !sameWant(tab.want, want);
       tab.want = want;
-      if (moved) tab.settles = 0;
+      if (moved) {
+        tab.settles = 0;
+        tab.last = null;
+        if (tab.picked && !sameWant(tab.picked, want)) tab.picked = null;
+      }
       if (!tab.account) { draw(tab, { kind: 'error', error: NO_ACCOUNT }); return; }
       if (moved || !tab.view) draw(tab, READING);
       const live = () => seq === tab.seq && !tab.disposed && !stopped;
@@ -513,8 +525,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         case 'otherBranch': await otherBranch(tab); return;
         case 'list': await show(tab, LIST, tab.list); return;
         case 'commits': await show(tab, COMMITS, tab.commits); return;
-        case 'pull': if (isNumber(m.number)) { tab.picked = true; await read(tab, { kind: 'pull', number: m.number }); } return;
-        case 'commit': if (isSha(m.sha)) { tab.picked = true; await read(tab, { kind: 'commit', sha: m.sha }); } return;
+        case 'pull': if (isNumber(m.number)) { tab.picked = { kind: 'pull', number: m.number }; await read(tab, tab.picked); } return;
+        case 'commit': if (isSha(m.sha)) { tab.picked = { kind: 'commit', sha: m.sha }; await read(tab, tab.picked); } return;
         case 'act': await act(tab, m.which); return;
         case 'chat': {
           const number = shownPull(tab);
@@ -575,7 +587,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
       branch: null, choices: [], missing: false, branchError: null, settled: false,
       pageFile: null,   // the page drawn, as a file for the chat: { path, label, name }
-      picked: false,    // the user picked its page (a pull or commit message, a command): copied once, focus or not
+      picked: null,     // the page the user picked (a pull or commit message, a command): copied once, focus or not
+      last: null,       // { path, want }: the file last written for what it wants, so that a page back after a failed read is no new one
       wasActive: !!panel.active,
     };
     tabs.set(tab.key, tab);
@@ -638,7 +651,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     if (tab) {
       const changed = tab.account !== spec.account;
       if (changed) { tab.account = spec.account; tab.list = tab.commits = null; keep(key, spec.account); }
-      if (want) tab.picked = true;
+      if (want) tab.picked = want;
       if (want || changed) read(tab, want || tab.want, { settle: changed });   // another account: GitHub read again with it
       tab.panel.reveal();
       refreshIfStale(tab);   // VS Code may say nothing of a reveal of the tab in view
@@ -650,7 +663,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
     keep(key, spec.account);
     const made = attach(panel, spec.repo, spec.account);
-    if (want) made.picked = true;
+    if (want) made.picked = want;
     read(made, want || (prsOn() ? LIST : COMMITS), { settle: true });
     // the new tab has a page by now, so the old one's closing keeps the account
     if (old.length && typeof vscode.window.tabGroups.close === 'function') {

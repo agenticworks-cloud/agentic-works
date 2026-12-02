@@ -1460,8 +1460,10 @@ async function until(what, ok) {
     let clock = T0;
     const now = () => clock;
     const windowState = new vs.EventEmitter();
+    const had = { state: vs.window.state, listen: vs.window.onDidChangeWindowState };   // restored below: no later block is focused
     vs.window.state = { focused: true };
     vs.window.onDidChangeWindowState = windowState.event;
+    try {
     const focus = (focused) => { vs.window.state = { focused }; windowState.fire({ focused }); };
     // a tab VS Code brings back after a reload, on a page, with nothing picked
     const restored = async (inst, sha) => {
@@ -1522,10 +1524,82 @@ async function until(what, ok) {
       const { inst, p } = await onDevelop({ pages, now, isFocused: () => false });
       await send(p, { type: 'pull', number: 45 });
       assert.strictEqual(slurp(PR_COPY), withTime(fs.readFileSync(path.join(PAGES, 'acme', 'widgets', 'pr-45.md'), 'utf8'), timeLine(T0)));
-      rm(); clock = T0 + 1000;
-      await send(p, { type: 'commits' });
-      await send(p, { type: 'list' });
-      assert.strictEqual(slurp(PR_COPY), null, 'spent');
+      inst.dispose(); p.dispose();
+    }
+
+    // the same PR picked again while it is shown, in an unfocused window: copied then, with that time; the tab made
+    // active again after, with no pick: no copy, the pick being spent (also by a command opening the PR already shown)
+    {
+      rm(); clock = T0;
+      const { inst, p } = await onDevelop({ pages, now, isFocused: () => false });
+      await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+      await until('the PR', () => body(p).kind === 'pull');
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0));
+      clock = T0 + 5000; p._setActive(false); p.reveal();
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0), 'made active, nothing picked: no copy');
+      clock = T0 + 10000;
+      await send(p, { type: 'pull', number: 45 });
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 10000), 'picked again: copied');
+      clock = T0 + 20000; p._setActive(false); p.reveal();
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 10000), 'the pick is spent');
+      clock = T0 + 30000;
+      await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+      await tick();
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 30000), 'opened by a command again: copied');
+      // a pick of a page left before it came is dropped: the next page is not copied for it
+      let release; answers.pullPage = (spec) => (spec.number === 46 ? new Promise((res) => { release = () => res(pageOf(spec)); }) : pageOf(spec));
+      clock = T0 + 40000;
+      send(p, { type: 'pull', number: 46 }); await until('asked', () => release);
+      await send(p, { type: 'commit', sha: SHA });
+      assert.strictEqual(slurp(COMMIT_COPY), withTime(fs.readFileSync(FILE, 'utf8'), timeLine(T0 + 40000)), 'its own pick');
+      rm(); release(); await tick();
+      assert.strictEqual(slurp(PR_COPY), null, 'PR 46 left before its answer: no copy');
+      reset();
+      inst.dispose(); p.dispose();
+    }
+
+    // a page back after a read that failed keeps its time; so does one after a page file that could not be written
+    {
+      rm(); clock = T0;
+      let failWrite = false;
+      const brittle = { read: pages.read, remove: pages.remove, write: (n, t) => (failWrite && !n.startsWith('current') ? null : pages.write(n, t)) };
+      const { inst, p } = await onDevelop({ pages: brittle, now });
+      await send(p, { type: 'pull', number: 45 });
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0));
+      answers.pullPage = async () => ({ ok: false, error: { kind: 'other', message: 'down' } });
+      clock = T0 + 60000;
+      await send(p, { type: 'refresh' });
+      assert.strictEqual(body(p).kind, 'error');
+      reset();
+      clock = T0 + 120000;
+      await send(p, { type: 'refresh' });
+      assert.strictEqual(body(p).kind, 'pull');
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0), 'after a failed read: the line stays');
+      failWrite = true; clock = T0 + 180000;
+      await send(p, { type: 'refresh' });
+      assert.strictEqual(inst.activePageFile(), null, 'its file was not written');
+      failWrite = false; clock = T0 + 240000;
+      await send(p, { type: 'refresh' });
+      assert.ok(inst.activePageFile());
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0), 'after a failed write: the line stays');
+      // a page that moves is brought to the front all the same
+      await send(p, { type: 'commit', sha: SHA });
+      await send(p, { type: 'pull', number: 45 });
+      assert.strictEqual(timeLineOf(slurp(PR_COPY)), timeLine(T0 + 240000), 'back from another page: brought to the front');
+      inst.dispose(); p.dispose();
+    }
+
+    // a PR retitled between two reads is the same page: the copy is rewritten, its line kept
+    {
+      rm(); clock = T0;
+      const { inst, p } = await onDevelop({ pages, now });
+      await send(p, { type: 'pull', number: 45 });
+      answers.pullPage = async (spec) => { const r = pageOf(spec); r.page.title = 'Cache tokens'; return r; };
+      clock = T0 + 60000;
+      await send(p, { type: 'refresh' });
+      const copy = slurp(PR_COPY);
+      assert.ok(copy.startsWith('# PR #45 in acme/widgets: Cache tokens\n# Brought to the front: 2026-12-02T22:03:05Z\n'), copy);
+      reset();
       inst.dispose(); p.dispose();
     }
 
@@ -1562,8 +1636,16 @@ async function until(what, ok) {
       const copy = slurp(PR_COPY);
       assert.ok(copy);
       fail = true; clock = T0 + 60000;
+      answers.pullPage = async (spec) => { const r = pageOf(spec); r.page.bodyHtml = '<p>Changed.</p>'; return r; };   // the page differs now
       await send(p, { type: 'refresh' });
+      assert.ok(body(p).page.bodyHtml.includes('Changed'));
+      assert.strictEqual(slurp(PR_COPY), copy, 'not rewritten from a read that failed');
+      // a picked page whose GitHub read fails leaves the old copy byte for byte
+      answers.pullPage = async () => ({ ok: false, error: { kind: 'other', message: 'down' } });
+      await send(p, { type: 'pull', number: 46 });
+      assert.strictEqual(body(p).kind, 'error');
       assert.strictEqual(slurp(PR_COPY), copy);
+      reset();
       inst.dispose(); p.dispose();
     }
 
@@ -1578,13 +1660,20 @@ async function until(what, ok) {
       assert.ok(slurp(PR_COPY) !== null && slurp(COMMIT_COPY) !== null, 'two copies');
       inst.switchOff();
       assert.deepStrictEqual([slurp(PR_COPY), slurp(COMMIT_COPY)], [null, null], 'switched off: both gone');
+      const planted = '# Commit 4e2f9a1 in acme/widgets: Cache the token per account\n# Brought to the front: 2026-12-02T20:00:00Z\n\nplanted\n';
+      fs.writeFileSync(COMMIT_COPY, planted);
       await send(p, { type: 'refresh' });   // a page read again
+      assert.strictEqual(slurp(COMMIT_COPY), planted, 'not rewritten once switched off');
+      fs.rmSync(COMMIT_COPY);
       g.dispose(); p.reveal(); focus(true);   // as VS Code brings the other tab in front
       p.dispose(); inst.dispose();
       await tick();
       assert.deepStrictEqual([slurp(PR_COPY), slurp(COMMIT_COPY)], [null, null]);
     }
     rm();
+    } finally {
+      for (const [k, v] of [['state', had.state], ['onDidChangeWindowState', had.listen]]) { if (v === undefined) delete vs.window[k]; else vs.window[k] = v; }
+    }
   }
 
   // the Agents part not there: the word to it fails, and nothing breaks

@@ -318,11 +318,16 @@ The code as it was before this build:
   folder, the page file of the PR or the commit in front, with a last `#` line `# Brought to the front: <UTC time>`
   after the title, so an agent can tell the newest of the five "current" copies. A page is brought to the front when
   its tab is made active (even when its page was already on screen in another editor group), when the page in front
-  of the tab changes, and when the window gets its focus back with that tab the active editor. It is copied then only
-  when the window has the focus, or the user picked the page: the tab's own PR or commit link, or a command that opens
-  the tab on a PR; a pick is spent by one copy *(my call)*. A page read again keeps the copy's time, when the copy is
-  for the same page (its title line is the same); another page's copy, perhaps made by another window, is left as it
-  is. A copy that cannot be read from the page file is not made, and the old one stays *(my call)*.
+  of the tab changes, when the window gets its focus back with that tab the active editor, and when a page the user
+  picked arrives in the tab in front, though it is the page already shown. It is copied then only when the window has
+  the focus, or the user picked that page: the tab's own PR or commit link, or a command that opens the tab on a PR.
+  A pick is tied to the page it asked for, and is dropped when the tab moves to another page; the copy that the
+  picked page's arrival makes spends it, and a copy that cannot be written leaves it *(my call)*. A page back after a
+  read or a page file's write that failed, with the tab still on the same page, is not brought to the front: its copy
+  keeps its time *(my call)*. A page read again keeps the copy's time, when the copy holds the same page: the first
+  line's `# PR #12 in owner/repo:` (or `# Commit abc1234 in owner/repo:`) matches, so a retitled PR is still the same
+  page *(my call)*. Another page's copy, perhaps made by another window, is left as it is. A copy that cannot be read
+  from the page file is not made, and the old one stays *(my call)*.
 - **Closing a tab keeps the copies; switching the part off removes both,** and none is written after that, however the
   other tabs are closed or brought in front *(my call)*.
 
