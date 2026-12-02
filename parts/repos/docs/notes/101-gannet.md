@@ -237,6 +237,8 @@ GANNET
 - Its description lists the workspaces it is checked out in, after archived (0.5.2 dropped **private**, *Sean:
   "remove the private after the repo names"*), e.g. `~/ · /git`. *(Sean:
   "each repo may say - <workspace>")* A checkout in a folder outside every workspace shows that folder's parent.
+  *(2026-12-02: superseded. The row names no folder; the paths are in its tooltip. One checkout shows its branch,
+  which switches it; several show **N copies**. See "A checkout's branch, from its row" below.)*
 - **A repo can be checked out more than once**, into different folders. *(Sean)* This reverses 0.2.0's "one copy
   per repo".
 - Expanding a repo:
@@ -624,6 +626,32 @@ Calls made while building it *(builder's calls)*:
 - The extension checks the typed name each time it changes (the page asks, the extension answers); an answer for a
   name no longer in the box is dropped. A command call without a name still asks in VS Code's input box.
 - ⟳ rescans every listed workspace for clones, so one made by hand since VS Code started shows without a reload.
+
+## A checkout's branch, from its row (0.5.x)
+
+A repo row's description named the folders it was checked out in, which the tooltip already lists. It now says what
+the folder is on instead, and lets that be changed in place.
+
+- **The row.** `archived` stays; no path. A repo checked out once shows that checkout's branch as a label, `main ▾`
+  (a detached HEAD: its short sha; HEAD unreadable: nothing). Several checkouts show `2 copies`, not clickable; the
+  tooltip has each path with its branch, as before. The branch is read from `.git/HEAD` (following a worktree's
+  `.git` file) as the row is drawn: a file read, no git, so the row never waits; it is read again when the row is
+  drawn after a switch. Nothing watches it. *(builder's call: synchronous over a later label)*
+- **The drop-down.** Clicking the label opens a box under the row, as the Delete… box does: a filter, focused; then
+  **Local**, the current branch first with ✓, the rest the one committed to last first (`for-each-ref
+  --sort=-committerdate`), narrowed as you type. With text, **On GitHub**: up to 20 of the checkout's own
+  `refs/remotes/origin/*` whose name holds it (any case), not origin/HEAD and not one with a same-named local branch;
+  no network. It ends with **Fetch, then search again** (`git fetch origin`, "Fetching…", its error shown, then the
+  list again). Last, when the text names no branch here or on origin and `git check-ref-format --branch` takes it,
+  **Create '<name>' from <branch>**. Up/Down move, Enter picks, Escape or a click elsewhere closes.
+- **Picking.** A local branch: `git switch -- <name>`; one only on origin: the same, and git makes the tracking
+  branch, or, when git will not guess (another remote has the name), `git switch -c <name> --track origin/<name>`; a
+  new one: `git switch -c <name>`. In the checkout's folder, with the part's runner (an argument list, no shell). When
+  git refuses, its first lines show in the box and nothing changes; when it works the box closes, the repo's rows
+  are drawn again, and the workspace folder holding the checkout is read again.
+- **What the page may ask.** The page names only the row; the host finds the row's one checkout itself. A name is
+  taken only when the host lists it again for its kind (local, on origin), or for a new branch when it is no branch
+  yet and `check-ref-format` takes it as itself; a name starting with `-` never reaches git. (`src/branches.js`)
 
 ## A workspace's tree and Delete… (0.5.x)
 

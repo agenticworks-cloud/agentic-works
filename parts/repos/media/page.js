@@ -96,6 +96,8 @@
       + ` style="padding-left: ${depth * 8 + base}px">`
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`
+      // a repo checked out once: its branch, a label that opens the branch drop-down under the row
+      + (row.branch ? `<span class="branch" data-act="branch" role="button" title="Switch branch">${esc(row.branch)} ▾</span>` : '')
       + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
       // the eye says what the row is, as the PRs panel's: open on one shown (a click hides it), closed on one hidden
       + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS['eye-closed']}</button></span>` : '')
@@ -284,6 +286,74 @@
     }
   }
 
+  /**
+   * A repo row's branch drop-down. `list` is the host's answer for what is typed (branches.js listBranches): the local
+   * branches that match, the current one first; with text, origin's that match and how many more; `create`, the text
+   * when it names no branch and git takes it as a name. The rows that can be picked, in order: local, remote, then (with
+   * text) Fetch, then search again, then Create.
+   */
+  function branchItems(list) {
+    if (!list || list.error) return [];
+    return [
+      ...(list.local || []).map((b) => ({ kind: 'local', name: b.name, current: !!b.current })),
+      ...(list.query ? (list.remote || []).map((name) => ({ kind: 'remote', name })) : []),
+      ...(list.query ? [{ kind: 'fetch' }] : []),
+      ...(list.query && list.create ? [{ kind: 'create', name: list.create }] : []),
+    ];
+  }
+
+  /** The row picked when a list comes: with no text, the branch used last other than the current one (as `git switch -`). */
+  function firstSel(list) {
+    const items = branchItems(list);
+    if (list && !list.query) { const i = items.findIndex((it) => !it.current); if (i >= 0) return i; }
+    return 0;
+  }
+
+  /** What a key does in the drop-down: move, pick (only from a list for what is typed now, and not while switching), close. */
+  function branchKey(key, menu) {
+    if (key === 'Escape') return { close: true };
+    const items = menu && menu.list && menu.list.query === menu.typed ? branchItems(menu.list) : [];
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      if (!menu || !menu.list) return {};
+      const n = branchItems(menu.list).length;
+      return n ? { sel: key === 'ArrowDown' ? Math.min(menu.sel + 1, n - 1) : Math.max(menu.sel - 1, 0) } : {};
+    }
+    if (key === 'Enter') return !menu.busy && items[menu.sel] ? { pick: items[menu.sel] } : {};
+    return {};
+  }
+
+  /** The drop-down, under its row: the filter, Local, On GitHub with its fetch row (with text), the new branch's row,
+   *  and what is under way or what git said. `menu`: { typed, list, sel, from (the row's branch), fetching, busy, error }. */
+  function branchMenuHtml(menu, indent = 30) {
+    let h = `<div class="brmenu" style="margin-left: ${indent}px"><input class="brfilter" type="text" spellcheck="false" value="${esc(menu.typed)}"`
+      + ' placeholder="Filter, or name a new branch" aria-label="Filter branches">';
+    const list = menu.list;
+    if (!list) return h + `<div class="brnote"><span class="spin">${ICONS.loading}</span>Loading branches…</div></div>`;
+    if (list.error) return h + `<div class="hint error">${esc(list.error)}</div></div>`;
+    const items = branchItems(list);
+    const opt = (it, i, body) => `<div class="bropt${it.current ? ' current' : ''}${i === menu.sel ? ' sel' : ''}" data-i="${i}" role="option">${body}</div>`;
+    let i = 0;
+    h += '<div class="brhead">Local</div>';
+    const locals = items.filter((it) => it.kind === 'local');
+    h += locals.length ? locals.map((it) => opt(it, i++, `<span class="mark">${it.current ? '✓' : ''}</span>${esc(it.name)}`)).join('')
+      : '<div class="brnote">No local branch matches</div>';
+    if (list.query) {
+      h += '<div class="brhead">On GitHub</div>';
+      const remote = items.filter((it) => it.kind === 'remote');
+      h += remote.length ? remote.map((it) => opt(it, i++, `<span class="mark"></span>${esc(it.name)}`)).join('') : '<div class="brnote">None at the last fetch</div>';
+      if (list.more) h += `<div class="brnote">${esc(list.more)} more: type to narrow</div>`;
+      const fetchRow = items.find((it) => it.kind === 'fetch');
+      h += menu.fetching ? `<div class="brnote"><span class="spin">${ICONS.loading}</span>Fetching…</div>`
+        : opt(fetchRow, i, '<span class="mark"></span>Fetch, then search again');
+      i++;
+      const create = items.find((it) => it.kind === 'create');
+      if (create) h += opt(create, i++, `<span class="mark">${ICONS.add}</span>${esc(`Create '${create.name}' from ${list.current || menu.from || 'HEAD'}`)}`);
+    }
+    if (menu.busy) h += `<div class="brnote"><span class="spin">${ICONS.loading}</span>Switching…</div>`;
+    if (menu.error) h += `<div class="hint error">${esc(menu.error).replace(/\n/g, '<br>')}</div>`;
+    return h + '</div>';
+  }
+
   /** The tree before its first rows: a spinning row, so a slow GitHub shows as loading, not as nothing. */
   const loadingHtml = () => `<div class="row" style="padding-left: 4px"><span class="tw"><span class="spin">${ICONS.loading}</span></span><span class="label desc">Loading repos…</span></div>`;
 
@@ -291,7 +361,7 @@
   const connectionsHtml = (features = {}) => (features.connections === true
     ? '<div class="ws conn" data-act="connections" title="Open the Connections page" role="link" tabindex="0"><span class="lead"></span><span class="label">All connections…</span></div>' : '');
 
-  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, rowHtml, workspacesHtml, deleteBoxHtml, canDelete, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
+  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, branchItems, firstSel, branchKey, branchMenuHtml, rowHtml, workspacesHtml, deleteBoxHtml, canDelete, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -302,6 +372,8 @@
   // the Delete… box open: the host's box, the name typed, the lists opened in full; `fresh`: just opened, so it takes
   // the focus. `cancelled`: the box closed here, whose late news from the host is not drawn again
   let del = null, cancelled = null;
+  // the branch drop-down open under a repo row: { id, typed, list, sel, from, fetching, busy, error, fresh }
+  let menu = null;
   const $ws = document.getElementById('ws'), $tree = document.getElementById('tree'), $conn = document.getElementById('conn'), $sticky = document.getElementById('sticky');
   let shownList = [], stickyKey = '', stickyRaf = 0;
   let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether a workspace's line has the shield
@@ -362,7 +434,18 @@
     const open = openSet();
     const list = visible(roots, kids, open);
     if (!rootsIn) { $tree.innerHTML = loadingHtml(); return list; }
-    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)).join('');
+    // the drop-down's filter survives the redraw, with its caret, as the name box's does
+    const input = $tree.querySelector('input.brfilter');
+    const had = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
+    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)
+      + (menu && menu.id === row.id ? branchMenuHtml(menu, depth * 8 + 24) : '')).join('');
+    const box = menu && $tree.querySelector('input.brfilter');
+    if (box && (had || menu.fresh)) {
+      box.focus({ preventScroll: true });
+      if (had) box.setSelectionRange(had[0], had[1]);
+      if (menu.fresh) box.closest('.brmenu').scrollIntoView({ block: 'nearest' });
+      menu.fresh = false;
+    }
     shownList = list; stickyKey = null; drawSticky();
     for (const { row } of list) if (open.has(row.id)) ask(row.id);
     const f = focus && $tree.querySelector(`[data-id="${CSS.escape(focus)}"]`);
@@ -420,6 +503,18 @@
       else { del = { box: b, typed: '', more: {}, fresh: true }; naming = null; }   // one box at a time: New Folder's goes
       drawWs();
     }
+    else if (m.type === 'branchList') {   // only the answer for what is typed now
+      if (menu && menu.id === m.id && m.query === menu.typed) { const first = !menu.list; menu.list = m; if (first || menu.sel >= branchItems(m).length || menu.retyped) menu.sel = firstSel(m); menu.retyped = false; render(); }
+    }
+    else if (m.type === 'branchFetched') {
+      if (menu && menu.id === m.id) { menu.fetching = false; menu.error = m.error || null; render(); }
+    }
+    else if (m.type === 'branchError') {   // git refused: said in the drop-down, which stays open
+      if (menu && menu.id === m.id) { menu.busy = false; menu.error = m.error; render(); }
+    }
+    else if (m.type === 'branchDone') {   // switched: the row's new label comes with its rows
+      if (menu && menu.id === m.id) { menu = null; render(); $tree.focus({ preventScroll: true }); }
+    }
     else if (m.type === 'rows') {
       for (const r of m.rows || []) byId.set(r.id, r);
       if (m.parent == null) { roots = m.rows || []; rootsIn = true; } else kids.set(m.parent, m.rows || []);
@@ -432,17 +527,65 @@
     }
   });
 
+  // the branch drop-down: opened by a repo row's branch label (again: closed), asked for what is typed as it is typed
+  function openMenu(id) {
+    if (menu && menu.id === id) { closeMenu(); return; }
+    const r = byId.get(id);
+    menu = { id, typed: '', list: null, sel: 0, from: r && r.branch, fetching: false, busy: false, error: null, fresh: true };
+    render();
+    vscode.postMessage({ type: 'branches', id, query: '' });
+  }
+  function closeMenu() { if (menu) { menu = null; render(); } }
+  function pickBranch(it) {
+    if (!menu || !it || menu.busy) return;
+    if (it.kind === 'fetch') {
+      if (menu.fetching) return;
+      menu.fetching = true; menu.error = null; render();
+      vscode.postMessage({ type: 'branchFetch', id: menu.id, query: menu.typed });
+      return;
+    }
+    if (it.kind === 'local' && it.current) { closeMenu(); return; }   // there already
+    menu.busy = true; menu.error = null; render();
+    vscode.postMessage({ type: 'branchSwitch', id: menu.id, kind: it.kind, name: it.name });
+  }
+
   $tree.addEventListener('click', (e) => {
+    const inMenu = e.target.closest('.brmenu');
+    if (inMenu) {
+      const o = e.target.closest('.bropt');
+      if (o && menu && menu.list && menu.list.query === menu.typed) pickBranch(branchItems(menu.list)[Number(o.dataset.i)]);
+      return;
+    }
     const rowEl = e.target.closest('.row');
     if (!rowEl) return;
     const id = rowEl.dataset.id;
     focus = id; save();
     const act = e.target.closest('[data-act]');
+    if (act && act.dataset.act === 'branch') { e.stopPropagation(); openMenu(id); return; }
     if (act) { e.stopPropagation(); vscode.postMessage({ type: 'act', act: act.dataset.act, id }); return; }
     activate(id);
     $tree.focus();
   });
+  $tree.addEventListener('input', (e) => {
+    if (!menu || !e.target.matches('input.brfilter')) return;
+    menu.typed = e.target.value; menu.error = null; menu.retyped = true;
+    vscode.postMessage({ type: 'branches', id: menu.id, query: menu.typed });
+  });
+  // an option clicked keeps the focus in the filter; a click anywhere else closes the drop-down
+  $tree.addEventListener('mousedown', (e) => { if (e.target.closest('.bropt')) e.preventDefault(); });
+  document.addEventListener('mousedown', (e) => {
+    if (menu && !e.target.closest('.brmenu') && !e.target.closest('[data-act="branch"]')) closeMenu();
+  });
   $tree.addEventListener('keydown', (e) => {
+    if (e.target.closest && e.target.closest('.brmenu')) {   // the drop-down's keys, not the tree's
+      const r = branchKey(e.key, menu);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Escape') e.preventDefault();
+      e.stopPropagation();
+      if (r.close) { closeMenu(); $tree.focus({ preventScroll: true }); }
+      else if (r.sel != null) { menu.sel = r.sel; render(); }
+      else if (r.pick) pickBranch(r.pick);
+      return;
+    }
     const open = openSet();
     const r = move(e.key, focus, visible(roots, kids, open), open);
     if (!Object.keys(r).length) return;
