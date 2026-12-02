@@ -369,6 +369,8 @@ GITHUB                               [+ account] [⟳]
   *(2026-11-28: the rows have no Reveal button; the button always shown reads **Create New Local Repo Folder…**;
   and two section headers, **Workspaces** and **GitHub**, stand in place of the thin line: Agentic Works'
   [note 104](../../../../docs/notes/104-gannet.md))*
+  *(2026-12-02: Remove from List leads its line with the crossed-out pin, as Remove from Recent has, not ✕; Add
+  Workspace…'s plus sits under the lines' arrows; see "A workspace's tree and Delete…")*
 - **Reveal** shows the directory in VS Code's Explorer when it is one of the window's folders or inside one (seclab's
   `~`); otherwise in the system's file manager. A remote window (Remote-SSH) has no file manager to open, so there a
   directory outside the window's folders has no Reveal button, and the panel redraws its buttons when the window's
@@ -632,30 +634,79 @@ each node, we can add delete that deletes the folder/file, right?" And: "we prob
 deletion act regardless if the folder holds changes that are not pushed or not. hopefully, the user will delete only
 the ~/isec/[a repo] instead of ~/isec."
 
+Sean, 2026-12-02, on deleting `/git` (121 repos): "when i clikc the delete icon on a workspace on the repos explorer,
+it takes forever to generate the list on what's not pushed, then it shows this giant ugly confirmation dialog.
+suggest a better way". He chose a box in the Repos view, and: "the tooltip for trash icon, say Delete
+recursively..., then, the remove from list icon, instead x, show unpin icon"; "+ Add Workspace... line is
+indendated, alighn with the above lines >". Measured then: the size walk took 720 ms with the extension held; git
+asked about every repo at once took 24 s, 22.8 s of it one repo (`/git/v8`, whose `git status` spends 23 s
+refreshing a stale index that `--no-optional-locks` keeps it from saving).
+
+```
+ WORKSPACES
+  (unpin) ▾ (folder) /git               [🗑] [📁+]
+      ┌───────────────────────────────────────────┐
+      │ Delete /git?                              │
+      │ Goes to the Trash and leaves the          │
+      │ Workspaces list.                          │
+      │ 121 repos · over 27 GB                    │
+      │ ⚠ 52 repos have work on no remote         │
+      │   agentic-works    3 unpushed · 2 changed │
+      │   …                                       │
+      │   47 more                                 │
+      │ ? 11 git couldn't read                    │
+      │ ◌ Checking 120 of 121…                    │
+      │ Type git to delete it:                    │
+      │ [git                                    ] │
+      │                         [Delete] [Cancel] │
+      └───────────────────────────────────────────┘
+            ▸ (cat) agentic-works   …
+          + Add Workspace…
+```
+
 ### What it is
 
-- Each workspace line gets an arrow after its ✕; a click on the line opens its tree, closed at first. The rows are
-  the GitHub tree's disk rows (folders first, any case, hidden ones too), indented under the workspace's arrow. A
-  folder with `.git` shows the cat, its origin's repo and `N changed` (from `git status`).
+- Each workspace line gets an arrow after its Remove (the crossed-out pin, as Remove from Recent has; ✕ until
+  2026-12-02); a click on the line opens its tree, closed at first. The rows are the GitHub tree's disk rows (folders
+  first, any case, hidden ones too), indented under the workspace's arrow. A folder with `.git` shows the cat, its
+  origin's repo and `N changed` (from `git status`). Add Workspace…'s plus sits under the lines' arrows.
 - **Delete…**: a bin on hover on each row of the tree and on the workspace line (not on the home folder, nor a
-  missing one), and on a row's right-click menu. ✕ stays **Remove from List**, which deletes nothing.
-- It always asks, in VS Code's modal warning (`Delete ~/isec/research?`, one **Delete** button, Cancel). The lines
-  under the title say, in order: where it goes (to the Trash locally; "deleted for good" in a remote window, which has
-  no trash); a link is only the link; ⚠ each repo in it with uncommitted files or commits no remote branch has; ⚠ any
-  repo git could not answer for; then for one clean clone "A clone of X; nothing in it is uncommitted or unpushed",
-  else its size and repo count; and for a workspace, that it also leaves the list.
+  missing one), and on a row's right-click menu. The bin's tooltip on a folder and on a workspace line is **Delete
+  Recursively…**; on a file, **Delete…**. Remove stays **Remove from List**, which deletes nothing.
+- It always asks, in a box that opens right under its line in the Repos view, not in VS Code's dialog; only one box
+  is open at a time. At once it says what Delete does: "Goes to the Trash" (and, for a workspace, "and leaves the
+  Workspaces list"); "Deleted for good" in a remote window, which has no trash; for a link, that only the link goes.
+  Then the repo count, and the size once counted ("121 repos · over 27 GB"; "A file · 5 bytes"; "A folder · 12 KB").
+- The check fills it in as git answers, eight repos at a time: "⚠ 52 repos have work on no remote", one line per repo
+  (uncommitted files, commits no remote branch has), most unpushed commits first, then most changed files; the first
+  five, then "47 more", which opens the rest; each line's tooltip is the repo's full path. Then "? 11 git couldn't
+  read", listed the same way; a repo that has not answered in 10 s counts as not checked ("? 10 git couldn't read · 1
+  not checked", each line saying which). "Checking 120 of 121…" while it runs. One clean clone: "A clone of X;
+  nothing in it is uncommitted or unpushed."
+- **Delete** is on once every repo has answered or had its 10 s; a file, a link, or a folder with no repos is ready
+  at once. The folder's own name (`git` for `/git`) is typed first only when something is at stake: a whole
+  workspace, or a folder holding a repo with work on no remote, one git couldn't read, or one not checked. Delete
+  stays off until the name matches; then Enter deletes too.
+- Escape or **Cancel** closes the box and stops the check (its git processes are stopped). After Delete the box says
+  "Moving to the Trash…" ("Deleting…" for good); the line goes when it is done, or the box says what went wrong, with
+  **Close**. A refusal is said in the box too.
 - After it: a workspace leaves the list; New Folder records inside it are forgotten; checkouts gone from disk are
   dropped; window folders inside it are taken out of the window; the sidebar redraws.
 
 ### Rules
 
 - Only inside a listed workspace directory, or one itself (the page's message is checked by the sidebar, the path
-  again by the command). Never the home folder or a folder holding it; never a folder holding this extension or
+  again by the box). Never the home folder or a folder holding it; never a folder holding this extension or
   `process.execPath` (the VS Code server on a remote machine); nothing not there.
-- The Trash failing is an error; it does not fall back to deleting for good.
+- The Trash failing is said in the box; it does not fall back to deleting for good.
 - git is read only: `git --no-optional-locks status --porcelain` and `rev-list --count --branches --not --remotes`.
-  Repos are looked for three folders down, not in `node_modules`, links not followed. The size walk stops after
-  300,000 entries or 3 s and says "over".
+  Repos are looked for three folders down, not in `node_modules`, links not followed. At most eight repos are asked
+  at once; one that has not answered in 10 s has its git stopped and counts as not checked, and holds up only its own
+  place. The size walk gives way to the extension's other work every 2,000 entries, stops after 300,000 entries or
+  3 s and says "over"; it and the check stop when the box closes.
+- The extension decides (`src/deleteBox.js`, with `deleting.js`'s `checkRepos` and `boxModel`); the page draws what
+  it is sent and sends back Delete (with the box's token and the name typed) or Cancel. Delete is checked again by
+  the extension: the box open, ready, the name matching.
 
 Calls made while building it *(builder's calls)*:
 
@@ -663,6 +714,15 @@ Calls made while building it *(builder's calls)*:
   listed directory only.
 - A workspace line's bin sits left of New Folder and shows on hover only, so the line looks as it did.
 - "Unpushed" counts commits on any local branch that no remote-tracking branch has, so a branch never pushed counts.
+- 2026-12-02: "Delete Recursively…" in title case, as the panel's other tooltips; the right-click menu keeps one title,
+  **Delete…**, for files and folders alike.
+- The name is matched exactly, case and all. The box takes the focus when it opens (the name, when asked); clicking
+  elsewhere does not close it, unlike New Folder's name box, as the check may take a while; opening New Folder closes
+  it, and opening a box ends New Folder's name.
+- The same bin again while its box checks keeps that box; another bin replaces it. A page drawn again (the view hidden
+  and shown) gets the box again. A Delete… with no path at all has no line to open under: VS Code's error message.
+- A repo whose `status` failed but whose unpushed commits are known is listed as at stake, not as unread.
+- Deleting for good on a remote host no longer holds the extension: it is `fs.promises.rm`, as `rm -r` would.
 
 ## Checkout
 

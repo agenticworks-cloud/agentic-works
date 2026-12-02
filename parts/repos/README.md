@@ -12,11 +12,11 @@ keep checkouts in, on top, and **GitHub**, your repos grouped by owner, below.
 ```
 REPOS                                [+ account] [⟳]
  WORKSPACES
-  ✕ ▸ (folder) /git                     [🗑] [📁+]  (✕ and 🗑 show on hover)
-  ✕ ▾ (folder) ~/isec                   [🗑] [📁+]
-      ▸ (cat) research      acme/research · 5 changed
-        (file) notes.txt                [🗑]
-  + Add Workspace…
+  (unpin) ▸ (folder) /git               [🗑] [📁+]  (the unpin and 🗑 show on hover)
+  (unpin) ▾ (folder) ~/isec             [🗑] [📁+]
+            ▸ (cat) research      acme/research · 5 changed
+              (file) notes.txt          [🗑]
+          + Add Workspace…
  GITHUB
  ▾ (org) co-e                via co-sahn
    ▸ (cat) atlas           ~
@@ -74,7 +74,7 @@ REPOS                                [+ account] [⟳]
 The **Workspaces** section on top lists the directories you keep checkouts in on this machine, such as `/git` and
 `~/github` locally or `~/` on a remote machine. **Add Workspace…** adds a directory to the list (not a repo itself).
 Each directory always shows **Create New Local Repo Folder…** (the folder with a plus); hovering it also shows
-**Remove from List**, which forgets it and deletes nothing. A directory that
+**Remove from List** (the crossed-out pin at its start), which forgets it and deletes nothing. A directory that
 is gone shows **Missing**. Each machine has its own list, and every listed directory is scanned on start for
 clones. Upgrading from 0.2.0 carries its list over once, with each workspace file replaced by its repo folder,
 plus `~/github` if it exists. A machine with no directories yet starts, once, with the ones that hold repos: `/git` on
@@ -90,15 +90,44 @@ Each workspace is also a tree of its folders and files, closed at first: click i
 shows with the cat, its repo and how many files are changed. Each folder opens one level at a time and at once;
 the changed counts come a moment later, git being asked four repos at a time, so a folder of a hundred clones
 does not wait for all of them. **Delete…** (the bin on hover, or right-click) deletes
-a folder or file in it, or the workspace directory itself, which also takes it off the list. It always asks first,
-in VS Code's own dialog, and the dialog says:
+a folder or file in it, or the workspace directory itself, which also takes it off the list; on a folder or a
+workspace the bin says **Delete Recursively…**, as all that is in it goes too. It always asks first, in a box that
+opens right under the line:
 
-- where it goes: to the Trash on your own machine, or **for good** in a remote window, which has no trash;
-- any work in it that is on no remote: a repo's uncommitted files and commits no remote branch has;
-- its size and how many repos it holds, or, for one clean clone, that nothing in it is unpushed.
+```
+  (unpin) ▾ (folder) /git               [🗑] [📁+]
+      ┌───────────────────────────────────────────┐
+      │ Delete /git?                              │
+      │ Goes to the Trash and leaves the          │
+      │ Workspaces list.                          │
+      │ 121 repos · over 27 GB                    │
+      │ ⚠ 52 repos have work on no remote         │
+      │   agentic-works    3 unpushed · 2 changed │
+      │   …                                       │
+      │   47 more                                 │
+      │ ? 11 git couldn't read                    │
+      │ ◌ Checking 120 of 121…                    │
+      │ Type git to delete it:                    │
+      │ [git                                    ] │
+      │                         [Delete] [Cancel] │
+      └───────────────────────────────────────────┘
+```
+
+- At once, where it goes: to the Trash on your own machine, or **for good** in a remote window, which has no trash;
+  for a link, only the link. Then how many repos it holds and its size, counted without holding anything up.
+- Then, as git answers about its repos, eight at a time: those with work that is on no remote (uncommitted files,
+  commits no remote branch has), most unpushed commits first, then most changed files; the first five, then **N
+  more**, which opens the rest. Hover one for its full path. Then those git couldn't read. A repo that hasn't
+  answered in 10 seconds counts as not checked, so one slow repo doesn't hold up the box. For one clean clone, the
+  box says nothing in it is unpushed.
+- **Delete** is there once every repo has answered or had its 10 seconds, and at once for a file, a link or a folder
+  with no repos. For a whole workspace, or a folder holding work on no remote or a repo that couldn't be checked,
+  type its name first (`git` for `/git`); then **Delete**, or Enter.
+- Escape or **Cancel** closes the box and stops the check. After Delete, the box says it is moving it to the Trash;
+  the line goes when it is done, or the box says what went wrong.
 
 It never deletes your home folder or a folder holding it, anything outside the listed workspaces, or the folder VS
-Code itself runs from.
+Code itself runs from; the box says so.
 
 ## New folders
 

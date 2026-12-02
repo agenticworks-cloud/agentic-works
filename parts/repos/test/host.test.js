@@ -589,67 +589,103 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       await vscode.commands.executeCommand('gannet.refresh');
       assert.strictEqual(st.local.checkoutsOf('seanahn/later').length, 1);
       // 2026-12-01: Delete… on a workspace's tree, and on a workspace (Sean: "there's no way to delete the isec folder or a
-      // folder under isec folder"; "we prob need a confirmation dialog for the deletion act regardless")
+      // folder under isec folder"; "we prob need a confirmation dialog for the deletion act regardless"). 2026-12-02: it
+      // asks in a box in the Repos view, under the line it is about, and fills it in as git answers (Sean: "it takes
+      // forever to generate the list on what's not pushed, then it shows this giant ugly confirmation dialog")
       {
-        const asked = () => rec.messages.filter((m) => m.level === 'warning' && /^Delete /.test(m.msg));
+        const view = vscode._resolveView('gannet.main');
+        const boxes = () => view._posted.filter((m) => m.type === 'deleteBox');
+        const box = () => { const b = boxes().at(-1); return b ? b.box : undefined; };
+        const until = async (what, ok, ms = 10000) => {
+          const end = Date.now() + ms;
+          while (!ok()) { if (Date.now() > end) throw new Error('timed out: ' + what); await new Promise((r) => setTimeout(r, 10)); }
+        };
+        const open = async (arg) => {
+          const n = boxes().length;
+          await vscode.commands.executeCommand('gannet.delete', arg);
+          await until('a box', () => boxes().length > n);
+          return box();
+        };
+        const ready = async (arg) => { await open(arg); await until('every repo answered', () => box() && box().ready); return box(); };
+        const go = (name) => view._send({ type: 'deleteGo', token: box().token, name });
+        const rowOf = async (label) => {
+          await view._send({ type: 'expand', id: 'w:' + wsN });
+          return view._posted.filter((m) => m.type === 'rows' && m.parent === 'w:' + wsN).at(-1).rows.find((r) => r.label === label);
+        };
         const errsNow = () => rec.messages.filter((m) => m.level === 'error').length;
-        const say = (answer) => { opts.pick = (msg) => (/^Delete /.test(msg) ? answer : undefined); };
+        const warned = rec.messages.filter((m) => m.level === 'warning').length;
         const junk = path.join(wsN, 'junk');
         sh('git init -q junk && git -C junk -c user.name=t -c user.email=t@t commit -q --allow-empty -m one', wsN);
         fs.writeFileSync(path.join(junk, 'draft.md'), 'x');
-        // refused, asking nothing: the home folder, a folder outside every workspace, one not there, no path
-        let e0 = errsNow(), a0 = asked().length;
-        for (const p of [hN, tmp, path.join(wsN, 'nope')]) await vscode.commands.executeCommand('gannet.delete', { path: p });
+        // refused, said in the box: the home folder, a folder outside every workspace, one not there; with no path, there
+        // is no line to put a box under: a message
+        for (const p of [hN, tmp, path.join(wsN, 'nope')]) {
+          const b = await open({ path: p });
+          assert.deepStrictEqual([b.at, b.state], ['w:' + p, 'refused']);
+          assert.match(b.error, /^Can't delete: /);
+        }
+        assert.match(box().error, /nope is not there\.$/);
+        let e0 = errsNow();
         await vscode.commands.executeCommand('gannet.delete', {});
-        assert.deepStrictEqual([errsNow() - e0, asked().length - a0], [4, 0]);
-        assert.ok(fs.existsSync(hN) && fs.existsSync(tmp));
-        // always asked, in a modal; Cancel deletes nothing
-        say(undefined);
-        await vscode.commands.executeCommand('gannet.delete', { path: junk });
-        const box = asked().at(-1);
-        assert.strictEqual(box.msg, 'Delete ~/github/junk?');
-        assert.strictEqual(box.items[0].modal, true);
-        assert.deepStrictEqual(box.items.slice(1), ['Delete']);
-        assert.match(box.items[0].detail, /It goes to the Trash\./);
-        assert.match(box.items[0].detail, /⚠ It holds work that is on no remote: ~\/github\/junk has 1 changed file and 1 unpushed commit\./);
-        assert.ok(fs.existsSync(junk), 'Cancel: still there');
-        // the Trash refusing it: an error, and no deleting for good instead
-        say('Delete'); opts.trashFails = true; e0 = errsNow();
-        await vscode.commands.executeCommand('gannet.delete', { path: junk });
         assert.strictEqual(errsNow(), e0 + 1);
+        assert.ok(fs.existsSync(hN) && fs.existsSync(tmp));
+        // a folder's bin: its box under its row, what Delete does at once, then what git says; never VS Code's dialog
+        const jrow = await rowOf('junk');
+        let b = await ready({ nodeId: jrow.id });
+        assert.deepStrictEqual([b.at, b.state, b.title, b.lines, b.facts.split(' · ')[0]], [jrow.id, 'checking', 'Delete ~/github/junk?', ['Goes to the Trash.'], '1 repo']);
+        assert.deepStrictEqual(b.atStake.map((x) => [x.name, x.what, x.dir]), [['junk', '1 unpushed · 1 changed', junk]]);
+        assert.strictEqual(b.name, 'junk', 'work on no remote: its name is typed to delete it');
+        assert.strictEqual(rec.messages.filter((m) => m.level === 'warning').length, warned, 'no dialog');
+        // Cancel: gone, nothing deleted; Delete with the name not typed: nothing
+        await view._send({ type: 'deleteCancel', token: b.token });
+        assert.strictEqual(box(), null);
+        b = await ready({ nodeId: jrow.id });
+        await go('jun');
+        assert.ok(fs.existsSync(junk) && box().state === 'checking', 'still there');
+        // the Trash refusing it: said in the box, and no deleting for good instead
+        opts.trashFails = true; e0 = errsNow();
+        await go('junk');
+        assert.deepStrictEqual([box().state, box().error], ['failed', 'Could not delete ~/github/junk: no trash here']);
         assert.ok(fs.existsSync(junk), 'still there');
+        assert.strictEqual(errsNow(), e0, 'said in the box only');
+        await view._send({ type: 'deleteCancel', token: box().token });
         opts.trashFails = false;
-        // Delete, on a laptop: to the Trash; a window folder that was in it leaves the window
+        // Delete, on a laptop: to the Trash; a window folder that was in it leaves the window; the box goes
         opts.folders = [path.join(tmp, 'ws'), path.join(junk)];
         const t0 = (rec.trashed || []).length;
-        await vscode.commands.executeCommand('gannet.delete', { path: junk });
+        await ready({ nodeId: (await rowOf('junk')).id });
+        await go('junk');
         assert.deepStrictEqual(rec.trashed.slice(t0), [{ path: junk, opts: { recursive: true, useTrash: true } }]);
         assert.ok(!fs.existsSync(junk));
         assert.deepStrictEqual(opts.folders, [path.join(tmp, 'ws')], 'its window folder went with it');
-        // a right-click on its row in the sidebar names the row: the node it stands for
+        assert.strictEqual(box(), null);
+        assert.strictEqual(await rowOf('junk'), undefined, 'its line gone');
+        // a right-click on a row in the sidebar names the row: the box goes under it
         fs.writeFileSync(path.join(wsN, 'scratch.txt'), 'x');
-        const view = vscode._resolveView('gannet.main');
-        await view._send({ type: 'expand', id: 'w:' + wsN });
-        const row = view._posted.at(-1).rows.find((r) => r.label === 'scratch.txt');
+        const row = await rowOf('scratch.txt');
         assert.strictEqual(row.contextValue, 'ws-file');
-        const clone = view._posted.at(-1).rows.find((r) => r.label === 'later');
+        const clone = await rowOf('later');
         assert.deepStrictEqual([clone.icon.id, clone.description, clone.contextValue], ['github-alt', 'seanahn/later', 'ws-dir'], 'a clone: the cat and its repo');
         opts.remoteName = 'ssh-remote';   // in a remote window: for good, as the box says; no Trash to send it to
-        await vscode.commands.executeCommand('gannet.delete', { nodeId: row.id });
-        assert.match(asked().at(-1).items[0].detail, /It is deleted for good: this window runs on /);
+        b = await ready({ webviewSection: 'row', viewItem: 'ws-file', nodeId: row.id, preventDefaultContextMenuItems: true });
+        assert.deepStrictEqual([b.at, b.lines, b.forGood, b.name], [row.id, [`Deleted for good: this window runs on ${os.hostname()}, which has no trash.`], true, null]);
+        await go('');
         assert.ok(!fs.existsSync(path.join(wsN, 'scratch.txt')));
         assert.strictEqual(rec.trashed.length, t0 + 1, 'not through the Trash');
         opts.remoteName = undefined;
-        // a workspace itself: deleted, and off the list
+        // a workspace itself: its name typed, then deleted, and off the list
         const isec = path.join(hN, 'isec');
         fs.mkdirSync(path.join(isec, 'old'), { recursive: true });
         await st.workspaces.add(isec);
-        await vscode.commands.executeCommand('gannet.delete', { path: isec });
-        assert.match(asked().at(-1).items[0].detail, /~\/isec is also taken off the Workspaces list\./);
+        b = await ready({ path: isec });
+        assert.deepStrictEqual([b.at, b.lines, b.name], ['w:' + isec, ['Goes to the Trash and leaves the Workspaces list.'], 'isec']);
+        await go('');
+        assert.ok(fs.existsSync(isec), 'not without its name');
+        await go('isec');
         assert.ok(!fs.existsSync(isec));
         assert.ok(!st.workspaces.list().includes(isec), 'off the list');
         assert.ok(st.workspaces.list().includes(wsN));
-        opts.pick = undefined;
+        assert.strictEqual(rec.messages.filter((m) => m.level === 'warning').length, warned, 'no dialog, ever');
       }
       opts.inputBox = undefined; opts.quickPick = undefined; opts.folders = [path.join(tmp, 'ws')];
       await ext.deactivate();

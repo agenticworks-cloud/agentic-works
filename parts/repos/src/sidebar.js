@@ -24,6 +24,7 @@ class GannetSidebar {
     this.extSub = ext && typeof ext.onDidChange === 'function' ? ext.onDidChange(() => { this.commands = null; this.update(); }) : null;
     this.store = createRowStore(tree);
     this.view = null;
+    this.deleteBox = null;   // the Delete… box (deleteBox.js), set once both are made: it posts through this view
     tree.onDidChangeTreeData(() => { this.store.clear(); this.post({ type: 'reset' }); });
     // a workspace folder's repos have their changed counts now (asked after its rows were drawn): its rows again
     if (tree.onWsFilled) tree.onWsFilled((dir) => this.redrawFolder(dir).catch(() => { /* drawn as it was */ }));
@@ -119,6 +120,7 @@ class GannetSidebar {
         await this.hasConnections();
         this.postFeatures();   // first, so the first rows drawn have their buttons
         this.refreshWorkspaces();
+        if (this.deleteBox) this.deleteBox.resend();   // a page drawn again (its view hidden and shown): the box open
         const rows = await this.store.root();
         if (rows) this.post({ type: 'rows', parent: null, rows });
         return;
@@ -151,9 +153,17 @@ class GannetSidebar {
         else if (node && m.act === 'addRecent' && node.kind === 'repo' && node.place === 'all') await cmd('gannet.addToRecent', node);
         else if (node && m.act === 'removeRecent' && node.kind === 'repo' && node.place === 'recent') await cmd('gannet.removeFromRecent', node);
         else if (node && m.act === 'panel' && node.kind === 'repo' && node.repo && node.account) await cmd('gannet.openRepoPanel', { repo: node.repo.fullName, account: node.account.login });
-        else if (node && m.act === 'delete' && node.kind === 'disk' && node.ws) await cmd('gannet.delete', node);   // a workspace tree's row only
+        // a workspace tree's row only; its id goes along, so the box opens under it
+        else if (node && m.act === 'delete' && node.kind === 'disk' && node.ws) await cmd('gannet.delete', { nodeId: m.id });
         return;
       }
+      // the Delete… box's buttons, for the box open (its token says which)
+      case 'deleteGo':
+        if (this.deleteBox) await this.deleteBox.go(m.token, typeof m.name === 'string' ? m.name : '');
+        return;
+      case 'deleteCancel':
+        if (this.deleteBox) this.deleteBox.cancel(m.token);
+        return;
       case 'ws':
         if (m.act === 'add') await cmd('gannet.addWorkspace');
         else if (m.act === 'permissions' && m.path) await cmd('gannet.openPermissions', { path: m.path });

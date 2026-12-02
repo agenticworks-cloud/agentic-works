@@ -69,16 +69,20 @@ assert.strictEqual((ws2.match(/data-act="newFolder"/g) || []).length, 1);
 assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
 // Remove is at the start of its row, before the folder, in a slot of its own that is there when hidden, so the folder
 // and its name sit indented, as a GitHub row's do after its arrow (Sean, 2026-11-29: "move the X icon to the beginning
-// of the line, so that the lines look indented"). Add Workspace… and the name box keep the same slot, empty
+// of the line, so that the lines look indented"), with the unpin icon, as Remove from Recent has (Sean, 2026-12-02: "the
+// remove from list icon, instead x, show unpin icon"). The name box keeps the same slot, empty; Add Workspace…'s plus
+// sits under the workspaces' arrows (Sean, 2026-12-02: "+ Add Workspace... line is indendated, alighn with the above
+// lines >")
 {
   const rows = ws2.split('<div class="ws').slice(1);
   for (const row of rows.slice(0, 2)) {
-    assert.ok(/^[^>]*><span class="lead"><button class="act" data-act="remove" title="Remove from List">/.test(row), 'Remove first: ' + row);
+    assert.ok(row.includes(`<span class="lead"><button class="act" data-act="remove" title="Remove from List">${P.ICONS.unpin}</button></span>`), 'Remove first, the unpin icon: ' + row);
+    assert.ok(!row.includes(P.ICONS.close), 'not the ✕');
     assert.ok(row.indexOf('data-act="remove"') < row.indexOf(P.ICONS.folder), 'before the folder');
     assert.ok(!row.includes('<span class="acts">'), 'no hover buttons at the end any more');
   }
   assert.ok(rows[0].indexOf(P.ICONS.folder) < rows[0].indexOf('data-act="newFolder"'), 'New Folder stays at the end');
-  assert.ok(/^ add"[^>]*><span class="lead"><\/span><span class="tw"><\/span><span class="lic">/.test(rows[2]), 'Add Workspace… lines up: ' + rows[2]);
+  assert.ok(/^ add"[^>]*><span class="lead"><\/span><span class="lic">[^]*<span class="label">Add Workspace…<\/span><\/div>$/.test(rows[2]), 'the plus where the arrows are: ' + rows[2]);
   const named = P.workspacesHtml([{ path: '/git', label: '/git', missing: false }], { path: '/git', name: 'widgets' });
   assert.ok(/<div class="ws naming"><span class="lead"><\/span><span class="tw"><\/span><span class="lic">/.test(named), 'the name box lines up');
 }
@@ -91,7 +95,8 @@ assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
   assert.ok(closed.includes('aria-expanded="false"'));
   assert.ok(!closed.includes('class="row'), 'no rows until opened');
   assert.strictEqual((closed.match(/data-act="delete"/g) || []).length, 1, 'the bin: not on the home folder, not on a missing one');
-  assert.ok(closed.includes(`<button class="act hov" data-act="delete" title="Delete…">${P.ICONS.trash}</button>`), 'on hover');
+  // it deletes all that is in it (Sean, 2026-12-02: "the tooltip for trash icon, say Delete recursively...")
+  assert.ok(closed.includes(`<button class="act hov" data-act="delete" title="Delete Recursively…">${P.ICONS.trash}</button>`), 'on hover');
   assert.ok(closed.indexOf('data-act="remove"') < closed.indexOf('class="chev"'), 'Remove still leads; the arrow after it');
   const id = P.WS + '/h/isec';
   assert.ok(P.workspacesHtml(items, null, {}, { open: new Set([id]), kids: new Map(), loading: new Set() }).includes('Loading…'), 'while its rows come');
@@ -103,7 +108,8 @@ assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
   const open = P.workspacesHtml(items, null, {}, { open: new Set([id, id + '/d:research']), kids, loading: new Set() });
   assert.ok(open.includes('<span class="chev open">'), 'its arrow open');
   assert.strictEqual((open.match(/class="row"/g) || []).length, 3, 'its rows, and an open folder\'s');
-  assert.strictEqual((open.match(/<button class="act" data-act="delete" title="Delete…">/g) || []).length, 3, 'Delete… on each row');
+  assert.strictEqual((open.match(/<button class="act" data-act="delete" title="Delete Recursively…">/g) || []).length, 1, 'a folder\'s bin deletes all in it');
+  assert.strictEqual((open.match(/<button class="act" data-act="delete" title="Delete…">/g) || []).length, 2, 'a file\'s, Delete…');
   assert.ok(open.includes('padding-left: 32px') && open.includes('padding-left: 40px'), 'indented under the workspace\'s arrow');
   assert.ok(open.indexOf('data-path="/h/isec"') < open.indexOf('research') && open.indexOf('a.txt') < open.indexOf('data-path="/h"'), 'under its own row');
   assert.ok(open.includes('"viewItem":"ws-dir"') || open.includes('&quot;viewItem&quot;:&quot;ws-dir&quot;'), 'the right-click menu knows the row');
@@ -325,4 +331,91 @@ console.log('PAGE OK');
   for (const f of [{ prs: true }, { prs: false }, {}]) {
     assert.ok(!P.rowHtml({ id: 'c', label: '/git/widgets', hasChildren: true, contextValue: 'checkout-local' }, 2, {}, f).includes('data-act="panel"'));
   }
+}
+
+// Delete… asks in a box under the line it is about, not in VS Code's dialog (Sean, 2026-12-02: "it takes forever to
+// generate the list on what's not pushed, then it shows this giant ugly confirmation dialog"). The host says what is
+// known as git answers (deleteBox.js); the page draws it
+{
+  const stake = (n) => ({ dir: `/h/isec/r${n}`, name: `r${n}`, what: `${10 - n} unpushed` });
+  const base = { token: 7, at: P.WS + '/h/isec', path: '/h/isec', state: 'checking', error: null, title: 'Delete ~/isec?',
+    lines: ['Goes to the Trash and leaves the Workspaces list.'], forGood: false, facts: '9 repos · over 2.7 GB',
+    atStake: [], unread: [], clean: null, checked: 3, total: 9, ready: false, name: 'isec' };
+  const box = (o = {}, local = {}) => P.deleteBoxHtml({ ...base, ...o }, local);
+  // what Delete does, at once; the repos as git answers; Delete off until every repo has answered and the name is typed
+  const first = box();
+  assert.ok(first.startsWith('<div class="delbox" data-token="7" tabindex="-1" style="margin-left: 46px">'), first);
+  for (const s of ['<div class="dtitle">Delete ~/isec?</div>', '<div class="dline">Goes to the Trash and leaves the Workspaces list.</div>',
+    '<div class="dfacts">9 repos · over 2.7 GB</div>', 'Checking 3 of 9…']) assert.ok(first.includes(s), s);
+  assert.ok(first.includes('Type <span class="dkey">isec</span> to delete it:'));
+  assert.ok(/<input class="delname" type="text" spellcheck="false" value="" aria-label="Type isec to delete it">/.test(first), first);
+  assert.ok(first.includes('<button class="dbtn primary" data-del="go" disabled>Delete</button><button class="dbtn" data-del="cancel">Cancel</button>'));
+  assert.ok(box({ checked: 9, ready: true }, { typed: 'ise' }).includes('data-del="go" disabled'), 'the name not typed yet');
+  const go = box({ checked: 9, ready: true }, { typed: 'isec' });
+  assert.ok(go.includes('data-del="go">Delete') && go.includes('value="isec"'), 'every repo answered, the name typed: Delete');
+  assert.ok(!go.includes('Checking'), 'nothing more to check');
+  assert.deepStrictEqual([P.canDelete({ ...base, ready: true }, 'isec'), P.canDelete({ ...base, ready: true }, 'Isec'), P.canDelete(base, 'isec')], [true, false, false]);
+  // nothing at stake: no name asked; Delete once ready
+  const plain = box({ name: null, checked: 9, ready: true });
+  assert.ok(!plain.includes('<input') && plain.includes('data-del="go">Delete'));
+  assert.strictEqual(P.canDelete({ ...base, name: null, ready: true }, ''), true);
+  // the repos with work on no remote: five, then how many more, which opens the rest; each says its full path
+  const seven = Array.from({ length: 7 }, (_, i) => stake(i));
+  const listed = box({ atStake: seven });
+  assert.ok(listed.includes('<div class="dhead warn">⚠ 7 repos have work on no remote</div>'));
+  assert.strictEqual((listed.match(/class="drepo"/g) || []).length, 5);
+  assert.ok(listed.includes('<div class="drepo" title="/h/isec/r0"><span class="dname">r0</span><span class="dwhat">10 unpushed</span></div>'));
+  assert.ok(listed.includes('<div class="dmore" data-del="more" data-list="stake" role="button" tabindex="0">2 more</div>'));
+  const opened = box({ atStake: seven }, { more: { stake: true } });
+  assert.strictEqual((opened.match(/class="drepo"/g) || []).length, 7);
+  assert.ok(!opened.includes('data-del="more"'));
+  assert.ok(box({ atStake: [stake(1)] }).includes('⚠ 1 repo has work on no remote'));
+  // those git couldn't read, or that didn't answer in time, listed the same way, each saying which
+  const odd = { dir: '/h/isec/odd', name: 'odd', why: 'git couldn\'t read it', late: false }, v8 = { dir: '/h/isec/v8', name: 'v8', why: 'not checked in time', late: true };
+  const unread = box({ unread: [odd, v8] });
+  assert.ok(unread.includes('<div class="dhead">? 1 git couldn&#39;t read · 1 not checked</div>'), unread);
+  assert.ok(unread.includes('<div class="drepo" title="/h/isec/v8"><span class="dname">v8</span><span class="dwhat">not checked in time</span></div>'));
+  assert.ok(box({ unread: [odd, { ...odd, name: 'odd2' }] }).includes('>? 2 git couldn&#39;t read<'));
+  const sixUnread = box({ unread: Array.from({ length: 6 }, (_, i) => ({ ...v8, name: `v${i}` })) });
+  assert.ok(sixUnread.includes('data-del="more" data-list="unread" role="button" tabindex="0">1 more<'));
+  // a clean clone says so
+  assert.ok(box({ clean: 'A clone of acme/tools; nothing in it is uncommitted or unpushed.' }).includes('<div class="dline">A clone of acme/tools; nothing in it is uncommitted or unpushed.</div>'));
+  // after Delete: under way, then what went wrong, with Close; a refusal said in the box
+  const going = box({ state: 'deleting', ready: true });
+  assert.ok(going.includes('Moving to the Trash…') && !going.includes('data-del="go"') && !going.includes('data-del="cancel"') && !going.includes('<input'));
+  assert.ok(box({ state: 'deleting', forGood: true }).includes('Deleting…'));
+  const failed = box({ state: 'failed', ready: true, error: 'Could not delete ~/isec: <no>' });
+  assert.ok(failed.includes('<div class="hint error">Could not delete ~/isec: &lt;no&gt;</div>') && failed.includes('data-del="cancel">Close<'));
+  assert.ok(!failed.includes('data-del="go"') && !failed.includes('<input'));
+  const refused = P.deleteBoxHtml({ token: 8, at: 'x', state: 'refused', error: 'Can\'t delete: ~ holds your home folder.' });
+  assert.ok(refused.includes('<div class="hint error">Can&#39;t delete: ~ holds your home folder.</div>') && refused.includes('data-del="cancel">Close<'));
+  assert.ok(!refused.includes('data-del="go"'));
+  assert.strictEqual(P.canDelete({ token: 8, state: 'refused' }, ''), false);
+  // escaped
+  const evil = box({ title: 'Delete ~/<i>?', atStake: [{ dir: '/"x', name: '<i>', what: '1 changed' }], name: '<i>' }, { typed: '"><i>' });
+  assert.ok(!evil.includes('<i>') && evil.includes('&lt;i&gt;') && evil.includes('title="/&quot;x"') && evil.includes('value="&quot;&gt;&lt;i&gt;"'));
+
+  // under the line it is about: a workspace's line, before its rows; a row of its tree, before what is in it
+  const items = [{ path: '/h/isec', label: '~/isec', missing: false, deletable: true }, { path: '/w', label: '~/w', missing: false, deletable: true }];
+  const id = P.WS + '/h/isec';
+  const kids = new Map([[id, [
+    { id: id + '/d:research', label: 'research', hasChildren: true, contextValue: 'ws-dir' },
+    { id: id + '/d:a.txt', label: 'a.txt', hasChildren: false, contextValue: 'ws-file' },
+  ]], [id + '/d:research', [{ id: id + '/d:research/d:x', label: 'x', hasChildren: false, contextValue: 'ws-file' }]]]);
+  const tree = { open: new Set([id, id + '/d:research']), kids, loading: new Set() };
+  const at = (where) => P.workspacesHtml(items, null, {}, tree, { box: { ...base, at: where }, typed: '', more: {} });
+  const onWs = at(id), i = onWs.indexOf('class="delbox"');
+  assert.ok(onWs.indexOf('data-path="/h/isec"') < i && i < onWs.indexOf('d:research'), 'under the workspace\'s line, before its rows');
+  assert.ok(onWs.includes('class="delbox" data-token="7" tabindex="-1" style="margin-left: 46px"'), 'under its folder');
+  const onRow = at(id + '/d:research'), j = onRow.indexOf('class="delbox"');
+  assert.ok(onRow.indexOf('d:research') < j && j < onRow.indexOf('d:research/d:x'), 'under its row, before what is in it');
+  assert.ok(onRow.includes('style="margin-left: 54px"'));
+  const deep = at(id + '/d:research/d:x'), k = deep.indexOf('class="delbox"');
+  assert.ok(deep.indexOf('d:research/d:x') < k && k < deep.indexOf('d:a.txt') && deep.includes('style="margin-left: 62px"'));
+  const other = at(P.WS + '/w');
+  assert.ok(other.indexOf('data-path="/w"') < other.indexOf('class="delbox"') && other.indexOf('class="delbox"') < other.indexOf('Add Workspace…'));
+  assert.ok(!at('w:/nowhere').includes('delbox'), 'its line not shown: not drawn');
+  assert.ok(!P.workspacesHtml(items, null, {}, tree).includes('delbox'), 'none open');
+  assert.strictEqual((at(id).match(/class="delbox"/g) || []).length, 1, 'one box');
+  console.log('DELETE BOX PAGE OK');
 }

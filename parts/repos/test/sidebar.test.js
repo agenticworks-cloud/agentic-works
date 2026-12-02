@@ -140,9 +140,10 @@ const { GannetSidebar } = require('../src/sidebar.js');
       const n = view._posted.length;
       for (const id of ['w:/etc', 'w:' + path.join(gh, 'stuff'), 'w:' + gone]) await view._send({ type: 'expand', id });
       assert.strictEqual(view._posted.length, n, 'not a listed directory, or not there: nothing read');
+      // the row's id goes with it: its box opens under that row (2026-12-02)
       await view._send({ type: 'act', act: 'delete', id: stuff.id });
-      assert.deepStrictEqual(rec.executed.at(-1).id, 'gannet.delete');
-      assert.strictEqual(rec.executed.at(-1).args[0].path, path.join(gh, 'stuff'));
+      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.delete', args: [{ nodeId: stuff.id }] });
+      assert.strictEqual(sidebar.resolve(rec.executed.at(-1).args[0]).path, path.join(gh, 'stuff'));
       const ran = rec.executed.length;
       await view._send({ type: 'act', act: 'delete', id: view._posted.find((m) => m.type === 'rows' && m.parent == null).rows[0].id });
       await view._send({ type: 'ws', act: 'delete', path: '/etc' });
@@ -152,6 +153,19 @@ const { GannetSidebar } = require('../src/sidebar.js');
       const items = sidebar.workspaceItems();
       assert.ok(items.every((w) => w.deletable === (!w.missing && w.path !== fx.home)), JSON.stringify(items));
       fs.rmSync(path.join(gh, 'stuff'), { recursive: true, force: true });
+      // the box's Delete and Cancel go to the box (deleteBox.js), which knows which box is open; a page drawn again gets
+      // the box again
+      const calls = [];
+      sidebar.deleteBox = { go: async (t, name) => { calls.push(['go', t, name]); }, cancel: (t) => calls.push(['cancel', t]), resend: () => calls.push(['resend']) };
+      await view._send({ type: 'deleteGo', token: 4, name: 'stuff' });
+      await view._send({ type: 'deleteGo', token: 4 });
+      await view._send({ type: 'deleteCancel', token: 4 });
+      await view._send({ type: 'ready' });
+      assert.deepStrictEqual(calls, [['go', 4, 'stuff'], ['go', 4, ''], ['cancel', 4], ['resend']]);
+      sidebar.deleteBox = null;
+      await view._send({ type: 'deleteGo', token: 4, name: 'stuff' });
+      await view._send({ type: 'deleteCancel', token: 4 });
+      assert.strictEqual(calls.length, 4, 'no box: nothing');
     }
     // Sean, 2026-12-01: a workspace's rows come at once, its repos' changed counts after; when they come, the open
     // folder is drawn again with them
