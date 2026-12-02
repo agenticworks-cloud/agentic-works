@@ -306,7 +306,14 @@ Atlassian's own extension ("Atlassian: Jira, Rovo Dev, Bitbucket",
   extension's webview type, so its IDE context names that file. When no
   key can be read from the title, `current.jira` keeps the last clicked
   ticket. This depends on Atlassian's tab titles, which is the fragile
-  part.
+  part. In a focused window, only the click's own load, or a load of
+  the ticket in the active editor, writes `current.jira` with a new
+  time: a page left on screen in another editor group is still fetched
+  again by the tab poll, but `current.jira` keeps its time, and a load
+  still running when jay is switched off writes no `current.jira` *(my
+  call, from the final review: the tab poll had stamped such a page
+  every 30 s, and a late load had made the copy again after the
+  switch)*.
 - **Issue files and closing tabs.** When an Atlassian issue tab that
   jay was tracking closes, jay removes that ticket's file, as it does for
   its own tabs.

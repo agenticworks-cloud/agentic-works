@@ -1609,6 +1609,59 @@ test('ticketView: closing the tracked Atlassian tab removes its file', async () 
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), null);
 });
 
+// current.jira from the Atlassian view (root note 113, from the final review): the click's own load, or a load of the
+// ticket in the active editor, in a focused window; one on screen in another group is fetched again but keeps its time
+test('ticketView: a ticket on screen in another group, a code file the active editor: the tab poll fetches it again and current.jira keeps its time; as the active editor, it is stamped again', async (tt) => {
+  const { timeLine, timeLineOf } = require('../src/frontTime');
+  const real = Date.now; const at = { t: Date.parse('2027-01-15T12:00:00Z') };   // the time current.jira is stamped with
+  Date.now = () => at.t;
+  tt.after(() => { Date.now = real; });
+  const h = start({ config: { 'jira.ticketView': 'atlassian' } });
+  const tabs = atlassian();
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  const current = () => fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8');
+  const first = current();
+  assert.strictEqual(timeLineOf(first), timeLine(at.t));
+  // a second group, made the active one with a code file: DEMO-1's page stays on screen in the first
+  const tg = vscode.window.tabGroups; const main = tg.activeTabGroup;
+  const side = { viewColumn: 2, isActive: true, tabs: [], activeTab: null };
+  tg.all.push(side); main.isActive = false; tg.activeTabGroup = side;
+  tt.after(() => { tg.all.splice(tg.all.indexOf(side), 1); tg.activeTabGroup = main; main.isActive = true; });
+  ui.setActiveTab({ uri: vscode.Uri.file('/work/a.js') }); await settle();
+  assert.strictEqual(await ui.commands['jay.activeIssueFile'](), path.join(h.jayDir, 'issues', 'DEMO-1.jira'), 'still the ticket on screen');
+  const gets = () => h.fetch.calls.filter((c) => /\/issue\/DEMO-1(\?|$)/.test(c.url)).length;
+  const before = gets();
+  h.clock.t += 31000; at.t += 31000;
+  h.api.pollers[1].kick(); await settle();
+  assert.strictEqual(gets(), before + 1, 'the tab poll fetched it again');
+  assert.strictEqual(current(), first, 'current.jira byte for byte');
+  // its group active again, DEMO-1 the active editor: the tab poll's load stamps it again
+  side.isActive = false; main.isActive = true; tg.activeTabGroup = main;
+  ui.activateTab(tabs['DEMO-1']); await settle();
+  h.clock.t += 31000; at.t += 31000;
+  h.api.pollers[1].kick(); await settle();
+  assert.strictEqual(gets(), before + 2);
+  assert.strictEqual(timeLineOf(current()), timeLine(at.t), 'stamped with the later time');
+});
+
+test('ticketView: a load still running when jay is switched off writes no current.jira, marks nothing seen and tells Perch nothing', async () => {
+  const h = start({ config: { 'jira.ticketView': 'atlassian' } });
+  atlassian();
+  await settle();
+  const held = gate(); h.world.hold = { '/rest/api/3/issue/DEMO-1': held.p };
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  assert.ok(h.fetch.calls.some((c) => new URL(c.url).pathname === '/rest/api/3/issue/DEMO-1'), 'the click\'s load waits on Jira');
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate();   // switched off: current.jira deleted, the Atlassian view disposed
+  const told = ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
+  held.release(); await settle();
+  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')), 'the ticket\'s own file may stay (Decided 3)');
+  assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')), 'no current.jira');
+  assert.strictEqual(seenAt(h, 'DEMO-1'), null, 'nothing marked seen');
+  assert.strictEqual(ui.executed.filter((c) => c[0] === 'perch.frontChanged').length, told, 'Perch not told');
+});
+
 // ---- commands for other extensions (perch): jay.openTicket, jay.projectKeys
 test('ticketView: an Atlassian tab retitled with the key within the watch: no fallback, no notice', async () => {
   const h = start({ config: { 'jira.ticketView': 'atlassian' } });
