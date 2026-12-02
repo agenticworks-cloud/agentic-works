@@ -104,7 +104,9 @@ class Conversations {
     if (tab) { tab.panel.reveal(); if (tab.loaded) this.onOpened(key); return tab; }
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, this.titleFor(ref), where, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')] });
-    return this.attach(panel, ref);
+    const made = this.attach(panel, ref);
+    made.picked = !preserveFocus;
+    return made;
   }
 
   restore(panel, state) {
@@ -132,7 +134,10 @@ class Conversations {
     const tab = { key, ref: this.named(ref), panel, messages: [], next: null, pendingRead: false, loaded: false, poller: null,
       // Delete and Undo: by message key (see locate), the queue, Undos under way, holds over stale polls, copies from
       // before chirp's deletes and changes whose outcome is unknown; and whether Teams refused a delete in this channel
-      deleting: new Map(), restoring: new Set(), deleteHolds: new Map(), beforeDelete: new Map(), unsure: new Set(), noDelete: false };
+      deleting: new Map(), restoring: new Set(), deleteHolds: new Map(), beforeDelete: new Map(), unsure: new Set(), noDelete: false,
+      // wasActive: as last seen, to tell the user making the tab active from other view changes. picked: the user opened
+      // it, or made it active before its first load finished, so that load is in front whatever focus the window reports
+      wasActive: !!panel.active, picked: false };
     this.tabs.set(key, tab);
     panel.title = this.titleFor(tab.ref);
     if (this.saved) this.saved.opened(key, tab.ref, panel.title);
@@ -143,6 +148,9 @@ class Conversations {
     panel.webview.html = this.html(panel.webview);
     panel.webview.onDidReceiveMessage((m) => this.receive(tab, m).catch((e) => this.log(e)));
     panel.onDidChangeViewState(() => {
+      // VS Code makes a panel active only for the user's own move in this window: made active before it loaded, it is picked
+      if (panel.active && !tab.wasActive && !tab.loaded) tab.picked = true;
+      tab.wasActive = !!panel.active;
       if (panel.active) this.toFront(tab);
       if (panel.visible) this.maybeMarkRead(tab).catch((e) => this.log(e));
     });
@@ -270,7 +278,14 @@ class Conversations {
     tab.panel.webview.postMessage({ type: 'messages', reset: true, more: !!next, messages: tab.messages.map((x) => this.view(tab, x, me.id)) });
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile (signing out): nothing is written
     const file = this.mirror.write(conv, tab.messages);
-    if (this.front === tab || tab.panel.active) { this.front = tab; this.mirror.setCurrent(file); if (this.onFront) this.onFront(tab.ref); }
+    const picked = tab.picked; tab.picked = false;   // the user's pick is spent by the first load that completes
+    if (this.front === tab || tab.panel.active) {
+      this.front = tab;
+      // current.teams only for the active tab, with the window focused or the conversation picked: a tab restored behind
+      // another, or in a window that reports no focus, isn't brought to the front by its load (root note 113)
+      if (tab.panel.active && (picked || this.isFocused())) this.mirror.setCurrent(file);
+      if (this.onFront) this.onFront(tab.ref);
+    }
     this.onOpened(tab.key);
     if (tab.ref.kind === 'chat') { const chat = this.getChat(tab.ref.id); tab.pendingRead = !chat || model.isUnread(chat, me.id); }
     tab.loaded = true;
@@ -751,7 +766,13 @@ class Conversations {
     catch (e) { tab.pendingRead = true; throw e; }
   }
 
-  onFocus() { for (const tab of this.tabs.values()) this.maybeMarkRead(tab).catch((e) => this.log(e)); }
+  /** The window has its focus back: chats on screen are marked read, and the conversation whose tab is the active one,
+   * once loaded, is brought to the front again, so the window used last wins (root note 113). */
+  onFocus() {
+    for (const tab of this.tabs.values()) this.maybeMarkRead(tab).catch((e) => this.log(e));
+    const active = [this.front, ...this.tabs.values()].find((t) => t && t.panel.active);
+    if (active && active.loaded) this.toFront(active);
+  }
 
   toFront(tab) {
     this.front = tab;
