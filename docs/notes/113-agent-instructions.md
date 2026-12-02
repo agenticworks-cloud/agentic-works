@@ -479,14 +479,15 @@ Made while planning the build; the build follows them. The plan itself is delete
 7. **The uninstall hook** runs `src/uninstall.js`: the secret check's uninstall, then the own skills' pass with none
    (which removes each copy still as it was written), then the five copies deleted at their usual places. Each step
    runs on its own; it never throws, and exits 0.
-8. **The time line's code** is one small file, `src/frontTime.js`, the same in the Teams, Jira and Repos parts, as
-   `company.js` is in two places; a test keeps the copies the same.
+8. **The time line's code** is one small file, `src/frontTime.js` in each of the Teams, Jira and Repos parts
+   (`parts/teams/src/frontTime.js` and the same path under `jira` and `repos`), the same in all three, as `company.js`
+   is in two places; a test keeps the copies the same.
 
 <a id="built"></a>
 
 ## Built
 
-Recommendation 1 as designed above, built on branch works2 in eight commits, one task each (the plan's last commit is
+Recommendation 1 as designed above, built on branch works2 in eight commits for six tasks (the plan's last commit is
 efb3687, as in [Decided in planning](#design-planning)). Where the build and the design differed, the design above was
 changed to the build; the calls the build made are below. What the docs say is in the notes this build changed, so it
 is linked here, not repeated.
@@ -503,9 +504,9 @@ is linked here, not repeated.
 - **The company file** (eace59c, `src/company.js` and its copy in `parts/agents/src/company.js`): `OWN_SKILL_IDS` lists
   the own ids; a company skill with one is dropped with the note `skills[<i>].id: <id> is one of Agentic Works' own
   skills; it is ignored`, and the file stays valid.
-- **The time line, Teams, Jira and Repos** (5c0bf0c, a4f6638, 9c9f368, 1cc1450): `src/frontTime.js`, the same file in
-  `parts/teams`, `parts/jira` and `parts/repos` (`test/frontTime.test.js` keeps them the same), writes the
-  `# Brought to the front:` line.
+- **The time line, Teams, Jira and Repos** (5c0bf0c, a4f6638, 9c9f368, 1cc1450): `parts/teams/src/frontTime.js`,
+  `parts/jira/src/frontTime.js` and `parts/repos/src/frontTime.js`, byte for byte the same (`test/frontTime.test.js`
+  keeps them so), write the `# Brought to the front:` line.
   - Teams: `parts/teams/src/mirror.js`. The Teams part's notes 101 and 901 and its README.
   - Jira: `parts/jira/src/mirror.js` for `current.jira`, `parts/jira/src/pageMirror.js` for `current.confluence`.
     The Jira part's notes 101 and 102 and its README.
@@ -537,7 +538,8 @@ is linked here, not repeated.
    moves to another page.
 6. A Repos copy still holds its page while its first line's item prefix (`# PR #12 in owner/repo:`, `# Commit abc1234
    in owner/repo:`) matches, so a retitled PR is the same page.
-7. Uninstalling leaves a folder found where a copy should be (Agentic Works never writes one) and logs it. Run as a
+7. Uninstalling leaves a folder found where one of the five copies should be (`COPIES` in `src/uninstall.js`;
+   Agentic Works never writes a folder there) and logs it. Run as a
    program, each failed step is logged to stderr.
 
 **Still open**
