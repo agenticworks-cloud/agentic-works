@@ -86,7 +86,7 @@ session's record, which Perch cannot take back. So Send first runs a quick check
 | JSON Web Token | `eyJ…` `.` `eyJ…` `.` signature |
 | Private key | `-----BEGIN … PRIVATE KEY-----`, and PGP's `… PRIVATE KEY BLOCK-----` |
 | Password in a URL | `scheme://user:password@host`, the user name may be empty (`redis://:pw@host`) |
-| Secret assignment | `password`, `passwd`, `pwd`, `secret`, `api_key`, `apikey`, `token`, `access_token` then `=` or `:` then a value of 6+ non-space characters (quotes allowed); not a type expression (`string`, `boolean`, `None` alone or followed by `[ < | ? , ; )`, `Optional[…]`, `List[…]`…), and not one starting `$`, `process.env`, `os.environ`, `env.`, `<`, `/`, `~` or `{{` |
+| Secret assignment | `password`, `passwd`, `pwd`, `secret`, `api_key`, `apikey`, `token`, `access_token`, with a prefix of pieces ending in `_`, `-` or `.` (`db_password`, `GITHUB_TOKEN`, `x-api-key`, `config.password`), and camelCase or `-`/`_` names such as `accessToken`, `refreshToken`, `clientSecret`, `apiKey`, `secretAccessKey`, `privateKey`, then `=` or `:` then a value of 6+ non-space characters (quotes allowed); not a type expression (`string`, `boolean`, `None` alone or followed by `[ < | ? , ; )`, `Optional[…]`, `List[…]`…), not one starting `$`, `process.env`, `os.environ`, `env.`, `<`, `/`, `~` or `{{`, not code (an unquoted call or subscript, a dotted name, or a name and `;` after a space), and not a pagination token (`next_page_token`, `NextToken`, `pageToken`). Detail in [note 112](../../../../docs/notes/112-secret-check-tool-output.md) |
 | Random-looking string | one token of 32+ characters, no spaces, high entropy (≥ 4.0 bits per character over letters, digits and `+/_-=`, with the Miller–Madow small-sample correction, without which 4% of random 32-character keys fall short), with a digit in it (long identifiers reach 4.2 bits); not words run together (separators or camelCase boundaries, and pieces averaging 3+ letters, most with a vowel, none with five consonants in a row; a one-case key with no separators is never words), not a UUID, not a 40- or 64-hex hash, not a `sha256-`/`sha384-`/`sha512-` integrity value, not a URL without credentials, not a `data:` URI, not a file path (`./`, a drive, `a/b.ext`, `host.tld/…`, or `/…` and `~/…` most of whose folders read as names: words in any case, with dots, dashes, `_`, `@`, `~`, or a UUID or hex id; `//` and one-character folders are not names) |
 
 **What happens.** The message stays in the box; a strip above it names the rule — *"This looks like a password
@@ -106,7 +106,9 @@ the box, and offers:
 
 **Settings.** `agents.secretCheck.enabled` (default `true`) switches the check off. `agents.secretCheck.ignore`: a list of
 regular expressions; a matched value that any of them matches in full is never flagged (a trace-id or
-build-id format, say). An invalid expression is skipped, with one note in the tab.
+build-id format, say). An invalid expression is skipped, with one note in the tab. `agents.secretCheck.commands`:
+regular expressions; a Bash command one of them matches asks before it runs, for Claude Code's tool output check
+([note 112](../../../../docs/notes/112-secret-check-tool-output.md)).
 
 **Per repo** (Sean, 2026-11-24: per repo). Both settings have resource scope: in a multi-root workspace a folder's own
 `.vscode/settings.json` decides for the tabs working in it. A tab's folder is the innermost workspace folder holding its
@@ -119,9 +121,13 @@ setting change, a folder added or removed, and a new tab. **Perch: Turn the Secr
 window of one folder, the Workspace target: the same file), asking with a picker when the tab has no folder, and say
 which folder it was.
 
-**Not covered:** pasted images, files the agent reads by itself, text sent by other means (handoffs, kestrel's
-prompts, which the user reviews before pressing Enter), and terminal `claude`. A slash command's own text is
-checked like any message.
+**Not covered:** pasted images, text sent by other means (handoffs, kestrel's prompts, which the user reviews before
+pressing Enter). A slash command's own text is checked like any message. What an agent's tools return (files it
+reads, commands it runs), in Claude tabs and in Claude Code anywhere on the machine, is checked by the same rules and
+settings, and asks before a secret store is read: see [note 112](../../../../docs/notes/112-secret-check-tool-output.md).
+Outside the tabs there are exceptions: a failed command's output, and output in a session that keeps no session file,
+are warned about, not kept from the agent; and on Windows nothing is installed, so only the tabs are checked there.
+Uninstalling the extension removes the hooks it keeps in `~/.claude/settings.json`.
 
 ---
 
@@ -776,9 +782,11 @@ so a provider would not have reached it either.
 | File | When | Safeguards |
 | --- | --- | --- |
 | `~/.claude/settings.json` | The backend switch | One key. Atomic. Refuses unparseable files |
+| `~/.claude/settings.json` | The secret check's hooks ([note 112](../../../../docs/notes/112-secret-check-tool-output.md)) | Three hook entries (PreToolUse, PostToolUse, PostToolUseFailure), our own only: the user's are never changed or reordered. Atomic. A file that is not plain JSON, can't be read, or is a link or read-only is left alone, with a message saying why. Removed on uninstall. Not on Windows |
 | `~/.claude.json` | Terminal login fallback | Marks onboarding complete. Keeps an existing theme |
 | The gateway file, `~/.config/gateway-claude/env` by default | "Open the File", when there is none | From a template with empty values. Mode 600. Never over an existing file |
 | `~/.local/share/perch/voice/` | Voice setup | With consent |
+| `~/.local/share/perch/secret-check/` | The secret check's hooks | The program (three small files), `check.json` (mode 600: the user-level settings and **Not a secret** hashes, never a value), `folders/` (one file for each workspace folder open in a window, named by the SHA-256 of its path, mode 600: its path and the settings it sets), and `asked/` (calls the user was asked about; files over 7 days old removed). Removed on uninstall |
 
 ### What leaves the machine
 

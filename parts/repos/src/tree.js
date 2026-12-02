@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { labelOf, tilde } = require('./workspaces.js');
 const { toUri } = require('./fsProvider.js');
-const { branchOf, parseOrigin, originOf, isDir } = require('./localRepos.js');
+const { branchOf, headLabelOf, parseOrigin, originOf, isDir } = require('./localRepos.js');
 
 const LARGE = 10 * 1024 * 1024;
 const PUSHED_PAGE = 100;   // Recent's pool from GitHub: one page of the recently pushed repos
@@ -408,6 +408,9 @@ class GannetTree {
     return kids;
   }
 
+  /** A workspace repo's changed count asked again the next time its folder is drawn (its branch was switched). */
+  recount(p) { this.wsCounts.delete(p); }
+
   /** Queue git status for a folder's repos; when the last one is back, the folder is drawn again if a count moved. */
   askCounts(dir, paths) {
     const p = this.wsPending.get(dir) || { left: 0, moved: false };
@@ -503,9 +506,11 @@ class GannetTree {
         const { repo } = node;
         const it = new vs.TreeItem(repo.name, S.Collapsed);
         const copies = this.checkouts(repo);
-        const list = this.workspaces ? this.workspaces.list() : [];
-        const places = [...new Set(copies.map((c) => labelOf(c.path, list, this.home)))];
-        it.description = [repo.archived && 'archived', ...places].filter(Boolean).join(' · ');
+        // no disk path on the row, only in its tooltip: one checkout has its branch, which the page draws as a label
+        // that opens the branch drop-down (read from .git/HEAD as the row is drawn: no git runs, so nothing waits);
+        // several say how many
+        it.description = [repo.archived && 'archived', copies.length > 1 && `${copies.length} copies`].filter(Boolean).join(' · ') || undefined;
+        if (copies.length === 1) it.branch = headLabelOf(copies[0].path) || undefined;
         it.contextValue = !copies.length ? 'repo-remote' : copies.length > 1 ? 'repo-multi' : copies[0].login ? 'repo-local' : 'repo-local-foreign';
         it.tooltip = !copies.length ? 'Only on GitHub' : copies.map(checkoutLine).join('\n');   // Sean: the row already names the repo
         it.iconPath = copies.length ? new vs.ThemeIcon('github-alt', new vs.ThemeColor('charts.green')) : new vs.ThemeIcon('github-alt');

@@ -1553,7 +1553,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   it fired. **Check messages for secrets** comes just before **Search your code by meaning**, in both orders, while the
   Agents part is on. It says whether the check is on (`agents.secretCheck.enabled`, unset is on), and its details list
   what it catches and the four ways through for a value that only looks like a key: Send anyway, Not a secret (its hash
-  kept for good), Off for this repo, and `agents.secretCheck.ignore` for a whole format.
+  kept for good), Off for this repo, and `agents.secretCheck.ignore` for a whole format. The same check also covers what
+  agents' tools return, [note 112](112-secret-check-tool-output.md).
   - On: **Keep it on**. Off: **Turn it on** and **Not Now**; when this workspace's settings turned it off (Off for this
     repo), the step says so. No off button *(Sean: on by default)*.
   - **Turn it on** removes a `false` at the user and workspace levels, so the default holds, rather than writing

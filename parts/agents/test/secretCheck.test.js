@@ -198,4 +198,66 @@ for (const [what, big] of [['dots', 'a.'.repeat(50000)], ['hyphens and pluses', 
   assert(ms < 1000, '100K characters of ' + what + ' in under a second (it took 1.9 s when the URL rule was quadratic): ' + ms + ' ms');
 }
 
+// ---- the private-key rule reads the text once (note 112): a header with no END after it was searched to the end of the
+// text from every header, so 2,000,000 characters of headers took 8.4 s, and 1.9 MB of grep-style header lines 3.3 s
+{
+  const HEADER = j('-----BEGIN ', 'RSA PRIVATE KEY-----');
+  const fill = (unit) => unit.repeat(Math.ceil(2000000 / unit.length)).slice(0, 2000000);
+  for (const [what, big] of [['bare headers', fill(HEADER + '\n')], ['grep-style header lines', fill('src/keys/deploy.pem:1:' + HEADER + '\n')]]) {
+    const t0 = Date.now(), hits = findSecrets(big), ms = Date.now() - t0;
+    assert(ms < 1500, `2,000,000 characters of ${what} in ${ms} ms`);
+    assert(hits.length === big.split(HEADER).length - 1 && hits.every((h) => h.rule === 'private-key' && h.value === HEADER), `${what}: each header alone`);
+  }
+  // what it finds is what the one expression it replaced found: a header and its block to the first END that starts after
+  // the header, else the header alone. Texts of seeded random pieces, compared with that expression's matches.
+  const OLD = new RegExp(j('-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----', '(?:[\\s\\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)?'), 'g');
+  const PIECES = [HEADER, j('-----BEGIN ', 'PGP PRIVATE KEY BLOCK-----'), j('-----BEGIN ', 'PRIVATE KEY-----'), j('-----END ', 'RSA PRIVATE KEY-----'),
+    j('-----END ', 'PGP PRIVATE KEY BLOCK-----'), j('-----END ', 'PRIVATE KEY-----'), j('END ', 'EC PRIVATE KEY-----'),
+    '-----BEGIN ', '-----END ', 'RSA ', 'PGP ', 'EC ', 'PRIVATE KEY', ' BLOCK', '-----', '-', '\n', 'MIIEow', 'ab ', 'END ', 'BEGIN '];
+  let seed = 0x0bea7;
+  const next = () => { seed = (seed + 0x6d2b79f5) | 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };   // mulberry32
+  let blocks = 0;
+  for (let i = 0; i < 4000; i++) {
+    let s = '';
+    for (let n = 1 + Math.floor(next() * 40); n > 0; n--) s += PIECES[Math.floor(next() * PIECES.length)];
+    const want = [...s.matchAll(OLD)].map((m) => [m.index, m.index + m[0].length]);
+    const got = findSecrets(s).filter((h) => h.rule === 'private-key').map((h) => [h.start, h.end]);
+    assert.deepStrictEqual(got, want, 'the private keys in ' + JSON.stringify(s));
+    blocks += want.filter(([a, b]) => s.slice(a, b).includes('-----END')).length;
+  }
+  assert(blocks > 100, `the texts held blocks with an END, not headers alone only: ${blocks}`);
+}
+
+// ---- the assignment rule's names, code values and speed (note 112)
+{
+const V = j('Zq8vN2k', 'Lp4Rt7w');   // 14 characters, not code, not random-looking
+for (const key of ['accessToken', 'refreshToken', 'sessionToken', 'authToken', 'idToken', 'bearerToken', 'clientSecret',
+  'apiKey', 'api-key', 'x-api-key', 'secretKey', 'secret_key', 'SecretAccessKey', 'AWS_SECRET_ACCESS_KEY',
+  'aws_secret_access_key', 'privateKey', 'private_key', 'db_password', 'config.password', '--password'])
+  for (const text of [`${key}=${V}`, `"${key}": "${V}"`, `${key}: ${V}`])
+    assert.deepStrictEqual(findSecrets(text).map((h) => [h.name, h.value]), [['Secret assignment', V]], text);
+// words that only hold the names, and pagination tokens
+for (const text of [`tokenizer: ${V}`, `max_tokens: ${V}`, `secretary: ${V}`, `keyboard: ${V}`, `passwordless: ${V}`,
+  `NextToken: ${V}`, `"nextPageToken": "${V}"`, `next_page_token=${V}`, `pageToken: ${V}`, `continuation_token: ${V}`,
+  `aws_access_key_id = ${V}`, `password_hash: ${V}`])
+  assert.ok(!names(text).includes('Secret assignment'), text);
+// code, not a value: a call, a dotted name, a name and ;
+for (const text of ['token = jwt.encode(payload, key)', 'password = getpass.getpass()', 'token = request.headers.get("Authorization")',
+  'secret = self._load_secret(name)', 'let password = req.body.password;', 'api_key = settings.API_KEY', 'pwd: resolve(__dirname)',
+  'password = userInput;'])
+  assert.deepStrictEqual(names(text), [], 'code: ' + text);
+assert.deepStrictEqual(names('password = "' + j('settings.', 'API_KEY') + '"'), ['Secret assignment'], 'quoted, it is a value');
+// code skips take code's shape: a password beside a ; or a ( is still a value
+const S1 = j('Tq9Kp2', '#x(Lw4Rm'), S2 = j('Tq9Kp2', '!x)Lw4Rm');
+for (const [text, value] of [[`Server=db;Password=${V};`, V + ';'], [`Driver={x};Uid=u;Pwd=${V};`, V + ';'], [`export DB_PASSWORD=${V}; ./run.sh`, V + ';'],
+  [`DB_PASSWORD=${S1}`, S1], [`password: ${S2}`, S2], [`password = "${S1}"`, S1], [`next_password=${V}`, V], [`page_access_token=${V}`, V]])
+  assert.deepStrictEqual(findSecrets(text).map((h) => [h.name, h.value]), [['Secret assignment', value]], text);
+for (const text of ['password = getPassword();', 'password = request.form["password"]', 'token = config["token"]',
+  'token = client.create_token(policies=["x"])', `next-token: ${V}`, `next.token=${V}`, `cursor_token: ${V}`, `sync_token: ${V}`, `resume_token: ${V}`])
+  assert.deepStrictEqual(names(text), [], 'code: ' + text);
+// many matches cost the length of the text, not its square: 100,000 of them took 8 s
+const t0 = Date.now(), many = findSecrets('password: '.repeat(200000));
+assert.ok(many.length > 90000 && Date.now() - t0 < 2000, `${many.length} matches in ${Date.now() - t0} ms`);
+}
+
 console.log('SECRET CHECK OK');

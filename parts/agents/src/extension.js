@@ -37,6 +37,8 @@ const Prices = require('./prices');
 const { shortModel } = require('./relay');
 const { listSessions, renameSession, deleteSession, forkSession, loadTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
+const { text: secretText, maskText } = require('./toolSecrets');
+const { RULES: SECRET_RULES } = require('./secretCheck');
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
@@ -541,7 +543,7 @@ class Session {
         const key = p.kind + ':' + p.resume;
         if (!p.resume || records.has(key)) continue;
         const past = await loadTranscript(p.kind, p.resume, { dir: this.workdir(), limit: Infinity });
-        records.set(key, Handoff.stretches(past.events)); phases.set(key, past.phase || null);
+        records.set(key, Handoff.stretches(this.maskPast(past.events))); phases.set(key, past.phase || null);
         if (p.kind === 'claude') this.keepPhase(p.resume, past.phase);
       }
     } catch (_) { return; }   // the note stays: the agents have the transcript, the page does not
@@ -658,6 +660,7 @@ class Session {
     if (!this.disposed && past && this.agentSessionId === id) this.recordPhase(past.phase);
     const at = this.history.indexOf(this.resumed);
     if (this.disposed || at < 0 || !past || !past.events.length) return;
+    this.maskPast(past.events);
     // the transcript speaks for itself; only what is missing from it is said, where it is missing
     const cut = past.earlier ? [{ kind: 'note', text: `${past.earlier} earlier entries are not shown, the agent still has them` }] : [];
     // the record has the images themselves, too large to show; the thumbnails saved with the tab rejoin the last messages that had images
@@ -829,6 +832,8 @@ class Session {
   }
 
   post(ev) {
+    // a key in a tool's output is never kept or shown (note 112): masked where the host first has it, before the history and the page
+    if (this.kind === 'claude' && ev.kind === 'tool_result' && typeof ev.text === 'string') ev = Object.assign({}, ev, { text: maskText(ev.text, this.view.toolCheckConfig(this)) });
     if (this.kind === 'claude' && (ev.kind === 'tool_use' || ev.kind === 'tool_result')) this.watchSkill(ev);   // the workflow phase (note 203)
     // Codex's own word that its ChatGPT login was refused (revoked, invalidated, ended): acted on once the error is shown
     const refusedLogin = ev.kind === 'error' && this.kind === 'codex' && !(this.view.meter && this.view.meter.codexBackend() !== 'chatgpt') && codexAuth.refused(ev.text);
@@ -987,6 +992,7 @@ class Session {
       case 'allowed':   // the tab's switches answered: a note in the transcript, not a card, and nothing to attend to
         ev = { kind: 'note', text: describeAllowed(ev.tool, ev.input, ev.from, require('os').homedir()) };
         this.history.push(ev); break;
+      case 'secretFound': ev = this.secretNote(ev); if (!ev) return; this.history.push(ev); break;   // the check's finding as a note; its hashes stay here
       case 'permission': case 'question':
         if (!this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
         this.history.push(ev); break;
@@ -998,6 +1004,34 @@ class Session {
     if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
     this.view.sendEvent(this.id, ev);
     if (refusedLogin) this.loginRefused();
+  }
+
+  /**
+   * What the secret check found in a tool's output (ClaudeAgent's secretFound), as a note: what happened, where, and the
+   * buttons. The rule ids stay with the note (they are not secret); the hashes stay in the host's memory, by the note's id.
+   */
+  secretNote(ev) {
+    const T = secretText, tool = String(ev.tool || 'a tool'), rules = (Array.isArray(ev.rules) ? ev.rules : []).filter((r) => typeof r === 'string');
+    const found = rules.map((rule) => ({ rule }));
+    // mayHaveSeen: Claude Code stopped waiting for the hook (why time), so the original output went on to the agent
+    const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced, mayHaveSeen: T.mayHaveSeen }[ev.outcome];
+    const line = ev.outcome === 'unchecked' ? T.unchecked({ tool, why: ev.why }) : body ? body({ found, tool, why: ev.why }) : '';
+    if (!line) return null;
+    const loud = ev.outcome === 'withheld' || ev.outcome === 'heldBack' || ev.outcome === 'notReplaced' || ev.outcome === 'mayHaveSeen';
+    const where = (Array.isArray(ev.where) ? ev.where : []).filter((w) => typeof w === 'string');
+    const hashes = (Array.isArray(ev.hashes) ? ev.hashes : []).filter((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h));
+    const nid = 'secret-' + randomBytes(6).toString('hex');
+    if (hashes.length) this.view.keepHashes(nid, hashes);
+    if ((ev.outcome === 'withheld' || ev.outcome === 'heldBack') && rules.length) { this.records.push(T.record({ found, tool })); this.view.persist(); }
+    if (loud && !this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
+    return Object.assign({ kind: 'note', nid, text: [line, ...where].join('\n'), rules, actions: [...(hashes.length ? [{ id: 'secretNotSecret:' + nid, label: 'Not a secret' }] : []), { id: 'secretWhy:' + nid + (rules.length ? ':' + rules.join(',') : ''), label: 'Why?' }] }, loud ? { level: 'warn' } : {});
+  }
+  /** Past events as they are shown: a Claude tab's tool result with a key in it, masked (a Codex tab is not checked, and shows what it had). */
+  maskPast(events) {
+    if (this.kind !== 'claude') return events;
+    const cfg = this.view.toolCheckConfig(this);
+    for (const e of Array.isArray(events) ? events : []) if (e && e.kind === 'tool_result' && typeof e.text === 'string') e.text = maskText(e.text, cfg);
+    return events;
   }
 
   ensureAgent() {
@@ -1032,6 +1066,7 @@ class Session {
         costBefore: this.costSoFar === null ? undefined : this.costSoFar,
         ...launch,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
+        toolCheck: { config: () => this.view.toolCheckConfig(this) },   // the secret check on this tab's tools (note 112)
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
@@ -3512,20 +3547,80 @@ class PerchView {
 
   /**
    * The composer's secret check (note 110), as the pages need it: on or off, the user's ignore expressions that compile
-   * (the others are noted in the tabs), and the hashes of values the user said are not secrets. Both settings are read
-   * for a folder when one is given (their scope is resource: a folder's own .vscode/settings.json decides for the tabs
-   * working in it), else as the window sees them. The hashes are the same everywhere.
+   * (the others are noted in the tabs), and the hashes of values the user said are not secrets. The commands that the
+   * check asks about (note 112) are read the same way. Both lists are read for a folder when one is given (their scope
+   * is resource: a folder's own .vscode/settings.json decides for the tabs working in it), else as the window sees
+   * them. `invalid` holds each expression that does not compile, with the setting it is in. The hashes are the same
+   * everywhere.
    */
   secretConfig(folder) {
     let get = cfg;
     if (folder) { try { const c = vscode.workspace.getConfiguration('agents', folder.uri); get = (k) => c.get(k); } catch (_) { /* the window's value */ } }
-    const raw = get('secretCheck.ignore'), ignore = [], invalid = [];
+    const invalid = [], list = (name) => this.validExpressions(get('secretCheck.' + name), name, invalid);
+    const allowed = this.context.globalState.get(SECRET_ALLOWED_KEY);
+    return { enabled: get('secretCheck.enabled') !== false, ignore: list('ignore'), commands: list('commands'), invalid, allowed: Array.isArray(allowed) ? allowed : [] };
+  }
+  /** The expressions in `raw` that compile; the others go to `invalid`, with the name of the setting. */
+  validExpressions(raw, setting, invalid) {
+    const ok = [];
     for (const x of Array.isArray(raw) ? raw : []) {
       if (typeof x !== 'string' || !x) continue;
-      try { new RegExp(x); ignore.push(x); } catch (_) { invalid.push(x); }
+      try { new RegExp(x); ok.push(x); } catch (_) { invalid.push({ setting, text: x }); }
     }
-    const allowed = this.context.globalState.get(SECRET_ALLOWED_KEY);
-    return { enabled: get('secretCheck.enabled') !== false, ignore, invalid, allowed: Array.isArray(allowed) ? allowed : [] };
+    return ok;
+  }
+  /** What the program that checks tool output needs for a tab: its folder's values, as the page's check has them. */
+  toolCheckConfig(s) {
+    const { enabled, ignore, commands, allowed } = this.secretConfig(this.sessionFolder(s));
+    return { enabled, ignore, commands, allowed };
+  }
+  /**
+   * Keep what Claude Code runs outside the tabs current (note 112): the program, its settings and the entries in
+   * ~/.claude/settings.json. check.json holds the user's own values (the global setting, else the default), as it
+   * serves every window and Claude Code run outside them all; each of this window's folders has a file of its own with
+   * the values the folder sets, else its workspace (none: no key, so the user's apply). A failure goes to the trace; a
+   * settings file that cannot be changed is said once per activation.
+   */
+  secretFiles({ platform } = {}) {
+    if ((platform || process.platform) === 'win32') return;
+    const attempt = (what, f) => { try { return f(); } catch (e) { this.trace(`secret check files: ${what}: ${(e && e.message) || e}`); return null; } };
+    // inside the guard too: a throw here (a file missing, no home folder to be found) must not escape activate()
+    const where = attempt('paths', () => { const I = require('./secretHookInstall'); return { I, ...I.paths() }; });
+    if (where === null) return;
+    const { I, dir, file } = where;
+    const user = (key, dflt) => { try { const v = vscode.workspace.getConfiguration('agents').inspect(key).globalValue; return v === undefined ? dflt : v; } catch (_) { return dflt; } };
+    const skip = [];
+    const own = (f) => {
+      const out = { path: f.uri.fsPath };
+      for (const key of ['enabled', 'ignore', 'commands']) {
+        let i = {};
+        try { i = vscode.workspace.getConfiguration('agents', f.uri).inspect('secretCheck.' + key) || {}; } catch (_) { /* not set */ }
+        const v = i.workspaceFolderValue !== undefined ? i.workspaceFolderValue : i.workspaceValue;
+        if (v !== undefined) out[key] = key === 'enabled' ? v !== false : this.validExpressions(v, key, skip);
+      }
+      return out;
+    };
+    const folders = (vscode.workspace.workspaceFolders || []).map(own);
+    const data = {
+      extension: this.context.extensionPath || this.root,
+      enabled: user('secretCheck.enabled', true) !== false,
+      ignore: this.validExpressions(user('secretCheck.ignore', []), 'ignore', skip),
+      commands: this.validExpressions(user('secretCheck.commands', []), 'commands', skip),
+      allowed: this.secretConfig().allowed,
+    };
+    if (attempt('program', () => I.installProgram({ dir, srcDir: __dirname })) === null) return;
+    attempt('check.json', () => I.writeCheck(dir, data, folders));
+    const r = attempt('entries', () => I.installEntries({ file, node: process.execPath, dir }));
+    if (r && !r.ok) {
+      this.trace(`secret check files: entries: ${r.error}`);
+      if (!this.secretFilesSaid) {
+        this.secretFilesSaid = true;
+        const path = require('path'), home = path.resolve(process.env.HOME || require('os').homedir());   // as paths() reads it
+        const shown = file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file;
+        const why = { link: 'is a link', readOnly: 'is read-only', unreadable: "couldn't be read" }[r.reason] || "isn't plain JSON";
+        vscode.window.showInformationMessage(`${shown} ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`);
+      }
+    }
   }
   /** The workspace folder a tab works in: the innermost one holding its working directory, or null (none, or outside them all). */
   sessionFolder(s) {
@@ -3545,14 +3640,17 @@ class PerchView {
     for (const s of this.sessions) { const t = this.secretConfig(this.sessionFolder(s)); perTab[s.id] = { enabled: t.enabled, ignore: t.ignore }; }
     return { type: 'secretCheck', enabled: c.enabled, ignore: c.ignore, allowed: c.allowed, perTab };
   }
-  /** An expression in agents.secretCheck.ignore that does not compile: said once in a tab, and again only if the list changes. */
+  /** An expression in agents.secretCheck.ignore or .commands that does not compile: said once in a tab, and again only if the list changes. */
   secretNote(s) {
     const { invalid } = this.secretConfig(this.sessionFolder(s)), key = JSON.stringify(invalid);
     if (!invalid.length || s.secretNoted === key) return;
     s.secretNoted = key;
-    s.post({ kind: 'note', level: 'warn', text: `The secret check skips ${invalid.length === 1 ? 'an expression' : 'expressions'} in agents.secretCheck.ignore that ${invalid.length === 1 ? 'is' : 'are'} not valid: ${invalid.map((x) => JSON.stringify(x)).join(', ')}.` });
+    for (const setting of ['ignore', 'commands']) {
+      const bad = invalid.filter((x) => x.setting === setting);
+      if (bad.length) s.post({ kind: 'note', level: 'warn', text: `The secret check skips ${bad.length === 1 ? 'an expression' : 'expressions'} in agents.secretCheck.${setting} that ${bad.length === 1 ? 'is' : 'are'} not valid: ${bad.map((x) => JSON.stringify(x.text)).join(', ')}.` });
+    }
   }
-  secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); }
+  secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); this.secretFiles(); }
   /**
    * Turn the secret check on or off for one folder, in that folder's own settings: the WorkspaceFolder target, as
    * codebase search's per-folder switch does; in a window of one folder, the Workspace target (the same file). The folder
@@ -3577,17 +3675,43 @@ class PerchView {
     vscode.window.showInformationMessage(`Perch: the secret check is ${on ? 'on' : 'off'} for ${name(f)}.`);
     return true;
   }
-  async secretAllow(hash) {
-    const h = typeof hash === 'string' ? hash.toLowerCase() : '';
-    if (!/^[0-9a-f]{64}$/.test(h)) return;   // a hash and nothing else, so no value can be stored by mistake
-    const list = this.secretConfig().allowed;
-    if (list.includes(h)) return;
-    await this.context.globalState.update(SECRET_ALLOWED_KEY, list.concat(h));
+  /** The hashes a secret note offers as Not a secret, in memory only, by the note's id: the newest 200 notes' (not in the note, the history or any file). */
+  keepHashes(nid, hashes) {
+    this.secretHashes = this.secretHashes || new Map();
+    this.secretHashes.set(nid, hashes);
+    while (this.secretHashes.size > 200) this.secretHashes.delete(this.secretHashes.keys().next().value);
+  }
+  /** A secret note's buttons (Not a secret, Why?); an old note's are pressed again, or after a reload, with nothing to act on. */
+  secretAction(s, action) {
+    const [, which, nid, named] = /^(secretNotSecret|secretWhy):(secret-[0-9a-f]+)(?::([a-z-]+(?:,[a-z-]+)*))?$/.exec(action) || [];
+    if (!s || !which) return;
+    if (which === 'secretNotSecret') {
+      const hashes = this.secretHashes && this.secretHashes.get(nid);
+      if (!hashes) { s.post({ kind: 'note', text: 'The secret check no longer has what it needs to remember that value. Choose Not a secret on the next note that names it.' }); return; }
+      this.secretAllow(hashes);
+      return;
+    }
+    const note = s.history.find((e) => e.kind === 'note' && e.nid === nid);
+    const rules = note && Array.isArray(note.rules) ? note.rules : named ? named.split(',') : [];   // the ids ride in the button's id too: a window reloaded has no note to read them from
+    const lines = rules.map((id) => SECRET_RULES.find((r) => r.id === id)).filter(Boolean).map((r) => `${r.name}: ${r.description}`);
+    s.post({ kind: 'note', text: lines.length ? lines.join('\n') : 'No rule is named for this note: the secret check could not look at that output.' });
+  }
+  /** Remember values the user said are not secrets, by their SHA-256: a hash or a list, all added, then said and written once. */
+  async secretAllow(hashes) {
+    const list = this.secretConfig().allowed, add = [];
+    for (const x of Array.isArray(hashes) ? hashes : [hashes]) {
+      const h = typeof x === 'string' ? x.toLowerCase() : '';
+      if (/^[0-9a-f]{64}$/.test(h) && !list.includes(h) && !add.includes(h)) add.push(h);   // a hash and nothing else, so no value can be stored by mistake
+    }
+    if (!add.length) return;
+    await this.context.globalState.update(SECRET_ALLOWED_KEY, list.concat(add));
     this.raw(this.secretMessage());
+    this.secretFiles();
   }
   async clearSecretExceptions() {
     await this.context.globalState.update(SECRET_ALLOWED_KEY, []);
     this.raw(this.secretMessage());
+    this.secretFiles();
     vscode.window.showInformationMessage('Perch: the secret check has forgotten every value you said was not a secret.');
   }
 
@@ -3708,7 +3832,8 @@ class PerchView {
       case 'openPage': this.openPage(msg.url); return;   // a link to a page of jay's Confluence site
       case 'openTicket': this.openTicket(msg.key); return;   // a Jira ticket key in a message, a link for a project jay knows
       case 'noteAction':             // a button under a note: the gateway file, or this tab off the gateway. Old notes keep their buttons, so each is safe to press again
-        if (msg.action === 'gatewayFile') this.openGatewayFile();
+        if (typeof msg.action === 'string' && /^secret(NotSecret|Why):/.test(msg.action)) this.secretAction(s, msg.action);   // the secret check's notes (note 112)
+        else if (msg.action === 'gatewayFile') this.openGatewayFile();
         else if (msg.action === 'gatewayLeave') { if (s && s.gateway) s.setGateway(false); }
         else if (msg.action === 'gatewayKey') vscode.commands.executeCommand('perch.connectClaude');   // the gateway panel, where Get a key is
         // the ways into Claude and Codex. A button may be an old note's: each acts only on what still applies
@@ -4290,6 +4415,7 @@ function activate(context) {
     { dispose: () => perch.dispose() },
   );
   perch.start();
+  perch.secretFiles();
   perch.syncGatewayContext();
   perch.syncSessionContext();   // perch.sessionOpen from the start: the tabs restored count   // perch.gateway and perch.gatewayReady from the start: the walkthrough's gateway step is done when a gateway already is
   // an installer's first start: after the wait for restored tabs, so a tab VS Code brings back counts as open

@@ -44,15 +44,17 @@ function toRow(item, id) {
     id, label, description: item.description || '', tooltip, icon: iconOf(item.iconPath),
     hasChildren: !!item.collapsibleState, expanded: item.collapsibleState === 2,
     contextValue: item.contextValue || '', clickable: !!item.command,
+    branch: item.branch || null,   // a repo with one checkout: its branch, a label that opens the branch drop-down
   };
 }
 
 /** Rows by id for one drawing of the tree. An answer that started before clear() is dropped: null, not stale rows. */
 function createRowStore(tree) {
-  let nodes = new Map(), items = new Map(), gen = 0;
+  let nodes = new Map(), items = new Map(), parents = new Map(), gen = 0;
   const rows = (parentId, list) => childIds(parentId, list).map((id, i) => {
     const item = tree.getTreeItem(list[i]);
     nodes.set(id, list[i]);
+    parents.set(id, parentId);
     items.set(id, item);
     return toRow(item, id);
   });
@@ -73,7 +75,9 @@ function createRowStore(tree) {
     /** The ids of the rows drawn now whose node passes `test`. */
     idsWhere: (test) => [...nodes].filter(([, n]) => test(n)).map(([id]) => id),
     item: (id) => items.get(id),
-    clear() { nodes = new Map(); items = new Map(); gen++; },
+    /** The id of the row a row was drawn under (null at the top); ids hold keys with '/' in them, so it is kept. */
+    parentOf: (id) => parents.get(id),
+    clear() { nodes = new Map(); items = new Map(); parents = new Map(); gen++; },
   };
 }
 

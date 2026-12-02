@@ -419,3 +419,69 @@ console.log('PAGE OK');
   assert.strictEqual((at(id).match(/class="delbox"/g) || []).length, 1, 'one box');
   console.log('DELETE BOX PAGE OK');
 }
+
+// A repo row's branch label and its drop-down: the label only on a row with one checkout; the drop-down's sections, a
+// new branch offered only when the host says the name is free and valid, and its keys
+{
+  const repo = (o = {}) => ({ id: 'o:acme:acme/r:acme/widgets', label: 'widgets', icon: { id: 'github-alt', color: 'charts.green' }, hasChildren: true, contextValue: 'repo-local', ...o });
+  const h = P.rowHtml(repo({ branch: 'feat/<x>', description: 'archived' }), 1, {});
+  assert.ok(h.includes('<span class="desc">archived</span>'), 'archived stays in the description');
+  assert.ok(/<span class="branch" data-act="branch" role="button" title="Switch branch">feat\/&lt;x&gt; ▾<\/span>/.test(h), h);
+  assert.ok(h.indexOf('class="desc"') < h.indexOf('class="branch"'), 'after the description');
+  assert.ok(!P.rowHtml(repo({ description: '2 copies', contextValue: 'repo-multi' }), 1, {}).includes('data-act="branch"'), 'several copies: not clickable');
+  assert.ok(P.rowHtml(repo({ description: '2 copies', contextValue: 'repo-multi' }), 1, {}).includes('<span class="desc">2 copies</span>'));
+  assert.ok(!P.rowHtml(repo({ branch: null }), 1, {}).includes('class="branch"'), 'unreadable: nothing');
+
+  const list = (o = {}) => ({ id: 'r', query: '', current: 'main', local: [{ name: 'main', current: true }, { name: 'topic', current: false }, { name: 'old', current: false }], remote: [], more: 0, create: null, ...o });
+  // no text: the local branches only, the current one marked; the one picked first is the last used other than it
+  {
+    const items = P.branchItems(list());
+    assert.deepStrictEqual(items, [{ kind: 'local', name: 'main', current: true }, { kind: 'local', name: 'topic', current: false }, { kind: 'local', name: 'old', current: false }]);
+    assert.strictEqual(P.firstSel(list()), 1);
+    assert.strictEqual(P.firstSel(list({ query: 'x', local: [{ name: 'main', current: true }] })), 0, 'with text: the first that matches');
+    const html = P.branchMenuHtml({ id: 'r', typed: '', list: list(), sel: 1, from: 'main' });
+    assert.ok(html.includes('<input class="brfilter"'));
+    assert.ok(/class="bropt current"[^>]*data-i="0"[^>]*>.*✓.*main/.test(html), html);
+    assert.ok(/class="bropt sel"[^>]*data-i="1"/.test(html));
+    assert.ok(!html.includes('On GitHub') && !html.includes('Fetch') && !html.includes('Create'), 'no remote section and no create without text');
+  }
+  // text: On GitHub, its fetch row, and the create row last when the host offers it
+  {
+    const l = list({ query: 'rel', local: [], remote: ['release', 'prerelease'], more: 3, create: 'rel' });
+    assert.deepStrictEqual(P.branchItems(l), [{ kind: 'remote', name: 'release' }, { kind: 'remote', name: 'prerelease' }, { kind: 'fetch' }, { kind: 'create', name: 'rel' }]);
+    const html = P.branchMenuHtml({ id: 'r', typed: 'rel', list: l, sel: 0, from: 'main' });
+    assert.ok(html.indexOf('On GitHub') < html.indexOf('release') && html.indexOf('release') < html.indexOf('Fetch, then search again'));
+    assert.ok(html.includes('3 more: type to narrow'));
+    assert.ok(html.indexOf('Fetch, then search again') < html.indexOf('Create &#39;rel&#39; from main'), 'create is last');
+    assert.ok(html.includes('No local branch matches'), 'the local section says it has none');
+    const exact = list({ query: 'release', local: [], remote: ['release'], create: null });
+    assert.ok(!P.branchMenuHtml({ id: 'r', typed: 'release', list: exact, sel: 0, from: 'main' }).includes('Create'), 'an exact match: no create row');
+    assert.ok(P.branchMenuHtml({ id: 'r', typed: 'zz', list: list({ query: 'zz', local: [] }), sel: 0, from: 'main' }).includes('None at the last fetch'));
+    // fetching, switching, git's error, loading, the host's error
+    const busy = P.branchMenuHtml({ id: 'r', typed: 'rel', list: l, sel: 2, from: 'main', fetching: true });
+    assert.ok(busy.includes('Fetching…') && !busy.includes('Fetch, then search again'));
+    assert.ok(P.branchMenuHtml({ id: 'r', typed: '', list: list(), sel: 1, from: 'main', busy: true }).includes('Switching…'));
+    const err = P.branchMenuHtml({ id: 'r', typed: '', list: list(), sel: 1, from: 'main', error: "error: <x> would be\noverwritten" });
+    assert.ok(err.includes('class="hint error"') && err.includes('&lt;x&gt; would be') && err.includes('overwritten'));
+    assert.ok(P.branchMenuHtml({ id: 'r', typed: '', list: null, sel: 0, from: 'main' }).includes('Loading branches…'));
+    assert.ok(P.branchMenuHtml({ id: 'r', typed: '', list: { query: '', error: 'not a git repository' }, sel: 0, from: 'main' }).includes('not a git repository'));
+  }
+  // keys: Down and Up stay in the list, Enter picks (only once the list is for what is typed), Escape closes
+  {
+    const l = list({ query: 'o', local: [{ name: 'topic', current: false }, { name: 'old', current: false }], remote: ['origin-only'], create: 'o' });
+    const m = { id: 'r', typed: 'o', list: l, sel: 0 };
+    assert.deepStrictEqual(P.branchKey('ArrowDown', m), { sel: 1 });
+    assert.deepStrictEqual(P.branchKey('ArrowUp', m), { sel: 0 });
+    assert.deepStrictEqual(P.branchKey('ArrowDown', { ...m, sel: 4 }), { sel: 4 }, 'the last stays');
+    assert.deepStrictEqual(P.branchKey('Enter', m), { pick: { kind: 'local', name: 'topic', current: false } });
+    assert.deepStrictEqual(P.branchKey('Enter', { ...m, sel: 2 }), { pick: { kind: 'remote', name: 'origin-only' } });
+    assert.deepStrictEqual(P.branchKey('Enter', { ...m, sel: 3 }), { pick: { kind: 'fetch' } });
+    assert.deepStrictEqual(P.branchKey('Enter', { ...m, sel: 4 }), { pick: { kind: 'create', name: 'o' } });
+    assert.deepStrictEqual(P.branchKey('Enter', { ...m, typed: 'ol' }), {}, 'the list is for an older text: nothing picked');
+    assert.deepStrictEqual(P.branchKey('Enter', { ...m, busy: true }), {}, 'switching already');
+    assert.deepStrictEqual(P.branchKey('Escape', m), { close: true });
+    assert.deepStrictEqual(P.branchKey('a', m), {});
+    assert.deepStrictEqual(P.branchKey('ArrowDown', { ...m, list: null }), {});
+  }
+  console.log('BRANCH MENU PAGE OK');
+}

@@ -61,6 +61,12 @@ function branchOf(dir) {
   } catch { return ''; }
 }
 
+/** What a repo row's branch label says: the checked-out branch, a detached HEAD's short sha, or '' when unreadable. */
+function headLabelOf(dir) {
+  const b = branchOf(dir);
+  return b.startsWith('detached at ') ? b.slice('detached at '.length) : b;
+}
+
 const keyOf = (fullName) => String(fullName).toLowerCase();   // GitHub names ignore case
 /** A partial clone's folder: tied to this window's process, so another window never removes one still in progress. */
 const partialOf = (target) => `${target}${PARTIAL}-${process.pid}`;
@@ -133,4 +139,4 @@ function createLocalRepos({ memento, home = os.homedir() }) {
   };
 }
 
-module.exports = { activityOf, createLocalRepos, parseOrigin, originOf, branchOf, expandHome, isDir, PARTIAL, partialOf, alive };
+module.exports = { activityOf, createLocalRepos, parseOrigin, originOf, branchOf, headLabelOf, expandHome, isDir, PARTIAL, partialOf, alive };

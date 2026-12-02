@@ -202,6 +202,7 @@ ${glyphCss}
   .perm { border: 1px solid var(--vscode-inputValidation-warningBorder); background: var(--vscode-inputValidation-warningBackground); }
   .perm .btns { display: flex; gap: 6px; margin-top: 6px; }
   .perm .path { font-family: var(--vscode-editor-font-family); font-size: 11.5px; color: var(--vscode-descriptionForeground); margin: 2px 0 4px; word-break: break-all; }
+  .perm .reason { color: var(--vscode-descriptionForeground); margin: 2px 0 4px; }
   .perm .what { color: var(--vscode-descriptionForeground); margin: 2px 0 4px; }
   .perm pre { margin: 0 0 4px; padding: 6px 8px; border-radius: 4px; background: var(--vscode-textCodeBlock-background); font-family: var(--vscode-editor-font-family); font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; max-height: 24em; overflow: auto; }
   .perm .diff .del { display: block; background: var(--vscode-diffEditor-removedLineBackground, rgba(255,0,0,.18)); }
@@ -1487,6 +1488,7 @@ ${glyphCss}
       }
       case 'permission': {
         endLive(p); const d = add(p, 'perm', ''); const pv = permView(m.tool, m.input); const head = el('div'); head.append(el('b', null, 'Allow '), el('span', null, pv.title), '?');
+        const why = typeof m.reason === 'string' && m.reason ? el('div', 'reason', m.reason) : null;   // why a hook asked (the secret check), as text
         const btns = el('div', 'btns');
         const close = (text) => { p.cards.delete(m.id); d.className = 'msg status'; d.textContent = text; undock(p, d); p.asking = Math.max(0, p.asking - 1); syncWork(sid); };
         for (const [dec, label, cls] of [['allow', 'Allow', 'primary'], ['always', 'Always', ''], ['deny', 'Deny', '']]) {
@@ -1496,7 +1498,7 @@ ${glyphCss}
           btns.append(b);
         }
         p.cards.set(m.id, () => close(m.tool + ': taken back'));   // see 'taken_back'
-        d.append(head, ...pv.body, btns); dockIt(p, d); p.stick = true; break; }
+        d.append(head, ...(why ? [why] : []), ...pv.body, btns); dockIt(p, d); p.stick = true; break; }
       case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.keepDocked = !!m.async; dockIt(p, d); p.stick = true; break; }
       case 'answered': { endLive(p); answered(add(p, 'ask done', ''), m.questions, m.answers === null ? null : m.answers || {}); break; }   // null: asked in an earlier session, answered or not by what followed
       // a card Claude Code has taken back, its turn stopped while the card was open: settled where it stands, nothing sent
