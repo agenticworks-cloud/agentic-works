@@ -263,13 +263,16 @@ check)*.
 
 ### How the agent behaves *(Sean, agreeing to my guesses)*
 
-First, what the conversation is already about wins: an item named earlier in it, or the item an Ask chat was opened
-for ([note 111](111-open-chat.md): its first prompt names it), so "what is his ask?" in a Teams chat's Ask chat stays
-on that chat whatever is in front. In a terminal in a git checkout, "this PR" or "this commit" may mean the branch's
-own; when that isn't the last one looked at, it asks which *(both my calls, from the builder check)*. Then:
+First, what the conversation is already about wins, when it is of the kind the user's words name (behaviour 1): an
+item named earlier in it, or the item an Ask chat was opened for ([note 111](111-open-chat.md): its first prompt names
+it), so "what is his ask?" in a Teams chat's Ask chat stays on that chat whatever is in front. In a terminal in a git
+checkout, "this PR" or "this commit" may mean the branch's own; when that isn't the last one looked at, it asks which
+*(both my calls, from the builder check)*. Then:
 
 1. It takes the item in front, if there is one (in Agentic Works' tabs the IDE context names it); otherwise the last
-   one looked at.
+   one looked at. The conversation's item and the item in front count only when they are of the kind the words name,
+   so "where does this ticket stand?" with a chat in front reads the last ticket looked at; words that name no kind,
+   like "what is his ask?", take any *(my call, from the final review)*.
 2. When the words could mean more than one kind ("his ask" could be someone in a chat, a ticket's reporter or a PR's
    author), it takes the one looked at most recently, going by the time in each copy's header *(the time: my call)*.
 3. It says in a few words which item it read, "Your chat with Mia and Ben: …", so a wrong pick shows at once; for
@@ -290,9 +293,11 @@ own; when that isn't the last one looked at, it asks which *(both my calls, from
 - **Its description** is what makes it load, so it carries the ways of pointing, Sean's own words first. A draft, to
   be tuned by the [acceptance](#design-acceptance) round:
   > Find which Teams chat, Jira ticket, Confluence page, pull request or commit the user means when they don't name
-  > it ("what is his ask?", "what does she want?", "the chat", "this ticket", "this page", "this PR", "this commit"):
-  > the one in front in Agentic Works, else the last one they looked at. Use it before answering about one, replying
-  > in one or changing one.
+  > it ("what is his ask?", "what does she want?", "the chat", "this ticket", "this page", "this PR", "this commit")
+  > — the one in front in Agentic Works, else the last one they looked at. Use it before answering about one,
+  > replying in one or changing one.
+  - *A dash, not a colon, before "the one in front":* YAML doesn't allow `: ` inside an unquoted value, and Codex
+    skips a skill whose frontmatter doesn't parse *(my call, from the final review)*.
 - **Its body:** the table above (where each item is), behaviours 1 to 5, and how to read more: each file's header
   names its item (ids, key or address), to use with whatever tools are connected (a Microsoft 365 or Jira MCP server,
   `gh`); without one, the agent says which is missing.
@@ -316,10 +321,11 @@ own; when that isn't the last one looked at, it asks which *(both my calls, from
 - **The PR and commit copies** (the Repos part, beside its page files; [note 109](109-repo-branch-and-commits.md)):
   when a repo tab's PR or commit page is in front in a focused window, its page file is copied to `current-pr.md` or
   `current-commit.md`, written as the page files are (a temporary file renamed over it; the file 0600, the folder
-  0700). As for `current.jira`: the window where it is in front writes it, and a page the user picked is written even
-  when the window reports no focus; it is rewritten when that page's file is, while the copy still holds that page
-  (its first line, `# PR #12 in owner/repo: …`, says which); it is kept when the tab closes. A read that fails leaves
-  the old copy, whose header names its PR and time, so behaviour 3 shows a stale pick.
+  0700). As for `current.jira`: the window where it is in front writes it, and a page the user picked, or whose tab
+  the user made active, is written even when the window reports no focus; it is rewritten when that page's file is,
+  while the copy still holds that page (its first line, `# PR #12 in owner/repo: …`, says which); it is kept when the
+  tab closes. A read that fails leaves the old copy, whose header names its PR and time, so behaviour 3 shows a stale
+  pick.
 - **The time brought to the front:** the Teams and Jira parts add it to the headers of `current.teams`, `current.jira`
   and `current.confluence`, and the Repos part to its two copies, written when the item is brought to the front and
   kept as the copy is rewritten. Their checks of which item a copy holds read its first lines, and must keep working.
@@ -355,6 +361,13 @@ panel, `claude` in a terminal, a Codex tab and `codex` in a terminal:
   asks which.
 - "what is his ask?" after looking at a chat, then switching the Teams part off: nothing to read, said in one line
   naming the Teams part ([A part switched off](#design-off)).
+- "where does this ticket stand?" with a Teams chat in front: the last ticket looked at, not the chat *(from the final
+  review)*.
+- Two windows side by side, a chat in front in one and a ticket in front in the other: after using one window and
+  then the other, "what is his ask?" in `claude` in a terminal names the item of the window used last *(from the final
+  review)*.
+- A Codex tab and `codex` in a terminal start with no "Skipped loading … skill(s)" warning, and list the skill *(from
+  the final review)*.
 
 Each answer names the item it read. A miss anywhere: the description is reworded and the round run again. A second
 miss goes back to Sean, with the routes not chosen in [recommendation](#recommendation) 1.
@@ -385,8 +398,8 @@ A PR looked at, then a code file, then a question in the Claude Code panel:
  user              repo tab (Repos part)        repo-pages folder         Claude Code panel          the skill
   |-- open PR #12 ---->|                              |                           |                        |
   |                    |-- pr-12.md ----------------->|                           |                        |
-  |                    |-- current-pr.md + the time ->| [in front: focused, or picked]                     |
-  |                    |   [no focus and not picked, or the read failed: the old copy stays]               |
+  |                    |-- current-pr.md + the time ->| [in front: focused, made active, or picked]        |
+  |                    |   [unfocused, not made active or picked, or the read failed: the old copy stays]  |
   |-- click src/a.js (the PR's tab leaves the front)  |                           |                        |
   |-- "what's left on this PR?" ------------------------------------------------>|                        |
   |                    |                              |                           |-- description matches ->|
@@ -437,7 +450,8 @@ For Sean to check; each is marked where it is made above. 4, 5, 8 and 10, and pa
    answer from a copy no longer in front says when it was looked at.
 6. The new files' names and folder, beside the page files.
 7. The copies follow `current.jira`'s rules: the window where the page is in front writes it (or where it was picked,
-   without focus), it is rewritten while it still holds that page, and it is kept when the tab closes.
+   or its tab made active, without focus), it is rewritten while it still holds that page, and it is kept when the tab
+   closes.
 8. Agentic Works' own skills in a record of their own, so an older Agentic Works never removes them; an own skill a
    later release drops is removed while unedited.
 9. A company skill with the id of one of Agentic Works' own is dropped with a note; the company file stays valid.
@@ -458,20 +472,22 @@ Made while planning the build; the build follows them. The plan itself is delete
 1. **The time line** is `# Brought to the front: 2026-12-02T22:03:05Z`: UTC, to the second. It is the last of a copy's
    leading `#` lines, so each part's check of which item a copy holds, which reads its first three or four lines, is
    unchanged. Only the copies carry it, not the items' own files.
-2. **Brought to the front** is each time a part makes the copy for the item in front, as it does today: a tab made
-   active, an item opened or loaded in the active tab of a focused window, or one the user picked. The Jira and Repos
-   parts also make their copies again for the item in front when the window gets its focus back, and the Jira part
-   when its ticket or page is loaded again there; these count too: it is in front of the window being used, so no
-   order within a window changes, and the window used last wins *(my call, from the build; planning had said the
+2. **Brought to the front** is each time a part makes the copy for the item in front: a tab made active, an item opened
+   or loaded in the active tab of a focused window, or one the user picked. A load brings its item to the front only in
+   the active tab, and only when the window is focused or the user picked the item: a tab restored in the background or
+   in an unfocused window, or one on screen in another group, isn't brought to the front by its load *(my call, from the
+   final review: the Teams part, and the Jira part in the Atlassian extension's view, had stamped such loads)*. Each
+   part also makes its copy again for the item in front when the window gets its focus back, and the Jira part when its
+   ticket or page is loaded again there; these count too: it is in front of the window being used, so no order within a
+   window changes, and the window used last wins *(my call, from the build and the final review; planning had said the
    focus coming back didn't count)*. A rewrite of the same item's copy because the item changed or was read again (a
-   chat's new message, a ticket's reload behind another tab, a PR page read each minute) keeps its time. A copy
-   written by an older Agentic Works has no time and keeps none, and the skill counts a copy with no time as the
-   oldest.
+   chat's new message, a ticket's reload behind another tab, a PR page read each minute) keeps its time. A copy written
+   by an older Agentic Works has no time and keeps none, and the skill counts a copy with no time as the oldest.
 3. **What switching off deletes:** the five copies only. The items' own files (`~/.chirp/chats/`, `~/.jay/issues/`,
    the repo pages) stay, as today: an agent is pointed at them only by a part's tab in front, which a part switched
    off doesn't have.
 4. **A repo page the user picked:** one reached by a click in the repo tab (its PR or commit links), or opened on a
-   PR or commit by a command, is copied even when the window reports no focus, as a ticket the user opened is.
+   PR by a command, is copied even when the window reports no focus, as a ticket the user opened is.
 5. **The pass's two records:** `syncSkills` takes its record as an option. Agentic Works' own skills are recorded in
    `own-skills.json`, with a lock of its own, and their pass runs before the company's at each start.
 6. **The own skills' ids** are listed in `src/company.js` (and its copy in the Agents part), where a company skill with
@@ -487,20 +503,21 @@ Made while planning the build; the build follows them. The plan itself is delete
 
 ## Built
 
-Recommendation 1 as designed above, built on branch works2 in eight commits for six tasks (the plan's last commit is
-efb3687, as in [Decided in planning](#design-planning)). Where the build and the design differed, the design above was
-changed to the build; the calls the build made are below. What the docs say is in the notes this build changed, so it
-is linked here, not repeated.
+Recommendation 1 as designed above, built on branch works2 in eight commits for six tasks, then the final
+whole-branch review's fixes (c5e8533, 922fccb, 386e70d, 2e768e5, f8b238a and this note's own update); the plan's last
+commit is efb3687, as in [Decided in planning](#design-planning). Where the build and the design differed, the design
+above was changed to the build; the calls the build made are below. What the docs say is in the notes this build
+changed, so it is linked here, not repeated.
 
 **What was built, and where**
 
 - **The skill** (410221a): `skills/agentic-works-items/SKILL.md`, shipped in the `.vsix`. Its text is the design's:
   the table of where each item is, behaviours 1 to 5, and how to read more.
-- **The pass for Agentic Works' own skills** (410221a, `src/skills.js`): copies each folder of `skills/` to
-  `~/.claude/skills/` and `~/.agents/skills/` at every start, with a company file or without one, recorded in
-  `~/.config/agentic-works/own-skills.json`. It runs before the company's pass, in its own `try`, and a failure is
-  logged as `Skills: the pass for Agentic Works' own failed: <error>`. Docs: the README, under the company file's
-  `skills`, and [note 101](101-agentic-works.md), *Skills from the company file*.
+- **The pass for Agentic Works' own skills** (410221a, `src/skills.js`): copies each folder of `skills/` named with a
+  valid id (call 9) to `~/.claude/skills/` and `~/.agents/skills/` at every start, with a company file or without one,
+  recorded in `~/.config/agentic-works/own-skills.json`. It runs before the company's pass, in its own `try`, and a
+  failure is logged as `Skills: the pass for Agentic Works' own failed: <error>`. Docs: the README, under the company
+  file's `skills`, and [note 101](101-agentic-works.md), *Skills from the company file*.
 - **The company file** (eace59c, `src/company.js` and its copy in `parts/agents/src/company.js`): `OWN_SKILL_IDS` lists
   the own ids; a company skill with one is dropped with the note `skills[<i>].id: <id> is one of Agentic Works' own
   skills; it is ignored`, and the file stays valid.
@@ -525,13 +542,18 @@ is linked here, not repeated.
 
 1. A part's own `setCurrent` stamps the time. So the Jira part, which makes `current.jira` and `current.confluence`
    again when the window gets its focus back and when the one in front of a focused window is loaded again, stamps it
-   then ([Decided in planning](#design-planning) 2, revised).
+   then ([Decided in planning](#design-planning) 2, revised). In the Atlassian extension's view, "in front" is the
+   ticket in the active editor, or the one just clicked: one on screen in another group is reloaded but keeps its
+   time, and a load still running at switch-off writes no copy *(from the final review)*.
 2. The Repos part makes its copy when a repo tab is brought to the front with a page file: its page changes while in
    front, the tab is made active (its page possibly still on screen in another group), or the window gets its focus
-   back with the tab active; each when the window is focused or the page was picked. Nothing is written once the part
-   is switched off.
-3. The Teams part makes its copy only when a conversation is loaded in front or its tab is made active. The window
-   getting its focus back only marks chats read there, so it doesn't stamp `current.teams`.
+   back with the tab active; each when the window is focused or the page was picked. A tab made active counts even
+   when the window reports no focus, as a Jira tab does, and one made active before its page is there picks that page
+   *(from the final review)*. Nothing is written once the part is switched off.
+3. The Teams part makes its copy when a conversation is loaded in the active tab with the window focused or the
+   conversation picked by the user, when its tab is made active, and when the window gets its focus back with its tab
+   active *(from the final review; the build had stamped every load of the last tab opened, and not at the focus
+   coming back)*.
 4. A Repos page back for the same want after a failed read or write keeps its time.
 5. A pick is tied to the page it asked for: when that page's file is written in the front tab it is copied and
    stamped then, even if the path didn't change; the pick is spent once the copy is written, and dropped when the tab
@@ -539,8 +561,17 @@ is linked here, not repeated.
 6. A Repos copy still holds its page while its first line's item prefix (`# PR #12 in owner/repo:`, `# Commit abc1234
    in owner/repo:`) matches, so a retitled PR is the same page.
 7. Uninstalling leaves a folder found where one of the five copies should be (`COPIES` in `src/uninstall.js`;
-   Agentic Works never writes a folder there) and logs it. Run as a
-   program, each failed step is logged to stderr.
+   Agentic Works never writes a folder there) and logs it. Run as a program, each failed step is logged to stderr. A
+   secret check that couldn't be removed is logged too *(from the final review)*.
+8. The skill's description has a dash before "the one in front", not a colon: YAML doesn't allow `: ` inside an
+   unquoted value, and Codex skips a skill whose frontmatter doesn't parse. `test/skills.test.js` checks that each
+   skill's frontmatter has `name` and `description`, and no value with `: `, ` #` or a colon at its end *(from the
+   final review)*.
+9. Only the folders of `skills/` named with a valid id are copied: the record drops any other name, so such a copy
+   would never be updated or removed *(from the final review)*.
+10. The kind rule: the conversation's item and the item in front count only when they are of the kind the user's
+    words name; words that name no kind, like "what is his ask?", take any (behaviour 1; the skill's steps 1 and 2)
+    *(from the final review)*.
 
 **Still open**
 

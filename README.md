@@ -80,6 +80,12 @@ Open **Settings → Agentic Works** (the gear on the AI view, the **Settings** r
 
 A switch takes effect at once, with no reload. A part that is off shows no icon, panel tab or commands; its open
 tabs close, and come back when you switch it on again. If an agent's turn is running, Agentic Works asks before stopping it.
+Switching Teams, Jira & Confluence or Repos off also deletes the copies of the item in front that agents read
+(`~/.chirp/current.teams`; `~/.jay/current.jira` and `current.confluence`; `current-pr.md` and `current-commit.md` in
+`~/.cache/agentic-works/repo-pages/`), so an agent doesn't answer from a part that is off; a window where the part is
+still on writes its copy again when an item comes to the front there. Uninstalling Agentic Works removes the secret
+check on what tools return (its program, and its entries in Claude Code's `~/.claude/settings.json`), Agentic Works'
+own skill (unless you edited it) and those five copies; the company's skills stay.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `jira.*`, `pullRequests.*` and `repos.*`, and
 its commands are listed as **Agents: …**, **Teams: …**, **Jira: …**, **Pull Requests: …** and **Repos: …**.
