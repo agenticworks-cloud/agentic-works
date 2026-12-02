@@ -1495,7 +1495,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
   part's `perch.openItemChat`.
 - **Where agents' instructions come from — Surveyed, 2026-12-02; a recommendation, not yet agreed** *(Sean,
-  2026-12-02: "check what we have put and where they should come from")*. [Note 112](112-agent-instructions.md)
+  2026-12-02: "check what we have put and where they should come from")*. [Note 113](113-agent-instructions.md)
   lists what Claude and Codex read on Sean's desktop, who put each one there, and whether Agentic Works, the company
   layer or the user should ship it. In short: the Jira and Confluence lines in `~/.claude/CLAUDE.md` and the
   PR-origin hook are Agentic Works' and were added by hand; the Teams line is missing; Codex reads none of the lines;

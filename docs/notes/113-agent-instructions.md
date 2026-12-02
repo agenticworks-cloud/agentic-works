@@ -1,4 +1,4 @@
-# 112 — Where agents' instructions come from
+# 113 — Where agents' instructions come from
 
 A survey, 2026-12-02, of the instructions Claude and Codex read on Sean's desktop, with main at 24a2b9e and the
 company's build of Agentic Works installed. For each one: where it is, who put it there, and where it should come
