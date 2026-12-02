@@ -9,6 +9,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { respond, configFor, versionOf } = require('../src/secretHook');
 const { MAX_CHECK_CHARS } = require('../src/toolSecrets');
+const { writeCheck, folderFile } = require('../src/secretHookInstall');
 const j = (...p) => p.join('');
 
 const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
@@ -107,17 +108,28 @@ try {
   assert.notStrictEqual(respond(post(`x ${AKIA}`), { dir, env: { PERCH_SECRET_CHECK_HOST: '1999999999' }, ppid: process.pid }), null);
   assert.strictEqual(respond(post(`x ${AKIA}`), { dir, env: { PERCH_SECRET_CHECK_HOST: String(process.ppid) }, ppid: process.pid }), null, 'the default parentOf');
 
-  // settings: the innermost folder, else the window; off; the extension gone; no file or a broken one: the defaults
+  // settings: check.json's (the user's level), each key overridden by the innermost folder's own file, looked up from the
+  // call's cwd up to the root (folders/<SHA-256 of the folder's path>.json, as writeCheck writes them); a file whose path
+  // is not that folder's is ignored; `allowed` is always check.json's; no file or a broken one: the defaults
   const on = { enabled: true, ignore: [], commands: [], allowed: [] };
-  assert.deepStrictEqual(configFor(null, '/w/a'), on);
-  const check = { enabled: true, ignore: ['i0'], commands: ['c0'], allowed: ['h'], folders: { '/w/a': { enabled: false, ignore: ['i1'], commands: ['c1'] }, '/w/a/b': { enabled: true, ignore: ['i2'], commands: ['c2'] } } };
-  assert.deepStrictEqual(configFor(check, '/w/a/b/c'), { enabled: true, ignore: ['i2'], commands: ['c2'], allowed: ['h'] });
-  assert.deepStrictEqual(configFor(check, '/w/a'), { enabled: false, ignore: ['i1'], commands: ['c1'], allowed: ['h'] });
-  assert.deepStrictEqual(configFor(check, '/w/ab'), { enabled: true, ignore: ['i0'], commands: ['c0'], allowed: ['h'] }, '/w/ab is not inside /w/a');
-  putCheck({ enabled: true, folders: { '/w/a': { enabled: false, ignore: [], commands: [] } } });
+  assert.deepStrictEqual(configFor(null, '/w/a', dir), on);
+  const readTop = () => JSON.parse(fs.readFileSync(path.join(dir, 'check.json'), 'utf8'));
+  const top = { extension: dir, enabled: true, ignore: ['i0'], commands: ['c0'], allowed: ['h'] };
+  writeCheck(dir, top, [{ path: '/w/a', enabled: false, ignore: ['i1'] }, { path: '/w/a/b', commands: ['c2'] }]);
+  assert.deepStrictEqual(configFor(readTop(), '/w/a', dir), { enabled: false, ignore: ['i1'], commands: ['c0'], allowed: ['h'] }, 'the folder\'s own keys, the rest the user\'s');
+  assert.deepStrictEqual(configFor(readTop(), '/w/a/x/y', dir), { enabled: false, ignore: ['i1'], commands: ['c0'], allowed: ['h'] }, 'inside it');
+  assert.deepStrictEqual(configFor(readTop(), '/w/a/b/c', dir), { enabled: true, ignore: ['i0'], commands: ['c2'], allowed: ['h'] }, 'the innermost folder');
+  assert.deepStrictEqual(configFor(readTop(), '/w/ab', dir), { enabled: true, ignore: ['i0'], commands: ['c0'], allowed: ['h'] }, '/w/ab is not inside /w/a');
+  writeCheck(dir, { ...top, ignore: [], commands: ['c9'], allowed: ['h', 'h2'] }, []);   // another window: the user's level changed
+  assert.deepStrictEqual(configFor(readTop(), '/w/a', dir), { enabled: false, ignore: ['i1'], commands: ['c9'], allowed: ['h', 'h2'] }, 'a user-level change reaches a folder that doesn\'t set that key');
+  fs.writeFileSync(folderFile(dir, '/w/z'), JSON.stringify({ path: '/w/other', enabled: false }));
+  fs.writeFileSync(folderFile(dir, '/w/y'), '{ not json');
+  assert.deepStrictEqual([configFor(readTop(), '/w/z/q', dir).enabled, configFor(readTop(), '/w/y', dir).enabled], [true, true], 'another folder\'s file, a broken one: ignored');
+  assert.deepStrictEqual(configFor(readTop(), 'relative/w/a', dir).enabled, true, 'a cwd that is not absolute: the user\'s level');
   assert.strictEqual(respond(post(`x ${AKIA}`), o), null, 'off for the folder');
   assert.strictEqual(respond(pre('vault read secret/x', { session_id: 's5' }), o), null, 'no asks when off');
-  assert.notStrictEqual(respond(post(`x ${AKIA}`, { cwd: '/w/b' }), o), null, 'another folder: the window\'s');
+  assert.notStrictEqual(respond(post(`x ${AKIA}`, { cwd: '/w/b' }), o), null, 'another folder: the user\'s level');
+  fs.rmSync(path.join(dir, 'folders'), { recursive: true, force: true });
   putCheck({ enabled: true, extension: path.join(dir, 'gone') });
   assert.strictEqual(respond(post(`x ${AKIA}`), o), null, 'the extension is gone: nothing done');
   putCheck({ enabled: true, extension: dir });

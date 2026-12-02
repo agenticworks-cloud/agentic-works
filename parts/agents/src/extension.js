@@ -3413,29 +3413,38 @@ class PerchView {
     return { enabled, ignore, commands, allowed };
   }
   /**
-   * Keep what Claude Code runs outside the tabs current (note 112): the program, check.json and the entries in
-   * ~/.claude/settings.json. check.json's top level is the user's own values (the global setting, else the default),
-   * as it serves every window and Claude Code run outside them all; each of this window's folders has its own entry.
-   * A failure goes to the trace; a settings file that cannot be changed is said once per activation.
+   * Keep what Claude Code runs outside the tabs current (note 112): the program, its settings and the entries in
+   * ~/.claude/settings.json. check.json holds the user's own values (the global setting, else the default), as it
+   * serves every window and Claude Code run outside them all; each of this window's folders has a file of its own with
+   * the values the folder sets, else its workspace (none: no key, so the user's apply). A failure goes to the trace; a
+   * settings file that cannot be changed is said once per activation.
    */
   secretFiles({ platform } = {}) {
     if ((platform || process.platform) === 'win32') return;
     const I = require('./secretHookInstall'), { dir, file } = I.paths();
     const attempt = (what, f) => { try { return f(); } catch (e) { this.trace(`secret check files: ${what}: ${(e && e.message) || e}`); return null; } };
     const user = (key, dflt) => { try { const v = vscode.workspace.getConfiguration('agents').inspect(key).globalValue; return v === undefined ? dflt : v; } catch (_) { return dflt; } };
-    const folders = vscode.workspace.workspaceFolders || [], mine = folders.map((f) => f.uri.fsPath), skip = [];
-    const entry = {};
-    for (const f of folders) { const c = this.secretConfig(f); entry[f.uri.fsPath] = { enabled: c.enabled, ignore: c.ignore, commands: c.commands }; }
+    const skip = [];
+    const own = (f) => {
+      const out = { path: f.uri.fsPath };
+      for (const key of ['enabled', 'ignore', 'commands']) {
+        let i = {};
+        try { i = vscode.workspace.getConfiguration('agents', f.uri).inspect('secretCheck.' + key) || {}; } catch (_) { /* not set */ }
+        const v = i.workspaceFolderValue !== undefined ? i.workspaceFolderValue : i.workspaceValue;
+        if (v !== undefined) out[key] = key === 'enabled' ? v !== false : this.validExpressions(v, key, skip);
+      }
+      return out;
+    };
+    const folders = (vscode.workspace.workspaceFolders || []).map(own);
     const data = {
       extension: this.context.extensionPath || this.root,
       enabled: user('secretCheck.enabled', true) !== false,
       ignore: this.validExpressions(user('secretCheck.ignore', []), 'ignore', skip),
       commands: this.validExpressions(user('secretCheck.commands', []), 'commands', skip),
       allowed: this.secretConfig().allowed,
-      folders: entry,
     };
     if (attempt('program', () => I.installProgram({ dir, srcDir: __dirname })) === null) return;
-    attempt('check.json', () => I.writeCheck(dir, data, mine));
+    attempt('check.json', () => I.writeCheck(dir, data, folders));
     const r = attempt('entries', () => I.installEntries({ file, node: process.execPath, dir }));
     if (r && !r.ok) {
       this.trace(`secret check files: entries: ${r.error}`);

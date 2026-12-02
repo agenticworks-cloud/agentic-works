@@ -1,7 +1,8 @@
 'use strict';
 // Installs the tool-output secret check's program and its Claude Code entries, and removes them (note 112).
 // The program is three files copied to ~/.local/share/perch/secret-check/; the entries are command hooks in Claude
-// Code's settings.json; check.json holds the settings the program reads on every tool call.
+// Code's settings.json; check.json and folders/ hold the settings the program reads on every tool call.
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -132,18 +133,26 @@ function uninstall({ file, dir }) {
   return result;
 }
 
-/** Write check.json: `data` with the folders of `mine`, keeping the other windows' folders already there. */
-function writeCheck(dir, data, mine) {
-  let kept = {};
-  try {
-    const old = JSON.parse(fs.readFileSync(path.join(dir, 'check.json'), 'utf8')).folders;
-    if (old && typeof old === 'object') for (const [k, v] of Object.entries(old)) if (!mine.includes(k)) kept[k] = v;
-  } catch (_) { kept = {}; }
-  fs.mkdirSync(dir, { recursive: true });
-  writeBeside(path.join(dir, 'check.json'), JSON.stringify({ version: 1, ...data, folders: { ...kept, ...data.folders } }, null, 2) + '\n', 0o600);
+/** A folder's own settings file: folders/<SHA-256 of its path, in hex>.json, as the program looks it up. */
+function folderFile(dir, folder) {
+  return path.join(dir, 'folders', crypto.createHash('sha256').update(folder).digest('hex') + '.json');
 }
 
-module.exports = { FILES, paths, entryCommand, entries, installProgram, installEntries, uninstall, writeCheck };
+/**
+ * Write the settings the program reads. check.json: the user's level (`enabled`, `ignore`, `commands`), the Not a secret
+ * hashes (`allowed`) and the extension's folder, the same from every window. Each of `folders`, the folders this window
+ * has open, `{ path, enabled?, ignore?, commands? }` with only the keys the folder or its workspace sets: a file of its
+ * own. Nothing is read or merged, so windows writing at once never lose each other's folders; a closed window's folders
+ * stay, as Claude Code may still run there. Each file is whole or not there, mode 0600.
+ */
+function writeCheck(dir, data, folders) {
+  const { extension, enabled, ignore, commands, allowed } = data;
+  fs.mkdirSync(path.join(dir, 'folders'), { recursive: true });
+  writeBeside(path.join(dir, 'check.json'), JSON.stringify({ version: 1, extension, enabled, ignore, commands, allowed }, null, 2) + '\n', 0o600);
+  for (const f of folders || []) writeBeside(folderFile(dir, f.path), JSON.stringify(f, null, 2) + '\n', 0o600);
+}
+
+module.exports = { FILES, paths, entryCommand, entries, installProgram, installEntries, uninstall, writeCheck, folderFile };
 
 // VS Code runs this after the extension is gone: never throw, always exit 0.
 if (require.main === module && process.argv.includes('--uninstall')) {

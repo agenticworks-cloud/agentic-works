@@ -5390,6 +5390,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const checkFile = path.join(home, '.local', 'share', 'perch', 'secret-check', 'check.json');
     assert(home.startsWith(os.tmpdir()) && path.basename(home).startsWith('perch-host-'), 'a temp HOME for the whole run');
     const readCheck = () => JSON.parse(fs.readFileSync(checkFile, 'utf8'));
+    const folderOf = (p) => JSON.parse(fs.readFileSync(require('../src/secretHookInstall').folderFile(path.dirname(checkFile), p), 'utf8'));
     const extDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-ext-'));
     const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-claude-config-')), dotfile = path.join(home, 'dotfiles-settings.json');   // temp, as HOME is
     const mk = (opts) => install(undefined, Object.assign({ workspaceFolders: ['/w/alpha', '/w/beta'], context: { extensionPath: extDir } }, opts));
@@ -5401,19 +5402,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       let m = mk({ config: { 'secretCheck.commands': ['^cat '] } }); await flush();
       assert(!fs.existsSync(settings), 'no ~/.claude, no settings.json made');
       let c = readCheck();
-      assert.deepStrictEqual([c.version, c.extension, c.enabled, c.ignore, c.commands, c.allowed], [1, extDir, true, [], ['^cat '], []], 'the user level, from the global value');
-      assert.deepStrictEqual(Object.keys(c.folders).sort(), ['/w/alpha', '/w/beta'], 'a key for each workspace folder');
-      assert.deepStrictEqual(c.folders['/w/alpha'], { enabled: true, ignore: [], commands: ['^cat '] });
+      assert.deepStrictEqual(c, { version: 1, extension: extDir, enabled: true, ignore: [], commands: ['^cat '], allowed: [] }, 'the user level, from the global value, and no folders');
+      assert.deepStrictEqual([folderOf('/w/alpha'), folderOf('/w/beta')], [{ path: '/w/alpha' }, { path: '/w/beta' }], 'a file for each workspace folder, with what it sets: nothing yet');
       for (const f of ['secretHook.js', 'toolSecrets.js', 'secretCheck.js']) assert(fs.existsSync(path.join(path.dirname(checkFile), f)), f + ' installed');
       // a change to the setting rewrites it; an invalid expression never reaches it
       m.changeConfig({ 'secretCheck.commands': ['^cat ', '(bad', '^ssh '], 'secretCheck.ignore': ['(worse'] }); await flush();
       c = readCheck();
       assert.deepStrictEqual([c.commands, c.ignore], [['^cat ', '^ssh '], []], 'valid expressions only');
-      // a folder's own values go to its entry only; the top level is the user's
+      // a folder's own values go to its file only; the top level is the user's
       m.ui.folderConfig['/w/beta'] = { 'secretCheck.enabled': false };
       m.changeConfig({ 'secretCheck.enabled': true }); await flush();
       c = readCheck();
-      assert.deepStrictEqual([c.enabled, c.folders['/w/alpha'].enabled, c.folders['/w/beta'].enabled], [true, true, false]);
+      assert.deepStrictEqual([c.enabled, folderOf('/w/alpha'), folderOf('/w/beta')], [true, { path: '/w/alpha' }, { path: '/w/beta', enabled: false }]);
       // "Not a secret" and the clear command
       const H = 'b'.repeat(64);
       await m.perch.secretAllow(H);
@@ -5428,11 +5428,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.folderConfig['/w/beta'] = {};
       m.perch.dispose();
 
-      // the user's off switch in the workspace does not reach the top level
+      // the user's off switch in the workspace does not reach the top level: it is each of its folders' own, unless the
+      // folder sets the key itself; expressions are the valid ones only
       m = mk({ config: { 'secretCheck.enabled': true } }); await flush();
       m.ui.workspaceConfig = { 'secretCheck.enabled': false };
+      m.ui.folderConfig['/w/beta'] = { 'secretCheck.enabled': true, 'secretCheck.commands': ['^vault ', '(bad'] };
       m.perch.secretFiles();
       assert.strictEqual(readCheck().enabled, true, 'the top level is the user level');
+      assert.deepStrictEqual([folderOf('/w/alpha'), folderOf('/w/beta')], [{ path: '/w/alpha', enabled: false }, { path: '/w/beta', enabled: true, commands: ['^vault '] }]);
+      m.perch.dispose();
+      // a window of other folders writes theirs, and leaves the closed window's alone: Claude Code may still run there
+      m = mk({ workspaceFolders: ['/w/gamma'] }); await flush();
+      assert.deepStrictEqual([folderOf('/w/gamma'), folderOf('/w/alpha')], [{ path: '/w/gamma' }, { path: '/w/alpha', enabled: false }]);
       m.perch.dispose();
 
       // win32: nothing written

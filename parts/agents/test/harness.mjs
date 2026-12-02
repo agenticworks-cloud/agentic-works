@@ -192,7 +192,7 @@ let failed = 0;
       const I = require('../src/secretHookInstall.js');
       const dir = temp('prog');
       I.installProgram({ dir, srcDir: path.join(path.dirname(require('url').fileURLToPath(import.meta.url)), '..', 'src') });
-      I.writeCheck(dir, { extension: dir, enabled: true, ignore: [], commands: [], allowed: [], folders: {} }, []);
+      I.writeCheck(dir, { extension: dir, enabled: true, ignore: [], commands: [], allowed: [] }, []);   // the user's level; no folder of its own
       const run = async (host) => {
         const cwd = temp('term');
         const env = Object.assign({}, process.env, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });

@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const child_process = require('child_process');
+const crypto = require('crypto');
 const { FILES, paths, entryCommand, entries, installProgram, installEntries, uninstall, writeCheck } = require('../src/secretHookInstall');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-install-'));
@@ -116,18 +117,41 @@ assert.deepStrictEqual(refused(bad), [false, 'notPlain', 'string']);
 assert.strictEqual(fs.readFileSync(file, 'utf8'), '{ // mine\n}', 'not plain JSON: byte for byte');
 assert.ok(!fs.existsSync(dir), 'the folder goes even then');
 
-// writeCheck: two windows keep each other's folders; the file is 0600
-const A = { enabled: true, ignore: [], commands: [] }, B = { enabled: false, ignore: ['x'], commands: [] };
-writeCheck(dir, { extension: '/e', enabled: true, ignore: [], commands: [], allowed: [], folders: { '/w/a': A } }, ['/w/a']);
-writeCheck(dir, { extension: '/e', enabled: true, ignore: [], commands: [], allowed: [], folders: { '/w/b': B } }, ['/w/b']);
-const check = JSON.parse(fs.readFileSync(path.join(dir, 'check.json'), 'utf8'));
-assert.deepStrictEqual(Object.keys(check.folders).sort(), ['/w/a', '/w/b']);
-assert.strictEqual(check.version, 1);
-assert.strictEqual(fs.statSync(path.join(dir, 'check.json')).mode & 0o777, 0o600);
-fs.writeFileSync(path.join(dir, 'check.json'), 'not json');
-writeCheck(dir, { extension: '/e', enabled: true, ignore: [], commands: [], allowed: [], folders: { '/w/c': A } }, ['/w/c']);
-assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'check.json'), 'utf8')).folders), ['/w/c'], 'a broken file counts as no folders');
-fs.rmSync(dir, { recursive: true, force: true });
+// writeCheck: check.json holds the user's level and the hashes, the same from every window, and no folders; each folder a
+// window has open gets a file of its own, folders/<SHA-256 of its path>.json, with only the keys the folder or its
+// workspace sets. No window reads or merges another's, so two windows never lose each other's folders. Files are 0600.
+{
+  const folderFile = (p) => path.join(dir, 'folders', crypto.createHash('sha256').update(p).digest('hex') + '.json');
+  const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+  const top = { extension: '/e', enabled: true, ignore: ['i0'], commands: ['c0'], allowed: ['h'] };
+  const A = { path: '/w/a', enabled: false }, B = { path: '/w/b', ignore: ['x'] };
+  writeCheck(dir, top, [A]); writeCheck(dir, top, [B]);
+  assert.deepStrictEqual(readJson(path.join(dir, 'check.json')), { version: 1, ...top }, 'the user\'s level and the hashes, no folders');
+  assert.deepStrictEqual([readJson(folderFile('/w/a')), readJson(folderFile('/w/b'))], [A, B], 'each folder\'s own, only the keys it sets');
+  for (const f of [path.join(dir, 'check.json'), folderFile('/w/a'), folderFile('/w/b')]) assert.strictEqual(fs.statSync(f).mode & 0o777, 0o600, f);
+  fs.rmSync(dir, { recursive: true, force: true });
+  writeCheck(dir, top, [B]); writeCheck(dir, top, [A]);
+  assert.deepStrictEqual([readJson(folderFile('/w/a')), readJson(folderFile('/w/b'))], [A, B], 'the other order');
+  const A2 = { path: '/w/a', commands: ['c2'] }, B2 = { path: '/w/b' };
+  writeCheck(dir, top, [A]); writeCheck(dir, top, [B]); writeCheck(dir, top, [A2]); writeCheck(dir, top, [B2]);
+  assert.deepStrictEqual([readJson(folderFile('/w/a')), readJson(folderFile('/w/b'))], [A2, B2], 'interleaved: each folder\'s last, a key no longer set gone');
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'folders')).length, 2, 'no temp files left');
+  writeCheck(dir, { ...top, folders: { '/w/z': {} } }, []);
+  assert.ok(!('folders' in readJson(path.join(dir, 'check.json'))), 'never a folders key');
+  // two windows at once, each writing its own folder many times while the other writes its own: both are there, whole
+  fs.rmSync(dir, { recursive: true, force: true });
+  const writer = (p) => {
+    const f = path.join(tmp, `writer-${p.replace(/\W/g, '')}.js`);
+    fs.writeFileSync(f, `const { writeCheck } = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'secretHookInstall.js'))});
+      for (let i = 0; i < 300; i++) writeCheck(${JSON.stringify(dir)}, ${JSON.stringify(top)}, [{ path: ${JSON.stringify(p)}, enabled: i % 2 === 1 }]);`);
+    return f;
+  };
+  const run = child_process.spawnSync('sh', ['-c', '"$0" "$1" & a=$!; "$0" "$2" & b=$!; wait $a && wait $b', process.execPath, writer('/w/one'), writer('/w/two')], { encoding: 'utf8' });
+  assert.deepStrictEqual([run.status, run.stderr], [0, ''], 'both writers ran');
+  assert.deepStrictEqual([readJson(folderFile('/w/one')), readJson(folderFile('/w/two'))], [{ path: '/w/one', enabled: true }, { path: '/w/two', enabled: true }], 'both windows\' folders');
+  assert.deepStrictEqual(readJson(path.join(dir, 'check.json')), { version: 1, ...top });
+  fs.rmSync(dir, { recursive: true, force: true });
+}
 
 // installProgram: the three files; the copy answers a harmless PreToolUse with nothing and exit 0
 installProgram({ dir, srcDir: path.join(__dirname, '..', 'src') });

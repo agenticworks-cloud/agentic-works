@@ -2,6 +2,7 @@
 // The program Claude Code runs as a command hook on each tool call made outside the extension's tabs (note 112). It
 // reads the hook's JSON on stdin and prints an answer. Inside a tab the tab's own hooks do the work, so it steps aside.
 // It requires only ./toolSecrets and node's own modules: it is copied alone, next to the two files it needs.
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -38,25 +39,37 @@ function readCheck(dir) {
 }
 
 const list = (v) => (Array.isArray(v) ? v : []);
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
- * The settings for a call in `cwd`: the innermost folder holding it (path-wise), else the window's. `allowed` is always
- * the top level's. No file: on, no exceptions.
+ * The innermost folder holding `cwd` that has a file of its own: from `cwd` itself up to the root, the first
+ * folders/<SHA-256 of the folder's path>.json whose `path` is that folder. Null when none.
+ */
+function ownFolder(dir, cwd) {
+  if (typeof dir !== 'string' || typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
+  for (let p = path.resolve(cwd); ;) {
+    try {
+      const f = JSON.parse(fs.readFileSync(path.join(dir, 'folders', crypto.createHash('sha256').update(p).digest('hex') + '.json'), 'utf8'));
+      if (isObject(f) && f.path === p) return f;
+    } catch { /* none, or not a folder's file */ }
+    const up = path.dirname(p);
+    if (up === p) return null;
+    p = up;
+  }
+}
+
+/**
+ * The settings for a call in `cwd`: check.json's, the user's level, with each key the innermost folder's own file has
+ * (ownFolder) in its place. `allowed` is always check.json's. No check.json: on, no exceptions.
  * @param {object|null} check  the parsed check.json
  * @param {string} cwd
+ * @param {string} [dir]  where check.json and folders/ are
  * @returns {{ enabled: boolean, ignore: string[], commands: string[], allowed: string[] }}
  */
-function configFor(check, cwd) {
-  if (!check || typeof check !== 'object') return DEFAULTS();
-  let src = check;
-  const folders = check.folders && typeof check.folders === 'object' ? check.folders : {};
-  let best = null;
-  for (const f of Object.keys(folders)) {
-    const inside = typeof cwd === 'string' && (cwd === f || cwd.startsWith(f.endsWith(path.sep) ? f : f + path.sep));
-    if (inside && (best === null || f.length > best.length) && folders[f] && typeof folders[f] === 'object') best = f;
-  }
-  if (best !== null) src = folders[best];
-  return { enabled: src.enabled !== false, ignore: list(src.ignore), commands: list(src.commands), allowed: list(check.allowed) };
+function configFor(check, cwd, dir) {
+  const top = isObject(check) ? check : DEFAULTS(), own = ownFolder(dir, cwd);
+  const pick = (key) => (own && Object.prototype.hasOwnProperty.call(own, key) ? own[key] : top[key]);
+  return { enabled: pick('enabled') !== false, ignore: list(pick('ignore')), commands: list(pick('commands')), allowed: list(top.allowed) };
 }
 
 /**
@@ -135,7 +148,7 @@ function respond(input, o) {
     if (env.PERCH_SECRET_CHECK_HOST && (o.parentOf || parentOf)(o.ppid) === Number(env.PERCH_SECRET_CHECK_HOST)) return null;
     const check = readCheck(o.dir);
     if (check && check.extension && !fs.existsSync(check.extension)) return null;
-    const cfg = configFor(check, input.cwd);
+    const cfg = configFor(check, input.cwd, o.dir);
     if (!cfg.enabled) return null;
     const event = input.hook_event_name;
     if (event === 'PreToolUse') {
