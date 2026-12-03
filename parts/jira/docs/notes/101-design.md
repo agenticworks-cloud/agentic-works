@@ -306,7 +306,14 @@ Atlassian's own extension ("Atlassian: Jira, Rovo Dev, Bitbucket",
   extension's webview type, so its IDE context names that file. When no
   key can be read from the title, `current.jira` keeps the last clicked
   ticket. This depends on Atlassian's tab titles, which is the fragile
-  part.
+  part. In a focused window, only the click's own load, or a load of
+  the ticket in the active editor, writes `current.jira` with a new
+  time: a page left on screen in another editor group is still fetched
+  again by the tab poll, but `current.jira` keeps its time, and a load
+  still running when jay is switched off writes no `current.jira` *(my
+  call, from the final review: the tab poll had stamped such a page
+  every 30 s, and a late load had made the copy again after the
+  switch)*.
 - **Issue files and closing tabs.** When an Atlassian issue tab that
   jay was tracking closes, jay removes that ticket's file, as it does for
   its own tabs.
@@ -614,6 +621,14 @@ files (Sean).
 
 - `~/.jay/current.jira` holds the ticket most recently in front in any
   window. Only the window where it's in front writes it, as in chirp.
+  It carries a time line, `# Brought to the front: 2026-12-02T22:03:05Z`
+  (UTC), after its three header lines, so an agent holding several
+  "current" copies (Jira, Repos, Teams) takes the latest. It is stamped
+  whenever the copy is made for the ticket in front: a tab made active, a
+  ticket loaded in front, or the window getting its focus back. A rewrite
+  of the same ticket (a reload behind another tab) keeps the line already
+  there. A copy from an older version has no line; a rewrite keeps none,
+  and the next bringing to the front stamps one *(my call)*.
 - A `jay.activeIssueFile` command returns the path of the ticket in
   front in this window, or nothing when no jay tab is in front, so
   perch falls back to its usual context.
@@ -629,8 +644,8 @@ files (Sean).
   loaded for this sign-in (the remembered list while it matches), or
   `[]` when signed out. perch uses them to link ticket keys in Claude's
   replies.
-- **Sean adds one line to `~/.claude/CLAUDE.md` himself.** jay never
-  writes it. The README gives the line:
+- **Agentic Works installs a skill; for Cursor's own agent, add this line.**
+  jay never writes `~/.claude/CLAUDE.md`. The README gives the line:
 
   ```
   - Jira: when I say "this ticket", "this issue" or "the epic" without a key, read ~/.jay/current.jira (written by jay); change Jira only when I say so, with the Jira MCP server and the keys in it.
@@ -698,6 +713,10 @@ The files are written atomically, with directories mode 700 and files
 mode 600, using chirp's `mirror.js`.
 
 - When a tab closes, its file is removed. `current.jira` is kept.
+- Switching jay off in Agentic Works deletes `current.jira` (and
+  `current.confluence`), once the tabs have closed, so no closing tab
+  makes another ticket current afterwards *(my call)*. A window closing
+  keeps them.
 - `jay.agentFiles: false` turns the files off and deletes them.
 - Sign Out deletes everything under `~/.jay`. Other windows sign out
   too: they notice the secrets going, or the shared signed-out flag at

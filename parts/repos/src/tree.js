@@ -1,12 +1,13 @@
 'use strict';
 // The Gannet view: one node per owner an account reaches, each with its recent repos and All repos (the account's
-// full list, kept on disk once read); a repo lists its files from GitHub, a
+// full list, kept on disk once read); the owners come from what the last fetch kept, and are fetched again after; a
+// repo lists its files from GitHub, a
 // folder at a time, until it is checked out, and from disk after. Errors show as items in place of what failed.
 const fs = require('fs');
 const path = require('path');
 const { labelOf, tilde } = require('./workspaces.js');
 const { toUri } = require('./fsProvider.js');
-const { branchOf, parseOrigin, originOf, isDir } = require('./localRepos.js');
+const { branchOf, headLabelOf, parseOrigin, originOf, isDir } = require('./localRepos.js');
 
 const LARGE = 10 * 1024 * 1024;
 const PUSHED_PAGE = 100;   // Recent's pool from GitHub: one page of the recently pushed repos
@@ -60,6 +61,14 @@ class GannetTree {
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
     this.refreshedAt = 0;   // a kept list fetched before this is read again from GitHub when All repos opens
+    // the owners are drawn from what the last fetch kept on disk, and fetched again in the background (bg, one at a
+    // time); drawnSig is what the last drawing showed, so the tree is drawn again only when the fetch differs
+    this.gen = 0;              // ⟳ counts up: a background fetch begun before it is dropped
+    this.mustFetch = false;    // after ⟳ the owners wait for GitHub, as at a first start
+    this.bg = null;
+    this.drawnSig = '';
+    this.reported = null;      // the accounts last given to onAccounts, as JSON
+    this.drawnLogins = [];
     // a workspace repo's changed count, asked after its folder's rows are drawn (wsDir): path -> { changed, at }
     this.clock = clock;
     this.wsCounts = new Map();
@@ -75,10 +84,12 @@ class GannetTree {
     this.orgs = new Map();      // login -> string[]
     this.full = new Map();      // login -> Repo[], read this session
     this.listings = new Map();  // login fullName path -> { entries, truncated }
+    this.accountList = null;    // [{ login, source }] as read this session
+    this.kept = new Map();      // login -> { pushed, orgs } as kept on disk, read once per drawing
   }
 
   /** ⟳: everything is read again, and each kept list from GitHub when its All repos next opens. */
-  refresh() { this.clear(); this.refreshedAt = Date.now(); this.changed.fire(undefined); }
+  refresh() { this.clear(); this.gen++; this.mustFetch = true; this.refreshedAt = Date.now(); this.changed.fire(undefined); }
 
   /** After a checkout, a workspace or account change: drawn again, the kept lists kept. */
   redraw() { const full = this.full; this.clear(); this.full = full; this.changed.fire(undefined); }
@@ -103,18 +114,83 @@ class GannetTree {
     }
   }
 
+  /** An account's recently pushed repos: this session's, else the kept ones, else fetched now. */
   async pushedOf(login) {
-    if (!this.pushed.has(login)) this.pushed.set(login, await this.clientFor(login).listRepos({ sort: 'pushed', max: PUSHED_PAGE }));
-    return this.pushed.get(login);
+    if (this.pushed.has(login)) return this.pushed.get(login);
+    const kept = !this.mustFetch && this.keptOwners(login);
+    if (kept) return kept.pushed;
+    return (await this.fetchAccount(login)).pushed;
   }
 
-  async orgsOf(login) {
-    if (!this.orgs.has(login)) {
-      let orgs = [];
-      try { orgs = await this.clientFor(login).listOrgs(); } catch { /* no read:org: owners come from the repos */ }
-      this.orgs.set(login, orgs);
-    }
-    return this.orgs.get(login);
+  /** An account's recently pushed repos and organizations from GitHub, both at once; kept in memory and on disk. */
+  async fetchAccount(login, gen = this.gen) {
+    const client = this.clientFor(login);
+    const [pushed, orgs] = await Promise.all([
+      client.listRepos({ sort: 'pushed', max: PUSHED_PAGE }),
+      Promise.resolve().then(() => client.listOrgs()).catch(() => []),   // no read:org: owners come from the repos
+    ]);
+    if (gen !== this.gen) return { pushed, orgs };   // fetched before ⟳: not kept
+    this.pushed.set(login, pushed); this.orgs.set(login, orgs);
+    this.keep(() => this.cache.setOwners(login, { pushed, orgs }));
+    return { pushed, orgs };
+  }
+
+  /** A write to the kept files; one that fails (a full disk) only means the next start waits for GitHub. */
+  keep(write) { if (this.cache && this.cache.setOwners) { try { write(); } catch { /* fetched again next start */ } } }
+
+  keptAccounts() {
+    const k = this.cache && this.cache.getAccounts && this.cache.getAccounts();
+    if (!k) return null;
+    const hide = new Set(this.hiddenAccounts() || []);   // as accounts.list() leaves them out
+    return k.accounts.filter((a) => a && a.login && !hide.has(a.login));
+  }
+
+  keptOwners(login) {
+    if (!this.kept.has(login)) this.kept.set(login, (this.cache && this.cache.getOwners && this.cache.getOwners(login)) || null);
+    return this.kept.get(login);
+  }
+
+  async readAccounts() {
+    const list = await this.accounts.list();
+    this.accountList = list;
+    this.keep(() => this.cache.setAccounts(list));
+    return list;
+  }
+
+  /** What a drawing of the owners shows, as a string: the accounts, and each one's organizations and pushed rows. */
+  sigOf(list, data) {
+    return JSON.stringify(list.map((a, i) => {
+      const d = data[i];
+      if (d.error) return [a.login, a.source, 'error', d.error.kind || '', d.error.message || String(d.error)];
+      return [a.login, a.source, d.orgs, d.pushed.map((r) => [r.fullName, !!r.private, !!r.archived, r.defaultBranch || ''])];
+    }));
+  }
+
+  /** The accounts, and each one's repos and organizations, fetched again after a drawing from what was kept; the
+   *  tree is drawn again only when they differ from it. An account GitHub fails for keeps its kept rows. */
+  refreshInBackground() {
+    if (this.bg) return this.bg;
+    const gen = this.gen;
+    // after the drawing has gone out, so nothing here holds it up
+    this.bg = new Promise((r) => setImmediate(r)).then(async () => {
+      const list = await this.accounts.list();
+      const got = await Promise.all(list.map(({ login }) => this.fetchAccount(login, gen).then((d) => ({ d }), (error) => ({ error }))));
+      if (gen !== this.gen) return;
+      this.accountList = list;
+      this.keep(() => this.cache.setAccounts(list));
+      const data = list.map(({ login }, i) => {
+        const { d, error } = got[i];
+        this.noteProblem(login, error || null, login);
+        if (d) return d;
+        this.pushed.delete(login); this.orgs.delete(login);   // the next drawing shows the kept rows, and asks again
+        return this.keptOwners(login) || { error };
+      });
+      const json = JSON.stringify(list);
+      if (json !== this.reported) { this.reported = json; this.onAccounts(list); }
+      const sig = this.sigOf(list, data);
+      if (sig !== this.drawnSig) { this.drawnSig = sig; this.changed.fire(undefined); }
+    }).catch(() => { /* the accounts could not be read: what was kept stays drawn */ }).finally(() => { this.bg = null; });
+    return this.bg;
   }
 
   /** The account's full list as far as known without asking GitHub: this session's, else the one kept on disk. */
@@ -138,12 +214,25 @@ class GannetTree {
   /** One node per owner each account reaches: its login, its organizations, and the owners of its repos. */
   async owners() {
     const out = [];
-    const list = await this.accounts.list();
-    for (const account of list) {
+    // drawn from what this session fetched, else from what was kept (then fetched in the background), else fetched now
+    const fetchNow = this.mustFetch;
+    let stale = false;
+    let list = this.accountList || (!fetchNow && this.keptAccounts());
+    if (list && !this.accountList) stale = true;
+    if (!list) list = await this.readAccounts();
+    const data = await Promise.all(list.map(async ({ login }) => {
+      if (this.pushed.has(login)) return { pushed: this.pushed.get(login), orgs: this.orgs.get(login) || [] };
+      const kept = !fetchNow && this.keptOwners(login);
+      if (kept) { stale = true; return { ...kept, kept: true }; }
+      try { return await this.fetchAccount(login); } catch (error) { return { error }; }
+    }));
+    if (fetchNow) this.mustFetch = false;
+    list.forEach((account, i) => {
       const { login } = account;
-      let error = null, pushed = [], orgs = [];
-      try { pushed = await this.pushedOf(login); orgs = await this.orgsOf(login); } catch (e) { error = e; }
-      this.noteProblem(login, error, login);
+      const error = data[i].error || null;
+      // noted in the same tick as onAccounts below, so the Connections page is told once; a kept list says nothing yet
+      if (!data[i].kept) this.noteProblem(login, error, login);
+      const pushed = error ? [] : data[i].pushed, orgs = error ? [] : data[i].orgs;
       const found = new Map();   // lowercased -> { owner, org }
       const add = (owner, org = false) => {
         if (!owner) return;
@@ -163,8 +252,12 @@ class GannetTree {
         if (!own && hide.has(owner.toLowerCase())) continue;
         out.push({ kind: 'owner', account, owner, own, org: org && !own, hasOrgs: orgs.length > 0, error: own ? error : null });
       }
-    }
+    });
+    this.drawnSig = this.sigOf(list, data);
+    this.drawnLogins = list.map((a) => a.login);
+    this.reported = JSON.stringify(list);
     this.onAccounts(list);
+    if (stale) this.refreshInBackground();
     return out.sort((a, b) => byName(a.owner, b.owner) || byName(a.account.login, b.account.login));
   }
 
@@ -202,8 +295,9 @@ class GannetTree {
   /** The repo as an account's list names it (its exact spelling) and that login, or null. */
   listedBy(fullName) {
     const hit = (list) => (list || []).find((r) => same(r.fullName, fullName));
-    for (const [login, list] of this.pushed) { const r = hit(list); if (r) return { login, fullName: r.fullName }; }
-    for (const login of new Set([...this.pushed.keys(), ...this.full.keys()])) { const r = hit(this.knownList(login)); if (r) return { login, fullName: r.fullName }; }
+    const logins = new Set([...this.pushed.keys(), ...this.drawnLogins]);   // drawn from a kept list too
+    for (const login of logins) { const r = hit(this.pushed.get(login) || (this.keptOwners(login) || {}).pushed); if (r) return { login, fullName: r.fullName }; }
+    for (const login of new Set([...logins, ...this.full.keys()])) { const r = hit(this.knownList(login)); if (r) return { login, fullName: r.fullName }; }
     return null;
   }
 
@@ -314,6 +408,9 @@ class GannetTree {
     return kids;
   }
 
+  /** A workspace repo's changed count asked again the next time its folder is drawn (its branch was switched). */
+  recount(p) { this.wsCounts.delete(p); }
+
   /** Queue git status for a folder's repos; when the last one is back, the folder is drawn again if a count moved. */
   askCounts(dir, paths) {
     const p = this.wsPending.get(dir) || { left: 0, moved: false };
@@ -409,9 +506,11 @@ class GannetTree {
         const { repo } = node;
         const it = new vs.TreeItem(repo.name, S.Collapsed);
         const copies = this.checkouts(repo);
-        const list = this.workspaces ? this.workspaces.list() : [];
-        const places = [...new Set(copies.map((c) => labelOf(c.path, list, this.home)))];
-        it.description = [repo.archived && 'archived', ...places].filter(Boolean).join(' · ');
+        // no disk path on the row, only in its tooltip: one checkout has its branch, which the page draws as a label
+        // that opens the branch drop-down (read from .git/HEAD as the row is drawn: no git runs, so nothing waits);
+        // several say how many
+        it.description = [repo.archived && 'archived', copies.length > 1 && `${copies.length} copies`].filter(Boolean).join(' · ') || undefined;
+        if (copies.length === 1) it.branch = headLabelOf(copies[0].path) || undefined;
         it.contextValue = !copies.length ? 'repo-remote' : copies.length > 1 ? 'repo-multi' : copies[0].login ? 'repo-local' : 'repo-local-foreign';
         it.tooltip = !copies.length ? 'Only on GitHub' : copies.map(checkoutLine).join('\n');   // Sean: the row already names the repo
         it.iconPath = copies.length ? new vs.ThemeIcon('github-alt', new vs.ThemeColor('charts.green')) : new vs.ThemeIcon('github-alt');

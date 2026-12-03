@@ -80,6 +80,12 @@ Open **Settings → Agentic Works** (the gear on the AI view, the **Settings** r
 
 A switch takes effect at once, with no reload. A part that is off shows no icon, panel tab or commands; its open
 tabs close, and come back when you switch it on again. If an agent's turn is running, Agentic Works asks before stopping it.
+Switching Teams, Jira & Confluence or Repos off also deletes the copies of the item in front that agents read
+(`~/.chirp/current.teams`; `~/.jay/current.jira` and `current.confluence`; `current-pr.md` and `current-commit.md` in
+`~/.cache/agentic-works/repo-pages/`), so an agent doesn't answer from a part that is off; a window where the part is
+still on writes its copy again when an item comes to the front there. Uninstalling Agentic Works removes the secret
+check on what tools return (its program, and its entries in Claude Code's `~/.claude/settings.json`), Agentic Works'
+own skill (unless you edited it) and those five copies; the company's skills stay.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `jira.*`, `pullRequests.*` and `repos.*`, and
 its commands are listed as **Agents: …**, **Teams: …**, **Jira: …**, **Pull Requests: …** and **Repos: …**.
@@ -149,10 +155,12 @@ files. Required keys are marked **required**.
   editor tabs show the file itself. A Claude tab shows the mark only while it is on the gateway: on its subscription
   or API it shows Claude's own icon, as the Claude Code extension has it. Keyed `ai` (an `.svg` only), the mark takes
   the bird's place on the activity bar from VS Code's next start, or from its first when the company file is there
-  before Agentic Works' installer runs. Keyed `working` (an `.svg` only, as it moves), the company's drawing of its
-  mark is the icon of a tab showing that mark while its agent works. The tabs drawing it in a window draw in step: one
-  that starts working starts them all over, its first letter first. A working tab showing Claude's own icon shows
-  Claude's splash breathing, made from Claude Code's icon; any other working tab shows a spinner.
+  before Agentic Works' installer runs. An update is given the mark as it lands, and a window that still shows the
+  other icon offers a reload. Keyed `working` (an `.svg` only, as it moves), the company's drawing of its
+  mark is the icon of a tab showing that mark while its agent works, and heads the working line above the tab's
+  message box. The tabs drawing it in a window draw in step: one that starts working starts them all over, its first
+  letter first. A working tab showing Claude's own icon shows Claude's splash breathing in both places, made from
+  Claude Code's icon; any other working tab shows a spinner.
   A bad entry is dropped with a note; the rest stay.
 - `gateway` (optional): `name` (**required**), `baseUrls` (**required**, a non-empty list of http(s) URLs, tried in
   order, so a VPN address can come first), `keyPage` (**required**, an http(s) URL where a person makes a key), and
@@ -212,6 +220,11 @@ files. Required keys are marked **required**.
   `~/.config/agentic-works/skills.json`. It replaces or removes only a copy still as it left it: one the user edited, or a
   folder of that name it never wrote, is left alone, with a line in the Agentic Works output channel. A skill dropped from
   the file is removed at the next start. A source holding a link isn't used.
+
+  Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`) are copied the same way at every
+  start, with a company file or without one, and recorded in `~/.config/agentic-works/own-skills.json`. A copy you
+  edited, or a folder of that name Agentic Works never wrote, is left alone.
+  A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
 
 ```json
 {
@@ -300,3 +313,7 @@ MIT. See [LICENSE](LICENSE).
 [docs/notes/110-connections.md](docs/notes/110-connections.md): when a connection is lost, and the Connections page.
 
 [docs/notes/111-open-chat.md](docs/notes/111-open-chat.md): Open chat, one Claude chat per Teams chat, ticket, page, PR and commit, found again with one click.
+
+[docs/notes/112-secret-check-tool-output.md](docs/notes/112-secret-check-tool-output.md): the secret check on what tools return: an ask before a secret store is read, and keys kept from the agent.
+
+[docs/notes/113-agent-instructions.md](docs/notes/113-agent-instructions.md): where the instructions Claude and Codex read come from, and which of them Agentic Works, a company or the user should ship. Its first recommendation, a skill of Agentic Works' own for the item in front, is built on works2, not yet merged or released.

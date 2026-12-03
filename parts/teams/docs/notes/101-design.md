@@ -247,13 +247,21 @@ installed. This is a separate change in the perch repo.
 **B. The pointer file.** chirp keeps `~/.chirp/current.teams` as a copy of
 the file for the chirp tab most recently in front (rewritten whenever
 that conversation's file is, and when another chirp tab comes to the
-front). It stays pointing at the last conversation after Sean clicks into
-a code file, so "what are they talking about?" still means the chat he
-just read. One line in Sean's global `~/.claude/CLAUDE.md` tells Claude:
-when asked about "the chat" or "this conversation" without another
-reference, read `~/.chirp/current.teams`. This covers the Claude Code
-panel, the Claude CLI in a terminal, perch, and Cursor alike. Adding
-that line is part of setup (note 901), not done by the extension.
+front). The copy carries a time line, `# Brought to the front: 2026-12-02T22:03:05Z`
+(UTC), after its five header lines, so an agent holding several "current" copies (Jira, Repos, Teams) takes the
+latest. It is stamped when a conversation is brought to the front: loaded in the active tab, with the window focused
+or the conversation picked by Sean (he opened it, or made its tab active before it had loaded); its tab made active;
+or the window getting its focus back with its tab active. A tab restored behind another, or in a window that reports
+no focus, isn't brought to the front by its load, and a rewrite for new messages keeps the time *(my call, from the
+final review: every load of the tab last opened had stamped the copy, and the focus coming back hadn't)*. A copy
+written by an older version has no line; a rewrite keeps none, and the next time its conversation is brought to front
+stamps one *(my call)*. Switching Teams off in Agentic Works deletes the copy, once the tabs have closed *(my call)*;
+a window closing keeps it. It stays pointing at the last conversation after Sean clicks into a code file, so "what
+are they talking about?" still means the chat he just read. Agentic Works' own skill, `agentic-works-items`, tells
+Claude and Codex where the copy is ([root note 113](../../../../docs/notes/113-agent-instructions.md)). For Cursor's
+own agent, or Claude Code without Agentic Works, a line in its rules or in `~/.claude/CLAUDE.md` does, as note 901
+(step 3) says; chirp never writes it *(my call, from the final review: this said a line in Sean's
+`~/.claude/CLAUDE.md` was how Claude found the chat)*.
 
 ### The file format
 
@@ -1140,7 +1148,8 @@ followed, each with a test that failed first:
 - **Short ids and indented text:** see "Files" above.
 - **`current.teams` per window:** a window refreshes it only while it
   still names that window's conversation, so a background window with a
-  busy chat can't take it over.
+  busy chat can't take it over, and a rewrite keeps the time line already in the file, so only a conversation
+  brought to the front is stamped *(my call)*.
 - **Emoji:** Teams sends them as `<emoji alt="🙂">` (seen in real
   messages), or as an `<img>` of item type Emoji. Both show as the
   character, in tabs and in files.

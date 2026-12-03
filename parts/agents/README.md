@@ -156,7 +156,10 @@ shows that mark being drawn instead, when the company file has a drawing of
 it (`icons.working`), and a tab showing Claude's own shows Claude's splash
 breathing, each ray pulling in and out at its own time, made from the
 installed Claude Code's icon (`src/splashIcon.js`; the spinner without
-Claude Code, or when its icon isn't a splash of rays). A tab waiting on a
+Claude Code, or when its icon isn't a splash of rays). The working line
+above the message box starts with the same moving icon in place of its
+spinner, or, in the sidebar, which has no editor tab, the company's drawing
+itself for a tab on the gateway. A tab waiting on a
 permission prompt or a question while hidden starts with `●`. A prompt
 Claude Code takes back, its turn stopped while the prompt was open, no
 longer counts as waiting. Closing the editor tab closes the session.
@@ -226,7 +229,9 @@ model picks, in the background, from each message of six words or more you
 send (*Running Agent… · secret check in tool output · 3m 59s*). A Claude tab
 asks Haiku, on the tab's own backend; a Codex tab asks a small GPT model
 through its own Codex login. The topic is kept with the tab, and a message
-that goes on with it leaves it as it is.
+that goes on with it leaves it as it is. A label the model puts before the
+topic (*New topic:*) is left out, and an answer that explains itself first
+is read from its last line.
 A dot on a tab means it is working; a red dot means it is waiting on a
 permission prompt. Middle-click or × closes a tab and stops its agent.
 
@@ -685,6 +690,19 @@ working in it, and `Agents: Turn the Secret Check Off for This Folder`
 (and `…On for This Folder`) write it there for the active tab's folder.
 `Agents: Clear Secret-Check Exceptions` forgets every "Not a secret". The
 rules are in note 110.
+
+The same check covers what the agent's tools return: before a command
+reads a secret store or credential file it asks you, saying the agent
+will see the secret; after any tool, a value the rules find is kept from
+the agent and you get a note naming the rule, never the value. It runs
+in the tabs and, through hooks Perch keeps in `~/.claude/settings.json`,
+in Claude Code anywhere on the machine. Outside the tabs, a failed
+command's output, and output in a session that keeps no session file,
+reach the agent, and you get a warning instead; on Windows nothing is
+installed, so only the tabs are checked. Uninstalling the extension
+removes the hooks. `agents.secretCheck.commands` adds commands to ask
+about. The design and what was built are in
+[note 112](../../docs/notes/112-secret-check-tool-output.md).
 
 Not included: Codex's microphone. A webview cannot open the microphone;
 Codex does it with a companion extension that records natively. perch could

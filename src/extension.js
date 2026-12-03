@@ -71,8 +71,9 @@ class AgenticWorks {
   // signed in to (tests never run this machine's gh: under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, set by the test stubs and
   // `make test`, an Agentic Works made without one throws; the name is one nobody sets by accident)
   // `spawnGh`: child_process.spawn for GitHub's sign-in (a fake in tests; under the same flag, the real one throws)
-  // `syncSkills`: src/skills.js's pass, which copies the company's skills into the home at each start (a fake in tests;
-  // under the same flag, none runs: a test's company file, with no skills, would remove the home's)
+  // `syncSkills`: src/skills.js's pass, which copies Agentic Works' own skills and the company's into the home at each
+  // start (a fake in tests; under the same flag, none runs: a test's company file, with no skills, would remove the
+  // home's)
   // `gitAddress`: src/gitIdentity.js's setCompanyGitAddress, which writes to git's global config (a fake in tests; under
   // the same flag, the real one refuses)
   constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress } = {}) {
@@ -739,11 +740,17 @@ function activate(context, options = {}) {
   r.company = readCompany(file);
   if (!r.company.ok && !r.company.missing) r.log(`${file} is not a valid company file: ${r.company.error}`);
   if (r.company.ok) for (const note of r.company.notes || []) r.log(`${file}: ${note}`);
+  // Agentic Works' own skills, copied at every start, with a company file or without one
+  try {
+    r.ownSkills = r.syncSkills(skills.ownSkills(context.extensionPath), { log: (l) => r.log(l), record: skills.OWN_RECORD, gone: 'no longer shipped with Agentic Works' });
+  } catch (err) {
+    r.log(`Skills: the pass for Agentic Works' own failed: ${errorText(err)}`);
+  }
   // the company's skills, copied (or, once dropped from the file, removed) at each start; a missing or invalid file
   // changes none (one briefly absent mustn't remove them)
   if (r.company.ok) {
     try {
-      r.skills = r.syncSkills(r.company.company.skills, { log: (l) => r.log(l) });
+      r.skills = r.syncSkills(r.company.company.skills, { log: (l) => r.log(l), record: skills.RECORD });
     } catch (err) {
       r.log(`Skills: the pass failed: ${errorText(err)}`);
     }

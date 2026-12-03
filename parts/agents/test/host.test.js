@@ -1,4 +1,8 @@
 'use strict';
+// R3: every activation writes the secret check's files under HOME, so the whole run has a HOME of its own, before
+// anything is required, and no CLAUDE_CONFIG_DIR: the developer's ~/.claude and ~/.local/share/perch are never touched
+process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-host-'));
+delete process.env.CLAUDE_CONFIG_DIR;
 process.env.PERCH_RESTORE_GRACE_MS = '60';   // the wait for VS Code to bring back editor tabs, shortened
 process.env.PERCH_UNLOCK_DELAY_MS = '10';    // and the wait before a group that Perch tabs have left is unlocked
 // Codex on Bedrock takes the machine's AWS profile and region before Claude Code's settings (src/codexBedrock.js): the
@@ -39,7 +43,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(/\.k\.glyph\.codex \{[^}]*blossom-white\.svg[^}]*background-color: currentColor;/.test(html), 'chatgpt glyph follows the theme text colour');
   assert(html.includes('<span class="k glyph claude"></span>') && !/<img/.test(html), 'glyphs replace the marketplace images');
   assert(/img-src x data:;/.test(html), 'CSP allows images from the webview origin, and those the user pastes, which the page holds as data');
-  assert.deepStrictEqual(v1.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', '/ext/openai.chatgpt']);
+  // and the head of a working tab's line, in the part's own storage (the copies of the company's working icon, and Claude's
+  // splash breathing)
+  const moving = (w) => require('path').join(w.context.globalStorageUri.fsPath, 'working-icons');
+  assert.deepStrictEqual(v1.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', '/ext/openai.chatgpt', moving(perch)]);
   let t = v1.lastTabs();
   assert.deepStrictEqual(t.tabs, [], 'starts with no tabs');
   assert.strictEqual(t.active, null, 'nothing active');
@@ -244,7 +251,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(v5.view.webview.html.includes('<img class="k img" data-kind="claude" alt="" src="vscode-resource://host/ext/anthropic.claude-code/resources/claude-logo.png">'), 'image when there is no glyph');
   assert(v5.view.webview.html.includes('<span class="k codex">X</span>'), 'letter when the extension ships no icon');
   assert(!/\.k\.glyph\.(claude|codex) \{/.test(v5.view.webview.html), 'no glyph rules without glyphs');
-  assert.deepStrictEqual(v5.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code']);
+  assert.deepStrictEqual(v5.view.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', moving(partial.perch)]);
   const none = install(undefined, { extensions: {} });
   const v6 = fakeView(); none.registered['perch.main'].resolveWebviewView(v6.view);
   assert(!/<img/.test(v6.view.webview.html) && !/class="k glyph (claude|codex)/.test(v6.view.webview.html), 'no vendor extensions, letters only; the LLM gateway glyph is its own');
@@ -305,10 +312,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-working-'));
     try {
       for (const f of ['mark-black.svg', 'mark-white.svg']) fs.writeFileSync(path.join(cdir, f), '<svg/>');
-      fs.writeFileSync(path.join(cdir, 'drawn-black.svg'), '<svg>drawn, black</svg>');
-      fs.writeFileSync(path.join(cdir, 'drawn-white.svg'), '<svg>drawn, white</svg>');
+      const ddir = path.join(cdir, 'drawn'); fs.mkdirSync(ddir);   // a folder of its own: the pages must be let read it
+      fs.writeFileSync(path.join(ddir, 'black.svg'), '<svg>drawn, black</svg>');
+      fs.writeFileSync(path.join(ddir, 'white.svg'), '<svg>drawn, white</svg>');
       const company = path.join(cdir, 'company.json');
-      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn-black.svg', dark: 'drawn-white.svg' } } }));
+      fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', icons: { claude: { light: 'mark-black.svg', dark: 'mark-white.svg' }, working: { light: 'drawn/black.svg', dark: 'drawn/white.svg' } } }));
       const gwFile = path.join(cdir, 'gateway-env');
       fs.writeFileSync(gwFile, 'export ANTHROPIC_BASE_URL=https://gw.example/llm-api\nexport ANTHROPIC_AUTH_TOKEN=t\n');
       const w = install(undefined, { config: { newTabs: 'editor', 'claude.gatewayEnv': gwFile }, company, globals: { 'perch.claude.newTabsOnGateway': true } }); await flush();
@@ -320,9 +328,16 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const first = await turn('hold while it is drawn');   // "hold": the fake agent works until finish()
       assert.deepStrictEqual(first.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'the company\'s working icon, light and dark');
       assert.deepStrictEqual(first.map((f) => path.dirname(f)), [copies, copies], 'a copy, in the part\'s own storage');
+      // the tab's page draws the same copy at the head of its working line, in place of the spinner (Sean, 2026-12-02:
+      // "do not show ... the spinner, replace with the animated claude or [company's] icons")
+      const seen = (pair) => ({ light: 'vscode-resource://host' + pair[0], dark: 'vscode-resource://host' + pair[1] });
+      const drawsOn = (t) => t.lastTabs().tabs[0].workIcon;
+      assert.deepStrictEqual(drawsOn(p), seen(first), 'its page: the tab\'s drawing');
+      assert.ok(p.webview.options.localResourceRoots.some((r) => r.fsPath === copies), 'which the page may show');
       created[created.length - 1].finish(); await flush();
       assert.deepStrictEqual([p.iconPath.light.path, p.iconPath.dark.path], [`${cdir}/mark-black.svg`, `${cdir}/mark-white.svg`], 'the company\'s mark again once it is done');
       assert.ok(first.every((f) => !fs.existsSync(f)), 'and the turn\'s copy is gone');
+      assert.strictEqual(drawsOn(p), null, 'nothing to draw on a page not working');
       const second = await turn('hold it again');
       assert.ok(second.every((f, i) => f !== first[i] && fs.existsSync(f)), 'a new turn, a new copy, so the drawing starts over');
       // tabs working at once draw in step (Sean, 2026-12-01: "the animation is not synchronized between multiple of
@@ -337,6 +352,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], both, 'the tab already working shows the new copy too');
       assert.ok(both.every((f, i) => f !== second[i] && fs.existsSync(f)), 'a new copy, so both start over');
       assert.ok(second.every((f) => !fs.existsSync(f)), 'the copy before is removed');
+      assert.deepStrictEqual([drawsOn(p), drawsOn(r)], [seen(both), seen(both)], 'both pages are told of the new copy, the removed one no more');
       // a tab already drawing whose icon is asked for again keeps the drawing: none starts over (vendorChanged asks here;
       // nothing asks mid-turn today, since a working tab can't switch vendor)
       w.perch.vendorChanged(w.perch.sessions.find((x) => x.id === rid)); await flush();
@@ -354,6 +370,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       q.fire({ type: 'ready' }); await flush();
       q.fire({ type: 'send', sid: xid, text: 'hold and spin' }); await flush();
       assert.strictEqual(q.iconPath.id, 'loading~spin');
+      assert.strictEqual(drawsOn(q), null, 'and its page keeps its spinner');
       assert.deepStrictEqual([p.iconPath.light.fsPath, p.iconPath.dark.fsPath], third, 'a spinning tab starts no drawing over');
       const another = async (text) => {   // a new Claude tab, working
         await w.commands['perch.newClaude']();
@@ -372,8 +389,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.ok(closed.pair.every((f) => !fs.existsSync(f)), 'the last drawing tab closed: its copy is gone');
       // a drawing tab moved to the sidebar mid-turn is no tab: its copy goes too
       const moved = await another('hold, then move');
+      const side = fakeView(); w.registered['perch.main'].resolveWebviewView(side.view); side.fire({ type: 'ready' }); await flush();
       w.perch.move(moved.tid, 'sidebar'); await flush();
       assert.ok(moved.pair.every((f) => !fs.existsSync(f)), 'moved away: its copy is gone');
+      // in the sidebar it has no editor tab to draw in step with: its working line draws the company's file itself
+      assert.deepStrictEqual(side.tab(moved.tid).workIcon, { light: `vscode-resource://host${ddir}/black.svg`, dark: `vscode-resource://host${ddir}/white.svg` }, 'the sidebar: the company\'s working icon');
+      assert.ok(side.view.webview.options.localResourceRoots.some((r) => r.fsPath === ddir), 'which the sidebar may show');
       // the window going away: no copy outlives it
       const left = await another('hold to the end');
       assert.ok(left.pair.every((f) => fs.existsSync(f)));
@@ -418,6 +439,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const breath = a.t.iconPath.fsPath;
       assert.ok(breath && path.dirname(breath) === storage, `working: a file in the part's own storage, not ${JSON.stringify(a.t.iconPath)}`);
       assert.strictEqual(fs.readFileSync(breath, 'utf8'), breathing(SPLASH), 'Claude\'s splash, breathing');
+      // and its page breathes the same file at the head of its working line, in place of the spinner
+      const shows = (t) => t.lastTabs().tabs[0].workIcon, both = (f) => ({ light: 'vscode-resource://host' + f, dark: 'vscode-resource://host' + f });
+      assert.deepStrictEqual(shows(a.t), both(breath), 'its page: the splash breathing');
+      assert.ok(a.t.webview.options.localResourceRoots.some((r) => r.fsPath === storage), 'which the page may show');
       const b = await open(w), bRun = await b.send('hold alongside');
       assert.deepStrictEqual([a.t.iconPath.fsPath, b.t.iconPath.fsPath], [breath, breath], 'two working tabs show the one file: they breathe in step');
       aRun.finish(); await flush();
@@ -425,11 +450,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       b.t.fire({ type: 'setBackend', sid: b.sid, value: 'gateway' }); await flush();
       const drawn = [b.t.iconPath.light.fsPath, b.t.iconPath.dark.fsPath];
       assert.deepStrictEqual(drawn.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'put on the gateway mid-turn: the company\'s mark being drawn');
+      assert.deepStrictEqual(shows(b.t), { light: 'vscode-resource://host' + drawn[0], dark: 'vscode-resource://host' + drawn[1] }, 'its page draws it too');
       b.t.fire({ type: 'setBackend', sid: b.sid, value: 'subscription' }); await flush();
       assert.strictEqual(b.t.iconPath.fsPath, breath, 'off it again: breathing');
+      assert.deepStrictEqual(shows(b.t), both(breath), 'its page too');
       assert.ok(drawn.every((f) => !fs.existsSync(f)), 'no tab drawing: the drawing\'s copy is gone');
       bRun.finish(); await flush();
       assert.strictEqual(b.t.iconPath.fsPath, still);
+      assert.strictEqual(shows(b.t), null, 'done: nothing to show at the head of a line that isn\'t there');
       assert.ok(fs.existsSync(breath), 'the file stays, for the next turn and for other windows');
       w.perch.dispose();
       // Claude Code's icon no splash of rays: a working tab spins, and the log says why
@@ -437,6 +465,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const o = install(undefined, { config: { newTabs: 'editor' }, extensions }); await flush();
       const q = await open(o), qRun = await q.send('hold and spin');
       assert.strictEqual(q.t.iconPath.id, 'loading~spin', 'not a splash: VS Code\'s spinner');
+      assert.strictEqual(shows(q.t), null, 'and its page keeps its own spinner');
       assert.ok(o.ui.traces.some((l) => /isn't a splash of rays/.test(l)), o.ui.traces.slice(-3).join('\n'));
       qRun.finish(); await flush();
       assert.strictEqual(q.t.iconPath.fsPath, still, 'Claude\'s own icon, still, once done');
@@ -857,6 +886,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.editor = ed; v2.fire({ type: 'send', sid: x, text: 'nothing open' }); await flush();
       assert.strictEqual(cx.sent.pop(), 'nothing open', 'no editor, or an unsaved one: the message goes as written');
       assert.strictEqual(v2.events(x).filter((e) => e.kind === 'user').pop().tag, undefined);
+      assert.match(m.ui.traces.at(-1), / ide context: none \(no file or tab\)$/, 'and Perch\'s output says so');
     }
 
     // a chirp conversation in front (a webview tab, so there is no text editor) is the active file: chirp names its file
@@ -942,6 +972,22 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await tabsChanged();
       v2.fire({ type: 'send', sid: x, text: 'page closed' }); await flush();
       assert.strictEqual(cx.sent.pop(), 'page closed', 'a page jay no longer shows leaves the context unchanged');
+      // A ticket tab in front before it has loaded: jay answers null. Once it has loaded jay runs perch.frontChanged, and
+      // Perch asks again, though its own tab in another group is the active one now (seen on a remote window)
+      m.ui.answers = { 'jay.activeIssueFile': () => null };
+      m.ui.group = jayTab; await tabsChanged();
+      m.ui.group = () => ({ viewColumn: 2, activeTab: { label: 'Perch', input: { viewType: 'mainThreadWebview-perch.session' } }, tabs: [] }); await tabsChanged();
+      let n0 = m.ui.traces.length;
+      v2.fire({ type: 'send', sid: x, text: 'not loaded yet' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'not loaded yet');
+      assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / ide context: /.test(l)).map((l) => l.replace(/^\S+ /, '')),
+        ['ide context: none (a jay.ticket tab in front; jay.activeIssueFile answered no file)'], 'one line says why nothing was attached');
+      m.ui.answers = { 'jay.activeIssueFile': () => JAY };
+      await m.commands['perch.frontChanged'](); await flush();
+      n0 = m.ui.traces.length;
+      v2.fire({ type: 'send', sid: x, text: 'loaded now' }); await flush();
+      assert.strictEqual(cx.sent.pop(), 'loaded now\n\n<ide_context>\nActive file: ' + JAY + ' (Jira ticket)\n</ide_context>', 'asked again: the ticket\'s file');
+      assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / ide context: /.test(l)).map((l) => l.replace(/^\S+ /, '')), ['ide context: Jira ticket ' + JAY]);
       m.ui.answers = undefined; m.ui.group = undefined; m.ui.visible = undefined;
     }
 
@@ -1090,7 +1136,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const p1 = m.ui.panels[0], c = m.perch.sessions[0].id;
     assert.deepStrictEqual([p1.viewType, p1.title, p1.viewColumn, p1.active, p1.options.retainContextWhenHidden, p1.options.enableScripts], ['perch.session', 'Claude 1', 2, true, true, true]);
     assert.strictEqual(p1.iconPath.path, '/ext/anthropic.claude-code/resources/claude-logo.svg', 'Claude\'s glyph carries its own colour');
-    assert.deepStrictEqual(p1.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', gpt]);
+    assert.deepStrictEqual(p1.webview.options.localResourceRoots.map((u) => u.path), ['/ext/fennets.perch', '/ext/anthropic.claude-code', gpt, require('path').join(m.context.globalStorageUri.fsPath, 'working-icons')]);
     assert.deepStrictEqual(side.lastTabs().tabs, [], 'it is not a tab of the sidebar view');
     assert.deepStrictEqual(m.memento._dump()['perch.sessions.v1'].sessions.map((x) => [x.location, x.paneled]), [['editor', true]]);
 
@@ -1585,6 +1631,25 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const rv = fakeView(); r.registered['perch.main'].resolveWebviewView(rv.view); rv.fire({ type: 'ready' }); await flush();
     assert.strictEqual(rv.tab('tab-t').topic, 'budget reader');
     r.perch.dispose(); m.perch.dispose();
+  }
+  {
+    // a topic with a label before it (Sean, 2026-12-02: the working line showed "new topic:", as Haiku had answered,
+    // echoing its prompt): shown, kept and given to Haiku without it, whether answered now or kept from before
+    const { EventEmitter } = require('events'), Topic = require('../src/topic');
+    const saved = { active: 'tab-l', counters: { claude: 1, codex: 1 }, sessions: [{ id: 'tab-l', kind: 'claude', title: 'L', titled: true, location: 'sidebar', topic: 'new topic: release notes' }] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ args, c }); return c; };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(v.tab('tab-l').topic, 'release notes', 'kept from before: shown without it');
+    const LONG = 'now make the tab icons draw while the agent works';
+    v.fire({ type: 'send', sid: 'tab-l', text: LONG }); await until(() => spawns.length);
+    assert.strictEqual(spawns[0].args[spawns[0].args.length - 1], Topic.prompt('release notes', LONG), 'and given to Haiku without it');
+    spawns[0].c.stdout.emit('data', '**New topic:** tab icons\n'); spawns[0].c.emit('close', 0, null);
+    await until(() => v.tab('tab-l').topic !== 'release notes');
+    assert.strictEqual(v.tab('tab-l').topic, 'tab icons', 'answered now: the topic alone');
+    assert.strictEqual(m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === 'tab-l').topic, 'tab icons', 'and kept so');
+    m.perch.dispose();
   }
   {
     // A Claude tab's topic runs where the tab runs: its program, and its process's environment and settings. A tab on the
@@ -4394,6 +4459,102 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // ---- the secret check on tool output (note 112): a Claude tab's agent is given the check; what it found is a note
+  {
+    const j = (...p) => p.join('');
+    const KEY = j('AKIA', 'IOSFODNN7', 'EXAMPLE');   // AWS's published example key, joined at run time
+    const H1 = 'c'.repeat(64);
+    const { text: T } = require('../src/toolSecrets');
+    const { RULES } = require('../src/secretCheck');
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active; const s = m.perch.get(c);
+    v.fire({ type: 'new', kind: 'codex' }); const cx = v.lastTabs().active;
+    v.fire({ type: 'send', sid: cx, text: 'hi' }); await flush();
+    const cxa = created[created.length - 1];
+    assert.strictEqual(cxa.o.toolCheck, undefined, 'a Codex tab is given no check');
+    v.fire({ type: 'activate', sid: c });
+    v.fire({ type: 'send', sid: c, text: 'hello' }); await flush();
+    const a = created[created.length - 1];
+    assert.deepStrictEqual(Object.keys(a.o.toolCheck), ['config'], 'a Claude tab\'s agent is made with the check');
+    assert.deepStrictEqual(a.o.toolCheck.config(), m.perch.toolCheckConfig(s), 'its settings are the tab\'s folder\'s');
+    const found = (outcome, extra) => Object.assign({ kind: 'secretFound', outcome, tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['line 3: an AWS access key, 20 characters'], hashes: [H1] }, extra);
+    const notes = () => v.events(c).filter((e) => e.kind === 'note' && /^secret-/.test(e.nid || ''));
+    const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced };
+    for (const outcome of Object.keys(body)) {
+      a.emit(found(outcome));
+      const n = notes().pop();
+      assert.strictEqual(n.text, body[outcome]({ found: [{ rule: 'aws-key' }], tool: 'Bash' }) + '\nline 3: an AWS access key, 20 characters', outcome);
+      assert.strictEqual(n.level, ['withheld', 'heldBack', 'notReplaced'].includes(outcome) ? 'warn' : undefined, outcome + ' level');
+      assert.deepStrictEqual(n.actions.map((x) => x.label), ['Not a secret', 'Why?']);
+      assert.deepStrictEqual(n.rules, ['aws-key'], 'the rule ids stay with the note');
+    }
+    a.emit(found('unchecked', { why: 'size', rules: [], names: [], hashes: [], where: [] }));
+    const u = notes().pop();
+    assert.strictEqual(u.text, T.unchecked({ tool: 'Bash', why: 'size' }));
+    assert.deepStrictEqual(u.actions.map((x) => x.label), ['Why?'], 'no Not a secret without hashes');
+    assert(!JSON.stringify(v.got).includes(H1) && !JSON.stringify(m.memento._dump()).includes(H1), 'a hash reaches neither the page nor the history on disk');
+    assert(!JSON.stringify(s.history).includes(H1), 'nor the history');
+    assert(!v.events(c).some((e) => e.kind === 'secretFound'), 'the event itself is not shown');
+    // Claude Code stopped waiting for the hook, so the agent may have seen what the check would have kept back: said loud,
+    // naming the rule, with both buttons; no record, as the check stopped nothing
+    a.emit(found('mayHaveSeen', { why: 'time' }));
+    const mh = notes().pop();
+    assert.strictEqual(mh.text, 'The agent may have seen an AWS access key, in the output of Bash: Claude Code stopped waiting for the secret check. Treat it as exposed: rotate it.\nline 3: an AWS access key, 20 characters');
+    assert.deepStrictEqual([mh.level, mh.actions.map((x) => x.label), mh.rules], ['warn', ['Not a secret', 'Why?'], ['aws-key']]);
+    // the record goes with the next message, for withheld and held back only
+    assert.deepStrictEqual(s.records, [T.record({ found: [{ rule: 'aws-key' }], tool: 'Bash' }), T.record({ found: [{ rule: 'aws-key' }], tool: 'Bash' })], 'withheld and held back');
+    // attention: a tab not in view
+    v.fire({ type: 'new', kind: 'claude' });
+    for (const [outcome, want] of [['hidden', false], ['unhidden', false], ['unchecked', false], ['withheld', true], ['mayHaveSeen', true]]) {
+      s.attention = false; a.emit(found(outcome, outcome === 'unchecked' || outcome === 'mayHaveSeen' ? { why: 'time' } : {})); assert.strictEqual(s.attention, want, outcome + ' attention');
+    }
+    s.attention = false; a.emit(found('heldBack')); assert.strictEqual(s.attention, true); s.attention = false; a.emit(found('notReplaced')); assert.strictEqual(s.attention, true);
+    // the buttons: Not a secret remembers every hash of the note, then writes the program's settings once
+    a.emit(found('hidden', { hashes: [H1, 'd'.repeat(64)] }));
+    const hn = notes().pop(), before = v.events(c).length;
+    let writes = 0; const files0 = m.perch.secretFiles;
+    m.perch.secretFiles = function (...x) { writes++; return files0.apply(this, x); };
+    v.fire({ type: 'noteAction', sid: c, action: 'secretNotSecret:' + hn.nid }); await flush();
+    m.perch.secretFiles = files0;
+    assert.deepStrictEqual([m.globalState._dump()['perch.secretCheck.allowed'], writes], [[H1, 'd'.repeat(64)], 1], 'each hash is allowed, and the files written once');
+    v.fire({ type: 'noteAction', sid: c, action: 'secretWhy:' + hn.nid }); await flush();
+    const why = v.events(c).slice(before).filter((e) => e.kind === 'note').pop();
+    assert(why.text.includes(RULES.find((r) => r.id === 'aws-key').description), 'Why? gives the rule\'s description');
+    // after a reload the hashes are gone: Not a secret says so; Why? still works from the note's rule ids
+    const r = install(m.memento._dump()); await flush();
+    const rs = r.perch.get(c);
+    assert(rs, 'the tab is back after a reload');
+    {
+      const rallowed = []; r.perch.secretAllow = async (h) => { rallowed.push(h); };
+      const rv = fakeView(); r.registered['perch.main'].resolveWebviewView(rv.view); rv.fire({ type: 'ready' }); await flush();
+      rv.fire({ type: 'noteAction', sid: c, action: 'secretNotSecret:' + hn.nid }); await flush();
+      assert.deepStrictEqual(rallowed, [], 'no hash: nothing is allowed');
+      assert(/Not a secret/.test(rv.events(c).filter((e) => e.kind === 'note').pop().text), 'and the note says what to do');
+      rv.fire({ type: 'noteAction', sid: c, action: hn.actions[1].id }); await flush();
+      assert(rv.events(c).filter((e) => e.kind === 'note').pop().text.includes(RULES.find((x) => x.id === 'aws-key').description), 'Why? after a reload');
+      r.perch.dispose();
+    }
+    // a tool result holding a key is shown masked, live and from a transcript
+    a.emit({ kind: 'tool_use', id: 'k1', name: 'Bash', input: { command: 'env' } });
+    a.emit({ kind: 'tool_result', id: 'k1', text: 'KEY=' + KEY + ' ok', truncated: false, isError: false });
+    const tr = v.events(c).filter((e) => e.kind === 'tool_result').pop();
+    assert.strictEqual(tr.text, 'KEY=[secret: AWS access key] ok');
+    assert(!JSON.stringify(s.history).includes(KEY) && !JSON.stringify(m.memento._dump()).includes(KEY), 'masked in the history too');
+    cxa.emit({ kind: 'tool_result', id: 'k9', text: 'KEY=' + KEY, truncated: false, isError: false });
+    assert.strictEqual(v.events(cx).filter((e) => e.kind === 'tool_result').pop().text, 'KEY=' + KEY, 'a Codex tab shows its results as they were');
+    m.store.transcripts['sess-old'] = { events: [{ kind: 'user', text: 'run it' }, { kind: 'tool_result', id: 'k2', text: 'KEY=' + KEY, isError: false }], earlier: 0 };
+    v.fire({ type: 'new', kind: 'claude' }); const o = m.perch.get(v.lastTabs().active);
+    await o.loadPast('sess-old');
+    const lp = o.history.filter((e) => e.kind === 'tool_result');
+    assert(lp.every((e) => !e.text.includes(KEY)), 'a transcript\'s results are masked');
+    const past = { events: [{ kind: 'tool_result', id: 'k3', text: KEY }], earlier: 0 };
+    o.resumed = { kind: 'note' }; o.history.push(o.resumed);
+    m.store.transcripts['sess-old'] = past; await o.loadPast('sess-old');
+    assert.deepStrictEqual(o.history.filter((e) => e.id === 'k3').map((e) => e.text), ['[secret: AWS access key]'], 'loadPast masks what it shows');
+    m.perch.dispose();
+  }
+
   // ---- a question from Claude: the answers go back to the agent, and the transcript keeps what was answered
   {
     const m = install(); await flush();
@@ -5497,7 +5658,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const props = Object.keys(require('../package.json').contributes.configuration.properties);
     const clash = props.filter((a) => props.some((b) => b.startsWith(a + '.')));
     assert.deepStrictEqual(clash, [], 'no setting is the parent of another: ' + clash.join(', '));
-    assert(props.includes('agents.secretCheck.enabled') && props.includes('agents.secretCheck.ignore'), 'the secret check\'s two settings');
+    assert(props.includes('agents.secretCheck.enabled') && props.includes('agents.secretCheck.ignore') && props.includes('agents.secretCheck.commands'), 'the secret check\'s three settings');
   }
 
   // the composer's secret check (note 110): the settings and the remembered hashes go to every page; "Not a secret" is
@@ -5586,6 +5747,141 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.addSession('claude', { location: 'sidebar' });
     await m.commands['perch.secretCheck.offForFolder']();
     assert.deepStrictEqual(m.ui.configUpdates.filter((u) => u[0] === 'secretCheck.enabled'), [['secretCheck.enabled', false, 2, '/w/only']], 'one folder: the Workspace target');
+    m.perch.dispose();
+  }
+
+  // ---- the secret check for tool output (note 112): the host keeps check.json and the entries in Claude Code's settings
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const home = process.env.HOME, claude = path.join(home, '.claude'), settings = path.join(claude, 'settings.json');
+    const checkFile = path.join(home, '.local', 'share', 'perch', 'secret-check', 'check.json');
+    assert(home.startsWith(os.tmpdir()) && path.basename(home).startsWith('perch-host-'), 'a temp HOME for the whole run');
+    const readCheck = () => JSON.parse(fs.readFileSync(checkFile, 'utf8'));
+    const folderOf = (p) => JSON.parse(fs.readFileSync(require('../src/secretHookInstall').folderFile(path.dirname(checkFile), p), 'utf8'));
+    const extDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-ext-'));
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-claude-config-')), dotfile = path.join(home, 'dotfiles-settings.json');   // temp, as HOME is
+    const mk = (opts) => install(undefined, Object.assign({ workspaceFolders: ['/w/alpha', '/w/beta'], context: { extensionPath: extDir } }, opts));
+    const ours = (j) => Object.values(j.hooks).flat().flatMap((g) => g.hooks).filter((h) => h.command.includes('/perch/secret-check/')).length;
+    try {
+      // no ~/.claude: check.json is written, settings.json is not made
+      assert(!fs.existsSync(claude));
+      fs.rmSync(path.dirname(checkFile), { recursive: true, force: true });   // the earlier tests' windows left their folders in it
+      let m = mk({ config: { 'secretCheck.commands': ['^cat '] } }); await flush();
+      assert(!fs.existsSync(settings), 'no ~/.claude, no settings.json made');
+      let c = readCheck();
+      assert.deepStrictEqual(c, { version: 1, extension: extDir, enabled: true, ignore: [], commands: ['^cat '], allowed: [] }, 'the user level, from the global value, and no folders');
+      assert.deepStrictEqual([folderOf('/w/alpha'), folderOf('/w/beta')], [{ path: '/w/alpha' }, { path: '/w/beta' }], 'a file for each workspace folder, with what it sets: nothing yet');
+      for (const f of ['secretHook.js', 'toolSecrets.js', 'secretCheck.js']) assert(fs.existsSync(path.join(path.dirname(checkFile), f)), f + ' installed');
+      // a change to the setting rewrites it; an invalid expression never reaches it
+      m.changeConfig({ 'secretCheck.commands': ['^cat ', '(bad', '^ssh '], 'secretCheck.ignore': ['(worse'] }); await flush();
+      c = readCheck();
+      assert.deepStrictEqual([c.commands, c.ignore], [['^cat ', '^ssh '], []], 'valid expressions only');
+      // a folder's own values go to its file only; the top level is the user's
+      m.ui.folderConfig['/w/beta'] = { 'secretCheck.enabled': false };
+      m.changeConfig({ 'secretCheck.enabled': true }); await flush();
+      c = readCheck();
+      assert.deepStrictEqual([c.enabled, folderOf('/w/alpha'), folderOf('/w/beta')], [true, { path: '/w/alpha' }, { path: '/w/beta', enabled: false }]);
+      // "Not a secret" and the clear command
+      const H = 'b'.repeat(64);
+      await m.perch.secretAllow(H);
+      assert.deepStrictEqual(readCheck().allowed, [H], 'allowed follows Not a secret');
+      await m.commands['perch.clearSecretExceptions']();
+      assert.deepStrictEqual(readCheck().allowed, [], 'and the clear command');
+      // toolCheckConfig: a tab's folder's values, the CheckConfig fields only
+      const s1 = m.perch.addSession('claude', { dir: '/w/beta/x' }), s2 = m.perch.addSession('claude', { dir: '/elsewhere' });
+      assert.deepStrictEqual(m.perch.toolCheckConfig(s1), { enabled: false, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
+      assert.deepStrictEqual(m.perch.toolCheckConfig(s2), { enabled: true, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
+      // the note names the setting of each skipped expression
+      m.ui.folderConfig['/w/beta'] = {};
+      m.perch.dispose();
+
+      // the user's off switch in the workspace does not reach the top level: it is each of its folders' own, unless the
+      // folder sets the key itself; expressions are the valid ones only
+      m = mk({ config: { 'secretCheck.enabled': true } }); await flush();
+      m.ui.workspaceConfig = { 'secretCheck.enabled': false };
+      m.ui.folderConfig['/w/beta'] = { 'secretCheck.enabled': true, 'secretCheck.commands': ['^vault ', '(bad'] };
+      m.perch.secretFiles();
+      assert.strictEqual(readCheck().enabled, true, 'the top level is the user level');
+      assert.deepStrictEqual([folderOf('/w/alpha'), folderOf('/w/beta')], [{ path: '/w/alpha', enabled: false }, { path: '/w/beta', enabled: true, commands: ['^vault '] }]);
+      m.perch.dispose();
+      // a window of other folders writes theirs, and leaves the closed window's alone: Claude Code may still run there
+      m = mk({ workspaceFolders: ['/w/gamma'] }); await flush();
+      assert.deepStrictEqual([folderOf('/w/gamma'), folderOf('/w/alpha')], [{ path: '/w/gamma' }, { path: '/w/alpha', enabled: false }]);
+      m.perch.dispose();
+
+      // a throw before anything is written (no home folder to be found, say) goes to the trace, never out of activate()
+      {
+        const I = require('../src/secretHookInstall'), paths0 = I.paths;
+        I.paths = () => { throw new Error('no home folder'); };
+        try { m = mk({}); await flush(); } finally { I.paths = paths0; }
+        assert(m.ui.traces.some((t) => /secret check files: .*no home folder/.test(t)), 'said in the trace');
+        m.perch.dispose();
+      }
+
+      // win32: nothing written
+      fs.rmSync(path.dirname(checkFile), { recursive: true, force: true });
+      m = mk({}); await flush(); fs.rmSync(path.dirname(checkFile), { recursive: true, force: true });
+      m.perch.secretFiles({ platform: 'win32' });
+      assert(!fs.existsSync(checkFile), 'nothing on Windows');
+      m.perch.dispose();
+
+      // with ~/.claude: the three entries, once, after two activations
+      fs.mkdirSync(claude);
+      fs.writeFileSync(settings, JSON.stringify({ theme: 'dark', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }] } }));
+      m = mk({}); await flush(); m.perch.dispose();
+      m = mk({}); await flush(); m.perch.dispose();
+      const st = JSON.parse(fs.readFileSync(settings, 'utf8'));
+      assert.strictEqual(st.theme, 'dark');
+      assert(JSON.stringify(st).includes('echo mine'), 'the user\'s own entry kept');
+      assert.strictEqual(ours(st), 3, 'three entries of ours, once');
+
+      // not plain JSON: left alone, one message
+      const bad = '{ // a comment\n  "theme": "dark",\n}\n';
+      fs.writeFileSync(settings, bad);
+      m = mk({}); await flush();
+      m.changeConfig({ 'secretCheck.commands': ['^x'] }); m.changeConfig({ 'secretCheck.commands': ['^y'] }); await flush();
+      assert.strictEqual(fs.readFileSync(settings, 'utf8'), bad, 'left alone');
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /plain JSON/.test(x)), ['~/.claude/settings.json isn\'t plain JSON, so Agentic Works didn\'t add the secret check there: Claude Code outside the Agents tabs runs without it.'], 'said once per activation');
+      m.perch.dispose();
+
+      // a link (a dotfile manager's), a read-only file and one that can't be read: each left as it is, with one message
+      // saying why
+      const said = (why) => [`~/.claude/settings.json ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`];
+      const twice = async (mm) => { mm.changeConfig({ 'secretCheck.commands': ['^x'] }); mm.changeConfig({ 'secretCheck.commands': ['^y'] }); await flush(); };
+      fs.rmSync(settings); fs.writeFileSync(dotfile, '{"theme":"dark"}'); fs.symlinkSync(dotfile, settings);
+      m = mk({}); await flush(); await twice(m);
+      assert.deepStrictEqual([fs.lstatSync(settings).isSymbolicLink(), fs.readFileSync(dotfile, 'utf8')], [true, '{"theme":"dark"}'], 'still a link, its target unchanged');
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('is a link'), 'a link: said once');
+      m.perch.dispose();
+      fs.rmSync(settings); fs.writeFileSync(settings, '{"theme":"dark"}'); fs.chmodSync(settings, 0o444);
+      m = mk({}); await flush(); await twice(m);
+      assert.deepStrictEqual([fs.readFileSync(settings, 'utf8'), fs.statSync(settings).mode & 0o777], ['{"theme":"dark"}', 0o444], 'unchanged in content and mode');
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('is read-only'), 'read-only: said once');
+      m.perch.dispose();
+      fs.chmodSync(settings, 0o644); fs.rmSync(settings); fs.mkdirSync(settings);
+      m = mk({}); await flush(); await twice(m);
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('couldn\'t be read'), 'a folder in its place: said once');
+      m.perch.dispose();
+      fs.rmSync(settings, { recursive: true });
+      // Claude Code's folder outside the home folder: named whole
+      process.env.CLAUDE_CONFIG_DIR = elsewhere; fs.writeFileSync(path.join(elsewhere, 'settings.json'), bad);
+      m = mk({}); await flush();
+      assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), [`${path.join(elsewhere, 'settings.json')} isn't plain JSON, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`]);
+      m.perch.dispose();
+    } finally {
+      delete process.env.CLAUDE_CONFIG_DIR;
+      for (const d of [claude, extDir, elsewhere, dotfile]) fs.rmSync(d, { recursive: true, force: true });
+    }
+  }
+
+  // the invalid-expression note names the setting each skipped expression is in
+  {
+    const m = install(undefined, { config: { newTabs: 'editor', 'secretCheck.ignore': ['(a'], 'secretCheck.commands': ['(b'] } }); await flush();
+    const s = m.perch.addSession('claude'); const posted = []; s.post = (e) => posted.push(e);
+    m.perch.secretNote(s);
+    assert.deepStrictEqual(posted.map((e) => e.text), [
+      'The secret check skips an expression in agents.secretCheck.ignore that is not valid: "(a".',
+      'The secret check skips an expression in agents.secretCheck.commands that is not valid: "(b".'], 'one sentence for each setting');
     m.perch.dispose();
   }
 

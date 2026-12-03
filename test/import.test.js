@@ -76,6 +76,7 @@ assert.deepStrictEqual({ ...agenticWorks, version: undefined }, {
   icon: 'media/icon.png',
   extensionKind: ['workspace'],
   categories: ['AI', 'Chat'],
+  scripts: { 'vscode:uninstall': 'node ./src/uninstall.js' },
 });
 assert.ok(fs.existsSync(path.join(root, agenticWorks.icon)), 'icon exists');
 

@@ -5,7 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { DEFAULT_DIR, pageName, createPageFiles, commitText, pullText } = require('../src/pageFiles.js');
+const { DEFAULT_DIR, CURRENT, pageName, createPageFiles, commitText, pullText } = require('../src/pageFiles.js');
 const { cleanHtml } = require('../src/clean.js');
 
 const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
@@ -54,6 +54,33 @@ fs.mkdirSync(path.join(dir, 'acme', 'widgets', 'pr-46.md'));
 assert.strictEqual(pages.write('acme/widgets/pr-46.md', 't'), null);
 assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'acme', 'widgets')).sort(), ['pr-45.md', 'pr-46.md']);
 fs.rmSync(root, { recursive: true, force: true });
+
+// read and remove, inside the folder only, and never throwing
+{
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'page-files-read-'));
+  const d = path.join(top, 'repo-pages');
+  const own = createPageFiles({ dir: d });
+  assert.deepStrictEqual(CURRENT, { PR: 'current-pr.md', commit: 'current-commit.md' });
+  own.write('current-pr.md', 'one\ntwo\n');
+  assert.strictEqual(own.read('current-pr.md'), 'one\ntwo\n');
+  assert.strictEqual(own.read('current-commit.md'), null, 'none there');
+  fs.writeFileSync(path.join(top, 'outside.md'), 'secret');
+  fs.mkdirSync(path.join(d, 'adir'));
+  for (const name of ['../outside.md', path.join(top, 'outside.md'), '../repo-pages-evil/x.md', '', 'adir', 'x\0y']) {
+    assert.strictEqual(own.read(name), null, name);
+  }
+  for (const name of ['../outside.md', path.join(top, 'outside.md')]) {
+    assert.doesNotThrow(() => own.remove(name), name);
+    assert.strictEqual(fs.readFileSync(path.join(top, 'outside.md'), 'utf8'), 'secret', 'not removed');
+  }
+  assert.doesNotThrow(() => own.remove('current-commit.md'), 'none there');
+  assert.doesNotThrow(() => own.remove('adir'), 'a folder is not removed');
+  assert.ok(fs.existsSync(path.join(d, 'adir')));
+  assert.strictEqual(own.remove('current-pr.md'), undefined);
+  assert.strictEqual(fs.existsSync(path.join(d, 'current-pr.md')), false);
+  assert.strictEqual(own.read('current-pr.md'), null);
+  fs.rmSync(top, { recursive: true, force: true });
+}
 
 // a commit's text: its title, a line for each thing its page shows, its whole message and its files
 const COMMIT = {

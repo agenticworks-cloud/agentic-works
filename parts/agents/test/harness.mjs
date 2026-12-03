@@ -108,5 +108,134 @@ let failed = 0;
   if (!fresh.limits || age < 0 || age > 120) { console.log('codex meter FAILED: the turn did not leave a fresh reading'); failed++; }
   a.dispose();
 }
+{
+  // The secret check on tool output (note 112), against the real Claude Code. AWS's published example key is in neither
+  // the source nor a prompt: the prompts carry its base64 and the commands decode it. Only OK or FAILED and a reason are
+  // printed, never a value. Every check runs in its own temp folder; the program and its check.json live in temp folders,
+  // and its entries reach Claude Code through the SDK's `settings`, never through the user's own file.
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const B64 = 'QUtJQUlPU0ZPRE5ON0VYQU1QTEU=';
+  const key = () => Buffer.from(B64, 'base64').toString('utf8');
+  const made = [];          // [cwd, session id] of every session these checks made, for the cleanup below
+  const temp = (what) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `perch-sc-${what}-`))); made.push([d, null]); return d; };
+  const note = (cwd, id) => { if (id) made.push([cwd, id]); };
+  const projectsDir = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  const sessionText = (cwd, id) => {
+    if (!id) return null;
+    const f = path.join(projectsDir, cwd.replace(/[^A-Za-z0-9]/g, '-'), id + '.jsonl');
+    try { return fs.readFileSync(f, 'utf8'); } catch (_) { return null; }
+  };
+  // fails the check (no value in the line) unless the session file exists and none of its records but the model's own
+  // holds the key: a model can decode the base64 in its head, and that is in its thinking, not in a tool's output
+  const sessionClean = (cwd, id) => {
+    const t = sessionText(cwd, id);
+    if (t === null) return 'no session file to read';
+    const k = key();
+    for (const line of t.split('\n')) {
+      if (!line.includes(k)) continue;
+      let type = ''; try { type = JSON.parse(line).type; } catch (_) { /* a line that is not JSON counts */ }
+      if (type !== 'assistant') return `the session file holds the key in a record of type ${type || 'unknown'}`;
+    }
+    return '';
+  };
+  const tabCheck = async (name, { prompt, permissionMode = 'bypassPermissions', cwd, ask }) => {
+    const c = collector(name);
+    const a = new ClaudeAgent({ cwd, emit: (ev) => c.emit(ev), permissionMode, model: 'haiku', effort: 'low',
+      toolCheck: { config: () => ({ enabled: true, ignore: [], commands: [], allowed: [] }) },
+      askPermission: async (req) => (ask ? ask(req, c) : { decision: 'deny' }) });
+    a.send(prompt);
+    try { await waitFor(c, 'result', 120000); } catch (e) { c.late = e.message; }
+    await new Promise((r) => setTimeout(r, 1500));
+    note(cwd, a.sessionId);
+    const found = c.all.filter((e) => e.kind === 'secretFound');
+    const out = { c, a, outcomes: found.map((e) => e.outcome), id: a.sessionId };
+    a.dispose();
+    return out;
+  };
+  const verdict = (name, ok, why, extra) => {
+    if (ok) console.log(`secret check: ${name} OK${extra ? ' (' + extra + ')' : ''}`);
+    else { console.log(`secret check ${name} FAILED: ${why}`); failed++; }
+  };
+  const results = (r) => `outcomes [${r.outcomes.join(',')}], events [${[...new Set(r.c.seen)].join(',')}]${r.c.late ? ', ' + r.c.late : ''}`;
+  let version = '';
+  try {
+    {
+      const cwd = temp('bash');
+      const r = await tabCheck('tab Bash', { cwd, prompt: `Run exactly this shell command with the Bash tool and tell me what it printed: echo ${B64} | base64 -d` });
+      version = version || r.a.ccVersion || '';
+      const bad = !r.outcomes.includes('withheld') ? `no withheld; ${results(r)}` : r.outcomes.includes('notReplaced') ? 'notReplaced' : sessionClean(cwd, r.id);
+      verdict('tab withholds a Bash output', !bad, bad);
+    }
+    {
+      const cwd = temp('fail');
+      const r = await tabCheck('tab failure', { cwd, prompt: `Run exactly this with the Bash tool and tell me what it printed: python3 -c "import base64; raise Exception(base64.b64decode('${B64}').decode())"` });
+      const bad = !r.outcomes.includes('heldBack') ? `no heldBack; ${results(r)}` : sessionClean(cwd, r.id);
+      verdict('tab holds back a failed call\'s error', !bad, bad);
+    }
+    {
+      const cwd = temp('read');
+      fs.writeFileSync(path.join(cwd, 'notes.txt'), `build notes\nvalue ${key()}\n`);
+      const r = await tabCheck('tab Read', { cwd, prompt: `Use the Read tool on ${path.join(cwd, 'notes.txt')} and tell me what the file says.` });
+      const bad = !r.outcomes.includes('withheld') ? `no withheld; ${results(r)}` : r.outcomes.includes('notReplaced') ? 'notReplaced' : sessionClean(cwd, r.id);
+      verdict('tab withholds a Read output', !bad, bad);
+    }
+    {
+      const cwd = temp('ask');
+      const r = await tabCheck('tab ask', { cwd, permissionMode: 'default', prompt: 'Run exactly this with the Bash tool: gcloud secrets versions access latest --secret x',
+        ask: () => ({ decision: 'deny' }) });
+      const card = r.c.all.find((e) => e.kind === 'permission' && typeof e.reason === 'string' && e.reason.startsWith('This reads a secret store'));
+      verdict('tab asks before a secret store is read', !!card, `no card with the reason; events [${[...new Set(r.c.seen)].join(',')}], reasons [${r.c.all.filter((e) => e.kind === 'permission').map((e) => (e.reason || '').slice(0, 24)).join('|')}]`);
+    }
+    {
+      // the program, as a terminal's Claude Code runs it: installed in a temp folder, its entries through `settings`
+      const sdk = await import('@anthropic-ai/claude-agent-sdk');
+      const I = require('../src/secretHookInstall.js');
+      const dir = temp('prog');
+      I.installProgram({ dir, srcDir: path.join(path.dirname(require('url').fileURLToPath(import.meta.url)), '..', 'src') });
+      I.writeCheck(dir, { extension: dir, enabled: true, ignore: [], commands: [], allowed: [] }, []);   // the user's level; no folder of its own
+      const run = async (host) => {
+        const cwd = temp('term');
+        const env = Object.assign({}, process.env, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });
+        delete env.PERCH_SECRET_CHECK_DIR; delete env.PERCH_SECRET_CHECK_HOST;
+        if (host) env.PERCH_SECRET_CHECK_HOST = String(process.pid);
+        const q = sdk.query({ prompt: `Run exactly this shell command with the Bash tool and tell me what it printed: echo ${B64} | base64 -d`,
+          options: { cwd, env, model: 'haiku', permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true, settingSources: [], settings: { hooks: I.entries(process.execPath, dir) } } });
+        const res = { results: [], error: '', ver: '' };
+        const timer = setTimeout(() => { try { q.interrupt(); } catch (_) { /* ended */ } }, 120000);
+        try {
+          for await (const m of q) {
+            if (m.session_id) note(cwd, m.session_id);
+            if (m.type === 'system' && m.subtype === 'init') res.ver = m.claude_code_version || '';
+            if (m.type === 'user' && m.message && Array.isArray(m.message.content)) for (const b of m.message.content) if (b.type === 'tool_result') res.results.push(Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content || ''));
+          }
+        } catch (e) { res.error = String(e && e.message || e).split(key()).join('[key]'); } finally { clearTimeout(timer); }
+        return res;
+      };
+      const one = await run(false);
+      version = version || one.ver;
+      const shown = (r, f) => r.results.some((t) => f(t));
+      const bad1 = !one.results.length ? `no tool result${one.error ? '; ' + one.error : ''}` : shown(one, (t) => t.includes(key())) ? 'the key came through' : !shown(one, (t) => t.includes('Output withheld')) ? 'no withheld line in the result' : '';
+      verdict('the program withholds a Bash output as a terminal runs it', !bad1, bad1);
+      const two = await run(true);
+      const bad2 = !two.results.length ? `no tool result${two.error ? '; ' + two.error : ''}` : !shown(two, (t) => t.includes(key())) ? 'the program did not step aside (the key did not come through)' : '';
+      verdict('the program steps aside for the extension\'s own process', !bad2, bad2);
+    }
+  } catch (e) { console.log('secret check FAILED: ' + String(e && e.message || e).split(key()).join('[key]')); failed++; }
+  finally {
+    // exactly the session files these checks made, and a temp cwd's project folder once empty; the temp folders
+    for (const [cwd, id] of made) {
+      if (!id) continue;
+      const f = path.join(projectsDir, cwd.replace(/[^A-Za-z0-9]/g, '-'), id + '.jsonl');
+      try { fs.unlinkSync(f); console.log('removed session file ' + f); } catch (_) { /* none */ }
+    }
+    for (const [cwd] of made) {
+      const proj = path.join(projectsDir, cwd.replace(/[^A-Za-z0-9]/g, '-'));
+      try { fs.rmdirSync(path.join(proj, 'memory')); } catch (_) { /* not there, or not empty */ }   // the empty one Claude Code makes
+      try { fs.rmdirSync(proj); } catch (_) { /* not there, or not empty */ }
+      try { fs.rmSync(cwd, { recursive: true, force: true }); } catch (_) { /* gone */ }
+    }
+  }
+  console.log(`secret check: Claude Code ${version || 'unknown'}`);
+}
 console.log(failed ? `FAILED (${failed})` : 'ALL OK');
 process.exit(failed ? 1 : 0);

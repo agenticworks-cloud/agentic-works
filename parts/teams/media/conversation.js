@@ -20,6 +20,10 @@
   // ---- Open chat: the page's last line, when Perch can open the conversation's chat (design note 111) ----
   const chatLink = el('a', 'link', 'Ask');   // Sean, 2026-12-01: "Ask"
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
+  // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip");
+  // a channel's says channel, once init says which this is
+  const askTip = (kind) => `Open this ${kind === 'channel' ? 'channel' : 'conversation'}'s Claude chat and ask for the latest`;
+  chatLink.title = askTip();
   const openChat = () => vscode.postMessage({ type: 'openChat' });
   chatLink.addEventListener('click', (e) => { e.preventDefault(); openChat(); });
   chatLink.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(); } });
@@ -217,7 +221,7 @@
     const m = e.data || {};
     if (m.type === 'init') {
       info = m;
-      showChat(m.chat === true); sayChat('');
+      showChat(m.chat === true); sayChat(''); chatLink.title = askTip(m.kind);
       title.textContent = m.title;
       members.textContent = (m.members || []).join(', ');
       vscode.setState({ ref: m.ref });

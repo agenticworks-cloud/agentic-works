@@ -3,6 +3,7 @@
 // can read it (design 101, "How the agent knows the ticket in front").
 const fs = require('fs'); const path = require('path');
 const { toText } = require('./adf');
+const { timeLine, timeLineOf, withTime } = require('./frontTime');
 
 const pad = (n) => String(n).padStart(2, '0');
 function stamp(iso) {
@@ -74,32 +75,37 @@ function atomicWrite(dir, file, text) {
   fs.renameSync(tmp, file);
 }
 
-/** @param enabled() whether files are written at all (setting jira.agentFiles) */
-function createMirror({ dir, enabled = () => true, browseUrl }) {
+/** @param enabled() whether files are written at all (setting jira.agentFiles)
+ *  @param now() the time for current.jira's time line (when its ticket was brought to the front) */
+function createMirror({ dir, enabled = () => true, browseUrl, now = Date.now }) {
   const issuesDir = path.join(dir, 'issues');
   const fileFor = (key) => path.join(issuesDir, `${safeKey(key)}.jira`);
   let current = null;
 
   const atomic = (file, text) => atomicWrite(dir, file, text);
   /** Whether current.jira still shows this ticket: another window may have taken it since. */
-  function stillOurs(key) {
-    try { return fs.readFileSync(path.join(dir, 'current.jira'), 'utf8').split('\n', 3).includes(`# ${browseUrl(key)}`); } catch (_) { return true; }
-  }
+  function stillOurs(key, was) { return was === null || was.split('\n', 3).includes(`# ${browseUrl(key)}`); }
 
   function write(issue, comments, total, chain, pages) {
     if (!enabled()) return null;
     const file = fileFor(issue.key);
     const text = formatIssue(issue, comments, total, chain, browseUrl, pages);
     atomic(file, text);
-    if (current === file && stillOurs(issue.key)) atomic(path.join(dir, 'current.jira'), text);
+    if (current === file) {
+      // rewritten only while current.jira still shows this ticket, and keeping the time line it has: the ticket was
+      // brought to the front then, not now
+      let was = null; try { was = fs.readFileSync(path.join(dir, 'current.jira'), 'utf8'); } catch (_) { /* none */ }
+      if (stillOurs(issue.key, was)) atomic(path.join(dir, 'current.jira'), withTime(text, timeLineOf(was || '')));
+    }
     return file;
   }
+  /** The ticket's file becomes current.jira, with the time line of now: it was just brought to the front. */
   function setCurrent(file) {
     if (!file || !enabled()) return;
     let text;
     try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return; }   // closed or signed out since
     current = file;
-    atomic(path.join(dir, 'current.jira'), text);
+    atomic(path.join(dir, 'current.jira'), withTime(text, timeLine(now())));
   }
 
   /** Removes the agent files only (jira.agentFiles turned off): issue files and current.jira. */
@@ -113,6 +119,8 @@ function createMirror({ dir, enabled = () => true, browseUrl }) {
 
   return {
     write, setCurrent,
+    /** Deletes current.jira (jay switched off) and forgets which ticket was in front. Never throws. */
+    dropCurrent() { current = null; try { fs.unlinkSync(path.join(dir, 'current.jira')); } catch (_) { /* none */ } },
     closed(key) { try { fs.unlinkSync(fileFor(key)); } catch (_) { /* already gone */ } },
     pathFor(key) { const f = fileFor(key); return enabled() && fs.existsSync(f) ? f : null; },
     clearFiles,

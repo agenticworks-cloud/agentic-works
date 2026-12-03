@@ -96,13 +96,55 @@
       + ` style="padding-left: ${depth * 8 + base}px">`
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`
+      // a repo checked out once: its branch, a label that opens the branch drop-down under the row
+      + (row.branch ? `<span class="branch" data-act="branch" role="button" title="Switch branch">${esc(row.branch)} ▾</span>` : '')
       + (/^repo-/.test(row.contextValue || '') ? `<span class="acts">${recentButton(row.id)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
       // the eye says what the row is, as the PRs panel's: open on one shown (a click hides it), closed on one hidden
       + (/^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS['eye-closed']}</button></span>` : '')
       + (row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS.eye}</button></span>` : '')
-      // a folder or file in a workspace's tree: Delete…, which asks first (Sean, 2026-12-01)
-      + (/^ws-(dir|file)$/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="delete" title="Delete…">${ICONS.trash}</button></span>` : '')
+      // a folder or file in a workspace's tree: Delete…, which asks first (Sean, 2026-12-01); a folder's deletes all in it
+      // (Sean, 2026-12-02: "the tooltip for trash icon, say Delete recursively...")
+      + (/^ws-(dir|file)$/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="delete" title="${row.contextValue === 'ws-dir' ? 'Delete Recursively…' : 'Delete…'}">${ICONS.trash}</button></span>` : '')
       + '</div>';
+  }
+
+  const BOX_ROWS = 5;   // the repos listed under a heading of the Delete… box at first; "N more" opens the rest
+  /** Whether the Delete… box's Delete is on: checking done, every repo answered or out of time, the name typed where asked. */
+  const canDelete = (box, typed) => !!box && box.state === 'checking' && !!box.ready && (!box.name || typed === box.name);
+  /**
+   * The Delete… box, under the line it is about (Sean, 2026-12-02: "it takes forever to generate the list on what's not
+   * pushed, then it shows this giant ugly confirmation dialog"): what Delete does and what is in it, the repos with work
+   * on no remote and those git couldn't answer for (BOX_ROWS of each, then how many more), how far the check has got,
+   * the name to type when something is at stake, Delete and Cancel; after Delete, that it is under way, or what went
+   * wrong. `box`: as the host sends it (deleteBox.js); `typed`: the name typed so far; `more`: the lists opened in full;
+   * `indent`: px, under its line's icon.
+   */
+  function deleteBoxHtml(box, { typed = '', more = {}, indent = 46 } = {}) {
+    const head = `<div class="delbox" data-token="${esc(box.token)}" tabindex="-1" style="margin-left: ${indent}px">`;
+    const close = '<div class="dbtns"><button class="dbtn" data-del="cancel">Close</button></div></div>';
+    if (box.state === 'refused') return head + `<div class="hint error">${esc(box.error)}</div>` + close;
+    let h = head + `<div class="dtitle">${esc(box.title)}</div>` + (box.lines || []).map((l) => `<div class="dline">${esc(l)}</div>`).join('')
+      + (box.facts ? `<div class="dfacts">${esc(box.facts)}</div>` : '');
+    if (box.state === 'deleting') return h + `<div class="dline busy"><span class="spin">${ICONS.loading}</span>${box.forGood ? 'Deleting…' : 'Moving to the Trash…'}</div></div>`;
+    if (box.state === 'failed') return h + `<div class="hint error">${esc(box.error)}</div>` + close;
+    const list = (key, items, what) => items.slice(0, more[key] ? items.length : BOX_ROWS)
+      .map((r) => `<div class="drepo" title="${esc(r.dir)}"><span class="dname">${esc(r.name)}</span><span class="dwhat">${esc(what(r))}</span></div>`).join('')
+      + (!more[key] && items.length > BOX_ROWS ? `<div class="dmore" data-del="more" data-list="${key}" role="button" tabindex="0">${items.length - BOX_ROWS} more</div>` : '');
+    const stake = box.atStake || [], unread = box.unread || [];
+    if (stake.length) h += `<div class="dhead warn">⚠ ${stake.length} ${stake.length === 1 ? 'repo has' : 'repos have'} work on no remote</div>` + list('stake', stake, (r) => r.what);
+    if (unread.length) {
+      const late = unread.filter((r) => r.late).length, read = unread.length - late;
+      h += `<div class="dhead">${esc(`? ${[read ? `${read} git couldn't read` : '', late ? `${late} not checked` : ''].filter(Boolean).join(' · ')}`)}</div>`
+        + list('unread', unread, (r) => r.why);
+    }
+    if (box.clean) h += `<div class="dline">${esc(box.clean)}</div>`;
+    if (!box.ready) h += `<div class="dline dprog"><span class="spin">${ICONS.loading}</span>Checking ${esc(box.checked)} of ${esc(box.total)}…</div>`;
+    if (box.name) {
+      h += `<div class="dask">Type <span class="dkey">${esc(box.name)}</span> to delete it:</div>`
+        + `<input class="delname" type="text" spellcheck="false" value="${esc(typed)}" aria-label="Type ${esc(box.name)} to delete it">`;
+    }
+    return h + `<div class="dbtns"><button class="dbtn primary" data-del="go"${canDelete(box, typed) ? '' : ' disabled'}>Delete</button>`
+      + '<button class="dbtn" data-del="cancel">Cancel</button></div></div>';
   }
 
   /**
@@ -131,8 +173,11 @@
   /**
    * `tree`: each workspace's own tree (Sean, 2026-12-01: "each workspace, we can make it as tree structure? by default
    * collapsed?"): `open`, the open row ids (a workspace's is w:<path>); `kids`, rows by parent id; `loading`.
+   * `del`: the Delete… box open, { box, typed, more }, drawn right under the line its box.at names, when that is shown.
    */
-  function workspacesHtml(items, naming = null, features = {}, tree = null) {
+  function workspacesHtml(items, naming = null, features = {}, tree = null, del = null) {
+    // under a line whose icon is `indent` px in
+    const delBox = (id, indent) => (del && del.box && del.box.at === id ? deleteBoxHtml(del.box, { typed: del.typed, more: del.more, indent }) : '');
     const t = tree || { open: new Set(), kids: new Map(), loading: new Set() };
     const picking = naming && naming.step === 'owner';
     const choices = () => (naming.owners == null ? '<div class="hint info">Loading owners…</div>'
@@ -166,21 +211,26 @@
       if (w.missing || !t.open.has(id)) return '';
       if (!t.kids.has(id)) return `<div class="row" style="padding-left: 32px"><span class="tw"><span class="spin">${ICONS.loading}</span></span><span class="label desc">Loading…</span></div>`;
       if (!t.kids.get(id).length) return '<div class="row" style="padding-left: 32px"><span class="tw"></span><span class="label desc">Empty</span></div>';
-      return visible(t.kids.get(id), t.kids, t.open).map(({ row, depth }) => rowHtml(row, depth + 1, { open: t.open.has(row.id), loading: t.loading.has(row.id), base: 24 }, features)).join('');
+      // a row's icon sits after its arrow column (16 px and 4 px) and 2 px more, as the workspace's folder does
+      return visible(t.kids.get(id), t.kids, t.open).map(({ row, depth }) => rowHtml(row, depth + 1, { open: t.open.has(row.id), loading: t.loading.has(row.id), base: 24 }, features)
+        + delBox(row.id, (depth + 1) * 8 + 24 + 22)).join('');
     };
-    // the arrow after Remove opens the directory's tree; Delete… (the bin) shows on hover, not for the home folder
+    // the arrow after Remove opens the directory's tree; Delete… (the bin) shows on hover, not for the home folder.
+    // Remove has the unpin icon, as Remove from Recent has (Sean, 2026-12-02: "the remove from list icon, instead x, show
+    // unpin icon"); Add Workspace…'s plus sits under the arrows (Sean, 2026-12-02: "+ Add Workspace... line is
+    // indendated, alighn with the above lines >")
     return items.map((w) => {
       const open = !w.missing && t.open.has(WS + w.path);
       return `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}"${w.missing ? '' : ` aria-expanded="${open}"`}>`
-      + `<span class="lead"><button class="act" data-act="remove" title="Remove from List">${ICONS.close}</button></span>`
+      + `<span class="lead"><button class="act" data-act="remove" title="Remove from List">${ICONS.unpin}</button></span>`
       + `<span class="tw">${w.missing ? '' : `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`}</span>`
       + `<span class="lic">${ICONS.folder}</span><span class="label">${esc(w.label)}</span>${w.missing ? '<span class="desc">Missing</span>' : ''}`
-      + (w.missing ? '' : `<span class="keep">${w.deletable ? `<button class="act hov" data-act="delete" title="Delete…">${ICONS.trash}</button>` : ''}`
+      + (w.missing ? '' : `<span class="keep">${w.deletable ? `<button class="act hov" data-act="delete" title="Delete Recursively…">${ICONS.trash}</button>` : ''}`
         + `<button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
         + `${features.agents === true ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : ''}</span>`)
-      + '</div>' + box(w) + inside(w);
+      + '</div>' + delBox(WS + w.path, 46) + box(w) + inside(w);
     }).join('')
-      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="tw"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
+      + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
   }
 
   /**
@@ -236,6 +286,74 @@
     }
   }
 
+  /**
+   * A repo row's branch drop-down. `list` is the host's answer for what is typed (branches.js listBranches): the local
+   * branches that match, the current one first; with text, origin's that match and how many more; `create`, the text
+   * when it names no branch and git takes it as a name. The rows that can be picked, in order: local, remote, then (with
+   * text) Fetch, then search again, then Create.
+   */
+  function branchItems(list) {
+    if (!list || list.error) return [];
+    return [
+      ...(list.local || []).map((b) => ({ kind: 'local', name: b.name, current: !!b.current })),
+      ...(list.query ? (list.remote || []).map((name) => ({ kind: 'remote', name })) : []),
+      ...(list.query ? [{ kind: 'fetch' }] : []),
+      ...(list.query && list.create ? [{ kind: 'create', name: list.create }] : []),
+    ];
+  }
+
+  /** The row picked when a list comes: with no text, the branch used last other than the current one (as `git switch -`). */
+  function firstSel(list) {
+    const items = branchItems(list);
+    if (list && !list.query) { const i = items.findIndex((it) => !it.current); if (i >= 0) return i; }
+    return 0;
+  }
+
+  /** What a key does in the drop-down: move, pick (only from a list for what is typed now, and not while switching), close. */
+  function branchKey(key, menu) {
+    if (key === 'Escape') return { close: true };
+    const items = menu && menu.list && menu.list.query === menu.typed ? branchItems(menu.list) : [];
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      if (!menu || !menu.list) return {};
+      const n = branchItems(menu.list).length;
+      return n ? { sel: key === 'ArrowDown' ? Math.min(menu.sel + 1, n - 1) : Math.max(menu.sel - 1, 0) } : {};
+    }
+    if (key === 'Enter') return !menu.busy && items[menu.sel] ? { pick: items[menu.sel] } : {};
+    return {};
+  }
+
+  /** The drop-down, under its row: the filter, Local, On GitHub with its fetch row (with text), the new branch's row,
+   *  and what is under way or what git said. `menu`: { typed, list, sel, from (the row's branch), fetching, busy, error }. */
+  function branchMenuHtml(menu, indent = 30) {
+    let h = `<div class="brmenu" style="margin-left: ${indent}px"><input class="brfilter" type="text" spellcheck="false" value="${esc(menu.typed)}"`
+      + ' placeholder="Filter, or name a new branch" aria-label="Filter branches">';
+    const list = menu.list;
+    if (!list) return h + `<div class="brnote"><span class="spin">${ICONS.loading}</span>Loading branches…</div></div>`;
+    if (list.error) return h + `<div class="hint error">${esc(list.error)}</div></div>`;
+    const items = branchItems(list);
+    const opt = (it, i, body) => `<div class="bropt${it.current ? ' current' : ''}${i === menu.sel ? ' sel' : ''}" data-i="${i}" role="option">${body}</div>`;
+    let i = 0;
+    h += '<div class="brhead">Local</div>';
+    const locals = items.filter((it) => it.kind === 'local');
+    h += locals.length ? locals.map((it) => opt(it, i++, `<span class="mark">${it.current ? '✓' : ''}</span>${esc(it.name)}`)).join('')
+      : '<div class="brnote">No local branch matches</div>';
+    if (list.query) {
+      h += '<div class="brhead">On GitHub</div>';
+      const remote = items.filter((it) => it.kind === 'remote');
+      h += remote.length ? remote.map((it) => opt(it, i++, `<span class="mark"></span>${esc(it.name)}`)).join('') : '<div class="brnote">None at the last fetch</div>';
+      if (list.more) h += `<div class="brnote">${esc(list.more)} more: type to narrow</div>`;
+      const fetchRow = items.find((it) => it.kind === 'fetch');
+      h += menu.fetching ? `<div class="brnote"><span class="spin">${ICONS.loading}</span>Fetching…</div>`
+        : opt(fetchRow, i, '<span class="mark"></span>Fetch, then search again');
+      i++;
+      const create = items.find((it) => it.kind === 'create');
+      if (create) h += opt(create, i++, `<span class="mark">${ICONS.add}</span>${esc(`Create '${create.name}' from ${list.current || menu.from || 'HEAD'}`)}`);
+    }
+    if (menu.busy) h += `<div class="brnote"><span class="spin">${ICONS.loading}</span>Switching…</div>`;
+    if (menu.error) h += `<div class="hint error">${esc(menu.error).replace(/\n/g, '<br>')}</div>`;
+    return h + '</div>';
+  }
+
   /** The tree before its first rows: a spinning row, so a slow GitHub shows as loading, not as nothing. */
   const loadingHtml = () => `<div class="row" style="padding-left: 4px"><span class="tw"><span class="spin">${ICONS.loading}</span></span><span class="label desc">Loading repos…</span></div>`;
 
@@ -243,7 +361,7 @@
   const connectionsHtml = (features = {}) => (features.connections === true
     ? '<div class="ws conn" data-act="connections" title="Open the Connections page" role="link" tabindex="0"><span class="lead"></span><span class="label">All connections…</span></div>' : '');
 
-  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, rowHtml, workspacesHtml, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
+  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, branchItems, firstSel, branchKey, branchMenuHtml, rowHtml, workspacesHtml, deleteBoxHtml, canDelete, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -251,6 +369,11 @@
   const saved = vscode.getState() || {};
   const openState = saved.open || {};          // id -> true/false, set by the user; else the row's own default
   let roots = [], kids = new Map(), byId = new Map(), asked = new Set(), loading = new Set(), wsItems = [], naming = null, rootsIn = false, wsIn = false, focus = saved.focus || null;
+  // the Delete… box open: the host's box, the name typed, the lists opened in full; `fresh`: just opened, so it takes
+  // the focus. `cancelled`: the box closed here, whose late news from the host is not drawn again
+  let del = null, cancelled = null;
+  // the branch drop-down open under a repo row: { id, typed, list, sel, from, fetching, busy, error, fresh }
+  let menu = null;
   const $ws = document.getElementById('ws'), $tree = document.getElementById('tree'), $conn = document.getElementById('conn'), $sticky = document.getElementById('sticky');
   let shownList = [], stickyKey = '', stickyRaf = 0;
   let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether a workspace's line has the shield
@@ -266,13 +389,23 @@
   const ask = (id) => { if (!kids.has(id) && !asked.has(id)) { asked.add(id); loading.add(id); vscode.postMessage({ type: 'expand', id }); } };
   const save = () => vscode.setState({ open: openState, focus });
 
-  // the name box survives redraws: the panel is redrawn whenever rows arrive, so the caret is put back
+  // what has the focus in the Delete… box, to find it again after a redraw: the name typed (and its caret), a button,
+  // "N more", or the box itself
+  const inDelBox = (el) => {
+    if (!el || !el.closest || !el.closest('.delbox')) return null;
+    if (el.matches('input.delname')) return { sel: 'input.delname', range: [el.selectionStart, el.selectionEnd] };
+    return { sel: el.dataset && el.dataset.del ? `[data-del="${el.dataset.del}"]${el.dataset.list ? `[data-list="${el.dataset.list}"]` : ''}` : null };
+  };
+
+  // the name box survives redraws: the panel is redrawn whenever rows arrive, so the caret is put back; so does the
+  // Delete… box's focus, redrawn as each repo's answer comes
   function drawWs() {
     const input = $ws.querySelector('input.name');
     const had = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
+    const delHad = inDelBox(document.activeElement);
     if (naming && !wsItems.some((w) => w.path === naming.path && !w.missing)) naming = null;   // its directory went
     const open = openSet();
-    $ws.innerHTML = wsIn ? workspacesHtml(wsItems, naming, features, { open, kids, loading }) : '';   // not a lone Add Workspace… before the list comes
+    $ws.innerHTML = wsIn ? workspacesHtml(wsItems, naming, features, { open, kids, loading }, del) : '';   // not a lone Add Workspace… before the list comes
     for (const w of wsItems) {
       const id = WS + w.path;
       if (w.missing || !open.has(id)) continue;
@@ -281,6 +414,17 @@
     }
     const box = $ws.querySelector('input.name');
     if (box && (had || naming.focus)) { box.focus(); if (had) box.setSelectionRange(had[0], had[1]); naming.focus = false; }
+    const $del = del && $ws.querySelector('.delbox');
+    if ($del && (delHad || del.fresh)) {
+      // where the focus was; a box just opened, or one whose name is asked now, puts it in the name
+      const name = $del.querySelector('input.delname');
+      let to = delHad && delHad.sel ? $del.querySelector(delHad.sel) : $del;
+      if ((!to || to === $del) && name) to = name;
+      (to || $del).focus({ preventScroll: true });
+      if (name && to === name && delHad && delHad.range) name.setSelectionRange(delHad.range[0], delHad.range[1]);
+      if (del.fresh) $del.scrollIntoView({ block: 'nearest' });
+      del.fresh = false;
+    }
   }
   function endNaming() { if (naming) { naming = null; drawWs(); } }
 
@@ -290,7 +434,18 @@
     const open = openSet();
     const list = visible(roots, kids, open);
     if (!rootsIn) { $tree.innerHTML = loadingHtml(); return list; }
-    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)).join('');
+    // the drop-down's filter survives the redraw, with its caret, as the name box's does
+    const input = $tree.querySelector('input.brfilter');
+    const had = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
+    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus }, features)
+      + (menu && menu.id === row.id ? branchMenuHtml(menu, depth * 8 + 24) : '')).join('');
+    const box = menu && $tree.querySelector('input.brfilter');
+    if (box && (had || menu.fresh)) {
+      box.focus({ preventScroll: true });
+      if (had) box.setSelectionRange(had[0], had[1]);
+      if (menu.fresh) box.closest('.brmenu').scrollIntoView({ block: 'nearest' });
+      menu.fresh = false;
+    }
     shownList = list; stickyKey = null; drawSticky();
     for (const { row } of list) if (open.has(row.id)) ask(row.id);
     const f = focus && $tree.querySelector(`[data-id="${CSS.escape(focus)}"]`);
@@ -340,6 +495,26 @@
     else if (m.type === 'nameCheck') {   // only the answer for what is in the box now
       if (naming && naming.path === m.path && naming.name === m.name) { naming.message = m.name ? m.message : null; naming.error = !!m.error; drawWs(); }
     }
+    else if (m.type === 'deleteBox') {   // the Delete… box: opened, filled in as git answers, or closed
+      const b = m.box || null;
+      if (!b) del = null;
+      else if (b.token === cancelled) return;   // closed here already; the host's close is on its way
+      else if (del && del.box.token === b.token) del.box = b;
+      else { del = { box: b, typed: '', more: {}, fresh: true }; naming = null; }   // one box at a time: New Folder's goes
+      drawWs();
+    }
+    else if (m.type === 'branchList') {   // only the answer for what is typed now
+      if (menu && menu.id === m.id && m.query === menu.typed) { const first = !menu.list; menu.list = m; if (first || menu.sel >= branchItems(m).length || menu.retyped) menu.sel = firstSel(m); menu.retyped = false; render(); }
+    }
+    else if (m.type === 'branchFetched') {
+      if (menu && menu.id === m.id) { menu.fetching = false; menu.error = m.error || null; render(); }
+    }
+    else if (m.type === 'branchError') {   // git refused: said in the drop-down, which stays open
+      if (menu && menu.id === m.id) { menu.busy = false; menu.error = m.error; render(); }
+    }
+    else if (m.type === 'branchDone') {   // switched: the row's new label comes with its rows
+      if (menu && menu.id === m.id) { menu = null; render(); $tree.focus({ preventScroll: true }); }
+    }
     else if (m.type === 'rows') {
       for (const r of m.rows || []) byId.set(r.id, r);
       if (m.parent == null) { roots = m.rows || []; rootsIn = true; } else kids.set(m.parent, m.rows || []);
@@ -352,17 +527,65 @@
     }
   });
 
+  // the branch drop-down: opened by a repo row's branch label (again: closed), asked for what is typed as it is typed
+  function openMenu(id) {
+    if (menu && menu.id === id) { closeMenu(); return; }
+    const r = byId.get(id);
+    menu = { id, typed: '', list: null, sel: 0, from: r && r.branch, fetching: false, busy: false, error: null, fresh: true };
+    render();
+    vscode.postMessage({ type: 'branches', id, query: '' });
+  }
+  function closeMenu() { if (menu) { menu = null; render(); } }
+  function pickBranch(it) {
+    if (!menu || !it || menu.busy) return;
+    if (it.kind === 'fetch') {
+      if (menu.fetching) return;
+      menu.fetching = true; menu.error = null; render();
+      vscode.postMessage({ type: 'branchFetch', id: menu.id, query: menu.typed });
+      return;
+    }
+    if (it.kind === 'local' && it.current) { closeMenu(); return; }   // there already
+    menu.busy = true; menu.error = null; render();
+    vscode.postMessage({ type: 'branchSwitch', id: menu.id, kind: it.kind, name: it.name });
+  }
+
   $tree.addEventListener('click', (e) => {
+    const inMenu = e.target.closest('.brmenu');
+    if (inMenu) {
+      const o = e.target.closest('.bropt');
+      if (o && menu && menu.list && menu.list.query === menu.typed) pickBranch(branchItems(menu.list)[Number(o.dataset.i)]);
+      return;
+    }
     const rowEl = e.target.closest('.row');
     if (!rowEl) return;
     const id = rowEl.dataset.id;
     focus = id; save();
     const act = e.target.closest('[data-act]');
+    if (act && act.dataset.act === 'branch') { e.stopPropagation(); openMenu(id); return; }
     if (act) { e.stopPropagation(); vscode.postMessage({ type: 'act', act: act.dataset.act, id }); return; }
     activate(id);
     $tree.focus();
   });
+  $tree.addEventListener('input', (e) => {
+    if (!menu || !e.target.matches('input.brfilter')) return;
+    menu.typed = e.target.value; menu.error = null; menu.retyped = true;
+    vscode.postMessage({ type: 'branches', id: menu.id, query: menu.typed });
+  });
+  // an option clicked keeps the focus in the filter; a click anywhere else closes the drop-down
+  $tree.addEventListener('mousedown', (e) => { if (e.target.closest('.bropt')) e.preventDefault(); });
+  document.addEventListener('mousedown', (e) => {
+    if (menu && !e.target.closest('.brmenu') && !e.target.closest('[data-act="branch"]')) closeMenu();
+  });
   $tree.addEventListener('keydown', (e) => {
+    if (e.target.closest && e.target.closest('.brmenu')) {   // the drop-down's keys, not the tree's
+      const r = branchKey(e.key, menu);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Escape') e.preventDefault();
+      e.stopPropagation();
+      if (r.close) { closeMenu(); $tree.focus({ preventScroll: true }); }
+      else if (r.sel != null) { menu.sel = r.sel; render(); }
+      else if (r.pick) pickBranch(r.pick);
+      return;
+    }
     const open = openSet();
     const r = move(e.key, focus, visible(roots, kids, open), open);
     if (!Object.keys(r).length) return;
@@ -403,7 +626,28 @@
   $conn.addEventListener('click', () => vscode.postMessage({ type: 'connections' }));
   $conn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'connections' }); } });
 
+  // the Delete… box's buttons: Delete, for the box open, once it is on; Cancel or Close (Escape too), which a delete under
+  // way doesn't stop; "N more", which opens the rest of its list
+  function goDelete() {
+    if (del && canDelete(del.box, del.typed)) vscode.postMessage({ type: 'deleteGo', token: del.box.token, name: del.typed });
+  }
+  function cancelDelete() {
+    if (!del || del.box.state === 'deleting') return;
+    cancelled = del.box.token;
+    vscode.postMessage({ type: 'deleteCancel', token: del.box.token });
+    del = null;
+    drawWs();
+  }
+
   $ws.addEventListener('click', (e) => {
+    if (e.target.closest('.delbox')) {
+      const b = e.target.closest('[data-del]');
+      if (!b || !del) return;
+      if (b.dataset.del === 'go') goDelete();
+      else if (b.dataset.del === 'cancel') cancelDelete();
+      else if (b.dataset.del === 'more') { del.more = { ...del.more, [b.dataset.list]: true }; drawWs(); }
+      return;
+    }
     // a row of a workspace's tree: its bin, or open it as a GitHub row
     const child = e.target.closest('.row[data-id]');
     if (child) {
@@ -425,6 +669,7 @@
     if (act.dataset.act === 'add') { vscode.postMessage({ type: 'ws', act: 'add' }); return; }
     const row = e.target.closest('.ws');
     if (act.dataset.act === 'newFolder') {
+      cancelDelete();   // one box at a time
       naming = { path: row.dataset.path, name: '', message: null, error: false, focus: true, folders: null, fsel: -1 };
       drawWs();
       vscode.postMessage({ type: 'listFolders', path: naming.path });
@@ -434,6 +679,7 @@
   });
 
   $ws.addEventListener('input', (e) => {
+    if (del && e.target.matches('input.delname')) { del.typed = e.target.value; drawWs(); return; }   // Delete comes on when it matches
     if (!naming || naming.step === 'owner' || !e.target.matches('input.name')) return;
     naming.name = e.target.value;
     naming.fsel = -1;   // typing goes back to the name; the list narrows to it
@@ -443,6 +689,12 @@
   });
   const shownFolders = () => (naming && naming.folders ? folderMatches(naming.folders, naming.name).shown : []);
   $ws.addEventListener('keydown', (e) => {
+    if (del && e.target.closest && e.target.closest('.delbox')) {
+      if (e.key === 'Escape') { e.preventDefault(); cancelDelete(); }
+      else if (e.key === 'Enter' && e.target.matches('input.delname')) { e.preventDefault(); goDelete(); }
+      else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-del="more"]')) { e.preventDefault(); e.target.click(); }
+      return;
+    }
     if (!naming || !e.target.matches('input.name')) return;
     if (e.key === 'Escape') { e.preventDefault(); endNaming(); return; }
     if (naming.step === 'owner') {

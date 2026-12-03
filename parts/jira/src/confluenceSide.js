@@ -63,7 +63,7 @@ function createConfluenceSide(o) {
   const pageMirror = createPageMirror({ dir: o.jayDir, enabled: () => cfg('agentFiles', true) !== false });
   const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.jayDir, 'cache'), now });
   const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
-    isFocused: o.isFocused, siteUrl, searchUsers: (q) => o.searchUsers(q),
+    isFocused: o.isFocused, frontChanged: o.frontChanged, siteUrl, searchUsers: (q) => o.searchUsers(q),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });
   const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId });
@@ -419,9 +419,9 @@ function createConfluenceSide(o) {
       try { return await pages.open(hit.pageId, { commentId: hit.commentId }); } catch (e) { log(e); return true; }
     },
     siteUrl: () => (s.running && siteUrl() ? siteUrl() : null),
-    activePageFile: () => (cfg('agentFiles', true) === false ? null : pages.frontFile()),
+    activePageFile: () => (cfg('agentFiles', true) === false ? pages.noFile('agent files off') : pages.frontFile()),
     restoreSaved: () => pages.restoreSaved(),
-    switchOff: () => pages.switchOff(),
+    switchOff: () => { pages.switchOff(); pageMirror.dropCurrent(); },
     windowClosing: () => pages.windowClosing(),
     dispose() { stop(); pages.dispose(); },
   };

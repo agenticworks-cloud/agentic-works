@@ -29,7 +29,7 @@ const Budget = require('./budget');
 const BUDGET_SIGN_IN_OPEN = 'A gateway sign-in is open in a window; finish it or close it, then try again.';
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
-const { syncBarIcon } = require('./barIcon');
+const { startBarIcon } = require('./barIcon');
 const { workingIcons } = require('./workingIcon');
 const { splashIcons } = require('./splashIcon');
 const { chooseFirstTab } = require('./firstTab');
@@ -37,6 +37,8 @@ const Prices = require('./prices');
 const { shortModel } = require('./relay');
 const { listSessions, renameSession, deleteSession, forkSession, loadTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
+const { text: secretText, maskText } = require('./toolSecrets');
+const { RULES: SECRET_RULES } = require('./secretCheck');
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
@@ -258,6 +260,9 @@ const WEBVIEW_FILES = [
   { viewType: 'gannet.repo', command: 'gannet.activeRepoPageFile', label: 'GitHub page' },
 ];
 let front = null, frontFile = null, frontLabel = null;   // the WEBVIEW_FILES entry in front, the file it answered, and its label
+// what the last answer for `front` was, for the output's line when nothing is attached; asks numbers the questions, so an
+// answer that comes after a later one's is dropped
+let frontAnswer = null, asks = 0;
 // A file can also be shown by a custom editor, which is no text editor either: a Markdown file opened rendered (VS Code's
 // preview as the tab's editor), an image. Its tab names the file, so it is the active file from the time its tab is in
 // front, while its group still shows that tab. It has no cursor and no selection.
@@ -288,21 +293,23 @@ function watchEditors(context) {
     else if (shownFile && !((tg && tg.all) || []).some((x) => customFile(x.activeTab) === shownFile)) shownFile = null;
     // a viewType is reported with a prefix (mainThreadWebview-jay.ticket), hence endsWith
     const hit = vt && WEBVIEW_FILES.find((w) => String(vt).endsWith(w.viewType));
-    if (hit && hit !== front) { front = hit; frontFile = null; frontLabel = null; }
+    if (hit && hit !== front) { front = hit; frontFile = null; frontLabel = null; frontAnswer = 'no answer yet'; }
     if (!front) return;
-    const asked = front;
+    const asked = front, n = ++asks;
     // asked again on every change while it is in front: the extension answers null once its tab is closed or off screen
     // the answer is a path, or { path, label }; a path holding a control character (a newline) could carry text into the
     // prompt, so it is no file, and a label is used only when it is a plain word or two
-    const set = (a) => {
-      if (front !== asked) return;
+    const set = (a, failed) => {
+      if (front !== asked || n !== asks) return;
       const p = a && typeof a === 'object' ? a.path : a, l = a && typeof a === 'object' ? a.label : null;
       frontFile = typeof p === 'string' && p && !/[\x00-\x1f\x7f]/.test(p) ? p : null;
       frontLabel = frontFile && typeof l === 'string' && /^[A-Za-z][A-Za-z ]{0,39}$/.test(l) ? l : null;
+      frontAnswer = failed ? `failed: ${(failed && failed.message) || failed}` : frontFile ? 'a file' : p ? 'no usable file' : 'no file';
     };
-    Promise.resolve(vscode.commands.executeCommand(asked.command)).then(set, () => set(null));
+    Promise.resolve(vscode.commands.executeCommand(asked.command)).then((a) => set(a), (e) => set(null, e || 'error'));
   };
-  // the Repos part tells when its answer changed (a move within its tab): asked again as on a change of tabs
+  // the Repos and Jira parts tell when their answer changed (a move within a tab, a ticket that finished loading): asked
+  // again as on a change of tabs, for whichever entry is in front
   context.subscriptions.push(vscode.commands.registerCommand('perch.frontChanged', tabs));
   if (tg && tg.onDidChangeTabs) context.subscriptions.push(tg.onDidChangeTabs(tabs));
   if (tg && tg.onDidChangeTabGroups) context.subscriptions.push(tg.onDidChangeTabGroups(tabs));
@@ -318,12 +325,12 @@ function contextEditor() {
 function ideContext(base = cwd()) {
   const path = require('path');
   if (front && frontFile) {
-    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile) };
+    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile), what: `${frontLabel || front.label} ${frontFile}` };
   }
   const within = (abs) => { const r = path.relative(base, abs); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : abs; };
   if (shownFile) {
     const file = within(shownFile);
-    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file) };
+    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file), what: `file ${file}` };
   }
   const ed = contextEditor();
   if (!ed || !ed.document || ed.document.uri.scheme !== 'file') return null;
@@ -331,15 +338,22 @@ function ideContext(base = cwd()) {
   const sel = ed.selection, lang = ed.document.languageId || '';
   const lines = ['', '', '<ide_context>', `Active file: ${file}` + (lang ? ` (${lang})` : '')];
   let tag = path.basename(file);     // the transcript's tag: the name, not the path; the agent gets the path
+  let what = `file ${file}`;         // the output's line: no text of the file's
   if (sel && !sel.isEmpty) {
     let text = ed.document.getText(sel); const a = sel.start.line + 1, b = sel.end.line + (sel.end.character === 0 && sel.end.line > sel.start.line ? 0 : 1);
     const cut = text.length > IDE_MAX_CHARS; if (cut) text = text.slice(0, IDE_MAX_CHARS);
     const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((x) => x.length + 1)));   // longer than any run inside
     lines.push(`Selection: lines ${a}-${b}` + (cut ? ` (first ${IDE_MAX_CHARS} characters)` : ''), fence + lang, text.replace(/\n$/, ''), fence);
     tag = `${path.basename(file)}:${a}` + (b > a ? `-${b}` : '');
+    what += `, lines ${a}-${b} selected`;
   } else if (sel) lines.push(`Cursor: line ${sel.active.line + 1}`);
   lines.push('</ide_context>');
-  return { block: lines.join('\n'), tag };
+  return { block: lines.join('\n'), tag, what };
+}
+/** Why ideContext() had nothing to attach, for the output's line: a webview tab in front whose extension named no file, or nothing. */
+function ideNothing() {
+  if (front) return `a ${front.viewType} tab in front; ${front.command} answered ${frontAnswer || 'no file'}`;
+  return 'no file or tab';
 }
 
 /**
@@ -465,8 +479,9 @@ class Session {
     this.itemKey = typeof itemKey === 'string' ? itemKey : '';
     this.tip = typeof tip === 'string' ? tip : '';
     // a few words on what the tab is about, shown while it works (src/topic.js); kept across turns and with the tab.
-    // topicAsks counts the questions put to Haiku about it, so that only the latest message's answer is taken.
-    this.topic = typeof topic === 'string' ? topic : '';
+    // topicAsks counts the questions put to Haiku about it, so that only the latest message's answer is taken. One kept
+    // with a label before it ("new topic: ...", as Haiku had answered once) comes back without it.
+    this.topic = typeof topic === 'string' ? Topic.unlabel(topic) : '';
     this.topicAsks = 0;
     this.claimFile = '';
     this.reconcile();
@@ -528,7 +543,7 @@ class Session {
         const key = p.kind + ':' + p.resume;
         if (!p.resume || records.has(key)) continue;
         const past = await loadTranscript(p.kind, p.resume, { dir: this.workdir(), limit: Infinity });
-        records.set(key, Handoff.stretches(past.events)); phases.set(key, past.phase || null);
+        records.set(key, Handoff.stretches(this.maskPast(past.events))); phases.set(key, past.phase || null);
         if (p.kind === 'claude') this.keepPhase(p.resume, past.phase);
       }
     } catch (_) { return; }   // the note stays: the agents have the transcript, the page does not
@@ -645,6 +660,7 @@ class Session {
     if (!this.disposed && past && this.agentSessionId === id) this.recordPhase(past.phase);
     const at = this.history.indexOf(this.resumed);
     if (this.disposed || at < 0 || !past || !past.events.length) return;
+    this.maskPast(past.events);
     // the transcript speaks for itself; only what is missing from it is said, where it is missing
     const cut = past.earlier ? [{ kind: 'note', text: `${past.earlier} earlier entries are not shown, the agent still has them` }] : [];
     // the record has the images themselves, too large to show; the thumbnails saved with the tab rejoin the last messages that had images
@@ -816,6 +832,8 @@ class Session {
   }
 
   post(ev) {
+    // a key in a tool's output is never kept or shown (note 112): masked where the host first has it, before the history and the page
+    if (this.kind === 'claude' && ev.kind === 'tool_result' && typeof ev.text === 'string') ev = Object.assign({}, ev, { text: maskText(ev.text, this.view.toolCheckConfig(this)) });
     if (this.kind === 'claude' && (ev.kind === 'tool_use' || ev.kind === 'tool_result')) this.watchSkill(ev);   // the workflow phase (note 203)
     // Codex's own word that its ChatGPT login was refused (revoked, invalidated, ended): acted on once the error is shown
     const refusedLogin = ev.kind === 'error' && this.kind === 'codex' && !(this.view.meter && this.view.meter.codexBackend() !== 'chatgpt') && codexAuth.refused(ev.text);
@@ -974,6 +992,7 @@ class Session {
       case 'allowed':   // the tab's switches answered: a note in the transcript, not a card, and nothing to attend to
         ev = { kind: 'note', text: describeAllowed(ev.tool, ev.input, ev.from, require('os').homedir()) };
         this.history.push(ev); break;
+      case 'secretFound': ev = this.secretNote(ev); if (!ev) return; this.history.push(ev); break;   // the check's finding as a note; its hashes stay here
       case 'permission': case 'question':
         if (!this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
         this.history.push(ev); break;
@@ -985,6 +1004,34 @@ class Session {
     if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
     this.view.sendEvent(this.id, ev);
     if (refusedLogin) this.loginRefused();
+  }
+
+  /**
+   * What the secret check found in a tool's output (ClaudeAgent's secretFound), as a note: what happened, where, and the
+   * buttons. The rule ids stay with the note (they are not secret); the hashes stay in the host's memory, by the note's id.
+   */
+  secretNote(ev) {
+    const T = secretText, tool = String(ev.tool || 'a tool'), rules = (Array.isArray(ev.rules) ? ev.rules : []).filter((r) => typeof r === 'string');
+    const found = rules.map((rule) => ({ rule }));
+    // mayHaveSeen: Claude Code stopped waiting for the hook (why time), so the original output went on to the agent
+    const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced, mayHaveSeen: T.mayHaveSeen }[ev.outcome];
+    const line = ev.outcome === 'unchecked' ? T.unchecked({ tool, why: ev.why }) : body ? body({ found, tool, why: ev.why }) : '';
+    if (!line) return null;
+    const loud = ev.outcome === 'withheld' || ev.outcome === 'heldBack' || ev.outcome === 'notReplaced' || ev.outcome === 'mayHaveSeen';
+    const where = (Array.isArray(ev.where) ? ev.where : []).filter((w) => typeof w === 'string');
+    const hashes = (Array.isArray(ev.hashes) ? ev.hashes : []).filter((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h));
+    const nid = 'secret-' + randomBytes(6).toString('hex');
+    if (hashes.length) this.view.keepHashes(nid, hashes);
+    if ((ev.outcome === 'withheld' || ev.outcome === 'heldBack') && rules.length) { this.records.push(T.record({ found, tool })); this.view.persist(); }
+    if (loud && !this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
+    return Object.assign({ kind: 'note', nid, text: [line, ...where].join('\n'), rules, actions: [...(hashes.length ? [{ id: 'secretNotSecret:' + nid, label: 'Not a secret' }] : []), { id: 'secretWhy:' + nid + (rules.length ? ':' + rules.join(',') : ''), label: 'Why?' }] }, loud ? { level: 'warn' } : {});
+  }
+  /** Past events as they are shown: a Claude tab's tool result with a key in it, masked (a Codex tab is not checked, and shows what it had). */
+  maskPast(events) {
+    if (this.kind !== 'claude') return events;
+    const cfg = this.view.toolCheckConfig(this);
+    for (const e of Array.isArray(events) ? events : []) if (e && e.kind === 'tool_result' && typeof e.text === 'string') e.text = maskText(e.text, cfg);
+    return events;
   }
 
   ensureAgent() {
@@ -1019,6 +1066,7 @@ class Session {
         costBefore: this.costSoFar === null ? undefined : this.costSoFar,
         ...launch,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
+        toolCheck: { config: () => this.view.toolCheckConfig(this) },   // the secret check on this tab's tools (note 112)
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
@@ -1195,6 +1243,8 @@ class Session {
     // made the block the session's name (Sean, 2026-12-01). A skill started by its slash command gets it, as a message does.
     const own = this.kind === 'claude' && builtinCommand(skillOfSlash(lead), this.view.commands.claude);
     const ctx = this.ide && !own ? ideContext(this.workdir()) : null;
+    // one line in the output for each message sent with IDE context on, so a message that went without it says why
+    if (this.ide) this.view.trace(`ide context: ${ctx ? ctx.what : own ? "none (one of Claude Code's own commands)" : `none (${ideNothing()})`}`);
     const full = ctx ? lead + ctx.block : lead, shown = { text, tag: ctx ? ctx.tag : undefined };
     // a workflow skill the user starts with its slash command: Claude Code runs it only when what is sent starts with it
     if (this.kind === 'claude') { const sk = skillOfSlash(full); this.setPhase(resolveSkill(sk, this.view.commands.claude), sk ? full.slice(sk.length + 1) : ''); }
@@ -1568,12 +1618,13 @@ class PerchView {
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
     // a working tab's icon, the company's mark being drawn (icons.working): a copy each time a tab starts drawing, there
-    // too; those of windows that are gone are removed now
-    this.workingIcons = workingIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
+    // too; those of windows that are gone are removed now. The pages show them too, at the head of the working line
+    this.workingDir = require('path').join(storage, 'working-icons');
+    this.workingIcons = workingIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
     // a working tab's icon when it shows Claude's own: Claude's splash breathing, made there from Claude Code's icon, one
     // file for each such icon, kept (src/splashIcon.js)
-    this.splashIcons = splashIcons({ dir: require('path').join(storage, 'working-icons'), log: (l) => this.trace(l) });
+    this.splashIcons = splashIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -3376,8 +3427,11 @@ class PerchView {
 
   // ---- surfaces
   mount(webview) {
-    const { icons, roots } = vendorIcons(webview, this.companyIcons());
-    webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri, ...roots].filter(Boolean) };
+    const all = this.companyIcons(), { icons, roots } = vendorIcons(webview, all);
+    // the head of a working tab's line (workingFiles): the copies and Claude's splash breathing in the part's storage, and
+    // the company's working icon
+    const working = [this.workingDir, ...(all.working ? [all.working.light, all.working.dark].map((f) => require('path').dirname(f)) : [])];
+    webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri, ...roots, ...working.map((d) => vscode.Uri.file(d))].filter(Boolean) };
     webview.html = getHtml({ nonce: randomBytes(16).toString('hex'), cspSource: webview.cspSource, icons });
   }
 
@@ -3493,20 +3547,80 @@ class PerchView {
 
   /**
    * The composer's secret check (note 110), as the pages need it: on or off, the user's ignore expressions that compile
-   * (the others are noted in the tabs), and the hashes of values the user said are not secrets. Both settings are read
-   * for a folder when one is given (their scope is resource: a folder's own .vscode/settings.json decides for the tabs
-   * working in it), else as the window sees them. The hashes are the same everywhere.
+   * (the others are noted in the tabs), and the hashes of values the user said are not secrets. The commands that the
+   * check asks about (note 112) are read the same way. Both lists are read for a folder when one is given (their scope
+   * is resource: a folder's own .vscode/settings.json decides for the tabs working in it), else as the window sees
+   * them. `invalid` holds each expression that does not compile, with the setting it is in. The hashes are the same
+   * everywhere.
    */
   secretConfig(folder) {
     let get = cfg;
     if (folder) { try { const c = vscode.workspace.getConfiguration('agents', folder.uri); get = (k) => c.get(k); } catch (_) { /* the window's value */ } }
-    const raw = get('secretCheck.ignore'), ignore = [], invalid = [];
+    const invalid = [], list = (name) => this.validExpressions(get('secretCheck.' + name), name, invalid);
+    const allowed = this.context.globalState.get(SECRET_ALLOWED_KEY);
+    return { enabled: get('secretCheck.enabled') !== false, ignore: list('ignore'), commands: list('commands'), invalid, allowed: Array.isArray(allowed) ? allowed : [] };
+  }
+  /** The expressions in `raw` that compile; the others go to `invalid`, with the name of the setting. */
+  validExpressions(raw, setting, invalid) {
+    const ok = [];
     for (const x of Array.isArray(raw) ? raw : []) {
       if (typeof x !== 'string' || !x) continue;
-      try { new RegExp(x); ignore.push(x); } catch (_) { invalid.push(x); }
+      try { new RegExp(x); ok.push(x); } catch (_) { invalid.push({ setting, text: x }); }
     }
-    const allowed = this.context.globalState.get(SECRET_ALLOWED_KEY);
-    return { enabled: get('secretCheck.enabled') !== false, ignore, invalid, allowed: Array.isArray(allowed) ? allowed : [] };
+    return ok;
+  }
+  /** What the program that checks tool output needs for a tab: its folder's values, as the page's check has them. */
+  toolCheckConfig(s) {
+    const { enabled, ignore, commands, allowed } = this.secretConfig(this.sessionFolder(s));
+    return { enabled, ignore, commands, allowed };
+  }
+  /**
+   * Keep what Claude Code runs outside the tabs current (note 112): the program, its settings and the entries in
+   * ~/.claude/settings.json. check.json holds the user's own values (the global setting, else the default), as it
+   * serves every window and Claude Code run outside them all; each of this window's folders has a file of its own with
+   * the values the folder sets, else its workspace (none: no key, so the user's apply). A failure goes to the trace; a
+   * settings file that cannot be changed is said once per activation.
+   */
+  secretFiles({ platform } = {}) {
+    if ((platform || process.platform) === 'win32') return;
+    const attempt = (what, f) => { try { return f(); } catch (e) { this.trace(`secret check files: ${what}: ${(e && e.message) || e}`); return null; } };
+    // inside the guard too: a throw here (a file missing, no home folder to be found) must not escape activate()
+    const where = attempt('paths', () => { const I = require('./secretHookInstall'); return { I, ...I.paths() }; });
+    if (where === null) return;
+    const { I, dir, file } = where;
+    const user = (key, dflt) => { try { const v = vscode.workspace.getConfiguration('agents').inspect(key).globalValue; return v === undefined ? dflt : v; } catch (_) { return dflt; } };
+    const skip = [];
+    const own = (f) => {
+      const out = { path: f.uri.fsPath };
+      for (const key of ['enabled', 'ignore', 'commands']) {
+        let i = {};
+        try { i = vscode.workspace.getConfiguration('agents', f.uri).inspect('secretCheck.' + key) || {}; } catch (_) { /* not set */ }
+        const v = i.workspaceFolderValue !== undefined ? i.workspaceFolderValue : i.workspaceValue;
+        if (v !== undefined) out[key] = key === 'enabled' ? v !== false : this.validExpressions(v, key, skip);
+      }
+      return out;
+    };
+    const folders = (vscode.workspace.workspaceFolders || []).map(own);
+    const data = {
+      extension: this.context.extensionPath || this.root,
+      enabled: user('secretCheck.enabled', true) !== false,
+      ignore: this.validExpressions(user('secretCheck.ignore', []), 'ignore', skip),
+      commands: this.validExpressions(user('secretCheck.commands', []), 'commands', skip),
+      allowed: this.secretConfig().allowed,
+    };
+    if (attempt('program', () => I.installProgram({ dir, srcDir: __dirname })) === null) return;
+    attempt('check.json', () => I.writeCheck(dir, data, folders));
+    const r = attempt('entries', () => I.installEntries({ file, node: process.execPath, dir }));
+    if (r && !r.ok) {
+      this.trace(`secret check files: entries: ${r.error}`);
+      if (!this.secretFilesSaid) {
+        this.secretFilesSaid = true;
+        const path = require('path'), home = path.resolve(process.env.HOME || require('os').homedir());   // as paths() reads it
+        const shown = file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file;
+        const why = { link: 'is a link', readOnly: 'is read-only', unreadable: "couldn't be read" }[r.reason] || "isn't plain JSON";
+        vscode.window.showInformationMessage(`${shown} ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`);
+      }
+    }
   }
   /** The workspace folder a tab works in: the innermost one holding its working directory, or null (none, or outside them all). */
   sessionFolder(s) {
@@ -3526,14 +3640,17 @@ class PerchView {
     for (const s of this.sessions) { const t = this.secretConfig(this.sessionFolder(s)); perTab[s.id] = { enabled: t.enabled, ignore: t.ignore }; }
     return { type: 'secretCheck', enabled: c.enabled, ignore: c.ignore, allowed: c.allowed, perTab };
   }
-  /** An expression in agents.secretCheck.ignore that does not compile: said once in a tab, and again only if the list changes. */
+  /** An expression in agents.secretCheck.ignore or .commands that does not compile: said once in a tab, and again only if the list changes. */
   secretNote(s) {
     const { invalid } = this.secretConfig(this.sessionFolder(s)), key = JSON.stringify(invalid);
     if (!invalid.length || s.secretNoted === key) return;
     s.secretNoted = key;
-    s.post({ kind: 'note', level: 'warn', text: `The secret check skips ${invalid.length === 1 ? 'an expression' : 'expressions'} in agents.secretCheck.ignore that ${invalid.length === 1 ? 'is' : 'are'} not valid: ${invalid.map((x) => JSON.stringify(x)).join(', ')}.` });
+    for (const setting of ['ignore', 'commands']) {
+      const bad = invalid.filter((x) => x.setting === setting);
+      if (bad.length) s.post({ kind: 'note', level: 'warn', text: `The secret check skips ${bad.length === 1 ? 'an expression' : 'expressions'} in agents.secretCheck.${setting} that ${bad.length === 1 ? 'is' : 'are'} not valid: ${bad.map((x) => JSON.stringify(x.text)).join(', ')}.` });
+    }
   }
-  secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); }
+  secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); this.secretFiles(); }
   /**
    * Turn the secret check on or off for one folder, in that folder's own settings: the WorkspaceFolder target, as
    * codebase search's per-folder switch does; in a window of one folder, the Workspace target (the same file). The folder
@@ -3558,17 +3675,43 @@ class PerchView {
     vscode.window.showInformationMessage(`Perch: the secret check is ${on ? 'on' : 'off'} for ${name(f)}.`);
     return true;
   }
-  async secretAllow(hash) {
-    const h = typeof hash === 'string' ? hash.toLowerCase() : '';
-    if (!/^[0-9a-f]{64}$/.test(h)) return;   // a hash and nothing else, so no value can be stored by mistake
-    const list = this.secretConfig().allowed;
-    if (list.includes(h)) return;
-    await this.context.globalState.update(SECRET_ALLOWED_KEY, list.concat(h));
+  /** The hashes a secret note offers as Not a secret, in memory only, by the note's id: the newest 200 notes' (not in the note, the history or any file). */
+  keepHashes(nid, hashes) {
+    this.secretHashes = this.secretHashes || new Map();
+    this.secretHashes.set(nid, hashes);
+    while (this.secretHashes.size > 200) this.secretHashes.delete(this.secretHashes.keys().next().value);
+  }
+  /** A secret note's buttons (Not a secret, Why?); an old note's are pressed again, or after a reload, with nothing to act on. */
+  secretAction(s, action) {
+    const [, which, nid, named] = /^(secretNotSecret|secretWhy):(secret-[0-9a-f]+)(?::([a-z-]+(?:,[a-z-]+)*))?$/.exec(action) || [];
+    if (!s || !which) return;
+    if (which === 'secretNotSecret') {
+      const hashes = this.secretHashes && this.secretHashes.get(nid);
+      if (!hashes) { s.post({ kind: 'note', text: 'The secret check no longer has what it needs to remember that value. Choose Not a secret on the next note that names it.' }); return; }
+      this.secretAllow(hashes);
+      return;
+    }
+    const note = s.history.find((e) => e.kind === 'note' && e.nid === nid);
+    const rules = note && Array.isArray(note.rules) ? note.rules : named ? named.split(',') : [];   // the ids ride in the button's id too: a window reloaded has no note to read them from
+    const lines = rules.map((id) => SECRET_RULES.find((r) => r.id === id)).filter(Boolean).map((r) => `${r.name}: ${r.description}`);
+    s.post({ kind: 'note', text: lines.length ? lines.join('\n') : 'No rule is named for this note: the secret check could not look at that output.' });
+  }
+  /** Remember values the user said are not secrets, by their SHA-256: a hash or a list, all added, then said and written once. */
+  async secretAllow(hashes) {
+    const list = this.secretConfig().allowed, add = [];
+    for (const x of Array.isArray(hashes) ? hashes : [hashes]) {
+      const h = typeof x === 'string' ? x.toLowerCase() : '';
+      if (/^[0-9a-f]{64}$/.test(h) && !list.includes(h) && !add.includes(h)) add.push(h);   // a hash and nothing else, so no value can be stored by mistake
+    }
+    if (!add.length) return;
+    await this.context.globalState.update(SECRET_ALLOWED_KEY, list.concat(add));
     this.raw(this.secretMessage());
+    this.secretFiles();
   }
   async clearSecretExceptions() {
     await this.context.globalState.update(SECRET_ALLOWED_KEY, []);
     this.raw(this.secretMessage());
+    this.secretFiles();
     vscode.window.showInformationMessage('Perch: the secret check has forgotten every value you said was not a secret.');
   }
 
@@ -3580,14 +3723,44 @@ class PerchView {
   sendEvent(sid, ev) { const f = this.surface(this.get(sid)); if (f && f.ready) f.webview.postMessage({ type: 'event', sid, ev }); }
   sendTabs() {
     const file = this.gateway(), gw = this.gatewayInfo(file); this.syncGatewayContext(); this.syncSessionContext(); this.syncBudget(file);
-    if (this.sidebar.ready && this.sidebar.view) this.sidebar.view.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => s.toTab()), active: this.activeId, gateway: gw });
+    const side = this.sidebar.ready && this.sidebar.view;
+    if (side) side.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => this.pageTab(s, null, side.webview)), active: this.activeId, gateway: gw });
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
       const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
       // only when busy changes, or the tab goes on or off the gateway (a Claude tab shows the company's mark only there)
       if (e.spinning !== !!s.busy || e.gw !== !!s.gateway) { e.spinning = !!s.busy; e.gw = !!s.gateway; e.panel.iconPath = this.panelIcon(s, e); }
-      if (e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [s.toTab()], active: sid, single: true, gateway: gw });
     }
+    // the pages after every icon: a tab that starts drawing gives every drawing tab a new copy, the one before removed
+    // (startDrawing), and each page's working line is told of the copy its tab shows
+    for (const [sid, e] of this.panels) {
+      const s = this.get(sid);
+      if (s && e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [this.pageTab(s, e, e.panel.webview)], active: sid, single: true, gateway: gw });
+    }
+  }
+  /**
+   * A tab as its page is told of it: with workIcon, the files the head of its working line shows in place of the spinner
+   * as the page may load them, { light, dark }, or null for the spinner (workingFiles).
+   */
+  pageTab(s, e, webview) {
+    const t = s.toTab(), f = this.workingFiles(s, e), uri = (p) => webview.asWebviewUri(vscode.Uri.file(p)).toString();
+    t.workIcon = f ? { light: uri(f.light), dark: uri(f.dark) } : null;
+    return t;
+  }
+  /**
+   * What the head of a working tab's line shows (Sean, 2026-12-02: "do not show ... the spinner, replace with the
+   * animated claude or [company's] icons"): the files its editor tab shows while it works (panelIcon), the window's
+   * drawing or Claude's splash breathing, { light, dark }; in the sidebar, which has no editor tab to draw in step with,
+   * the company's working icon itself. Null for the spinner: a tab not working, or one whose editor tab spins.
+   */
+  workingFiles(s, e) {
+    if (!s.busy) return null;
+    const all = this.companyIcons();
+    const own = all[s.kind] && (s.kind !== 'claude' || s.gateway) ? all : {};   // the marks this tab shows
+    if (all.working && own[s.kind]) return !e ? all.working : this.drawing.tabs.has(e) ? this.drawing.pair : null;
+    if (s.kind !== 'claude' || own.claude) return null;
+    const breathing = this.splashIcons.file(vendorGlyphFile('claude'));
+    return breathing ? { light: breathing, dark: breathing } : null;
   }
   replay(s) {
     this.sendEvent(s.id, { kind: 'clear' });
@@ -3659,7 +3832,8 @@ class PerchView {
       case 'openPage': this.openPage(msg.url); return;   // a link to a page of jay's Confluence site
       case 'openTicket': this.openTicket(msg.key); return;   // a Jira ticket key in a message, a link for a project jay knows
       case 'noteAction':             // a button under a note: the gateway file, or this tab off the gateway. Old notes keep their buttons, so each is safe to press again
-        if (msg.action === 'gatewayFile') this.openGatewayFile();
+        if (typeof msg.action === 'string' && /^secret(NotSecret|Why):/.test(msg.action)) this.secretAction(s, msg.action);   // the secret check's notes (note 112)
+        else if (msg.action === 'gatewayFile') this.openGatewayFile();
         else if (msg.action === 'gatewayLeave') { if (s && s.gateway) s.setGateway(false); }
         else if (msg.action === 'gatewayKey') vscode.commands.executeCommand('perch.connectClaude');   // the gateway panel, where Get a key is
         // the ways into Claude and Codex. A button may be an old note's: each acts only on what still applies
@@ -4165,8 +4339,9 @@ class PerchView {
 function activate(context) {
   watchEditors(context);
   const perch = new PerchView(context);
-  // the AI activity bar icon, from VS Code's next start: the company's mark (icons.ai), else the bird
-  syncBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
+  // the AI activity bar icon: the company's mark (icons.ai), else the bird; a newer version patched as it lands, and a
+  // reload offered when this window read the other one
+  startBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });
   // perch.* settings were renamed agents.* (Agentic Works): the user's old values, once, at the scopes they were set at
   carryOverSettings(vscode, context.globalState, { from: 'perch', to: 'agents', keys: settingKeys(require('../package.json'), 'agents'), log: (l) => perch.trace(l) })
     .catch((e) => perch.trace(`settings: carry-over failed: ${(e && e.message) || e}`));
@@ -4240,6 +4415,7 @@ function activate(context) {
     { dispose: () => perch.dispose() },
   );
   perch.start();
+  perch.secretFiles();
   perch.syncGatewayContext();
   perch.syncSessionContext();   // perch.sessionOpen from the start: the tabs restored count   // perch.gateway and perch.gatewayReady from the start: the walkthrough's gateway step is done when a gateway already is
   // an installer's first start: after the wait for restored tabs, so a tab VS Code brings back counts as open

@@ -5,7 +5,7 @@ const { fakeVscode, installVscode } = require('./stubs.js');
 const vscode = fakeVscode();
 installVscode(vscode);
 const { makeTreeFixture } = require('./fixture.js');
-const { createRowStore, childIds, nodeKey } = require('../src/rows.js');
+const { createRowStore, childIds, nodeKey, toRow } = require('../src/rows.js');
 
 (async () => {
   const fx = await makeTreeFixture(vscode);
@@ -30,6 +30,9 @@ const { createRowStore, childIds, nodeKey } = require('../src/rows.js');
     const perch = (await store.children('o:seanahn:seanahn')).find((r) => r.label === 'perch');
     assert.strictEqual(perch.id, 'o:seanahn:seanahn/r:seanahn/perch');
     assert.deepStrictEqual(perch.icon, { id: 'github-alt', color: 'charts.green' });
+    assert.strictEqual(perch.branch, null, 'its .git unreadable: no branch label');
+    assert.strictEqual(store.parentOf(perch.id), perch.id.split('/r:')[0], "the row it is under, though its key holds a '/'");
+    assert.strictEqual(toRow({ label: 'r', branch: 'main' }, 'r').branch, 'main', "a repo's branch goes to the page");
     const files = await store.children(perch.id);
     assert.strictEqual(files.find((r) => r.label === 'src').icon, null);
     assert.strictEqual(files.find((r) => r.label === 'src').hasChildren, true);

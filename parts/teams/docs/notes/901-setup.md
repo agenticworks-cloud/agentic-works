@@ -35,8 +35,10 @@ link to send them.
 ## 3. Tell your agent where the open conversation is
 
 chirp keeps `~/.chirp/current.teams` as a copy of the conversation most
-recently in front. For Claude Code, add a line like this to
-`~/.claude/CLAUDE.md`. chirp never edits that file.
+recently in front. Agentic Works installs a skill that tells its agents to
+read it; for Cursor's own agent, add a line like this to its rules (or, for
+Claude Code without Agentic Works, to `~/.claude/CLAUDE.md`). chirp never
+edits those files.
 
 ```
 - Teams: when I ask about "the chat", "this conversation" or "the thread" without naming one, read ~/.chirp/current.teams (written by chirp); reply only when I say so, with a Microsoft Graph tool and the ids in its header.
@@ -47,7 +49,10 @@ recently in front. For Claude Code, add a line like this to
 - **`~/.chirp/chats/<chat> <id>.teams` and `~/.chirp/channels/<team> ›
   <channel> <id>.teams`:** each open conversation, at most its last 300
   messages, rewritten after each poll that brings anything new.
-- **`~/.chirp/current.teams`:** the conversation most recently in front.
+- **`~/.chirp/current.teams`:** the conversation most recently in front,
+  with a line `# Brought to the front: <UTC time>` after its header lines, so
+  an agent with several "current" copies can tell which is newest. Switching
+  Teams off in Agentic Works deletes it.
 - **Permissions:** the directory is mode 700, and the files are mode 600.
 - **`chirp.agentFiles: false`** stops chirp writing them. Signing out
   deletes them.

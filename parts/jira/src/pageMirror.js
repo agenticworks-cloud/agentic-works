@@ -4,6 +4,7 @@
 const fs = require('fs'); const path = require('path');
 const { toText } = require('./adf');
 const { atomic, stamp, oneLine } = require('./mirror');
+const { timeLine, timeLineOf, withTime } = require('./frontTime');
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9_-]/g, '_');
 const indent = (text, pad) => text.split('\n').map((l) => (l ? pad + l : l));
@@ -46,32 +47,37 @@ function formatPage(view) {
   return out.join('\n') + '\n';
 }
 
-/** @param enabled() whether files are written at all (setting jira.agentFiles) */
-function createPageMirror({ dir, enabled = () => true }) {
+/** @param enabled() whether files are written at all (setting jira.agentFiles)
+ *  @param now() the time for current.confluence's time line (when its page was brought to the front) */
+function createPageMirror({ dir, enabled = () => true, now = Date.now }) {
   const pagesDir = path.join(dir, 'pages');
   const fileFor = (spaceKey, id) => path.join(pagesDir, `${safe(spaceKey)}-${safe(id)}.confluence`);
   const currentFile = path.join(dir, 'current.confluence');
   let current = null;
 
   /** Whether current.confluence still shows this page: another window may have taken it since. */
-  function stillOurs(url) {
-    try { return fs.readFileSync(currentFile, 'utf8').split('\n', 3).includes(`# ${url}`); } catch (_) { return true; }
-  }
+  function stillOurs(url, was) { return was === null || was.split('\n', 3).includes(`# ${url}`); }
 
   function write(view) {
     if (!enabled()) return null;
     const file = fileFor(view.spaceKey, view.page.id);
     const text = formatPage(view);
     atomic(dir, file, text);
-    if (current === file && stillOurs(view.page.webUrl)) atomic(dir, currentFile, text);
+    if (current === file) {
+      // rewritten only while current.confluence still shows this page, and keeping the time line it has: the page was
+      // brought to the front then, not now
+      let was = null; try { was = fs.readFileSync(currentFile, 'utf8'); } catch (_) { /* none */ }
+      if (stillOurs(view.page.webUrl, was)) atomic(dir, currentFile, withTime(text, timeLineOf(was || '')));
+    }
     return file;
   }
+  /** The page's file becomes current.confluence, with the time line of now: it was just brought to the front. */
   function setCurrent(file) {
     if (!file || !enabled()) return;
     let text;
     try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return; }   // closed or signed out since
     current = file;
-    atomic(dir, currentFile, text);
+    atomic(dir, currentFile, withTime(text, timeLine(now())));
   }
   /** Removes the agent files only (jira.agentFiles turned off): page files and current.confluence. */
   function clearFiles() {
@@ -84,6 +90,8 @@ function createPageMirror({ dir, enabled = () => true }) {
 
   return {
     write, setCurrent, clearFiles,
+    /** Deletes current.confluence (jay switched off) and forgets which page was in front. Never throws. */
+    dropCurrent() { current = null; try { fs.unlinkSync(currentFile); } catch (_) { /* none */ } },
     closed(spaceKey, id) { try { fs.unlinkSync(fileFor(spaceKey, id)); } catch (_) { /* already gone */ } },
     pathFor(spaceKey, id) { const f = fileFor(spaceKey, id); return enabled() && fs.existsSync(f) ? f : null; },
     /** Signing out: everything jay wrote for pages. */

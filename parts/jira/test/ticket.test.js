@@ -48,14 +48,15 @@ function fakeWriter(result = { ok: true, value: null }) {
 function fakeEvents() { const log = []; return { log, seen: (k) => log.push(['seen', k]), save: () => log.push(['save']) }; }
 
 function setup({ issues = [iss('DEMO-1')], index = new Map(), writerResult, realWriter = false, api = {}, extra = {} } = {}) {
-  ui.panels.length = 0; ui.focused = true; ui.opened.length = 0;
+  ui.panels.length = 0; ui.focused = true; ui.opened.length = 0; ui.executed.length = 0;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-ticket-'));
+  const logs = [];
   const map = new Map(issues.map((i) => [i.key, i]));
   const f = fakeApi(map, api); const w = fakeWriter(writerResult); const events = fakeEvents();
   if (realWriter) w.writer = createWriter({ api: f.api, meId: ME.accountId });
   const mirror = createMirror({ dir, browseUrl });
-  const tickets = createTickets({ vscode, api: f.api, writer: w.writer, mirror, events, getIndex: () => index, me: ME, extensionUri: vscode.Uri.file('/ext'), isFocused: () => ui.focused, ...extra });
-  return { dir, map, f, w, events, mirror, tickets, current: () => { try { return fs.readFileSync(path.join(dir, 'current.jira'), 'utf8'); } catch (_) { return null; } } };
+  const tickets = createTickets({ vscode, api: f.api, writer: w.writer, mirror, events, getIndex: () => index, me: ME, extensionUri: vscode.Uri.file('/ext'), isFocused: () => ui.focused, log: (e) => logs.push(String(e)), ...extra });
+  return { dir, map, f, w, events, mirror, tickets, logs, current: () => { try { return fs.readFileSync(path.join(dir, 'current.jira'), 'utf8'); } catch (_) { return null; } } };
 }
 async function opened(s, key = 'DEMO-1') {
   s.tickets.open(key);
@@ -64,7 +65,16 @@ async function opened(s, key = 'DEMO-1') {
   await settle();
   return panel;
 }
+/** A tab VS Code brings back at startup (the serializer), not one the user opened. */
+async function restored(s, key = 'DEMO-1') {
+  const panel = vscode.window.createWebviewPanel('jay.ticket', key, 1, {});
+  await ui.serializer.deserializeWebviewPanel(panel, { key });
+  panel.webview._receive({ type: 'ready' });
+  await settle();
+  return panel;
+}
 const posted = (panel, type) => panel.webview.posted.filter((m) => m.type === type);
+const told = () => ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
 
 test('open fetches, renders, writes the file, records seen and sets current when focused', async () => {
   const epic = iss('DEMO-5', { type: 'Epic', isEpic: true, summary: 'The epic' });
@@ -87,7 +97,7 @@ test('open fetches, renders, writes the file, records seen and sets current when
   const text = fs.readFileSync(file, 'utf8');
   assert.match(text, /Sibling DEMO-2/);
   assert.deepStrictEqual(s.events.log.slice(0, 2), [['seen', 'DEMO-1'], ['save']]);
-  assert.strictEqual(s.current(), text);
+  assert.strictEqual(s.current().replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(s.tickets.frontFile(), file);
 });
 
@@ -223,7 +233,7 @@ test('dispose removes the issue file', async () => {
 test('not in front in a focused window: current.jira not written', async () => {
   const s = setup();
   ui.focused = false;
-  const panel = await opened(s);
+  const panel = await restored(s);
   assert.ok(fs.existsSync(path.join(s.dir, 'issues', 'DEMO-1.jira')));
   assert.strictEqual(s.current(), null);
   assert.deepStrictEqual(s.events.log, [['seen', 'DEMO-1'], ['save']], 'the render itself counts as seen');
@@ -460,4 +470,116 @@ test('open chat: the re-check stops after twelve tries, for good', async () => {
     await settle(); await settle();
     assert.strictEqual(asked, 14, 'a later load checks once, and starts no more re-checks');
   } finally { vscode.commands.getCommands = get; }
+});
+
+test('Perch is told when the ticket in front loads, reloads, changes or closes; not for a tab behind', async () => {
+  const s = setup({ issues: [iss('DEMO-1'), iss('DEMO-2')] });
+  s.tickets.open('DEMO-1');
+  const p1 = ui.panels.at(-1);
+  await settle();
+  ui.executed.length = 0;
+  p1.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(told(), 1, 'the first load: jay has a file to name now');
+  s.map.set('DEMO-1', iss('DEMO-1', { updated: '2026-11-18T10:00:00.000Z' }));
+  ui.executed.length = 0;
+  await s.tickets.refreshVisible();
+  assert.strictEqual(told(), 1, 'a reload rewrote the file');
+  const p2 = await opened(s, 'DEMO-2');
+  p1._setView(false, false);
+  ui.executed.length = 0;
+  p1.visible = true;
+  s.map.set('DEMO-1', iss('DEMO-1', { updated: '2026-11-18T11:00:00.000Z' }));
+  await s.tickets.refreshVisible(); await settle();
+  assert.strictEqual(told(), 0, 'a tab behind the one in front: nothing to tell');
+  p1._setView(true, true); await settle();
+  assert.strictEqual(told(), 1, 'another ticket in front');
+  ui.executed.length = 0;
+  p1.dispose(); await settle();
+  assert.strictEqual(told(), 1, 'the ticket in front closed');
+  void p2;
+});
+
+test('Perch absent: the command failing is ignored', async () => {
+  const s = setup();
+  const real = vscode.commands.executeCommand;
+  vscode.commands.executeCommand = async (id, ...a) => { if (id === 'perch.frontChanged') throw new Error("command 'perch.frontChanged' not found"); return real(id, ...a); };
+  try {
+    const panel = await opened(s);
+    assert.strictEqual(posted(panel, 'render').length, 1);
+    assert.deepStrictEqual(s.logs, []);
+  } finally { vscode.commands.executeCommand = real; }
+});
+
+test('a tab the user opens is current.jira even when the window reports no focus', async () => {
+  const s = setup();
+  ui.focused = false;
+  await opened(s);
+  assert.match(s.current(), /DEMO-1:/, 'the user opened it: this window has the focus, whatever it reports');
+});
+
+test('a restored tab in a window reporting no focus leaves current.jira alone, and says so once', async () => {
+  const s = setup();
+  ui.focused = false;
+  const panel = await restored(s);
+  assert.strictEqual(s.current(), null);
+  const lines = () => s.logs.filter((l) => /current\.jira/.test(l));
+  assert.strictEqual(lines().length, 1);
+  assert.match(lines()[0], /DEMO-1/);
+  assert.match(lines()[0], /no focus/);
+  s.map.set('DEMO-1', iss('DEMO-1', { updated: '2026-11-18T10:00:00.000Z' }));
+  await s.tickets.refreshVisible();
+  assert.strictEqual(posted(panel, 'render').length, 2);
+  assert.strictEqual(lines().length, 1, 'not again on every reload');
+});
+
+test('a reload in a window reporting no focus does not take current.jira back, even for a tab the user opened', async () => {
+  const s = setup();
+  ui.focused = false;
+  await opened(s);
+  assert.match(s.current(), /DEMO-1:/);
+  // the user moved to another window, which wrote its own ticket there
+  fs.writeFileSync(path.join(s.dir, 'current.jira'), '# Jira Task DEMO-7: elsewhere\n# https://example.atlassian.net/browse/DEMO-7\n');
+  s.map.set('DEMO-1', iss('DEMO-1', { updated: '2026-11-18T10:00:00.000Z' }));
+  await s.tickets.refreshVisible();
+  assert.match(s.current(), /DEMO-7/);
+});
+
+test('a tab made active in a window reporting no focus becomes current.jira: only the user does that', async () => {
+  const s = setup({ issues: [iss('DEMO-1'), iss('DEMO-2')] });
+  const p1 = await opened(s, 'DEMO-1');
+  await opened(s, 'DEMO-2');
+  p1._setView(false, false);
+  assert.match(s.current(), /DEMO-2:/);
+  ui.focused = false;
+  p1._setView(true, true);
+  assert.match(s.current(), /DEMO-1:/);
+});
+
+test('frontFile says once, per reason, why it has no file while a ticket tab is open', async () => {
+  const s = setup({ issues: [iss('DEMO-1'), iss('DEMO-2')] });
+  const why = () => s.logs.filter((l) => /^jay\.activeIssueFile/.test(l));
+  assert.strictEqual(s.tickets.frontFile(), null);
+  assert.deepStrictEqual(why(), [], 'no ticket tab: nothing to explain');
+  s.tickets.open('DEMO-1');
+  const p1 = ui.panels.at(-1);
+  assert.strictEqual(s.tickets.frontFile(), null);
+  assert.strictEqual(s.tickets.frontFile(), null);
+  assert.strictEqual(why().length, 1, 'once, not on every call');
+  assert.match(why()[0], /DEMO-1.*not loaded/);
+  p1.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(s.tickets.frontFile());
+  p1.visible = false;
+  assert.strictEqual(s.tickets.frontFile(), null);
+  assert.match(why().at(-1), /DEMO-1.*not visible/);
+  p1.visible = true;
+  fs.unlinkSync(path.join(s.dir, 'issues', 'DEMO-1.jira'));
+  assert.strictEqual(s.tickets.frontFile(), null);
+  assert.match(why().at(-1), /DEMO-1.*no mirror file/);
+  const p2 = await opened(s, 'DEMO-2');
+  p2.dispose();
+  assert.strictEqual(s.tickets.frontFile(), null);
+  assert.match(why().at(-1), /no ticket tab in front/);
+  assert.strictEqual(why().length, 4);
+  assert.strictEqual(s.tickets.noFile('agent files off'), null);
+  assert.match(why().at(-1), /agent files off/);
 });

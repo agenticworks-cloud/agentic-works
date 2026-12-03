@@ -111,6 +111,8 @@
   // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 111) ----
   const chatLink = el('a', 'link', 'Ask');   // Sean, 2026-12-01: "Ask", pinned to the bottom
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
+  // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
+  chatLink.title = "Open this ticket's Claude chat and ask for the latest";
   const openChat = () => post({ type: 'openChat' });
   chatLink.addEventListener('click', (e) => { e.preventDefault(); openChat(); });
   chatLink.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(); } });

@@ -986,6 +986,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agentic Works', record or not, so a pass cut short or another window's loses nothing; the record is saved after each
     change, and a lock file (taken over after a minute) keeps windows from running passes at once. A source with a
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
+  - *Agentic Works' own skills* ([note 113](113-agent-instructions.md)): the same pass copies each folder of the
+    extension's own `skills/` (`ownSkills`, today `agentic-works-items`) to the same two places, at every start, with a
+    company file or without one; a folder whose name isn't a valid id isn't copied, as its record would drop it. Its
+    record is `~/.config/agentic-works/own-skills.json`, with a lock of its own beside it, so the two kinds never touch
+    each other's copies. An edited copy, or a folder of that name Agentic Works never wrote, is left as for the
+    company's; a skill no longer shipped is removed.
+    A company skill with the id of one of them is dropped with a note (`OWN_SKILL_IDS` in `src/company.js`), and the
+    company file stays valid.
   - *Tests:* under the test harness (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`, set by `test/vscodeStub.js` and `make
     test`) a start runs no pass unless the test gives one (`activate(base, { syncSkills })`). Before, every start in
     the tests ran the real one on the home with the test's company file, which lists no skills: a `make test` on
@@ -1108,8 +1116,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agents part copies the light file over `media/ai.svg`, or the bird back when the company names none or the
     company file is gone. VS Code shows it from its next start (`parts/agents/src/barIcon.js`). Before the first
     start, Agentic Works' installer does the same for each installed Agentic Works when the company file is already
-    there (note [102](102-agentic-works-installer.md), step 6). An update comes in a new folder with the bird in it:
-    its first start shows the bird, and the mark comes back from the next. *(the approach Sean approved, 2026-11-29)*
+    there (note [102](102-agentic-works-installer.md), step 6). *(the approach Sean approved, 2026-11-29)*
+  - *Updates:* an update comes in a new folder beside the old one, with the bird in it, and VS Code restarts the
+    extension host within seconds, so its first window read the bird before the new version could copy the mark in.
+    So while the Agents part runs (Production only), it watches the extensions folder (or, where that can't be
+    watched, lists it every 5 s) and copies the wanted icon over a newer version's `parts/agents/media/ai.svg` as it
+    lands, waiting up to a minute for a folder still being unpacked; older versions and other extensions are left
+    alone. And when a window still read the other icon as it started (its start had to write the file), it offers a
+    reload once: "The company's icon shows after a reload." (or "The AI icon …" for the bird), with a Reload button.
+    *(2026-12-02, approved: patch as it lands, and ask once when that was too late)*
   - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
     the light one is copied.
 - **Teams and Jira in outline on the Activity Bar — Built (1.1.21)** *(Sean, 2026-11-29: "the
@@ -1184,7 +1199,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     link; a tab given its own copy started over.
   - *The look* is the company's file, not Agentic Works'. Of three mockups Sean picked the mark written over a faint copy
     of itself, its first letter then its second, a pause, a fade, about 5 seconds a round, so a tab still reads as the
-    mark midway. The orange ring on the chat's working line and the pulsing dot on the sidebar's tab strip stay. Then
+    mark midway. The pulsing dot on the sidebar's tab strip stays; the orange ring on the chat's working line stayed
+    until the line moved as its tab does (below). Then
     the pause went *(Sean, 2026-12-01: "the icon stay too long, making it harder to [tell] from static ones, as soon as
     the draw is complete, start fading away")*: the fade starts as the second letter ends, about 4 seconds a round. That
     too is the company's file.
@@ -1221,6 +1237,34 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Checked:* from Claude Code 2.1.332's icon the splash has 12 rays, and in headless Chromium it breathes without a
     seam, as an image and as a CSS background (as VS Code shows a tab's icon), the two in step; it looks as mockup A
     did. Not yet seen on a VS Code tab.
+- **The working line moves as its tab does, and its topic has no label — Built (works, not yet released)**
+  *(Sean, 2026-12-02: "atm, after the spinner above the composer, the topic, it shows new topic:. do not show the new
+  topic: and the spinner, replace with the animated claude or [company's] icons", then "atm, the topic is not merge,
+  it's remove new topic:")*. While a turn runs, the working line above the message box starts with what the tab's
+  editor tab shows while it works, in place of the orange ring: the company's mark being drawn, or Claude's splash
+  breathing. Its topic shows without a label, and follows the conversation again.
+  - *The icon:* the editor tab's own file, so the two move together: the window's copy of the company's drawing (a new
+    one when a tab starts working, so the line starts over with the tab, its first letter first), or the one breathing
+    file. The light or dark file goes with the theme (a light or high-contrast light theme takes the light one). The
+    ring stays where nothing moves: red and still while the turn waits for an answer, grey and slow for background
+    tasks between turns, and for a tab whose editor tab spins (a Codex tab showing ChatGPT's glyph, a gateway tab whose
+    company file names no drawing, a Claude tab without Claude Code's splash). A file the page can't load leaves the
+    ring till a new one comes *(my call)*. The pages may read the Agents part's `working-icons` folder and the folder of
+    the company's drawing, as they read its marks' folder.
+  - *In the sidebar,* which has no editor tab to keep in step with, a tab on the gateway draws the company's file
+    itself, and one off it breathes *(my call)*.
+  - *The topic:* Haiku had answered "New topic: merge works4 handoff", echoing its prompt's "reply with a new topic",
+    and the label was kept. A label before the answer (`New topic:`, `**New topic:**`, `Topic:`, `New Topic -`, in any
+    case) is left out now: SAME behind one is SAME, and a label alone is no topic. A topic kept with one comes back
+    without it at the window's next start.
+  - *Why it stuck:* asked again with the label in the current topic, about a message that was itself about "new
+    topic:", Haiku answered SAME three times in three; with the label gone, a new topic ("composer spinner icons").
+    And once in three it explained itself first and gave the topic on a line of its own at the end, which was thrown
+    away as a sentence: such an answer is now read from its last line, when a blank line or a line ending as a sentence
+    or a label does sets it apart (a topic broken over two lines stays one topic). The prompt is as it was *(my call:
+    the answer is cleaned rather than the question changed)*.
+  - *Checked:* the Agents tests (the page's, the host's and the topic's), and Haiku's own answers to the prompt the tab
+    had sent, which are now read as the topics they meant. Not yet seen in VS Code.
 - **A workspace line's icons, smaller and level — Built (1.1.22)** *(Sean, 2026-11-29: "the
   workspace list, the icons look big on the workspace lines, and the create new.../permission icons do not look
   aligned properly")*. In the Repos sidebar, a workspace line's folder, New Folder and shield were VS Code 1.148's
@@ -1458,6 +1502,18 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
   part's `perch.openItemChat`.
+- **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 built on works2, not yet merged
+  or released**
+  *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note 113](113-agent-instructions.md)
+  lists what Claude and Codex read on Sean's desktop, who put each one there, and whether Agentic Works, the company
+  layer or the user should ship it. In short: the Jira and Confluence lines in `~/.claude/CLAUDE.md` and the
+  PR-origin hook are Agentic Works' and were added by hand; the Teams line was missing, and was added by hand the same
+  day; Codex reads none of the lines; the company's Teams skill already comes through the company file. The
+  recommendation: Agentic Works ships the three lines as a skill of its own, through its skills pass, so Claude and
+  Codex both get them. Its design, with PRs and commits too, is agreed with Sean in what it's for, what it covers, how
+  the agent behaves and what switching a part off does (it deletes the part's copies). Sean approved it, with
+  uninstalling removing the skill and the copies too. It is built on works2, with its acceptance round still to run;
+  see [note 113](113-agent-instructions.md#built).
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
@@ -1507,7 +1563,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   it fired. **Check messages for secrets** comes just before **Search your code by meaning**, in both orders, while the
   Agents part is on. It says whether the check is on (`agents.secretCheck.enabled`, unset is on), and its details list
   what it catches and the four ways through for a value that only looks like a key: Send anyway, Not a secret (its hash
-  kept for good), Off for this repo, and `agents.secretCheck.ignore` for a whole format.
+  kept for good), Off for this repo, and `agents.secretCheck.ignore` for a whole format. The same check also covers what
+  agents' tools return, [note 112](112-secret-check-tool-output.md).
   - On: **Keep it on**. Off: **Turn it on** and **Not Now**; when this workspace's settings turned it off (Off for this
     repo), the step says so. No off button *(Sean: on by default)*.
   - **Turn it on** removes a `false` at the user and workspace levels, so the default holds, rather than writing

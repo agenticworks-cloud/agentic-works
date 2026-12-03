@@ -226,7 +226,9 @@ test('opening writes the mirror and current.teams', async () => {
   const text = fs.readFileSync(file, 'utf8');
   assert.ok(text.startsWith('# Teams chat: Design Team Chat\n# chat id: ' + PLAT));
   assert.ok(text.indexOf('older') < text.indexOf('newer'));
-  assert.strictEqual(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8'), text);
+  const cur = fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  assert.match(cur, /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m, 'with its time line');
+  assert.strictEqual(cur.replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), file);
   ui.panels.at(-1).dispose(); h.api.dispose();
 });
@@ -335,6 +337,28 @@ test('tabs come back after off/on', async () => {
   assert.deepStrictEqual(openRefs(), [PLAT, OTHER], 'the same two, at once and once');
   assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed).map((p) => p.title), ['Design Team Chat', 'Ops Chat']);
   h2.api.dispose();
+});
+
+test('switched off, current.teams goes, and stays gone; a window closing keeps it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT); await openTab(h, OTHER);
+  const cur = path.join(h.dir, '.chirp', 'current.teams');
+  assert.ok(fs.existsSync(cur));
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate();
+  await settle(60);
+  assert.ok(ui.panels.every((p) => p.disposed));
+  assert.strictEqual(fs.existsSync(cur), false, 'no tab brought another to the front afterwards');
+
+  ui.panels.length = 0;
+  const h2 = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h2, PLAT);
+  const keep = path.join(h2.dir, '.chirp', 'current.teams');
+  ext.deactivate();                                    // the window closing
+  for (const p of ui.panels) p.dispose();
+  await settle(60);
+  assert.ok(fs.existsSync(keep), 'a window closing keeps it');
 });
 
 test('a tab closed by the user is not reopened; the window closing keeps them', async () => {
@@ -1763,6 +1787,98 @@ test('a tab loading in front, after a reload, is highlighted too', async () => {
   const h = start(chatWorld()); const view = ui.resolveSidebar(); await settle();
   await openTab(h, PLAT);
   assert.ok(view.webview.posted.some((x) => x.type === 'front' && x.ref.id === PLAT));
+});
+
+// ---- when current.teams is stamped (root note 113, from the final review): a load in the active tab, with the window
+// focused or the conversation picked by the user; its tab made active; the window's focus back with its tab active
+const { timeLine, timeLineOf } = require('../src/frontTime');
+const currentOf = (h) => { try { return fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8'); } catch (_) { return null; } };
+/** A conversation tab VS Code brings back after a reload, not picked by the user; active or not, as VS Code says. */
+async function restoredTab(id, active) {
+  const panel = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
+  panel.active = active;
+  await ui.serializer.deserializeWebviewPanel(panel, { ref: { kind: 'chat', id } });
+  return panel;
+}
+/** Date.now, which the copy's time line is written from, held at a time the test moves on; set before start(). */
+function clock(tt) {
+  const real = Date.now;
+  const c = { t: Date.parse('2026-12-02T22:03:05Z') };
+  Date.now = () => c.t;
+  tt.after(() => { Date.now = real; });
+  return c;
+}
+
+test('a tab restored behind another makes no current.teams at its load; made active, it does', async (tt) => {
+  const c = clock(tt);
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await restoredTab(PLAT, false);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(panel.webview.posted.some((x) => x.type === 'messages'), 'loaded');
+  assert.strictEqual(currentOf(h), null, 'not the active tab: no copy');
+  c.t += 60000;
+  panel._setView(true, true); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t), 'made active: the copy, with the time then');
+});
+
+test('a tab restored active in a window that reports no focus makes no current.teams at its load; made active, it does', async (tt) => {
+  const c = clock(tt);
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await restoredTab(PLAT, true);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(panel.webview.posted.some((x) => x.type === 'messages'), 'loaded');
+  assert.strictEqual(currentOf(h), null, 'no focus and not picked: no copy');
+  c.t += 60000;
+  panel._setView(true, false); panel._setView(true, true); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t), 'made active again: the copy, focus or not');
+});
+
+test('a conversation the user opens in a window that reports no focus makes current.teams at its load', async (tt) => {
+  const c = clock(tt);
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t));
+});
+
+test('a restored tab made active before its first load, in a window that reports no focus: that load makes current.teams, and spends the pick', async (tt) => {
+  const c = clock(tt);
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await restoredTab(PLAT, false);
+  panel._setView(true, true);
+  assert.strictEqual(currentOf(h), null, 'nothing loaded yet: nothing to copy');
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t), 'picked: its load makes the copy');
+  const t0 = c.t; c.t += 60000;
+  panel.webview._receive({ type: 'ready' }); await settle();   // its page loaded again, the window still reporting no focus
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(t0), 'the pick was spent: the copy keeps its time');
+});
+
+test('the window getting its focus back with a chat tab active stamps current.teams again, with the later time', async (tt) => {
+  const c = clock(tt);
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t));
+  ui.setFocus(false); c.t += 60000;
+  ui.setFocus(true); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t));
+});
+
+test('with a code file the active editor, the window getting its focus back leaves current.teams byte for byte', async (tt) => {
+  const c = clock(tt);
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const before = currentOf(h);
+  assert.ok(before);
+  panel._setView(true, false);                                // the chat still on screen, a code file the active editor
+  ui.setFocus(false); c.t += 60000;
+  ui.setFocus(true); await settle();
+  assert.strictEqual(currentOf(h), before);
 });
 
 test('opening an attachment says where it went', async () => {

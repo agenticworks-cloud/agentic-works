@@ -9,6 +9,7 @@ const { Relay } = require('./relay');
 const { gatewaySettings, offGatewaySettings, ownBackendSettings } = require('./gateway');
 const { probeBaseUrls } = require('./gatewayCheck');
 const { EDIT_TOOLS } = require('./permissions');
+const { askFor, checkOutput, allowHashes, canHide, holdsAnyOf, text: secretText } = require('./toolSecrets');
 
 class AsyncQueue {
   constructor() { this.items = []; this.waiters = []; this.closed = false; }
@@ -49,6 +50,9 @@ class AsyncQueue {
  *   throw, asks as usual. Given the path Claude Code says the call is held up on, when it says one, and where the tab's environment
  *   puts Claude Code's own folder (CLAUDE_CONFIG_DIR, as set: unset, empty or relative included). Never asked of a question, nor of an
  *   ask Claude Code routes to a person (personOnly), nor while Claude Code says it is in plan.
+ * @param {{config: () => import('./toolSecrets').CheckConfig}} [opts.toolCheck]  the secret check on tools (note 112), as this tab's
+ *   own hooks (secretHooks), with the settings `config()` gives on each call: events of kind `secretFound` say what it found, by rule,
+ *   never a value
  */
 class ClaudeAgent {
   constructor(opts) {
@@ -65,6 +69,9 @@ class ClaudeAgent {
     this.lastAnswer = '';
     this.lastCost = typeof opts.costBefore === 'number' ? opts.costBefore : null;   // Claude Code reports the session's whole cost; a turn's is the difference
     this.live = '';          // streamed text for the in-flight assistant message
+    this.pendingAsks = new Set();    // the secret check (secretHooks): the calls it asked about, until the user answers the card
+    this.asked = new Set();          // those the user said yes to: their output passes
+    this.replaced = new Map();       // the outputs it replaced, by call: the values found, and a test for them, until Claude Code passes the result on
     this.abort = new AbortController();
     this.done = this._run();
   }
@@ -77,6 +84,9 @@ class ClaudeAgent {
     // Claude Code's word on whether a turn is running (session_state_changed, read by _state) is only sent to a host
     // that asks for it. Without the flag the SDK has the CLI send it marked host-only, and swallows it.
     const env = Object.assign({}, process.env, this.opts.env || {}, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });
+    // the secret check runs here, as the tab's own hooks: the program the user's settings run on each tool call steps aside
+    // for a Claude Code whose parent is this process (secretHook.js)
+    if (this.opts.toolCheck) env.PERCH_SECRET_CHECK_HOST = String(process.pid);
     if (this.opts.gateway) {
       // through the relay, which forwards to the gateway and reads which model each response came from
       // a company's gateway can have more than one address (one on the VPN, one off it): the first that answers now
@@ -102,6 +112,7 @@ class ClaudeAgent {
       options.mcpServers = { codebase: Object.assign({ type: 'stdio' }, this.opts.search, { alwaysLoad: true }) };
       options.allowedTools = ['mcp__codebase__codebase_search', 'mcp__codebase__codebase_status'];   // read-only: no permission card per search
     }
+    if (this.opts.toolCheck) options.hooks = secretHooks(this);
     if (this.opts.model) options.model = this.opts.model;
     if (this.opts.effort) options.effort = this.opts.effort;
     if (this.opts.resume) options.resume = this.opts.resume;
@@ -119,6 +130,7 @@ class ClaudeAgent {
       if (!this.abort.signal.aborted) this.emit({ kind: 'error', text: String(err && err.message || err) });
     } finally {
       this.alive = false; this.ended = true; this.running = false; this.pending = 0; this._settle();
+      this.replaced.clear();   // no result can come now: the values found are dropped
       if (this.relay) { this.relay.stop(); this.relay = null; }
       this.emit({ kind: 'busy', busy: false });
     }
@@ -149,7 +161,9 @@ class ClaudeAgent {
     }
     const id = randomUUID();
     if (toolName === 'AskUserQuestion' && input && Array.isArray(input.questions)) this.emit({ kind: 'question', id, questions: input.questions });
-    else this.emit({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) });
+    // a hook's ask says why (the secret check's: what the call would show the agent), for the card to show
+    else this.emit(Object.assign({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) },
+      o.decisionReasonType === 'hook' && typeof o.decisionReason === 'string' && o.decisionReason ? { reason: o.decisionReason } : {}));
     const wait = this.opts.askPermission({ id, tool: toolName, input });
     // Claude Code takes the card back when its turn is stopped while the card is open, and says so through `signal`. The
     // tab settles the card, and its own refusal ends this wait. Reported once the wait is the tab's, so it has the card.
@@ -158,6 +172,8 @@ class ClaudeAgent {
     let answer;
     try { answer = await wait; } finally { if (signal) signal.removeEventListener('abort', takenBack); }
     const res = permissionResult(toolName, input, answer, suggestions);
+    // a call the secret check asked about (secretHooks): the user's yes lets its output through; any other answer leaves it checked
+    if (o.toolUseID && this.pendingAsks.delete(o.toolUseID) && res.behavior === 'allow') this.asked.add(o.toolUseID);
     if (res.interrupt && !(signal && signal.aborted)) await this._stop();
     return res;
   }
@@ -263,7 +279,9 @@ class ClaudeAgent {
         // the mode Claude Code is in, said at its start and at each change: it can enter plan by itself (EnterPlanMode), and
         // in plan no switch answers (_ask)
         if ((m.subtype === 'init' || m.subtype === 'status') && typeof m.permissionMode === 'string') this.reportedMode = m.permissionMode;
-        if (m.subtype === 'init') { if (m.model) this.emit({ kind: 'model', id: m.model }); }   // the model actually in use, for the tab's tooltip
+        // the model actually in use, for the tab's tooltip; Claude Code's version, for whether it can take an output the
+        // secret check replaces (secretHooks)
+        if (m.subtype === 'init') { if (m.model) this.emit({ kind: 'model', id: m.model }); if (typeof m.claude_code_version === 'string') this.ccVersion = m.claude_code_version; }
         else if (m.subtype === 'compact_boundary') this.emit({ kind: 'status', text: 'context compacted' });
         else if (m.subtype === 'session_state_changed') this._state(m.state);
         else if (m.subtype === 'background_tasks_changed') this._tasks(m.tasks);
@@ -319,6 +337,14 @@ class ClaudeAgent {
         for (const b of blocks) if (b.type === 'tool_result') {
           const c = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content || '');
           this.emit({ kind: 'tool_result', id: b.tool_use_id, text: c.slice(0, 4000), truncated: c.length > 4000, isError: !!b.is_error });
+          // an output the secret check replaced (secretHooks): when what Claude Code passed on still holds a value it found,
+          // Claude Code did not take the replacement, and the agent has seen it. The result is read once, whatever the
+          // number of values (holdsAnyOf). The values are dropped either way.
+          const sent = this.replaced.get(b.tool_use_id);
+          if (sent) {
+            this.replaced.delete(b.tool_use_id);
+            if (sent.holds(c)) this.emit(secretFound('notReplaced', sent.tool, sent.found, sent.where));
+          }
         }
         return;
       }
@@ -534,6 +560,113 @@ async function resolveGatewayTarget(gateway, { fetch, onProbed } = {}) {
 }
 
 /**
+ * The secret check's event (note 112): what it found in a tool's output, and what became of it. It names rules, never
+ * values: `rules` the ids, each once, in the order found, and `names` the same rules' names; `where` the lines saying
+ * where the values were, each shown as its rule and length; `hashes` the values' SHA-256, to offer Not a secret. `why`
+ * for an output not checked (size or error), and for one the agent may have seen (time: Claude Code stopped waiting).
+ */
+function secretFound(outcome, tool, found, where, why) {
+  const rules = [], names = [];
+  for (const f of found) if (!rules.includes(f.rule)) { rules.push(f.rule); names.push(f.name); }
+  return Object.assign({ kind: 'secretFound', outcome, tool, rules, names, where, hashes: allowHashes(found) }, why ? { why } : {});
+}
+
+/**
+ * What a result passed on is compared with, to tell whether it still holds a value found: the values, and each line of
+ * 16 or more characters of a value over several lines. A file reaches the agent with its lines numbered (Read), so a key
+ * over several lines is passed on line by line. At most twice the values' length, so the comparison stays linear.
+ */
+function valuesAndLines(found) {
+  return found.flatMap((f) => (/[\r\n]/.test(f.value) ? [f.value, ...f.value.split(/\r\n|\r|\n/).filter((l) => l.length >= 16)] : [f.value]));
+}
+
+/**
+ * The secret check in a tab's own Claude Code (note 112): hooks the Agent SDK calls in this process. Each call reads the
+ * tab's settings (`opts.toolCheck.config()`).
+ * - Before Bash, Read and the write tools: a call that reads a secret store or a credential file, or that matches one of
+ *   the user's expressions, asks (`pendingAsks`). Its output passes only once the user says yes on the card (`_ask` moves
+ *   it to `asked`); a call that runs with nobody's yes, in a mode that skips asks, is checked. A write that would put a
+ *   placeholder back is refused.
+ * - After any tool: a named rule's value has the output withheld and the turn end at that call (`continue: false`, so
+ *   background tasks go on); random-looking strings alone are hidden where they are. A failed tool's error is checked
+ *   as an output is (but for a write's, which repeats the agent's own input). It cannot be replaced, nor can any output
+ *   of a Claude Code too old to take a replacement (`ccVersion`, from its start message): a named value interrupts the
+ *   turn instead (`heldBack`), and random-looking strings pass, said so (`unhidden`).
+ * - A replaced output's values are kept (`replaced`), with a test for them that reads a text once (holdsAnyOf), until
+ *   Claude Code passes its result on, for `_onMessage` to tell whether Claude Code took the replacement. A value over
+ *   several lines counts by each of its lines too.
+ * Each finding is an event of kind `secretFound`, told to the tab if it can be: the replacement, the values kept and the
+ * stop never wait on it. Once Claude Code has stopped waiting for the hook (`signal`), the original output has passed on:
+ * nothing is replaced, a value it would withhold is said as one the agent may have seen (`mayHaveSeen`, why `time`),
+ * naming its rules, and random-looking strings as not hidden. A held-back call is stopped either way, as the stop is the
+ * protection there; the signal is read just before the stop, for the words only, since the stop has Claude Code cancel
+ * the hook, which aborts the signal too. The signal is read once what Claude Code sent meanwhile has been read; a cancel
+ * that comes later is not seen, and `notReplaced` remains the backstop, as the result passed on then still holds a value. A hook never throws: a failure says the output could not be checked, and
+ * lets the call through.
+ * @param {ClaudeAgent} agent
+ */
+function secretHooks(agent) {
+  const toolOf = (input) => (input && typeof input.tool_name === 'string' ? input.tool_name : '');
+  // the finding, told to the tab if it can be: what protects the output (the replacement, the values kept, the stop) never
+  // waits on it
+  const say = (...finding) => { try { agent.emit(secretFound(...finding)); } catch (_) { /* the tab can't be told */ } };
+  // Claude Code says it stopped waiting (`signal`) in a message on its output, and a message that came while the check
+  // ran is read only when the event loop next polls for input. The first turn (setImmediate) ends before that poll; the
+  // second, after it.
+  const polled = () => new Promise((r) => setImmediate(r)).then(() => new Promise((r) => setImmediate(r)));
+  // the call's id as its input says, else as Claude Code gives it beside the input
+  const guarded = (fn) => async (input, toolUseId, options) => {
+    try { return await fn(input, input.tool_use_id || toolUseId, options && options.signal); } catch (_) {
+      say('unchecked', toolOf(input), [], [], 'error');
+      return {};
+    }
+  };
+  const before = guarded(async (input, id) => {
+    const asks = askFor(input.tool_name, input.tool_input, agent.opts.toolCheck.config());
+    if (!asks) return {};
+    if (asks.decision === 'ask' && id) agent.pendingAsks.add(id);
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: asks.decision, permissionDecisionReason: asks.reason } };
+  });
+  const after = (event) => guarded(async (input, id, signal) => {
+    if (id) { agent.pendingAsks.delete(id); if (agent.asked.delete(id)) return {}; }   // asked, and the user said yes on the card
+    const cfg = agent.opts.toolCheck.config(), tool = toolOf(input);
+    if (!cfg || !cfg.enabled) return {};
+    // a failed call's error is checked as an output is: not that of a write (its error repeats the agent's own input),
+    // not past the size, each value once
+    const c = checkOutput(tool, event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response, cfg);
+    if (c.kind === 'none') return {};
+    if (c.kind === 'unchecked') { say('unchecked', tool, [], [], c.why); return {}; }
+    const found = c.found, withhold = c.kind === 'withhold';
+    // whether Claude Code has stopped waiting for this hook, so the original output has gone on to the agent
+    const late = async () => { if (signal) await polled(); return !!(signal && signal.aborted); };
+    if (event !== 'PostToolUse' || !canHide(agent.ccVersion)) {
+      if (!withhold) { say('unhidden', tool, found, c.where); return {}; }
+      // the signal is read before the stop: Claude Code cancels the hooks it waits for when the turn is interrupted, this
+      // one too, so after the stop it is aborted whatever came before. The stop, the protection here, is made whatever the
+      // signal says, and before the hook returns, which Claude Code, while it waits, waits for; the signal only chooses the
+      // words.
+      const gone = await late();
+      await agent._stop();
+      if (gone) say('mayHaveSeen', tool, found, c.where, 'time'); else say('heldBack', tool, found, c.where);
+      return {};
+    }
+    // a replacement stands only while Claude Code still waits for it
+    if (await late()) { if (withhold) say('mayHaveSeen', tool, found, c.where, 'time'); else say('unhidden', tool, found, c.where); return {}; }
+    const answer = { hookSpecificOutput: { hookEventName: event, updatedToolOutput: c.output, additionalContext: secretText.agentKept({ found }) } };
+    if (withhold) Object.assign(answer, { continue: false, stopReason: secretText.kept({ found, tool }) });
+    // the test for the values, built here beside the check, so the result Claude Code passes on is read once (_onMessage)
+    if (id) agent.replaced.set(id, { tool, found, where: c.where, holds: holdsAnyOf(valuesAndLines(found)) });
+    say(withhold ? 'withheld' : 'hidden', tool, found, c.where);
+    return answer;
+  });
+  return {
+    PreToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [before] }],
+    PostToolUse: [{ hooks: [after('PostToolUse')] }],
+    PostToolUseFailure: [{ hooks: [after('PostToolUseFailure')] }],
+  };
+}
+
+/**
  * The settings a tab's Claude Code is given for its backend, or null for none. They are applied over ~/.claude/settings.json,
  * so they decide the backend whatever the machine pins there. Gateway: the process's own gateway variables, with `baseUrl`
  * (the relay, or the gateway itself) as its address. Otherwise (subscription / API / Bedrock): clear a pinned gateway so
@@ -557,4 +690,4 @@ function headlessLaunch(opts, baseUrl) {
   return { env, settings: launchSettings(opts, opts.gateway ? baseUrl : undefined) };
 }
 
-module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget, personOnly, launchSettings, headlessLaunch };
+module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget, personOnly, secretHooks, launchSettings, headlessLaunch };

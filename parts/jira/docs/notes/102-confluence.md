@@ -194,12 +194,17 @@ already open focuses its tab.
 As for tickets:
 
 - Each open page has a plain-text file, `~/.jay/pages/<space>-<id>.confluence`.
-- The page in front is copied to `~/.jay/current.confluence`.
+- The page in front is copied to `~/.jay/current.confluence`, with a time line,
+  `# Brought to the front: 2026-12-02T22:03:05Z` (UTC), after its three header lines. It is stamped whenever the
+  copy is made for the page in front; a rewrite of the same page keeps the line already there, and a copy from an
+  older version has none *(my call)*. Switching jay off in Agentic Works deletes it, once the tabs have closed; a
+  window closing keeps it.
 - `jay.activePageFile` returns the open page's file, for perch's IDE
   context.
 
 perch adds an entry for jay's page tab (viewType `jay.page`, label
-"Confluence page"). Sean adds one line to `~/.claude/CLAUDE.md` *(the
+"Confluence page"). Agentic Works installs a skill that tells its agents to
+read the copy; for Cursor's own agent, add one line to its rules *(the
 wording is the builder's call)*:
 
 ```

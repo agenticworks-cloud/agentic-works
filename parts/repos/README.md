@@ -12,18 +12,18 @@ keep checkouts in, on top, and **GitHub**, your repos grouped by owner, below.
 ```
 REPOS                                [+ account] [⟳]
  WORKSPACES
-  ✕ ▸ (folder) /git                     [🗑] [📁+]  (✕ and 🗑 show on hover)
-  ✕ ▾ (folder) ~/isec                   [🗑] [📁+]
-      ▸ (cat) research      acme/research · 5 changed
-        (file) notes.txt                [🗑]
-  + Add Workspace…
+  (unpin) ▸ (folder) /git               [🗑] [📁+]  (the unpin and 🗑 show on hover)
+  (unpin) ▾ (folder) ~/isec             [🗑] [📁+]
+            ▸ (cat) research      acme/research · 5 changed
+              (file) notes.txt          [🗑]
+          + Add Workspace…
  GITHUB
  ▾ (org) co-e                via co-sahn
-   ▸ (cat) atlas           ~
+   ▸ (cat) atlas           main ▾                (checked out once: its branch)
    ▸ ...                     312           (co-e's other repos, not in Recent)
  ▸ (person) co-sahn
  ▾ (person) seanahn
-   ▾ (green cat) perch       /git · ~/github       (checked out twice: one row each)
+   ▾ (green cat) perch       2 copies              (checked out twice: one row each)
      ▾ /git/perch
        ▸ src
          (file) README.md
@@ -37,6 +37,8 @@ REPOS                                [+ account] [⟳]
   one out of the list and never signs anything out; **Hide Owner** (the open eye on hover, or right-click, on an organization or a `via` owner)
   keeps that owner out. Whatever you hid is listed under **Hidden**, the last row (only when something is
   hidden); the closed eye on one shows it again. The eye says what the row is, as on the PRs panel's rows.
+  The accounts, and each one's recent repos and organizations, are kept on disk too, so a start draws these rows at
+  once from the last fetch and fetches them again in the background, every account at once, drawing them again only if something changed.
 - **Recent repos.** Under an owner come up to 10 repos: the ones you opened or checked out in Gannet first, then
   the ones checked out on this machine, most recently worked on first (the last commit, checkout, pull or staging
   in that checkout), then GitHub's recently pushed. Then **...**, the row with two cats: the rest of that owner's
@@ -56,9 +58,12 @@ REPOS                                [+ account] [⟳]
   is told you are looking at. The button is **PRs and Commits**, or **Commits** with the PRs part switched off.
   The design: [note 106](../../docs/notes/106-repo-panel.md) and
   [note 109](../../docs/notes/109-repo-branch-and-commits.md).
-- **Checked out.** A repo checked out on this machine has a green Octocat, and lists where its checkouts are. One
-  checkout expands to its files on disk; several expand to one row per checkout. Hovering shows each checkout's
-  path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
+- **Checked out.** A repo checked out on this machine has a green Octocat. One checkout shows its branch, `main ▾`,
+  and expands to its files on disk; several show **2 copies** and expand to one row per checkout. Hovering shows each
+  checkout's path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
+- **Switching branches.** Click a checkout's branch for a list under the row: its local branches, the current one
+  ticked, the one committed to last first; type to narrow them, to search origin's branches (**Fetch, then search
+  again** fetches first), or to create a branch of that name. Git's error, if it refuses, shows in the list.
 - **Files.** Folders have only an arrow; files have a file icon. Expanding a folder of a repo that is only on
   GitHub fetches just that folder. Files open read-only. A `.md` file opens as its rendered page, as it does from
   the Explorer; **Edit** in its tab row, or Ctrl+Shift+V (Cmd+Shift+V on a Mac), shows its text, and **Preview**
@@ -74,7 +79,7 @@ REPOS                                [+ account] [⟳]
 The **Workspaces** section on top lists the directories you keep checkouts in on this machine, such as `/git` and
 `~/github` locally or `~/` on a remote machine. **Add Workspace…** adds a directory to the list (not a repo itself).
 Each directory always shows **Create New Local Repo Folder…** (the folder with a plus); hovering it also shows
-**Remove from List**, which forgets it and deletes nothing. A directory that
+**Remove from List** (the crossed-out pin at its start), which forgets it and deletes nothing. A directory that
 is gone shows **Missing**. Each machine has its own list, and every listed directory is scanned on start for
 clones. Upgrading from 0.2.0 carries its list over once, with each workspace file replaced by its repo folder,
 plus `~/github` if it exists. A machine with no directories yet starts, once, with the ones that hold repos: `/git` on
@@ -90,15 +95,47 @@ Each workspace is also a tree of its folders and files, closed at first: click i
 shows with the cat, its repo and how many files are changed. Each folder opens one level at a time and at once;
 the changed counts come a moment later, git being asked four repos at a time, so a folder of a hundred clones
 does not wait for all of them. **Delete…** (the bin on hover, or right-click) deletes
-a folder or file in it, or the workspace directory itself, which also takes it off the list. It always asks first,
-in VS Code's own dialog, and the dialog says:
+a folder or file in it, or the workspace directory itself, which also takes it off the list; on a folder or a
+workspace the bin says **Delete Recursively…**, as all that is in it goes too. It always asks first, in a box that
+opens right under the line:
 
-- where it goes: to the Trash on your own machine, or **for good** in a remote window, which has no trash;
-- any work in it that is on no remote: a repo's uncommitted files and commits no remote branch has;
-- its size and how many repos it holds, or, for one clean clone, that nothing in it is unpushed.
+```
+  (unpin) ▾ (folder) /git               [🗑] [📁+]
+      ┌───────────────────────────────────────────┐
+      │ Delete /git?                              │
+      │ Goes to the Trash and leaves the          │
+      │ Workspaces list.                          │
+      │ 121 repos · over 27 GB                    │
+      │ ⚠ 52 repos have work on no remote         │
+      │   agentic-works    3 unpushed · 2 changed │
+      │   …                                       │
+      │   47 more                                 │
+      │ ? 11 git couldn't read                    │
+      │ ◌ Checking 120 of 121…                    │
+      │ Type git to delete it:                    │
+      │ [git                                    ] │
+      │                         [Delete] [Cancel] │
+      └───────────────────────────────────────────┘
+```
+
+- At once, where it goes: to the Trash on your own machine, or **for good** in a remote window, which has no trash;
+  for a link, only the link. Then how many repos it holds and its size, counted without holding anything up.
+- Then, as git answers about its repos, eight at a time: those with work that is on no remote (uncommitted files,
+  commits no remote branch has), most unpushed commits first, then most changed files; the first five, then **N
+  more**, which opens the rest. Hover one for its full path. Then those git couldn't read. A repo that hasn't
+  answered in 10 seconds counts as not checked, so one slow repo doesn't hold up the box. For one clean clone, the
+  box says nothing in it is unpushed.
+- A worktree's branch is counted once, in its repo: deleting a worktree leaves its branch there, so the worktree
+  lists only its uncommitted files (and commits on no branch, from a detached HEAD). For one clean worktree, the box
+  says its repo keeps its commits, and **Delete** is enough.
+- **Delete** is there once every repo has answered or had its 10 seconds, and at once for a file, a link or a folder
+  with no repos. For a whole workspace, or a folder holding work on no remote or a repo that couldn't be checked,
+  type its name first (`git` for `/git`); then **Delete**, or Enter.
+- Escape or **Cancel** closes the box and stops the check. After Delete, the box says it is moving it to the Trash;
+  the line goes when it is done, or the box says what went wrong.
 
 It never deletes your home folder or a folder holding it, anything outside the listed workspaces, or the folder VS
-Code itself runs from.
+Code itself runs from; the box says so.
 
 ## New folders
 
