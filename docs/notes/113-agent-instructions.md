@@ -4,7 +4,7 @@ A survey, 2026-12-02, of the instructions Claude and Codex read on Sean's deskto
 company's build of Agentic Works installed. For each one: where it is, who put it there, and where it should come
 from: Agentic Works, the company layer on top of it, or the user. The survey changed no code. The
 [recommendation](#recommendation) is my call; its first item is [designed](#design) with Sean, approved by him, and
-[built](#built) on branch works2, not yet merged or released.
+[built](#built) on branch works2, then merged and released in 1.1.33.
 
 | | |
 | --- | --- |
@@ -143,7 +143,7 @@ about its servers, its installer's folder and its repos. The user's own files ke
    already has. One skill: when the user says "this ticket" (or "this issue", "the epic"), "this page", or "the chat"
    (or "this conversation", "the thread") without naming one, read the part's file; change Jira or Confluence, or
    send in Teams, only when told. [Designed](#design) below, with PRs and commits added and any way of pointing at an
-   item, and [built](#built) on works2 (not merged or released; its acceptance round hasn't run). Where the build
+   item, and [built](#built) on works2 (released in 1.1.33; its acceptance round hasn't run). Where the build
    differs from the first design, the design was changed to the build.
    - *Why a skill.* The pass copies to Claude's skills folder and to Codex's, so Codex gets it too (gap 2). It comes
      with each release, so it doesn't go stale (gap 4), and the pass already tells its own copy from one the user has
@@ -510,7 +510,8 @@ Recommendation 1 as designed above, built on branch works2 in eight commits for 
 whole-branch review's fixes (c5e8533, 922fccb, 386e70d, 2e768e5, f8b238a, 4c9d650 and a6a3e7c); the plan's last
 commit is efb3687, as in [Decided in planning](#design-planning). It landed as
 [PR #5](https://github.com/agenticworks-cloud/agentic-works/pull/5) on 2026-12-02: merged into main here as 6001027,
-and squash-merged on GitHub as cfc3c66 at 16:13, which main here then merged (8ae67ef).
+and squash-merged on GitHub as cfc3c66 at 16:13, which main here then merged (8ae67ef). It was released in 1.1.33
+on 2026-12-02.
 Where the build and the design differed, the design above was changed to the build; the calls the build made are
 below. What the docs say is in the notes this build changed, so it is linked here, not repeated.
 
@@ -591,9 +592,8 @@ below. What the docs say is in the notes this build changed, so it is linked her
 
 **Still open**
 
-- **The acceptance round** ([Acceptance](#design-acceptance)) has not run. It needs a release installed in the test
+- **The acceptance round** ([Acceptance](#design-acceptance)) has not run. It needs 1.1.33 installed in the test
   home and runs on Sean's go; until it passes, his own lines stay in his `~/.claude/CLAUDE.md`.
-- **The release:** nothing is released; [note 101](101-agentic-works.md) says "merged, not yet released".
 - Recommendations 2, 3, 4 and 5 are not built.
 
 The [README](../../README.md) says what a user sees: the company file's `skills`, and the Design list.

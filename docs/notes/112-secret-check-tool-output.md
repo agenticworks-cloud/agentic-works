@@ -513,7 +513,7 @@ The proposal's acceptance, adjusted for what the tests found:
 
 ## Built
 
-On the branch `feat/secret-check-tool-output`, merged locally into main in 3470311; not yet released. The code is in
+On the branch `feat/secret-check-tool-output`, merged into main in 3470311 and released in 1.1.33. The code is in
 the Agents part (`parts/agents/src/`), with its tests in `parts/agents/test/`:
 
 - `secretCheck.js`: the "Secret assignment" rule with the new names and the code skips, in linear time.

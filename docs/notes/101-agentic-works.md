@@ -1237,7 +1237,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Checked:* from Claude Code 2.1.332's icon the splash has 12 rays, and in headless Chromium it breathes without a
     seam, as an image and as a CSS background (as VS Code shows a tab's icon), the two in step; it looks as mockup A
     did. Not yet seen on a VS Code tab.
-- **The working line moves as its tab does, and its topic has no label — Built (works, not yet released)**
+- **The working line moves as its tab does, and its topic has no label — Built (1.1.33)**
   *(Sean, 2026-12-02: "atm, after the spinner above the composer, the topic, it shows new topic:. do not show the new
   topic: and the spinner, replace with the animated claude or [company's] icons", then "atm, the topic is not merge,
   it's remove new topic:")*. While a turn runs, the working line above the message box starts with what the tab's
@@ -1502,8 +1502,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
   part's `perch.openItemChat`.
-- **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 built and merged (PR #5), not yet
-  released**
+- **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 Built (1.1.33)**
   *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note 113](113-agent-instructions.md)
   lists what Claude and Codex read on Sean's desktop, who put each one there, and whether Agentic Works, the company
   layer or the user should ship it. In short: the Jira and Confluence lines in `~/.claude/CLAUDE.md` and the
@@ -1512,8 +1511,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   recommendation: Agentic Works ships the three lines as a skill of its own, through its skills pass, so Claude and
   Codex both get them. Its design, with PRs and commits too, is agreed with Sean in what it's for, what it covers, how
   the agent behaves and what switching a part off does (it deletes the part's copies). Sean approved it, with
-  uninstalling removing the skill and the copies too. It is built and merged into main (PR #5), not yet released, with
-  its acceptance round still to run; see [note 113](113-agent-instructions.md#built).
+  uninstalling removing the skill and the copies too. It is built (PR #5) and released in 1.1.33, with its
+  acceptance round still to run; see [note 113](113-agent-instructions.md#built).
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

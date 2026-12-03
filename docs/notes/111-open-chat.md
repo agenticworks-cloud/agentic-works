@@ -64,7 +64,7 @@ Each item view gets a footer: one thin line at the bottom, in the description co
 right *(Sean)*. It is pinned to the bottom of the tab (CSS `position: sticky`, opaque), so it shows without scrolling
 to the end, and has no rule above it *(Sean)*; in Teams it was at the bottom already, under the composer. On hover,
 **Ask** says what a click does *(Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have
-tooltip"; added after 1.1.32, not yet released)*: "Open this ticket's Claude chat and ask for the latest", with page,
+tooltip"; added in 1.1.33)*: "Open this ticket's Claude chat and ask for the latest", with page,
 conversation (a Teams chat), channel or PR in place of ticket, and "Open this commit's Claude chat and ask what it
 changes" for a commit, as its prompt asks *(my call on the wording)*. It is the same in all five views. None of them
 had a footer before, so it is new in each:
