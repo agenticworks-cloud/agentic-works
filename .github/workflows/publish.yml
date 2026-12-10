@@ -1,0 +1,74 @@
+# Publish: puts what the private repo's main has merged, and the review has passed, into the public repo, one public
+# commit for each merge, under the merge's PR title, with its tags and releases. It writes to the public repo,
+# agenticworks-cloud/agentic-works, with a token of the GitHub App "Agentic Works Publisher", made in its own step for
+# that repo alone; this repo it only reads. It runs when a Security review run completes, on a push to main, and by hand.
+#
+# The four inputs of a run by hand are Sean's alone: agents run as him on GitHub, so nothing can tell their runs from
+# his, and each input's description says so where an agent looks before running one.
+#
+# How it works and why: docs/notes/119-going-public.md, "Publishing" and "The App".
+name: Publish
+
+on:
+  workflow_run:
+    workflows: [Security review]
+    types: [completed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      allow: { type: string, required: false, default: '',
+        description: 'For Sean alone, once he has read them: the numbers of the PRs whose merges may go out though their review didn''t pass, as "12 15".' }
+      first: { type: boolean, default: false,
+        description: 'For Sean alone: the first publish into the empty public repo, once Check main has read every file.' }
+      checked: { type: boolean, default: false,
+        description: 'For Sean alone, with first: he has dealt with each thing Check main found.' }
+      as-one-commit: { type: boolean, default: false,
+        description: 'For Sean alone: everything new as one commit, "Update", for a merge that must never appear on its own.' }
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ github.event_name == 'workflow_dispatch' && 'by-hand' || 'auto' }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: publish
+    permissions:
+      contents: read
+      statuses: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The App's token, for the public repo alone
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PUBLISH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PUBLISH_APP_KEY }}
+          owner: agenticworks-cloud
+          repositories: agentic-works
+          permission-contents: write
+          permission-workflows: write
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PUBLIC_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          PUBLIC_REPO: agenticworks-cloud/agentic-works
+          ALLOW: ${{ inputs.allow }}
+          FIRST: ${{ inputs.first }}
+          CHECKED: ${{ inputs.checked }}
+          AS_ONE_COMMIT: ${{ inputs.as-one-commit }}
+        run: node .github/publish/publish.js

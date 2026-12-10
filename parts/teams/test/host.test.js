@@ -1,0 +1,3118 @@
+'use strict';
+// The extension host against a fake vscode, a fake Graph and a throwaway token file and ~/.chirp. No network.
+const test = require('node:test'); const assert = require('node:assert');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { install, memento, secrets } = require('./vscodeStub');
+const { shortId, stamp } = require('../src/mirror');
+const { ui } = install();
+const ext = require('../src/extension');
+
+const ME = { id: 'me', displayName: 'Sean Ahn' };
+const READ = '2026-11-17T10:00:00Z';
+const mem = (userId, displayName) => ({ userId, displayName });
+const msg = (id, from, at, html, extra) => Object.assign({ id, messageType: 'message', createdDateTime: at, from: { user: { id: from, displayName: from === 'me' ? 'Sean Ahn' : 'Ben Carter' } }, body: { content: html || 'x' } }, extra);
+function chat(id, o) { return Object.assign({ id, chatType: 'group', topic: 'Chat ' + id, members: [mem('me', 'Sean Ahn'), mem('b', 'Ben Carter')], viewpoint: { lastMessageReadDateTime: READ }, lastMessagePreview: msg('p-' + id, 'b', '2026-11-17T09:00:00Z') }, o); }
+
+const JWT = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
+const MY_TOKEN = JWT({ appid: 'cid', oid: 'me', tid: 'tid', upn: 'sean@example.com', name: 'Sean Ahn' });
+/** Microsoft's sign-in endpoints: a device code, then tokens (or what world.loginAnswers says, in order). */
+function login(world, url, init, calls) {
+  const body = new URLSearchParams(String(init.body));
+  calls.push({ method: 'POST', path: 'login:' + url.split('/').pop(), url, body: init.body, scope: body.get('scope'), clientId: body.get('client_id') });
+  const ok = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+  if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: world.userCode || 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
+  const a = (world.loginAnswers || []).shift();
+  if (a) return ok(a.body, a.status || 400);
+  return ok({ access_token: world.loginToken || MY_TOKEN, refresh_token: 'r', expires_in: 3600, scope: body.get('scope') || '' });
+}
+
+/** A fake Graph: routes by path; `world` is changed by the tests. Records every request. */
+function graph(world) {
+  const calls = [];
+  const bodies = new WeakMap();   // a deleted message's body, until undo puts it back
+  /** The world's message at a Graph path: a chat message (also under Sean's user, whose id here is 'me'), a post or a reply. */
+  const messageAt = (p) => {
+    let m = /^(?:\/users\/me)?\/chats\/([^/]+)\/messages\/([^/]+)$/.exec(p);
+    if (m) return (world.messages[m[1]] || []).find((x) => x.id === m[2]);
+    m = /^\/teams\/[^/]+\/channels\/([^/]+)\/messages\/([^/]+)(?:\/replies\/([^/]+))?$/.exec(p);
+    const post = m && ((world.posts || {})[m[1]] || []).find((x) => x.id === m[2]);
+    return m && m[3] ? post && (post.replies || []).find((x) => x.id === m[3]) : post;
+  };
+  /** A page of a newest-first list, `top` long from `skip`, with Graph's link to the next page when there is more. */
+  const page = (all, path, top, skip) => Object.assign({ value: all.slice(skip, skip + top) },
+    skip + top < all.length ? { '@odata.nextLink': `https://graph.microsoft.com/v1.0${path}&$skip=${skip + top}` } : {});
+  const fetch = async (url, init) => {
+    if (String(url).startsWith('https://login.microsoftonline.com/')) return login(world, url, init, calls);
+    const u = new URL(url);
+    const auth = (init.headers || {}).Authorization;
+    // SharePoint's pre-authenticated downloads and thumbnails: world.blobs, by URL
+    if (u.host !== 'graph.microsoft.com') {
+      calls.push({ method: init.method, url: String(url), auth });
+      const b = (world.blobs || {})[String(url)];
+      return b ? new Response(b.buf, { status: 200, headers: { 'content-type': b.type } }) : new Response('{}', { status: 404 });
+    }
+    const p = decodeURIComponent(u.pathname.replace('/v1.0', '')) + u.search;
+    calls.push({ method: init.method, path: p, body: init.body, auth });
+    const ok = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (world.fail) { const r = await world.fail(p, init); if (r) return r; }
+    if (world.gate && /hostedContents|^\/shares\//.test(p)) await world.gate(p);
+    // pasted images: world.hosted, by path; a number is a refusal
+    if (/\/hostedContents\/[^/]+\/\$value$/.test(p)) {
+      const x = (world.hosted || {})[p];
+      if (typeof x === 'number' || !x) return new Response('{}', { status: x || 404 });
+      return new Response(x.buf, { status: 200, headers: { 'content-type': x.type } });
+    }
+    // attached files through the shares API: world.shares, by the link in the sharing id; status: a refusal
+    let s = /^\/shares\/u!([^/]+)\/driveItem(\/thumbnails|\/content)?$/.exec(p);
+    if (s) {
+      const link = Buffer.from(s[1], 'base64url').toString();
+      const f = (world.shares || {})[link];
+      if (!f || f.status) return new Response('{}', { status: (f && f.status) || 404 });
+      if (!s[2]) return ok(f.item);
+      if (s[2] === '/thumbnails') return ok({ value: f.thumb ? [{ large: { url: f.thumb } }] : [] });
+      const dl = 'https://acme-my.sharepoint.com/dl/' + encodeURIComponent(link);
+      world.blobs = Object.assign(world.blobs || {}, { [dl]: { buf: f.content, type: (f.item.file || {}).mimeType || 'application/octet-stream' } });
+      return new Response(null, { status: 302, headers: { location: dl } });
+    }
+    if (p === '/me') return ok(ME);
+    if (p.startsWith('/me/chats')) return ok({ value: world.chats });
+    let m = /^\/chats\/([^/]+)\/messages\?\$top=(\d+)(?:&\$skip=(\d+))?/.exec(p);
+    if (m) return ok(page(world.messages[m[1]] || [], `/chats/${encodeURIComponent(m[1])}/messages?$top=${m[2]}`, Number(m[2]), Number(m[3] || 0)));
+    if (/\/(set|unset)Reaction$/.test(p) && init.method === 'POST') return new Response(null, { status: 204 });
+    if (/markChatReadForUser$/.test(p)) { world.marked.push(p.split('/')[2]); return new Response(null, { status: 204 }); }
+    m = /^\/chats\/([^/]+)\/messages\/replyWithQuote$/.exec(p);
+    if (m && init.method === 'POST') {
+      const req = JSON.parse(init.body); const q = (world.messages[m[1]] || []).find((x) => x.id === req.messageIds[0]);
+      const ref = { messageId: q.id, messagePreview: q.body.content, messageSender: { user: q.from.user } };
+      const sent = msg('s' + calls.length, 'me', new Date().toISOString(), `<attachment id="${q.id}"></attachment>` + req.replyMessage.body.content,
+        { attachments: [{ id: q.id, contentType: 'messageReference', content: JSON.stringify(ref) }] });
+      world.messages[m[1]].unshift(sent);
+      return ok(sent);
+    }
+    m = /^\/chats\/([^/]+)\/messages$/.exec(p);
+    if (m && init.method === 'POST') { const body = JSON.parse(init.body).body.content; const sent = msg('s' + calls.length, 'me', new Date().toISOString(), body); (world.messages[m[1]] = world.messages[m[1]] || []).unshift(sent); return ok(sent); }
+    if (p === '/me/joinedTeams') return ok({ value: world.teams || [] });
+    if (p.startsWith('/users?')) return ok({ value: world.people || [] });
+    if (p === '/chats' && init.method === 'POST') { world.started = JSON.parse(init.body); return ok({ id: world.newChatId || '19:new@unq.gbl.spaces' }); }
+    if (p === '/search/query') return ok({ value: [{ hitsContainers: [{ hits: world.search || [] }] }] });
+    // one post, as Graph answers it: without its replies, and 404 for one it doesn't have
+    m = /^\/teams\/([^/]+)\/channels\/([^/]+)\/messages\/([^/?]+)$/.exec(p);
+    if (m) { const x = ((world.posts || {})[m[2]] || []).find((y) => y.id === m[3]); if (!x) return new Response('{}', { status: 404 }); const post = Object.assign({}, x); delete post.replies; return ok(post); }
+    m = /^\/teams\/([^/]+)\/channels\/([^/]+)\/messages(?:\/([^/]+)\/replies)?$/.exec(p);
+    if (m && init.method === 'POST') {
+      const sent = msg('s' + calls.length, 'me', new Date().toISOString(), JSON.parse(init.body).body.content, Object.assign(m[3] ? { replyToId: m[3] } : { replies: [] }, JSON.parse(init.body).attachments ? { attachments: JSON.parse(init.body).attachments } : {}));
+      const posts = world.posts[m[2]];
+      if (m[3]) posts.find((x) => x.id === m[3]).replies.unshift(sent); else posts.unshift(sent);
+      return ok(sent);
+    }
+    m = /^\/teams\/([^/]+)\/channels\/([^/]+)\/messages\?\$top=(\d+)&\$expand=replies(?:&\$skip=(\d+))?$/.exec(p);
+    if (m) return ok(page((world.posts || {})[m[2]] || [], `/teams/${encodeURIComponent(m[1])}/channels/${encodeURIComponent(m[2])}/messages?$top=${m[3]}&$expand=replies`, Number(m[3]), Number(m[4] || 0)));
+    m = /^\/teams\/([^/]+)\/channels$/.exec(p);
+    if (m) return ok({ value: (world.channels || {})[m[1]] || [] });
+    // soft delete and its undo, on a chat message, a post or a reply: a deleted message's body is empty until undo
+    m = /^(.*)\/(softDelete|undoSoftDelete)$/.exec(p);
+    if (m && init.method === 'POST') {
+      const x = messageAt(m[1]);
+      if (!x) return new Response('{}', { status: 404 });
+      if (m[2] === 'undoSoftDelete') { if (bodies.has(x)) x.body = bodies.get(x); delete x.deletedDateTime; }
+      else { if (!x.deletedDateTime) bodies.set(x, x.body); x.deletedDateTime = new Date().toISOString(); x.body = { contentType: 'html', content: '' }; }
+      return new Response(null, { status: 204 });
+    }
+    // one chat message; one reply, which Graph answers 404 while it is deleted (seen live)
+    if (init.method === 'GET' && /^\/chats\/[^/]+\/messages\/[^/]+$/.test(p)) { const x = messageAt(p); return x ? ok(x) : new Response('{}', { status: 404 }); }
+    if (init.method === 'GET' && /^\/teams\/[^/]+\/channels\/[^/]+\/messages\/[^/]+\/replies\/[^/]+$/.test(p)) { const x = messageAt(p); return x && !x.deletedDateTime ? ok(x) : new Response('{}', { status: 404 }); }
+    return new Response('{}', { status: 404 });
+  };
+  fetch.calls = calls;
+  return fetch;
+}
+
+function start(world, o = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-host-'));
+  const tokenFile = path.join(dir, 'token.json');
+  if (!o.noToken) fs.writeFileSync(tokenFile, JSON.stringify({ access_token: o.accessToken || 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  world.marked = world.marked || []; world.messages = world.messages || {};
+  const fetch = graph(world);
+  const watched = [];
+  const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: o.memento || memento(), workspaceState: o.workspaceState || memento(), subscriptions: [] };
+  if (o.services) context.services = o.services;
+  // the 0.1.x tests run under the token-file method; o.method picks another, with no token file configured
+  ui.config['teams.signIn.method'] = o.method || 'auto';
+  ui.config['teams.signIn.tokenFile'] = o.method && o.method !== 'tokenFile' ? '' : tokenFile;
+  ui.config['teams.agentFiles'] = true;
+  ui.config['teams.signIn.clientId'] = o.clientId || '';
+  ui.config['teams.signIn.tenant'] = o.tenant || '';
+  const sec = o.secrets || secrets();
+  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, chatEveryMs: o.chatEveryMs });
+  const h = { api, fetch, dir, context, watched, world, secrets: sec };
+  running.push(h);
+  return h;
+}
+const running = [];
+// a failed assertion must not leave pollers or tabs behind
+test.afterEach(() => { for (const p of ui.panels) p.dispose(); for (const h of running.splice(0)) h.api.dispose(); });
+const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const lastState = (view) => view.webview.posted.filter((m) => m.type === 'state').at(-1);
+
+test('badge counts unread chats plus flagged', async () => {
+  ui.focused = true;
+  const world = { chats: [
+    chat('a', { lastMessagePreview: msg('pa', 'b', '2026-11-17T11:00:00Z') }),
+    chat('b', { lastMessagePreview: msg('pb', 'b', '2026-11-17T12:00:00Z') }),
+    chat('c'),
+  ], messages: {
+    a: [msg('pa', 'b', '2026-11-17T11:00:00Z', 'hi Sean', { mentions: [{ mentioned: { user: { id: 'me' } } }] }), msg('a0', 'b', '2026-11-17T09:00:00Z')],
+    b: [msg('pb', 'b', '2026-11-17T12:00:00Z'), msg('b1', 'b', '2026-11-17T11:30:00Z')],
+  } };
+  const h = start(world);
+  const view = ui.resolveSidebar();
+  await settle();
+  const s = lastState(view);
+  assert.deepStrictEqual(s.chats.map((r) => [r.id, r.unread, r.unreadCount, r.mention]), [['a', true, 1, true], ['b', true, null, false], ['c', false, null, false]]);
+  assert.deepStrictEqual(view.badge, { value: 1, tooltip: 'Mentions you: Chat a' }, 'only the unread chat that mentions Sean counts; plain unread chats do not');
+  assert.strictEqual(h.fetch.calls.filter((c) => c.path.startsWith('/chats/c/')).length, 0, 'read chats are not fetched');
+  await h.api.refresh();
+  assert.strictEqual(h.fetch.calls.filter((c) => c.path.startsWith('/chats/a/messages')).length, 1, 'unchanged chats are not fetched again');
+  h.api.dispose();
+});
+
+test('a mention flag clears when the chat is read elsewhere', async () => {
+  const world = { chats: [chat('a', { lastMessagePreview: msg('pa', 'b', '2026-11-17T11:00:00Z') })], messages: { a: [msg('pa', 'b', '2026-11-17T11:00:00Z', 'x', { mentions: [{ mentioned: { user: { id: 'me' } } }] })] } };
+  const h = start(world);
+  const view = ui.resolveSidebar();
+  await settle();
+  assert.strictEqual(lastState(view).chats[0].mention, true);
+  world.chats = [chat('a', { lastMessagePreview: msg('pa', 'b', '2026-11-17T11:00:00Z'), viewpoint: { lastMessageReadDateTime: '2026-11-17T11:05:00Z' } })];
+  await h.api.refresh();
+  assert.strictEqual(lastState(view).chats[0].mention, false);
+  assert.deepStrictEqual(view.badge, { value: 0, tooltip: '' }, 'cleared with a 0, which VS Code hides; undefined may leave the old badge up');
+  h.api.dispose();
+});
+
+test('sign-in needed stops polling and shows the message', async () => {
+  const world = { chats: [] };
+  const h = start(world, { noToken: true });
+  const view = ui.resolveSidebar();
+  await settle();
+  assert.deepStrictEqual(lastState(view).status, { kind: 'signin', text: `Sign in with the tool that keeps ${path.join(h.dir, 'token.json')}` });
+  assert.strictEqual(h.fetch.calls.length, 0);
+  assert.strictEqual(h.watched.length, 1, 'watches the token file');
+  fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  h.watched[0]();
+  await settle();
+  assert.strictEqual(lastState(view).status, null);
+  assert.ok(h.fetch.calls.some((c) => c.path.startsWith('/me/chats')), 'polling resumed');
+  h.api.dispose();
+});
+
+test('offline shows a note and keeps going', async () => {
+  const world = { chats: [], fail: () => { throw new TypeError('fetch failed'); } };
+  const h = start(world);
+  const view = ui.resolveSidebar();
+  await settle();
+  assert.deepStrictEqual(lastState(view).status, { kind: 'offline', text: 'Offline, retrying' });
+  delete world.fail;
+  await h.api.refresh();
+  assert.strictEqual(lastState(view).status, null);
+  h.api.dispose();
+});
+
+// ---- chat tabs (Task 9)
+const PLAT = '19:7e2a91f04b6d4e8fa1b5d9e0f6a2b4d8@thread.v2';
+function chatWorld() {
+  return { chats: [chat(PLAT, { topic: 'Design Team Chat', lastMessagePreview: msg('m2', 'b', '2026-11-17T11:00:00Z') })], messages: { [PLAT]: [msg('m2', 'b', '2026-11-17T11:00:00Z', 'newer'), msg('m1', 'me', '2026-11-17T09:00:00Z', 'older')] } };
+}
+async function openTab(h, id) {
+  ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id } });
+  const panel = ui.panels.at(-1);
+  panel.webview._receive({ type: 'ready' });
+  await settle();
+  return panel;
+}
+
+test('open twice focuses one tab', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: PLAT } });
+  assert.strictEqual(ui.panels.length, 1);
+  assert.strictEqual(panel.revealed, 1);
+  assert.strictEqual(panel.viewType, 'chirp.conversation');
+  assert.strictEqual(panel.title, 'Design Team Chat');
+  const init = panel.webview.posted.find((x) => x.type === 'init');
+  assert.deepStrictEqual(init.ref, { kind: 'chat', id: PLAT, name: 'Design Team Chat' }, 'the name rides along, for a title after reload');
+  const msgs = panel.webview.posted.find((x) => x.type === 'messages');
+  assert.deepStrictEqual(msgs.messages.map((x) => [x.id, x.mine, x.from]), [['m1', true, 'Sean Ahn'], ['m2', false, 'Ben Carter']]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('opening another conversation closes the previous one when there is no unsent text', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(twoChats()); ui.resolveSidebar(); await settle();
+  const a = await openTab(h, PLAT);
+  const b = await openTab(h, OTHER);
+  assert.ok(a.disposed, 'the first tab closed');
+  assert.ok(!b.disposed, 'the second tab stays');
+  b.dispose(); h.api.dispose();
+});
+
+test('a conversation with unsent text is kept when another opens', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(twoChats()); ui.resolveSidebar(); await settle();
+  const a = await openTab(h, PLAT);
+  a.webview._receive({ type: 'dirty', on: true });
+  const b = await openTab(h, OTHER);
+  assert.ok(!a.disposed, 'the drafting tab stays');
+  assert.ok(!b.disposed);
+  a.dispose(); b.dispose(); h.api.dispose();
+});
+
+test('a tab the serializer restores does not close the others', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(twoChats()); ui.resolveSidebar(); await settle();
+  const a = await openTab(h, PLAT);
+  const back = require('vscode').window.createWebviewPanel('chirp.conversation', 'Ops Chat', 1, {});
+  await ui.serializer.deserializeWebviewPanel(back, { ref: { kind: 'chat', id: OTHER } });
+  await settle();
+  assert.ok(!a.disposed, 'restore does not sweep open tabs');
+  assert.ok(!back.disposed);
+  a.dispose(); back.dispose(); h.api.dispose();
+});
+
+test('opening writes the mirror and current.teams', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.startsWith('# Teams chat: Design Team Chat\n# chat id: ' + PLAT));
+  assert.ok(text.indexOf('older') < text.indexOf('newer'));
+  const cur = fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  assert.match(cur, /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m, 'with its time line');
+  assert.strictEqual(cur.replace(/^# Brought to the front: .*\n/m, ''), text);
+  assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), file);
+  ui.panels.at(-1).dispose(); h.api.dispose();
+});
+
+test('opening clears the chat mention', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const world = chatWorld(); world.messages[PLAT][0].mentions = [{ mentioned: { user: { id: 'me' } } }];
+  const h = start(world); ui.resolveSidebar(); await settle();
+  assert.strictEqual(lastState(ui.view).chats[0].mention, true);
+  await openTab(h, PLAT);
+  assert.strictEqual(lastState(ui.view).chats[0].mention, false);
+  ui.panels.at(-1).dispose(); h.api.dispose();
+});
+
+test('no read mark when unfocused or hidden', async () => {
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual(h.world.marked, [], 'window not focused');
+  panel._setView(false, false);
+  ui.setFocus(true); await settle();
+  assert.deepStrictEqual(h.world.marked, [], 'focused, but the tab is hidden');
+  panel._setView(true, true); await settle();
+  assert.deepStrictEqual(h.world.marked, [PLAT], 'visible and focused');
+  assert.strictEqual(lastState(ui.view).chats[0].unread, false, 'the sidebar un-bolds at once');
+  panel.dispose(); h.api.dispose();
+});
+
+test('read mark when visible and focused, once per new message batch', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual(h.world.marked, [PLAT]);
+  const conv = h.api.conversations;
+  await conv.poll('chat:' + PLAT);
+  assert.deepStrictEqual(h.world.marked, [PLAT], 'nothing new, no second mark');
+  h.world.messages[PLAT].unshift(msg('m3', 'b', '2026-11-17T12:00:00Z', 'newest'));
+  await conv.poll('chat:' + PLAT);
+  assert.deepStrictEqual(h.world.marked, [PLAT, PLAT]);
+  const appended = panel.webview.posted.filter((x) => x.type === 'messages').at(-1);
+  assert.deepStrictEqual(appended.messages.map((x) => x.id), ['m3']);
+  assert.ok(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8').includes('newest'), 'the files follow');
+  h.world.messages[PLAT].unshift(msg('m4', 'me', '2026-11-17T12:05:00Z', 'mine'));
+  await conv.poll('chat:' + PLAT);
+  assert.deepStrictEqual(h.world.marked, [PLAT, PLAT], 'own message: nothing to mark');
+  panel.dispose(); h.api.dispose();
+});
+
+test('activeConversationFile is null after the tab closes and while hidden', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.ok(await ui.commands['chirp.activeConversationFile']());
+  panel._setView(false, false);
+  assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), null);
+  panel._setView(true, false);
+  assert.ok(await ui.commands['chirp.activeConversationFile'](), 'visible beside a perch tab still counts');
+  panel.dispose();
+  assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), null);
+  h.api.dispose();
+});
+
+// a tab's links are VS Code's to open (2026-12-05): the host opens none the page names, https or not
+test('the host opens no link the page names', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.opened.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'link', url: 'https://example.com/a' });
+  panel.webview._receive({ type: 'link', url: 'file:///etc/passwd' });
+  panel.webview._receive({ type: 'link', url: 'command:workbench.action.quit' });
+  panel.webview._receive({ type: 'opening', attachment: 'a.pdf', url: 'https://example.com/a.pdf' });
+  await settle();
+  assert.deepStrictEqual(ui.opened, []);
+  panel.dispose(); h.api.dispose();
+});
+
+test('a tab restored after reload loads its chat', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = ui.window ? null : require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
+  await ui.serializer.deserializeWebviewPanel(panel, { ref: { kind: 'chat', id: PLAT } });
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(panel.webview.posted.some((x) => x.type === 'messages'));
+  panel.dispose(); h.api.dispose();
+});
+
+// Agentic Works switches chirp off (confirmStop, then deactivate) and on again (activate) in the same window
+const OTHER = '19:0b5c3d7e9f1a2b4c6d8e0f1a3b5c7d9e@thread.v2';
+function twoChats() {
+  const w = chatWorld();
+  w.chats.push(chat(OTHER, { topic: 'Ops Chat', lastMessagePreview: msg('o1', 'b', '2026-11-17T10:00:00Z') }));
+  w.messages[OTHER] = [msg('o1', 'b', '2026-11-17T10:00:00Z', 'hi')];
+  return w;
+}
+const openRefs = () => ui.panels.filter((p) => !p.disposed).map((p) => p.webview.posted.find((x) => x.type === 'init')).map((i) => i && i.ref.id);
+
+test('tabs come back after off/on', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const ws = memento();
+  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  // a draft in the first, so one-tab-per-kind keeps it when the second opens (it sweeps only clean tabs)
+  (await openTab(h, PLAT)).webview._receive({ type: 'dirty', on: true });
+  await openTab(h, OTHER);
+  assert.strictEqual(await ext.confirmStop(), true, 'chirp never says no');
+  ext.deactivate();
+  assert.ok(ui.panels.every((p) => p.disposed), 'its tabs close with it');
+
+  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar();
+  for (const p of ui.panels.filter((q) => !q.disposed)) p.webview._receive({ type: 'ready' });
+  await settle(60);
+  assert.deepStrictEqual(openRefs(), [PLAT, OTHER], 'the same two, at once and once');
+  assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed).map((p) => p.title), ['Design Team Chat', 'Ops Chat']);
+  h2.api.dispose();
+});
+
+test('switched off, current.teams goes, and stays gone; a window closing keeps it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT); await openTab(h, OTHER);
+  const cur = path.join(h.dir, '.chirp', 'current.teams');
+  assert.ok(fs.existsSync(cur));
+  assert.strictEqual(await ext.confirmStop(), true);
+  ext.deactivate();
+  await settle(60);
+  assert.ok(ui.panels.every((p) => p.disposed));
+  assert.strictEqual(fs.existsSync(cur), false, 'no tab brought another to the front afterwards');
+
+  ui.panels.length = 0;
+  const h2 = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h2, PLAT);
+  const keep = path.join(h2.dir, '.chirp', 'current.teams');
+  ext.deactivate();                                    // the window closing
+  for (const p of ui.panels) p.dispose();
+  await settle(60);
+  assert.ok(fs.existsSync(keep), 'a window closing keeps it');
+});
+
+test('a tab closed by the user is not reopened; the window closing keeps them', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const ws = memento();
+  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  const a = await openTab(h, PLAT);
+  a.webview._receive({ type: 'dirty', on: true });   // a draft keeps it open until the user closes it, not swept by OTHER
+  await openTab(h, OTHER);
+  a.dispose();
+  ext.deactivate();                                    // no confirmStop: the window closing, which leaves the tabs to VS Code
+  assert.strictEqual(ui.panels.filter((p) => !p.disposed).length, 1, 'the tab stays, for VS Code to restore');
+  for (const p of ui.panels) p.dispose();              // and VS Code closes it with the window
+
+  ui.panels.length = 0;
+  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar();
+  // VS Code restores it after the reload: it is not opened a second time
+  const back = require('vscode').window.createWebviewPanel('chirp.conversation', 'Ops Chat', 1, {});
+  await ui.serializer.deserializeWebviewPanel(back, { ref: { kind: 'chat', id: OTHER } });
+  await settle(60);
+  assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed), [back], 'only the restored one');
+  h2.api.dispose();
+});
+
+test('off at startup: a tab Agentic Works closed comes back when chirp starts', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const ws = memento();
+  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes
+  // the next window: chirp is off, and Agentic Works' serializer closes the tab VS Code restores
+  ui.panels.length = 0;
+  require('vscode').window.createWebviewPanel('chirp.conversation', 'Design Team Chat', 1, {}).dispose();
+  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar();
+  assert.strictEqual(ui.panels.filter((p) => !p.disposed).length, 0, 'not at once: VS Code may still bring it back');
+  await settle(60);
+  for (const p of ui.panels.filter((q) => !q.disposed)) p.webview._receive({ type: 'ready' });
+  await settle();
+  assert.deepStrictEqual(openRefs(), [PLAT], 'opened after the wait');
+  const again = require('vscode').window.createWebviewPanel('chirp.conversation', 'Design Team Chat', 1, {});
+  await ui.serializer.deserializeWebviewPanel(again, { ref: { kind: 'chat', id: PLAT } });
+  assert.strictEqual(again.disposed, true, 'a late restore of the same chat is closed, not a second tab');
+  h2.api.dispose();
+});
+
+// After a reload VS Code brings a tab back only as it is shown: one behind another sits in the tab groups with no page
+test('a reload with a tab not yet shown: no second tab, even after its title changed', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+  const ws = memento();
+  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 });
+  // restored before the chat list loads: titled 'Teams chat' at first, then the chat's name
+  const first = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
+  await ui.serializer.deserializeWebviewPanel(first, { ref: { kind: 'chat', id: PLAT } });
+  assert.strictEqual(first.title, 'Teams chat');
+  ui.resolveSidebar(); first.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(first.title, 'Design Team Chat');
+  ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes
+
+  ui.panels.length = 0;
+  const waiting = ui.openTab({ label: 'Design Team Chat', viewType: 'chirp.conversation' });
+  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar();
+  await settle(60);
+  assert.strictEqual(ui.panels.length, 0, 'its tab is there, waiting to be shown');
+
+  ui.closeTab(waiting);                                // the user closes it without ever showing it
+  ext.deactivate();
+  start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar();
+  await settle(60);
+  assert.strictEqual(ui.panels.length, 0, 'and it is gone for good');
+  void h; void h2;
+});
+
+test('a closed tab does not poll again after sign-in comes back', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const base = h.api.pollers.length;
+  const panel = await openTab(h, PLAT);
+  assert.strictEqual(h.api.pollers.length, base + 1, 'the tab has a poller');
+  panel.dispose();
+  assert.strictEqual(h.api.pollers.length, base, 'the tab\'s poller is gone with it');
+  fs.unlinkSync(path.join(h.dir, 'token.json'));
+  await h.api.refresh();
+  fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  const before = h.fetch.calls.length;
+  h.watched.at(-1)(); await settle();
+  const after = h.fetch.calls.slice(before).map((c) => c.path);
+  assert.ok(after.some((p) => p.startsWith('/me/chats')));
+  assert.ok(!after.some((p) => p.startsWith('/chats/')), 'no poll for the closed tab: ' + after.join(' '));
+});
+
+// ---- sending from chat tabs (Task 10)
+test('sent message is not duplicated by the next poll', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').canSend, true);
+  panel.webview._receive({ type: 'send', text: 'hello & bye', pendingId: 'p1' }); await settle();
+  const post = h.fetch.calls.find((c) => c.method === 'POST' && c.path.endsWith('/messages'));
+  assert.deepStrictEqual(JSON.parse(post.body), { body: { contentType: 'html', content: 'hello &amp; bye' } });
+  const sent = panel.webview.posted.find((x) => x.type === 'sent');
+  assert.strictEqual(sent.pendingId, 'p1');
+  assert.strictEqual(sent.message.mine, true);
+  const before = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.ok(!panel.webview.posted.slice(before).some((x) => x.type === 'messages' && x.messages.some((y) => y.id === sent.message.id)));
+  assert.ok(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8').includes('hello & bye'), 'the file has it');
+});
+
+test('a refused send reports failure', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  h.world.fail = (p, init) => (init.method === 'POST' && p.endsWith('/messages') ? new Response(JSON.stringify({ error: { code: 'BadRequest', message: 'nope' } }), { status: 400 }) : undefined);
+  panel.webview._receive({ type: 'send', text: 'x', pendingId: 'p2' }); await settle();
+  const failed = panel.webview.posted.find((x) => x.type === 'failed');
+  assert.deepStrictEqual([failed.pendingId, failed.retryable], ['p2', true]);
+});
+
+// ---- reactions: the page asks, the host sets or unsets it in Teams, then sends the message back as it now is
+const reactions = (posted, id) => { const ms = posted.filter((x) => x.type === 'messages').flatMap((x) => x.messages); const m = ms.filter((x) => x.id === id).at(-1); return m && m.reactions; };
+const reactCalls = (h) => h.fetch.calls.filter((c) => /Reaction$/.test(c.path)).map((c) => [c.path, JSON.parse(c.body)]);
+
+test('a reaction on a chat message: set, then unset; the message comes back as it now is', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: true }); await settle();
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '🎉', count: 1, who: 'You', mine: true }]);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: false }); await settle();
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), []);
+  assert.deepStrictEqual(reactCalls(h), [[`/chats/${PLAT}/messages/m2/setReaction`, { reactionType: '🎉' }], [`/chats/${PLAT}/messages/m2/unsetReaction`, { reactionType: '🎉' }]]);
+  assert.ok(!panel.webview.posted.some((x) => x.type === 'reactFailed'));
+  panel.dispose(); h.api.dispose();
+});
+
+test('a removed reaction stays removed when Teams\' next answer is still the old one', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.messages[PLAT][0].reactions = [{ reactionType: '🎉', user: { user: { id: 'me' } } }, { reactionType: '👍', user: { user: { id: 'b' } } }];
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: false }); await settle();
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '👍', count: 1, who: 'Ben Carter', mine: false }]);
+  // Graph lags: the message comes back changed (Ben added one) but still with Sean's 🎉
+  w.messages[PLAT][0] = Object.assign({}, w.messages[PLAT][0], { lastModifiedDateTime: '2030-01-01T00:00:00Z', reactions: w.messages[PLAT][0].reactions.concat([{ reactionType: '❤️', user: { user: { id: 'b' } } }]) });
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2').map((r) => [r.emoji, r.mine]), [['👍', false], ['❤️', false]], 'no 🎉 back; Ben\'s new one shows');
+  // and a set one isn't taken away by an answer from before it
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '😆', on: true }); await settle();
+  w.messages[PLAT][0] = Object.assign({}, w.messages[PLAT][0], { lastModifiedDateTime: '2030-01-01T00:00:01Z' });
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2').map((r) => [r.emoji, r.mine]), [['👍', false], ['❤️', false], ['😆', true]]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('an old-style reaction of mine (like) shows as mine and is unset by its own name', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.messages[PLAT][0].reactions = [{ reactionType: 'like', user: { user: { id: 'me' } } }, { reactionType: 'like', user: { user: { id: 'b' } } }];
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '👍', count: 2, who: 'You, Ben Carter', mine: true }]);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '👍', on: false }); await settle();
+  assert.deepStrictEqual(reactCalls(h), [[`/chats/${PLAT}/messages/m2/unsetReaction`, { reactionType: 'like' }]]);
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '👍', count: 1, who: 'Ben Carter', mine: false }]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('a refused reaction says so and sends the message back unchanged, so the page puts it back', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  h.world.fail = (p) => (/setReaction$/.test(p) ? new Response(JSON.stringify({ error: { code: 'Forbidden', message: 'no' } }), { status: 403 }) : undefined);
+  const before = panel.webview.posted.length;
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '👍', on: true }); await settle();
+  const after = panel.webview.posted.slice(before);
+  const failed = after.find((x) => x.type === 'reactFailed');
+  assert.strictEqual(failed.id, 'm2'); assert.ok(failed.error.length > 0);
+  assert.deepStrictEqual(reactions(after, 'm2'), []);
+  panel.dispose(); h.api.dispose();
+});
+
+test('a reaction that is not an emoji, or on a message the tab does not have, goes nowhere', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  for (const emoji of ['', 'hello', '<b>', '👍'.repeat(20), 42]) panel.webview._receive({ type: 'react', id: 'm2', emoji, on: true });
+  panel.webview._receive({ type: 'react', id: 'nope', emoji: '👍', on: true }); await settle();
+  assert.deepStrictEqual(reactCalls(h), []);
+  panel.dispose(); h.api.dispose();
+});
+
+test('recent emoji and the skin tone are kept for every tab, and the page loads the emoji list', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const saved = memento();
+  const h = start(chatWorld(), { memento: saved }); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.match(panel.webview.html, /<script nonce="[^"]+" src="[^"]*emoji-data\.js"><\/script><script nonce="[^"]+" src="[^"]*conversation\.js">/);
+  assert.deepStrictEqual(panel.webview.posted.find((x) => x.type === 'init').emoji, { recent: [], tone: '' });
+  panel.webview._receive({ type: 'emojiPrefs', recent: ['🎉', '👍\u{1F3FD}', 'nope', '<b>'], tone: '\u{1F3FD}' }); await settle();
+  panel.webview._receive({ type: 'emojiPrefs', recent: ['🎉'], tone: 'x' }); await settle();   // a bad tone: nothing kept
+  panel.dispose();
+  const again = await openTab(h, PLAT);
+  assert.deepStrictEqual(again.webview.posted.find((x) => x.type === 'init').emoji, { recent: ['🎉', '👍\u{1F3FD}'], tone: '\u{1F3FD}' });
+  again.dispose(); h.api.dispose();
+});
+
+// ---- channels (Task 11)
+const TEAM = 'T1', CHAN = '19:Xq7TfGkL2mPz9RbW4nVhJ8sYd5KwA6uE1oNiBtF2xy0@thread.tacv2';
+function channelWorld() {
+  const w = chatWorld();
+  w.teams = [{ id: TEAM, displayName: 'Product Team' }];
+  w.channels = { [TEAM]: [{ id: CHAN, displayName: 'chirp-test' }] };
+  w.posts = { [CHAN]: [msg('p2', 'b', '2026-11-18T10:00:00Z', 'second', { replies: [] }), msg('p1', 'b', '2026-11-18T09:00:00Z', 'first', { subject: 'Hello', replies: [msg('r2', 'me', '2026-11-18T09:10:00Z', 'reply two'), msg('r1', 'b', '2026-11-18T09:05:00Z', 'reply one')] })] };
+  return w;
+}
+
+test('channel tab title and mirror path', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(view).teams, [{ id: TEAM, name: 'Product Team', channels: [{ id: CHAN, name: 'chirp-test', mention: false }] }]);
+  view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: CHAN } });
+  const panel = ui.panels.at(-1);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(panel.title, 'Product Team › chirp-test');
+  const init = panel.webview.posted.find((x) => x.type === 'init');
+  assert.deepStrictEqual([init.kind, init.ref.teamId, init.ref.id], ['channel', TEAM, CHAN]);
+  const msgs = panel.webview.posted.find((x) => x.type === 'messages');
+  assert.deepStrictEqual(msgs.messages.map((x) => [x.id, x.replies.map((r) => r.id)]), [['p1', ['r1', 'r2']], ['p2', []]]);
+  const file = path.join(h.dir, '.chirp', 'channels', `Product Team › chirp-test ${shortId(CHAN)}.teams`);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.startsWith('# Teams channel: Product Team › chirp-test\n# team id: T1\n'));
+  assert.ok(/  first\n    \[[^\]]+\] Ben Carter \(id r1\):\n      reply one/.test(text));
+  assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), file);
+  assert.deepStrictEqual(h.world.marked, [], 'channels are never marked read');
+  h.world.posts[CHAN][1].replies.unshift(msg('r3', 'b', '2026-11-18T09:20:00Z', 'reply three'));
+  await h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
+  const upd = panel.webview.posted.filter((x) => x.type === 'messages').at(-1);
+  assert.deepStrictEqual(upd.messages.map((x) => [x.id, x.replies.length]), [['p1', 3]], 'a post with a new reply is sent again');
+});
+
+// ---- posting in channels (Task 12)
+async function openChannel(h) {
+  ui.view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: CHAN } });
+  const panel = ui.panels.at(-1);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  return panel;
+}
+test('new post and reply targets', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').canSend, true);
+  panel.webview._receive({ type: 'send', text: 'a post', pendingId: 'p1' }); await settle();
+  panel.webview._receive({ type: 'send', text: 'a reply', pendingId: 'p2', target: { postId: 'p1' } }); await settle();
+  const posts = h.fetch.calls.filter((c) => c.method === 'POST' && c.path !== '/search/query').map((c) => c.path);
+  assert.deepStrictEqual(posts, [`/teams/${TEAM}/channels/${CHAN}/messages`, `/teams/${TEAM}/channels/${CHAN}/messages/p1/replies`]);
+  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'sent').map((x) => x.pendingId), ['p1', 'p2']);
+  const text = fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  assert.ok(/first\n[\s\S]*    \[[^\]]+\] Sean Ahn \(id [^)]+\):\n      a reply/.test(text), 'the reply is filed under its post');
+  assert.ok(text.includes('a post'));
+});
+
+test('reactions on a channel post and on a reply go to their own paths; the post comes back with its replies', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  panel.webview._receive({ type: 'react', id: 'p1', emoji: '❤️', on: true }); await settle();
+  panel.webview._receive({ type: 'react', id: 'r1', replyTo: 'p1', emoji: '😆', on: true }); await settle();
+  assert.deepStrictEqual(reactCalls(h).map((c) => c[0]), [`/teams/${TEAM}/channels/${CHAN}/messages/p1/setReaction`, `/teams/${TEAM}/channels/${CHAN}/messages/p1/replies/r1/setReaction`]);
+  const last = panel.webview.posted.filter((x) => x.type === 'messages').at(-1).messages.find((x) => x.id === 'p1');
+  assert.deepStrictEqual(last.reactions, [{ emoji: '❤️', count: 1, who: 'You', mine: true }]);
+  assert.deepStrictEqual(last.replies.find((x) => x.id === 'r1').reactions, [{ emoji: '😆', count: 1, who: 'You', mine: true }]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('a 403 makes the channel tab read-only', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  h.world.fail = (p, init) => (init.method === 'POST' ? new Response(JSON.stringify({ error: { code: 'Forbidden', message: 'no' } }), { status: 403 }) : undefined);
+  panel.webview._receive({ type: 'send', text: 'x', pendingId: 'p1' }); await settle();
+  assert.strictEqual(panel.webview.posted.find((x) => x.type === 'failed').forbidden, true);
+  delete h.world.fail;
+  const before = h.fetch.calls.length;
+  panel.webview._receive({ type: 'send', text: 'y', pendingId: 'p2' }); await settle();
+  assert.ok(!h.fetch.calls.slice(before).some((c) => c.method === 'POST' && c.path !== '/search/query'), 'no more posts from a read-only tab');
+});
+
+// ---- channel mentions (Task 13)
+test('a channel mention shows in the sidebar and clears when opened', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = channelWorld();
+  w.search = [{ resource: { id: 'p1', createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }];
+  w.posts[CHAN][1].mentions = [{ mentioned: { user: { id: 'me' } } }];
+  const h = start(w); const view = ui.resolveSidebar(); await settle(60);
+  assert.strictEqual(lastState(view).teams[0].channels[0].mention, true);
+  assert.deepStrictEqual(view.badge, { value: 1, tooltip: 'Mentions you: Product Team › chirp-test' }, 'the channel mention; the unread chat does not mention Sean');
+  await openChannel(h);
+  assert.strictEqual(lastState(view).teams[0].channels[0].mention, false);
+});
+
+// ---- deletions (found live: a message deleted in Teams stayed in the tab)
+test('a message deleted in Teams stays in the tab and the file, marked, with the sender chirp held', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  h.world.messages[PLAT][0] = Object.assign({}, h.world.messages[PLAT][0], { deletedDateTime: '2026-11-17T11:30:00Z', body: { content: '' }, from: null });
+  await h.api.conversations.poll('chat:' + PLAT);
+  const last = panel.webview.posted.filter((x) => x.type === 'messages').at(-1).messages;
+  assert.deepStrictEqual(last.map((x) => [x.id, x.deleted, x.from, x.html]), [['m2', true, 'Ben Carter', '']]);
+  assert.ok(!panel.webview.posted.some((x) => x.type === 'removed'));
+  assert.ok(/Ben Carter \(id m2\):\n  \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')));
+});
+
+test('opening a channel: sender-less deleted posts stay hidden unless a reply is still there', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = channelWorld();
+  w.posts[CHAN].push(msg('p0', 'b', '2026-11-18T08:00:00Z', '', { from: null, deletedDateTime: '2026-11-18T08:30:00Z', replies: [] }));
+  Object.assign(w.posts[CHAN][1], { from: null, deletedDateTime: '2026-11-18T09:30:00Z', body: { content: '' } });   // p1, its replies still there
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  const msgs = panel.webview.posted.find((x) => x.type === 'messages').messages;
+  assert.deepStrictEqual(msgs.map((x) => [x.id, x.deleted, x.from, x.replies.length]), [['p1', true, '', 2], ['p2', false, 'Ben Carter', 0]]);
+});
+
+test('the page gets a message\'s quote and whether it has a link', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.messages[PLAT][0] = msg('m2', 'b', '2026-11-17T11:00:00Z', '<attachment id="m1"></attachment><p>newer</p>', { webUrl: 'https://teams.microsoft.com/l/message/x/m2',
+    attachments: [{ id: 'm1', contentType: 'messageReference', content: JSON.stringify({ messageId: 'm1', messagePreview: 'older', messageSender: { user: { id: 'me', displayName: 'Sean Ahn' } } }) }] });
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const msgs = panel.webview.posted.find((x) => x.type === 'messages').messages;
+  assert.deepStrictEqual(msgs.map((x) => [x.id, x.link, x.quote && x.quote.from, x.quote && x.quote.text]), [['m1', false, null, null], ['m2', true, 'Sean Ahn', 'older']]);
+});
+
+// ---- More options: delete, undo, copy link
+const delCalls = (h) => h.fetch.calls.filter((c) => /(softDelete|undoSoftDelete)$/.test(c.path)).map((c) => [c.path, c.body]);
+const lastView = (panel, id) => panel.webview.posted.filter((x) => x.type === 'messages').flatMap((x) => x.messages).filter((x) => x.id === id).at(-1);
+const notes = (panel) => panel.webview.posted.filter((x) => x.type === 'note');
+const refuse = (re, status, method) => (p, init) => (re.test(p) && (!method || init.method === method) ? new Response(JSON.stringify({ error: { code: 'x', message: 'no' } }), { status }) : undefined);
+const NO_ANSWER = "Teams didn't answer. The next check will show whether it went through.";
+const NO_CHANNEL = "chirp can't delete channel messages with this login.";
+async function chatTab() { ui.focused = true; ui.panels.length = 0; const h = start(chatWorld()); ui.resolveSidebar(); await settle(); return { h, panel: await openTab(h, PLAT) }; }
+
+test('Delete, then Undo, on a chat message of mine', async () => {
+  const { h, panel } = await chatTab();
+  const file = () => fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(delCalls(h), [[`/users/me/chats/${PLAT}/messages/m1/softDelete`, undefined]], 'no body, as in the live check');
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').mine], [true, true]);
+  assert.ok(/Sean Ahn \(id m1\):\n  \[deleted\]/.test(file()));
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.strictEqual(delCalls(h)[1][0], `/users/me/chats/${PLAT}/messages/m1/undoSoftDelete`);
+  assert.ok(h.fetch.calls.some((c) => c.method === 'GET' && c.path === `/chats/${PLAT}/messages/m1`), 'fetched again');
+  const v = lastView(panel, 'm1');
+  assert.deepStrictEqual([v.deleted, v.html, v.restoring], [false, 'older', false]);
+  assert.ok(file().includes('  older'));
+});
+
+test('only my own messages, and each change once', async () => {
+  const { h, panel } = await chatTab();
+  for (const id of ['m2', 'nope', 'm1', 'm1']) panel.webview._receive({ type: 'delete', id });   // Ben's, unknown, mine twice
+  await settle();
+  assert.deepStrictEqual(delCalls(h).map((c) => c[0]), [`/users/me/chats/${PLAT}/messages/m1/softDelete`]);
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.strictEqual(delCalls(h).filter((c) => c[0].endsWith('undoSoftDelete')).length, 1, 'a second Undo finds nothing deleted');
+});
+
+test('a message just sent can be deleted at once', async () => {
+  const { h, panel } = await chatTab();
+  panel.webview._receive({ type: 'send', text: 'oops', pendingId: 'p1' }); await settle();
+  const id = panel.webview.posted.find((x) => x.type === 'sent').message.id;
+  panel.webview._receive({ type: 'delete', id }); await settle();
+  assert.deepStrictEqual(delCalls(h).map((c) => c[0]), [`/users/me/chats/${PLAT}/messages/${id}/softDelete`]);
+});
+
+test('Teams\' old answer in a poll keeps neither a delete nor an Undo from showing, for 30 s', async () => {
+  const { h, panel } = await chatTab();
+  const asItWas = () => JSON.parse(JSON.stringify(msg('m1', 'me', '2026-11-17T09:00:00Z', 'older')));
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  h.world.messages[PLAT][1] = asItWas();   // Teams' list hasn't caught up
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(lastView(panel, 'm1').deleted, true, 'still deleted');
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  h.world.messages[PLAT][1] = Object.assign(asItWas(), { deletedDateTime: '2026-11-17T12:00:00Z', body: { content: '' } });   // behind the other way
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(lastView(panel, 'm1').deleted, false, 'still restored');
+  const realNow = Date.now; Date.now = () => realNow() + 31000;
+  try { await h.api.conversations.poll('chat:' + PLAT); } finally { Date.now = realNow; }
+  assert.strictEqual(lastView(panel, 'm1').deleted, true, 'after 30 s, Teams\' answer stands');
+});
+
+test('a refused channel delete: the reply comes back, Delete is off in the tab, the Undo behind it is dropped', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  h.world.fail = refuse(/\/softDelete$/, 403);
+  const before = panel.webview.posted.length;
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' });
+  panel.webview._receive({ type: 'undoDelete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.deepStrictEqual(delCalls(h).map((c) => c[0]), [`/teams/${TEAM}/channels/${CHAN}/messages/p1/replies/r2/softDelete`]);
+  const after = panel.webview.posted.slice(before);
+  assert.deepStrictEqual(after.map((x) => x.type), ['messages', 'note', 'deleteOff', 'messages'], 'the dropped Undo gets the reply back too');
+  assert.strictEqual(after[0].messages[0].replies.find((r) => r.id === 'r2').deleted, false);
+  assert.deepStrictEqual([after[1], after[2]], [{ type: 'note', id: 'r2', text: NO_CHANNEL }, { type: 'deleteOff', reason: NO_CHANNEL }]);
+  delete h.world.fail;
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.strictEqual(delCalls(h).length, 1, 'no more deletes from this tab');
+});
+
+test('while Delete is off, a Delete on another reply of mine gets its post back as it is, with the note', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = channelWorld();
+  w.posts[CHAN][0].replies.push(msg('r4', 'me', '2026-11-18T10:05:00Z', 'mine too'));   // under p2
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  h.world.fail = refuse(/\/softDelete$/, 403);
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();   // Delete is off from here
+  delete h.world.fail;
+  const before = panel.webview.posted.length;
+  panel.webview._receive({ type: 'delete', id: 'r4', replyTo: 'p2' }); await settle();   // as if asked before deleteOff reached the page
+  const after = panel.webview.posted.slice(before);
+  assert.deepStrictEqual(after.map((x) => x.type), ['messages', 'note']);
+  assert.deepStrictEqual([after[0].messages[0].id, after[0].messages[0].replies.find((r) => r.id === 'r4').deleted], ['p2', false]);
+  assert.deepStrictEqual(after[1], { type: 'note', id: 'r4', text: NO_CHANNEL });
+  assert.strictEqual(delCalls(h).length, 1, 'no second softDelete');
+});
+
+test('an Undo of a message that isn\'t deleted gets it back as it is, without "Restoring…"', async () => {
+  const { h, panel } = await chatTab();
+  const before = panel.webview.posted.length;
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.slice(before).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', false, false]]);
+  assert.deepStrictEqual(delCalls(h), [], 'no undoSoftDelete');
+});
+
+test('Delete and Undo on my channel post and on my reply go to their own paths; a deleted post keeps its replies', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = channelWorld();
+  w.posts[CHAN].unshift(msg('p3', 'me', '2026-11-18T11:00:00Z', 'mine', { replies: [msg('r5', 'b', '2026-11-18T11:05:00Z', 'answer')] }));
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  panel.webview._receive({ type: 'delete', id: 'p3' }); await settle();
+  assert.deepStrictEqual([lastView(panel, 'p3').deleted, lastView(panel, 'p3').replies.map((r) => r.id)], [true, ['r5']]);
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  panel.webview._receive({ type: 'undoDelete', id: 'r2', replyTo: 'p1' }); await settle();
+  const base = `/teams/${TEAM}/channels/${CHAN}/messages`;
+  assert.deepStrictEqual(delCalls(h).map((c) => c[0]), [`${base}/p3/softDelete`, `${base}/p1/replies/r2/softDelete`, `${base}/p1/replies/r2/undoSoftDelete`]);
+  assert.ok(h.fetch.calls.some((c) => c.method === 'GET' && c.path === `${base}/p1/replies/r2`));
+  assert.deepStrictEqual(lastView(panel, 'p1').replies.find((r) => r.id === 'r2').html, 'reply two');
+  panel.webview._receive({ type: 'undoDelete', id: 'p3' }); await settle();   // Teams answers the post without its replies
+  const p3 = lastView(panel, 'p3');
+  assert.deepStrictEqual([p3.deleted, p3.html, p3.replies.map((r) => r.id)], [false, 'mine', ['r5']], 'a restored post keeps its replies');
+});
+
+test('a refused delete, and a refused Undo, say so with the status', async () => {
+  const { h, panel } = await chatTab();
+  h.world.fail = refuse(/\/softDelete$/, 400);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  assert.deepStrictEqual([notes(panel).at(-1).text, lastView(panel, 'm1').deleted], ['Teams refused the delete (400).', false]);
+  h.world.fail = refuse(/undoSoftDelete$/, 403);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(notes(panel).at(-1), { type: 'note', id: 'm1', text: 'Teams refused to restore it (403).' });
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').restoring], [true, false]);
+  assert.ok(!panel.webview.posted.some((x) => x.type === 'deleteOff'), 'a refusal in a chat leaves Delete on');
+});
+
+test('no answer from Teams: a note, then the next poll sends the message as Teams has it', async () => {
+  const { h, panel } = await chatTab();
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  const before = panel.webview.posted.length;
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.slice(before), [{ type: 'note', id: 'm1', text: NO_ANSWER }], 'the page keeps its deleted look');
+  const mark = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted]), [['m1', false]], 'sent though it matches chirp\'s copy');
+  const again = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(panel.webview.posted.length, again, 'once');
+});
+
+test('an Undo after a delete Teams didn\'t answer still goes to Teams', async () => {
+  const { h, panel } = await chatTab();
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(notes(panel).at(-1), { type: 'note', id: 'm1', text: NO_ANSWER });
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(delCalls(h).map((c) => c[0]), [`/users/me/chats/${PLAT}/messages/m1/softDelete`, `/users/me/chats/${PLAT}/messages/m1/undoSoftDelete`]);
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').restoring], [false, false]);
+});
+
+test('no answer on a reply\'s delete: the next poll sends its post as Teams has it, once', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  const poll = () => h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.deepStrictEqual(notes(panel).at(-1), { type: 'note', id: 'r2', text: NO_ANSWER });
+  const mark = panel.webview.posted.length;
+  await poll();
+  const sent = panel.webview.posted.slice(mark).flatMap((x) => x.messages || []);
+  assert.deepStrictEqual(sent.map((x) => [x.id, x.replies.find((r) => r.id === 'r2').deleted]), [['p1', false]]);
+  const again = panel.webview.posted.length;
+  await poll();
+  assert.strictEqual(panel.webview.posted.length, again, 'once');
+});
+
+test('an Undo whose fetch fails puts back the copy from before the delete', async () => {
+  const { h, panel } = await chatTab();
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  assert.strictEqual(lastView(panel, 'm1').deleted, true, 'deleted first');
+  h.world.fail = refuse(new RegExp(`^/chats/${PLAT.replace(/[.]/g, '\\.')}/messages/m1$`), 500, 'GET');
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').html], [false, 'older']);
+});
+
+test('an Undo with nothing to put back yet: the page hears "restoring" until a poll brings the message back', async () => {
+  const { h, panel } = await chatTab();
+  const gone = (extra) => Object.assign(msg('m1', 'me', '2026-11-17T09:00:00Z', ''), { deletedDateTime: '2026-11-17T12:00:00Z' }, extra);
+  h.world.messages[PLAT][1] = gone();   // deleted in Teams itself
+  await h.api.conversations.poll('chat:' + PLAT);
+  h.world.fail = (p, init) => (init.method === 'GET' && p === `/chats/${PLAT}/messages/m1` ? new Response(JSON.stringify(gone()), { status: 200 }) : undefined);
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  h.world.messages[PLAT][1] = gone({ lastModifiedDateTime: '2026-11-17T12:05:00Z' });
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').restoring], [true, true]);
+  h.world.messages[PLAT][1] = msg('m1', 'me', '2026-11-17T09:00:00Z', 'older', { lastModifiedDateTime: '2026-11-17T12:06:00Z' });
+  await h.api.conversations.poll('chat:' + PLAT);
+  const v = lastView(panel, 'm1');
+  assert.deepStrictEqual([v.deleted, v.restoring, v.html], [false, false, 'older']);
+});
+
+test('an Undo with nothing to put back: after 30 s the page gets Teams\' copy, with Undo again', async () => {
+  const { h, panel } = await chatTab();
+  const gone = () => Object.assign(msg('m1', 'me', '2026-11-17T09:00:00Z', ''), { deletedDateTime: '2026-11-17T12:00:00Z' });
+  h.world.messages[PLAT][1] = gone(); await h.api.conversations.poll('chat:' + PLAT);
+  h.world.fail = (p, init) => (init.method === 'GET' && p === `/chats/${PLAT}/messages/m1` ? new Response(JSON.stringify(gone()), { status: 200 }) : undefined);
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  h.world.messages[PLAT][1] = gone();   // still deleted, unchanged (the fake's undo cleared it)
+  const mark = panel.webview.posted.length;
+  const realNow = Date.now; Date.now = () => realNow() + 31000;
+  try { await h.api.conversations.poll('chat:' + PLAT); } finally { Date.now = realNow; }
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', true, false]]);
+});
+
+test('a tab closed during a delete is left alone', async () => {
+  const { h, panel } = await chatTab();
+  let answer; h.world.fail = (p) => (/\/softDelete$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  const file = await ui.commands['chirp.activeConversationFile']();
+  panel.dispose();
+  const mark = panel.webview.posted.length;
+  answer(new Response(null, { status: 204 })); await settle();
+  assert.ok(!fs.readFileSync(file, 'utf8').includes('[deleted]'), 'the file is not written again');
+  assert.strictEqual(panel.webview.posted.length, mark, 'nothing is sent to a closed tab');
+});
+
+test('a reaction answered after a Delete under the same post leaves the deleted reply deleted', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'r1', replyTo: 'p1', emoji: '😆', on: true }); await settle();
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.strictEqual(lastView(panel, 'p1').replies.find((r) => r.id === 'r2').deleted, true, 'deleted while the reaction is out');
+  answer(new Response(null, { status: 204 })); await settle();
+  assert.deepStrictEqual(lastView(panel, 'p1').replies.map((r) => [r.id, r.deleted, r.reactions.map((x) => x.emoji)]), [['r1', false, ['😆']], ['r2', true, []]]);
+  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')), 'and in the file');
+});
+
+test('a reaction refused after a Delete under the same post: the post comes back with the reply deleted, then the note', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'r1', replyTo: 'p1', emoji: '😆', on: true }); await settle();
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  const before = panel.webview.posted.length;
+  answer(new Response(JSON.stringify({ error: { code: 'Forbidden', message: 'no' } }), { status: 403 })); await settle();
+  const after = panel.webview.posted.slice(before);
+  assert.deepStrictEqual(after.map((x) => x.type), ['messages', 'reactFailed']);
+  assert.deepStrictEqual(after[0].messages[0].replies.map((r) => [r.id, r.deleted, r.reactions.length]), [['r1', false, 0], ['r2', true, 0]]);
+});
+
+test('a reply a poll brings while a reaction is out stays on the page, and so does someone else\'s reaction', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'p1', emoji: '❤️', on: true }); await settle();
+  const p1 = h.world.posts[CHAN][1];
+  p1.replies.unshift(msg('r9', 'b', '2026-11-18T09:30:00Z', 'reply nine'));
+  p1.reactions = [{ reactionType: '👍', user: { user: { id: 'b' } } }];
+  await h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
+  assert.deepStrictEqual(lastView(panel, 'p1').replies.map((r) => r.id), ['r1', 'r2', 'r9'], 'the poll brings it');
+  answer(new Response(null, { status: 204 })); await settle();
+  const v = lastView(panel, 'p1');
+  assert.deepStrictEqual([v.replies.map((r) => r.id), v.reactions.map((x) => [x.emoji, x.mine])], [['r1', 'r2', 'r9'], [['👍', false], ['❤️', true]]]);
+});
+
+test('a reaction that Teams\' copy already shows when its answer comes is not counted twice', async () => {
+  const { h, panel } = await chatTab();
+  let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: true }); await settle();
+  Object.assign(h.world.messages[PLAT][0], { lastModifiedDateTime: '2026-11-17T12:00:00Z', reactions: [{ reactionType: '🎉', user: { user: { id: 'me' } } }] });
+  await h.api.conversations.poll('chat:' + PLAT);
+  answer(new Response(null, { status: 204 })); await settle();
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '🎉', count: 1, who: 'You', mine: true }]);
+});
+
+test('a reaction removed while a poll brings the message again stays removed', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.messages[PLAT][0].reactions = [{ reactionType: '🎉', user: { user: { id: 'me' } } }];
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  let answer; h.world.fail = (p) => (/\/unsetReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+  panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: false }); await settle();
+  w.messages[PLAT][0] = Object.assign({}, w.messages[PLAT][0], { lastModifiedDateTime: '2026-11-17T12:00:00Z', reactions: w.messages[PLAT][0].reactions.concat([{ reactionType: '❤️', user: { user: { id: 'b' } } }]) });
+  await h.api.conversations.poll('chat:' + PLAT);
+  answer(new Response(null, { status: 204 })); await settle();
+  assert.deepStrictEqual(reactions(panel.webview.posted, 'm2'), [{ emoji: '❤️', count: 1, who: 'Ben Carter', mine: false }]);
+});
+
+test('a reaction answered after its tab closed, yes or no, posts nothing to it and writes no file', async () => {
+  for (const status of [204, 403]) {
+    const { h, panel } = await chatTab();
+    let answer; h.world.fail = (p) => (/\/setReaction$/.test(p) ? new Promise((r) => { answer = r; }) : undefined);
+    panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: true }); await settle();
+    const file = await ui.commands['chirp.activeConversationFile']();
+    panel.dispose();
+    fs.rmSync(file);   // as Sign Out leaves it: any write would bring it back
+    const mark = panel.webview.posted.length;
+    answer(status === 204 ? new Response(null, { status }) : new Response(JSON.stringify({ error: { code: 'Forbidden', message: 'no' } }), { status })); await settle();
+    assert.strictEqual(panel.webview.posted.length, mark, `${status}: nothing is posted to the closed tab`);
+    assert.ok(!fs.existsSync(file), `${status}: the file is not written again`);
+    h.api.dispose();
+  }
+});
+
+test('Copy link puts the message\'s Teams link on the clipboard; a message without one copies nothing', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(); w.messages[PLAT][0].webUrl = 'https://teams.microsoft.com/l/message/x/m2';
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const n = ui.copied.length;
+  panel.webview._receive({ type: 'copyLink', id: 'm2' }); panel.webview._receive({ type: 'copyLink', id: 'm1' }); await settle();
+  assert.deepStrictEqual(ui.copied.slice(n), ['https://teams.microsoft.com/l/message/x/m2']);
+  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'copied'), [{ type: 'copied', id: 'm2' }]);
+});
+
+test('Teams\' copy counts only with the id asked for; a fetch that fails is logged', async () => {
+  const { h, panel } = await chatTab();
+  h.world.fail = (p, init) => (init.method === 'GET' && p === `/chats/${PLAT}/messages/m1` ? new Response(JSON.stringify(msg('m2', 'b', '2026-11-17T11:00:00Z', 'newer')), { status: 200 }) : undefined);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').html], [false, 'older'], 'the copy from before the delete, not m2');
+  const n = ui.out.length;
+  h.world.fail = refuse(new RegExp(`^/chats/${PLAT.replace(/[.]/g, '\\.')}/messages/m1$`), 500, 'GET');
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.ok(ui.out.slice(n).some((l) => l.includes('GraphError')), 'logged');
+});
+
+// a poll reads only the newest page, so it never brings messages loaded with older ones
+/** The chat with 50 newer messages from Ben above m2 and m1: the tab loads 50, so m2 and m1 come only with `older`. */
+function longChatWorld() {
+  const w = chatWorld();
+  const later = Array.from({ length: 50 }, (_, i) => msg('n' + i, 'b', new Date(Date.parse('2026-11-17T12:00:00Z') + (50 - i) * 60000).toISOString(), 'later ' + i));
+  w.messages[PLAT] = later.concat(w.messages[PLAT]);   // newest first
+  return w;
+}
+async function longChatTab(w = longChatWorld()) {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'older' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'older').flatMap((x) => x.messages).map((x) => x.id), ['m1', 'm2'], 'only with older');
+  return { h, panel };
+}
+const chatGets = (h, id) => h.fetch.calls.filter((c) => c.method === 'GET' && c.path === `/chats/${PLAT}/messages/${id}`).length;
+
+test('a message loaded with older ones, whose delete got no answer: the next poll fetches it once and sends Teams\' copy', async () => {
+  const { h, panel } = await longChatTab();
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  const mark = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(chatGets(h, 'm1'), 1, 'fetched once');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted]), [['m1', false]]);
+  const again = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.length], [1, again], 'a second poll fetches and sends nothing');
+});
+
+test('an Undo with nothing to put back, on a message loaded with older ones: after 30 s a poll fetches it once, and the page gets Teams\' copy', async () => {
+  const gone = () => Object.assign(msg('m1', 'me', '2026-11-17T09:00:00Z', ''), { deletedDateTime: '2026-11-17T12:00:00Z' });
+  const w = longChatWorld(); const list = w.messages[PLAT]; list[list.length - 1] = gone();   // m1, deleted in Teams itself
+  const { h, panel } = await longChatTab(w);
+  h.world.fail = (p, init) => (init.method === 'GET' && p === `/chats/${PLAT}/messages/m1` ? new Response(JSON.stringify(gone()), { status: 200 }) : undefined);
+  const mark = panel.webview.posted.length;
+  panel.webview._receive({ type: 'undoDelete', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.slice(mark), [], 'nothing yet: the page keeps "Restoring…"');
+  const fetched = chatGets(h, 'm1');
+  const realNow = Date.now; Date.now = () => realNow() + 31000;
+  try { await h.api.conversations.poll('chat:' + PLAT); } finally { Date.now = realNow; }
+  assert.strictEqual(chatGets(h, 'm1') - fetched, 1, 'fetched once');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', true, false]]);
+});
+
+/**
+ * The channel with 20 newer posts from Ben above p2 and p1: the tab loads 20, so p2 and p1 come only with `older`.
+ * Also a poll of the tab, and how many times Graph was asked for r2, Sean's reply under p1.
+ */
+async function longChannelTab() {
+  ui.focused = true; ui.panels.length = 0;
+  const w = channelWorld();
+  const later = Array.from({ length: 20 }, (_, i) => msg('q' + i, 'b', new Date(Date.parse('2026-11-18T12:00:00Z') + (20 - i) * 60000).toISOString(), 'later ' + i, { replies: [] }));
+  w.posts[CHAN] = later.concat(w.posts[CHAN]);   // newest first
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  panel.webview._receive({ type: 'older' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'older').flatMap((x) => x.messages).map((x) => x.id), ['p1', 'p2'], 'only with older');
+  const poll = () => h.api.conversations.poll('channel:' + TEAM + '/' + CHAN);
+  const gets = () => h.fetch.calls.filter((c) => c.method === 'GET' && c.path === `/teams/${TEAM}/channels/${CHAN}/messages/p1/replies/r2`).length;
+  return { h, panel, poll, gets };
+}
+/** r2 in each post the page got after `mark`: [post id, deleted, restoring]. */
+const r2Sent = (panel, mark) => panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => { const r = x.replies.find((y) => y.id === 'r2'); return [x.id, r.deleted, r.restoring]; });
+
+test('no answer on the delete of a reply under an older post: the next poll fetches the reply once and sends its post', async () => {
+  const { h, panel, poll, gets } = await longChannelTab();
+  h.world.fail = refuse(/\/softDelete$/, 504);
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  const mark = panel.webview.posted.length;
+  await poll();
+  assert.strictEqual(gets(), 1, 'fetched once');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.replies.find((r) => r.id === 'r2').deleted]), [['p1', false]]);
+  const again = panel.webview.posted.length;
+  await poll();
+  assert.deepStrictEqual([gets(), panel.webview.posted.length], [1, again], 'once');
+});
+
+test('a reply under an older post that Teams deleted, though its delete got no answer: the next poll\'s 404 shows it deleted, once', async () => {
+  const { h, panel, poll, gets } = await longChannelTab();
+  const r2 = h.world.posts[CHAN].find((x) => x.id === 'p1').replies.find((x) => x.id === 'r2');
+  h.world.fail = (p) => {   // Teams deletes it, but its answer is lost
+    if (!/\/softDelete$/.test(p)) return undefined;
+    Object.assign(r2, { deletedDateTime: new Date().toISOString(), body: { contentType: 'html', content: '' } });
+    return new Response(JSON.stringify({ error: { code: 'x', message: 'no' } }), { status: 504 });
+  };
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.deepStrictEqual(notes(panel).at(-1), { type: 'note', id: 'r2', text: NO_ANSWER });
+  const mark = panel.webview.posted.length;
+  await poll();
+  assert.strictEqual(gets(), 1, 'fetched once: Graph answers 404 for a deleted reply fetched alone');
+  assert.deepStrictEqual(r2Sent(panel, mark), [['p1', true, false]]);
+  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')), 'the file shows it deleted');
+  const again = panel.webview.posted.length;
+  await poll();
+  assert.deepStrictEqual([gets(), panel.webview.posted.length], [1, again], 'a second poll fetches and sends nothing');
+});
+
+test('a reply under an older post whose restore Teams doesn\'t show after 30 s, and whose fetch answers 404: the page gets it deleted, without "Restoring…"', async () => {
+  const { h, panel, poll, gets } = await longChannelTab();
+  panel.webview._receive({ type: 'delete', id: 'r2', replyTo: 'p1' }); await settle();
+  h.world.fail = (p) => (/\/undoSoftDelete$/.test(p) ? new Response(null, { status: 204 }) : undefined);   // Teams says yes, but r2 stays deleted
+  const mark = panel.webview.posted.length;
+  panel.webview._receive({ type: 'undoDelete', id: 'r2', replyTo: 'p1' }); await settle();
+  assert.deepStrictEqual(r2Sent(panel, mark), [['p1', false, false]], 'the copy from before the delete, held for 30 s');
+  const fetched = gets();
+  const after = panel.webview.posted.length;
+  const realNow = Date.now; Date.now = () => realNow() + 31000;
+  try { await poll(); } finally { Date.now = realNow; }
+  assert.strictEqual(gets() - fetched, 1, 'fetched once, and Graph answers 404');
+  assert.deepStrictEqual(r2Sent(panel, after), [['p1', true, false]]);
+});
+
+const M1_GET = new RegExp(`^/chats/${PLAT.replace(/[.]/g, '\\.')}/messages/m1$`);
+/** world.fail for a delete of `x` that Teams carries out, though its answer is lost (504). */
+const lostDelete = (x) => (p) => {
+  if (!/\/softDelete$/.test(p)) return undefined;
+  Object.assign(x, { deletedDateTime: new Date().toISOString(), body: { contentType: 'html', content: '' } });
+  return new Response(JSON.stringify({ error: { code: 'x', message: 'no' } }), { status: 504 });
+};
+
+test('a poll\'s fetch answered 503 leaves the message as it is: nothing is sent, and the next poll fetches it again and gets Teams\' copy', async () => {
+  const { h, panel } = await longChatTab();
+  h.world.fail = lostDelete(h.world.messages[PLAT].find((x) => x.id === 'm1'));
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  h.world.fail = refuse(M1_GET, 503, 'GET');
+  const mark = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.slice(mark)], [1, []], 'fetched, and nothing sent');
+  delete h.world.fail;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(chatGets(h, 'm1'), 2, 'fetched again');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring]), [['m1', true, false]], 'Teams\' copy: deleted');
+  const again = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.length], [2, again], 'settled');
+});
+
+test('a poll\'s fetch answered 429, or lost to the network, leaves the message for the next poll too', async () => {
+  for (const failure of [429, 'network']) {
+    const { h, panel } = await longChatTab();
+    h.world.fail = refuse(/\/softDelete$/, 504);
+    panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+    h.world.fail = failure === 'network' ? (p, init) => { if (init.method === 'GET' && M1_GET.test(p)) throw new TypeError('fetch failed'); }
+      : refuse(M1_GET, failure, 'GET');
+    const mark = panel.webview.posted.length;
+    await h.api.conversations.poll('chat:' + PLAT);
+    assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.slice(mark)], [1, []], `${failure}: nothing sent`);
+    delete h.world.fail;
+    await h.api.conversations.poll('chat:' + PLAT);
+    assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted])], [2, [['m1', false]]], `${failure}: fetched again`);
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test('a poll\'s fetch answered 403 settles on the held copy', async () => {
+  const { h, panel } = await longChatTab();
+  h.world.fail = lostDelete(h.world.messages[PLAT].find((x) => x.id === 'm1'));
+  panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
+  h.world.fail = refuse(M1_GET, 403, 'GET');
+  const mark = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(chatGets(h, 'm1'), 1, 'fetched');
+  assert.deepStrictEqual(panel.webview.posted.slice(mark).flatMap((x) => x.messages || []).map((x) => [x.id, x.deleted, x.restoring, x.html]), [['m1', false, false, 'older']], 'the held copy, though Teams deleted it');
+  const again = panel.webview.posted.length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([chatGets(h, 'm1'), panel.webview.posted.length], [1, again], 'settled: not fetched again');
+});
+
+
+// ---- Reply with quote
+test('Reply with quote in a chat goes through replyWithQuote; the sent message carries the quote', async () => {
+  const { h, panel } = await chatTab();
+  panel.webview._receive({ type: 'send', text: 'yes', pendingId: 'p1', quoteId: 'm2' }); await settle();
+  const post = h.fetch.calls.find((c) => c.method === 'POST' && c.path.endsWith('/replyWithQuote'));
+  assert.deepStrictEqual(JSON.parse(post.body), { messageIds: ['m2'], replyMessage: { body: { contentType: 'html', content: 'yes' } } });
+  const sent = panel.webview.posted.find((x) => x.type === 'sent').message;
+  assert.deepStrictEqual([sent.quote.id, sent.quote.from], ['m2', 'Ben Carter']);
+});
+
+test('Reply with quote in a channel builds Teams\' form from chirp\'s copy', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  panel.webview._receive({ type: 'send', text: 'agreed', pendingId: 'p1', target: { postId: 'p1' }, quoteId: 'r1' }); await settle();
+  const body = JSON.parse(h.fetch.calls.find((c) => c.method === 'POST' && c.path.endsWith('/p1/replies')).body);
+  assert.strictEqual(body.body.content, '<attachment id="r1"></attachment><p>agreed</p>');
+  assert.deepStrictEqual(body.attachments.map((a) => { const c = JSON.parse(a.content); return [a.id, a.contentType, c.messagePreview, c.messageSender.user.displayName]; }),
+    [['r1', 'messageReference', 'reply one', 'Ben Carter']]);
+});
+
+test('a quote of a message chirp no longer has, or holds deleted, or under another post, is not sent', async () => {
+  const gone = { error: 'Not sent: the quoted message is gone.', retryable: false };
+  const { h, panel } = await chatTab();
+  panel.webview._receive({ type: 'send', text: 'a', pendingId: 'q1', quoteId: 'nope' }); await settle();
+  h.world.messages[PLAT][0] = Object.assign({}, h.world.messages[PLAT][0], { deletedDateTime: '2026-11-17T11:30:00Z', body: { content: '' } });
+  await h.api.conversations.poll('chat:' + PLAT);
+  panel.webview._receive({ type: 'send', text: 'b', pendingId: 'q2', quoteId: 'm2' }); await settle();
+  const failed = panel.webview.posted.filter((x) => x.type === 'failed');
+  assert.deepStrictEqual(failed.map((x) => [x.pendingId, x.error, x.retryable]), [['q1', gone.error, false], ['q2', gone.error, false]]);
+  assert.ok(!h.fetch.calls.some((c) => c.method === 'POST' && /\/messages(\/replyWithQuote)?$/.test(c.path)), 'nothing sent');
+  ui.panels.length = 0;
+  const h2 = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const ch = await openChannel(h2);
+  ch.webview._receive({ type: 'send', text: 'c', pendingId: 'q3', target: { postId: 'p2' }, quoteId: 'r1' }); await settle();
+  assert.deepStrictEqual(ch.webview.posted.filter((x) => x.type === 'failed').map((x) => x.error), [gone.error]);
+});
+
+
+// ---- speed after a reload (found live: the chat list took long to appear)
+test('chat rows show before the mention checks finish', async () => {
+  ui.focused = true;
+  let release; const gate = new Promise((r) => { release = r; });
+  const world = { chats: [chat('a', { lastMessagePreview: msg('pa', 'b', '2026-11-17T11:00:00Z') })], messages: { a: [msg('pa', 'b', '2026-11-17T11:00:00Z')] } };
+  const h = start(world);
+  world.fail = (p) => (p.startsWith('/chats/a/messages') ? gate.then(() => undefined) : undefined);
+  const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual((lastState(view).chats || []).map((r) => r.id), ['a'], 'listed while its messages are still loading');
+  delete world.fail; release(); await settle();
+});
+
+test('the last lists show at once after a reload', async () => {
+  ui.focused = true;
+  const saved = memento();
+  const w = channelWorld();
+  const h1 = start(w, { memento: saved }); ui.resolveSidebar(); await settle(60);
+  h1.api.dispose();
+  const hang = Object.assign(channelWorld(), { fail: () => new Promise(() => {}) });
+  start(hang, { memento: saved });
+  const view = ui.resolveSidebar(); await settle();
+  const st = lastState(view);
+  assert.deepStrictEqual(st.chats.map((r) => r.name), ['Design Team Chat'], 'chats from the cache, though Graph has not answered');
+  assert.deepStrictEqual(st.teams.map((t) => t.name), ['Product Team']);
+  assert.ok(view.webview.html.length > 0);
+});
+
+test('Retry after an unknown outcome does not post twice', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  let posts = 0, listFails = true;
+  h.world.fail = (p, init) => {
+    if (init.method === 'POST' && p.endsWith('/messages')) { posts++; h.world.messages[PLAT].unshift(msg('posted', 'me', new Date().toISOString(), 'hello')); return new Response('{}', { status: 500 }); }
+    if (listFails && p.startsWith(`/chats/${PLAT}/messages?`)) return new Response('{}', { status: 500 });
+    return undefined;
+  };
+  panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle();
+  assert.strictEqual(panel.webview.posted.filter((x) => x.type === 'failed').length, 1, 'outcome unknown, the check failed too: Retry is offered');
+  listFails = false;
+  panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle();
+  assert.strictEqual(posts, 1, 'the Retry found the first attempt and did not post again');
+  assert.strictEqual(panel.webview.posted.find((x) => x.type === 'sent').message.id, 'posted');
+});
+
+test('opening an already open channel clears its new mention', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); const view = ui.resolveSidebar(); await settle();
+  await openChannel(h);
+  h.api.mentions.flag(`channel:${TEAM}/${CHAN}`, 'mm'); h.api.sidebar.update({ teams: h.api.teamRows() });
+  assert.strictEqual(lastState(view).teams[0].channels[0].mention, true);
+  view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: CHAN } });
+  assert.strictEqual(lastState(view).teams[0].channels[0].mention, false);
+});
+
+test('a tab whose first load fails says so and loads later', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  const h = start(w); ui.resolveSidebar(); await settle();
+  w.fail = (p) => (p.startsWith(`/chats/${PLAT}/messages`) ? new Response('{}', { status: 500 }) : undefined);
+  const panel = await openTab(h, PLAT);
+  const err = panel.webview.posted.find((x) => x.type === 'error');
+  assert.ok(err && /couldn't load/i.test(err.text), 'the tab says it could not load');
+  delete w.fail;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.ok(panel.webview.posted.some((x) => x.type === 'messages'), 'the next poll loads it');
+});
+
+test('sign-in comes back even if the token file does not change again', async () => {
+  ui.focused = true;
+  const ticks = [];
+  const world = { chats: [] };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-host-'));
+  const tokenFile = path.join(dir, 'token.json');
+  world.marked = []; world.messages = {};
+  const fetch = graph(world);
+  const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: memento(), subscriptions: [] };
+  ui.config['teams.signIn.method'] = 'auto'; ui.config['teams.signIn.tokenFile'] = tokenFile;
+  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {}, setInterval: (fn) => { ticks.push(fn); return ticks.length; }, clearInterval: () => {}, secrets: secrets(), sleep: async () => {}, clientId: 'cid' });
+  running.push({ api });
+  const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(lastState(view).status.kind, 'signin');
+  fs.writeFileSync(tokenFile, JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  await ticks[0](); await settle();
+  assert.strictEqual(lastState(view).status, null, 'the periodic check found a good login');
+  assert.ok(fetch.calls.some((c) => c.path.startsWith('/me/chats')));
+});
+
+test('Refresh while signed out recovers', async () => {
+  ui.focused = true;
+  const h = start({ chats: [] }, { noToken: true }); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(lastState(view).status.kind, 'signin');
+  fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  await h.api.refresh(); await settle();
+  assert.strictEqual(lastState(view).status, null);
+  assert.strictEqual(h.api.state.signedOut, false, 'signed back in: the pollers run again');
+});
+
+test('conversation tabs carry the Teams icon', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  // the Activity Bar's two people (Sean, 2026-12-01: "on the tabs in the main window, the icon still shows old one"),
+  // one file for light themes and one for dark, as VS Code doesn't recolour a tab's icon for the theme
+  const pair = (p) => !!(p && p.light && p.dark && /media[\\/]teams-tab-light\.svg$/.test(p.light.fsPath) && /media[\\/]teams-tab-dark\.svg$/.test(p.dark.fsPath));
+  assert.ok(pair(panel.iconPath), 'a chat tab');
+  panel.dispose();                                     // a restored tab for a chat that already has one is closed
+  const restored = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
+  await ui.serializer.deserializeWebviewPanel(restored, { ref: { kind: 'chat', id: PLAT } });
+  assert.ok(pair(restored.iconPath), 'a tab restored after a reload');
+  assert.ok(fs.existsSync(panel.iconPath.light.fsPath) && fs.existsSync(panel.iconPath.dark.fsPath), 'the images exist');
+});
+
+// ---- @mentions from chirp's message box
+test('a chat tab offers its other members, and sends real mentions', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual(panel.webview.posted.find((x) => x.type === 'init').people, [{ id: 'b', name: 'Ben Carter' }], 'members other than Sean');
+  panel.webview._receive({ type: 'send', text: 'ping @Ben Carter', pendingId: 'p1', mentions: [{ name: 'Ben Carter', userId: 'b' }] }); await settle();
+  const post = h.fetch.calls.find((c) => c.method === 'POST' && c.path.endsWith('/messages'));
+  const body = JSON.parse(post.body);
+  assert.strictEqual(body.body.content, 'ping <at id="0">Ben Carter</at>');
+  assert.strictEqual(body.mentions[0].mentioned.user.id, 'b');
+});
+
+test('someone added to the chat shows up in the open tab: title, header and @ list', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(); w.chats[0].topic = null;
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual(panel.webview.posted.find((x) => x.type === 'init').people.map((p) => p.name), ['Ben Carter']);
+  w.chats[0].members.push(mem('n', 'Mia Torres'));
+  await h.api.refresh();
+  await h.api.conversations.poll('chat:' + PLAT);
+  const upd = panel.webview.posted.filter((x) => x.type === 'header').at(-1);
+  assert.ok(upd, 'the tab is told');
+  assert.deepStrictEqual(upd.people.map((p) => p.name), ['Ben Carter', 'Mia Torres']);
+  assert.strictEqual(upd.title, 'Ben, Mia');
+  assert.strictEqual(panel.title, 'Ben, Mia');
+  const n = panel.webview.posted.filter((x) => x.type === 'header').length;
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(panel.webview.posted.filter((x) => x.type === 'header').length, n, 'nothing new, nothing sent');
+});
+
+
+// ---- chirp's own sign-in (sign-in plan, Task 5)
+const graphCalls = (h) => h.fetch.calls.filter((c) => !c.path.startsWith('login:'));
+const signInState = (view) => lastState(view).signIn;
+
+test('signed out at first: the sidebar asks to sign in, no Graph calls', async () => {
+  ui.focused = true; ui.session = () => undefined;
+  const h = start(chatWorld(), { method: 'auto' }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' });
+  assert.deepStrictEqual(graphCalls(h), []);
+  assert.strictEqual(lastState(view).account, null);
+});
+
+test('sign in with device code shows the code, then the chats', async () => {
+  ui.focused = true;
+  const h = start(chatWorld(), { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  const states = view.webview.posted.filter((x) => x.type === 'state');
+  assert.ok(states.some((x) => x.signIn && x.signIn.stage === 'code' && x.signIn.userCode === 'ABCD-1234' && x.signIn.verificationUri === 'https://microsoft.com/devicelogin'), 'the code was shown');
+  assert.ok(ui.infos.some((m) => m.includes('ABCD-1234')), 'and in a notification');
+  assert.strictEqual(signInState(view), null);
+  assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'deviceCode' });
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT]);
+});
+
+test('signing in through the editor uses chirp\'s app', async () => {
+  ui.focused = true; ui.sessions.length = 0;
+  ui.session = (scopes, options) => (options && options.silent && !ui.signedInViaEditor ? undefined : (ui.signedInViaEditor = true, { accessToken: MY_TOKEN, account: { label: 'sean' } }));
+  ui.signedInViaEditor = false;
+  const h = start(chatWorld(), { method: 'auto' }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' });
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'editor' });
+  assert.ok(ui.sessions.some((c) => c.scopes[0] === 'VSCODE_CLIENT_ID:cid' && c.options.createIfNone));
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT]);
+  ui.session = () => undefined;
+});
+
+test('channels wait for Enable channels', async () => {
+  ui.focused = true;
+  const w = channelWorld();
+  const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(lastState(view).channels, 'off');
+  assert.ok(!h.fetch.calls.some((c) => c.path === '/me/joinedTeams'), 'no teams before channels are enabled');
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.ok(h.fetch.calls.some((c) => c.path === 'login:devicecode' && /ChannelMessage\.Read\.All/.test(c.scope)), 'asked for the channel permissions');
+  assert.strictEqual(lastState(view).channels, 'enabled');
+  assert.ok(h.fetch.calls.some((c) => c.path === '/me/joinedTeams'));
+  assert.strictEqual(h.context.globalState.get('chirp.channelsWanted'), true, 'remembered for the next sign-in');
+});
+
+test('enable channels failing keeps chats and offers the admin link', async () => {
+  ui.focused = true;
+  const w = channelWorld();
+  const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  w.loginAnswers = [{ status: 400, body: { error: 'expired_token' } }];
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.strictEqual(lastState(view).channels, 'failed');
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT], 'chats still there');
+  await ui.commands['chirp.copyAdminLink']();
+  assert.deepStrictEqual(ui.copied.at(-1), 'https://login.microsoftonline.com/organizations/adminconsent?client_id=cid');
+});
+
+test('sign out clears lists, mentions and tabs', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld(), { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  const panel = await openTab(h, PLAT);
+  h.api.mentions.flag('chat:x', 'm');
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(h.context.globalState.get('chirp.lists'), undefined);
+  assert.deepStrictEqual(h.api.mentions.flagged(), []);
+  assert.strictEqual(panel.disposed, true, 'tabs closed');
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' });
+  assert.deepStrictEqual(lastState(view).chats, []);
+  assert.strictEqual(lastState(view).account, null);
+  assert.strictEqual(h.secrets.m.size, 0, 'device-code tokens deleted');
+  const n = graphCalls(h).length; await settle(40);
+  assert.strictEqual(graphCalls(h).length, n, 'polling stopped');
+});
+
+test('chirp.signedIn is true once signed in, false after sign out', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const signedIn = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'chirp.signedIn').map((c) => c[2]);
+  const before = signedIn().length;
+  start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(signedIn().slice(before), [false], 'signed out at first');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(signedIn().slice(before), [false, true]);
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.deepStrictEqual(signedIn().slice(before), [false, true, false]);
+});
+
+test('a different account clears the old one\'s data first', async () => {
+  ui.focused = true;
+  const mem = memento();
+  await mem.update('chirp.lists', { me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
+  await mem.update('chirp.mentions', { flagged: { 'chat:zzz': 'm1' }, seen: [], baseline: 1 });
+  const h = start(chatWorld(), { method: 'deviceCode', memento: mem }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(!lastState(view).chats.some((r) => r.id === 'zzz'));
+  assert.deepStrictEqual(h.api.mentions.flagged(), [], 'the other account\'s mentions are gone');
+});
+
+// ---- microsoftSignIn, offered to other parts (note 117)
+/** A fake of the context's services: records what is offered, and hands back a disposable. */
+function fakeServices() {
+  const offered = {}; let withdrawn = 0;
+  return { offered, withdrawn: () => withdrawn, offer(name, value) { offered[name] = value; return { dispose() { withdrawn++; } }; } };
+}
+const hear = (svc) => { const seen = []; svc.onDidChange((e) => seen.push(e.reason)); return seen; };
+
+test('Teams offers microsoftSignIn through its context, and Sign Out tells its users to forget', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn;
+  assert.ok(svc, 'offered');
+  assert.ok(h.context.subscriptions.length > 0);
+  const seen = hear(svc);
+  assert.strictEqual(svc.state().signedIn, false);
+  await svc.signIn(); await settle();
+  assert.deepStrictEqual(seen, ['signedIn']);
+  const st = svc.state();
+  assert.strictEqual(st.signedIn, true);
+  assert.strictEqual(st.method, 'deviceCode');
+  assert.strictEqual(st.username, 'sean@example.com');
+  assert.strictEqual(st.accountId, 'me');
+  assert.strictEqual(st.company, false);
+  assert.ok(!JSON.stringify(st).includes(MY_TOKEN), 'no token in the state');
+  assert.strictEqual(await svc.accessToken(), MY_TOKEN);
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.deepStrictEqual(seen, ['signedIn', 'forget', 'signedOut']);
+  assert.strictEqual(svc.state().signedIn, false);
+  await assert.rejects(svc.accessToken(), (e) => e.name === 'SignInNeeded');
+});
+
+test('without services in its context, Teams offers nothing and works as before', async () => {
+  ui.focused = true;
+  const h = start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(h.context.services, undefined);
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT]);
+});
+
+test('signing in as another account tells its users to forget first', async () => {
+  ui.focused = true;
+  const mem = memento();
+  await mem.update('chirp.lists', { me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
+  const services = fakeServices();
+  start(chatWorld(), { method: 'deviceCode', memento: mem, services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; const seen = hear(svc);
+  await svc.signIn(); await settle();
+  assert.deepStrictEqual(seen, ['forget', 'signedIn']);
+});
+
+test('a sign-in lost (SignInNeeded) is signedOut, not forget', async () => {
+  ui.focused = true;
+  const sec = secrets(); const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', secrets: sec, services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn;
+  await svc.signIn(); await settle();
+  const seen = hear(svc);
+  await sec.delete('chirp.deviceCode.tokens');
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual(seen, ['signedOut']);
+  assert.strictEqual(svc.state().signedIn, false);
+});
+
+test('changing the method signs in again with the new one', async () => {
+  ui.focused = true;
+  const h = start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT], 'signed in by the token file');
+  ui.setConfig('teams.signIn.tokenFile', '');
+  ui.setConfig('teams.signIn.method', 'deviceCode'); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' }, 'the new method has no session yet');
+  const n = graphCalls(h).length; await settle(40);
+  assert.strictEqual(graphCalls(h).length, n, 'the old method no longer polls');
+});
+
+test('token file without channel permission shows the reason', async () => {
+  ui.focused = true;
+  const w = channelWorld();
+  w.fail = (p) => (p === '/me/joinedTeams' ? new Response(JSON.stringify({ error: { code: 'Forbidden' } }), { status: 403 }) : undefined);
+  const h = start(w); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(lastState(view).channels, 'forbidden');
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT]);
+});
+
+test('the sidebar\'s buttons run the sign-in commands', async () => {
+  ui.focused = true;
+  start(chatWorld(), { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  ui.executed.length = 0;
+  for (const type of ['signIn', 'cancelSignIn', 'copyCode', 'enableChannels', 'copyAdminLink']) view.webview._receive({ type });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((x) => x[0]).filter((c) => c.startsWith('chirp.')), ['chirp.viewSignIn', 'chirp.signIn', 'chirp.cancelSignIn', 'chirp.copyCode', 'chirp.enableChannels', 'chirp.copyAdminLink']);
+});
+
+test('a sign-in code opens the Teams view and a notification with a button; Sign In again shows them again', async () => {
+  ui.focused = true;
+  const world = chatWorld();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };   // the code is never entered
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); const view = ui.resolveSidebar(); await settle();
+  ui.executed.length = 0; ui.infos.length = 0;
+  ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(signInState(view) && signInState(view).stage, 'code', 'waiting for the code to be entered');
+  const reveals = () => ui.executed.filter((x) => x[0] === 'workbench.view.extension.chirp').length;
+  assert.strictEqual(reveals(), 1, 'the Teams view is opened');
+  assert.strictEqual(ui.infos.filter((m) => m.includes('ABCD-1234')).length, 1, 'the notification has the code');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(reveals(), 2, 'Sign In while waiting shows the code again');
+  assert.strictEqual(ui.infos.filter((m) => m.includes('ABCD-1234')).length, 2);
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+test('in place (Agentic Works\' Get started): the code opens neither the Teams view nor a notification; chirp.signInCode has it while it waits', async () => {
+  ui.focused = true;
+  const world = chatWorld();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };   // the code is never entered
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); const view = ui.resolveSidebar(); await settle();
+  ui.executed.length = 0; ui.infos.length = 0; ui.out.length = 0;
+  const waitingKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'chirp.signInCodeWaiting').map((c) => c[2]);
+  assert.strictEqual(await ui.commands['chirp.signInCode'](), null, 'no code before a sign-in');
+  ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  assert.strictEqual(signInState(view).stage, 'code', 'the Teams view still has the code');
+  const reveals = () => ui.executed.filter((x) => x[0] === 'workbench.view.extension.chirp').length;
+  assert.strictEqual(reveals(), 0, 'the Teams view is not opened');
+  assert.strictEqual(ui.infos.filter((m) => m.includes('ABCD-1234')).length, 0, 'no notification');
+  assert.deepStrictEqual(await ui.commands['chirp.signInCode'](), { userCode: 'ABCD-1234', verificationUri: 'https://microsoft.com/devicelogin' });
+  assert.deepStrictEqual(waitingKey(), [true], 'chirp.signInCodeWaiting: true while the code waits');
+  await ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  assert.deepStrictEqual([reveals(), ui.infos.length], [0, 0], 'in place again while it waits: still nothing opens');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(reveals(), 1, 'Sign In from elsewhere while it waits shows the Teams view, as before');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+  assert.strictEqual(await ui.commands['chirp.signInCode'](), null, 'no code once cancelled');
+  assert.deepStrictEqual(waitingKey(), [true, false], 'and the key goes false');
+  assert.ok(!ui.out.some((l) => String(l).includes('ABCD-1234')), 'the code is never logged');
+});
+
+test('in place, then signed in: the code goes', async () => {
+  ui.focused = true;
+  start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
+  ui.executed.length = 0; ui.infos.length = 0;
+  await ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  assert.strictEqual(ui.infos.filter((m) => m.includes('ABCD-1234')).length, 0, 'no notification');
+  assert.strictEqual(await ui.commands['chirp.signInCode'](), null, 'signed in: no code');
+  assert.deepStrictEqual(ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'chirp.signInCodeWaiting').map((c) => c[2]), [true, false]);
+});
+
+test('turning agent files off stops writing at once', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  assert.ok(fs.existsSync(file));
+  ui.setConfig('teams.agentFiles', false); await settle();
+  h.world.messages[PLAT].unshift(msg('m9', 'b', '2026-11-17T13:00:00Z', 'after'));
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.strictEqual(fs.existsSync(file), false, 'deleted when turned off, and not written again');
+  assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), null);
+});
+
+test('sign out deletes chirp\'s files', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  await openTab(h, PLAT);
+  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  assert.ok(fs.existsSync(file));
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(fs.existsSync(file), false);
+  assert.strictEqual(fs.existsSync(path.join(h.dir, '.chirp', 'current.teams')), false);
+});
+
+// ---- from the final review (sign-in)
+function startWithTicks(world, o = {}) {
+  const ticks = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-host-'));
+  const tokenFile = path.join(dir, 'token.json');
+  fs.writeFileSync(tokenFile, JSON.stringify({ access_token: o.token || MY_TOKEN, refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  world.marked = []; world.messages = world.messages || {};
+  const fetch = graph(world);
+  const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: o.memento || memento(), workspaceState: o.workspaceState || memento(), subscriptions: [] };
+  ui.config['teams.signIn.method'] = o.method || 'auto';
+  ui.config['teams.signIn.tokenFile'] = o.method && o.method !== 'tokenFile' ? '' : tokenFile;
+  ui.config['teams.agentFiles'] = true;
+  ui.config['teams.signIn.clientId'] = o.clientId || '';
+  ui.config['teams.signIn.tenant'] = o.tenant || '';
+  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {}, setInterval: (fn) => { ticks.push(fn); return ticks.length; }, clearInterval: () => {}, secrets: o.secrets || secrets(), sleep: async () => {}, clientId: 'cid' });
+  const h = { api, fetch, dir, context, world, ticks, tokenFile };
+  running.push(h);
+  return h;
+}
+
+test('Sign Out with a token file stays signed out until Sign In', async () => {
+  ui.focused = true;
+  const h = startWithTicks(chatWorld()); const view = ui.resolveSidebar(); await settle();
+  assert.ok(lastState(view).account);
+  await ui.commands['chirp.signOut'](); await settle();
+  for (const t of h.ticks) await t();
+  await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' }, 'the recheck did not sign back in');
+  assert.strictEqual(lastState(view).account, null);
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(lastState(view).account, 'an explicit Sign In does');
+});
+
+test('signed out by the user stays signed out after a reload', async () => {
+  ui.focused = true;
+  const mem = memento();
+  const h = startWithTicks(chatWorld(), { memento: mem }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  h.api.dispose();
+  const h2 = startWithTicks(chatWorld(), { memento: mem }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' });
+  assert.ok(!h2.fetch.calls.some((c) => c.path.startsWith('/me')), 'no Graph calls');
+});
+
+test('a different account through any path clears the old one first', async () => {
+  ui.focused = true;
+  const mem = memento();
+  await mem.update('chirp.lists', { me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
+  await mem.update('chirp.mentions', { flagged: { 'chat:zzz': 'm1' }, seen: [], baseline: 1 });
+  const h = startWithTicks(chatWorld(), { memento: mem }); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(h.api.state.me.id, 'me', 'start-up fetched who this login is');
+  assert.deepStrictEqual(h.api.mentions.flagged(), [], 'the other account\'s mentions went');
+  assert.ok(!lastState(view).chats.some((r) => r.id === 'zzz'));
+});
+
+test('Enable channels can\'t start twice, or while signed out', async () => {
+  ui.focused = true;
+  const w = channelWorld();
+  const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.strictEqual(h.fetch.calls.filter((c) => c.path === 'login:devicecode').length, 0, 'signed out: nothing happens');
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' }, 'the Sign in button stays');
+  await ui.commands['chirp.signIn'](); await settle();
+  let release; w.loginAnswers = [];
+  const gate = new Promise((r) => { release = r; });
+  const origFail = w.fail;
+  w.fail = async (p) => undefined;
+  const first = ui.commands['chirp.enableChannels']();
+  const second = ui.commands['chirp.enableChannels']();
+  await Promise.all([first, second]); await settle();
+  assert.strictEqual(h.fetch.calls.filter((c) => c.path === 'login:devicecode').length, 2, 'sign-in once, channels once');
+  w.fail = origFail; release();
+});
+
+test('a poll finishing after Sign Out leaves nothing behind', async () => {
+  ui.focused = true;
+  const w = chatWorld();
+  const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  let release; const gate = new Promise((r) => { release = r; });
+  w.fail = (p) => (p.startsWith('/me/chats') ? gate.then(() => undefined) : undefined);
+  const polling = h.api.refresh();
+  await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  delete w.fail; release(); await polling; await settle();
+  assert.deepStrictEqual(lastState(view).chats, [], 'the late answer was dropped');
+  assert.strictEqual(h.context.globalState.get('chirp.lists'), undefined, 'and not cached');
+});
+
+test('a start-up failure says so and offers Sign in', async () => {
+  ui.focused = true;
+  const sec = secrets(); sec.get = async () => { throw new Error('keyring locked'); };
+  start(chatWorld(), { method: 'deviceCode', secrets: sec }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' });
+  assert.strictEqual(lastState(view).status.kind, 'error');
+  assert.match(lastState(view).status.text, /keyring locked/);
+});
+
+test('the token-file method with no file set says what to do', async () => {
+  ui.focused = true;
+  start(chatWorld(), { method: 'tokenFile' }); ui.config['teams.signIn.tokenFile'] = '';
+  ui.setConfig('teams.signIn.method', 'tokenFile'); await settle();
+  const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(view).status, { kind: 'signin', text: 'Set teams.signIn.tokenFile to the token file to use.' });
+});
+
+test('losing the login while signed in says so', async () => {
+  ui.focused = true;
+  const sec = secrets();
+  const w = chatWorld();
+  const h = start(w, { method: 'deviceCode', secrets: sec }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  await sec.delete('chirp.deviceCode.tokens');
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' });
+  assert.deepStrictEqual(lastState(view).status, { kind: 'signin', text: 'Signed out: sign in again' });
+});
+
+test('turning agent files off deletes them', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  assert.ok(fs.existsSync(file));
+  ui.setConfig('teams.agentFiles', false); await settle();
+  assert.strictEqual(fs.existsSync(file), false);
+  assert.strictEqual(fs.existsSync(path.join(h.dir, '.chirp', 'current.teams')), false);
+});
+
+test('the first load says it is loading; a cached start does not', async () => {
+  ui.focused = true;
+  let release; const gate = new Promise((r) => { release = r; });
+  const w = chatWorld();
+  w.fail = (p) => (p.startsWith('/me/chats') ? gate.then(() => undefined) : undefined);
+  const mem = memento();
+  const h = start(w, { memento: mem }); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(lastState(view).chatsLoaded, false, 'waiting for the first chat list');
+  delete w.fail; release(); await settle(60);
+  assert.strictEqual(lastState(view).chatsLoaded, true);
+  h.api.dispose();
+  const h2 = start(chatWorld(), { memento: mem }); const view2 = ui.resolveSidebar();
+  assert.strictEqual(lastState(view2).chatsLoaded, true, 'the cache shows at once, no loading text');
+});
+
+
+test('finding people and starting a chat opens its tab', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.people = [{ id: 'u1', displayName: 'Nora Lane', mail: 'nora@example.com' }, { id: 'me', displayName: 'Sean Ahn', mail: 'me@example.com' }];
+  w.newChatId = '19:me_u1@unq.gbl.spaces';
+  const h = start(w); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.findPeople']('Nor'); await settle();
+  assert.deepStrictEqual(lastState(view).people, { query: 'Nor', results: [{ id: 'u1', name: 'Nora Lane', mail: 'nora@example.com' }] }, 'Sean himself is left out');
+  await ui.commands['chirp.startChat']('u1', 'Nora Lane'); await settle();
+  assert.deepStrictEqual(w.started.members.map((m) => m['user@odata.bind']), ["https://graph.microsoft.com/v1.0/users('me')", "https://graph.microsoft.com/v1.0/users('u1')"]);
+  const panel = ui.panels.at(-1);
+  assert.strictEqual(panel.title, 'Nora Lane');
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').ref.id, '19:me_u1@unq.gbl.spaces');
+});
+
+test('a login that can\'t search people says so', async () => {
+  ui.focused = true;
+  const w = chatWorld();
+  w.fail = (p) => (p.startsWith('/users?') ? new Response(JSON.stringify({ error: { code: 'Authorization_RequestDenied' } }), { status: 403 }) : undefined);
+  start(w); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.findPeople']('Nor'); await settle();
+  assert.deepStrictEqual(lastState(view).people, { query: 'Nor', results: [], error: "chirp can't search people with this login." });
+});
+
+test('the sidebar forwards searches and picks', async () => {
+  ui.focused = true;
+  start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'findPeople', query: 'Nor' });
+  view.webview._receive({ type: 'startChat', userId: 'u1', name: 'Nora Lane' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((x) => x.slice(0, 3)), [['chirp.findPeople', 'Nor'], ['chirp.startChat', 'u1', 'Nora Lane']]);
+});
+
+test('bringing a chat tab to the front tells the sidebar', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel._setView(false, false); panel._setView(true, true); await settle();
+  const fronts = view.webview.posted.filter((x) => x.type === 'front');
+  assert.ok(fronts.length, 'told');
+  assert.deepStrictEqual({ kind: fronts.at(-1).ref.kind, id: fronts.at(-1).ref.id }, { kind: 'chat', id: PLAT });
+});
+
+test('a tab loading in front, after a reload, is highlighted too', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  assert.ok(view.webview.posted.some((x) => x.type === 'front' && x.ref.id === PLAT));
+});
+
+// ---- when current.teams is stamped (root note 113, from the final review): a load in the active tab, with the window
+// focused or the conversation picked by the user; its tab made active; the window's focus back with its tab active
+const { timeLine, timeLineOf } = require('../src/frontTime');
+const currentOf = (h) => { try { return fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8'); } catch (_) { return null; } };
+/** A conversation tab VS Code brings back after a reload, not picked by the user; active or not, as VS Code says. */
+async function restoredTab(id, active) {
+  const panel = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
+  panel.active = active;
+  await ui.serializer.deserializeWebviewPanel(panel, { ref: { kind: 'chat', id } });
+  return panel;
+}
+/** Date.now, which the copy's time line is written from, held at a time the test moves on; set before start(). */
+function clock(tt) {
+  const real = Date.now;
+  const c = { t: Date.parse('2026-12-02T22:03:05Z') };
+  Date.now = () => c.t;
+  tt.after(() => { Date.now = real; });
+  return c;
+}
+
+test('a tab restored behind another makes no current.teams at its load; made active, it does', async (tt) => {
+  const c = clock(tt);
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await restoredTab(PLAT, false);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(panel.webview.posted.some((x) => x.type === 'messages'), 'loaded');
+  assert.strictEqual(currentOf(h), null, 'not the active tab: no copy');
+  c.t += 60000;
+  panel._setView(true, true); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t), 'made active: the copy, with the time then');
+});
+
+test('a tab restored active in a window that reports no focus makes no current.teams at its load; made active, it does', async (tt) => {
+  const c = clock(tt);
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await restoredTab(PLAT, true);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(panel.webview.posted.some((x) => x.type === 'messages'), 'loaded');
+  assert.strictEqual(currentOf(h), null, 'no focus and not picked: no copy');
+  c.t += 60000;
+  panel._setView(true, false); panel._setView(true, true); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t), 'made active again: the copy, focus or not');
+});
+
+test('a conversation the user opens in a window that reports no focus makes current.teams at its load', async (tt) => {
+  const c = clock(tt);
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t));
+});
+
+test('a restored tab made active before its first load, in a window that reports no focus: that load makes current.teams, and spends the pick', async (tt) => {
+  const c = clock(tt);
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await restoredTab(PLAT, false);
+  panel._setView(true, true);
+  assert.strictEqual(currentOf(h), null, 'nothing loaded yet: nothing to copy');
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t), 'picked: its load makes the copy');
+  const t0 = c.t; c.t += 60000;
+  panel.webview._receive({ type: 'ready' }); await settle();   // its page loaded again, the window still reporting no focus
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(t0), 'the pick was spent: the copy keeps its time');
+});
+
+test('the window getting its focus back with a chat tab active stamps current.teams again, with the later time', async (tt) => {
+  const c = clock(tt);
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t));
+  ui.setFocus(false); c.t += 60000;
+  ui.setFocus(true); await settle();
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t));
+});
+
+test('with a code file the active editor, the window getting its focus back leaves current.teams byte for byte', async (tt) => {
+  const c = clock(tt);
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const before = currentOf(h);
+  assert.ok(before);
+  panel._setView(true, false);                                // the chat still on screen, a code file the active editor
+  ui.setFocus(false); c.t += 60000;
+  ui.setFocus(true); await settle();
+  assert.strictEqual(currentOf(h), before);
+});
+
+test('opening an attachment says where it went', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.infos.length = 0; ui.opened.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'opening', attachment: 'report.html' });
+  await settle();
+  assert.deepStrictEqual(ui.opened, [], 'VS Code opens it, not the host');
+  assert.deepStrictEqual(ui.infos, ["chirp: opening report.html in your browser. SharePoint downloads files it can't show (like .html) instead; look in your Downloads."]);
+  panel.webview._receive({ type: 'opening' }); panel.webview._receive({ type: 'opening', attachment: 42 }); await settle();
+  assert.strictEqual(ui.infos.length, 1, 'no name, no note');
+});
+
+// ---- who reacted
+test('a reaction says who reacted', async () => {
+  const { viewMessage } = require('../src/conversation');
+  const react = (type, id) => ({ reactionType: type, displayName: type === 'like' ? 'Like' : 'Heart', user: { user: { id, displayName: null } } });
+  const m = msg('m1', 'b', '2026-11-17T09:00:00Z', 'hi', { reactions: [react('like', 'b'), react('like', 'me'), react('like', 'stranger'), react('heart', 'b')] });
+  const names = new Map([['b', 'Ben Carter']]);
+  const v = viewMessage(m, 'me', (id) => names.get(id) || null);
+  assert.deepStrictEqual(v.reactions, [
+    { emoji: '👍', count: 3, who: 'Like: Ben Carter, You and 1 more', mine: true },
+    { emoji: '❤️', count: 1, who: 'Heart: Ben Carter', mine: false },
+  ]);
+});
+
+test('reactions in a chat tab are named from its members', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld();
+  w.messages[PLAT][0].reactions = [{ reactionType: 'like', displayName: 'Like', user: { user: { id: 'b', displayName: null } } }];
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const sent = panel.webview.posted.find((x) => x.type === 'messages').messages.find((x) => x.id === 'm2');
+  assert.deepStrictEqual(sent.reactions, [{ emoji: '👍', count: 1, who: 'Like: Ben Carter', mine: false }]);
+});
+
+// ---- a company's own Microsoft app (teams.signIn.clientId / teams.signIn.tenant)
+const CO_APP = '0a1b2ccd-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+const CO_TENANT = 'contoso.onmicrosoft.com';
+const loginCalls = (h) => h.fetch.calls.filter((c) => c.path.startsWith('login:'));
+
+test('a company app: auto signs in with a code, at the tenant, with its client id; the admin link names it', async () => {
+  ui.focused = true; ui.sessions.length = 0; ui.session = () => { throw new Error('the editor is not asked'); };
+  const h = start(chatWorld(), { method: 'auto', clientId: CO_APP.toUpperCase(), tenant: CO_TENANT }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'deviceCode' });
+  assert.deepStrictEqual(ui.sessions.filter((c) => c.options && c.options.createIfNone), [], 'the sign-in code came first');
+  const calls = loginCalls(h);
+  assert.ok(calls.length >= 2);
+  for (const c of calls) {
+    assert.ok(c.url.startsWith(`https://login.microsoftonline.com/${CO_TENANT}/oauth2/v2.0/`), c.url);
+    assert.strictEqual(c.clientId, CO_APP);
+  }
+  assert.strictEqual(JSON.parse(h.secrets.m.get('chirp.deviceCode.tokens')).client_id, CO_APP, 'the tokens say whose they are');
+  assert.strictEqual(calls.find((c) => c.path === 'login:devicecode').scope, 'https://graph.microsoft.com/.default offline_access',
+    'what the company approved, nothing listed by chirp');
+  assert.strictEqual(lastState(view).channels, 'enabled', 'channels are tried; a 403 turns them off');
+  await ui.commands['chirp.copyAdminLink']();
+  assert.strictEqual(ui.copied.at(-1), `https://login.microsoftonline.com/${CO_TENANT}/adminconsent?client_id=${CO_APP}`);
+  ui.session = () => undefined;
+});
+
+test('a company app through the editor: its id and tenant in the scopes', async () => {
+  ui.focused = true; ui.sessions.length = 0;
+  const token = JWT({ appid: CO_APP, oid: 'me', tid: 'tid', upn: 'sean@example.com', name: 'Sean Ahn' });
+  let signedIn = false;
+  ui.session = (scopes, options) => (options && options.silent && !signedIn ? undefined : (signedIn = true, { accessToken: token, account: { label: 'sean' } }));
+  const h = start(chatWorld(), { method: 'editor', clientId: CO_APP, tenant: CO_TENANT }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'editor' });
+  const asked = ui.sessions.find((c) => c.options && c.options.createIfNone);
+  assert.deepStrictEqual(asked.scopes, [`VSCODE_CLIENT_ID:${CO_APP}`, `VSCODE_TENANT:${CO_TENANT}`, 'https://graph.microsoft.com/.default']);
+  assert.deepStrictEqual(loginCalls(h), []);
+  ui.session = () => undefined;
+});
+
+test('without a company app the admin link and the order are as before', async () => {
+  ui.focused = true; ui.sessions.length = 0; ui.session = () => undefined;
+  start(chatWorld(), { method: 'auto' }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.copyAdminLink']();
+  assert.strictEqual(ui.copied.at(-1), 'https://login.microsoftonline.com/organizations/adminconsent?client_id=cid');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(ui.sessions.some((c) => c.options && c.options.createIfNone && c.scopes[0] === 'VSCODE_CLIENT_ID:cid' && c.scopes[1] === 'VSCODE_TENANT:organizations'), 'the editor first');
+});
+
+test('an invalid client id or tenant is ignored, with a note', async () => {
+  ui.focused = true;
+  const h = start(chatWorld(), { method: 'deviceCode', clientId: 'not-an-id', tenant: 'not a tenant' }); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(lastState(view).status.kind, 'note');
+  assert.match(lastState(view).status.text, /teams\.signIn\.clientId isn't an Application \(client\) ID/);
+  assert.match(lastState(view).status.text, /teams\.signIn\.tenant/);
+  await ui.commands['chirp.copyAdminLink']();
+  assert.strictEqual(ui.copied.at(-1), 'https://login.microsoftonline.com/organizations/adminconsent?client_id=cid');
+  ui.setConfig('teams.signIn.clientId', ''); ui.setConfig('teams.signIn.tenant', ''); await settle();
+  assert.strictEqual(lastState(view).status, null, 'fixed: the note goes');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(loginCalls(h).every((c) => c.clientId === 'cid' && c.url.includes('/organizations/')));
+});
+
+test('changing the company app signs in again; the other app\'s tokens are not used', async () => {
+  ui.focused = true;
+  const h = start(chatWorld(), { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'deviceCode' });
+  ui.setConfig('teams.signIn.clientId', CO_APP); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' }, "chirp's own app's tokens are not used with the company's");
+  ui.setConfig('teams.signIn.clientId', ''); await settle();
+  assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'deviceCode' }, 'and are still there for chirp\'s own');
+});
+
+// Teams: Use a Company Microsoft App…: a form in the Teams view, not input boxes (Sean, 2026-11-24)
+const appForms = (view) => view.webview.posted.filter((m) => m.type === 'openAppForm');
+const formResults = (view) => view.webview.posted.filter((m) => m.type === 'appFormResult');
+
+test('Use a Company Microsoft App reveals the Teams view and opens the form; no input box', async () => {
+  ui.focused = true; ui.inputBoxes.length = 0;
+  start(chatWorld(), { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  let shown = 0; view.show = () => { shown++; };
+  ui.executed.length = 0;
+  await ui.commands['chirp.useCompanyApp'](); await settle();
+  assert.ok(ui.executed.some((x) => x[0] === 'workbench.view.extension.chirp'), 'the Teams view is revealed');
+  assert.strictEqual(appForms(view).length, 1, 'the form opens');
+  assert.strictEqual(shown, 1, 'and the view takes the focus');
+  assert.deepStrictEqual(ui.inputBoxes, []);
+});
+
+test('the form is prefilled from the settings, and the company app in use is named', async () => {
+  ui.focused = true;
+  start(chatWorld(), { method: 'deviceCode', clientId: CO_APP.toUpperCase(), tenant: CO_TENANT }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(view).appSettings, { clientId: CO_APP.toUpperCase(), tenant: CO_TENANT }, 'as written');
+  assert.strictEqual(lastState(view).companyApp, CO_APP);
+  const h = start(chatWorld(), { method: 'deviceCode' }); const v2 = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(v2).appSettings, { clientId: '', tenant: '' });
+  assert.strictEqual(lastState(v2).companyApp, null, "chirp's own app");
+  h.api.dispose();
+});
+
+test('Save and sign in with valid IDs writes both settings for the user and signs in once', async () => {
+  ui.focused = true; ui.updates.length = 0;
+  const h = start(chatWorld(), { method: 'auto' }); const view = ui.resolveSidebar(); await settle();
+  view.webview._receive({ type: 'useCompanyApp', clientId: ` ${CO_APP} `, tenant: CO_TENANT }); await settle();
+  assert.deepStrictEqual(ui.updates, [['teams.signIn.clientId', CO_APP, 1], ['teams.signIn.tenant', CO_TENANT, 1]], 'at the user level, trimmed');
+  assert.deepStrictEqual(formResults(view)[0], { type: 'appFormResult', ok: true }, 'the form closes');
+  assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'deviceCode' }, 'signed in, with a code');
+  assert.ok(loginCalls(h).length && loginCalls(h).every((c) => c.clientId === CO_APP && c.url.includes(`/${CO_TENANT}/`)));
+  assert.strictEqual(loginCalls(h).filter((c) => c.path === 'login:devicecode').length, 1, 'one sign-in, not one per setting');
+  assert.strictEqual(lastState(view).companyApp, CO_APP);
+});
+
+test('Save and sign in with wrong or missing IDs: what is wrong, by field, and nothing written', async () => {
+  ui.focused = true;
+  const h = start(chatWorld(), { method: 'auto' }); const view = ui.resolveSidebar(); await settle();
+  for (const [clientId, tenant, want] of [
+    ['nope', 'not a tenant', { clientId: /looks like 01234567-/, tenant: /a domain, like contoso\.onmicrosoft\.com/ }],
+    ['', '', { clientId: /Enter the Application \(client\) ID/, tenant: /Enter the Directory \(tenant\) ID or domain/ }],
+    [CO_APP, 'x', { tenant: /Directory \(tenant\) ID looks like/ }],
+    ['nope', '4a2b8c1d-0e3f-4a5b-9c6d-7e8f9a0b1c2d', { clientId: /looks like/ }],
+  ]) {
+    ui.updates.length = 0;
+    view.webview._receive({ type: 'useCompanyApp', clientId, tenant }); await settle();
+    const r = formResults(view).at(-1);
+    assert.strictEqual(r.ok, false);
+    assert.deepStrictEqual(Object.keys(r.errors).sort(), Object.keys(want).sort(), `${clientId} / ${tenant}`);
+    for (const k of Object.keys(want)) assert.match(r.errors[k], want[k]);
+    assert.deepStrictEqual(ui.updates, [], 'nothing written');
+  }
+  assert.deepStrictEqual(loginCalls(h), [], 'no sign-in');
+});
+
+test('a settings write that fails goes back to the form', async () => {
+  ui.focused = true; ui.updates.length = 0;
+  const vscode = require('vscode');
+  const h = start(chatWorld(), { method: 'auto' }); const view = ui.resolveSidebar(); await settle();
+  const real = vscode.workspace.getConfiguration;
+  vscode.workspace.getConfiguration = (sec) => Object.assign({}, real(sec), { update: async () => { throw new Error('settings.json is read-only'); } });
+  try {
+    view.webview._receive({ type: 'useCompanyApp', clientId: CO_APP, tenant: CO_TENANT }); await settle();
+  } finally { vscode.workspace.getConfiguration = real; }
+  assert.deepStrictEqual(formResults(view).at(-1), { type: 'appFormResult', ok: false, errors: { save: "Couldn't save the settings: settings.json is read-only" } });
+  assert.deepStrictEqual(loginCalls(h), []);
+});
+
+test('signed in, Use a Company Microsoft App says to sign out first, and opens no form', async () => {
+  ui.focused = true; ui.infos.length = 0;
+  start(chatWorld(), { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(lastState(view).account);
+  await ui.commands['chirp.useCompanyApp'](); await settle();
+  assert.ok(ui.infos.includes('Sign out first to change the app Teams signs in with.'));
+  assert.deepStrictEqual(appForms(view), []);
+});
+
+test('the approval hint: not before a sign-in, after one that ends cancelled or expired, gone once signed in', async () => {
+  ui.focused = true;
+  const w = chatWorld();
+  start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' }, 'no hint before any attempt');
+  w.loginAnswers = [{ status: 400, body: { error: 'expired_token' } }];
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut', hint: true });
+  assert.deepStrictEqual(lastState(view).status, { kind: 'error', text: 'Sign-in code expired.' });
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(signInState(view), null, 'signed in: no hint');
+});
+
+test('the approval hint after the editor sign-in is cancelled (what chirp sees when the browser shows Need admin approval)', async () => {
+  ui.focused = true;
+  ui.session = (scopes, options) => { if (options && options.silent) return undefined; throw new Error('Cancelled'); };
+  start(chatWorld(), { method: 'editor' }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut' });
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual(signInState(view), { stage: 'signedOut', hint: true });
+  assert.strictEqual(lastState(view).status, null, 'calm: no error');
+  ui.session = () => undefined;
+});
+
+test('the approval hint: a consent error shows it; a personal account does not', async () => {
+  ui.focused = true;
+  for (const [body, hint] of [[{ error: 'invalid_grant', error_description: 'AADSTS65001: not consented' }, true], [{ error: 'invalid_request', error_description: 'AADSTS50020: live.com' }, false]]) {
+    const w = chatWorld();
+    const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+    w.loginAnswers = [{ status: 400, body }];
+    await ui.commands['chirp.signIn'](); await settle();
+    assert.strictEqual(!!signInState(view).hint, hint, body.error_description);
+    h.api.dispose();
+  }
+});
+
+test('a Teams view that loads after the command still opens the form, after its state', async () => {
+  ui.focused = true;
+  start(chatWorld(), { method: 'deviceCode' }); await settle();
+  await ui.commands['chirp.useCompanyApp'](); await settle();
+  const view = ui.resolveSidebar();
+  assert.deepStrictEqual(appForms(view), [], 'not before the page is ready');
+  view.webview._receive({ type: 'ready' }); await settle();
+  const types = view.webview.posted.map((m) => m.type);
+  assert.strictEqual(types.filter((t) => t === 'openAppForm').length, 1);
+  assert.ok(types.indexOf('state') < types.indexOf('openAppForm'), 'the prefill arrives first');
+});
+
+// ---- the connection's answer for Agentic Works' Connections page (note 110)
+const LEE_TOKEN = JWT({ appid: 'cid', oid: 'lee-id', tid: 'tid', upn: 'lee@acme.example', name: 'Lee' });
+const connKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'chirp.connection').map((c) => c[2]);
+const ask = async (opts) => (await ui.commands['chirp.connectionState'](opts)).rows[0];
+const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+
+test('connectionState answers connected, with the account', async () => {
+  start({ chats: [] }, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const answer = await ui.commands['chirp.connectionState']();
+  assert.strictEqual(answer.rows.length, 1);
+  assert.deepStrictEqual(Object.keys(answer.rows[0]).sort(), ['asOf', 'id', 'since', 'state', 'who']);
+  assert.deepStrictEqual([answer.rows[0].id, answer.rows[0].state, answer.rows[0].who], ['teams', 'connected', 'lee@acme.example']);
+  assert.strictEqual(typeof answer.rows[0].since, 'number');
+  assert.strictEqual(typeof answer.rows[0].asOf, 'number');
+});
+
+test('connectionState: offline, then back', async () => {
+  const world = { chats: [], fail: () => { throw new TypeError('fetch failed'); } };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const off = await ask();
+  assert.deepStrictEqual([off.state, off.reason, typeof off.since], ['offline', 'Offline, retrying', 'number']);
+  assert.strictEqual(off.stopped, "The Teams view's chats and channels.");
+  delete world.fail;
+  await h.api.refresh(); await settle();
+  const back = await ask();
+  assert.strictEqual(back.state, 'connected');
+  assert.ok(back.since > off.since, 'since is when the new state began');
+});
+
+test('connectionState: before Microsoft has answered, the row is not checked yet and has stopped nothing', async () => {
+  const g = gate();
+  const world = { chats: [], fail: async () => { await g.p; } };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'unchecked');
+  assert.strictEqual(row.stopped, undefined, 'a connection not known to be lost has stopped nothing');
+  g.open(); await settle();
+});
+
+test('chirp.connection rises when the answer changes, and only then', async (tt) => {
+  const clock = { offset: 0 };
+  const real = Date.now;
+  Date.now = () => real() + clock.offset;
+  tt.after(() => { Date.now = real; });
+  const h = start({ chats: [] }, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  clock.offset = 1000;
+  ui.executed.length = 0;
+  await ask(); await ask(); await settle();
+  assert.deepStrictEqual(connKey(), [], 'asking changes nothing');
+  await h.api.refresh(); await settle();
+  assert.strictEqual(connKey().length, 1, 'a good poll moved asOf: one rise');
+  assert.strictEqual(typeof connKey()[0], 'number');
+  await ask(); await settle();
+  assert.strictEqual(connKey().length, 1, 'an unchanged answer: no rise');
+  clock.offset = 2000; await h.api.refresh(); await settle();
+  const k = connKey();
+  assert.strictEqual(k.length, 2);
+  assert.ok(k[1] > k[0], 'the number rises');
+});
+
+test('connectionState: signed in with the channels step waiting, the row stays connected', async () => {
+  ui.focused = true;
+  const world = channelWorld();
+  world.loginToken = LEE_TOKEN;
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  ui.commands['chirp.enableChannels'](); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.who], ['connected', 'lee@acme.example']);
+  assert.strictEqual(row.stopped, undefined);
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+test('connectionState fresh asks Microsoft once and waits for it', async () => {
+  const world = { chats: [] };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const me = () => h.fetch.calls.filter((c) => c.path === '/me').length;
+  const before = me();
+  const g = gate();
+  world.fail = async (p) => { if (p === '/me') await g.p; };
+  let answered = false;
+  const asked = ask({ fresh: true }).then((r) => { answered = true; return r; });
+  await settle();
+  assert.strictEqual(me(), before + 1, 'one request to Microsoft');
+  assert.strictEqual(answered, false, 'waited for');
+  g.open();
+  const row = await asked;
+  assert.strictEqual(me(), before + 1);
+  assert.strictEqual(row.state, 'connected');
+});
+
+test("connectionState fresh gives up after 8 s, below the root's 10 s, and answers with what it has", async (tt) => {
+  const world = { chats: [] };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const g = gate();
+  world.fail = async (p) => { if (p === '/me') await g.p; };
+  const realSet = global.setTimeout; const waits = [];
+  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...a); };
+  tt.after(() => { global.setTimeout = realSet; g.open(); });
+  const row = await ask({ fresh: true });
+  global.setTimeout = realSet;
+  assert.ok(waits.includes(8000), 'an 8 s limit');
+  assert.strictEqual(row.state, 'connected', 'from what it last heard');
+});
+
+test("after the view's Sign Out, fresh asks nothing and stays signed out", async () => {
+  const h = start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  const n = h.fetch.calls.length;
+  const row = await ask({ fresh: true });
+  assert.deepStrictEqual([row.state, row.reason], ['signedOut', 'Signed out']);
+  assert.strictEqual(h.fetch.calls.length, n, 'nothing asked');
+  assert.strictEqual((await ask({ fresh: true })).state, 'signedOut');
+});
+
+test('a plain ask with an old asOf kicks a poll without waiting', async () => {
+  const world = { chats: [] };
+  const h = start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const chats = () => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length;
+  const before = chats();
+  await ask(); await settle();
+  assert.strictEqual(chats(), before, 'a recent asOf: no poll');
+  const g = gate();
+  world.fail = async (p) => { if (p.startsWith('/me/chats')) await g.p; };
+  const real = Date.now;
+  Date.now = () => real() + 31000;
+  let row;
+  try { row = await ask(); } finally { Date.now = real; }
+  await settle();
+  assert.strictEqual(chats(), before + 1, 'a poll was kicked');
+  assert.strictEqual(row.state, 'connected', 'and the answer did not wait for it');
+  g.open();
+});
+
+test('connectionState: a sign-in waiting answers waiting', async () => {
+  ui.focused = true;
+  const world = chatWorld();
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); ui.resolveSidebar(); await settle();
+  ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  const row = await ask();
+  assert.strictEqual(row.state, 'waiting');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+test('connectionState: throttling answers throttled', async () => {
+  const world = { chats: [], fail: async (p) => (p.startsWith('/me/chats') ? new Response('{}', { status: 429, headers: { 'retry-after': '60' } }) : undefined) };
+  start(world, { accessToken: LEE_TOKEN }); ui.resolveSidebar(); await settle();
+  const row = await ask();
+  assert.deepStrictEqual([row.state, row.reason], ['throttled', 'Teams is throttling, retrying']);
+});
+
+test('the connection answer holds no token or code', async () => {
+  const fake = JWT({ appid: 'cid', oid: 'lee-id', tid: 'tid', upn: 'lee@acme.example', name: 'Lee', marker: 'ACCESS-SECRET' });
+  start({ chats: [] }, { accessToken: fake }); ui.resolveSidebar(); await settle();
+  const good = JSON.stringify(await ui.commands['chirp.connectionState']({ fresh: true }));
+  assert.ok(!good.includes(fake) && !good.includes(fake.split('.')[1]), 'no access token');
+  ui.focused = true;
+  const world = chatWorld();
+  world.userCode = 'K7Q4M2XP';
+  world.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  start(world, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 10)) }); await settle();
+  ui.commands['chirp.signIn']({ inPlace: true }); await settle();
+  assert.strictEqual((await ui.commands['chirp.signInCode']()).userCode, 'K7Q4M2XP', 'the code is there to be held back');
+  const waiting = JSON.stringify(await ui.commands['chirp.connectionState']({ fresh: true }));
+  assert.ok(waiting.includes('waiting') && !waiting.includes('K7Q4M2XP'), 'no device code');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+});
+
+// ---- the Connections page (note 110): the view links to it, and signs in with the tool that keeps its file
+const ROOT = ['agenticWorks.connections', 'agenticWorks.teamsSignIn'];
+const rootThere = async (cmds = ROOT) => { ui.extraCommands = cmds; ui.fireExtensionsChange(); };
+test.afterEach(() => { ui.extraCommands = []; ui.fireExtensionsChange(); });
+
+test('the view knows whether the root has a Connections page', async () => {
+  await rootThere();
+  start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  assert.strictEqual(lastState(view).connections, true);
+  ui.extraCommands = []; ui.fireExtensionsChange(); await settle();
+  assert.strictEqual(lastState(view).connections, false, 'cleared when extensions change');
+});
+
+test("the view's connections message opens the page at the Teams row", async () => {
+  await rootThere();
+  start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'connections' });
+  await settle();
+  assert.deepStrictEqual(ui.executed, [['agenticWorks.connections', { row: 'teams' }]]);
+});
+
+test("with a token file and the root there, the view's Sign In runs the root's with force", async () => {
+  await rootThere();
+  const h = start({ chats: [] }, { noToken: true });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  const watching = h.watched.length;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.filter((e) => e[0] !== 'setContext'), [['chirp.viewSignIn'], ['agenticWorks.teamsSignIn', { force: true }]]);
+  assert.strictEqual(h.watched.length, watching + 1, 'the file is watched');
+});
+
+test("without the root, the view's Sign In reads the file, as before", async () => {
+  await rootThere([]);
+  start({ chats: [] }, { noToken: true });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((e) => e[0]).filter((c) => c.startsWith('chirp.') || c.startsWith('agenticWorks.')), ['chirp.viewSignIn', 'chirp.signIn']);
+});
+
+test("without a token file, the view's Sign In does not route to the root", async () => {
+  await rootThere();
+  start({ chats: [] }, { method: 'editor' });
+  const view = ui.resolveSidebar();
+  await settle();
+  ui.executed.length = 0;
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.map((e) => e[0]).filter((c) => c.startsWith('chirp.') || c.startsWith('agenticWorks.')), ['chirp.viewSignIn', 'chirp.signIn']);
+});
+
+test("after a Sign Out, the view's Sign In with the root watches the file", async () => {
+  await rootThere();
+  const h = start({ chats: [] });
+  const view = ui.resolveSidebar();
+  await settle();
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(h.api.state.signedOut, true);
+  assert.strictEqual(h.watched.length, 0, 'a Sign Out made in the view watches nothing');
+  view.webview._receive({ type: 'signIn' });
+  await settle();
+  assert.strictEqual(h.watched.length, 1);
+  assert.ok(ui.executed.some((e) => e[0] === 'agenticWorks.teamsSignIn' && e[1].force === true));
+  fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: 'b', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  h.watched[0](); await settle();
+  assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
+});
+
+test("chirp.refresh { signIn: true } (the Connections page's Sign In) clears a Sign Out made in the view and watches the file again; a plain refresh keeps it", async () => {
+  const h = start({ chats: [] }, { accessToken: LEE_TOKEN });
+  ui.resolveSidebar(); await settle();
+  const file = path.join(h.dir, 'token.json');
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length], [true, 0]);
+  // the view's own Refresh, the file still there: the Sign Out stands
+  await ui.commands['chirp.refresh'](); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length, h.context.globalState.get('chirp.userSignedOut')], [true, 0, true], 'a plain refresh keeps the Sign Out');
+  assert.strictEqual((await ask()).state, 'signedOut');
+  // the page's Sign In, before the tool has written the file: the Sign Out goes, and the file is watched
+  fs.rmSync(file);
+  await ui.commands['chirp.refresh']({ signIn: true }); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, h.watched.length, h.context.globalState.get('chirp.userSignedOut')], [true, 1, undefined], 'cleared, and watching');
+  fs.writeFileSync(file, JSON.stringify({ access_token: LEE_TOKEN, refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  h.watched[0](); await settle();
+  assert.strictEqual(h.api.state.signedOut, false, 'the tool wrote its file: Teams is back');
+  assert.strictEqual((await ask()).state, 'connected');
+});
+
+// the loop guard: where routing applies (a token file, method auto or tokenFile, the root's command listed), the view's
+// button runs the root's sign-in, and chirp.signIn, which the root falls back to, never does
+for (const method of ['auto', 'tokenFile']) {
+  test(`chirp.signIn never runs agenticWorks.teamsSignIn, though the view's Sign In does (method ${method})`, async () => {
+    await rootThere();
+    const h = start({ chats: [] }, method === 'auto' ? {} : { method });
+    assert.ok(ui.config['teams.signIn.tokenFile'], 'a token file is set');
+    const view = ui.resolveSidebar();
+    await settle();
+    ui.executed.length = 0;
+    await ui.commands['chirp.signIn'](); await settle();
+    assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), [], 'chirp.signIn reads the file');
+    view.webview._receive({ type: 'signIn' }); await settle();
+    assert.deepStrictEqual(ui.executed.filter((e) => e[0] === 'agenticWorks.teamsSignIn'), [['agenticWorks.teamsSignIn', { force: true }]]);
+    assert.ok(h.api);
+  });
+}
+
+// ---- Open chat (design note 111)
+test('open chat: init says whether Perch can; the message opens it with the chat spec; a note says where it is', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const specs = []; let answer = { result: 'opened' };
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return answer; };
+  try {
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT);
+    assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').chat, true);
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.strictEqual(specs.length, 1);
+    assert.deepStrictEqual([specs[0].key, specs[0].name, specs[0].tooltip], [`teams:chat:${PLAT}`, 'Design Team Chat', 'Design Team Chat: Sean Ahn, Ben Carter']);
+    assert.ok(!('dir' in specs[0]));
+    assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'chatNote'), []);
+    answer = { result: 'elsewhere', window: 'acme' };
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'chatNote'), [{ type: 'chatNote', text: 'Its chat is open in the acme window.' }]);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test('open chat: a channel tab sends the channel spec; a late command is found by the re-check', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  delete ui.commands['perch.openItemChat'];
+  const specs = [];
+  try {
+    const h = start(channelWorld(), { chatEveryMs: 10 }); ui.resolveSidebar(); await settle();
+    const panel = await openChannel(h);
+    assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').chat, false);
+    ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened' }; };
+    await settle();
+    assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'chat'), [{ type: 'chat', chat: true }]);
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual([specs[0].key, specs[0].name, specs[0].tooltip], [`teams:channel:${TEAM}/${CHAN}`, 'chirp-test', 'Product Team › chirp-test']);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test('open chat: the re-check stops after twelve tries, and a reload does not start twelve more', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  delete ui.commands['perch.openItemChat'];
+  const h = start(chatWorld(), { chatEveryMs: 1 }); ui.resolveSidebar(); await settle();
+  const vsc = require('vscode'); const orig = vsc.commands.getCommands; let asked = 0;
+  vsc.commands.getCommands = async (...a) => { asked++; return orig(...a); };
+  try {
+    const panel = await openTab(h, PLAT);
+    await settle(80);
+    assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
+    panel.webview._receive({ type: 'ready' }); await settle(80);
+    assert.strictEqual(asked, 14, 'a second load checks once and starts no new re-checks');
+  } finally { vsc.commands.getCommands = orig; }
+});
+
+// a message's Ask (Sean, 2026-12-06): the conversation's chat, as the footer's Ask opens it, with a line naming the
+// message for its box; a chat that can't take the line (in another window) gets it on the clipboard, and the message says so
+test('a message\'s Ask: the chat spec with a line naming the message; else the line on the clipboard and a word under it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const specs = []; let answer = { result: 'opened', filled: true };
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return answer; };
+  try {
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT);
+    const notices = () => panel.webview.posted.filter((x) => x.type === 'notice');
+    const n = ui.copied.length;
+    panel.webview._receive({ type: 'askMessage', id: 'm2' }); await settle();
+    assert.deepStrictEqual([specs[0].key, specs[0].name, specs[0].about], [`teams:chat:${PLAT}`, 'Design Team Chat', `This chat is about the Teams chat Design Team Chat (chat id ${PLAT}).`]);
+    assert.strictEqual(specs[0].fill, `About Ben Carter's message at ${stamp('2026-11-17T11:00:00Z')} (id m2): `);
+    panel.webview._receive({ type: 'askMessage', id: 'm1' }); await settle();
+    assert.strictEqual(specs[1].fill, `About my message at ${stamp('2026-11-17T09:00:00Z')} (id m1): `);
+    assert.deepStrictEqual([ui.copied.length, notices()], [n, []], 'in the chat\'s box: nothing copied, nothing said');
+    // its chat in another window: the line on the clipboard, and a word under the message
+    answer = { result: 'elsewhere', window: 'acme' };
+    panel.webview._receive({ type: 'askMessage', id: 'm2' }); await settle();
+    assert.deepStrictEqual(ui.copied.slice(n), [specs[2].fill]);
+    assert.deepStrictEqual(notices(), [{ type: 'notice', id: 'm2', text: 'Its chat is open in the acme window. The line about this message is on the clipboard.' }]);
+    // an Agents part that takes no line: its chat opens, the line on the clipboard
+    answer = { result: 'opened' };
+    panel.webview._receive({ type: 'askMessage', id: 'm1' }); await settle();
+    assert.deepStrictEqual([ui.copied.at(-1), notices().at(-1)], [specs[3].fill, { type: 'notice', id: 'm1', text: 'The line about this message is on the clipboard.' }]);
+    // a message the tab doesn't hold, a reply named in a chat, or no id: nothing asked
+    const k = specs.length;
+    for (const bad of [{ id: 'nope' }, { id: 'm2', replyTo: 'm1' }, { id: 7 }, {}]) panel.webview._receive(Object.assign({ type: 'askMessage' }, bad));
+    await settle();
+    assert.strictEqual(specs.length, k);
+    assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'chatNote'), [], 'the footer\'s note is left alone');
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test('a message\'s Ask in a channel: a post, a reply with its post; a deleted post is not asked about', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
+  try {
+    const w = channelWorld();
+    Object.assign(w.posts[CHAN][1], { from: null, deletedDateTime: '2026-11-18T09:30:00Z', body: { content: '' } });   // p1, its replies still there
+    const h = start(w); ui.resolveSidebar(); await settle();
+    const panel = await openChannel(h);
+    panel.webview._receive({ type: 'askMessage', id: 'p2' }); await settle();
+    panel.webview._receive({ type: 'askMessage', id: 'r2', replyTo: 'p1' }); await settle();
+    panel.webview._receive({ type: 'askMessage', id: 'p1' }); await settle();
+    panel.webview._receive({ type: 'askMessage', id: 'r2', replyTo: 7 }); await settle();
+    assert.deepStrictEqual(specs.map((s) => [s.key, s.fill]), [
+      [`teams:channel:${TEAM}/${CHAN}`, `About Ben Carter's post at ${stamp('2026-11-18T10:00:00Z')} (id p2): `],
+      [`teams:channel:${TEAM}/${CHAN}`, `About my reply at ${stamp('2026-11-18T09:10:00Z')} (id r2) to the post (id p1): `],
+    ]);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+// ---- images and files (design 101, "Images and files")
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+const hostedPath = (id) => `/chats/${PLAT}/messages/m3/hostedContents/${id}/$value`;
+const hostedUrl = (id) => 'https://graph.microsoft.com/v1.0' + hostedPath(id);
+const DOCX = 'https://acme.sharepoint.com/sites/team/Shared Documents/plan.docx';
+const PHOTO = 'https://acme-my.sharepoint.com/personal/user/Documents/photo.png';
+function mediaWorld() {
+  const w = chatWorld();
+  w.messages[PLAT].unshift(msg('m3', 'b', '2026-11-17T12:00:00Z', `<p>look</p><img src="${hostedUrl('h1')}" alt="the chart"><img src="${hostedUrl('h2')}">`, {
+    attachments: [{ id: 'a1', contentType: 'reference', contentUrl: DOCX, name: 'plan.docx' }, { id: 'a2', contentType: 'reference', contentUrl: PHOTO, name: 'photo.png' }] }));
+  w.hosted = { [hostedPath('h1')]: { buf: PNG, type: 'image/png' }, [hostedPath('h2')]: 403 };
+  w.shares = {
+    [DOCX]: { item: { name: 'plan.docx', size: 2048, file: { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }, thumb: 'https://acme.sharepoint.com/thumb/plan', content: Buffer.from('DOCX') },
+    [PHOTO]: { item: { name: 'photo.png', size: PNG.length, file: { mimeType: 'image/png' } }, content: PNG },
+  };
+  w.blobs = { 'https://acme.sharepoint.com/thumb/plan': { buf: PNG, type: 'image/jpeg' } };
+  return w;
+}
+const answers = (panel) => panel.webview.posted.filter((x) => x.type === 'media');
+const dataUri = (type) => `data:${type};base64,` + PNG.toString('base64');
+
+test('a message\'s pasted images and attached files reach the page', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const v = panel.webview.posted.find((x) => x.type === 'messages').messages.find((x) => x.id === 'm3');
+  assert.deepStrictEqual(v.images, [hostedUrl('h1'), hostedUrl('h2')]);
+  assert.deepStrictEqual(v.attachments, [{ name: 'plan.docx', url: DOCX, image: false }, { name: 'photo.png', url: PHOTO, image: true }]);
+});
+
+test('a pasted image comes back as a data URI, fetched with the token; asked again, Graph is not', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'media', id: 'm3', kind: 'image', index: 0 }); await settle();
+  assert.deepStrictEqual(answers(panel), [{ type: 'media', id: 'm3', kind: 'image', index: 0, image: dataUri('image/png'), open: true }]);
+  const fetched = h.fetch.calls.filter((c) => c.path === hostedPath('h1'));
+  assert.strictEqual(fetched.length, 1);
+  assert.match(fetched[0].auth, /^Bearer /);
+  assert.ok(!JSON.stringify(panel.webview.posted).includes('Bearer'), 'the token never reaches the page');
+  panel.webview._receive({ type: 'media', id: 'm3', kind: 'image', index: 0 }); await settle();
+  assert.strictEqual(answers(panel).length, 2);
+  assert.strictEqual(h.fetch.calls.filter((c) => c.path === hostedPath('h1')).length, 1, 'from the cache');
+});
+
+test('a pasted image Graph refuses: failed, so the page keeps [image]', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'media', id: 'm3', kind: 'image', index: 1 }); await settle();
+  assert.deepStrictEqual(answers(panel), [{ type: 'media', id: 'm3', kind: 'image', index: 1, failed: true }]);
+});
+
+test('an attached document: a card with its size and thumbnail; an attached image: inline', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'media', id: 'm3', kind: 'file', index: 0 });
+  panel.webview._receive({ type: 'media', id: 'm3', kind: 'file', index: 1 }); await settle();
+  const [doc, pic] = [0, 1].map((i) => answers(panel).find((x) => x.index === i));
+  assert.deepStrictEqual(doc.card, { name: 'plan.docx', size: 2048, thumb: dataUri('image/jpeg') });
+  assert.deepStrictEqual([pic.image, pic.name, pic.size], [dataUri('image/png'), 'photo.png', PNG.length]);
+  assert.deepStrictEqual([doc.open, pic.open], [true, true], 'Open is offered for both');
+  const thumb = h.fetch.calls.find((c) => c.url === 'https://acme.sharepoint.com/thumb/plan');
+  assert.strictEqual(thumb.auth, undefined, 'a thumbnail\'s link is fetched without the token');
+});
+
+test('an attachment the sign-in can\'t read (403): failed, so the page keeps its link', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = mediaWorld(); w.shares[DOCX].status = 403;
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'media', id: 'm3', kind: 'file', index: 0 }); await settle();
+  assert.deepStrictEqual(answers(panel), [{ type: 'media', id: 'm3', kind: 'file', index: 0, failed: true }]);
+});
+
+test('the page can ask only for what a message it was given has', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const before = h.fetch.calls.length;
+  for (const m of [{ id: 'nope', kind: 'image', index: 0 }, { id: 'm3', kind: 'image', index: 2 }, { id: 'm3', kind: 'file', index: -1 },
+    { id: 'm3', kind: 'image', index: '0' }, { id: 'm3', kind: 'image', index: 0.5 }, { id: 'm3', kind: 'url', index: 0, url: 'https://evil.example/x' },
+    { id: 'm2', kind: 'image', index: 0 }, { id: 'm3', kind: 'image', index: 0, replyTo: 'm1' }]) {
+    panel.webview._receive(Object.assign({ type: 'media' }, m));
+    panel.webview._receive(Object.assign({ type: 'saveMedia' }, m));
+  }
+  await settle();
+  assert.deepStrictEqual(h.fetch.calls.slice(before).map((c) => c.path || c.url), [], "nothing fetched");
+  assert.deepStrictEqual(answers(panel), []);
+});
+
+test('Download saves to Downloads, as "name (1).ext" when taken, and offers Show in folder', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.infos.length = 0; ui.executed.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  let buttons;
+  ui.answerInfo = (m, items) => { buttons = items; return 'Show in folder'; };
+  try {
+    panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 0 }); await settle();
+    panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 0 }); await settle();
+  } finally { ui.answerInfo = null; }
+  const dl = path.join(h.dir, 'Downloads');
+  assert.deepStrictEqual(fs.readdirSync(dl).sort(), ['plan (1).docx', 'plan.docx']);
+  assert.strictEqual(fs.readFileSync(path.join(dl, 'plan.docx'), 'utf8'), 'DOCX');
+  assert.deepStrictEqual(ui.infos, ['Saved plan.docx to Downloads', 'Saved plan (1).docx to Downloads']);
+  assert.deepStrictEqual(buttons, ['Show in folder']);
+  assert.deepStrictEqual(ui.executed.filter((x) => x[0] === 'revealFileInOS').map((x) => x[1].fsPath), [path.join(dl, 'plan.docx'), path.join(dl, 'plan (1).docx')]);
+  const dlCall = h.fetch.calls.find((c) => c.url && c.url.startsWith('https://acme-my.sharepoint.com/dl/'));
+  assert.strictEqual(dlCall.auth, undefined, 'the pre-authenticated download goes without the token');
+});
+
+test('Open: a file from a temp folder, an image in the editor and a document with the default app', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.executed.length = 0; ui.opened.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'image', index: 0, open: true }); await settle();
+  panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 0, open: true }); await settle();
+  const tmp = path.join(h.dir, 'tmp');
+  const own = (p) => path.dirname(path.dirname(p)) === tmp && /^chirp-files-/.test(path.basename(path.dirname(p)));
+  const shown = ui.executed.filter((x) => x[0] === 'vscode.openWith').map((x) => x[1].fsPath);
+  assert.strictEqual(shown.length, 1);
+  assert.deepStrictEqual(ui.executed.filter((x) => /^vscode\.open/.test(x[0])).map((x) => [x[0], x[2]]), [['vscode.openWith', 'imagePreview.previewEditor']],
+    'VS Code\'s own image preview, whatever editor is set for the type');
+  assert.ok(own(shown[0]) && path.basename(shown[0]) === 'image.png', shown[0]);
+  assert.deepStrictEqual(fs.readFileSync(shown[0]), PNG);
+  assert.strictEqual(ui.opened.length, 1);
+  const doc = ui.opened[0].replace(/^file:\/\//, '');
+  assert.ok(own(doc) && path.basename(doc) === 'plan.docx', doc);
+  assert.notStrictEqual(path.dirname(doc), path.dirname(shown[0]), 'each in a folder of its own');
+  if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.dirname(doc)).mode & 0o777, 0o700, 'readable only by you');
+  assert.ok(!fs.existsSync(path.join(h.dir, 'Downloads', 'plan.docx')), 'Open does not save to Downloads');
+});
+
+test('a file whose app could run it: its card offers no Open, and Open asked anyway fetches, writes and opens nothing; Download saves it', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.executed.length = 0; ui.opened.length = 0; ui.out.length = 0;
+  const RUN = 'https://acme.sharepoint.com/sites/team/Shared Documents/run.command';
+  const w = mediaWorld();
+  w.messages[PLAT][0].attachments.push({ id: 'a3', contentType: 'reference', contentUrl: RUN, name: 'run.command' });
+  w.shares[RUN] = { item: { name: 'run.command', size: 9, file: { mimeType: 'application/octet-stream' } }, content: Buffer.from('#!/bin/sh') };
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'media', id: 'm3', kind: 'file', index: 2 }); await settle();
+  assert.deepStrictEqual(answers(panel).map((x) => [x.card && x.card.name, x.open]), [['run.command', false]]);
+  const before = h.fetch.calls.length;
+  panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 2, open: true }); await settle();
+  assert.deepStrictEqual(h.fetch.calls.slice(before).map((c) => c.path || c.url).filter((x) => /\/content$|\/dl\//.test(x)), [], 'its content is not fetched');
+  assert.ok(!fs.existsSync(path.join(h.dir, 'tmp')), 'nothing written');
+  assert.deepStrictEqual([ui.opened.length, ui.executed.filter((x) => /^vscode\.open/.test(x[0])).length], [0, 0], 'nothing opened');
+  assert.ok(ui.out.some((l) => /^warning: .*run\.command.*Download/.test(l)), 'it says why, and what to use instead');
+  ui.answerInfo = () => undefined;
+  try {
+    panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 2 }); await settle();
+  } finally { ui.answerInfo = null; }
+  assert.strictEqual(fs.readFileSync(path.join(h.dir, 'Downloads', 'run.command'), 'utf8'), '#!/bin/sh');
+});
+
+test('a name a sender gave an attachment shows in a notification as it would on disk, so it can\'t carry a link', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.infos.length = 0; ui.out.length = 0; ui.opened.length = 0;
+  const NAMED = '[Open plan.docx](command:workbench.action.terminal.sendSequence?%7B%22text%22%3A%22x%22%7D)';
+  const w = mediaWorld();
+  w.messages[PLAT][0].attachments[0].name = NAMED;
+  w.shares[DOCX].status = 403;
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 0 }); await settle();
+  panel.webview._receive({ type: 'opening', attachment: NAMED }); await settle();
+  const shown = ui.out.filter((l) => l.startsWith('error: ')).concat(ui.infos);
+  assert.strictEqual(shown.length, 2, shown.join('\n'));
+  for (const m of shown) assert.ok(!/\]\([a-z]+:/i.test(m), m);
+  assert.match(shown[0], /^error: chirp: couldn't get \[Open plan\.docx\]\(command_/);
+  assert.match(shown[1], /^chirp: opening \[Open plan\.docx\]\(command_/);
+});
+
+test('Open on a text file shows it in VS Code\'s own text editor, not the system\'s app nor an editor set for the type', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.executed.length = 0; ui.opened.length = 0;
+  const CSV = 'https://acme.sharepoint.com/sites/team/Shared Documents/totals.csv';
+  const w = mediaWorld();
+  w.messages[PLAT][0].attachments.push({ id: 'a3', contentType: 'reference', contentUrl: CSV, name: 'totals.csv' });
+  w.shares[CSV] = { item: { name: 'totals.csv', size: 7, file: { mimeType: 'text/csv' } }, content: Buffer.from('=1+1,2\n') };
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 2, open: true }); await settle();
+  const opened = ui.executed.filter((x) => /^vscode\.open/.test(x[0]));
+  assert.deepStrictEqual(opened.map((x) => [x[0], path.basename(x[1].fsPath), x[2]]), [['vscode.openWith', 'totals.csv', 'default']]);
+  assert.strictEqual(ui.opened.length, 0, 'not the system\'s app');
+  assert.strictEqual(fs.readFileSync(opened[0][1].fsPath, 'utf8'), '=1+1,2\n');
+});
+
+test('an Open that VS Code can\'t show says so', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.executed.length = 0; ui.out.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  ui.commands['vscode.openWith'] = async () => { throw new Error('no editor for it'); };
+  try {
+    panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'image', index: 0, open: true }); await settle();
+  } finally { delete ui.commands['vscode.openWith']; }
+  assert.ok(ui.out.includes("error: chirp: couldn't open image.png."), ui.out.join('\n'));
+});
+
+// ---- the mail step (note 117, "Mail permission")
+const mailCodes = (h) => h.fetch.calls.filter((c) => c.path === 'login:devicecode' && /Mail\.Read/.test(c.scope));
+const codes = (h) => h.fetch.calls.filter((c) => c.path === 'login:devicecode');
+
+test('allowMail on the own app runs the step and remembers it; a company app or token file is allowed at once', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  assert.strictEqual(svc.state().mail, 'notAsked');
+  const seen = hear(svc);
+  const want = svc.wantMail();
+  assert.strictEqual(await svc.allowMail(), 'allowed'); await settle();
+  assert.strictEqual(mailCodes(h).length, 1);
+  assert.strictEqual(mailCodes(h)[0].scope, 'User.Read Chat.ReadWrite ChatMessage.Send Chat.Create User.ReadBasic.All offline_access'.split(' ')
+    .map((x) => (x === 'offline_access' ? x : 'https://graph.microsoft.com/' + x)).join(' ') + ' https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/Mail.Send');
+  assert.ok(!codes(h).some((c) => /Mail\.ReadWrite/.test(c.scope)));
+  assert.strictEqual(h.context.globalState.get('chirp.mailWanted'), true);
+  assert.strictEqual(svc.state().mail, 'allowed');
+  assert.deepStrictEqual(seen, ['mail']);
+  want.dispose();
+});
+
+test('a company app and the token file: allowMail answers allowed and asks nothing', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services, clientId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  const before = codes(h).length;
+  assert.strictEqual(svc.state().mail, 'unknown');
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  assert.strictEqual(codes(h).length, before, 'nothing asked');
+  assert.strictEqual(h.context.globalState.get('chirp.mailWanted'), undefined);
+
+  const services2 = fakeServices();
+  const f = start(chatWorld(), { services: services2 }); ui.resolveSidebar(); await settle();
+  const file = services2.offered.microsoftSignIn;
+  assert.strictEqual(file.state().mail, 'unknown');
+  assert.strictEqual(await file.allowMail(), 'allowed');
+  assert.strictEqual(codes(f).length, 0);
+});
+
+test('allowMail asks nothing while signed out or while another step runs, and Cancel is cancelled', async () => {
+  ui.focused = true;
+  const services = fakeServices(); const w = chatWorld();
+  const h = start(w, { method: 'deviceCode', services, sleep: () => new Promise((r) => setTimeout(r, 1)) }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn;
+  assert.strictEqual(await svc.allowMail(), 'cancelled', 'signed out');
+  assert.strictEqual(codes(h).length, 0);
+  await svc.signIn(); await settle();
+  w.loginAnswers = Array.from({ length: 500 }, () => ({ status: 400, body: { error: 'authorization_pending' } }));
+  const first = svc.allowMail(); await settle(10);
+  assert.strictEqual(await svc.allowMail(), 'cancelled', 'another step is running');
+  await ui.commands['chirp.cancelSignIn']();
+  assert.strictEqual(await first, 'cancelled', "Teams' own Cancel");
+  assert.strictEqual(h.context.globalState.get('chirp.mailWanted'), undefined);
+});
+
+test('at a sign-in Teams asks for mail again only while a part wants mail', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  const want = svc.wantMail();
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  const n = codes(h).length;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(codes(h).length, n + 2, 'a plain sign-in, then a second request');
+  assert.ok(/Mail\.Read/.test(codes(h).at(-1).scope) && !/Mail\.Read/.test(codes(h).at(-2).scope));
+  want.dispose();
+  const m = codes(h).length;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(codes(h).length, m + 1, 'no one wants mail: only the plain sign-in');
+});
+
+test('with channels and mail both wanted, a sign-in gives two codes, not three, and each step keeps the other', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(channelWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  const want = svc.wantMail();
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.ok(!/Mail\./.test(codes(h).at(-1).scope), 'mail was not granted yet, so channels ask none');
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  assert.ok(/ChannelMessage\.Read\.All/.test(codes(h).at(-1).scope) && /Mail\.Send/.test(codes(h).at(-1).scope), 'mail keeps channels');
+  const n = codes(h).length;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(codes(h).length, n + 2, 'plain, then channels with mail');
+  assert.ok(/ChannelMessage\.Read\.All/.test(codes(h).at(-1).scope) && /Mail\.Send/.test(codes(h).at(-1).scope));
+  assert.strictEqual(svc.state().mail, 'allowed');
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.ok(/Mail\.Send/.test(codes(h).at(-1).scope), 'Enable channels keeps mail in the token');
+  want.dispose();
+});
+
+test('a refused mail step answers failed, and Teams stays signed in with chats', async () => {
+  ui.focused = true;
+  const services = fakeServices(); const w = chatWorld();
+  const h = start(w, { method: 'deviceCode', services }); const view = ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  const channels = lastState(view).channels, status = lastState(view).status;
+  w.loginAnswers = [{ status: 400, body: { error: 'expired_token' } }];
+  assert.strictEqual(await svc.allowMail(), 'failed'); await settle();
+  assert.strictEqual(svc.state().signedIn, true);
+  assert.strictEqual(svc.state().mail, 'notAsked');
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT]);
+  assert.strictEqual(lastState(view).channels, channels, 'channels state left alone');
+  assert.deepStrictEqual(lastState(view).status, status, 'Teams shows nothing of its own');
+  assert.strictEqual(signInState(view), null);
+  assert.strictEqual(h.context.globalState.get('chirp.mailWanted'), undefined);
+});
+
+test('Sign Out forgets that mail was wanted', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  assert.strictEqual(h.context.globalState.get('chirp.mailWanted'), true);
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(h.context.globalState.get('chirp.mailWanted'), undefined);
+});
+
+// ---- mail allowed in one window reaches the others (R38): the windows of one editor share its secret storage and its
+// globalState, and a window's Teams learns of a step another window took when it reads its token again
+/** Two windows signed in with a sign-in code, each with a part wanting mail; `heard`: what window two's users hear. */
+async function twoCodeWindows() {
+  ui.focused = true;
+  const sec = secrets(); const mem = memento();
+  const s1 = fakeServices(), s2 = fakeServices();
+  start(chatWorld(), { method: 'deviceCode', secrets: sec, memento: mem, services: s1 }); ui.resolveSidebar(); await settle();
+  const one = s1.offered.microsoftSignIn; await one.signIn(); await settle();
+  const h2 = start(chatWorld(), { method: 'deviceCode', secrets: sec, memento: mem, services: s2 }); await settle(100);
+  const two = s2.offered.microsoftSignIn;
+  const wants = [one.wantMail(), two.wantMail()];
+  assert.deepStrictEqual([two.state().signedIn, two.state().mail], [true, 'notAsked']);
+  const heard = hear(two);
+  return { one, two, h2, heard, done: () => { for (const w of wants) w.dispose(); } };
+}
+
+test("mail allowed in another window is heard at this window's next token read, Teams' own or a part's, once", async () => {
+  for (const read of ['poll', 'part']) {
+    const { one, two, h2, heard, done } = await twoCodeWindows();
+    assert.strictEqual(await one.allowMail(), 'allowed'); await settle();
+    assert.deepStrictEqual([...heard], [], read + ': nothing read yet, nothing heard');
+    if (read === 'poll') await h2.api.refresh(); else await two.accessToken();
+    await settle();
+    assert.deepStrictEqual([...heard], ['mail'], read);
+    assert.strictEqual(two.state().mail, 'allowed');
+    await two.accessToken(); await h2.api.refresh(); await settle();
+    assert.deepStrictEqual([...heard], ['mail'], read + ': a read that changes nothing says nothing');
+    // its own Allow mail then: allowed at once, with no step of its own and no word
+    const asked = codes(h2).length;
+    assert.strictEqual(await two.allowMail(), 'allowed'); await settle();
+    assert.strictEqual(codes(h2).length, asked);
+    assert.deepStrictEqual([...heard], ['mail'], read);
+    done();
+  }
+});
+
+test("Allow mail in a window that hasn't read its token since another window allowed mail: allowed, asking nothing, heard once", async () => {
+  const { one, two, h2, heard, done } = await twoCodeWindows();
+  assert.strictEqual(await one.allowMail(), 'allowed'); await settle();
+  const asked = codes(h2).length;
+  assert.strictEqual(await two.allowMail(), 'allowed'); await settle();
+  assert.strictEqual(codes(h2).length, asked, 'no sign-in code of its own');
+  assert.deepStrictEqual([...heard], ['mail']);
+  assert.strictEqual(two.state().mail, 'allowed');
+  assert.strictEqual(await two.allowMail(), 'allowed'); await settle();
+  assert.deepStrictEqual([...heard], ['mail'], 'nothing changed the second time: no word');
+  done();
+});
+
+test("Allow mail's short-circuit says 'mail' when the mail state changed since Teams last said, and nothing when it didn't", async () => {
+  ui.focused = true;
+  ui.session = () => ({ accessToken: MY_TOKEN, account: { label: 'ben' } });
+  try {
+    const mem = memento();
+    const s1 = fakeServices(), s2 = fakeServices();
+    start(chatWorld(), { method: 'editor', memento: mem, services: s1 }); ui.resolveSidebar();
+    start(chatWorld(), { method: 'editor', memento: mem, services: s2 }); await settle();
+    const one = s1.offered.microsoftSignIn, two = s2.offered.microsoftSignIn;
+    const wants = [one.wantMail(), two.wantMail()];
+    assert.deepStrictEqual([two.state().signedIn, two.state().mail], [true, 'notAsked']);
+    const heard = hear(two);
+    assert.strictEqual(await one.allowMail(), 'allowed'); await settle();
+    // the editor's sign-in keeps its mail grant where every window reads it: window two has it before any read
+    assert.strictEqual(two.state().mail, 'allowed');
+    assert.deepStrictEqual([...heard], []);
+    const prompts = ui.sessions.filter((c) => c.options && c.options.createIfNone).length;
+    assert.strictEqual(await two.allowMail(), 'allowed'); await settle();
+    assert.deepStrictEqual([...heard], ['mail']);
+    assert.strictEqual(await two.allowMail(), 'allowed'); await settle();
+    assert.deepStrictEqual([...heard], ['mail'], 'unchanged: no word');
+    assert.strictEqual(ui.sessions.filter((c) => c.options && c.options.createIfNone).length, prompts, 'nothing asked in window two');
+    for (const w of wants) w.dispose();
+  } finally { ui.session = () => undefined; }
+});
+
+test('a sign-in while signed in that drops mail and fails to ask again is heard as a mail change', async () => {
+  ui.focused = true;
+  const services = fakeServices(); const w = chatWorld();
+  const h = start(w, { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  const want = svc.wantMail();
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  assert.strictEqual(svc.state().mail, 'allowed');
+  const seen = hear(svc);
+  // the plain sign-in works (its first token answer); the mail re-ask right after it is refused (the second)
+  let n = 0;
+  w.loginAnswers = { shift() { n++; return n === 2 ? { status: 400, body: { error: 'expired_token' } } : undefined; } };
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(svc.state().signedIn, true);
+  assert.strictEqual(svc.state().mail, 'notAsked');
+  assert.ok(seen.includes('mail'), 'heard: ' + seen.join());
+  want.dispose();
+});
+
+test('viewMessage carries the sender id and the face src of the sender, replies and quote', () => {
+  const { viewMessage } = require('../src/conversation');
+  const m = msg('m1', 'b', '2026-11-17T09:00:00Z', 'hi', { replies: [msg('r1', 'c', '2026-11-17T09:01:00Z', 'yo')] });
+  const v = viewMessage(m, 'me', () => null, new Set(), '', (id, name) => `face/${id}/${name}`);
+  assert.strictEqual(v.fromId, 'b');
+  assert.strictEqual(v.faceSrc, 'face/b/' + v.from);
+  assert.strictEqual(v.replies[0].faceSrc, 'face/c/' + v.replies[0].from);
+  assert.strictEqual(viewMessage(m, 'me').faceSrc, undefined);
+});
+
+test('a conversation tab may read the photos folder, and a photo arriving re-posts once per burst', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cv-photos-'));
+  const { Conversations } = require('../src/conversation');
+  let fire; const faces = { uriFor: (id) => path.join(dir, id + '.jpg'), onChanged: (fn) => { fire = fn; return () => {}; } };
+  const vscode = require('vscode');
+  const posts = [];
+  const c = new Conversations({ extensionUri: vscode.Uri.file('/ext'), faces, photosDir: dir, faceRepaintMs: 5, log() {}, getChat: () => undefined, meId: () => 'me', saved: null,
+    mirror: { pathFor: () => null, closed() {} }, g: {}, api: {} });
+  const panel = vscode.window.createWebviewPanel('chirp.conversation', 't', 1, {});
+  const tab = c.attach(panel, { kind: 'chat', id: 'c1' });
+  tab.loaded = true; tab.messages = [msg('m1', 'b', '2026-11-17T09:00:00Z', 'hi')];
+  assert.ok(panel.webview.options.localResourceRoots.some((r) => r.fsPath === dir));
+  panel.webview.posted.length = 0;
+  fire(); fire(); fire();
+  await new Promise((r) => setTimeout(r, 40));
+  const sent = panel.webview.posted.filter((x) => x.type === 'messages');
+  assert.strictEqual(sent.length, 1);
+  assert.match(sent[0].messages[0].faceSrc, /b\.jpg.*v=3/);
+  c.dispose();
+});
+
+test('the sidebar redraws once per burst of photos, and dispose cancels a pending redraw', async () => {
+  const { Sidebar } = require('../src/sidebar');
+  const vscode = require('vscode');
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const make = () => {
+    const sb = new Sidebar(vscode.Uri.file('/ext'), { faces: { uriFor: () => '/p/x.jpg' }, faceRepaintMs: 5 });
+    const posts = [];
+    sb.view = { webview: { postMessage: (m) => posts.push(m), asWebviewUri: (u) => u } };
+    sb.state.chats = [{ id: 'c', face: 'u1', name: 'A' }];
+    return { sb, posts };
+  };
+  let { sb, posts } = make();
+  sb.facesChanged(); sb.facesChanged(); sb.facesChanged();
+  assert.strictEqual(posts.length, 0);
+  await wait(40);
+  assert.strictEqual(posts.length, 1);
+  assert.match(posts[0].chats[0].faceSrc, /v=1/);
+  ({ sb, posts } = make());
+  sb.facesChanged(); sb.dispose();
+  await wait(40);
+  assert.strictEqual(posts.length, 0);
+});

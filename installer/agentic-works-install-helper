@@ -1,0 +1,826 @@
+#!/usr/bin/env python3
+"""agentic-works-install-helper: the JSON and SQLite edits the bash installer `agentic-works-install.sh` delegates to.
+
+Each subcommand exits 0 when done, 2 when it skipped (reason on stdout), 1 on error.
+
+Runs on Python 3.6 (RHEL 8's python3), stdlib only: typing's List/Optional rather than list[...] or X | None, no
+`from __future__ import annotations`, subprocess.run without capture_output, no Path.unlink(missing_ok=).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple, Union
+
+EXIT_DONE, EXIT_ERROR, EXIT_SKIPPED = 0, 1, 2
+
+WANTED_SETTINGS = {
+    "chat.disableAIFeatures": True,
+    "workbench.startupEditor": "none",
+    "workbench.secondarySideBar.defaultVisibility": "hidden",
+    "workbench.activityBar.location": "top",
+    # a file opened from the Explorer gets a tab of its own, and the group whose last file closes stays where it is,
+    # so the Claude tab's group keeps its place on the right (note 102)
+    "workbench.editor.enablePreview": False,
+    "workbench.editor.closeEmptyGroups": False,
+}
+# --codebase-search: the installer's question answered yes (default); added only when absent, like the rest
+CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
+# --teams-app <clientId>:<tenant>: a company's own Microsoft app for the Teams part's sign-in, added only when absent
+TEAMS_APP_KEYS = ("teams.signIn.clientId", "teams.signIn.tenant")
+TERMINAL_ENV_KEY = "terminal.integrated.env.linux"  # AGENTIC_WORKS_TERMINAL_BIN: its `code` first on the PATH
+GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+DOMAIN = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+TEAMS_APP = re.compile(r"^(%s):(%s|%s)$" % (GUID, GUID, DOMAIN))
+PINNED_KEY = "workbench.activity.pinnedViewlets2"
+LAYOUT_RECORD_KEY = "agenticWorks.installer.layoutWritten"  # in state.vscdb: the layout was written once; never again
+SHOWN_VIEWLETS = [
+    "workbench.view.explorer",
+    "workbench.view.search",
+    "workbench.view.extensions",
+    "workbench.view.extension.perch",
+    "workbench.view.extension.chirp",
+    "workbench.view.extension.pigeon",
+    "workbench.view.extension.jay",
+]
+VENDOR_VIEWLETS = ["workbench.view.extension.claude-sidebar", "workbench.view.extension.claude-sessions-sidebar"]
+HIDDEN_VIEWLETS = ["workbench.view.scm", "workbench.view.debug", "workbench.view.testing"] + VENDOR_VIEWLETS
+# A company file's activityBar (note 102) names its icons by these names: those shown in its order, the others here
+# hidden, Claude Code's and Codex's too; other extensions' icons are left to VS Code. A list of pairs, as 3.6's dicts
+# keep no order.
+ACTIVITY_BAR = [
+    ("explorer", "workbench.view.explorer"),
+    ("search", "workbench.view.search"),
+    ("scm", "workbench.view.scm"),
+    ("debug", "workbench.view.debug"),
+    ("testing", "workbench.view.testing"),
+    ("extensions", "workbench.view.extensions"),
+    ("ai", "workbench.view.extension.perch"),
+    ("teams", "workbench.view.extension.chirp"),
+    ("email", "workbench.view.extension.pigeon"),
+    ("jira", "workbench.view.extension.jay"),
+    ("repos", "workbench.view.extension.gannet"),
+]
+BAD_ACTIVITY_BAR = ("the company file's activityBar isn't a list of %s; the default icons were written"
+                    % ", ".join(name for name, _ in ACTIVITY_BAR))
+
+# Claude Code's and Codex's "open" buttons, which they put on every editor's title bar (Get started included; Sean,
+# 2026-11-25). Hidden as a right-click in the title bar would: VS Code keeps that per profile in state.vscdb, as
+# {menu id: [command ids]}; there is no setting for it. Their diff buttons (accept, reject) are left alone.
+HIDDEN_COMMANDS_KEY = "menu.hiddenCommands"
+HIDDEN_TITLE_COMMANDS = ["claude-vscode.editor.openLast", "claude-vscode.terminal.open", "chatgpt.openSidebar"]
+
+# The panel's Debug Console tab (Sean, 2026-11-29), as Run and Debug's icon is hidden above. Hidden as a right-click on
+# the tab would: VS Code keeps the panel's tabs in state.vscdb as it keeps the activity bar's icons (the same composite
+# bar, under another key), unpinned ones hidden and those it doesn't list shown; there is no setting for it.
+PANELS_KEY = "workbench.panel.pinnedPanels"
+HIDDEN_PANELS = ["workbench.panel.repl"]
+
+
+def hidden_commands(value: Optional[str]) -> Optional[str]:
+    """menu.hiddenCommands with the vendor title buttons added to EditorTitle; None when the value isn't such JSON."""
+    try:
+        data = json.loads(value) if value else {}
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("EditorTitle", []), list):
+        return None
+    title = data.get("EditorTitle", [])
+    data["EditorTitle"] = title + [c for c in HIDDEN_TITLE_COMMANDS if c not in title]
+    return json.dumps(data)
+
+
+def hidden_panels(value: Optional[str]) -> Optional[str]:
+    """workbench.panel.pinnedPanels with Debug Console hidden, other entries kept; None when the value isn't such JSON."""
+    try:
+        data = json.loads(value) if value else []
+    except ValueError:
+        return None
+    if not isinstance(data, list):
+        return None
+    kept = [e for e in data if not (isinstance(e, dict) and e.get("id") in HIDDEN_PANELS)]
+    return json.dumps(kept + [{"id": pid, "pinned": False, "visible": False} for pid in HIDDEN_PANELS])
+
+
+def user_dir() -> Path:
+    """VS Code's User folder, found as VS Code finds it (the installer names another when it gives VS Code one)."""
+    override = os.environ.get("AGENTIC_WORKS_VSCODE_USER_DIR")
+    if override:
+        return Path(override)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Code" / "User"
+    config = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(os.path.abspath(config)) if config else Path.home() / ".config") / "Code" / "User"
+
+
+PROFILE = None  # type: Optional[str]  # --profile NAME: the VS Code profile the settings and layout go into
+
+
+def _storage() -> Path:
+    """VS Code's storage.json: its profiles (userDataProfiles) and its windows."""
+    return user_dir() / "globalStorage" / "storage.json"
+
+
+def _read_storage() -> dict:
+    """storage.json as a dict ({} when absent); ValueError when it isn't a JSON object."""
+    path = _storage()
+    data = json.loads(path.read_text(encoding="utf-8") or "{}") if path.exists() else {}
+    if not isinstance(data, dict) or not isinstance(data.get("userDataProfiles", []), list):
+        raise ValueError(f"{path} isn't a JSON object of VS Code's")
+    return data
+
+
+def _location_in(data: dict, name: str) -> Optional[str]:
+    for entry in data.get("userDataProfiles", []):
+        if isinstance(entry, dict) and entry.get("name") == name and isinstance(entry.get("location"), str):
+            return entry["location"]
+    return None
+
+
+def profile_location(name: str) -> Optional[str]:
+    """The folder under User/profiles of the profile named name; None when there is none."""
+    return _location_in(_read_storage(), name)
+
+
+def target_dir() -> Path:
+    """Where settings.json and globalStorage are: the --profile's folder, else the user's own. ValueError when that
+    profile hasn't been made."""
+    if PROFILE is None:
+        return user_dir()
+    location = profile_location(PROFILE)
+    if location is None:
+        raise ValueError(f"VS Code has no profile named {PROFILE!r}")
+    return user_dir() / "profiles" / location
+
+
+# Copied from the user's own profile into a new one, with their settings (see _new_settings), so it starts as theirs;
+# extensions and state are not.
+PROFILE_COPIES = ("keybindings.json", "tasks.json", "snippets")
+
+
+def _blank(path: Path) -> bool:
+    """A file with nothing in it: absent, empty, or {} or [] (what VS Code writes in a profile it makes)."""
+    try:
+        return not path.exists() or path.is_file() and path.read_text(encoding="utf-8").strip() in ("", "{}", "[]")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _new_settings(look: bool) -> Optional[bytes]:
+    """What a new profile's settings.json starts as: the user's own, and with look the look's keys added where
+    absent, so the window VS Code opens to make the profile starts with the look. The user's own as it is when it
+    has comments or isn't UTF-8. None when there is nothing to write."""
+    path = user_dir() / "settings.json"
+    raw = path.read_bytes() if path.is_file() else b""
+    if look:
+        try:
+            merged = merge_settings(raw.decode("utf-8"), WANTED_SETTINGS)
+        except UnicodeDecodeError:
+            merged = None
+        if merged is not None:
+            return merged.encode("utf-8")
+    return None if _blank(path) else raw
+
+
+def _copy_users_files(folder: Path, settings: Optional[bytes]) -> Tuple[bool, bool]:
+    """A profile's blank files filled: settings.json with settings (see _new_settings), and keybindings, tasks and
+    snippets with the user's own. Returns whether anything was written, and whether any of it was the user's."""
+    wrote = theirs = False
+    if settings is not None and _blank(folder / "settings.json"):
+        _write_atomic(folder / "settings.json", settings)
+        wrote, theirs = True, not _blank(user_dir() / "settings.json")
+    for name in PROFILE_COPIES:
+        source, dest = user_dir() / name, folder / name
+        if source.is_dir() and not dest.exists():
+            shutil.copytree(str(source), str(dest))
+            wrote = theirs = True
+        elif source.is_file() and not _blank(source) and _blank(dest):
+            shutil.copyfile(str(source), str(dest))
+            wrote = theirs = True
+    return wrote, theirs
+
+
+FRESH = 5.0  # seconds before the wait began: a folder changed no longer ago is one VS Code is making now
+
+
+def _new_profile_folder(listed: set, since: float) -> Optional[Path]:
+    """The folder VS Code is making a profile in, before storage.json lists it: the one folder under User/profiles
+    that isn't listed and was made since `since`. None when there is none, or more than one."""
+    try:
+        new = [p for p in (user_dir() / "profiles").iterdir()
+               if p.name not in listed and p.is_dir() and p.stat().st_ctime >= since]
+    except OSError:
+        return None
+    return new[0] if len(new) == 1 else None
+
+
+def _await_profile(name: str, seconds: float, settings: Optional[bytes]) -> Tuple[Optional[str], bool]:
+    """Wait up to seconds for VS Code to list the profile name, as it does once a window is opened on it. Returns
+    its folder (None: it never came) and whether settings went into it meanwhile.
+
+    The window reads its profile's settings.json once, about 0.1 s after storage.json lists the profile, and watches
+    the file only a second later: one written in between isn't applied until it is written again (VS Code 1.129,
+    2026-11-28). So settings go into the folder as soon as VS Code makes it, about 0.1 s before the profile is listed.
+    If the profile turns out to be another folder, or never comes, that file is taken back unless it changed."""
+    since, deadline = time.time() - FRESH, time.monotonic() + seconds
+    early = None  # type: Optional[Path]
+    location = None  # type: Optional[str]
+    while True:
+        try:
+            data = _read_storage()  # type: Optional[dict]
+        except (OSError, ValueError, UnicodeDecodeError):
+            data = None  # VS Code is writing it
+        if data is not None:
+            location = _location_in(data, name)
+            if location is not None:
+                break
+            if early is None and settings is not None:
+                listed = {e.get("location") for e in data.get("userDataProfiles", []) if isinstance(e, dict)}
+                folder = _new_profile_folder(listed, since)
+                if folder is not None and not (folder / "settings.json").exists():
+                    try:
+                        _write_atomic(folder / "settings.json", settings)
+                        early = folder / "settings.json"
+                    except OSError:
+                        pass  # the fill, once the profile is listed, writes it
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.01)
+    if early is not None and (location is None or early.parent.name != location):
+        try:
+            if early.read_bytes() == settings:
+                early.unlink()
+        except OSError:
+            pass
+        early = None
+    return location, early is not None
+
+
+def _fill_profile(args: argparse.Namespace) -> int:
+    """--fill: the user's files into the profile args.name, which VS Code made, where its own are blank; with --look
+    the look goes into its settings with them, and with --wait VS Code is given that long to make it."""
+    settings = _new_settings(args.look)
+    early = False
+    if args.wait:
+        location, early = _await_profile(args.name, args.wait, settings)
+        if location is None:
+            print("VS Code didn't make it")
+            return EXIT_SKIPPED
+    else:
+        location = profile_location(args.name)
+        if location is None:
+            print(f"agentic-works-install-helper: VS Code has no profile named {args.name!r}", file=sys.stderr)
+            return EXIT_ERROR
+    wrote, theirs = _copy_users_files(user_dir() / "profiles" / location, settings)
+    if theirs or early and not _blank(user_dir() / "settings.json"):
+        print("filled")
+    else:
+        print("look set" if wrote or early else "already set")
+    return EXIT_DONE
+
+
+def cmd_vscode_profile(args: argparse.Namespace) -> int:
+    """Make the VS Code profile args.name, with the user's settings, keybindings and snippets copied in; one already
+    there is left as it is. Not while VS Code runs: it rewrites storage.json from memory and the new profile would
+    be lost (it makes its own, empty, when a window is opened on the name)."""
+    if args.fill:
+        return _fill_profile(args)
+    try:
+        data = _read_storage()
+    except (ValueError, UnicodeDecodeError) as exc:
+        print(f"agentic-works-install-helper: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    location = profile_location(args.name)
+    if location is not None:
+        print("already set")
+        return EXIT_DONE
+    if vscode_running():
+        print("VS Code is running: it makes the profile itself when a window is opened on it.")
+        return EXIT_SKIPPED
+    taken = {e.get("location") for e in data.get("userDataProfiles", []) if isinstance(e, dict)}
+    base = "agentic-works-" + hashlib.sha256(args.name.encode("utf-8")).hexdigest()[:8]
+    location, n = base, 1
+    while location in taken or (user_dir() / "profiles" / location).exists():
+        n += 1
+        location = f"{base}-{n}"
+    folder = user_dir() / "profiles" / location
+    folder.mkdir(parents=True)
+    copied = _copy_users_files(folder, _new_settings(False))[1]
+    data["userDataProfiles"] = data.get("userDataProfiles", []) + [{"location": location, "name": args.name}]
+    _write_atomic(_storage(), json.dumps(data, indent=4) + "\n")
+    print("made, with your settings" if copied else "made")
+    return EXIT_DONE
+
+
+def extensions_dir() -> Path:
+    override = os.environ.get("AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR")
+    return Path(override) if override else Path.home() / ".vscode" / "extensions"
+
+
+def merge_settings(text: str, wanted: dict, upgrade: Optional[dict] = None) -> Optional[str]:
+    """Add the wanted keys that are absent, and put the wanted value in place of one an earlier installer wrote
+    (upgrade: key -> that value, exactly; any other value is the user's); None when the text is not plain JSON (JSONC).
+
+    When nothing changes the text is returned unchanged, so callers can detect a no-op by equality.
+    """
+    if text.strip():
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+    else:
+        data = {}
+    old = upgrade or {}
+    missing = {k: v for k, v in wanted.items() if k not in data or (k in old and data[k] == old[k])}
+    if not missing and text.strip():
+        return text
+    data.update(missing)
+    return json.dumps(data, indent=4, ensure_ascii=False) + "\n"
+
+
+def _write_atomic(path: Path, text: Union[str, bytes]) -> None:
+    """Replace path with text via a private temp file; keeps the mode.
+
+    A symlink is followed: its target is replaced and the link stays (a dotfiles repo's settings.json)."""
+    path = Path(os.path.realpath(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".agentic-works-tmp")
+    try:
+        tmp.unlink()
+    except FileNotFoundError:
+        pass
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+    if path.exists():
+        os.chmod(str(tmp), path.stat().st_mode & 0o7777)
+    else:
+        os.chmod(str(tmp), 0o644)
+    os.replace(str(tmp), str(path))
+
+
+def teams_app(value: str) -> Dict[str, str]:
+    """`<clientId>:<tenant>` as the two Teams settings; the tenant is a GUID or a domain. ValueError when not."""
+    match = TEAMS_APP.match(value.strip())
+    if not match:
+        raise ValueError("--teams-app takes <clientId>:<tenant>: a GUID, then a tenant GUID or domain")
+    return dict(zip(TEAMS_APP_KEYS, (match.group(1).lower(), match.group(2).lower())))
+
+
+def _has_any(text: str, keys: tuple) -> bool:
+    """Whether plain-JSON settings text has any of the keys (JSONC: no, its lines are printed for the user to add)."""
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError:
+        return False
+    return isinstance(data, dict) and any(k in data for k in keys)
+
+
+REWRITE_MAX = 60.0  # seconds: the longest --rewrite waits
+
+
+def _write_again(path: Path) -> None:
+    """Replace a file with itself, byte for byte: VS Code reads a settings.json again when it is written."""
+    if path.exists():
+        _write_atomic(path, path.read_bytes())
+
+
+def cmd_vscode_settings(args: argparse.Namespace) -> int:
+    """Merge the wanted keys into VS Code user settings.json without overwriting a key or rewriting JSONC.
+
+    --rewrite SECONDS, for the settings of a profile whose window VS Code opened during this run: that window misses a
+    settings.json written before it watches the file, about a second after it opens (VS Code 1.129, 2026-11-28). So
+    wait that long (the rest of the time the installer gives the window) and write the file though nothing in it
+    changes; what is said stays what a run without it says."""
+    path = target_dir() / "settings.json"
+    wanted = dict(WANTED_SETTINGS)
+    if args.codebase_search:
+        wanted.update(CODEBASE_SEARCH)
+    terminal_bin = os.environ.get("AGENTIC_WORKS_TERMINAL_BIN")
+    upgrade = {}  # type: Dict[str, dict]
+    if terminal_bin:
+        # Agentic Works' own VS Code (note 107): a local VS Code gives `code` in its terminal no way to find the
+        # instance it runs in, so `code` would open in the user's; the installer's <root>/bin/code is the launcher.
+        # And the CHROME_DESKTOP that VS Code made of the launcher's SNAP_INSTANCE_NAME (the dock) is taken out: an
+        # Electron program started from one of its terminals would put its windows under this one's icon (VS Code
+        # takes SNAP_* out of its terminals itself). An earlier installer wrote PATH alone; that value is brought up
+        # to date.
+        path_first = terminal_bin + ":${env:PATH}"
+        wanted[TERMINAL_ENV_KEY] = {"PATH": path_first, "CHROME_DESKTOP": None}
+        upgrade[TERMINAL_ENV_KEY] = {"PATH": path_first}
+    pair = {}  # type: Dict[str, str]
+    if args.teams_app:
+        try:
+            pair = teams_app(args.teams_app)
+        except ValueError as exc:
+            print(f"agentic-works-install-helper: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+    again = args.rewrite is not None
+    if again and args.rewrite > 0:
+        time.sleep(min(args.rewrite, REWRITE_MAX))
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        # the two go together: either already set keeps both as they are, so an app never meets another's tenant
+        if pair and not _has_any(text, TEAMS_APP_KEYS):
+            wanted.update(pair)
+        merged = merge_settings(text, wanted, upgrade)
+    except UnicodeDecodeError:
+        merged = None
+    if merged is None:
+        if again:
+            _write_again(path)
+        print(f"{path} has comments or is not plain UTF-8 JSON; not rewriting it. Add these lines yourself:")
+        for key, value in wanted.items():
+            print(f"    {json.dumps(key)}: {json.dumps(value)},")
+        return EXIT_SKIPPED
+    if merged == text:
+        if again:
+            _write_again(path)
+        print("already set")
+        return EXIT_DONE
+    _write_atomic(path, merged)
+    if args.codebase_search and "agents.codebaseIndex.enabled" not in json.loads(text.strip() or "{}"):
+        print("codebase search added")  # the installer's cue for its hint; a value already there was kept
+    return EXIT_DONE
+
+
+def layout_entry(existing: List[Dict], hidden_extra: List[str], shown: Optional[List[str]] = None) -> List[Dict]:
+    """The activity bar: shown pinned in its order, and hidden the rest of ACTIVITY_BAR and the vendors' icons; without
+    shown, the default's (Repos left to VS Code). hidden_extra (Codex's) hidden too; the rest of existing kept."""
+    if shown is None:
+        shown, hidden = SHOWN_VIEWLETS, HIDDEN_VIEWLETS
+    else:
+        hidden = [vid for _, vid in ACTIVITY_BAR if vid not in shown] + VENDOR_VIEWLETS
+    entry = [{"id": vid, "pinned": True, "visible": True, "order": i} for i, vid in enumerate(shown)]
+    hidden = hidden + [vid for vid in hidden_extra if vid not in hidden]
+    entry += [{"id": vid, "pinned": False, "visible": False} for vid in hidden]
+    managed = set(shown) | set(hidden)
+    entry += [e for e in existing if e.get("id") not in managed]
+    return entry
+
+
+def codex_container_ids() -> List[str]:
+    """Activity-bar container ids of the installed openai.chatgpt extension, as workbench view ids."""
+    ids = []  # type: List[str]
+    root = extensions_dir()
+    if not root.is_dir():
+        return ids
+    for pkg in sorted(root.glob("openai.chatgpt-*/package.json")):
+        try:
+            data = json.loads(pkg.read_text(encoding="utf-8"))
+            containers = data["contributes"]["viewsContainers"]["activitybar"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for container in containers:
+            cid = container.get("id") if isinstance(container, dict) else None
+            if cid and f"workbench.view.extension.{cid}" not in ids:
+                ids.append(f"workbench.view.extension.{cid}")
+    return ids
+
+
+def vscode_running() -> bool:
+    """True while a VS Code runs on this user data directory: its code.lock names the main process, alive.
+
+    Only that VS Code matters (it rewrites state.vscdb and storage.json on exit); another one, on another data
+    directory, does not. A process scan skipped the layout whenever any VS Code was open (Sean's runs with a test
+    home, 2026-11-24). No lock file: none runs here."""
+    pid = _lock_pid()
+    if pid is None:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # alive, another user's
+    return True
+
+
+def _lock_pid() -> Optional[int]:
+    """The process code.lock names as this user data directory's VS Code; None with no lock, or with something in it
+    that isn't a process number as VS Code writes one, in plain digits (Python would read zeros or a sign in front as
+    a number too; 0 or less would name a group of processes; one too large makes os.kill raise)."""
+    try:
+        text = (user_dir().parent / "code.lock").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", text):
+        return None
+    pid = int(text)
+    return pid if pid < 2 ** 31 else None
+
+
+def _main_socket(version: str) -> Optional[Path]:
+    """Where the `code` of that version, run in this environment, looks for a VS Code already running on this user data
+    directory: the socket VS Code's main process listens on (createStaticIPCHandle in VS Code's source; seen beside
+    1.129.1, 2026-11-28). It is named after the directory and the first four characters of the version, so the `code`
+    of an update put on disk since doesn't find the VS Code still running. None when it can't be told: no version, or
+    an environment that names VS Code other data (a portable one, VSCODE_APPDATA, a build from source)."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        return None
+    if any(os.environ.get(name) for name in ("VSCODE_PORTABLE", "VSCODE_APPDATA", "VSCODE_DEV")):
+        return None
+    data = os.path.abspath(str(user_dir().parent))
+    name = version[:4] + "-main.sock"
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if sys.platform != "darwin" and runtime:
+        scope = hashlib.sha256(data.encode("utf-8")).hexdigest()[:8]
+        return Path(runtime) / ("vscode-" + scope + "-" + name)
+    return Path(data) / name
+
+
+def vscode_answers(version: str) -> bool:
+    """True when a `code` of that version, run now in this environment, would be handed to a VS Code already running
+    on this user data directory: something answers on the socket it looks for. That is VS Code's own test (it starts
+    a VS Code when nothing does, though the socket's file be there), and stricter than vscode_running: code.lock
+    outlives a VS Code that crashed, and says nothing of which `code` reaches the one alive."""
+    path = _main_socket(version)
+    if path is None:
+        return False
+    try:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    except (AttributeError, OSError):
+        return False
+    try:
+        client.settimeout(2)
+        client.connect(str(path))  # connected and closed: VS Code takes no notice (tried beside 1.129.1)
+    except (OSError, ValueError):
+        return False
+    finally:
+        client.close()
+    return True
+
+
+def cmd_vscode_running(args: argparse.Namespace) -> int:
+    """Done (0) when the `code` of --code-version, run now, opens a window in a VS Code already running, so options
+    given with it hold for that window alone; skipped (2) when it would start a VS Code, or may."""
+    if vscode_answers(args.code_version):
+        print("running")
+        return EXIT_DONE
+    print("VS Code isn't surely running")
+    return EXIT_SKIPPED
+
+
+def _has_key(db: Path, key: str) -> bool:
+    if not db.exists():
+        return False
+    try:
+        con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        try:
+            return con.execute("SELECT 1 FROM ItemTable WHERE key = ?", (key,)).fetchone() is not None
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+
+
+def layout_recorded(db: Path) -> bool:
+    """True once this installer has written the layout into this state.vscdb (it is written only once)."""
+    return _has_key(db, LAYOUT_RECORD_KEY)
+
+
+def layout_needed(db: Path) -> bool:
+    """True when VS Code never started here: state.vscdb is absent or holds no activity-bar layout."""
+    return not _has_key(db, PINNED_KEY)
+
+
+# VS Code's first window, maximized: a fresh install opens one about 60% of the screen, too narrow for the Get
+# started walkthrough's detail column beside the side bar (Sean's first-time run, 2026-11-24). VS Code keeps the last
+# window's state in storage.json; mode 0 is maximized, and the size is what un-maximizing returns to (VS Code ignores
+# a state without one). Written with the layout, only on a VS Code that never started, and only when absent.
+FIRST_WINDOW = {"lastActiveWindow": {"uiState": {"mode": 0, "x": 80, "y": 60, "width": 1440, "height": 900}}, "openedWindows": []}
+
+
+def maximize_first_window(storage: Path) -> None:
+    """Add windowsState to storage.json when it has none; a file that isn't a JSON object is left alone."""
+    data = {}
+    if storage.exists():
+        try:
+            data = json.loads(storage.read_text(encoding="utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(data, dict) or "windowsState" in data:
+            return
+    data["windowsState"] = FIRST_WINDOW
+    _write_atomic(storage, json.dumps(data, indent=4) + "\n")
+
+
+def cmd_vscode_layout(_args: argparse.Namespace) -> int:
+    """Write the activity-bar layout, the hidden title-bar buttons and the panel's hidden tab once, recorded in the
+    same transaction; later runs, and a VS Code that already has a layout, are left alone."""
+    db = target_dir() / "globalStorage" / "state.vscdb"
+    if layout_recorded(db):
+        print("already set")
+        return EXIT_DONE
+    if not layout_needed(db):
+        print("VS Code already has an icon layout; leaving it as it is.")
+        return EXIT_SKIPPED
+    if vscode_running():
+        print("VS Code is running: quit VS Code and rerun.")
+        return EXIT_SKIPPED
+    names, bad = company_activity_bar()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(db))  # a Path only from 3.7
+    try:
+        con.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+        known = dict(ACTIVITY_BAR)
+        entry = layout_entry([], codex_container_ids(), [known[name] for name in names] if names else None)
+        written = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (PINNED_KEY, json.dumps(entry)))
+        row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (HIDDEN_COMMANDS_KEY,)).fetchone()
+        hidden = hidden_commands(row[0] if row else None)
+        if hidden is not None:
+            con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (HIDDEN_COMMANDS_KEY, hidden))
+        row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (PANELS_KEY,)).fetchone()
+        panels = hidden_panels(row[0] if row else None)
+        if panels is not None:
+            con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (PANELS_KEY, panels))
+        con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (LAYOUT_RECORD_KEY, written))
+        con.commit()
+    finally:
+        con.close()
+    maximize_first_window(_storage())  # the app's windows: storage.json is the user's own, whatever the profile
+    if names:
+        print("the company file's activity bar: " + ", ".join(names))
+    elif bad:
+        print(BAD_ACTIVITY_BAR)
+    return EXIT_DONE
+
+
+NO_ONBOARDING = {"workbench.welcomePage.experimentalOnboarding": False}
+
+
+def cmd_vscode_no_onboarding(_args: argparse.Namespace) -> int:
+    """VS Code's first-launch welcome (its Copilot sign-in) off, in the user's own settings.json, whatever --profile.
+
+    The setting is application-wide, so VS Code reads it only from there. With VS Code open, the window that makes a
+    profile starts before the profile has its settings (Copilot off among them), and on VS Code's very first launch it
+    showed the welcome (2026-11-27). A value there is kept; JSONC is left alone."""
+    path = user_dir() / "settings.json"
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        merged = merge_settings(text, NO_ONBOARDING)
+    except UnicodeDecodeError:
+        merged = None
+    if merged is None:
+        print(f"{path} has comments or is not plain UTF-8 JSON; not rewriting it")
+        return EXIT_SKIPPED
+    if merged == text:
+        print("already set")
+        return EXIT_DONE
+    _write_atomic(path, merged)
+    print("added")
+    return EXIT_DONE
+
+
+# The company's own mark on the AI activity bar (note 101): VS Code takes that icon from Agentic Works' manifest, as this
+# file in its folder (the bird as shipped), and reads it as a window starts. Agentic Works copies its company file's
+# icons.ai over it as it starts, shown from the start after; the installer does it before the first.
+AGENTIC_WORKS_FOLDERS = "agenticworks.agentic-works-[0-9]*"  # an installed Agentic Works, as VS Code names its folder
+AI_ICON = Path("parts", "agents", "media", "ai.svg")
+BAD_AI_ICON = "the company file's icons.ai isn't an .svg file beside it, or { light, dark } of them"
+
+
+def company_file() -> Path:
+    """The company file, where Agentic Works looks for it (src/company.js)."""
+    override = os.environ.get("AGENTIC_WORKS_COMPANY_FILE")
+    return Path(override) if override else Path.home() / ".config" / "agentic-works" / "company.json"
+
+
+def company_data() -> Optional[Dict]:
+    """The company file when Agentic Works reads it (src/company.js): a JSON object with a name; else None."""
+    try:
+        data = json.loads(company_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # absent or unreadable; not UTF-8 or not JSON (both ValueErrors)
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+        return None
+    return data
+
+
+def company_activity_bar() -> Tuple[Optional[List[str]], bool]:
+    """The names in the company file's activityBar, each once, in its order (the installer's alone: Agentic Works
+    doesn't read it). (None, False) when there's no company file Agentic Works reads or no activityBar in it; (None,
+    True) when it isn't a list of names in ACTIVITY_BAR."""
+    data = company_data()
+    if data is None or "activityBar" not in data:
+        return None, False
+    listed = data["activityBar"]
+    known = dict(ACTIVITY_BAR)
+    if not isinstance(listed, list) or not listed or not all(isinstance(n, str) and n in known for n in listed):
+        return None, True
+    names = []  # type: List[str]
+    for name in listed:
+        if name not in names:
+            names.append(name)
+    return names, False
+
+
+def company_ai_icon() -> Tuple[Optional[Path], bool]:
+    """The light file of the company file's icons.ai, as Agentic Works reads it (src/company.js): an .svg named from the
+    company file's folder (or a ~/ path), one file or { light, dark }, both there. (None, False) when there's no company
+    file Agentic Works reads (a JSON object with a name) or no icons.ai in it; (None, True) when icons.ai is bad."""
+    data = company_data()
+    icons = data.get("icons") if data else None
+    if not isinstance(icons, dict) or "ai" not in icons:
+        return None, False
+    folder = Path(os.path.abspath(str(company_file()))).parent  # as path.resolve has it: a symlink is not followed
+
+    def svg(name: object) -> Optional[Path]:
+        if not isinstance(name, str) or not name.lower().endswith(".svg"):
+            return None
+        found = Path.home() / name[2:] if name.startswith("~/") else folder / name  # an absolute name is itself
+        return found if found.is_file() else None
+
+    entry = icons["ai"]
+    light = svg(entry.get("light") if isinstance(entry, dict) else entry)
+    dark = svg(entry.get("dark") if isinstance(entry, dict) else entry)
+    return (light, False) if light and dark else (None, True)
+
+
+def cmd_ai_icon(_args: argparse.Namespace) -> int:
+    """The company's mark as each installed Agentic Works' AI activity bar icon, before VS Code starts. Prints nothing
+    when the company file names none."""
+    mark, bad = company_ai_icon()
+    if bad:
+        print(BAD_AI_ICON)
+        return EXIT_SKIPPED
+    if mark is None:
+        return EXIT_DONE
+    folders = sorted(extensions_dir().glob(AGENTIC_WORKS_FOLDERS))
+    if not folders:
+        print(f"Agentic Works isn't installed in {extensions_dir()}")
+        return EXIT_SKIPPED
+    icons = [folder / AI_ICON for folder in folders if (folder / AI_ICON).is_file()]
+    if not icons:  # one older than the company's icon: its manifest shows the bird's own file, which stays the bird
+        print("the Agentic Works installed here is too old to show it")
+        return EXIT_SKIPPED
+    want = mark.read_bytes()
+    changed = [icon for icon in icons if icon.read_bytes() != want]
+    for icon in changed:
+        _write_atomic(icon, want)
+    print(f"the company's mark, {mark.name}" if changed else "already set")
+    return EXIT_DONE
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="agentic-works-install-helper", description=__doc__)
+    parser.add_argument("--profile", metavar="NAME", help="the VS Code profile the settings and layout go into")
+    sub = parser.add_subparsers(dest="command")
+    sub.required = True  # add_subparsers(required=) is 3.7+
+    settings = sub.add_parser("vscode-settings", help="merge Agentic Works' keys into VS Code user settings.json")
+    settings.add_argument("--codebase-search", action="store_true", help="also turn on the agents' codebase search")
+    settings.add_argument("--teams-app", metavar="CLIENT_ID:TENANT",
+                          help="also set the Teams sign-in's company app (teams.signIn.clientId and .tenant)")
+    settings.add_argument("--rewrite", type=float, metavar="SECONDS",
+                          help="wait SECONDS (60 at most), then write the file though nothing in it changes: a window "
+                               "VS Code opened during this run reads it again")
+    settings.set_defaults(func=cmd_vscode_settings)
+    sub.add_parser("vscode-layout", help="write the activity-bar layout into state.vscdb").set_defaults(
+        func=cmd_vscode_layout
+    )
+    sub.add_parser("vscode-no-onboarding", help="turn VS Code's first-launch welcome off in the user's own settings.json"
+                   ).set_defaults(func=cmd_vscode_no_onboarding)
+    sub.add_parser("ai-icon", help="copy the company file's icons.ai over each installed Agentic Works' AI activity bar "
+                   "icon").set_defaults(func=cmd_ai_icon)
+    running = sub.add_parser("vscode-running",
+                             help="done when a `code` run now opens a window in a VS Code already running, skipped when not")
+    running.add_argument("--code-version", required=True, metavar="VERSION",
+                         help="what `code --version` says first: VS Code names the socket it is found by after it")
+    running.set_defaults(func=cmd_vscode_running)
+    made = sub.add_parser("vscode-profile", help="make a VS Code profile, with the user's settings copied in")
+    made.add_argument("name")
+    made.add_argument("--fill", action="store_true",
+                      help="copy the user's settings into the profile, already made, where its own are blank")
+    made.add_argument("--look", action="store_true",
+                      help="with --fill: Agentic Works' look goes into the profile's blank settings with the user's")
+    made.add_argument("--wait", type=float, default=0, metavar="SECONDS",
+                      help="with --fill: give VS Code that long to make the profile, in a window opened on it")
+    made.set_defaults(func=cmd_vscode_profile)
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    global PROFILE
+    args = build_parser().parse_args(argv)
+    PROFILE = args.profile
+    try:
+        return args.func(args)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(f"agentic-works-install-helper: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())

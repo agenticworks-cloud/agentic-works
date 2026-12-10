@@ -1,0 +1,299 @@
+'use strict';
+// The page of Agentic Works: Get started: one column of steps, each a section with its name and a tick once done; the first
+// step shown that isn't done is open, the others closed, and a click on a step's name opens or closes it. Every step's
+// controls are in place: no step opens another panel. Beside the steps (under them in a narrow window), the details
+// of the current step: the one last opened or clicked, else the one opened for being the first not done, else the
+// first; its name, then its longer text. The host (Task 7, src/extension.js) sends the state, answers the messages
+// and calls the parts' commands; the page holds no saved key or token, and empties a typed one as it sends it.
+// The words (the heading, the steps' names, the company gateway's name) come from the state, never from here.
+//
+// Host to page: state {state}, state = { title, steps: [{ id, name, done, waiting, details }], email: { domain, value }
+//   or null, claude: { companyGateway, keyCommand, keyRunning }, secretCheck: { on, offHere }, agents: { autoTab, openTab }, github: { logins }, teams: { rowId,
+//   note, code }, jira: { rowId, site, email, form }, parts: [{ id, title, on }] }
+//   (agents.autoTab: the talk step's Claude tab opens by itself, so no New Claude Tab / New Codex Tab; openTab: offer
+//   Open Claude Tab, no Perch tab being open. teams.code: { userCode, verificationUri } while the page's Teams sign-in
+//   waits on its code, else null; the address is shown as text, never a link)
+//   (details: HTML the host rendered from media/getstarted/, src/stepDetails.js, every word escaped there; the page
+//   shows it as it is); rows {rows} (the tools rows, src/toolsRows.js); agents {replies, of}
+//   (perch.connectClaude.request's replies; of: the request's type) or agents {error}; jira {error} (null once signed in);
+//   email {error} (null once saved); email {git} (after a save, once git is done: what it does with the address, ''
+//   for nothing).
+// Page to host: ready; agents {request} (a Connect Claude or renamed gateway form message: getKey runs the company's
+//   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; newTab {kind}; openTab; teamsCopyCode; teamsCancel;
+//   notNow {step}; chooseSkillPack; secretsOn; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
+//   openSettings; tool {message} (a tools row's message, {type, id, ...}). No VS Code dependency. A link in the details
+//   (https only: src/stepDetails.js) VS Code opens itself, as it does any link clicked in a webview, and in a trusted
+//   workspace without asking; the host opening it too, with openExternal, opened it twice and asked first (2026-12-05).
+
+const { TOOLS_ROWS_CSS, toolsRowsScript } = require('./toolsRows');
+const { STEP_PAGE_CSS, pageHelpersScript, signInControlsScript, JIRA_TOKEN_PAGE } = require('./signInControls');
+
+// Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
+// The GitHub, Claude, Teams and Jira steps are the sign-in controls of src/signInControls.js.
+function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
+  const post = (m) => vscode.postMessage(m);
+  const signIn = SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE);
+  const { el, button, row, input, field, onEnter, toolPost } = PageHelpers(post);
+
+  let state = null, rows = [];
+  const views = new Map();     // step id → { root, body, update(state), ... }, kept across states
+  const openIds = new Set();
+  let auto = null;             // the step opened for being the first not done
+  let chosen = null;           // the step last opened or clicked: its details are shown
+  const wasDone = new Map();   // step id -> done in the last state: a step closes when it turns done
+
+  // ---- the steps' controls
+  const BUILD = {
+    // the company's email step: an empty box showing your.name@<domain> in grey (or the company file's email.example
+    // before the @), focused when the step opens; a bare name gets @<domain> on Save
+    email(v) {
+      v.box = input('email', 'email', '');
+      v.box.autocomplete = 'email'; v.box.inputMode = 'email';
+      v.domain = '';
+      const typed = () => { const t = v.box.value.trim(); return t && v.domain && !t.includes('@') ? t + '@' + v.domain : t; };
+      v.save = button('Save', '', () => post({ type: 'emailSave', email: typed() }));
+      onEnter(v.box, v.save);
+      v.focus = () => v.box.focus();
+      v.error = el('p', 'error'); v.error.hidden = true; v.error.setAttribute('role', 'alert');
+      v.prefill = '';   // what the box was last filled with
+      v.body.append(field('Email', v.box), row(v.save, button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'email' }))), v.error);
+      // what git does with the address, from the last save: under the step's body, so that it stays in sight when the
+      // step closes on turning done; always there, empty and taking no room until it has words, so that a screen
+      // reader reads them out
+      v.git = el('p', 'muted gitLine'); v.git.setAttribute('role', 'status');
+      v.root.append(v.git);
+      v.gitLine = (text) => { v.git.textContent = text || ''; };
+      v.update = (s) => {
+        const e = s.email || {};
+        v.domain = typeof e.domain === 'string' ? e.domain : '';
+        const example = typeof e.example === 'string' && e.example ? e.example : 'your.name';   // the company's own format, if it has one
+        v.box.placeholder = v.domain ? example + '@' + v.domain : '';
+        const value = typeof e.value === 'string' ? e.value : '';
+        if (v.box.value === '' || v.box.value === v.prefill) { v.box.value = value; v.prefill = value; }
+      };
+      v.emailError = (text) => { v.error.textContent = text || ''; v.error.hidden = !text; };
+    },
+
+    agents(v) {
+      v.choose = el('div');
+      v.choose.append(el('p', 'muted', 'Open a tab: "Hello" is typed in it. Press Enter to send it.'),
+        row(button('New Claude Tab', '', () => post({ type: 'newTab', kind: 'claude' })), button('New Codex Tab', 'secondary', () => post({ type: 'newTab', kind: 'codex' }))));
+      // gateway.openTabOnTalk: the tab opens by itself; Open Claude Tab only while none is open
+      v.auto = el('div');
+      v.autoText = el('p', 'muted');
+      v.openTab = button('Open Claude Tab', '', () => post({ type: 'openTab' }));
+      v.openTabRow = row(v.openTab);
+      v.auto.append(v.autoText, v.openTabRow);
+      v.body.append(v.choose, v.auto);
+      v.update = (s) => {
+        const a = s.agents || {};
+        const gw = (s.claude && s.claude.companyGateway) || 'the gateway';
+        v.choose.hidden = !!a.autoTab;
+        v.auto.hidden = !a.autoTab;
+        v.autoText.textContent = 'A Claude tab opens on ' + gw + ' by itself, with "Hello" typed in it. Press Enter to send it.';
+        v.openTabRow.hidden = !a.openTab;
+      };
+    },
+
+    tools(v) {
+      v.list = el('div', 'tools');
+      v.tools = ToolsList(v.list, toolPost);
+      v.body.append(v.list, row(button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'tools' }))));
+      v.rows = () => v.tools.show(rows);
+    },
+
+    // the Agents part's secret check: on unless the state says it is off; done only when a button is pressed
+    secrets(v) {
+      v.status = el('p');
+      v.offHere = el('p', 'muted', "This workspace's .vscode/settings.json turns it off; Turn it on takes that out.");
+      v.keep = button('Keep it on', '', () => post({ type: 'secretsOn' }));
+      v.turnOn = button('Turn it on', '', () => post({ type: 'secretsOn' }));
+      v.secretsNotNow = button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'secrets' }));
+      v.body.append(v.status, v.offHere,
+        el('p', 'muted', 'A message that looks like it holds a password or key waits for you before it goes to Claude or Codex.'),
+        row(v.keep, v.turnOn, v.secretsNotNow));
+      v.update = (s) => {
+        const on = !(s.secretCheck && s.secretCheck.on === false);
+        v.status.textContent = on ? 'The secret check is on.' : 'The secret check is off.';
+        v.offHere.hidden = on || !(s.secretCheck && s.secretCheck.offHere);
+        v.keep.hidden = !on; v.turnOn.hidden = on; v.secretsNotNow.hidden = on;
+      };
+    },
+
+    // the skill pack list is the Agents part's quick pick: the step is done by what a pick sets; Not Now leaves Trivialpowers as the default
+    skillPack(v) {
+      v.body.append(row(button('Choose a skill pack', '', () => post({ type: 'chooseSkillPack' })), button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'skillPack' }))));
+    },
+
+    codebase(v) {
+      v.body.append(el('p', 'muted', 'Give Claude and Codex tabs a tool that searches the workspace. Off unless you turn it on.'),
+        row(button('Turn On', '', () => post({ type: 'codebaseOn' })), button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'codebase' }))));
+    },
+
+    parts(v) {
+      v.list = el('div', 'parts');
+      v.boxes = new Map();
+      v.body.append(v.list, row(button('Done', '', () => post({ type: 'partsDone' })), button('All settings', 'secondary', () => post({ type: 'openSettings' }))));
+      v.update = (s) => {
+        const parts = Array.isArray(s.parts) ? s.parts : [];
+        const ids = new Set(parts.map((p) => p.id));
+        for (const [id, b] of v.boxes) if (!ids.has(id)) { b.label.remove(); v.boxes.delete(id); }
+        for (const p of parts) {
+          let b = v.boxes.get(p.id);
+          if (!b) {
+            b = { label: el('label', 'check'), box: input('checkbox', 'part'), text: el('span') };
+            b.box.addEventListener('change', () => post({ type: 'part', id: p.id, on: b.box.checked }));
+            b.label.append(b.box, b.text);
+            v.boxes.set(p.id, b);
+          }
+          b.text.textContent = p.title || p.id;
+          b.box.checked = !!p.on;
+          v.list.appendChild(b.label);
+        }
+      };
+    },
+  };
+
+  // ---- the steps
+  function make(id) {
+    const v = { id, root: el('section', 'step'), asked: false };
+    v.root.dataset.id = id;
+    const head = el('h2', 'head');
+    v.tick = el('span', 'tick', '✓');
+    v.name = el('span', 'name');
+    v.name.tabIndex = 0;
+    v.name.setAttribute('role', 'button');
+    head.append(v.tick, v.name);
+    v.waiting = el('p', 'waiting');
+    v.body = el('div', 'body');
+    v.body.append(v.waiting);
+    v.root.append(head, v.body);
+    const toggle = () => { if (openIds.has(id)) openIds.delete(id); else openIds.add(id); chosen = id; paintOpen(); paintDetails(); };
+    v.name.addEventListener('click', toggle);
+    // a click anywhere in a step makes it the one whose details are shown
+    v.root.addEventListener('click', () => { if (chosen !== id) { chosen = id; paintDetails(); } });
+    v.name.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    if (BUILD[id]) BUILD[id](v);
+    else Object.assign(v, signIn.build(id, v.body, v.root));   // github, claude, teams, jira; what stays in sight, under the body
+    return v;
+  }
+
+  function paintOpen() {
+    for (const [id, v] of views) {
+      const isOpen = openIds.has(id);
+      v.root.classList.toggle('open', isOpen);
+      v.body.hidden = !isOpen;
+      v.name.setAttribute('aria-expanded', String(isOpen));
+      if (isOpen && !v.asked) { v.asked = true; if (v.onFirstOpen) v.onFirstOpen(); }
+      // a step with a box to fill (the email) puts the cursor in it each time it opens
+      if (isOpen && !v.wasOpen && v.focus) v.focus();
+      v.wasOpen = isOpen;
+    }
+  }
+
+  // ---- the details of the current step
+  const details = document.getElementById('details');
+  const detailsTitle = details.querySelector('.detailsTitle');
+  const detailsText = details.querySelector('.detailsText');
+  let detailsShown = null;     // the HTML in place, so a state that changes nothing keeps the column's scroll
+  function paintDetails() {
+    const steps = state && Array.isArray(state.steps) ? state.steps.filter((x) => x && views.has(x.id)) : [];
+    const pick = (id) => steps.find((x) => x.id === id);
+    const cur = pick(chosen) || pick(auto) || steps[0];
+    const html = cur && typeof cur.details === 'string' ? cur.details : '';
+    details.hidden = !html;
+    if (!html) return;
+    detailsTitle.textContent = cur.name || cur.id;
+    if (detailsShown !== html) { detailsText.innerHTML = html; detailsShown = html; details.scrollTop = 0; }   // the host's HTML, escaped there
+  }
+
+  function showState(s) {
+    state = s;
+    signIn.show(s);
+    document.querySelector('h1').textContent = s.title || '';
+    const steps = Array.isArray(s.steps) ? s.steps.filter((x) => x && typeof x.id === 'string') : [];
+    const ids = new Set(steps.map((x) => x.id));
+    for (const [id, v] of views) if (!ids.has(id)) { v.root.remove(); views.delete(id); openIds.delete(id); wasDone.delete(id); if (chosen === id) chosen = null; }
+    const list = document.getElementById('steps');
+    let at = 0;   // where the next step belongs in the list
+    for (const x of steps) {
+      let v = views.get(x.id);
+      if (!v) { v = make(x.id); views.set(x.id, v); if (v.rows) v.rows(rows); }
+      v.name.textContent = x.name || x.id;
+      v.root.classList.toggle('done', !!x.done);
+      v.tick.hidden = !x.done;
+      v.waiting.textContent = x.waiting || '';
+      v.waiting.hidden = !x.waiting;
+      if (v.update) v.update(s);
+      // in the steps' order, moved only when out of place: moving a step takes the focus out of a box being typed in
+      if (list.children[at] !== v.root) list.insertBefore(v.root, list.children[at] || null);
+      at += 1;
+      // a step closes when it turns done, opened by hand or not; one done from the start, or reopened, is left alone
+      if (x.done && wasDone.get(x.id) === false) {
+        openIds.delete(x.id);
+        if (chosen === x.id) chosen = null;   // the details follow the next open step
+      }
+      wasDone.set(x.id, !!x.done);
+    }
+    // the first not done opens; the one opened for that closes once done
+    const first = steps.find((x) => !x.done);
+    const firstId = first ? first.id : null;
+    if (firstId !== auto) {
+      const was = steps.find((x) => x.id === auto);
+      if (was && was.done) openIds.delete(auto);
+      if (firstId) openIds.add(firstId);
+      auto = firstId;
+    }
+    paintOpen();
+    paintDetails();
+  }
+
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'state' && m.state && typeof m.state === 'object') showState(m.state);
+    else if (m.type === 'rows' && Array.isArray(m.rows)) { rows = m.rows; for (const v of views.values()) if (v.rows) v.rows(rows); }
+    else if (m.type === 'agents') {
+      const v = views.get('claude');
+      if (!v) return;
+      if (Array.isArray(m.replies)) { v.agentsError(''); for (const r of m.replies) v.reply(r); if (m.of === 'getKey') v.replied(); }
+      else if (m.error) v.agentsError(String(m.error));
+    } else if (m.type === 'jira') {
+      const v = views.get('jira');
+      if (v) v.jiraError(m.error ? String(m.error) : '');
+    } else if (m.type === 'email') {
+      const v = views.get('email');
+      if (!v) return;
+      if (m.error !== undefined) v.emailError(m.error ? String(m.error) : '');
+      if (typeof m.git === 'string') v.gitLine(m.git);
+    }
+  });
+  post({ type: 'ready' });
+}
+
+function getStartedHtml({ nonce, cspSource }) {
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Get started</title>
+<style nonce="${nonce}">${TOOLS_ROWS_CSS}
+${STEP_PAGE_CSS}  .gitLine:empty { margin: 0; }
+</style></head>
+<body>
+  <h1>Get started</h1>
+  <div class="layout">
+    <div id="steps"></div>
+    <aside id="details" class="details" aria-live="polite" hidden><h2 class="detailsTitle"></h2><div class="detailsText"></div></aside>
+  </div>
+<script nonce="${nonce}">
+${toolsRowsScript()}
+${pageHelpersScript()}
+${signInControlsScript()}
+${GetStarted.toString()}
+GetStarted(acquireVsCodeApi(), ToolsList, SignInControls, ${JSON.stringify(JIRA_TOKEN_PAGE)});
+</script>
+</body></html>`;
+}
+
+module.exports = { getStartedHtml };

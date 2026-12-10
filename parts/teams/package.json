@@ -1,0 +1,181 @@
+{
+  "name": "chirp",
+  "displayName": "chirp",
+  "description": "Microsoft Teams chats and channels in a sidebar of their own, each conversation an editor tab, with its text available to the AI agent beside it. Not affiliated with Microsoft.",
+  "version": "0.2.5",
+  "publisher": "seanahn",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/seanahn/chirp"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:chirp.conversation"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "chirp",
+          "title": "Teams",
+          "icon": "media/teams-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "chirp": [
+        {
+          "type": "webview",
+          "id": "chirp.sidebar",
+          "name": "Chats and Channels"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "chirp.refresh",
+        "title": "Teams: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "chirp.focusFilter",
+        "title": "Teams: Filter Chats and Channels"
+      },
+      {
+        "command": "chirp.activeConversationFile",
+        "title": "Teams: Active Conversation File"
+      },
+      {
+        "command": "chirp.signIn",
+        "title": "Teams: Sign In",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "chirp.signOut",
+        "title": "Teams: Sign Out",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "chirp.enableChannels",
+        "title": "Teams: Enable Channels"
+      },
+      {
+        "command": "chirp.cancelSignIn",
+        "title": "Teams: Cancel Sign-in"
+      },
+      {
+        "command": "chirp.copyAdminLink",
+        "title": "Teams: Copy the Admin Approval Link"
+      },
+      {
+        "command": "chirp.useCompanyApp",
+        "title": "Teams: Use a Company Microsoft App…"
+      },
+      {
+        "command": "chirp.copyCode",
+        "title": "Teams: Copy Sign-in Code and Open the Sign-in Page"
+      },
+      {
+        "command": "chirp.signInCode",
+        "title": "Teams: The Sign-in Code Waiting"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "chirp.activeConversationFile",
+          "when": "false"
+        },
+        {
+          "command": "chirp.copyCode",
+          "when": "false"
+        },
+        {
+          "command": "chirp.signInCode",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "chirp.refresh",
+          "when": "view == chirp.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "chirp.signIn",
+          "when": "view == chirp.sidebar",
+          "group": "2_account@1"
+        },
+        {
+          "command": "chirp.signOut",
+          "when": "view == chirp.sidebar",
+          "group": "2_account@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "chirp",
+      "properties": {
+        "teams.signIn.method": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "editor",
+            "deviceCode",
+            "tokenFile"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "A token file if one is set, otherwise the editor's Microsoft sign-in, otherwise a sign-in code. With a company app (teams.signIn.clientId), the sign-in code comes first.",
+            "The editor's own Microsoft account sign-in, using chirp's app (or the company app in teams.signIn.clientId).",
+            "A code you enter at microsoft.com/devicelogin; chirp keeps the tokens in the editor's secret storage.",
+            "Reuse the login another tool keeps in a token file (teams.signIn.tokenFile)."
+          ],
+          "description": "How chirp signs in to Microsoft. See the README's \"Signing in\" section."
+        },
+        "teams.signIn.tokenFile": {
+          "type": "string",
+          "default": "",
+          "description": "A token file another tool keeps (JSON with access_token, refresh_token, client_id, tenant_id, expires_at). When set, chirp reuses that login instead of signing in itself. chirp refreshes it in place and never deletes it."
+        },
+        "teams.signIn.clientId": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The Application (client) ID of your company's own Microsoft app for Teams, if it has one: your IT team provides it. Empty: chirp's own app. Use it when your company lets only its admins approve apps and has approved its own. Its registration must allow public client flows for the sign-in code (`deviceCode`), and accept VS Code's redirect for the editor's sign-in (`editor`); with it set, `auto` uses the sign-in code first. Set it, and `#teams.signIn.tenant#`, with **Teams: Use a Company Microsoft App…**. A value that isn't an ID is ignored (with a note in the Teams view). Not used with a token file."
+        },
+        "teams.signIn.tenant": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Your company's Directory (tenant) ID, or its domain such as `contoso.onmicrosoft.com`: your IT team provides it, with `#teams.signIn.clientId#`. Empty: `organizations`, any work or school account. A value that is neither is ignored (with a note in the Teams view). Not used with a token file."
+        },
+        "teams.agentFiles": {
+          "type": "boolean",
+          "default": true,
+          "description": "Write each open conversation to ~/.chirp as plain text (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "for f in src/*.js media/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
+    "test": "node --test --test-force-exit --test-timeout=60000 test/*.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.0"
+  },
+  "icon": "media/listing-icon.png",
+  "keywords": [
+    "teams",
+    "chat",
+    "microsoft 365",
+    "agent"
+  ]
+}

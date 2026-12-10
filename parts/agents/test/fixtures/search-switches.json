@@ -1,0 +1,232 @@
+{
+ "cases": [
+  {
+   "name": "own off",
+   "path": "/git/a",
+   "kind": "checkout",
+   "main": null,
+   "holders": [
+    "/git"
+   ],
+   "store": {
+    "copies": {
+     "/git/a": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "copy",
+    "place": "/git/a"
+   }
+  },
+  {
+   "name": "workspace off",
+   "path": "/git/a",
+   "kind": "checkout",
+   "main": null,
+   "holders": [
+    "/git"
+   ],
+   "store": {
+    "workspaces": {
+     "/git": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "workspace",
+    "place": "/git"
+   }
+  },
+  {
+   "name": "own on over workspace off",
+   "path": "/git/a",
+   "kind": "checkout",
+   "main": null,
+   "holders": [
+    "/git"
+   ],
+   "store": {
+    "workspaces": {
+     "/git": false
+    },
+    "copies": {
+     "/git/a": true
+    }
+   },
+   "want": {
+    "value": true,
+    "from": "copy",
+    "place": "/git/a"
+   }
+  },
+  {
+   "name": "no holder",
+   "path": "/git/a",
+   "kind": "checkout",
+   "main": null,
+   "holders": [],
+   "store": {},
+   "want": {
+    "value": true,
+    "from": "none",
+    "place": null
+   }
+  },
+  {
+   "name": "not a prefix",
+   "path": "/git/ab",
+   "kind": "checkout",
+   "main": null,
+   "holders": [
+    "/git/a"
+   ],
+   "store": {
+    "workspaces": {
+     "/git/a": false
+    }
+   },
+   "want": {
+    "value": true,
+    "from": "none",
+    "place": null
+   }
+  },
+  {
+   "name": "worktree follows main's own",
+   "path": "/w/a-wt",
+   "kind": "worktree",
+   "main": "/git/a",
+   "holders": [
+    "/git"
+   ],
+   "store": {
+    "copies": {
+     "/git/a": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "main",
+    "place": "/git/a"
+   }
+  },
+  {
+   "name": "worktree follows main's workspace",
+   "path": "/tmp/x",
+   "kind": "worktree",
+   "main": "/git/a",
+   "holders": [
+    "/git"
+   ],
+   "store": {
+    "workspaces": {
+     "/git": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "main",
+    "place": "/git/a"
+   }
+  },
+  {
+   "name": "worktree's own wins",
+   "path": "/tmp/x",
+   "kind": "worktree",
+   "main": "/git/a",
+   "holders": [
+    "/git"
+   ],
+   "store": {
+    "copies": {
+     "/git/a": false,
+     "/tmp/x": true
+    }
+   },
+   "want": {
+    "value": true,
+    "from": "copy",
+    "place": "/tmp/x"
+   }
+  },
+  {
+   "name": "bare main",
+   "path": "/git/b-wt",
+   "kind": "worktree",
+   "main": null,
+   "holders": [
+    "/git"
+   ],
+   "store": {
+    "workspaces": {
+     "/git": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "workspace",
+    "place": "/git"
+   }
+  },
+  {
+   "name": "nested holders",
+   "path": "/git/s/x",
+   "kind": "checkout",
+   "main": null,
+   "holders": [
+    "/git",
+    "/git/s"
+   ],
+   "store": {
+    "workspaces": {
+     "/git": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "workspace",
+    "place": "/git/s"
+   }
+  },
+  {
+   "name": "folder's own",
+   "path": "/home/u/scratch",
+   "kind": "folder",
+   "main": null,
+   "holders": [
+    "/home/u/scratch"
+   ],
+   "store": {
+    "workspaces": {
+     "/home/u/scratch": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "copy",
+    "place": "/home/u/scratch"
+   }
+  },
+  {
+   "name": "folder in a workspace",
+   "path": "/git/notes",
+   "kind": "folder",
+   "main": null,
+   "holders": [
+    "/git",
+    "/git/notes"
+   ],
+   "store": {
+    "workspaces": {
+     "/git": false
+    }
+   },
+   "want": {
+    "value": false,
+    "from": "workspace",
+    "place": "/git"
+   }
+  }
+ ]
+}

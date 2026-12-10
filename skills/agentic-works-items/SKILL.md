@@ -1,0 +1,58 @@
+---
+name: agentic-works-items
+description: Find which Teams chat, email thread, Jira ticket, Confluence page, pull request or commit the user means when they don't name it ("what is his ask?", "what does she want?", "the chat", "this email", "this ticket", "this page", "this PR", "this commit") — the one in front in Agentic Works, else the last one they looked at. Use it before answering about one, replying in one or changing one.
+---
+
+# Which item the user means
+
+The user often points at a chat, email, ticket, page, pull request or commit without naming it. Work out which one
+before you answer. Follow these steps in order.
+
+The kind the user means is the one their words name ("this ticket" is a Jira ticket, "the chat" a Teams chat or
+channel, "this email", "the email" or "this mail" an email thread, "this page" a Confluence page, "this PR" a
+pull request, "this commit" a commit); words that name no kind, like "what is his ask?", fit any kind.
+
+## 1. What the conversation is already about
+
+If the conversation already names an item of the kind the user means, stay on it. That includes an Ask chat that was
+opened for an item: a sentence at its start names the item, so "what is his ask?" in the Ask chat for a Teams chat
+stays on that chat, whatever is in front.
+
+In a terminal in a git checkout, "this PR" or "this commit" may mean the branch's own. If that is not the last one the
+user looked at, ask which one they mean.
+
+## 2. The item in front
+
+If the IDE context names an item in front (a Teams conversation, email thread, Jira ticket, Confluence page, PR or
+commit) of the kind the user means, take it. Otherwise go to step 3, even when something else is in front.
+
+## 3. The last one looked at
+
+Otherwise read the copy of the last item the user looked at. Each kind has one file:
+
+| Kind | File |
+| --- | --- |
+| Teams chat or channel | `~/.chirp/current.teams` |
+| Email thread | `~/.cache/agentic-works/email/current.email` |
+| Jira ticket | `~/.jay/current.jira` |
+| Confluence page | `~/.jay/current.confluence` |
+| Pull request | `~/.cache/agentic-works/repo-pages/current-pr.md` |
+| Commit | `~/.cache/agentic-works/repo-pages/current-commit.md` |
+
+When the words could mean more than one kind ("his ask" could be someone in a chat, a ticket's reporter or a PR's
+author or an email's sender), read the copies and take the one with the latest `# Brought to the front:` line. A copy
+with no such line counts as the oldest.
+
+## How to answer
+
+- Say in a few words which item you read, so a wrong pick shows at once: "Your chat with Mia and Ben: ...".
+- If the item is no longer in front, say when it was looked at too: "Your chat with Mia and Ben, looked at 3 h ago: ...".
+- Change nothing unless the user tells you to. No reply, comment, edit, approval or merge on your own.
+- If there is no copy to read (signed out, nothing opened yet, or the part is switched off), say so in one line and name
+  the part to open: Teams, Jira & Confluence, Email, or Repos.
+
+## Reading more
+
+Each copy's header names its item: the ids, key or address (an email thread's is its conversation id). To read more
+than the copy holds, use them with the tools that are connected: a Microsoft 365 or Jira MCP server, or `gh`. If the
+one you need is not connected, say which is missing.

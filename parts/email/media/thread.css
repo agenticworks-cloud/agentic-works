@@ -1,0 +1,56 @@
+html, body { height: 100%; }
+body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); }
+.header { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
+.header .title { flex: 1; min-width: 0; font-weight: 700; font-size: 1.1em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.header button { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--vscode-widget-border, transparent); border-radius: 3px; background: none; color: var(--vscode-textLink-foreground); cursor: pointer; }
+.header button:hover { background: var(--vscode-toolbar-hoverBackground); }
+.header button[hidden] { display: none; }
+.messages { flex: 1; overflow-y: auto; padding: 8px 16px; }
+.msg { position: relative; max-width: 80%; margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: var(--vscode-editorWidget-background, var(--vscode-textBlockQuote-background)); }
+.msg.mine { margin-left: auto; background: var(--vscode-editor-inactiveSelectionBackground); }
+.msg .meta { font-size: 11px; color: var(--vscode-descriptionForeground); display: flex; gap: 8px; margin-bottom: 2px; }
+.msg .meta .mark, .older { color: var(--vscode-descriptionForeground); }
+.older { font-size: 11px; margin: 6px 0; display: flex; gap: 8px; align-items: center; }
+.older[hidden] { display: none; }
+.msg .meta .sender { font-weight: 600; color: var(--vscode-foreground); }
+.msg .to, .msg .cc { font-size: 11px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+/* a body is text: its line breaks are kept, and a long address wraps */
+.msg .body { margin-top: 4px; overflow-wrap: anywhere; line-height: 1.4; white-space: pre-wrap; }
+.msg .body.empty { font-style: italic; color: var(--vscode-descriptionForeground); white-space: normal; }
+.msg a { color: var(--vscode-textLink-foreground); cursor: pointer; }
+.msg .attachments { margin-top: 4px; }
+.msg .attachment { font-size: 12px; }
+.msg .attachment::before { content: '\1F4CE '; }
+.load-error { margin: 8px 16px 0; padding: 4px 8px; font-size: 12px; color: var(--vscode-errorForeground); border-left: 2px solid var(--vscode-errorForeground); }
+.reply { border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); padding: 8px 16px; }
+.reply .no-reply { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.reply .reply-line { font-size: 12px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+.reply .reply-switch { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0; font-size: 12px; }
+.reply .reply-text { display: block; box-sizing: border-box; width: 100%; resize: vertical; font: inherit; padding: 4px 6px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
+.reply .reply-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.reply button { font: inherit; font-size: 12px; padding: 2px 12px; border-radius: 3px; cursor: pointer; border: 1px solid var(--vscode-widget-border, transparent); background: none; color: var(--vscode-textLink-foreground); }
+.reply button.send, .reply button.retry { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.reply button:disabled { opacity: 0.5; cursor: default; }
+.reply .reply-status { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.reply .reply-status.error { color: var(--vscode-errorForeground); }
+
+.reply [hidden], .reply .no-reply[hidden], .reply .reply-form[hidden] { display: none; }
+/* Ask: a message's at its top right, on hover or focus; the footer's under the reply box */
+.msg > button.ask { position: absolute; top: 4px; right: 6px; display: none; font: inherit; font-size: 11px; padding: 0 6px; border: 1px solid var(--vscode-widget-border, transparent); border-radius: 3px; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); color: var(--vscode-textLink-foreground); cursor: pointer; }
+.msg:hover > button.ask, .msg:focus-within > button.ask { display: block; }
+.msg > button.ask:hover, .msg > button.ask:focus-visible { background: var(--vscode-toolbar-hoverBackground); outline: none; }
+.msg > button.ask[hidden] { display: none; }
+.msg .notice { font-size: 11px; color: var(--vscode-descriptionForeground); margin-top: 4px; }
+.ask-footer { display: flex; align-items: baseline; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); padding: 2px 16px; }
+.ask-footer .fill { flex: 1; }
+.ask-footer[hidden], .chatnote[hidden] { display: none; }
+.ask-footer .link { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none; }
+.ask-footer .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.ask-footer .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+/* the Ask, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
+.ask-footer .link.pill { display: inline-block; padding: 1px 10px; border-radius: 12px; background: var(--vscode-badge-background, rgba(128,128,128,.2)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); text-decoration: none; }
+.ask-footer .link.pill:hover { text-decoration: none; color: var(--vscode-badge-foreground, var(--vscode-foreground)); filter: brightness(1.15); }
+.ask-footer .link.pill:focus-visible { outline-offset: 1px; }
+.avatar { width: 28px; height: 28px; border-radius: 50%; vertical-align: middle; }
+.msg .meta .avatar { margin-right: 6px; }
+.msg .to .avatar, .msg .cc .avatar { width: 16px; height: 16px; margin-right: 4px; }

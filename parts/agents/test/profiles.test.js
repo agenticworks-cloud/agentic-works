@@ -1,0 +1,161 @@
+'use strict';
+// The profile list, without VS Code or files: names, the company's profile, the last one used per vendor.
+const assert = require('assert');
+const P = require('../src/profiles');
+
+assert.strictEqual(P.PROFILES_FILE, '~/.config/agentic-works/profiles.json');
+assert.strictEqual(P.COMPANY_ID, 'company');
+assert.deepStrictEqual(P.WAYS, { claude: ['signIn', 'gateway', 'apiKey', 'bedrock'], codex: ['chatgpt', 'openaiKey', 'bedrock'] });
+assert.match(P.newProfileId(), /^p-[0-9a-f]{8}$/);
+
+let l = P.emptyList();
+assert.deepStrictEqual(l, { version: 1, profiles: [], last: { claude: null, codex: null } });
+({ list: l } = P.addProfile(l, { name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-1/claude' }, { id: 'p-1' }));
+assert.strictEqual(P.nameError(l, ''), 'A profile needs a name.');
+assert.strictEqual(P.nameError(l, '  claude ENTERPRISE '), '"claude ENTERPRISE" is taken.', 'unique ignoring case and spaces');
+assert.strictEqual(P.nameError(l, 'Claude Enterprise', 'p-1'), null, 'its own name is not taken');
+assert.strictEqual(P.uniqueName(l, 'Claude Enterprise'), 'Claude Enterprise 2');
+l = P.ensureCompany(l, { name: 'Acme' });
+assert.deepStrictEqual(P.ordered(l).map((p) => p.id), ['company', 'p-1'], "the company's first");
+assert.deepStrictEqual(P.byId(l, 'company'), { id: 'company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true });
+assert.throws(() => P.renameProfile(l, 'company', 'X'), /The company's profile can't be renamed\./);
+assert.throws(() => P.removeProfile(l, 'company'), /The company's profile can't be removed\./);
+assert.strictEqual(P.lastUsed(l, 'claude').id, 'company', 'none used yet: the first of the vendor, in order');
+assert.strictEqual(P.lastUsed(P.noteUsed(l, 'p-1'), 'claude').id, 'p-1');
+assert.strictEqual(P.lastUsed(l, 'codex'), null);
+assert.strictEqual(P.lastUsed(P.removeProfile(P.noteUsed(l, 'p-1'), 'p-1').list, 'claude').id, 'company', 'a removed last-used falls back');
+// the walkthrough's profile: the first marked, in the order shown (the list's own, the company's wherever it is); none
+// marked, null
+assert.strictEqual(P.walkthroughOf(l), null);
+assert.deepStrictEqual([P.walkthroughOf({ ...l, profiles: [{ ...P.byId(l, 'p-1'), walkthrough: true }, P.byId(l, 'company')] }).id,
+  P.walkthroughOf({ ...l, profiles: [{ ...P.byId(l, 'p-1'), walkthrough: true }, { ...P.byId(l, 'company'), walkthrough: true }] }).id,
+  P.walkthroughOf({ ...l, profiles: [{ ...P.byId(l, 'company'), walkthrough: true }, { ...P.byId(l, 'p-1'), walkthrough: true }] }).id], ['p-1', 'p-1', 'company'], 'two marked: the one shown first');
+assert.strictEqual(P.byId(P.ensureCompany(l, null), 'company'), null, 'no company file: no company profile');
+const withChat = P.addProfile(l, { name: 'codex', vendor: 'codex', way: 'chatgpt' }).list;
+assert.throws(() => P.addProfile(withChat, { name: 'codex 2', vendor: 'codex', way: 'chatgpt' }), /one ChatGPT sign-in/);
+assert.deepStrictEqual(P.cleanList({ profiles: [{ id: 'x', name: 'n', vendor: 'claude', way: 'teleport' }, { id: 'y', vendor: 'codex', way: 'chatgpt' }] }).profiles, [], 'unknown ways and nameless profiles are dropped');
+assert.deepStrictEqual(P.cleanList('garbage'), P.emptyList());
+
+// ---- beyond the brief's sketch
+{
+  const before = JSON.stringify(l);
+  const { list: added } = P.addProfile(l, { name: ' Gateway 1 ', vendor: 'claude', way: 'gateway' }, { id: 'p-2' });
+  assert.strictEqual(JSON.stringify(l), before, 'the argument is not changed');
+  assert.strictEqual(P.byId(added, 'p-2').name, 'Gateway 1', 'names are trimmed');
+  assert.throws(() => P.addProfile(l, { name: '', vendor: 'claude', way: 'signIn' }), /A profile needs a name\./);
+  assert.throws(() => P.addProfile(l, { name: 'acme', vendor: 'claude', way: 'signIn' }), /"acme" is taken\./);
+  const renamed = P.renameProfile(added, 'p-2', ' Acme Gateway ');
+  assert.strictEqual(P.byId(renamed, 'p-2').name, 'Acme Gateway');
+  assert.strictEqual(P.byId(added, 'p-2').name, 'Gateway 1');
+  assert.throws(() => P.renameProfile(added, 'p-2', 'claude enterprise'), /is taken/);
+  // Change…: the name and the fields given, set or (null) taken off; the id, vendor and way stay
+  const keyed = P.addProfile(added, { name: 'Key', vendor: 'claude', way: 'apiKey', keyFile: '~/k', made: { keyFile: true } }, { id: 'p-3' }).list;
+  const changed = P.changeProfile(keyed, 'p-3', { name: ' Key 2 ', keyFile: '~/k2', made: null, vendor: 'codex', way: 'chatgpt', id: 'x' });
+  assert.deepStrictEqual(P.byId(changed, 'p-3'), { id: 'p-3', name: 'Key 2', vendor: 'claude', way: 'apiKey', keyFile: '~/k2' });
+  assert.deepStrictEqual(P.byId(keyed, 'p-3').keyFile, '~/k', 'the argument is not changed');
+  assert.deepStrictEqual(P.byId(P.changeProfile(keyed, 'p-3', { aws: { profile: 'dev', region: 'eu-west-1' } }), 'p-3'), { id: 'p-3', name: 'Key', vendor: 'claude', way: 'apiKey', keyFile: '~/k', made: { keyFile: true }, aws: { profile: 'dev', region: 'eu-west-1' } }, 'no name given: it keeps its own');
+  assert.strictEqual(P.byId(P.changeProfile(keyed, 'p-3', { name: 'key' }), 'p-3').name, 'key', 'its own name, in another case');
+  assert.throws(() => P.changeProfile(keyed, 'p-3', { name: 'gateway 1' }), /"gateway 1" is taken\./);
+  assert.throws(() => P.changeProfile(keyed, 'p-3', { name: ' ' }), /A profile needs a name\./);
+  assert.throws(() => P.changeProfile(keyed, 'nope', { name: 'x' }), /No such profile\./);
+  assert.throws(() => P.changeProfile(l, 'company', { name: 'x' }), /The company's profile can't be changed here\./);
+  const { list: gone, removed } = P.removeProfile(P.noteUsed(added, 'p-2'), 'p-2');
+  assert.strictEqual(removed.id, 'p-2');
+  assert.strictEqual(gone.last.claude, null, 'last cleared with the removed profile');
+  assert.strictEqual(P.removeProfile(l, 'nope').removed, null);
+}
+{
+  const walk = { ...P.emptyList(), profiles: [{ id: 'company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true, walkthrough: true }] };
+  const renamed = P.ensureCompany(walk, { name: 'Acme Corp' });
+  assert.deepStrictEqual(P.byId(renamed, 'company'), { id: 'company', name: 'Acme Corp', vendor: 'claude', way: 'gateway', company: true, walkthrough: true });
+  assert.strictEqual(P.ordered(P.ensureCompany(renamed, { name: 'Acme Corp' })).length, 1, 'no second company profile');
+}
+{
+  const raw = { version: 1, last: { claude: 'a', codex: 5 }, profiles: [
+    { id: 'a', name: 'One', vendor: 'claude', way: 'apiKey', keyFile: '~/k', junk: 1 },
+    { id: 'a', name: 'Two', vendor: 'claude', way: 'signIn' },
+    { id: 'b', name: ' one ', vendor: 'claude', way: 'signIn' },
+    { id: 'c', name: 'Bed', vendor: 'codex', way: 'bedrock', aws: { profile: 'dev', region: 'us-east-1' } },
+  ] };
+  const c = P.cleanList(raw);
+  assert.deepStrictEqual(c.profiles.map((p) => p.id), ['a', 'c'], 'repeated ids and names dropped');
+  assert.strictEqual(c.profiles[0].junk, undefined, 'unknown fields dropped');
+  assert.deepStrictEqual(c.last, { claude: 'a', codex: null });
+  assert.strictEqual(P.lastUsed(c, 'codex').id, 'c');
+}
+
+// ---- the order is the user's (Sean, 2026-12-05: "company profile movable too"): the list's own, as the file has it, the
+// company's too. A move puts a profile before another, or last; the new tab's default (lastUsed's first) follows it
+{
+  let m = P.emptyList();
+  for (const [id, name] of [['p-1', 'One'], ['p-2', 'Two'], ['p-3', 'Three']]) ({ list: m } = P.addProfile(m, { name, vendor: 'claude', way: 'apiKey', keyFile: '~/k' + id }, { id }));
+  m = P.ensureCompany(m, { name: 'Acme' });
+  const ids = (x) => P.ordered(x).map((p) => p.id);
+  assert.deepStrictEqual(ids(m), ['company', 'p-1', 'p-2', 'p-3'], 'a company profile that comes is put first');
+  const before = JSON.stringify(m);
+  assert.deepStrictEqual(ids(P.moveProfile(m, 'company', 'p-3')), ['p-1', 'p-2', 'company', 'p-3'], "the company's, moved");
+  assert.strictEqual(JSON.stringify(m), before, 'the argument is not changed');
+  assert.deepStrictEqual(ids(P.moveProfile(m, 'p-3', 'company')), ['p-3', 'company', 'p-1', 'p-2'], 'to the top');
+  assert.deepStrictEqual(ids(P.moveProfile(m, 'p-1', null)), ['company', 'p-2', 'p-3', 'p-1'], 'none to go before: last');
+  assert.deepStrictEqual(ids(P.moveProfile(m, 'p-2', 'p-1')), ['company', 'p-2', 'p-1', 'p-3'], 'up one');
+  assert.deepStrictEqual(ids(P.moveProfile(m, 'p-1', 'p-3')), ['company', 'p-2', 'p-1', 'p-3'], 'down one');
+  for (const [id, to] of [['p-1', 'p-2'], ['p-1', 'p-1'], ['p-3', null]]) assert.deepStrictEqual(ids(P.moveProfile(m, id, to)), ids(m), `where it is already: ${id} before ${to}`);
+  assert.throws(() => P.moveProfile(m, 'p-9', 'p-1'), /No such profile\./);
+  assert.throws(() => P.moveProfile(m, 'p-1', 'p-9'), /No such profile\./, 'nor one to go before');
+  // the order is the file's, the company's wherever it is; what else changes the list keeps it
+  const moved = P.cleanList(JSON.parse(JSON.stringify(P.moveProfile(m, 'company', null))));
+  assert.deepStrictEqual(ids(moved), ['p-1', 'p-2', 'p-3', 'company'], 'read back as written');
+  assert.deepStrictEqual(ids(P.ensureCompany(moved, { name: 'Acme Corp' })), ['p-1', 'p-2', 'p-3', 'company'], 'the company file renaming it: where it was');
+  assert.deepStrictEqual(ids(P.renameProfile(moved, 'p-2', 'Deux')), ['p-1', 'p-2', 'p-3', 'company']);
+  assert.deepStrictEqual(ids(P.removeProfile(moved, 'p-2').list), ['p-1', 'p-3', 'company']);
+  assert.deepStrictEqual(ids(P.addProfile(moved, { name: 'Four', vendor: 'claude', way: 'signIn' }, { id: 'p-4' }).list), ['p-1', 'p-2', 'p-3', 'company', 'p-4'], 'one added goes last');
+  // a new tab with no last-used profile takes its vendor's first, as ordered now; the walkthrough's is the first marked
+  assert.strictEqual(P.lastUsed(moved, 'claude').id, 'p-1');
+  assert.strictEqual(P.lastUsed(P.moveProfile(moved, 'p-3', 'p-1'), 'claude').id, 'p-3');
+  const marked = { ...moved, profiles: moved.profiles.map((p) => (p.id === 'company' || p.id === 'p-2' ? { ...p, walkthrough: true } : p)) };
+  assert.strictEqual(P.walkthroughOf(marked).id, 'p-2', 'two marked: the first in the order');
+}
+
+// ---- a user profile named like the company gets a number
+{
+  let m = P.emptyList();
+  ({ list: m } = P.addProfile(m, { name: 'acme', vendor: 'claude', way: 'signIn' }, { id: 'p-9' }));
+  const r = P.ensureCompany(m, { name: ' Acme ' });
+  assert.strictEqual(P.byId(r, 'company').name, 'Acme', 'the company keeps its name');
+  assert.strictEqual(P.byId(r, 'p-9').name, 'acme 2', "the user's profile takes a number");
+  assert.strictEqual(P.byId(m, 'p-9').name, 'acme', 'the argument is not changed');
+  assert.strictEqual(P.cleanList(JSON.parse(JSON.stringify(r))).profiles.length, 2, 'both survive a reload');
+}
+
+// ---- a name is at most 200 characters wherever the UI writes one (Add, Rename, Change…), each through nameError (R82);
+// a longer one, hand-edited, still loads, and the list's own edits that don't name it leave it be
+{
+  const TOO_LONG = "A profile's name can be at most 200 characters.";
+  const n200 = 'N'.repeat(200), n201 = 'N'.repeat(201);
+  let m = P.emptyList();
+  assert.strictEqual(P.nameError(m, n200), null, '200: fine');
+  assert.strictEqual(P.nameError(m, `  ${n200}  `), null, 'counted after the trim');
+  assert.strictEqual(P.nameError(m, n201), TOO_LONG, '201: refused');
+  assert.strictEqual(P.nameError(m, '𝒜'.repeat(200)), null, 'characters, not UTF-16 units');
+  assert.strictEqual(P.nameError(m, '𝒜'.repeat(201)), TOO_LONG);
+  // Add
+  assert.throws(() => P.addProfile(m, { name: n201, vendor: 'claude', way: 'signIn' }, { id: 'p-x' }), (e) => e.message === TOO_LONG, 'Add: 201 refused');
+  ({ list: m } = P.addProfile(m, { name: n200, vendor: 'claude', way: 'apiKey', keyFile: '~/k' }, { id: 'p-a' }));
+  assert.strictEqual(P.byId(m, 'p-a').name, n200, 'Add: 200 kept');
+  // Rename
+  assert.throws(() => P.renameProfile(m, 'p-a', n201), (e) => e.message === TOO_LONG, 'Rename: 201 refused');
+  assert.strictEqual(P.byId(P.renameProfile(m, 'p-a', 'M'.repeat(200)), 'p-a').name, 'M'.repeat(200), 'Rename: 200 kept');
+  // Change…
+  assert.throws(() => P.changeProfile(m, 'p-a', { name: n201, keyFile: '~/k2' }), (e) => e.message === TOO_LONG, 'Change…: 201 refused');
+  assert.strictEqual(P.byId(P.changeProfile(m, 'p-a', { name: 'M'.repeat(200) }), 'p-a').name, 'M'.repeat(200), 'Change…: 200 kept');
+  assert.strictEqual(P.byId(m, 'p-a').name, n200, 'the argument is not changed');
+  // hand-edited longer: it loads; a change that doesn't name it (Connect Claude setting its fields) keeps it
+  const hand = P.cleanList({ version: 1, profiles: [{ id: 'p-h', name: n201, vendor: 'claude', way: 'apiKey', keyFile: '~/k' }] });
+  assert.strictEqual(P.byId(hand, 'p-h').name, n201, 'a hand-edited longer name loads');
+  assert.deepStrictEqual(P.byId(P.changeProfile(hand, 'p-h', { keyFile: '~/k3' }), 'p-h'), { id: 'p-h', name: n201, vendor: 'claude', way: 'apiKey', keyFile: '~/k3' });
+  // the company's name taken by a long one: the user's takes a number, and nothing waits on its length
+  const clash = P.ensureCompany(hand, { name: n201 });
+  assert.deepStrictEqual([P.byId(clash, 'company').name, P.byId(clash, 'p-h').name], [n201, `${n201} 2`]);
+  assert.strictEqual(P.uniqueName(hand, n201), `${n201} 2`);
+}
+console.log('PROFILES OK');

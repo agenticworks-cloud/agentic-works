@@ -1,0 +1,734 @@
+{
+  "name": "perch",
+  "displayName": "Perch",
+  "icon": "media/icon.png",
+  "description": "Claude Code and Codex agents as tabs, each with its own look, with dictation, usage, and backend switching. A shell, not an agent.",
+  "version": "0.7.44",
+  "publisher": "seanahn",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/seanahn/perch"
+  },
+  "extensionPack": [
+    "agenticworks.agentic-works-audio",
+    "anthropic.claude-code",
+    "openai.chatgpt"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:perch.session",
+    "onWebviewPanel:perch.permissions"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "perch",
+          "title": "AI",
+          "icon": "media/ai.svg"
+        }
+      ]
+    },
+    "views": {
+      "perch": [
+        {
+          "type": "webview",
+          "id": "perch.main",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "perch.open",
+        "title": "Agents: Open",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "perch.permissions.open",
+        "title": "Permissions",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "perch.newClaude",
+        "title": "Agents: New Claude Tab",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.newClaudeGateway",
+        "title": "Agents: New Claude Tab on the Gateway",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.setUpGateway",
+        "title": "Agents: Set Up a Gateway…"
+      },
+      {
+        "command": "perch.connectClaude",
+        "title": "Agents: Connect Claude…"
+      },
+      {
+        "command": "perch.chooseSkillPack",
+        "title": "Agents: Agentic Development Skill Pack…"
+      },
+      {
+        "command": "perch.connectClaude.request",
+        "title": "Agents: Connect Claude (request)"
+      },
+      {
+        "command": "perch.sessionCount",
+        "title": "Agents: Count the Open Tabs"
+      },
+      {
+        "command": "perch.openGatewayTab",
+        "title": "Agents: Open a Claude Tab on the Gateway"
+      },
+      {
+        "command": "perch.newCodex",
+        "title": "Agents: New Codex Tab",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.stop",
+        "title": "Agents: Stop Active Tab",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "perch.closeTab",
+        "title": "Agents: Close Active Tab",
+        "icon": "$(close)"
+      },
+      {
+        "command": "perch.handoff",
+        "title": "Agents: Hand Off Last Answer to Another Tab…",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "perch.insertText",
+        "title": "Agents: Insert Text into the Active Tab"
+      },
+      {
+        "command": "perch.notePrMerged",
+        "title": "Agents: Note a Merged Pull Request in the Session That Made It"
+      },
+      {
+        "command": "perch.findPrSession",
+        "title": "Agents: Find the Session That Made a Pull Request"
+      },
+      {
+        "command": "perch.openPrSession",
+        "title": "Agents: Open the Session That Made a Pull Request"
+      },
+      {
+        "command": "perch.openItemChat",
+        "title": "Agents: Open the Chat for an Item"
+      },
+      {
+        "command": "perch.connections",
+        "title": "Connections",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "perch.continueInCodex",
+        "title": "Agents: Continue This Tab in Codex…",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "perch.continueInClaude",
+        "title": "Agents: Continue This Tab in Claude…",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "perch.sessions",
+        "title": "Agents: Sessions…",
+        "icon": "$(history)"
+      },
+      {
+        "command": "perch.renameTab",
+        "title": "Agents: Rename Active Tab…",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "perch.setTopic",
+        "title": "Agents: Topic…"
+      },
+      {
+        "command": "perch.refreshModels",
+        "title": "Agents: Refresh Model Lists",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "perch.meter.refresh",
+        "title": "Agents: Refresh Claude Usage"
+      },
+      {
+        "command": "perch.meter.login",
+        "title": "Agents: Log in to Claude (subscription)"
+      },
+      {
+        "command": "perch.new",
+        "title": "Agents: New Tab…",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.moveToEditor",
+        "title": "Agents: Move Tab to the Editor Area",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "perch.moveToSidebar",
+        "title": "Agents: Move Tab to the Sidebar",
+        "icon": "$(layout-sidebar-right)"
+      },
+      {
+        "command": "perch.moveAllToEditor",
+        "title": "Agents: Move All Tabs to the Editor Area"
+      },
+      {
+        "command": "perch.moveAllToSidebar",
+        "title": "Agents: Move All Tabs to the Sidebar"
+      },
+      {
+        "command": "perch.codebaseIndex.toggle",
+        "title": "Agents: Toggle Codebase Search"
+      },
+      {
+        "command": "perch.codebaseIndex.pause",
+        "title": "Agents: Pause or Resume Codebase Indexing"
+      },
+      {
+        "command": "perch.codebaseIndex.install",
+        "title": "Agents: Install Codebase Search by Meaning"
+      },
+      {
+        "command": "perch.clearSecretExceptions",
+        "title": "Agents: Clear Secret-Check Exceptions"
+      },
+      {
+        "command": "perch.removeSecretExceptions",
+        "title": "Agents: Remove Values Marked Not a Secret…"
+      },
+      {
+        "command": "perch.secretCheck.offForFolder",
+        "title": "Agents: Turn the Secret Check Off for This Folder"
+      },
+      {
+        "command": "perch.secretCheck.onForFolder",
+        "title": "Agents: Turn the Secret Check On for This Folder"
+      },
+      {
+        "command": "perch.voice.setup",
+        "title": "Agents: Set Up Voice Input"
+      },
+      {
+        "command": "perch.voice.toggle",
+        "title": "Agents: Start or Finish Dictation",
+        "icon": "$(mic)"
+      },
+      {
+        "command": "perch.voice.cancel",
+        "title": "Agents: Discard Dictation"
+      },
+      {
+        "command": "perch.voice.unload",
+        "title": "Agents: Unload the Speech Model (frees its memory)"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "perch.insertText",
+          "when": "false"
+        },
+        {
+          "command": "perch.notePrMerged",
+          "when": "false"
+        },
+        {
+          "command": "perch.findPrSession",
+          "when": "false"
+        },
+        {
+          "command": "perch.openPrSession",
+          "when": "false"
+        },
+        {
+          "command": "perch.openItemChat",
+          "when": "false"
+        },
+        {
+          "command": "perch.connectClaude.request",
+          "when": "false"
+        },
+        {
+          "command": "perch.sessionCount",
+          "when": "false"
+        },
+        {
+          "command": "perch.openGatewayTab",
+          "when": "false"
+        },
+        {
+          "command": "perch.connections",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "perch.permissions.open",
+          "when": "view == perch.main",
+          "group": "4_permissions@1"
+        },
+        {
+          "command": "perch.handoff",
+          "when": "view == perch.main",
+          "group": "1_new@5"
+        },
+        {
+          "command": "perch.continueInCodex",
+          "when": "view == perch.main",
+          "group": "1_new@6"
+        },
+        {
+          "command": "perch.continueInClaude",
+          "when": "view == perch.main",
+          "group": "1_new@7"
+        },
+        {
+          "command": "perch.renameTab",
+          "when": "view == perch.main",
+          "group": "1_new@4"
+        },
+        {
+          "command": "perch.setTopic",
+          "when": "view == perch.main",
+          "group": "1_new@4"
+        },
+        {
+          "command": "perch.newClaude",
+          "when": "view == perch.main",
+          "group": "1_new@1"
+        },
+        {
+          "command": "perch.newClaudeGateway",
+          "when": "view == perch.main && perch.gateway",
+          "group": "1_new@11"
+        },
+        {
+          "command": "perch.newCodex",
+          "when": "view == perch.main",
+          "group": "1_new@2"
+        },
+        {
+          "command": "perch.closeTab",
+          "when": "view == perch.main",
+          "group": "1_new@3"
+        },
+        {
+          "command": "perch.refreshModels",
+          "when": "view == perch.main",
+          "group": "2_models@1"
+        },
+        {
+          "command": "perch.meter.refresh",
+          "when": "view == perch.main",
+          "group": "3_meter@2"
+        },
+        {
+          "command": "perch.moveToEditor",
+          "when": "view == perch.main",
+          "group": "2_models@2"
+        },
+        {
+          "command": "perch.moveAllToEditor",
+          "when": "view == perch.main",
+          "group": "2_models@3"
+        },
+        {
+          "command": "perch.connections",
+          "when": "view == perch.main && perch.connectionsPage",
+          "group": "navigation@98"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "perch.new",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "perch.handoff",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "2_move@2"
+        },
+        {
+          "command": "perch.continueInCodex",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "2_move@6"
+        },
+        {
+          "command": "perch.continueInClaude",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "2_move@7"
+        },
+        {
+          "command": "perch.sessions",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "navigation@3"
+        },
+        {
+          "command": "perch.renameTab",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "1_new@3"
+        },
+        {
+          "command": "perch.setTopic",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "1_new@3"
+        },
+        {
+          "command": "perch.newClaude",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "1_new@1"
+        },
+        {
+          "command": "perch.newClaudeGateway",
+          "when": "activeWebviewPanelId == 'perch.session' && perch.gateway",
+          "group": "1_new@11"
+        },
+        {
+          "command": "perch.newCodex",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "1_new@2"
+        },
+        {
+          "command": "perch.moveToSidebar",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "2_move@1"
+        },
+        {
+          "command": "perch.refreshModels",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "3_models@1"
+        },
+        {
+          "command": "perch.meter.refresh",
+          "when": "activeWebviewPanelId == 'perch.session'",
+          "group": "4_meter@2"
+        }
+      ]
+    },
+    "configurationDefaults": {
+      "workbench.editor.autoLockGroups": {
+        "mainThreadWebview-perch.session": true
+      }
+    },
+    "configuration": {
+      "title": "Perch",
+      "properties": {
+        "agents.lockGroup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lock an editor group that holds only Perch tabs, so files opened from the Explorer go to your other editor group and not in among the sessions. The lock comes off once the group's last Perch tab has gone and other tabs are left in it (VS Code 1.92 or later)."
+        },
+        "agents.newTabs": {
+          "type": "string",
+          "enum": [
+            "editor",
+            "sidebar"
+          ],
+          "default": "editor",
+          "enumDescriptions": [
+            "Each session is an editor tab, like a file. No sidebar title rows; tabs can be dragged, split, and reordered.",
+            "Sessions are tabs inside the AI sidebar view."
+          ],
+          "description": "Where Perch opens new tabs. Tabs saved before this setting existed follow it too."
+        },
+        "agents.claude.permissionMode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "bypassPermissions"
+          ],
+          "default": "default",
+          "description": "Claude Code permission mode for new tabs. bypassPermissions skips all prompts."
+        },
+        "agents.permissions.tmp": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let Claude tabs read, edit and create files in the folders in /tmp without asking. Files directly in /tmp, and commands run in a tab working there, still ask. Off: they ask, as anywhere outside the Repos workspaces."
+        },
+        "agents.claude.model": {
+          "type": "string",
+          "default": "",
+          "description": "Claude model for new tabs, for example opus, sonnet, or a full model id. Empty uses Claude Code's default. Each tab can change it live."
+        },
+        "agents.claude.effort": {
+          "type": "string",
+          "default": "",
+          "description": "Claude reasoning effort for new tabs, for example high. Empty uses the model's default. Ignored if the tab's model does not accept it. Each tab can change it live."
+        },
+        "agents.claude.executable": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a claude program to run. Empty uses the one that comes with the Claude Code extension."
+        },
+        "agents.claude.gatewayEnv": {
+          "type": "string",
+          "default": "~/.config/gateway-claude/env",
+          "description": "A file describing a gateway Claude Code can be run through: export KEY=VALUE lines, as a shell reads them, with ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY, and any model names. A Claude tab opened on the gateway runs with these added to its environment; nothing is written to Claude Code's settings. When the file exists, + offers a tab on the gateway. Agents: Set Up a Gateway… fills it in from a form."
+        },
+        "agents.claude.defaultBackend": {
+          "type": "string",
+          "enum": ["remembered", "gateway"],
+          "default": "remembered",
+          "description": "Where new Claude tabs start until a message has been sent on a Claude profile, or Connect Claude has set one up. After that, new tabs start on the profile last used."
+        },
+        "agents.codex.executable": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a codex program to run. Empty uses the one that comes with the ChatGPT extension."
+        },
+        "agents.firstStart.openClaudeTab": {
+          "type": "boolean",
+          "default": false,
+          "description": "Open one tab on the right the next time Perch starts, then set this back to false. The tab is Claude on the Claude profile last used when that is ready, else Codex on the Codex profile last used when that is, else Claude with no profile, which offers to add one. For installers."
+        },
+        "agents.ideContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "New tabs attach the active file and, if there is one, the selection to each message, as the vendors' own panels do. Each tab can turn it on or off; the choice is kept with the tab."
+        },
+        "agents.secretCheck.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Before a message is sent, look in it for something that looks like a password or key (a GitHub token, an AWS key, a password in a URL, a long random string…). If one is found the message waits, and you choose: Send anyway, Not a secret, Off for this repo, or Edit. The check runs in the page, on the text alone. In a workspace of several folders, a folder's own .vscode/settings.json decides for the tabs working in it (Agents: Turn the Secret Check Off for This Folder).",
+          "scope": "resource"
+        },
+        "agents.secretCheck.ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Regular expressions for values the secret check never flags, such as a trace-id or build-id format. A value is let through when one of them matches it in full. An invalid expression is skipped, with a note in the tab. A folder's own .vscode/settings.json decides for the tabs working in it.",
+          "scope": "resource"
+        },
+        "agents.secretCheck.commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Regular expressions for commands the secret check asks about before an agent runs them, as it does for reading a secret store. The question says which expression matched. An invalid expression is skipped, with a note in the tab.",
+          "scope": "resource"
+        },
+        "agents.codebaseIndex.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Codebase search for Claude and Codex tabs on this machine: every repository in the Repos sidebar's workspaces, and the window's folders. Only the value in your user settings counts; a workspace or a copy is turned off from the Repos part's tabs or a tab's footer.",
+          "scope": "resource"
+        },
+        "agents.codebaseIndex.python": {
+          "type": "string",
+          "default": "",
+          "description": "The Python that codebase search runs on, and that makes its private environment: 3.8 or newer, with SQLite FTS5. Empty uses python3."
+        },
+        "agents.codebaseIndex.threads": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "The threads codebase search makes vectors with, 1 to 8: more makes them sooner, and takes more of the machine while it does. One indexer serves the machine, at the lowest priority: the highest number among the windows with search on counts."
+        },
+        "agents.codex.approvalPolicy": {
+          "type": "string",
+          "enum": [
+            "never",
+            "on-request",
+            "on-failure",
+            "untrusted"
+          ],
+          "default": "on-failure",
+          "description": "Codex approval policy. The Codex SDK runs non-interactively, so approvals resolve by policy, not by prompt."
+        },
+        "agents.codex.sandboxMode": {
+          "type": "string",
+          "enum": [
+            "read-only",
+            "workspace-write",
+            "danger-full-access"
+          ],
+          "default": "workspace-write",
+          "description": "Codex sandbox mode for new tabs."
+        },
+        "agents.codex.model": {
+          "type": "string",
+          "default": "",
+          "description": "Codex model for new tabs, for example gpt-6-sol. Empty uses the model in ~/.codex/config.toml. Set per tab before its first message."
+        },
+        "agents.codex.bedrock.endpoint": {
+          "type": "string",
+          "enum": [
+            "runtime",
+            "mantle"
+          ],
+          "default": "runtime",
+          "description": "How Codex reaches Amazon Bedrock when that backend is chosen: runtime (bedrock-runtime.<region>.amazonaws.com, the bedrock:* actions Claude on Bedrock uses, models as us.openai.<name>) or mantle (bedrock-mantle.<region>.api.aws, its own IAM action bedrock-mantle:CreateInference, not in every region, models as openai.<name>)."
+        },
+        "agents.codex.bedrock.region": {
+          "type": "string",
+          "default": "",
+          "description": "The AWS region for Codex on Bedrock. Empty: AWS_REGION from the environment or from the env block of ~/.claude/settings.json (us-east-1 if none); for Mantle, us-east-1."
+        },
+        "agents.codex.bedrock.profile": {
+          "type": "string",
+          "default": "",
+          "description": "The AWS profile for Codex on Bedrock. Empty: AWS_PROFILE from the environment or from the env block of ~/.claude/settings.json, else the default credential chain."
+        },
+        "agents.codex.reasoningEffort": {
+          "type": "string",
+          "default": "",
+          "description": "Codex reasoning effort for new tabs, for example high. Empty uses ~/.codex/config.toml or the model's default. Ignored if the tab's model does not accept it."
+        },
+        "agents.meter.mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "subscription",
+            "cost"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Cost when Claude is configured for Bedrock or API, subscription limits otherwise.",
+            "Subscription limits from the usage endpoint.",
+            "Token totals and estimated cost from local transcripts."
+          ],
+          "description": "What the Claude usage gauge shows."
+        },
+        "agents.meter.pollMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "description": "How often the Claude usage gauge refreshes, in minutes."
+        },
+        "agents.meter.display": {
+          "type": "string",
+          "enum": [
+            "remaining",
+            "used"
+          ],
+          "default": "remaining",
+          "description": "Show percent remaining, fuel-tank style, or percent used."
+        },
+        "agents.meter.showModelWeekly": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also show model-scoped weekly limits when reported."
+        },
+        "agents.meter.warnBelow": {
+          "type": "number",
+          "default": 25,
+          "description": "Warning colour when any limit has less than this percent remaining."
+        },
+        "agents.meter.errorBelow": {
+          "type": "number",
+          "default": 10,
+          "description": "Error colour when any limit has less than this percent remaining."
+        },
+        "agents.voice.model": {
+          "type": "string",
+          "default": "auto",
+          "description": "The Whisper model for dictation. auto picks by device: large-v3-turbo on a GPU, small on a CPU. Any faster-whisper model name can be given (large-v3-turbo, medium, small, base). Changing it fetches the new model on next use."
+        },
+        "agents.voice.runOn": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "local",
+            "remote"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "The computer you sit at when it has an NVIDIA GPU, otherwise the machine with the workspace.",
+            "The computer you sit at, in Agentic Works Audio.",
+            "The machine with the workspace, in Perch."
+          ],
+          "description": "Where speech-to-text runs when the workspace is remote. The microphone is always on the computer you sit at; the words can be worked out there, and only the text sent to the workspace, or the audio can be sent to the workspace machine. With no remote, both are the same machine."
+        },
+        "agents.voice.device": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "cuda",
+            "cpu"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "The GPU if there is one that works, otherwise the CPU.",
+            "The NVIDIA GPU only.",
+            "The CPU only."
+          ],
+          "description": "The processor for speech-to-text, on whichever machine runs it (agents.voice.runOn)."
+        },
+        "agents.voice.language": {
+          "type": "string",
+          "default": "",
+          "description": "The language you dictate in, as a code such as en or ko. Empty or auto detects it each time, which on a CPU costs as much again as the transcription."
+        },
+        "agents.voice.vocabulary": {
+          "type": "string",
+          "default": "",
+          "description": "Words and names to expect, such as project or product names, to help them be spelled right. A short phrase or list."
+        },
+        "agents.voice.idleMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "description": "Unload the speech model after this many minutes without dictation, freeing its memory (about 2.5 GB on a GPU). 0 keeps it loaded."
+        },
+        "agents.voice.python": {
+          "type": "string",
+          "default": "",
+          "description": "The Python interpreter used to create the private environment. Empty uses python3."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "perch.open",
+        "key": "ctrl+alt+p",
+        "mac": "cmd+alt+p"
+      }
+    ]
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.321",
+    "@openai/codex-sdk": "^0.159.0"
+  },
+  "scripts": {
+    "check": "for f in src/*.js test/*.js audio/src/*.js audio/test/*.js; do node --check \"$f\" || exit 1; done && python3 -m py_compile voice/server.py codeindex/indexer.py codeindex/server.py codeindex/indexing.py codeindex/service.py codeindex/scope.py test/codescope_test.py test/codeindex_test.py test/codeindex_util.py test/codeservice_test.py",
+    "test": "npm run -s test:offline && node test/harness.mjs",
+    "package": "vsce package",
+    "vscode:uninstall": "node ./src/secretHookInstall.js --uninstall",
+    "test:offline": "node test/meter.test.js && node test/usageShare.test.js && node test/phase.test.js && node test/skillPacks.test.js && node test/pstackModels.test.js && node test/explorer.test.js && node test/claudeAgent.test.js && node test/gateway.test.js && node test/gatewayCheck.test.js && node test/terminalClaude.test.js && node test/firstTab.test.js && node test/barIcon.test.js && node test/workingIcon.test.js && node test/splashIcon.test.js && node test/knotIcon.test.js && node test/cubeIcon.test.js && node test/gatewayForm.test.js && node test/keyCommand.test.js && node test/budgetCommand.test.js && node test/budget.test.js && node test/budgetReader.test.js && node test/claudeConnections.test.js && node test/profiles.test.js && node test/profileUpgrade.test.js && node test/profileStore.test.js && node test/profileFolder.test.js && node test/profileAccounts.test.js && node test/profileIcons.test.js && node test/profileLaunch.test.js && node test/connectClaude.test.js && node test/relay.test.js && node test/prices.test.js && node test/codexMeter.test.js && node test/models.test.js && node test/binaries.test.js && node test/codeIndex.test.js && python3 test/codescope_test.py && node test/searchSwitches.test.js && python3 test/codeindex_test.py && python3 test/codeservice_test.py && node test/codexAuth.test.js && node test/codexBedrock.test.js && node test/codexWatch.test.js && node test/markdown.test.js && node test/secretCheck.test.js && node test/toolSecrets.test.js && node test/secretHook.test.js && node test/secretHookInstall.test.js && node test/topic.test.js && node test/settingsCarryOver.test.js && node test/sessionStore.test.js && node test/handoff.test.js && node test/prSessions.test.js && node test/itemChats.test.js && node test/chips.test.js && node test/voice.test.js && node audio/test/recorder.test.js && node audio/test/engine.test.js && node audio/test/replace.test.js && node test/searchStatusBar.test.js && node test/host.test.js && node test/page.test.js && node test/permissions.test.js && node test/permissionsTab.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.0"
+  }
+}

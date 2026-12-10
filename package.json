@@ -1,0 +1,2136 @@
+{
+  "name": "agentic-works",
+  "displayName": "Agentic Works",
+  "publisher": "agenticworks",
+  "version": "1.1.37",
+  "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
+  "engines": {
+    "vscode": "^1.94.0"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/agenticworks-cloud/agentic-works",
+  "icon": "media/icon.png",
+  "extensionKind": [
+    "workspace"
+  ],
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "scripts": {
+    "vscode:uninstall": "node ./src/uninstall.js"
+  },
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:perch.session",
+    "onWebviewPanel:perch.permissions",
+    "onWebviewPanel:pigeon.thread",
+    "onWebviewPanel:jay.ticket",
+    "onWebviewPanel:jay.page",
+    "onFileSystem:gannet",
+    "onWebviewPanel:gannet.repo",
+    "onWebviewPanel:gannet.permissions",
+    "onWebviewPanel:chirp.conversation"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "perch",
+          "title": "AI",
+          "icon": "parts/agents/media/ai.svg"
+        },
+        {
+          "id": "pigeon",
+          "title": "Email",
+          "icon": "parts/email/media/email.svg"
+        },
+        {
+          "id": "jay",
+          "title": "Jira and Confluence",
+          "icon": "parts/jira/media/jay-icon.svg"
+        },
+        {
+          "id": "gannet",
+          "title": "Repos",
+          "icon": "parts/repos/media/cat.svg"
+        },
+        {
+          "id": "chirp",
+          "title": "Teams",
+          "icon": "parts/teams/media/teams-icon.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "kestrel",
+          "title": "PRs",
+          "icon": "parts/pull-requests/media/pr.svg"
+        }
+      ]
+    },
+    "views": {
+      "perch": [
+        {
+          "type": "webview",
+          "id": "perch.main",
+          "name": "Sessions",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        }
+      ],
+      "pigeon": [
+        {
+          "id": "pigeon.list",
+          "name": "Email",
+          "type": "webview",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed"
+        },
+        {
+          "id": "pigeon.badge",
+          "name": "Badge",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+        }
+      ],
+      "jay": [
+        {
+          "type": "webview",
+          "id": "jay.sidebar",
+          "name": "Jira",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+        }
+      ],
+      "kestrel": [
+        {
+          "type": "webview",
+          "id": "kestrel.prs",
+          "name": "PRs",
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed"
+        }
+      ],
+      "gannet": [
+        {
+          "type": "webview",
+          "id": "gannet.main",
+          "name": "",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+        }
+      ],
+      "chirp": [
+        {
+          "type": "webview",
+          "id": "chirp.sidebar",
+          "name": "Chats and Channels",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "perch.open",
+        "title": "Agents: Open",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "perch.permissions.open",
+        "title": "Permissions",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "perch.newClaude",
+        "title": "Agents: New Claude Tab",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.newClaudeGateway",
+        "title": "Agents: New Claude Tab on the Gateway",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.setUpGateway",
+        "title": "Agents: Set Up a Gateway…"
+      },
+      {
+        "command": "perch.connectClaude",
+        "title": "Agents: Connect Claude…"
+      },
+      {
+        "command": "perch.chooseSkillPack",
+        "title": "Agents: Agentic Development Skill Pack…"
+      },
+      {
+        "command": "perch.connectClaude.request",
+        "title": "Agents: Connect Claude (request)"
+      },
+      {
+        "command": "perch.sessionCount",
+        "title": "Agents: Count the Open Tabs"
+      },
+      {
+        "command": "perch.openGatewayTab",
+        "title": "Agents: Open a Claude Tab on the Gateway"
+      },
+      {
+        "command": "perch.newCodex",
+        "title": "Agents: New Codex Tab",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.stop",
+        "title": "Agents: Stop Active Tab",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "perch.closeTab",
+        "title": "Agents: Close Active Tab",
+        "icon": "$(close)"
+      },
+      {
+        "command": "perch.handoff",
+        "title": "Agents: Hand Off Last Answer to Another Tab…",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "perch.insertText",
+        "title": "Agents: Insert Text into the Active Tab"
+      },
+      {
+        "command": "perch.notePrMerged",
+        "title": "Agents: Note a Merged Pull Request in the Session That Made It"
+      },
+      {
+        "command": "perch.findPrSession",
+        "title": "Agents: Find the Session That Made a Pull Request"
+      },
+      {
+        "command": "perch.openPrSession",
+        "title": "Agents: Open the Session That Made a Pull Request"
+      },
+      {
+        "command": "perch.openItemChat",
+        "title": "Agents: Open the Chat for an Item"
+      },
+      {
+        "command": "perch.connections",
+        "title": "Connections",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "perch.continueInCodex",
+        "title": "Agents: Continue This Tab in Codex…",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "perch.continueInClaude",
+        "title": "Agents: Continue This Tab in Claude…",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "perch.sessions",
+        "title": "Agents: Sessions…",
+        "icon": "$(history)"
+      },
+      {
+        "command": "perch.renameTab",
+        "title": "Agents: Rename Active Tab…",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "perch.setTopic",
+        "title": "Agents: Topic…"
+      },
+      {
+        "command": "perch.refreshModels",
+        "title": "Agents: Refresh Model Lists",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "perch.meter.refresh",
+        "title": "Agents: Refresh Claude Usage"
+      },
+      {
+        "command": "perch.meter.login",
+        "title": "Agents: Log in to Claude (subscription)"
+      },
+      {
+        "command": "perch.new",
+        "title": "Agents: New Tab…",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.moveToEditor",
+        "title": "Agents: Move Tab to the Editor Area",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "perch.moveToSidebar",
+        "title": "Agents: Move Tab to the Sidebar",
+        "icon": "$(layout-sidebar-right)"
+      },
+      {
+        "command": "perch.moveAllToEditor",
+        "title": "Agents: Move All Tabs to the Editor Area"
+      },
+      {
+        "command": "perch.moveAllToSidebar",
+        "title": "Agents: Move All Tabs to the Sidebar"
+      },
+      {
+        "command": "perch.codebaseIndex.toggle",
+        "title": "Agents: Toggle Codebase Search"
+      },
+      {
+        "command": "perch.codebaseIndex.pause",
+        "title": "Agents: Pause or Resume Codebase Indexing"
+      },
+      {
+        "command": "perch.codebaseIndex.install",
+        "title": "Agents: Install Codebase Search by Meaning"
+      },
+      {
+        "command": "perch.clearSecretExceptions",
+        "title": "Agents: Clear Secret-Check Exceptions"
+      },
+      {
+        "command": "perch.removeSecretExceptions",
+        "title": "Agents: Remove Values Marked Not a Secret…"
+      },
+      {
+        "command": "perch.secretCheck.offForFolder",
+        "title": "Agents: Turn the Secret Check Off for This Folder"
+      },
+      {
+        "command": "perch.secretCheck.onForFolder",
+        "title": "Agents: Turn the Secret Check On for This Folder"
+      },
+      {
+        "command": "perch.voice.setup",
+        "title": "Agents: Set Up Voice Input"
+      },
+      {
+        "command": "perch.voice.toggle",
+        "title": "Agents: Start or Finish Dictation",
+        "icon": "$(mic)"
+      },
+      {
+        "command": "perch.voice.cancel",
+        "title": "Agents: Discard Dictation"
+      },
+      {
+        "command": "perch.voice.unload",
+        "title": "Agents: Unload the Speech Model (frees its memory)"
+      },
+      {
+        "command": "pigeon.refresh",
+        "title": "Email: Check Now",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "pigeon.search",
+        "title": "Email: Search",
+        "icon": "$(search)"
+      },
+      {
+        "command": "pigeon.switchTeamsOn",
+        "title": "Email: Switch Teams On"
+      },
+      {
+        "command": "pigeon.signIn",
+        "title": "Email: Sign In to Microsoft"
+      },
+      {
+        "command": "pigeon.allowMail",
+        "title": "Email: Allow Mail"
+      },
+      {
+        "command": "pigeon.clear",
+        "title": "Clear: done, or not for me",
+        "icon": "$(check)"
+      },
+      {
+        "command": "pigeon.closeSearch",
+        "title": "Close Search",
+        "icon": "$(close)"
+      },
+      {
+        "command": "jay.refresh",
+        "title": "Jira: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "jay.signIn",
+        "title": "Jira: Sign In",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "jay.signOut",
+        "title": "Jira: Sign Out",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "jay.focusSearch",
+        "title": "Jira: Search Tickets"
+      },
+      {
+        "command": "jay.useAtlassianView",
+        "title": "Jira: Use the Atlassian View Again"
+      },
+      {
+        "command": "jay.activeIssueFile",
+        "title": "Jira: Active Issue File"
+      },
+      {
+        "command": "jay.openTicket",
+        "title": "Jira: Open Ticket"
+      },
+      {
+        "command": "jay.signInWith",
+        "title": "Jira: Sign In With"
+      },
+      {
+        "command": "jay.projectKeys",
+        "title": "Jira: Project Keys"
+      },
+      {
+        "command": "jay.openPage",
+        "title": "Jira: Open Confluence Page"
+      },
+      {
+        "command": "jay.siteUrl",
+        "title": "Jira: Site URL"
+      },
+      {
+        "command": "jay.activePageFile",
+        "title": "Jira: Active Page File"
+      },
+      {
+        "command": "kestrel.refresh",
+        "title": "Pull Requests: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "kestrel.watch",
+        "title": "Pull Requests: Watch"
+      },
+      {
+        "command": "gannet.addAccount",
+        "title": "Add GitHub Account",
+        "category": "Repos",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gannet.refresh",
+        "title": "Refresh",
+        "category": "Repos",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gannet.openCentralPermissions",
+        "title": "Permissions",
+        "category": "Repos",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "gannet.hideAccount",
+        "title": "Hide Account",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.hideOwner",
+        "title": "Hide Owner",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.signIn",
+        "title": "Sign In",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.checkout",
+        "title": "Check Out",
+        "category": "Repos",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "gannet.checkoutTo",
+        "title": "Check Out to…",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.openOnGitHub",
+        "title": "Open on GitHub",
+        "category": "Repos",
+        "icon": "$(github)"
+      },
+      {
+        "command": "gannet.revealLocal",
+        "title": "Reveal in Explorer",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.addToWorkspace",
+        "title": "Add to Workspace",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.pushAs",
+        "title": "Push as This Account",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.openFile",
+        "title": "Open File",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.openUrl",
+        "title": "Open URL",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.addWorkspace",
+        "title": "Add Workspace",
+        "category": "Repos",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gannet.revealWorkspace",
+        "title": "Reveal",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.removeWorkspace",
+        "title": "Remove from List",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.newFolder",
+        "title": "Create New Local Repo Folder…",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.moveNewFolder",
+        "title": "Move to Owner…",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.forgetNewFolder",
+        "title": "Forget",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.delete",
+        "title": "Delete…",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.deleteLocalCopy",
+        "title": "Delete Local Copy…",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.rename",
+        "title": "Rename…",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.addToChat",
+        "title": "Add to Chat",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.showOwner",
+        "title": "Show Owner",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.addToRecent",
+        "title": "Add to Recent",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.removeFromRecent",
+        "title": "Remove from Recent",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.showAccount",
+        "title": "Show Account",
+        "category": "Repos"
+      },
+      {
+        "command": "chirp.refresh",
+        "title": "Teams: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "chirp.focusFilter",
+        "title": "Teams: Filter Chats and Channels"
+      },
+      {
+        "command": "chirp.activeConversationFile",
+        "title": "Teams: Active Conversation File"
+      },
+      {
+        "command": "chirp.signIn",
+        "title": "Teams: Sign In",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "chirp.signOut",
+        "title": "Teams: Sign Out",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "chirp.enableChannels",
+        "title": "Teams: Enable Channels"
+      },
+      {
+        "command": "chirp.cancelSignIn",
+        "title": "Teams: Cancel Sign-in"
+      },
+      {
+        "command": "chirp.copyAdminLink",
+        "title": "Teams: Copy the Admin Approval Link"
+      },
+      {
+        "command": "chirp.useCompanyApp",
+        "title": "Teams: Use a Company Microsoft App…"
+      },
+      {
+        "command": "chirp.copyCode",
+        "title": "Teams: Copy Sign-in Code and Open the Sign-in Page"
+      },
+      {
+        "command": "chirp.signInCode",
+        "title": "Teams: The Sign-in Code Waiting"
+      },
+      {
+        "command": "agenticWorks.openSettings",
+        "title": "Agentic Works: Settings",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "agenticWorks.getStarted",
+        "title": "Agentic Works: Get Started"
+      },
+      {
+        "command": "agenticWorks.connections",
+        "title": "Agentic Works: Connections"
+      },
+      {
+        "command": "agenticWorks.githubSignIn",
+        "title": "Agentic Works: Sign In to GitHub"
+      },
+      {
+        "command": "agenticWorks.codebaseSearchOn",
+        "title": "Agentic Works: Turn On Codebase Search"
+      },
+      {
+        "command": "agenticWorks.codebaseSearchNotNow",
+        "title": "Agentic Works: Leave Codebase Search Off"
+      },
+      {
+        "command": "agenticWorks.connectClaudeNotNow",
+        "title": "Agentic Works: Leave Connect Claude for Now"
+      },
+      {
+        "command": "agenticWorks.connectTools",
+        "title": "Agentic Works: Connect Your Tools"
+      },
+      {
+        "command": "agenticWorks.toolsNotNow",
+        "title": "Agentic Works: Leave Connect Your Tools for Now"
+      },
+      {
+        "command": "agenticWorks.teamsSignIn",
+        "title": "Agentic Works: Sign In to Teams"
+      },
+      {
+        "command": "agenticWorks.jiraSignIn",
+        "title": "Agentic Works: Connect Jira"
+      },
+      {
+        "command": "agenticWorks.goToClaude",
+        "title": "Agentic Works: Go to Your Agent Tab"
+      },
+      {
+        "command": "agenticWorks.newClaudeTab",
+        "title": "Agentic Works: New Claude Tab Beside"
+      },
+      {
+        "command": "agenticWorks.newCodexTab",
+        "title": "Agentic Works: New Codex Tab Beside"
+      },
+      {
+        "command": "agenticWorks.newClaudeGatewayTab",
+        "title": "Agentic Works: Claude Tab on the Gateway Beside"
+      },
+      {
+        "command": "agenticWorks.markdownEdit",
+        "title": "Edit",
+        "category": "Agentic Works"
+      },
+      {
+        "command": "agenticWorks.markdownPreview",
+        "title": "Preview",
+        "category": "Agentic Works"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "perch.insertText",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.notePrMerged",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.findPrSession",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.openPrSession",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.openItemChat",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.connectClaude.request",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.sessionCount",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.openGatewayTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.connections",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.open",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.permissions.open",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.newClaude",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.newClaudeGateway",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.setUpGateway",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.connectClaude",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.chooseSkillPack",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.newCodex",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.stop",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.closeTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.handoff",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.continueInCodex",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.continueInClaude",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.sessions",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.renameTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.setTopic",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.refreshModels",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.meter.refresh",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.meter.login",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.new",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.moveToEditor",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.moveToSidebar",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.moveAllToEditor",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.moveAllToSidebar",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.codebaseIndex.toggle",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.codebaseIndex.pause",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.codebaseIndex.install",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.clearSecretExceptions",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.removeSecretExceptions",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.secretCheck.offForFolder",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.secretCheck.onForFolder",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.voice.setup",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.voice.toggle",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.voice.cancel",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "perch.voice.unload",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        },
+        {
+          "command": "pigeon.search",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (pigeon.state == ready)"
+        },
+        {
+          "command": "pigeon.switchTeamsOn",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+        },
+        {
+          "command": "pigeon.signIn",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+        },
+        {
+          "command": "pigeon.allowMail",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+        },
+        {
+          "command": "pigeon.clear",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+        },
+        {
+          "command": "pigeon.closeSearch",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+        },
+        {
+          "command": "pigeon.refresh",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed"
+        },
+        {
+          "command": "jay.activeIssueFile",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
+          "command": "jay.openTicket",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
+          "command": "jay.signInWith",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
+          "command": "jay.projectKeys",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
+          "command": "jay.openPage",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
+          "command": "jay.siteUrl",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
+          "command": "jay.activePageFile",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
+          "command": "jay.refresh",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+        },
+        {
+          "command": "jay.signIn",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+        },
+        {
+          "command": "jay.signOut",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+        },
+        {
+          "command": "jay.focusSearch",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+        },
+        {
+          "command": "jay.useAtlassianView",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+        },
+        {
+          "command": "kestrel.watch",
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && (false)"
+        },
+        {
+          "command": "kestrel.refresh",
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed"
+        },
+        {
+          "command": "gannet.openCentralPermissions",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (config.agenticWorks.agents.enabled)"
+        },
+        {
+          "command": "gannet.hideAccount",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.hideOwner",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.signIn",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.checkout",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.checkoutTo",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.openOnGitHub",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.revealLocal",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.addToWorkspace",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.pushAs",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.openFile",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.openUrl",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.removeWorkspace",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.revealWorkspace",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.newFolder",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.moveNewFolder",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.forgetNewFolder",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.delete",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.deleteLocalCopy",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.rename",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.addToChat",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.showOwner",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.addToRecent",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.removeFromRecent",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.showAccount",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+        },
+        {
+          "command": "gannet.addAccount",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+        },
+        {
+          "command": "gannet.refresh",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+        },
+        {
+          "command": "gannet.addWorkspace",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+        },
+        {
+          "command": "chirp.activeConversationFile",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+        },
+        {
+          "command": "chirp.copyCode",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+        },
+        {
+          "command": "chirp.signInCode",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+        },
+        {
+          "command": "chirp.refresh",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "chirp.focusFilter",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "chirp.signIn",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "chirp.signOut",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "chirp.enableChannels",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "chirp.cancelSignIn",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "chirp.copyAdminLink",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "chirp.useCompanyApp",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "command": "agenticWorks.codebaseSearchNotNow",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.goToClaude",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.connectClaudeNotNow",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.toolsNotNow",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.teamsSignIn",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.jiraSignIn",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.newClaudeTab",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.newCodexTab",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.newClaudeGatewayTab",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.markdownEdit",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.markdownPreview",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "perch.permissions.open",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "4_permissions@1"
+        },
+        {
+          "command": "perch.handoff",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@5"
+        },
+        {
+          "command": "perch.continueInCodex",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@6"
+        },
+        {
+          "command": "perch.continueInClaude",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@7"
+        },
+        {
+          "command": "perch.renameTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@4"
+        },
+        {
+          "command": "perch.setTopic",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@4"
+        },
+        {
+          "command": "perch.newClaude",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@1"
+        },
+        {
+          "command": "perch.newClaudeGateway",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && perch.gateway)",
+          "group": "1_new@11"
+        },
+        {
+          "command": "perch.newCodex",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@2"
+        },
+        {
+          "command": "perch.closeTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "1_new@3"
+        },
+        {
+          "command": "perch.refreshModels",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "2_models@1"
+        },
+        {
+          "command": "perch.meter.refresh",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "3_meter@2"
+        },
+        {
+          "command": "perch.moveToEditor",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "2_models@2"
+        },
+        {
+          "command": "perch.moveAllToEditor",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "2_models@3"
+        },
+        {
+          "command": "perch.connections",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && perch.connectionsPage)",
+          "group": "navigation@98"
+        },
+        {
+          "command": "pigeon.search",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (view == pigeon.list && pigeon.state == ready)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "pigeon.refresh",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (view == pigeon.list && pigeon.state == ready)",
+          "group": "navigation@2"
+        },
+        {
+          "command": "jay.refresh",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (view == jay.sidebar)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jay.signIn",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (view == jay.sidebar)",
+          "group": "2_account@1"
+        },
+        {
+          "command": "jay.signOut",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (view == jay.sidebar)",
+          "group": "2_account@2"
+        },
+        {
+          "command": "kestrel.refresh",
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && (view == kestrel.prs)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gannet.addAccount",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (view == gannet.main)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gannet.refresh",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (view == gannet.main)",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gannet.openCentralPermissions",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (view == gannet.main && config.agenticWorks.agents.enabled)",
+          "group": "navigation@3"
+        },
+        {
+          "command": "chirp.refresh",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "chirp.signIn",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar)",
+          "group": "2_account@1"
+        },
+        {
+          "command": "chirp.signOut",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar)",
+          "group": "2_account@2"
+        },
+        {
+          "command": "agenticWorks.openSettings",
+          "when": "view == perch.main",
+          "group": "navigation@99"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "perch.new",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "navigation@1"
+        },
+        {
+          "command": "perch.handoff",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "2_move@2"
+        },
+        {
+          "command": "perch.continueInCodex",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "2_move@6"
+        },
+        {
+          "command": "perch.continueInClaude",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "2_move@7"
+        },
+        {
+          "command": "perch.sessions",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "navigation@3"
+        },
+        {
+          "command": "perch.renameTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "1_new@3"
+        },
+        {
+          "command": "perch.setTopic",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "1_new@3"
+        },
+        {
+          "command": "perch.newClaude",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "1_new@1"
+        },
+        {
+          "command": "perch.newClaudeGateway",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && perch.gateway)",
+          "group": "1_new@11"
+        },
+        {
+          "command": "perch.newCodex",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "1_new@2"
+        },
+        {
+          "command": "perch.moveToSidebar",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "2_move@1"
+        },
+        {
+          "command": "perch.refreshModels",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "3_models@1"
+        },
+        {
+          "command": "perch.meter.refresh",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "group": "4_meter@2"
+        },
+        {
+          "command": "agenticWorks.markdownEdit",
+          "when": "activeCustomEditorId == 'vscode.markdown.preview.editor' && !activeCustomEditorTextDiff",
+          "group": "navigation@90000"
+        },
+        {
+          "command": "agenticWorks.markdownPreview",
+          "when": "activeEditor == workbench.editors.files.textFileEditor && resourceExtname =~ /^\\.md$/i",
+          "group": "navigation@90000"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "gannet.checkout",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
+          "group": "1_checkout@1"
+        },
+        {
+          "command": "gannet.checkoutTo",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
+          "group": "1_checkout@2"
+        },
+        {
+          "command": "gannet.revealLocal",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/)",
+          "group": "1_checkout@3"
+        },
+        {
+          "command": "gannet.addToWorkspace",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/)",
+          "group": "1_checkout@4"
+        },
+        {
+          "command": "gannet.moveNewFolder",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == newfolder)",
+          "group": "3_newfolder@1"
+        },
+        {
+          "command": "gannet.forgetNewFolder",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == newfolder)",
+          "group": "3_newfolder@2"
+        },
+        {
+          "command": "gannet.pushAs",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /-local-foreign$/)",
+          "group": "1_checkout@5"
+        },
+        {
+          "command": "gannet.openOnGitHub",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
+          "group": "2_github@1"
+        },
+        {
+          "command": "gannet.hideAccount",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^account-/)",
+          "group": "1_account@1"
+        },
+        {
+          "command": "gannet.hideOwner",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == owner)",
+          "group": "1_account@2"
+        },
+        {
+          "command": "gannet.showOwner",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-owner)",
+          "group": "1_account@1"
+        },
+        {
+          "command": "gannet.showAccount",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-account)",
+          "group": "1_account@1"
+        },
+        {
+          "command": "gannet.addToChat",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^ws-(dir|file)$/ && !gannetMany)",
+          "group": "8_chat@1"
+        },
+        {
+          "command": "gannet.rename",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(ws|disk)-(dir|file)$/ && !gannetMany)",
+          "group": "9_delete@1"
+        },
+        {
+          "command": "gannet.delete",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(ws|disk)-(dir|file)$|^newfolder$/)",
+          "group": "9_delete@2"
+        },
+        {
+          "command": "gannet.deleteLocalCopy",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(checkout|repo)-local/)",
+          "group": "9_delete@2"
+        }
+      ]
+    },
+    "configurationDefaults": {
+      "workbench.editor.autoLockGroups": {
+        "mainThreadWebview-perch.session": true
+      },
+      "workbench.editorAssociations": {
+        "*.md": "vscode.markdown.preview.editor"
+      },
+      "workbench.diffEditorAssociations": {
+        "*.md": "default"
+      }
+    },
+    "keybindings": [
+      {
+        "command": "perch.open",
+        "key": "ctrl+alt+p",
+        "mac": "cmd+alt+p",
+        "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "agenticWorks.getStarted",
+        "title": "Get started with Agentic Works",
+        "description": "Claude and Codex tabs, Teams, Jira and Confluence, and your pull requests, in one place.",
+        "steps": [
+          {
+            "id": "githubFirst",
+            "title": "Sign in to GitHub",
+            "description": "Sign in to GitHub first: your company's tools may download through it, and the PRs tab shows the PRs waiting on you.\n[Sign In to GitHub](command:agenticWorks.githubSignIn)",
+            "media": {
+              "markdown": "media/walkthrough/github.md"
+            },
+            "when": "agenticWorks.company && config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed",
+            "completionEvents": [
+              "onContext:kestrel.signedIn"
+            ]
+          },
+          {
+            "id": "connectClaude",
+            "title": "Connect Claude",
+            "description": "Choose how Claude runs: your company's gateway when it has one; otherwise a gateway, a Claude subscription, an Anthropic API key or AWS Bedrock. Only using Codex? Click Not Now, then open a Codex tab: its profile pill adds a ChatGPT sign-in, an OpenAI API key or Bedrock.\n[Connect Claude](command:perch.connectClaude)\n[Not Now](command:agenticWorks.connectClaudeNotNow)",
+            "media": {
+              "markdown": "media/walkthrough/connect-claude.md"
+            },
+            "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed",
+            "completionEvents": [
+              "onContext:perch.claudeConnected",
+              "onCommand:agenticWorks.connectClaudeNotNow"
+            ]
+          },
+          {
+            "id": "agents",
+            "title": "Talk to Claude or Codex",
+            "description": "Open a tab and type a message. Claude and Codex tabs work the same way; use whichever you are signed in to.\n[New Claude Tab](command:agenticWorks.newClaudeTab)\n[New Codex Tab](command:agenticWorks.newCodexTab)",
+            "media": {
+              "markdown": "media/walkthrough/agents.md"
+            },
+            "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed",
+            "completionEvents": [
+              "onContext:perch.messageSent"
+            ]
+          },
+          {
+            "id": "skillPack",
+            "title": "Agentic Development Skill Pack",
+            "description": "How an agent goes about a task: a playbook picked for each request, without or with a spec and a test first; or design first, then plan, build and finish; or none. Pick the one new chats start with; each chat's pill changes it for that chat.\n[Choose a skill pack](command:perch.chooseSkillPack)",
+            "media": {
+              "markdown": "media/walkthrough/skill-pack.md"
+            },
+            "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed",
+            "completionEvents": [
+              "onContext:perch.skillPackChosen"
+            ]
+          },
+          {
+            "id": "tools",
+            "title": "Connect your tools",
+            "description": "Sign in to the tools your company set up for Claude, and Claude Code gets them.\n[Connect Your Tools](command:agenticWorks.connectTools)\n[Not Now](command:agenticWorks.toolsNotNow)",
+            "media": {
+              "markdown": "media/walkthrough/tools.md"
+            },
+            "when": "agenticWorks.companyTools",
+            "completionEvents": [
+              "onContext:agenticWorks.toolsConnected",
+              "onCommand:agenticWorks.toolsNotNow"
+            ]
+          },
+          {
+            "id": "codebaseSearch",
+            "title": "Search your code by meaning",
+            "description": "Give Claude and Codex tabs a tool that searches your repositories, the one they work in first, by keywords and, once installed, by meaning. Off unless you turn it on.\n[Turn On Codebase Search](command:agenticWorks.codebaseSearchOn)\n[Not Now](command:agenticWorks.codebaseSearchNotNow)",
+            "media": {
+              "markdown": "media/walkthrough/codebase-search.md"
+            },
+            "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed",
+            "completionEvents": [
+              "onCommand:agenticWorks.codebaseSearchOn",
+              "onCommand:agenticWorks.codebaseSearchNotNow"
+            ]
+          },
+          {
+            "id": "teams",
+            "title": "Sign in to Teams",
+            "description": "Read and answer your Teams chats without leaving the editor.\n[Sign In to Teams](command:agenticWorks.teamsSignIn)",
+            "media": {
+              "markdown": "media/walkthrough/teams.md"
+            },
+            "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed",
+            "completionEvents": [
+              "onContext:chirp.signedIn"
+            ]
+          },
+          {
+            "id": "jira",
+            "title": "Connect Jira and Confluence",
+            "description": "Sign in with your Atlassian site, email and an API token, in the Jira view.\n[Connect Jira](command:agenticWorks.jiraSignIn)",
+            "media": {
+              "markdown": "media/walkthrough/jira.md"
+            },
+            "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed",
+            "completionEvents": [
+              "onContext:jay.signedIn"
+            ]
+          },
+          {
+            "id": "github",
+            "title": "Sign in to GitHub",
+            "description": "The PRs tab shows the PRs waiting on you, using the GitHub CLI's sign-in.\n[Sign In to GitHub](command:agenticWorks.githubSignIn)",
+            "media": {
+              "markdown": "media/walkthrough/github.md"
+            },
+            "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.company",
+            "completionEvents": [
+              "onContext:kestrel.signedIn"
+            ]
+          },
+          {
+            "id": "parts",
+            "title": "Choose your parts",
+            "description": "Switch off any part you don't use; the rest carries on.\n[Open Agentic Works Settings](command:agenticWorks.openSettings)",
+            "media": {
+              "markdown": "media/walkthrough/parts.md"
+            },
+            "completionEvents": [
+              "onCommand:agenticWorks.openSettings"
+            ]
+          }
+        ]
+      }
+    ],
+    "configuration": [
+      {
+        "title": "Agentic Works",
+        "order": 0,
+        "properties": {
+          "agenticWorks.agents.enabled": {
+            "type": "boolean",
+            "default": true,
+            "order": 0,
+            "description": "Agents (Claude Code and Codex): switch this part on or off."
+          },
+          "agenticWorks.email.enabled": {
+            "type": "boolean",
+            "default": true,
+            "order": 1,
+            "description": "Email: switch this part on or off."
+          },
+          "agenticWorks.jira.enabled": {
+            "type": "boolean",
+            "default": true,
+            "order": 2,
+            "description": "Jira & Confluence: switch this part on or off."
+          },
+          "agenticWorks.pullRequests.enabled": {
+            "type": "boolean",
+            "default": true,
+            "order": 3,
+            "description": "PRs: switch this part on or off."
+          },
+          "agenticWorks.repos.enabled": {
+            "type": "boolean",
+            "default": true,
+            "order": 4,
+            "description": "Repos: switch this part on or off."
+          },
+          "agenticWorks.teams.enabled": {
+            "type": "boolean",
+            "default": true,
+            "order": 5,
+            "description": "Teams: switch this part on or off."
+          }
+        }
+      },
+      {
+        "title": "Agents (Claude Code and Codex)",
+        "order": 1,
+        "properties": {
+          "agents.lockGroup": {
+            "type": "boolean",
+            "default": true,
+            "description": "Lock an editor group that holds only Perch tabs, so files opened from the Explorer go to your other editor group and not in among the sessions. The lock comes off once the group's last Perch tab has gone and other tabs are left in it (VS Code 1.92 or later)."
+          },
+          "agents.newTabs": {
+            "type": "string",
+            "enum": [
+              "editor",
+              "sidebar"
+            ],
+            "default": "editor",
+            "enumDescriptions": [
+              "Each session is an editor tab, like a file. No sidebar title rows; tabs can be dragged, split, and reordered.",
+              "Sessions are tabs inside the AI sidebar view."
+            ],
+            "description": "Where Perch opens new tabs. Tabs saved before this setting existed follow it too."
+          },
+          "agents.claude.permissionMode": {
+            "type": "string",
+            "enum": [
+              "default",
+              "acceptEdits",
+              "plan",
+              "auto",
+              "bypassPermissions"
+            ],
+            "default": "default",
+            "description": "Claude Code permission mode for new tabs. bypassPermissions skips all prompts."
+          },
+          "agents.permissions.tmp": {
+            "type": "boolean",
+            "default": true,
+            "description": "Let Claude tabs read, edit and create files in the folders in /tmp without asking. Files directly in /tmp, and commands run in a tab working there, still ask. Off: they ask, as anywhere outside the Repos workspaces."
+          },
+          "agents.claude.model": {
+            "type": "string",
+            "default": "",
+            "description": "Claude model for new tabs, for example opus, sonnet, or a full model id. Empty uses Claude Code's default. Each tab can change it live."
+          },
+          "agents.claude.effort": {
+            "type": "string",
+            "default": "",
+            "description": "Claude reasoning effort for new tabs, for example high. Empty uses the model's default. Ignored if the tab's model does not accept it. Each tab can change it live."
+          },
+          "agents.claude.executable": {
+            "type": "string",
+            "default": "",
+            "description": "Path to a claude program to run. Empty uses the one that comes with the Claude Code extension."
+          },
+          "agents.claude.gatewayEnv": {
+            "type": "string",
+            "default": "~/.config/gateway-claude/env",
+            "description": "A file describing a gateway Claude Code can be run through: export KEY=VALUE lines, as a shell reads them, with ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY, and any model names. A Claude tab opened on the gateway runs with these added to its environment; nothing is written to Claude Code's settings. When the file exists, + offers a tab on the gateway. Agents: Set Up a Gateway… fills it in from a form."
+          },
+          "agents.claude.defaultBackend": {
+            "type": "string",
+            "enum": [
+              "remembered",
+              "gateway"
+            ],
+            "default": "remembered",
+            "description": "Where new Claude tabs start until a message has been sent on a Claude profile, or Connect Claude has set one up. After that, new tabs start on the profile last used."
+          },
+          "agents.codex.executable": {
+            "type": "string",
+            "default": "",
+            "description": "Path to a codex program to run. Empty uses the one that comes with the ChatGPT extension."
+          },
+          "agents.firstStart.openClaudeTab": {
+            "type": "boolean",
+            "default": false,
+            "description": "Open one tab on the right the next time Perch starts, then set this back to false. The tab is Claude on the Claude profile last used when that is ready, else Codex on the Codex profile last used when that is, else Claude with no profile, which offers to add one. For installers."
+          },
+          "agents.ideContext": {
+            "type": "boolean",
+            "default": true,
+            "description": "New tabs attach the active file and, if there is one, the selection to each message, as the vendors' own panels do. Each tab can turn it on or off; the choice is kept with the tab."
+          },
+          "agents.secretCheck.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Before a message is sent, look in it for something that looks like a password or key (a GitHub token, an AWS key, a password in a URL, a long random string…). If one is found the message waits, and you choose: Send anyway, Not a secret, Off for this repo, or Edit. The check runs in the page, on the text alone. In a workspace of several folders, a folder's own .vscode/settings.json decides for the tabs working in it (Agents: Turn the Secret Check Off for This Folder).",
+            "scope": "resource"
+          },
+          "agents.secretCheck.ignore": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Regular expressions for values the secret check never flags, such as a trace-id or build-id format. A value is let through when one of them matches it in full. An invalid expression is skipped, with a note in the tab. A folder's own .vscode/settings.json decides for the tabs working in it.",
+            "scope": "resource"
+          },
+          "agents.secretCheck.commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Regular expressions for commands the secret check asks about before an agent runs them, as it does for reading a secret store. The question says which expression matched. An invalid expression is skipped, with a note in the tab.",
+            "scope": "resource"
+          },
+          "agents.codebaseIndex.enabled": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Codebase search for Claude and Codex tabs on this machine: every repository in the Repos sidebar's workspaces, and the window's folders. Only the value in your user settings counts; a workspace or a copy is turned off from the Repos part's tabs or a tab's footer.",
+            "scope": "resource"
+          },
+          "agents.codebaseIndex.python": {
+            "type": "string",
+            "default": "",
+            "description": "The Python that codebase search runs on, and that makes its private environment: 3.8 or newer, with SQLite FTS5. Empty uses python3."
+          },
+          "agents.codebaseIndex.threads": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 8,
+            "description": "The threads codebase search makes vectors with, 1 to 8: more makes them sooner, and takes more of the machine while it does. One indexer serves the machine, at the lowest priority: the highest number among the windows with search on counts."
+          },
+          "agents.codex.approvalPolicy": {
+            "type": "string",
+            "enum": [
+              "never",
+              "on-request",
+              "on-failure",
+              "untrusted"
+            ],
+            "default": "on-failure",
+            "description": "Codex approval policy. The Codex SDK runs non-interactively, so approvals resolve by policy, not by prompt."
+          },
+          "agents.codex.sandboxMode": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "workspace-write",
+              "danger-full-access"
+            ],
+            "default": "workspace-write",
+            "description": "Codex sandbox mode for new tabs."
+          },
+          "agents.codex.model": {
+            "type": "string",
+            "default": "",
+            "description": "Codex model for new tabs, for example gpt-6-sol. Empty uses the model in ~/.codex/config.toml. Set per tab before its first message."
+          },
+          "agents.codex.bedrock.endpoint": {
+            "type": "string",
+            "enum": [
+              "runtime",
+              "mantle"
+            ],
+            "default": "runtime",
+            "description": "How Codex reaches Amazon Bedrock when that backend is chosen: runtime (bedrock-runtime.<region>.amazonaws.com, the bedrock:* actions Claude on Bedrock uses, models as us.openai.<name>) or mantle (bedrock-mantle.<region>.api.aws, its own IAM action bedrock-mantle:CreateInference, not in every region, models as openai.<name>)."
+          },
+          "agents.codex.bedrock.region": {
+            "type": "string",
+            "default": "",
+            "description": "The AWS region for Codex on Bedrock. Empty: AWS_REGION from the environment or from the env block of ~/.claude/settings.json (us-east-1 if none); for Mantle, us-east-1."
+          },
+          "agents.codex.bedrock.profile": {
+            "type": "string",
+            "default": "",
+            "description": "The AWS profile for Codex on Bedrock. Empty: AWS_PROFILE from the environment or from the env block of ~/.claude/settings.json, else the default credential chain."
+          },
+          "agents.codex.reasoningEffort": {
+            "type": "string",
+            "default": "",
+            "description": "Codex reasoning effort for new tabs, for example high. Empty uses ~/.codex/config.toml or the model's default. Ignored if the tab's model does not accept it."
+          },
+          "agents.meter.mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "subscription",
+              "cost"
+            ],
+            "default": "auto",
+            "enumDescriptions": [
+              "Cost when Claude is configured for Bedrock or API, subscription limits otherwise.",
+              "Subscription limits from the usage endpoint.",
+              "Token totals and estimated cost from local transcripts."
+            ],
+            "description": "What the Claude usage gauge shows."
+          },
+          "agents.meter.pollMinutes": {
+            "type": "number",
+            "default": 5,
+            "minimum": 1,
+            "description": "How often the Claude usage gauge refreshes, in minutes."
+          },
+          "agents.meter.display": {
+            "type": "string",
+            "enum": [
+              "remaining",
+              "used"
+            ],
+            "default": "remaining",
+            "description": "Show percent remaining, fuel-tank style, or percent used."
+          },
+          "agents.meter.showModelWeekly": {
+            "type": "boolean",
+            "default": true,
+            "description": "Also show model-scoped weekly limits when reported."
+          },
+          "agents.meter.warnBelow": {
+            "type": "number",
+            "default": 25,
+            "description": "Warning colour when any limit has less than this percent remaining."
+          },
+          "agents.meter.errorBelow": {
+            "type": "number",
+            "default": 10,
+            "description": "Error colour when any limit has less than this percent remaining."
+          },
+          "agents.voice.model": {
+            "type": "string",
+            "default": "auto",
+            "description": "The Whisper model for dictation. auto picks by device: large-v3-turbo on a GPU, small on a CPU. Any faster-whisper model name can be given (large-v3-turbo, medium, small, base). Changing it fetches the new model on next use."
+          },
+          "agents.voice.runOn": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "local",
+              "remote"
+            ],
+            "default": "auto",
+            "enumDescriptions": [
+              "The computer you sit at when it has an NVIDIA GPU, otherwise the machine with the workspace.",
+              "The computer you sit at, in Agentic Works Audio.",
+              "The machine with the workspace, in Perch."
+            ],
+            "description": "Where speech-to-text runs when the workspace is remote. The microphone is always on the computer you sit at; the words can be worked out there, and only the text sent to the workspace, or the audio can be sent to the workspace machine. With no remote, both are the same machine."
+          },
+          "agents.voice.device": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "cuda",
+              "cpu"
+            ],
+            "default": "auto",
+            "enumDescriptions": [
+              "The GPU if there is one that works, otherwise the CPU.",
+              "The NVIDIA GPU only.",
+              "The CPU only."
+            ],
+            "description": "The processor for speech-to-text, on whichever machine runs it (agents.voice.runOn)."
+          },
+          "agents.voice.language": {
+            "type": "string",
+            "default": "",
+            "description": "The language you dictate in, as a code such as en or ko. Empty or auto detects it each time, which on a CPU costs as much again as the transcription."
+          },
+          "agents.voice.vocabulary": {
+            "type": "string",
+            "default": "",
+            "description": "Words and names to expect, such as project or product names, to help them be spelled right. A short phrase or list."
+          },
+          "agents.voice.idleMinutes": {
+            "type": "number",
+            "default": 10,
+            "minimum": 0,
+            "description": "Unload the speech model after this many minutes without dictation, freeing its memory (about 2.5 GB on a GPU). 0 keeps it loaded."
+          },
+          "agents.voice.python": {
+            "type": "string",
+            "default": "",
+            "description": "The Python interpreter used to create the private environment. Empty uses python3."
+          }
+        }
+      },
+      {
+        "title": "Email",
+        "order": 2,
+        "properties": {
+          "email.agentFiles": {
+            "type": "boolean",
+            "default": true,
+            "description": "Write copies of the email threads you open, for agents to read."
+          }
+        }
+      },
+      {
+        "title": "Jira & Confluence",
+        "order": 3,
+        "properties": {
+          "jira.site": {
+            "type": "string",
+            "default": "",
+            "description": "Your Jira Cloud site URL, for example https://example.atlassian.net. Used when you sign in with an API token."
+          },
+          "jira.signIn.tokenFile": {
+            "type": "string",
+            "default": "",
+            "description": "A token file another tool keeps: either an OAuth credentials JSON file, or a jira-mcp wrapper or env file with JIRA_URL, JIRA_USERNAME and JIRA_API_TOKEN lines (never run). When set, jay uses that login instead of signing in itself, and never writes the file."
+          },
+          "jira.signIn.refreshCommand": {
+            "type": "string",
+            "default": "",
+            "description": "A command that refreshes the token file. jay runs it when the token has expired."
+          },
+          "jira.period": {
+            "type": "string",
+            "enum": [
+              "quarter",
+              "sprint",
+              "fixVersion"
+            ],
+            "enumDescriptions": [
+              "Quarters, matched on epics by the quarter patterns",
+              "The project's sprints (Jira Software)",
+              "The project's fix versions"
+            ],
+            "default": "quarter",
+            "description": "What the sidebar's second picker lists: quarters, sprints or fix versions."
+          },
+          "jira.quarter.fiscalYearStart": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "default": 1,
+            "description": "The month the fiscal year starts, 1 to 12. The default, 1, is the calendar year."
+          },
+          "jira.quarter.patterns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "label:FY{YYYY}Q{Q}",
+              "label:FY{YY}-Q{Q}",
+              "summary:[Q{Q}FY{YY}]"
+            ],
+            "description": "Templates that mark an epic as in a quarter. 'label:' templates match a label exactly; 'summary:' templates match part of the title. Use {YYYY}, {YY} and {Q}."
+          },
+          "jira.placeholderAssignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Display names or account ids that count as unclaimed, so their tickets show under Unclaimed."
+          },
+          "jira.columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "key",
+                "summary",
+                "assignee",
+                "status",
+                "type",
+                "priority",
+                "due",
+                "labels",
+                "estimate"
+              ]
+            },
+            "default": [
+              "key",
+              "summary",
+              "status"
+            ],
+            "description": "The columns the sidebar shows on each row, in order. The summary is always shown."
+          },
+          "jira.ticketView": {
+            "type": "string",
+            "enum": [
+              "atlassian",
+              "jay"
+            ],
+            "enumDescriptions": [
+              "The issue page of Atlassian's own extension (atlassian.atlascode), falling back to jay's tab when it isn't installed or fails",
+              "jay's own ticket tab"
+            ],
+            "default": "jay",
+            "description": "Which view a click on a ticket opens, in the tree, in Jira results and on \"Open KEY\"."
+          },
+          "jira.agentFiles": {
+            "type": "boolean",
+            "default": true,
+            "description": "Write each open ticket to ~/.jay as plain text (files readable only by you), so an AI agent beside jay knows which ticket is open. Off: no files, and jay.activeIssueFile returns nothing."
+          },
+          "jira.confluence.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show the Jira | Confluence switch and check Confluence for mentions."
+          }
+        }
+      },
+      {
+        "title": "PRs",
+        "order": 4,
+        "properties": {
+          "pullRequests.accounts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "GitHub accounts (as known to the gh CLI) whose pull requests to list. Empty: every account gh is signed in to."
+          },
+          "pullRequests.mergeMethod": {
+            "type": "string",
+            "enum": [
+              "squash",
+              "merge",
+              "rebase"
+            ],
+            "default": "squash",
+            "description": "How the Merge button merges a pull request."
+          }
+        }
+      },
+      {
+        "title": "Repos",
+        "order": 5,
+        "properties": {
+          "repos.hiddenAccounts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "GitHub logins Repos does not show. Hiding never signs an account out of gh or VS Code."
+          },
+          "repos.hiddenOwners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Organizations and other owners not shown (right-click one and choose Hide Owner). An account's own login is hidden with repos.hiddenAccounts."
+          }
+        }
+      },
+      {
+        "title": "Teams",
+        "order": 6,
+        "properties": {
+          "teams.signIn.method": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "editor",
+              "deviceCode",
+              "tokenFile"
+            ],
+            "default": "auto",
+            "enumDescriptions": [
+              "A token file if one is set, otherwise the editor's Microsoft sign-in, otherwise a sign-in code. With a company app (teams.signIn.clientId), the sign-in code comes first.",
+              "The editor's own Microsoft account sign-in, using chirp's app (or the company app in teams.signIn.clientId).",
+              "A code you enter at microsoft.com/devicelogin; chirp keeps the tokens in the editor's secret storage.",
+              "Reuse the login another tool keeps in a token file (teams.signIn.tokenFile)."
+            ],
+            "description": "How chirp signs in to Microsoft. See the README's \"Signing in\" section."
+          },
+          "teams.signIn.tokenFile": {
+            "type": "string",
+            "default": "",
+            "description": "A token file another tool keeps (JSON with access_token, refresh_token, client_id, tenant_id, expires_at). When set, chirp reuses that login instead of signing in itself. chirp refreshes it in place and never deletes it."
+          },
+          "teams.signIn.clientId": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "The Application (client) ID of your company's own Microsoft app for Teams, if it has one: your IT team provides it. Empty: chirp's own app. Use it when your company lets only its admins approve apps and has approved its own. Its registration must allow public client flows for the sign-in code (`deviceCode`), and accept VS Code's redirect for the editor's sign-in (`editor`); with it set, `auto` uses the sign-in code first. Set it, and `#teams.signIn.tenant#`, with **Teams: Use a Company Microsoft App…**. A value that isn't an ID is ignored (with a note in the Teams view). Not used with a token file."
+          },
+          "teams.signIn.tenant": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Your company's Directory (tenant) ID, or its domain such as `contoso.onmicrosoft.com`: your IT team provides it, with `#teams.signIn.clientId#`. Empty: `organizations`, any work or school account. A value that is neither is ignored (with a note in the Teams view). Not used with a token file."
+          },
+          "teams.agentFiles": {
+            "type": "boolean",
+            "default": true,
+            "description": "Write each open conversation to ~/.chirp as plain text (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
+          }
+        }
+      }
+    ]
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.321",
+    "@openai/codex-sdk": "^0.159.0"
+  },
+  "extensionPack": [
+    "agenticworks.agentic-works-audio",
+    "anthropic.claude-code",
+    "openai.chatgpt"
+  ]
+}

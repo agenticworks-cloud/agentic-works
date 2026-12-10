@@ -1,0 +1,139 @@
+'use strict';
+// The item-chat record, the per-item claim and the open-tabs list (src/itemChats.js), in a throwaway folder.
+// a run that stops before it prints 'ITEMCHATS OK' fails: on a wait that never ends, with nothing left to keep it
+// running, node stops, and with 0 unless this says otherwise
+process.exitCode = 1;
+const assert = require('assert');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const C = require('../src/itemChats');
+
+const d = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-itemchats-'));
+const DEAD = 999999999;
+
+(async () => {
+  // ---- the record
+  const store = new Map();
+  const memento = { get: (k, def) => (store.has(k) ? store.get(k) : def), update: async (k, v) => { if (v === undefined) store.delete(k); else store.set(k, v); } };
+  const rec = C.records(memento);
+  const r = { session: 's1', dir: '/w/x', title: 'PROJ-1', at: 5 };
+  assert.strictEqual(rec.get('jira:PROJ-1'), null);
+  await rec.put('jira:PROJ-1', r);
+  await rec.put('jira:PROJ-2', { session: 's2', dir: '/w/y', title: 't', at: 6 });
+  assert.deepStrictEqual(rec.get('jira:PROJ-1'), r);
+  await rec.drop('jira:PROJ-1');
+  assert.strictEqual(rec.get('jira:PROJ-1'), null);
+  assert.strictEqual(rec.get('jira:PROJ-2').session, 's2');
+  // one key per item: two windows putting different items, each from its own stale copy, both survive
+  const shared = new Map();
+  const win = () => { const seen = new Map(shared); return { get: (k, def) => (seen.has(k) ? seen.get(k) : def), update: async (k, v) => { seen.set(k, v); shared.set(k, v); } }; };
+  const w1 = C.records(win()), w2 = C.records(win());
+  await w1.put('jira:A', { session: 'sa' }); await w2.put('jira:B', { session: 'sb' });
+  assert.deepStrictEqual([C.records(win()).get('jira:A').session, C.records(win()).get('jira:B').session], ['sa', 'sb']);
+  assert.deepStrictEqual([...shared.keys()].sort(), [C.RECORD_PREFIX + 'jira:A', C.RECORD_PREFIX + 'jira:B']);
+  // a session continued as a copy (note 205): every record naming it names the copy, the rest of each as it was; other
+  // records and other keys are left alone
+  {
+    const kept = new Map([[C.RECORD_PREFIX + 'jira:A', { session: 'x', dir: '/w', title: 'A', at: 1 }], [C.RECORD_PREFIX + 'github:acme/web#7', { session: 'x', dir: '/w', title: 'PR', at: 2 }],
+      [C.RECORD_PREFIX + 'jira:B', { session: 'y', dir: '/w', title: 'B', at: 3 }], ['perch.other', { session: 'x' }]]);
+    const m = { get: (k, def) => (kept.has(k) ? kept.get(k) : def), update: async (k, v) => { kept.set(k, v); }, keys: () => [...kept.keys()] };
+    assert.deepStrictEqual(await C.records(m).moveSession('x', 'x2'), ['jira:A', 'github:acme/web#7']);
+    assert.deepStrictEqual([...kept.entries()].map(([k, v]) => [k, v.session]), [[C.RECORD_PREFIX + 'jira:A', 'x2'], [C.RECORD_PREFIX + 'github:acme/web#7', 'x2'], [C.RECORD_PREFIX + 'jira:B', 'y'], ['perch.other', 'x']]);
+    assert.deepStrictEqual(kept.get(C.RECORD_PREFIX + 'jira:A'), { session: 'x2', dir: '/w', title: 'A', at: 1 });
+    // a memento that can't list its keys moves nothing
+    assert.deepStrictEqual(await C.records(memento).moveSession('s2', 's3'), []);
+  }
+
+  // ---- the claim
+  const claims = path.join(d, 'claims');
+  const a = C.claim(claims, 'jira:PROJ-1', { pid: process.pid, window: 'works' });
+  assert.ok(a.file && fs.existsSync(a.file));
+  assert.deepStrictEqual(C.claim(claims, 'jira:PROJ-1', { pid: process.ppid, window: 'other' }), { held: { pid: process.pid, window: 'works' } });
+  assert.ok(C.claim(claims, 'jira:PROJ-2', { pid: process.ppid, window: 'other' }).file, 'another item is free');
+  C.release(a.file);
+  assert.ok(!fs.existsSync(a.file));
+  const b = C.claim(claims, 'jira:PROJ-1', { pid: process.ppid, window: 'other' });
+  assert.ok(b.file);
+  C.release(b.file); C.release(b.file); C.release('');   // never throws
+
+  // a dead pid's claim is taken over
+  const t0 = 1e12;
+  const dead = C.claim(claims, 'k-dead', { pid: DEAD, window: 'gone', now: t0 });
+  assert.ok(dead.file);
+  assert.ok(C.claim(claims, 'k-dead', { pid: process.pid, window: 'works', now: t0 }).file);
+  // a live pid's claim older than 10 minutes is taken over; a younger one is held
+  const old = C.claim(claims, 'k-old', { pid: process.ppid, window: 'slow', now: t0 });
+  assert.ok(old.file);
+  assert.deepStrictEqual(C.claim(claims, 'k-old', { pid: process.pid, window: 'works', now: t0 + 9 * 60000 }), { held: { pid: process.ppid, window: 'slow' } });
+  assert.ok(C.claim(claims, 'k-old', { pid: process.pid, window: 'works', now: t0 + 11 * 60000 }).file);
+  // a claim file nobody can read: being written while under 2 s old (held, by nobody known), taken over after
+  const junk = C.claim(claims, 'k-junk', { pid: process.pid, window: 'w' });
+  for (const text of ['not json', '']) {
+    fs.writeFileSync(junk.file, text);
+    assert.deepStrictEqual(C.claim(claims, 'k-junk', { pid: process.ppid, window: 'other' }), { held: { pid: 0, window: '' } }, JSON.stringify(text));
+  }
+  const ago = (Date.now() - 3000) / 1000; fs.utimesSync(junk.file, ago, ago);
+  assert.ok(C.claim(claims, 'k-junk', { pid: process.pid, window: 'w' }).file);
+  // taken over, yet there again on the second try (another window's, each time): held, never let through
+  const stuck = C.claim(claims, 'k-stuck', { pid: process.pid, window: 'w' });
+  fs.unlinkSync(stuck.file); fs.mkdirSync(stuck.file); fs.utimesSync(stuck.file, ago, ago);   // a file that can't be read or removed
+  assert.deepStrictEqual(C.claim(claims, 'k-stuck', { pid: process.pid, window: 'w' }), { held: { pid: 0, window: '' } });
+  fs.rmdirSync(stuck.file);
+
+  // a claim whose chat has its session id names it: another window's click uses that session, even once the window is gone
+  const made = C.claim(claims, 'k-made', { pid: process.ppid, window: 'maker' });
+  C.settleClaim(made.file, { key: 'k-made', pid: process.ppid, window: 'maker', session: 'sess-made' });
+  assert.deepStrictEqual(C.claim(claims, 'k-made', { pid: process.pid, window: 'w' }), { found: { session: 'sess-made', window: 'maker' } });
+  C.settleClaim(made.file, { key: 'k-made', pid: DEAD, window: 'maker', session: 'sess-made' });
+  assert.deepStrictEqual(C.claim(claims, 'k-made', { pid: process.pid, window: 'w' }), { found: { session: 'sess-made', window: 'maker' } });
+  C.settleClaim('', { key: 'k', pid: 1, window: 'w', session: 's' });   // no claim: nothing written, no throw
+
+  // a claim kept while its chat waits for its first message: written again with the time now, so it never goes stale
+  const waits = C.claim(claims, 'k-waits', { pid: process.ppid, window: 'works', now: t0 });
+  assert.strictEqual(C.keepClaim(waits.file, { key: 'k-waits', pid: process.ppid, window: 'works', now: t0 + 9 * 60000 }), true);
+  assert.deepStrictEqual(C.claim(claims, 'k-waits', { pid: process.pid, window: 'w', now: t0 + 15 * 60000 }), { held: { pid: process.ppid, window: 'works' } }, 'held past 10 minutes from the first');
+  // only a claim still the window's own, for its item, with no session named: another's, another item's, one naming its
+  // session, and one gone are left as they are
+  const theirs = fs.readFileSync(waits.file, 'utf8');
+  for (const [o, why] of [[{ key: 'k-waits', pid: DEAD }, 'another window\'s'], [{ key: 'k-other', pid: process.ppid }, 'another item\'s']]) {
+    assert.strictEqual(C.keepClaim(waits.file, Object.assign({ window: 'works', now: t0 + 20 * 60000 }, o)), false, why);
+    assert.strictEqual(fs.readFileSync(waits.file, 'utf8'), theirs, why);
+  }
+  C.settleClaim(waits.file, { key: 'k-waits', pid: process.ppid, window: 'works', session: 'sess-w', now: t0 + 9 * 60000 });
+  const settledText = fs.readFileSync(waits.file, 'utf8');
+  assert.strictEqual(C.keepClaim(waits.file, { key: 'k-waits', pid: process.ppid, window: 'works', now: t0 + 20 * 60000 }), false, 'naming its session');
+  assert.strictEqual(fs.readFileSync(waits.file, 'utf8'), settledText);
+  C.release(waits.file);
+  assert.deepStrictEqual([C.keepClaim(waits.file, { key: 'k-waits', pid: process.ppid, window: 'works' }), fs.existsSync(waits.file)], [false, false], 'gone: not made again');
+  assert.strictEqual(C.keepClaim('', { key: 'k', pid: 1, window: 'w' }), false);   // no claim: nothing written, no throw
+
+  // ---- the open-tabs list
+  const open = path.join(d, 'open');
+  C.publishOpen(open, { pid: process.ppid, window: 'works', sessions: ['s1'] });
+  assert.ok(fs.existsSync(path.join(open, process.ppid + '.json')));
+  assert.strictEqual(C.openElsewhere(open, 's1', { pid: process.pid }), 'works');
+  assert.strictEqual(C.openElsewhere(open, 's1', { pid: process.ppid }), null);
+  assert.strictEqual(C.openElsewhere(open, 's2', { pid: process.pid }), null);
+  C.unpublish(open, process.ppid);
+  assert.strictEqual(C.openElsewhere(open, 's1', { pid: process.pid }), null);
+  C.unpublish(open, process.ppid);   // already gone: no throw
+  // a dead window's file is ignored and removed
+  C.publishOpen(open, { pid: DEAD, window: 'gone', sessions: ['s3'] });
+  assert.strictEqual(C.openElsewhere(open, 's3', { pid: process.pid }), null);
+  assert.ok(!fs.existsSync(path.join(open, DEAD + '.json')));
+  assert.strictEqual(C.openElsewhere(path.join(d, 'none'), 's1', { pid: 1 }), null);
+  // a live pid's file not rewritten for 4 minutes (the pid may be another process's now) is ignored and removed
+  C.publishOpen(open, { pid: process.ppid, window: 'old', sessions: ['s4'], now: Date.now() - 4 * 60000 });
+  assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }), null);
+  assert.ok(!fs.existsSync(path.join(open, process.ppid + '.json')));
+  C.publishOpen(open, { pid: process.ppid, window: 'recent', sessions: ['s4'], now: Date.now() - 2 * 60000 });
+  assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }), 'recent', 'two minutes old: still there');
+  C.unpublish(open, process.ppid);
+
+  // ---- claims that can't be written: go on without
+  const plain = path.join(d, 'plain'); fs.writeFileSync(plain, 'x');
+  assert.deepStrictEqual(C.claim(path.join(plain, 'sub'), 'k', { pid: process.pid, window: 'w' }), { file: '' });
+
+  fs.rmSync(d, { recursive: true, force: true });
+  process.exitCode = 0;   // it got here: the 1 set at the top is cleared
+  console.log('ITEMCHATS OK');
+})().catch((e) => { console.error(e); process.exit(1); });

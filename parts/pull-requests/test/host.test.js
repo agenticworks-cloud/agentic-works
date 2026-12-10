@@ -1,0 +1,472 @@
+'use strict';
+// The extension host against a fake vscode, a fake gh and a fake GitHub client. No network, no real gh.
+const test = require('node:test'); const assert = require('node:assert');
+const { install, memento } = require('./vscodeStub');
+const { ui } = install();
+const ext = require('../src/extension');
+const { GitHubError } = require('../src/github');
+const { THROTTLE_NOTE } = require('../src/poller');
+
+const RATE = { remaining: 4000, resetAt: '2099-01-01T00:00:00Z', cost: 1 };
+const pr = (n, repo) => ({
+  id: `PR_${repo}_${n}`, url: `https://github.com/${repo}/pull/${n}`, number: n, title: `Change ${n}`, repo, account: '',
+  updatedAt: `2026-01-0${n}T00:00:00Z`, headOid: `head${n}`, mergeable: 'MERGEABLE', mergeState: 'CLEAN', isDraft: false,
+  reviewDecision: null, rollup: 'SUCCESS', checks: [{ name: 'test', state: 'success' }], reviews: [], unresolvedThreads: 0,
+  mergeMethods: { squash: true, merge: true, rebase: true },
+});
+const lists = { 'tok-octo-dev': [pr(1, 'acme/widgets')], 'tok-octo-work': [pr(2, 'acme/api')] };
+const STATUS = 'github.com\\n  ✓ Logged in to github.com account octo-dev (keyring)\\n  ✓ Logged in to github.com account octo-work (keyring)\\n'.replace(/\\n/g, '\n');
+
+function world() {
+  const w = { listed: [], byUrl: [], ghCalls: [], scheduled: [], now: Date.parse('2026-03-01T00:00:00Z') };
+  w.run = async (args) => {
+    w.ghCalls.push(args);
+    if (args[1] === 'status') return { code: 0, stdout: STATUS, stderr: '' };
+    return { code: 0, stdout: `tok-${args[args.indexOf('--user') + 1]}\n`, stderr: '' };
+  };
+  w.client = {
+    listPrs: async (token) => { w.listed.push(token); return { items: lists[token] || [], rateLimit: RATE }; },
+    detailPrs: async (token, ids) => ({ prs: (lists[token] || []).filter((p) => ids.includes(p.id)), rateLimit: RATE }),
+    prByUrl: async (token, url) => { w.byUrl.push([token, url]); return { ...pr(9, 'acme/api'), state: 'OPEN', author: 'octo-work' }; },
+    merge: async () => {},
+  };
+  w.timers = { set: (fn, ms) => { w.scheduled.push({ fn, ms }); return w.scheduled.length; }, clear: () => {} };
+  return w;
+}
+const settle = () => new Promise((r) => setImmediate(r));
+const context = () => ({ subscriptions: [], extensionUri: { fsPath: '/x', path: '/x', scheme: 'file' }, globalState: memento() });
+
+async function boot() {
+  ui.out.length = 0; ui.commands = {}; ui.config = {};
+  const w = world();
+  const ctx = context();
+  const api = ext.activate(ctx, { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle();
+  return { w, ctx, api };
+}
+
+test('activate wires the panel: rows from both accounts arrive', async () => {
+  const { api, ctx } = await boot();
+  const view = ui.resolveView();
+  assert.deepStrictEqual(api.tracker.rows().map((r) => r.pr.account).sort(), ['octo-dev', 'octo-work']);
+  const last = view.webview.posted[view.webview.posted.length - 1];
+  assert.strictEqual(last.rows.length, 2);
+  assert.ok(ui.commands['kestrel.refresh'] && ui.commands['kestrel.watch']);
+  assert.ok(ctx.subscriptions.length > 0);
+  ext.deactivate();
+});
+
+test('kestrel.signedIn: true once gh has a login, sent once, false at deactivate', async () => {
+  ui.executed.length = 0;
+  await boot();
+  const key = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'kestrel.signedIn').map((c) => c[2]);
+  assert.deepStrictEqual(key(), [true]);
+  await ui.commands['kestrel.refresh'](); await settle(); await settle();
+  assert.deepStrictEqual(key(), [true], 'the same value is not sent again');
+  ext.deactivate();
+  assert.deepStrictEqual(key(), [true, false]);
+});
+
+test('the output channel logs each account round with its cost', async () => {
+  await boot();
+  assert.ok(ui.out.some((l) => /^\d{4}-\d\d-\d\dT[\d:.]+Z octo-dev: 1 PRs, cost 2$/.test(l)), ui.out.join('\n'));
+  assert.ok(ui.out.some((l) => / octo-work: 1 PRs, cost 2$/.test(l)));
+  ext.deactivate();
+});
+
+test('kestrel.watch fetches an unknown url via prByUrl', async () => {
+  const { w, api } = await boot();
+  await ui.commands['kestrel.watch']('https://github.com/acme/api/pull/9');
+  await settle(); await settle();
+  assert.deepStrictEqual(w.byUrl.map((c) => c[1]), ['https://github.com/acme/api/pull/9']);
+  assert.ok(api.tracker.rows().some((r) => r.pr.number === 9));
+  ext.deactivate();
+});
+
+test('kestrel.refresh runs another round', async () => {
+  const { w } = await boot();
+  const before = w.listed.length;
+  await ui.commands['kestrel.refresh']();
+  await settle(); await settle();
+  assert.ok(w.listed.length > before);
+  ext.deactivate();
+});
+
+test('a settings change to pullRequests.accounts and a window focus both kick a round', async () => {
+  const { w } = await boot();
+  let n = w.listed.length;
+  ui.setConfig('pullRequests.accounts', ['octo-dev']);
+  await settle(); await settle();
+  assert.ok(w.listed.length > n);
+  n = w.listed.length;
+  ui.setFocus(false); ui.setFocus(true);
+  await settle(); await settle();
+  assert.ok(w.listed.length > n);
+  ext.deactivate();
+});
+
+test('a throwing poller error is logged to the output channel, not swallowed', async () => {
+  const w = world();
+  w.client.listPrs = async () => { throw new Error('boom'); };
+  ui.out.length = 0;
+  ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle();
+  assert.ok(ui.out.some((l) => l.includes('boom')), ui.out.join('\n'));
+  ext.deactivate();
+});
+
+test('deactivate stops the poller: no more timers fire a round', async () => {
+  const { w, api } = await boot();
+  ext.deactivate();
+  const n = w.listed.length;
+  await api.poller.kick();
+  await settle();
+  assert.strictEqual(w.listed.length, n);
+});
+
+test('hidden urls load from globalState and are written back on change', async () => {
+  ui.out.length = 0; ui.commands = {};
+  const w = world();
+  const ctx = context();
+  const u1 = 'https://github.com/acme/widgets/pull/1';
+  await ctx.globalState.update('kestrel.hidden', [u1]);
+  const api = ext.activate(ctx, { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle();
+  assert.strictEqual(api.tracker.rows().find((r) => r.pr.url === u1).hidden, true);
+  assert.strictEqual(api.tracker.badge(), 1);
+  api.tracker.hide('https://github.com/acme/api/pull/2');
+  const urlsOf = () => ctx.globalState.get('kestrel.hidden').map((e) => e.url);
+  assert.deepStrictEqual(urlsOf(), [u1, 'https://github.com/acme/api/pull/2']);
+  assert.ok(ctx.globalState.get('kestrel.hidden').every((e) => 'missingSince' in e));
+  api.tracker.unhide(u1);
+  assert.deepStrictEqual(urlsOf(), ['https://github.com/acme/api/pull/2']);
+  ext.deactivate();
+});
+
+test('the old string-array kestrel.hidden loads, and the next stored value is the new format and round-trips', async () => {
+  ui.out.length = 0; ui.commands = {};
+  const w = world();
+  const ctx = context();
+  const u1 = 'https://github.com/acme/widgets/pull/1';
+  await ctx.globalState.update('kestrel.hidden', [u1]);
+  const api = ext.activate(ctx, { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle();
+  api.tracker.hide('https://github.com/acme/api/pull/2');
+  const stored = ctx.globalState.get('kestrel.hidden');
+  assert.ok(stored.every((e) => e && typeof e === 'object' && typeof e.url === 'string' && 'missingSince' in e && 'account' in e));
+  assert.deepStrictEqual(stored.map((e) => e.url), [u1, 'https://github.com/acme/api/pull/2']);
+  assert.strictEqual(stored[0].account, 'octo-dev', 'adopted when its list returned it');
+  ext.deactivate();
+  const ctx2 = context();
+  await ctx2.globalState.update('kestrel.hidden', JSON.parse(JSON.stringify(stored)));
+  const api2 = ext.activate(ctx2, { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  assert.deepStrictEqual(api2.tracker.hiddenEntries(), stored);
+  ext.deactivate();
+});
+
+test('the throttle note stays for every round the throttle lasts', async () => {
+  ui.out.length = 0; ui.commands = {}; ui.config = {};
+  const w = world();
+  w.client.listPrs = async (token) => { w.listed.push(token); throw new GitHubError('throttle', 'slow'); };
+  const api = ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle();
+  assert.deepStrictEqual(api.tracker.notes(), [THROTTLE_NOTE], 'round 1');
+  const next = w.scheduled[w.scheduled.length - 1];
+  w.now += next.ms;
+  await next.fn(); await settle();
+  assert.strictEqual(w.listed.length, 2);
+  assert.deepStrictEqual(api.tracker.notes(), [THROTTLE_NOTE], 'round 2');
+  ext.deactivate();
+});
+
+test('focus, Refresh and watch do not poll during a throttle hold', async () => {
+  ui.out.length = 0; ui.commands = {}; ui.config = {};
+  const w = world();
+  w.client.listPrs = async (token) => { w.listed.push(token); throw new GitHubError('throttle', 'slow', { retryAfterMs: 60000 }); };
+  const api = ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle();
+  const n = w.listed.length;
+  ui.setFocus(false); ui.setFocus(true);
+  await ui.commands['kestrel.refresh']();
+  await ui.commands['kestrel.watch']('https://github.com/acme/api/pull/9');
+  await settle(); await settle();
+  assert.strictEqual(w.listed.length, n);
+  assert.deepStrictEqual(api.tracker.notes(), [THROTTLE_NOTE]);
+  w.now += 60000;
+  await ui.commands['kestrel.refresh']();
+  await settle(); await settle();
+  assert.ok(w.listed.length > n, 'after the hold, Refresh polls');
+  ext.deactivate();
+});
+
+test('accounts are listed on start, on Refresh and on a pullRequests.accounts change, not every poll', async () => {
+  const { w } = await boot();
+  const status = () => w.ghCalls.filter((a) => a[1] === 'status').length;
+  assert.strictEqual(status(), 1);
+  const next = w.scheduled[w.scheduled.length - 1];
+  await next.fn(); await settle();
+  assert.strictEqual(status(), 1, 'a timed poll reuses the list');
+  ui.setFocus(false); ui.setFocus(true); await settle(); await settle();
+  assert.strictEqual(status(), 1, 'a focus poll reuses the list');
+  await ui.commands['kestrel.refresh'](); await settle(); await settle();
+  assert.strictEqual(status(), 2);
+  ui.setConfig('pullRequests.accounts', ['octo-dev']); await settle(); await settle();
+  assert.strictEqual(status(), 3);
+  ext.deactivate();
+});
+
+test('kestrel.watch ignores anything that is not a github.com PR url', async () => {
+  const { w } = await boot();
+  for (const bad of [undefined, 'https://github.com/acme/api/issues/9', 42]) await ui.commands['kestrel.watch'](bad);
+  await settle(); await settle();
+  assert.deepStrictEqual(w.byUrl, []);
+  ext.deactivate();
+});
+
+test('merging a watched PR unwatches it', async () => {
+  const { w, api } = await boot();
+  const url = 'https://github.com/acme/api/pull/9';
+  await ui.commands['kestrel.watch'](url);
+  await settle(); await settle();
+  assert.strictEqual(api.tracker.rows().find((r) => r.pr.url === url).pr.account, 'octo-work');
+  ui.answer = (m, o, ...items) => items[0];
+  assert.strictEqual(await api.merger.merge(url), 'merged');
+  ui.answer = () => undefined;
+  await settle(); await settle();
+  const n = w.byUrl.length;
+  const next = w.scheduled[w.scheduled.length - 1];
+  await next.fn(); await settle(); await settle();
+  assert.strictEqual(w.byUrl.length, n, 'no more fetches by url');
+  assert.ok(!api.tracker.rows().some((r) => r.pr.url === url));
+  ext.deactivate();
+});
+
+test('a PR merged on GitHub leaves the list and perch is told; a closed one is not', async () => {
+  const { w } = await boot();
+  ui.extraCommands = ['perch.notePrMerged'];
+  ui.extensionsChanged.fire();   // perch arrives: the cached command set is read again
+  const noted = [];
+  ui.extraHandlers['perch.notePrMerged'] = (url) => { noted.push(url); return { result: 'background' }; };
+  const merged = lists['tok-octo-dev'][0];
+  const closed = lists['tok-octo-work'][0];
+  w.client.prByUrl = async (token, url) => { w.byUrl.push([token, url]); return { ...(url === merged.url ? merged : closed), state: url === merged.url ? 'MERGED' : 'CLOSED' }; };
+  const keep = { dev: lists['tok-octo-dev'], work: lists['tok-octo-work'] };
+  lists['tok-octo-dev'] = []; lists['tok-octo-work'] = [];
+  try {
+    await ui.commands['kestrel.refresh']();
+    for (let i = 0; i < 6; i++) await settle();
+    assert.deepStrictEqual(w.byUrl.map((c) => c[1]).sort(), [closed.url, merged.url].sort());
+    assert.deepStrictEqual(w.byUrl.find((c) => c[1] === merged.url)[0], 'tok-octo-dev', 'looked up with its own account');
+    assert.deepStrictEqual(noted, [merged.url]);
+    assert.ok(ui.out.some((l) => l.includes(`${merged.url} was merged outside kestrel; perch: background`)), ui.out.join('\n'));
+  } finally {
+    lists['tok-octo-dev'] = keep.dev; lists['tok-octo-work'] = keep.work;
+    ui.extraCommands = []; delete ui.extraHandlers['perch.notePrMerged'];
+    ext.deactivate();
+  }
+});
+
+test('activate registers the five commands, and kestrel.repoPulls answers from the client', async () => {
+  const { w } = await boot();
+  for (const id of ['kestrel.repoPulls', 'kestrel.repoBases', 'kestrel.pullPage', 'kestrel.pullAct', 'kestrel.openPullChat']) assert.strictEqual(typeof ui.commands[id], 'function', id);
+  const asked = [];
+  w.client.repoPulls = async (token, spec) => { asked.push([token, spec]); return { prs: [{ ...pr(1, 'acme/widgets'), state: 'OPEN', author: 'octo-dev' }], total: 1 }; };
+  const a = await ui.commands['kestrel.repoPulls']({ repo: 'acme/widgets', account: 'octo-dev' });
+  assert.deepStrictEqual(asked, [['tok-octo-dev', { owner: 'acme', name: 'widgets' }]]);
+  assert.strictEqual(a.ok, true);
+  assert.deepStrictEqual(a.pulls.map((p) => [p.number, p.state.text]), [[1, 'can merge']]);
+  ext.deactivate();
+});
+
+test('kestrel.pullAct on a tracked PR that can merge asks the merge dialog first', async () => {
+  const { w } = await boot();
+  const asked = [], mergedIds = [];
+  w.client.merge = async (token, spec) => { mergedIds.push(spec.id); };
+  ui.answer = (msg, opts) => { asked.push([msg, opts]); return undefined; };
+  try {
+    assert.strictEqual(await ui.commands['kestrel.pullAct']({ repo: 'acme/widgets', number: 1, which: 'action', expect: { kind: 'merge', text: 'merge' } }), true);
+    assert.deepStrictEqual(asked, [['Merge acme/widgets#1 "Change 1"?', { modal: true }]]);
+    assert.deepStrictEqual(mergedIds, [], 'dismissed: nothing merged');
+  } finally {
+    ui.answer = () => undefined;
+    ext.deactivate();
+  }
+});
+
+// ---- the connection's answer for Agentic Works' Connections page (note 110)
+const LEE_STATUS = 'github.com\n  ✓ Logged in to github.com account lee (keyring)\n  ✓ Logged in to github.com account mina (keyring)\n';
+const connKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'kestrel.connection').map((c) => c[2]);
+const askGh = async (opts) => (await ui.commands['kestrel.connectionState'](opts)).rows[0];
+async function bootGh(o = {}) {
+  ui.out.length = 0; ui.commands = {}; ui.config = {}; ui.executed.length = 0; ui.extraCommands = o.root ? ['agenticWorks.connections'] : [];
+  const w = world();
+  w.expired = new Set(o.expired || []);
+  w.run = async (args) => {
+    w.ghCalls.push(args);
+    if (w.noGh) return { code: 127, stdout: '', stderr: 'gh: not found' };
+    if (args[1] === 'status') return { code: 0, stdout: LEE_STATUS, stderr: '' };
+    const login = args[args.indexOf('--user') + 1];
+    if (w.expired.has(login)) return { code: 1, stdout: '', stderr: 'no token' };
+    return { code: 0, stdout: `tok-${login}\n`, stderr: '' };
+  };
+  if (o.noGh) w.noGh = true;
+  if (o.offline) w.client.listPrs = async () => { throw new GitHubError('offline', 'down'); };
+  const api = ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle(); await settle();
+  return { w, api };
+}
+
+test('connectionState: connected, with lee and mina through gh', async () => {
+  await bootGh();
+  const answer = await ui.commands['kestrel.connectionState']();
+  assert.strictEqual(answer.rows.length, 1);
+  const row = answer.rows[0];
+  assert.deepStrictEqual(Object.keys(row).sort(), ['accounts', 'asOf', 'id', 'since', 'state', 'who']);
+  assert.deepStrictEqual([row.id, row.state, row.who], ['github', 'connected', 'lee, mina']);
+  assert.deepStrictEqual(row.accounts, [{ login: 'lee', via: 'gh', state: 'connected' }, { login: 'mina', via: 'gh', state: 'connected' }]);
+  assert.strictEqual(row.stopped, undefined);
+  assert.ok(!/tok-/.test(JSON.stringify(answer)), 'never a token');
+  ext.deactivate();
+});
+
+test('connectionState: an expired mina is signedOut, lee stays connected', async () => {
+  await bootGh({ expired: ['mina'] });
+  const row = await askGh();
+  assert.deepStrictEqual(row.accounts, [
+    { login: 'lee', via: 'gh', state: 'connected' },
+    { login: 'mina', via: 'gh', state: 'signedOut', reason: 'mina: gh login expired, run gh auth login' },
+  ]);
+  assert.strictEqual(row.state, 'connected');
+  ext.deactivate();
+});
+
+test('connectionState: every login expired is signedOut, with what stopped', async () => {
+  await bootGh({ expired: ['lee', 'mina'] });
+  const row = await askGh();
+  assert.deepStrictEqual([row.state, row.stopped], ['signedOut', 'The Pull Requests list.']);
+  assert.strictEqual(row.reason, 'lee: gh login expired, run gh auth login', 'plain words: the page shows text, not Markdown');
+  ext.deactivate();
+});
+
+test('connectionState: no gh is signedOut with how to sign in', async () => {
+  await bootGh({ noGh: true });
+  const row = await askGh();
+  assert.deepStrictEqual([row.state, row.reason, row.stopped], ['signedOut', 'Sign in with gh auth login', 'The Pull Requests list.']);
+  assert.deepStrictEqual(row.accounts || [], []);
+  ext.deactivate();
+});
+
+test('connectionState: offline, and the throttle and the rate limit', async () => {
+  await bootGh({ offline: true });
+  let row = await askGh();
+  assert.deepStrictEqual([row.state, row.reason, row.stopped], ['offline', 'Offline, retrying', 'The Pull Requests list.']);
+  ext.deactivate();
+  ui.out.length = 0; ui.commands = {};
+  const w = world();
+  w.client.listPrs = async () => { throw new GitHubError('throttle', 'slow'); };
+  ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+  await settle(); await settle(); await settle();
+  row = await askGh();
+  assert.deepStrictEqual([row.state, row.reason], ['throttled', THROTTLE_NOTE]);
+  ext.deactivate();
+  ui.out.length = 0; ui.commands = {};
+  const v = world();
+  v.client.listPrs = async () => ({ items: [], rateLimit: { remaining: 3, resetAt: '2099-01-01T09:30:00Z', cost: 1 } });
+  ext.activate(context(), { run: v.run, client: v.client, timers: v.timers, now: () => v.now });
+  await settle(); await settle(); await settle();
+  row = await askGh();
+  assert.strictEqual(row.state, 'throttled');
+  assert.ok(/^GitHub rate limit, resuming at \d\d:\d\d$/.test(row.reason), row.reason);
+  ext.deactivate();
+});
+
+test('connectionState fresh runs gh auth status again, and waits for the round', async () => {
+  const { w } = await bootGh();
+  const statuses = () => w.ghCalls.filter((a) => a[1] === 'status').length;
+  const before = statuses();
+  await askGh(); await settle();
+  assert.strictEqual(statuses(), before, 'a plain ask with a recent round runs nothing');
+  w.now += 5000;
+  const row = await askGh({ fresh: true });
+  assert.strictEqual(statuses(), before + 1);
+  assert.strictEqual(row.asOf, w.now, 'as of the round that just ended');
+  ext.deactivate();
+});
+
+test("connectionState fresh gives up on a round after 8 s, below the root's 10 s, and answers from the last one", async (tt) => {
+  const { w } = await bootGh();
+  w.client.listPrs = () => new Promise(() => {});   // a round that never ends
+  const realSet = global.setTimeout; const waits = [];
+  global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms === 8000 ? 0 : ms, ...a); };
+  tt.after(() => { global.setTimeout = realSet; });
+  let row;
+  try { row = await askGh({ fresh: true }); } finally { global.setTimeout = realSet; }
+  assert.ok(waits.includes(8000), 'an 8 s limit');
+  assert.deepStrictEqual([row.state, row.who], ['connected', 'lee, mina'], 'from the last round');
+  ext.deactivate();
+});
+
+test('a plain ask with an asOf older than 60 s kicks the poller', async () => {
+  const { w } = await bootGh();
+  const listed = w.listed.length;
+  w.now += 61000;
+  await askGh(); await settle(); await settle();
+  assert.ok(w.listed.length > listed);
+  ext.deactivate();
+});
+
+test('kestrel.connection rises only when the answer changes', async () => {
+  const { w } = await bootGh();
+  const first = connKey();
+  assert.ok(first.length >= 1);
+  assert.deepStrictEqual(first, first.map((_, i) => i + 1), 'a rising number');
+  await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+  assert.deepStrictEqual(connKey(), first, 'a round with the same answer and the same clock raises nothing');
+  w.now += 5000;
+  await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+  assert.strictEqual(connKey().length, first.length + 1, 'the as-of moved: one raise');
+  w.expired.add('mina');
+  w.now += 5000;
+  await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+  assert.ok(connKey().length > first.length + 1, 'mina expired: raised again');
+  ext.deactivate();
+});
+
+test('the panel links to Connections when the root has it, and the link runs it for the github row', async () => {
+  await bootGh({ root: true });
+  const view = ui.resolveView();
+  const last = () => view.webview.posted[view.webview.posted.length - 1];
+  assert.strictEqual(last().connections, true);
+  ui.executed.length = 0;
+  ui.commands['agenticWorks.connections'] = async () => undefined;
+  view.webview._receive({ type: 'connections' });
+  await settle();
+  assert.deepStrictEqual(ui.executed.filter((c) => c[0] === 'agenticWorks.connections'), [['agenticWorks.connections', { row: 'github' }]]);
+  ext.deactivate();
+  await bootGh();
+  assert.strictEqual(ui.resolveView().webview.posted.slice(-1)[0].connections, false);
+  ext.deactivate();
+});
+
+test('a fresh ask while GitHub holds answers at once, from the last round, and still relists', async () => {
+  for (const [kind, state, note] of [['throttle', 'throttled', THROTTLE_NOTE], ['offline', 'offline', 'Offline, retrying']]) {
+    const w = world();
+    ui.out.length = 0; ui.commands = {}; ui.config = {}; ui.executed.length = 0; ui.extraCommands = [];
+    w.client.listPrs = async () => { throw new GitHubError(kind, 'x', { retryAfterMs: 60000 }); };
+    ext.activate(context(), { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
+    await settle(); await settle(); await settle();
+    const statuses = () => w.ghCalls.filter((a) => a[1] === 'status').length;
+    const before = statuses();
+    const realSet = global.setTimeout; const waits = [];
+    global.setTimeout = (fn, ms, ...a) => { waits.push(ms); return realSet(fn, ms, ...a); };
+    let row;
+    try { row = await askGh({ fresh: true }); } finally { global.setTimeout = realSet; }
+    assert.deepStrictEqual([row.state, row.reason], [state, note], kind);
+    assert.ok(!waits.includes(8000), `${kind}: no 8 s wait was set`);
+    assert.strictEqual(statuses(), before, `${kind}: no round ran during the hold`);
+    w.now += 61000;
+    await ui.commands['kestrel.refresh'](); await settle(); await settle(); await settle();
+    assert.ok(statuses() > before, `${kind}: the next round reads the accounts again`);
+    ext.deactivate();
+  }
+});

@@ -1,0 +1,132 @@
+{
+  "name": "pigeon",
+  "displayName": "Email",
+  "description": "Email in a sidebar of its own, each thread an editor tab, with its text available to the AI agent beside it. Part of Agentic Works.",
+  "version": "0.1.0",
+  "publisher": "seanahn",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:pigeon.thread"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "pigeon",
+          "title": "Email",
+          "icon": "media/email.svg"
+        }
+      ]
+    },
+    "views": {
+      "pigeon": [
+        {
+          "id": "pigeon.list",
+          "name": "Email",
+          "type": "webview"
+        },
+        {
+          "id": "pigeon.badge",
+          "name": "Badge",
+          "when": "false"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "pigeon.refresh",
+        "title": "Email: Check Now",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "pigeon.search",
+        "title": "Email: Search",
+        "icon": "$(search)"
+      },
+      {
+        "command": "pigeon.switchTeamsOn",
+        "title": "Email: Switch Teams On"
+      },
+      {
+        "command": "pigeon.signIn",
+        "title": "Email: Sign In to Microsoft"
+      },
+      {
+        "command": "pigeon.allowMail",
+        "title": "Email: Allow Mail"
+      },
+      {
+        "command": "pigeon.clear",
+        "title": "Clear: done, or not for me",
+        "icon": "$(check)"
+      },
+      {
+        "command": "pigeon.closeSearch",
+        "title": "Close Search",
+        "icon": "$(close)"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "pigeon.search",
+          "when": "pigeon.state == ready"
+        },
+        {
+          "command": "pigeon.switchTeamsOn",
+          "when": "false"
+        },
+        {
+          "command": "pigeon.signIn",
+          "when": "false"
+        },
+        {
+          "command": "pigeon.allowMail",
+          "when": "false"
+        },
+        {
+          "command": "pigeon.clear",
+          "when": "false"
+        },
+        {
+          "command": "pigeon.closeSearch",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "pigeon.search",
+          "when": "view == pigeon.list && pigeon.state == ready",
+          "group": "navigation@1"
+        },
+        {
+          "command": "pigeon.refresh",
+          "when": "view == pigeon.list && pigeon.state == ready",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Email",
+      "properties": {
+        "email.agentFiles": {
+          "type": "boolean",
+          "default": true,
+          "description": "Write copies of the email threads you open, for agents to read."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "for f in src/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
+    "test": "node --test --test-force-exit --test-timeout=20000 test/*.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.0"
+  }
+}

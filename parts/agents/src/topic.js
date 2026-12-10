@@ -1,0 +1,188 @@
+'use strict';
+// A tab's topic: a few words, shown on the line at the foot of the transcript while the tab works, so a long run says
+// what it is about. Haiku names it from the user's messages, a short reply with the agent's answer before it; this is
+// the pure part: which messages are worth a call, what Haiku is asked, and what of its answer is kept. A company file's
+// topic rule and a tab's own (its agent writes it, skills/agentic-works-topic) go with the question, and either can let
+// the topic run longer.
+
+const path = require('path');
+
+const MIN_WORDS = 6;          // shorter messages are replies and nudges ("yes", "choose B"): asked with the answer they reply to
+const MAX_MESSAGE = 1500;     // the start of a message says what it is about; the rest only costs
+const MAX_ANSWER = 1500, ANSWER_HEAD = 1000, ANSWER_TAIL = 500;   // a reply's answer: its start, and its end, where it asks
+const MAX_GIST = 120;         // an answer, as the output channel says it
+const WORDS = 4;              // asked for 2 to 4 by default; a little more is still a topic, a sentence is not
+const OVER = 2;               // the words an answer may run past what was asked for
+const MAX_LENGTH = 40;        // characters, at 4 words; 10 more for each word a rule allows past them
+const MIN_LIMIT = 2, MAX_LIMIT = 12;   // the word limits a rule may set
+const MAX_RULE = 500;         // a tab's rule: its first 500 characters (the company file's is refused past them)
+const TYPED = 80;             // a topic the user types: up to 80 characters, on one line
+
+function words(text) { return String(text || '').split(/\s+/).filter(Boolean).length; }
+
+/**
+ * A topic as the user typed it, where it shows or in VS Code's box from the tab's menu: its spaces made single, on one
+ * line, up to 80 characters, cut after its last whole word within them (a topic Haiku named under a rule of many words
+ * may be longer); '' (nothing typed) clears it. The page runs this too (webview.js), as the host does.
+ */
+function typed(text) {
+  const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+  if (t.length <= TYPED) return t;
+  const at = t.lastIndexOf(' ', TYPED);   // the space after the last whole word, the 81st character at the latest
+  return (at > 0 ? t.slice(0, at) : t.slice(0, TYPED)).trim();
+}
+
+/** A short message that isn't a slash command (/compact): a reply, which says what it is about with the answer before it. */
+function isReply(text) {
+  const t = String(text || '').trim(), n = words(t);
+  return n > 0 && n < MIN_WORDS && !t.startsWith('/');
+}
+
+/** The agent's answer as a reply's question gives it: whole up to 1,500 characters, else its first 1,000 and last 500. */
+function clip(answer) {
+  const t = String(answer == null ? '' : answer).trim();
+  return t.length <= MAX_ANSWER ? t : t.slice(0, ANSWER_HEAD) + '\n…\n' + t.slice(-ANSWER_TAIL);
+}
+
+/** Whether a message is asked about: one of six words or more; a reply once there is an answer before it (`answer`). */
+function worthAsking(text, answer) { return words(text) >= MIN_WORDS || (isReply(text) && !!clip(answer)); }
+
+/** A word limit a rule sets: a whole number from 2 to 12; else 0, none. */
+function limitOf(n) { return Number.isInteger(n) && n >= MIN_LIMIT && n <= MAX_LIMIT ? n : 0; }
+
+/** The most words a topic is asked for: the tab's rule's limit, else the company's, else 4. */
+function limit(rules) {
+  const r = rules || {};
+  return limitOf(r.tab && r.tab.words) || limitOf(r.company && r.company.words) || WORDS;
+}
+
+/**
+ * What Haiku is asked: the current topic, or none, and the message's first 1,500 characters, a reply's with the agent's
+ * last answer before it (`answer`, clipped); then the company's rule and the tab's (`rules`: { company, tab }, each
+ * { rule, words } or none), the later winning where they disagree. A longer message is asked without the answer.
+ */
+function prompt(current, message, rules, answer) {
+  const r = rules || {};
+  const said = [['The company\'s rule for topics: ', r.company], ['This chat\'s rule for topics: ', r.tab]]
+    .filter(([, x]) => x && typeof x.rule === 'string' && x.rule.trim()).map(([head, x]) => head + x.rule.trim());
+  const before = isReply(message) ? clip(answer) : '';
+  return 'You keep a short topic for a chat between a user and a coding agent.\n'
+    + `Current topic: ${current || 'none'}\n`
+    + (before ? 'The agent\'s last answer, which the user\'s new message replies to:\n' + `<answer>\n${before}\n</answer>\n` : '')
+    + 'The user\'s new message:\n'
+    + `<message>\n${String(message || '').slice(0, MAX_MESSAGE)}\n</message>\n`
+    + `If the message${before ? ', read with the answer it replies to,' : ''} continues the current topic, reply exactly SAME. `
+    + `Otherwise reply with a new topic of 2 to ${limit(r)} words, lower case, no trailing punctuation. Reply with nothing else.`
+    + (said.length ? '\n' + said.join('\n') + '\nWhere a rule disagrees with what comes before it, the later one wins. Either way, reply with SAME or the topic alone.' : '');
+}
+
+/** An answer as the output channel says it: on one line, its first 120 characters. */
+function gist(answer) {
+  const t = String(answer == null ? '' : answer).replace(/\s+/g, ' ').trim();
+  return t.length > MAX_GIST ? t.slice(0, MAX_GIST) + '…' : t;
+}
+
+/**
+ * A tab's rule, from its file: the text, its first 500 characters, and a word limit from front matter (`words: 8`
+ * between `---` lines, as a skill's head is written). null when it holds neither.
+ */
+function readRule(text) {
+  const t = String(text == null ? '' : text).replace(/\r\n/g, '\n');
+  const m = /^---\n([\s\S]*?)\n?---(?:\n|$)/.exec(t);
+  const w = m && /^words:[ \t]*(\S*)[ \t]*$/m.exec(m[1]);
+  const n = w && /^\d+$/.test(w[1]) ? limitOf(Number(w[1])) : 0;
+  const rule = (m ? t.slice(m[0].length) : t).trim().slice(0, MAX_RULE).trim();
+  return rule || n ? { rule, words: n } : null;
+}
+
+/** Agentic Works' own rule, as a document of the extension's own scheme: read-only, opened from the Rules tab. */
+const RULE_SCHEME = 'agentic-works';
+const DEFAULT_RULE = RULE_SCHEME + ':/topic-rule.md';
+/** What that document says: the questions as they are asked with no other rule, and how the others are added to them. */
+function defaultRule() {
+  const indent = (q) => q.split('\n').map((l) => '    ' + l).join('\n');
+  const question = indent(prompt('<the tab\'s topic>', '<the user\'s message>'));
+  const reply = indent(prompt('<the tab\'s topic>', '<the user\'s reply>', null, '<the agent\'s last answer>'));
+  return '# Agentic Works\' topic rule\n\n'
+    + `A tab's topic, the few words on its working line, is asked of a small model at each message of ${MIN_WORDS} words or more, with this question:\n\n`
+    + question + '\n\n'
+    + 'A shorter message, once the agent has answered, is a reply ("ok", "do B"). It is asked about with the agent\'s last answer before it, '
+    + `its first ${ANSWER_HEAD.toLocaleString('en-US')} and last ${ANSWER_TAIL} characters when it is longer; a slash command is not asked about:\n\n`
+    + reply + '\n\n'
+    + 'The company\'s rule (topic in its company file) and the tab\'s own (tell the tab how to pick its topics) are added after either question, the tab\'s last; where they disagree, the later one wins. '
+    + `Either may let a topic have up to ${MAX_LIMIT} words.\n`;
+}
+
+const RULE_ID = /^[A-Za-z0-9_-]+$/;
+/** The folder the tabs' rules are kept in, Agentic Works' own. */
+function ruleDir(home = require('os').homedir()) { return path.join(home, '.config', 'agentic-works', 'topic-rules'); }
+/** Where a tab's rule is kept: one file a tab, by its id, in ruleDir; '' for an id that is not one. */
+function ruleFile(id, home = require('os').homedir()) {
+  return typeof id === 'string' && RULE_ID.test(id) ? path.join(ruleDir(home), id + '.md') : '';
+}
+/** The tab a file in ruleDir is the rule of, by its name; '' for any other file (an editor's copy, say). */
+function ruleId(name) {
+  const m = /^(.+)\.md$/.exec(String(name || ''));
+  return m && RULE_ID.test(m[1]) ? m[1] : '';
+}
+
+// a label before the topic, as Haiku may answer, echoing its prompt's "reply with a new topic": "New topic: tab icons",
+// "**New topic:** tab icons", "Topic: tab icons", "New Topic - tab icons"
+const LABEL = /^[*_\s]*(?:new\s+)?topic\s*[*_]*\s*(?::|[-–—]\s)\s*[*_]*\s*/i;
+
+/** A topic without a label before it: one kept before labels were taken off is shown, and asked about, without it. */
+function unlabel(topic) { return String(topic == null ? '' : topic).replace(LABEL, '').trim(); }
+
+// the last line of an answer, set apart from the rest by a blank line, or by a line that ends as a sentence or a label does
+const LAST_LINE = /(?:\n[ \t]*\n|[.!?:…][ \t"'`*_]*\n)\s*([^\n]*\S[^\n]*)\s*$/;
+
+/** A topic or reply as its bare words: lower case, its punctuation and runs of space made single spaces, trimmed. */
+function plain(text) { return String(text == null ? '' : text).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+
+/**
+ * Haiku's answer: { same: true } to keep the topic, { topic } for a new one, or null for an answer that is not a topic
+ * (empty, a label alone, or a sentence rather than a few words), which keeps the topic too. Haiku sometimes explains
+ * itself first and gives its answer on a line of its own at the end: that last line, when it reads as an answer; else
+ * the whole, as a topic broken over two lines is one topic. `asked`: the most words the question asked for (limit).
+ * `reply`: on a reply turn, the user's reply (empty otherwise); a topic that is only the reply parroted back, rather
+ * than SAME, is thrown away (null, the topic stays) — a short "yes"/"do B" names nothing, the answer before it does.
+ */
+function parse(answer, asked = WORDS, reply = '') {
+  const text = String(answer == null ? '' : answer), last = LAST_LINE.exec(text);
+  const most = { words: asked + OVER, length: MAX_LENGTH + 10 * Math.max(0, asked - WORDS) };
+  const got = (last && oneAnswer(last[1], most)) || oneAnswer(text, most);
+  if (got && got.topic && reply && plain(got.topic) === plain(reply)) return null;
+  return got;
+}
+
+function oneAnswer(answer, most) {
+  const text = unlabel(answer.replace(/\s+/g, ' ').trim().replace(/^["'`*_\s]+|["'`*_\s]+$/g, ''));   // the label off first: "Topic: SAME" is SAME
+  if (/^[^a-z0-9]*same[^a-z0-9]*$/i.test(text)) return { same: true };
+  const topic = text.replace(/^["'`*_\s]+/, '').replace(/[.,;:!?…\s"'`*_]+$/, '').trim();
+  if (!topic || !/[a-z0-9]/i.test(topic) || /^(?:new\s+)?topic$/i.test(topic) || words(topic) > most.words || topic.length > most.length) return null;
+  return { topic };
+}
+
+// Codex's small models, by the word in their names that says so (gpt-6-luna, a -mini, a -nano): its catalog gives no prices
+const SMALL = /(^|[-_. ])(luna|mini|nano)($|[-_. ])/i;
+
+/** The model a Codex tab names its topic with: the first small one its catalog lists (newest first), else ''. */
+function smallModel(catalog) {
+  const m = (catalog && Array.isArray(catalog.models) ? catalog.models : []).find((x) => x && SMALL.test(String(x.value || '')));
+  return m ? m.value : '';
+}
+
+// Claude Code's words in print mode (as of 2.1.119) when the backend won't serve the model it asked for: a 404 from the API
+// or a gateway ("There's an issue with the selected model (…). … Run --model to pick a different model", or "The model …
+// is not available on your … deployment. Try --model to switch to …"), and Bedrock's errors about the model id, which it
+// ends the same way; and a LiteLLM gateway's own: a 400 for a name it doesn't route, a 401 for a model the key may not use
+const NO_MODEL = /(?:--|\/)model to (?:pick a different model|switch to)|invalid model name|not allowed to access model/i;
+const MODEL_LINE = 300;   // characters of that line kept, for the output channel
+
+/** The line of a failed run's output that says its model isn't served there, cut to 300 characters; '' for none. */
+function modelMissing(text) {
+  const line = String(text == null ? '' : text).split('\n').find((l) => NO_MODEL.test(l));
+  return line ? line.trim().slice(0, MODEL_LINE) : '';
+}
+
+module.exports = { words, isReply, worthAsking, prompt, gist, parse, unlabel, typed, smallModel, modelMissing, limit, limitOf, readRule, ruleDir, ruleFile, ruleId, defaultRule, RULE_SCHEME, DEFAULT_RULE, MIN_WORDS, MAX_MESSAGE, MAX_RULE, TYPED };

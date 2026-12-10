@@ -1,0 +1,134 @@
+'use strict';
+const test = require('node:test'); const assert = require('node:assert');
+const { createGraph, GraphError, GraphTimeout } = require('../src/graph');
+const { Offline } = require('../src/tokenStore');
+
+function tokens() { let n = 1; const t = { refreshed: 0, accessToken: async () => 't' + n, refresh: async () => { t.refreshed++; n++; return 't' + n; } }; return t; }
+const json = (status, body, headers) => new Response(body === null ? null : JSON.stringify(body), { status, headers: Object.assign({ 'content-type': 'application/json' }, headers) });
+function fakeFetch(answers) {
+  const calls = [];
+  const f = async (url, init) => { calls.push({ url, init }); const a = answers[Math.min(calls.length - 1, answers.length - 1)]; return typeof a === 'function' ? a(url, init) : a; };
+  f.calls = calls; return f;
+}
+
+test('bearer header and json', async () => {
+  const fetch = fakeFetch([json(200, { id: 'me' })]);
+  const g = createGraph({ tokens: tokens(), fetch });
+  assert.deepStrictEqual(await g.get('/me'), { id: 'me' });
+  assert.strictEqual(fetch.calls[0].url, 'https://graph.microsoft.com/v1.0/me');
+  assert.strictEqual(fetch.calls[0].init.headers.Authorization, 'Bearer t1');
+});
+
+test('post sends json, 204 is null', async () => {
+  const fetch = fakeFetch([new Response(null, { status: 204 })]);
+  const g = createGraph({ tokens: tokens(), fetch });
+  assert.strictEqual(await g.post('/x', { a: 1 }), null);
+  assert.strictEqual(fetch.calls[0].init.method, 'POST');
+  assert.strictEqual(fetch.calls[0].init.body, '{"a":1}');
+  assert.strictEqual(fetch.calls[0].init.headers['Content-Type'], 'application/json');
+});
+
+test('action posts with no body', async () => {
+  const fetch = fakeFetch([new Response(null, { status: 204 })]);
+  const g = createGraph({ tokens: tokens(), fetch });
+  assert.strictEqual(await g.action('/x/softDelete'), null);
+  const { method, body, headers } = fetch.calls[0].init;
+  assert.deepStrictEqual([method, body, headers['Content-Type']], ['POST', undefined, undefined]);
+});
+
+test('401 refreshes once and retries', async () => {
+  const tk = tokens();
+  const fetch = fakeFetch([json(401, { error: { code: 'InvalidAuthenticationToken' } }), json(200, { ok: 1 })]);
+  assert.deepStrictEqual(await createGraph({ tokens: tk, fetch }).get('/me'), { ok: 1 });
+  assert.strictEqual(fetch.calls[1].init.headers.Authorization, 'Bearer t2');
+  const again = fakeFetch([json(401, {})]);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch: again }).get('/me'), (e) => e instanceof GraphError && e.status === 401);
+  assert.strictEqual(again.calls.length, 2);
+});
+
+test('429 carries retry-after', async () => {
+  const fetch = fakeFetch([json(429, { error: { code: 'TooManyRequests' } }, { 'Retry-After': '7' })]);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch }).get('/me'), (e) => e instanceof GraphError && e.status === 429 && e.retryAfterMs === 7000 && e.code === 'TooManyRequests');
+});
+
+test('timeout aborts', async () => {
+  const fetch = fakeFetch([(url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))))]);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch, timeoutMs: 20 }).get('/me'), GraphTimeout);
+});
+
+test('network failure is Offline', async () => {
+  const fetch = fakeFetch([() => { throw new TypeError('fetch failed'); }]);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch }).get('/me'), Offline);
+});
+
+test('getAll follows nextLink up to max', async () => {
+  const fetch = fakeFetch([json(200, { value: [1, 2], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/next?p=2' }), json(200, { value: [3, 4], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/next?p=3' }), json(200, { value: [5] })]);
+  assert.deepStrictEqual(await createGraph({ tokens: tokens(), fetch }).getAll('/list', 3), [1, 2, 3]);
+  assert.strictEqual(fetch.calls[1].url, 'https://graph.microsoft.com/v1.0/next?p=2');
+  assert.strictEqual(fetch.calls.length, 2);
+});
+
+// ---- bytes: an image or a file's content (design 101, "Images and files")
+const blob = (status, buf, headers) => new Response(buf, { status, headers });
+
+test('bytes: the body and its type, with the token', async () => {
+  const fetch = fakeFetch([blob(200, Buffer.from('PNG!'), { 'content-type': 'image/png; charset=binary' })]);
+  const r = await createGraph({ tokens: tokens(), fetch }).bytes('/chats/c/messages/m/hostedContents/h/$value');
+  assert.deepStrictEqual([r.buf.toString(), r.type], ['PNG!', 'image/png']);
+  assert.strictEqual(fetch.calls[0].url, 'https://graph.microsoft.com/v1.0/chats/c/messages/m/hostedContents/h/$value');
+  assert.strictEqual(fetch.calls[0].init.headers.Authorization, 'Bearer t1');
+});
+
+test('bytes: a redirect to a pre-authenticated download is followed without the token', async () => {
+  const fetch = fakeFetch([blob(302, null, { location: 'https://acme-my.sharepoint.com/dl/1?tempauth=x' }), blob(200, Buffer.from('doc'), { 'content-type': 'application/pdf' })]);
+  const r = await createGraph({ tokens: tokens(), fetch }).bytes('/shares/u!x/driveItem/content');
+  assert.strictEqual(r.buf.toString(), 'doc');
+  assert.strictEqual(fetch.calls[0].init.redirect, 'manual');
+  assert.strictEqual(fetch.calls[1].url, 'https://acme-my.sharepoint.com/dl/1?tempauth=x');
+  assert.strictEqual(fetch.calls[1].init.headers.Authorization, undefined);
+});
+
+test('bytes: a redirect that is not https is refused', async () => {
+  const fetch = fakeFetch([blob(302, null, { location: 'http://acme.example/dl' })]);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch }).bytes('/shares/u!x/driveItem/content'), (e) => e instanceof GraphError);
+  assert.strictEqual(fetch.calls.length, 1);
+});
+
+test('bytes: without auth, no token goes; an error status is a GraphError', async () => {
+  const fetch = fakeFetch([blob(403, Buffer.from('no'))]);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch }).bytes('https://acme.sharepoint.com/thumb/1', { auth: false }), (e) => e instanceof GraphError && e.status === 403);
+  assert.strictEqual(fetch.calls[0].init.headers.Authorization, undefined);
+});
+
+test('bytes: more than max is TooBig, from its length or its body', async () => {
+  const { TooBig } = require('../src/graph');
+  const big = createGraph({ tokens: tokens(), fetch: fakeFetch([blob(200, Buffer.alloc(10), { 'content-length': '10' })]) });
+  await assert.rejects(big.bytes('/x', { max: 5 }), (e) => e instanceof TooBig && e.size === 10);
+  const unsaid = createGraph({ tokens: tokens(), fetch: fakeFetch([blob(200, Buffer.alloc(10))]) });
+  await assert.rejects(unsaid.bytes('/x', { max: 5 }), (e) => e instanceof TooBig);
+});
+
+// ---- stream: a file's content as it arrives, for Download and Open (design 101, "Images and files")
+test('stream: the body as it arrives and its type; a redirect followed without the token, https only; an error status is a GraphError', async () => {
+  const { Readable } = require('stream');
+  const fetch = fakeFetch([blob(302, null, { location: 'https://acme-my.sharepoint.com/dl/1?tempauth=x' }), blob(200, Buffer.from('doc'), { 'content-type': 'application/pdf; q=1' })]);
+  const s = await createGraph({ tokens: tokens(), fetch }).stream('/shares/u!x/driveItem/content');
+  assert.ok(s.body instanceof Readable);
+  const chunks = [];
+  for await (const c of s.body) chunks.push(c);
+  assert.deepStrictEqual([Buffer.concat(chunks).toString(), s.type], ['doc', 'application/pdf']);
+  assert.strictEqual(fetch.calls[0].init.headers.Authorization, 'Bearer t1');
+  assert.strictEqual(fetch.calls[0].init.redirect, 'manual');
+  assert.strictEqual(fetch.calls[1].init.headers.Authorization, undefined);
+  const http = fakeFetch([blob(302, null, { location: 'http://acme.example/dl' })]);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch: http }).stream('/shares/u!x/driveItem/content'), (e) => e instanceof GraphError);
+  assert.strictEqual(http.calls.length, 1);
+  await assert.rejects(createGraph({ tokens: tokens(), fetch: fakeFetch([blob(404, null)]) }).stream('/x'), (e) => e instanceof GraphError && e.status === 404);
+});
+
+test('stream: an answer with no body is an empty stream', async () => {
+  const s = await createGraph({ tokens: tokens(), fetch: fakeFetch([blob(200, null, { 'content-type': 'text/plain' })]) }).stream('/x');
+  const chunks = [];
+  for await (const c of s.body) chunks.push(c);
+  assert.deepStrictEqual([chunks.length, s.type], [0, 'text/plain']);
+});

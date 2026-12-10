@@ -1,0 +1,493 @@
+'use strict';
+// The repo tab's page (note 106, "The PR list" and "The PR page"): what it draws and what a click on it means.
+// Everything from GitHub is escaped, except PR text, which the host has cleaned and the page draws as given.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const R = require('../media/repo.js');
+
+const NOW = Date.parse('2026-11-28T08:00:00Z');
+const S = 1000, M = 60 * S, H = 60 * M, D = 24 * H;
+const at = (ms) => new Date(NOW - ms).toISOString();
+// what a person reads: the tags out, the entities back
+const txt = (h) => h.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+  .replace(/&#39;/g, '\'').replace(/&amp;/g, '&');
+
+const PULLS = [
+  { number: 48, title: 'Retry the upload when the bucket answers 503', author: 'mina', updatedAt: at(2 * H),
+    url: 'https://github.com/acme/widgets/pull/48', state: { text: 'checks 3/5', dot: 'running' } },
+  { number: 45, title: 'Cache the <b>token</b> per account', author: 'lee', updatedAt: at(3 * H),
+    url: 'https://github.com/acme/widgets/pull/45', state: { text: 'changes requested', dot: 'red' } },
+];
+const TRACKED = { text: 'changes requested', dot: 'red', actionKind: 'prompt', extraText: null, busy: false, busyText: null, error: null };
+const PAGE = {
+  number: 45, title: 'Cache the token per account', url: 'https://github.com/acme/widgets/pull/45', state: 'OPEN',
+  isDraft: false, author: 'lee', createdAt: at(30 * H), updatedAt: at(3 * H), mergedBy: null, base: 'main',
+  head: 'token-cache', additions: 84, deletions: 12, changedFiles: 5, bodyHtml: '<p>Keeps one token per account.</p>',
+  commits: { headlines: ['Cache the token per account', 'Drop the cache on a 401'], total: 2 },
+  timeline: [
+    { kind: 'comment', login: 'review-bot', at: at(28 * H), state: null, bodyHtml: '<p>Auto-review: approved.</p>', lines: [] },
+    { kind: 'review', login: 'mina', at: at(3 * H), state: 'CHANGES_REQUESTED', bodyHtml: '<p>The cache never forgets.</p>',
+      lines: [{ path: 'src/token.js', line: 42, bodyHtml: '<p>Drop the entry here too.</p>' }] },
+    { kind: 'review', login: 'review-bot', at: at(2 * H), state: 'APPROVED', bodyHtml: '<p>Fine.</p>', lines: [] },
+    { kind: 'review', login: 'mina', at: at(90 * M), state: 'COMMENTED', bodyHtml: '<p>One more thing.</p>', lines: [] },
+    { kind: 'review', login: 'lee', at: at(5 * M), state: 'DISMISSED', bodyHtml: '<p>Old.</p>', lines: [] },
+  ],
+  earlier: 0,
+  checks: { total: 6, passed: 6, failed: 0, running: 0 },
+  reviewers: [{ login: 'mina', state: 'CHANGES_REQUESTED' }, { login: 'review-bot', state: 'APPROVED' }],
+  line: { text: 'changes requested', dot: 'red' },
+  tracked: TRACKED,
+  chat: true,
+};
+const pg = (over) => ({ ...PAGE, ...over });
+const pull = (over, login = 'lee', busy = null) => R.pullHtml({ kind: 'pull', page: pg(over), login, busy }, NOW);
+const rl = (over, login = 'lee', busy = null) => R.reviewLine(pg(over), login, busy);
+
+// ---- ago
+assert.strictEqual(R.ago(at(30 * S), NOW), 'just now');
+assert.strictEqual(R.ago(at(M), NOW), 'a minute ago');
+assert.strictEqual(R.ago(at(5 * M), NOW), '5 minutes ago');
+assert.strictEqual(R.ago(at(H), NOW), 'an hour ago');
+assert.strictEqual(R.ago(at(3 * H), NOW), '3 hours ago');
+assert.strictEqual(R.ago(at(30 * H), NOW), 'yesterday');
+assert.strictEqual(R.ago(at(4 * D), NOW), '4 days ago');
+assert.strictEqual(R.ago(at(9 * D), NOW), 'last week');
+assert.strictEqual(R.ago(at(20 * D), NOW), '2 weeks ago');
+const d40 = at(40 * D);
+assert.strictEqual(R.ago(d40, NOW), new Date(d40).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
+assert.ok(!R.ago(d40, NOW).includes('2026'));
+const old = '2025-03-02T12:00:00Z';
+assert.strictEqual(R.ago(old, NOW), new Date(old).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
+assert.ok(R.ago(old, NOW).endsWith(', 2025'));
+assert.strictEqual(R.ago(at(-5 * M), NOW), 'just now', 'a clock a little ahead');
+assert.strictEqual(R.ago('not a time', NOW), '');
+
+// ---- the header
+const one = R.headerHtml({ repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' }, false);
+assert.ok(one.includes('acme/widgets') && one.includes('/git/widgets · main'));
+assert.ok(/<button[^>]*data-act="refresh"/.test(one));
+assert.ok(/data-act="github" data-what="repo"[^>]*>Open on GitHub ↗</.test(one));
+// the path and branch go on a line of their own under the repo's name (Sean, 2026-11-29: "it looks very cramped")
+assert.ok(/<div class="name"><span class="repo">acme\/widgets<\/span><span class="place">\/git\/widgets · main<\/span><\/div>/.test(one),
+  'the name and the place are one block, the place under the name');
+assert.ok(!one.includes('<select'), 'one copy: no chooser');
+assert.ok(!R.headerHtml({ repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' }, true)
+  .includes('Open on GitHub'), 'on a PR the PR has its own');
+const ghOnly = R.headerHtml({ repo: 'acme/gears', place: 'only on GitHub', copies: [], copy: null }, false);
+assert.ok(ghOnly.includes('only on GitHub') && !ghOnly.includes('<select'));
+const two = R.headerHtml({ repo: 'acme/widgets', place: '/git/widgets-2 · fix', copies: ['/git/widgets', '/git/widgets-2'], copy: '/git/widgets-2' }, false);
+assert.ok(/<select[^>]*data-act="copy"/.test(two));
+assert.ok(/<option value="\/git\/widgets">\/git\/widgets<\/option>/.test(two));
+assert.ok(/<option value="\/git\/widgets-2" selected>\/git\/widgets-2<\/option>/.test(two));
+assert.ok(txt(two).includes(' · fix'), 'the chosen copy\'s branch');
+const badHead = R.headerHtml({ repo: 'acme/<b>', place: '<i>x</i>', copies: ['/a<b>', '/b"c'], copy: '/a<b>' }, false);
+assert.ok(!/<b>|<i>/.test(badHead) && badHead.includes('acme/&lt;b&gt;') && badHead.includes('/b&quot;c'));
+assert.ok(R.headerHtml({ repo: 'a/b', place: 'p', copies: ['/git/a"b & <c>', '/x'], copy: '/x' }, false)
+  .includes('value="/git/a&quot;b &amp; &lt;c&gt;"'), 'a path in a value is escaped');
+
+// ---- the list
+const list = R.listHtml({ kind: 'list', pulls: PULLS, total: 2, login: 'lee' }, NOW);
+const lineOf = (h, n) => (h.match(new RegExp(`<div[^>]*data-act="pull" data-number="${n}"[^>]*>(.*?)</div>`)) || [])[1] || '';
+const l45 = lineOf(list, 45), l48 = lineOf(list, 48);
+assert.ok(/class="dot red"/.test(l45) && txt(l45).includes('changes requested'));
+assert.ok(txt(l45).includes('#45'));
+assert.ok(l45.includes('Cache the &lt;b&gt;token&lt;/b&gt; per account') && !l45.includes('<b>'));
+assert.ok(txt(l45).includes('you · 3 hours ago'));
+assert.ok(/class="dot running"/.test(l48) && txt(l48).includes('checks 3/5') && txt(l48).includes('mina · 2 hours ago'));
+assert.ok(list.indexOf('data-number="48"') < list.indexOf('data-number="45"'), 'in the order given');
+assert.ok(txt(lineOf(R.listHtml({ kind: 'list', pulls: [{ ...PULLS[1], author: 'LEE' }], total: 1, login: 'lee' }, NOW), 45))
+  .includes('you · '), 'logins are the same without case');
+assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee' }, NOW).includes('No open PRs.'));
+assert.ok(!list.includes('more open PR'));
+const thirty = Array.from({ length: 30 }, (_, i) => ({ ...PULLS[0], number: 100 + i }));
+assert.ok(/data-act="github" data-what="pulls"[^>]*>1 more open PR on GitHub ↗</
+  .test(R.listHtml({ kind: 'list', pulls: thirty, total: 31, login: 'lee' }, NOW)));
+assert.ok(/data-act="github" data-what="pulls"[^>]*>2 more open PRs on GitHub ↗</
+  .test(R.listHtml({ kind: 'list', pulls: thirty, total: 32, login: 'lee' }, NOW)));
+
+// ---- a PR's page
+const p = pull();
+const pt = txt(p);
+assert.ok(/data-act="list"[^>]*>← PRs</.test(p));
+assert.ok(!p.includes('Open its chat'), 'not in the top row any more');
+// its tooltip (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
+assert.ok(p.endsWith(`<a class="link pill" data-act="chat" role="button" tabindex="0" title="Open this PR's Claude chat">Ask</a></div>`), 'the footer ends the page');
+assert.ok(/<div class="footer">.*data-act="chat"[^>]*>Ask</.test(p));
+// Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?"
+assert.ok(/\.link\.pill\s*\{[^}]*border-radius/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'repo.css'), 'utf8')), 'repo.css rounds it');
+assert.ok(R.pullHtml({ kind: 'pull', page: PAGE, login: 'lee' }, NOW, 'Its chat is open in the acme window.').endsWith(`<span class="chatnote">Its chat is open in the acme window.</span><a class="link pill" data-act="chat" role="button" tabindex="0" title="Open this PR's Claude chat">Ask</a></div>`), 'the note stands beside the link, in the pinned footer');
+assert.ok(!R.pullHtml({ kind: 'pull', page: pg({ chat: false }), login: 'lee' }, NOW, 'note').includes('note'), 'no footer, no note');
+assert.strictEqual(R.footerHtml(false, 'chat'), '');
+assert.ok(/data-act="github" data-what="pull"[^>]*>Open on GitHub ↗</.test(p));
+assert.ok(!/data-act="chat"/.test(pull({ chat: false })) && !pull({ chat: false }).includes('class="footer"'), 'only when Perch found its chat');
+assert.ok(pt.includes('Cache the token per account #45'));
+assert.ok(/class="badge open"[^>]*>Open</.test(p));
+assert.ok(/class="badge draft"[^>]*>Draft</.test(pull({ isDraft: true })));
+assert.ok(/class="badge merged"[^>]*>Merged</.test(pull({ state: 'MERGED', mergedBy: 'lee' })));
+assert.ok(/class="badge closed"[^>]*>Closed</.test(pull({ state: 'CLOSED' })));
+assert.ok(pt.includes('you want to merge 2 commits into main from token-cache · 3 hours ago · +84 −12 in 5 files'));
+assert.ok(txt(pull({ author: 'mina' })).includes('mina wants to merge 2 commits into main from token-cache · 3 hours ago'));
+assert.ok(txt(pull({ state: 'MERGED', mergedBy: 'lee' }, 'mina')).includes('lee merged 2 commits into main from token-cache · 3 hours ago'));
+assert.ok(txt(pull({ state: 'MERGED', mergedBy: 'lee' })).includes('you merged 2 commits'));
+assert.ok(txt(pull({ commits: { headlines: ['A'], total: 1 }, changedFiles: 1 }))
+  .includes('you want to merge 1 commit into main from token-cache · 3 hours ago · +84 −12 in 1 file'));
+assert.ok(pt.includes('changes requested by mina · checks: 6 of 6 passed · review-bot approved'), 'the reviews line');
+assert.ok(pt.includes('you opened this yesterday'));
+assert.ok(p.includes('<p>Keeps one token per account.</p>'), 'PR text as given');
+assert.ok(txt(pull({ bodyHtml: '' })).includes('No description.') && !pt.includes('No description.'));
+assert.ok(pt.includes('○ 2 commits: Cache the token per account · Drop the cache on a 401'));
+assert.ok(txt(pull({ commits: { headlines: ['A', 'B', 'C'], total: 4 } })).includes('○ 4 commits: A · B · C · and 1 more'));
+assert.ok(pt.indexOf('you opened this') < pt.indexOf('○ 2 commits') && pt.indexOf('○ 2 commits') < pt.indexOf('review-bot commented'));
+const order = ['review-bot commented yesterday', 'mina requested changes 3 hours ago', 'review-bot approved 2 hours ago',
+  'mina reviewed an hour ago', 'you reviewed 5 minutes ago'].map((s) => pt.indexOf(s));
+assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `in the order made: ${order}`);
+for (const html of ['<p>Auto-review: approved.</p>', '<p>The cache never forgets.</p>', '<p>Fine.</p>', '<p>One more thing.</p>',
+  '<p>Old.</p>', '<p>Drop the entry here too.</p>']) assert.ok(p.includes(html), html);
+const where = pt.indexOf('src/token.js line 42');
+assert.ok(where > pt.indexOf('mina requested changes') && where < pt.indexOf('review-bot approved 2 hours ago'), 'a line comment under its review');
+assert.ok(!pt.includes('earlier comment'));
+const e22 = pull({ earlier: 22 });
+assert.ok(/<div class="earlier">22 earlier comments on GitHub<\/div>/.test(e22), 'plain text, not a link');
+assert.ok(txt(e22).indexOf('22 earlier comments on GitHub') < txt(e22).indexOf('review-bot commented'));
+assert.ok(txt(pull({ earlier: 1 })).includes('1 earlier comment on GitHub'));
+assert.ok(txt(pull({ author: 'LEE' })).includes('you want to merge'));
+const bad = pull({ title: '<b>t</b>', base: 'a&b', head: '<i>h</i>', author: '<u>x</u>', commits: { headlines: ['<em>c</em>'], total: 1 },
+  timeline: [{ kind: 'review', login: '<s>y</s>', at: at(H), state: 'APPROVED', bodyHtml: '', lines: [{ path: 'src/<x>.js', line: 1, bodyHtml: '' }] }],
+  reviewers: [{ login: '<q>z</q>', state: 'APPROVED' }] });
+for (const raw of ['<b>t</b>', '<i>h</i>', '<u>x</u>', '<s>y</s>', 'src/<x>.js', '<em>c</em>', '<q>z</q>']) assert.ok(!bad.includes(raw), raw);
+for (const e of ['&lt;b&gt;t&lt;/b&gt;', 'into a&amp;b', '&lt;i&gt;h&lt;/i&gt;', '&lt;u&gt;x&lt;/u&gt;', '&lt;s&gt;y&lt;/s&gt;', 'src/&lt;x&gt;.js',
+  '&lt;em&gt;c&lt;/em&gt;', '&lt;q&gt;z&lt;/q&gt;']) assert.ok(bad.includes(e), e);
+
+// ---- the reviews line
+const base = rl();
+assert.strictEqual(txt(base), 'changes requested by mina · checks: 6 of 6 passed · review-bot approved');
+assert.ok(/<button[^>]*data-act="act" data-which="action"[^>]*>changes requested<\/button> by mina/.test(base));
+assert.ok(!/data-which="extra"/.test(base));
+assert.ok(/<button[^>]*data-act="act" data-which="extra"[^>]*>3 unresolved comments<\/button>/
+  .test(rl({ tracked: { ...TRACKED, extraText: '3 unresolved comments' } })));
+const hostBusy = rl({ tracked: { ...TRACKED, extraText: '3 unresolved comments' } }, 'lee', 'merging…');
+const rowBusy = rl({ tracked: { ...TRACKED, extraText: '3 unresolved comments', busy: true, busyText: 'updating…' } });
+assert.ok(!/data-act="act"/.test(hostBusy) && !/data-act="act"/.test(rowBusy), 'no links while it runs');
+assert.ok(txt(hostBusy).startsWith('merging…') && txt(rowBusy).startsWith('updating…'));
+assert.ok(/<\/div><div class="error">GitHub said &lt;no&gt;\.<\/div>$/.test(rl({ tracked: { ...TRACKED, error: 'GitHub said <no>.' } })),
+  'the panel\'s error, under the reviews line');
+const untracked = rl({ tracked: null, line: { text: 'checks 3/5', dot: 'running' }, checks: { total: 5, passed: 3, failed: 0, running: 2 }, reviewers: [] });
+assert.strictEqual(txt(untracked), 'checks 3/5');
+assert.ok(!/<button/.test(untracked), 'plain words');
+assert.strictEqual(txt(rl({ tracked: null, line: { text: 'conflicts', dot: 'red' } })),
+  'conflicts · checks: 6 of 6 passed · changes requested by mina · review-bot approved');
+assert.strictEqual(txt(rl({ tracked: null })), 'changes requested by mina · checks: 6 of 6 passed · review-bot approved');
+const approving = (logins) => logins.map((login) => ({ login, state: 'APPROVED' }));
+const none = { tracked: null, line: null, checks: { total: 0, passed: 0, failed: 0, running: 0 } };
+assert.strictEqual(txt(rl({ ...none, reviewers: approving(['lee', 'mina']) }, null)), 'lee and mina approved');
+assert.strictEqual(txt(rl({ ...none, reviewers: approving(['lee', 'mina', 'review-bot']) }, null)), 'lee, mina and review-bot approved');
+assert.strictEqual(txt(rl({ ...none, reviewers: approving(['lee', 'mina']) })), 'you and mina approved');
+const ck = (checks) => txt(rl({ tracked: null, line: null, reviewers: [], checks }));
+assert.strictEqual(ck({ total: 6, passed: 4, failed: 2, running: 0 }), 'checks: 4 of 6 passed, 2 failed');
+assert.strictEqual(ck({ total: 6, passed: 4, failed: 1, running: 1 }), 'checks: 4 of 6 passed, 1 failed, 1 running');
+assert.strictEqual(ck({ total: 6, passed: 5, failed: 0, running: 1 }), 'checks: 5 of 6 passed, 1 running');
+assert.strictEqual(ck({ total: 0, passed: 0, failed: 0, running: 0 }), '');
+assert.ok(txt(rl({ tracked: null, line: null })).startsWith('checks: 6 of 6 passed'), 'a merged PR');
+
+// ---- when it cannot be read
+const KINDS = [
+  { kind: 'noLogin', message: 'PRs are read with gh. Sign in with `gh auth login` as lee.' },
+  { kind: 'sso', message: 'Resource protected by <SAML> enforcement.', url: 'https://github.com/orgs/acme/sso?authorization_request=a&b' },
+  { kind: 'rate', message: 'GitHub\'s limit is used up; it resets at 9:00 AM.' },
+  { kind: 'notRunning', message: 'The PRs part is not running.' },
+  { kind: 'other', message: 'GitHub could not be reached (getaddrinfo ENOTFOUND).' },
+];
+for (const e of KINDS) {
+  const h = R.errorHtml(e);
+  assert.ok(/data-act="refresh"[^>]*>Try again</.test(h), e.kind);
+  assert.ok(!/data-act="list"/.test(h), 'in the list\'s place, no top row');
+}
+assert.ok(R.errorHtml(KINDS[0]).includes('<code>gh auth login</code>'));
+assert.ok(txt(R.errorHtml(KINDS[2])).includes('GitHub\'s limit is used up; it resets at 9:00 AM.'));
+assert.ok(txt(R.errorHtml(KINDS[3])).includes('The PRs part is not running.'));
+const sso = R.errorHtml(KINDS[1]);
+assert.ok(sso.includes('&lt;SAML&gt;') && !sso.includes('<SAML>'));
+assert.ok(/<a [^>]*href="https:\/\/github\.com\/orgs\/acme\/sso\?authorization_request=a&amp;b"[^>]*>Open on GitHub ↗<\/a>/.test(sso));
+assert.ok(!R.errorHtml({ kind: 'sso', message: 'x', url: 'javascript:alert(1)' }).includes('<a '), 'https only');
+assert.ok(!R.errorHtml(KINDS[4]).includes('Open on GitHub'));
+const onPage = R.errorHtml(KINDS[4], 45);
+assert.ok(/data-act="list"[^>]*>← PRs</.test(onPage) && /data-act="github" data-what="pull"[^>]*>Open on GitHub ↗</.test(onPage));
+assert.ok(!/data-act="chat"/.test(onPage));
+assert.ok(onPage.indexOf('← PRs') < onPage.indexOf('Try again'), 'the PR\'s top row first');
+
+// ---- what a click means
+assert.deepStrictEqual(R.clickMessage({ act: 'pull', number: '45' }), { type: 'pull', number: 45 });
+for (const number of ['x', '0', '4.5', '-3', '', '99999999999', undefined]) assert.strictEqual(R.clickMessage({ act: 'pull', number }), null, String(number));
+assert.strictEqual(R.clickMessage({}, 'https://github.com/mina'), null, 'a link is VS Code\'s to open, not the host\'s');
+assert.deepStrictEqual(R.clickMessage({ act: 'act', which: 'action' }), { type: 'act', which: 'action' });
+assert.deepStrictEqual(R.clickMessage({ act: 'act', which: 'extra' }), { type: 'act', which: 'extra' });
+assert.strictEqual(R.clickMessage({ act: 'act', which: 'merge' }), null);
+assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'pulls' }), { type: 'github', what: 'pulls' });
+assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'repo' }), { type: 'github', what: 'repo' });
+assert.strictEqual(R.clickMessage({ act: 'github', what: 'settings' }), null);
+assert.deepStrictEqual(R.clickMessage({ act: 'copy', path: '/git/widgets-2' }), { type: 'copy', path: '/git/widgets-2' });
+assert.strictEqual(R.clickMessage({ act: 'copy', path: '' }), null);
+assert.strictEqual(R.clickMessage({ act: 'copy', index: '1' }), null);
+for (const act of ['refresh', 'list', 'chat', 'commitChat']) assert.deepStrictEqual(R.clickMessage({ act }), { type: act });
+assert.strictEqual(R.clickMessage({ act: 'nope' }), null);
+assert.strictEqual(R.clickMessage({}), null);
+assert.strictEqual(R.clickMessage({}, ''), null);
+
+// ---- the row of links under the header, and the branch the list is of (note 109, "The tab's branch", "The links")
+const HEAD = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
+const links = { shown: 'prs', branch: 'develop', choices: [{ name: 'main', count: 1 }, { name: 'develop', count: 12 }, { name: 'fix/"q"&<x>', count: 0 }] };
+const l = R.linksHtml(links);
+assert.ok(/<span class="on">PRs<\/span>/.test(l));
+assert.ok(/into <select class="branch" data-act="branch"/.test(l));
+assert.ok(l.includes('<option value="develop" selected>develop</option>'));
+assert.ok(l.includes('<option value="main">main · 1 PR</option>'));
+assert.ok(l.includes('<option value="fix/&quot;q&quot;&amp;&lt;x&gt;">fix/&quot;q&quot;&amp;&lt;x&gt;</option>'), 'escaped');
+assert.ok(l.endsWith('<option value="">Another branch…</option></select></nav>'));
+assert.ok(R.linksHtml({ ...links, branch: 'main' }).includes('<option value="develop">develop · 12 PRs</option>'), 'the branch shown alone has no count');
+assert.ok(!R.linksHtml({ shown: 'prs', branch: null, choices: [] }).includes('<select'), 'no branch: no chooser');
+assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' }, NOW).includes('No open PRs into develop.'));
+assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee', branch: '<b>' }, NOW).includes('No open PRs into &lt;b&gt;.'));
+assert.ok(R.missingHtml({ kind: 'missing', branch: 'develop' }).includes("develop isn't on GitHub."));
+assert.ok(!R.missingHtml({ kind: 'missing', branch: '<b>' }).includes('<b>'), 'escaped');
+assert.deepStrictEqual(R.clickMessage({ act: 'branch', name: 'release/2026.1' }), { type: 'branch', name: 'release/2026.1' });
+assert.deepStrictEqual(R.clickMessage({ act: 'branch', name: '' }), { type: 'otherBranch' });
+assert.strictEqual(R.clickMessage({ act: 'branch' }), null);
+const v = { header: HEAD, links, want: { kind: 'list' }, body: { kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' } };
+assert.ok(R.viewHtml(v, NOW).includes('<nav class="links">'));
+assert.ok(!R.viewHtml({ ...v, links: null }, NOW).includes('<nav class="links">'));
+assert.ok(R.viewHtml({ ...v, body: { kind: 'missing', branch: 'develop' } }, NOW).includes("develop isn't on GitHub."), 'in the list\'s place');
+assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } }), { repo: 'acme/widgets', number: 45 });
+assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
+
+// ---- Commits (note 109, call 20)
+{
+  const c = R.linksHtml({ ...links, shown: 'commits' });
+  assert.ok(c.includes('<span class="on">Commits</span>'), c);
+  assert.ok(c.includes('data-act="list"') && !c.includes('data-act="commits"'), 'PRs a link, Commits the one shown');
+  assert.ok(/on <select class="branch"/.test(c) && !/into <select/.test(c));
+  assert.ok(l.includes('data-act="commits"') && /into <select/.test(l), 'on PRs: Commits a link, and into');
+  const sha = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+  const commits = [
+    { sha, headline: 'Cache the <token>', login: 'lee', name: 'Lee', at: new Date(NOW - 7.2e6).toISOString(), url: 'https://github.com/acme/widgets/commit/' + sha },
+    { sha: '9c8b7a6d5e4f', headline: 'Read once', login: 'mina', name: 'Mina', at: new Date(NOW - 1.08e7).toISOString(), url: 'x' },
+  ];
+  const h = R.commitsHtml({ kind: 'commits', commits, full: false, login: 'lee', branch: 'develop' }, NOW);
+  assert.strictEqual((h.match(/class="line commit"/g) || []).length, 2);
+  assert.ok(h.includes(`data-act="commit" data-sha="${sha}" role="button" tabindex="0"`), h);
+  assert.ok(h.includes('<span class="sha">4e2f9a1</span>') && h.includes('<span class="title">Cache the &lt;token&gt;</span>'), h);
+  assert.ok(/<span class="who">you · 2 hours ago<\/span>/.test(h) && h.includes('mina · 3 hours ago'), h);
+  assert.ok(!h.includes('More commits on GitHub'));
+  // an author with no GitHub login is named by the commit's own name, escaped; never ghost
+  const anon = R.commitsHtml({ kind: 'commits', commits: [{ sha, headline: 'x', login: null, name: 'Lee', at: new Date(NOW).toISOString() }, { sha, headline: 'y', login: null, name: '<b>Al</b>', at: new Date(NOW).toISOString() }], full: false, login: 'lee', branch: 'develop' }, NOW);
+  assert.ok(anon.includes('<span class="who">Lee · just now</span>') && anon.includes('&lt;b&gt;Al&lt;/b&gt; · ') && !anon.includes('ghost') && !anon.includes('<b>'), anon);
+  const full = R.commitsHtml({ kind: 'commits', commits, full: true, login: 'lee', branch: 'develop' }, NOW);
+  assert.ok(full.includes('data-act="github" data-what="commits"') && full.includes('More commits on GitHub ↗'));
+  assert.ok(full.trimEnd().endsWith('More commits on GitHub ↗</div></div>'), 'the last line');
+  assert.ok(R.commitsHtml({ kind: 'commits', commits: [], full: false, login: 'lee', branch: 'develop' }, NOW).includes('No commits on develop.'));
+  assert.ok(R.viewHtml({ ...v, links: { ...links, shown: 'commits' }, want: { kind: 'commits' }, body: { kind: 'commits', commits, full: false, login: 'lee', branch: 'develop' } }, NOW).includes('line commit'));
+  assert.strictEqual(R.clickMessage({ act: 'commit', sha: 'zz' }), null);
+  assert.strictEqual(R.clickMessage({ act: 'commit', sha: '4E2F9A1' }), null);
+  assert.strictEqual(R.clickMessage({ act: 'commit' }), null);
+  assert.deepStrictEqual(R.clickMessage({ act: 'commit', sha }), { type: 'commit', sha });
+  assert.deepStrictEqual(R.clickMessage({ act: 'commits' }), { type: 'commits' });
+  assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commits' }), { type: 'github', what: 'commits' });
+  assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'commits' } }), { repo: 'acme/widgets', view: 'commits' });
+  // a commit's page (note 109, call 21)
+  {
+    const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+    const COMMIT_BODY = { kind: 'commit', login: 'mina', branch: 'develop', pr: { number: 47 }, commit: {
+      sha: SHA, headline: 'Cache the token per account (#47)', rest: 'Each account keeps its own token.\nRead once.', login: 'lee', name: 'Lee',
+      at: new Date(NOW - 7.2e6).toISOString(), url: 'u', additions: 84, deletions: 12,
+      files: [{ path: 'src/token.js', additions: 60, deletions: 8 }, { path: 'src/a.js', additions: 20, deletions: 4 }, { path: 'test/<x>.js', additions: 4, deletions: 0 }], filesTotal: 3, filesMore: false } };
+    const c = R.commitHtml(COMMIT_BODY, NOW);
+    assert.ok(!c.includes('class="footer"'), 'no chat command: no footer');
+    const withChat = R.commitHtml({ ...COMMIT_BODY, chat: true }, NOW, 'Its chat is being opened in the acme window.');
+    assert.ok(withChat.includes(`<div class="footer"><span class="fill"></span><span class="chatnote">Its chat is being opened in the acme window.</span><a class="link pill" data-act="commitChat" role="button" tabindex="0" title="Open this commit's Claude chat">Ask</a></div>`));
+    assert.ok(withChat.endsWith('</div>'));
+    assert.ok(c.includes('data-act="commits">← Commits</button>'));
+    assert.ok(c.includes('data-act="pull" data-number="47">#47</button>'));
+    assert.ok(c.includes('data-act="github" data-what="commit">Open on GitHub ↗</button>'));
+    assert.ok(/<h1 class="ptitle">Cache the token per account \(#47\) <span class="num">4e2f9a1<\/span><\/h1>/.test(c));
+    assert.ok(c.includes('lee committed to develop 2 hours ago · +84 −12 in 3 files'), c);
+    assert.ok(c.includes('<pre class="message">Each account keeps its own token.\nRead once.</pre>'));
+    assert.ok(/src\/token\.js<\/span><span class="counts">\+60 −8</.test(c));
+    assert.ok(c.includes('test/&lt;x&gt;.js') && !c.includes('<x>'), 'paths escaped');
+    assert.ok(!R.commitHtml({ ...COMMIT_BODY, pr: null }, NOW).includes('data-number'), 'no PR read: no #47');
+    const fifty = Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.js`, additions: 1, deletions: 0 }));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 62 } }, NOW).includes('>and 12 more files on GitHub ↗</div>'), 'one page of files: how many more, exactly');
+    assert.ok(!c.includes('more file'), 'all drawn: no more line');
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, filesTotal: 300, filesMore: true } }, NOW).includes('in 300+ files'));
+    // more than one page of files on GitHub: the last line counts them as the size does, with a + (note 109, call 41)
+    const pages = R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 300, filesMore: true } }, NOW);
+    assert.ok(pages.includes('in 300+ files') && pages.includes('>and 250+ more files on GitHub ↗</div>'), pages);
+    assert.ok(R.errorHtml({ kind: 'other', message: 'x' }, undefined, SHA).includes('← Commits'));
+    assert.ok(!R.errorHtml({ kind: 'other', message: 'x' }, undefined, undefined).includes('← Commits'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, rest: '<b>x</b>' } }, NOW).includes('&lt;b&gt;x&lt;/b&gt;'), 'escaped');
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, login: null, name: 'Lee' } }, NOW).includes('Lee committed to develop'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, login: 'lee' }, NOW).includes('you committed to develop'));
+    assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, filesTotal: undefined } }, NOW).includes('in 3 files'), 'no total: the files drawn');
+    const bare = R.commitHtml({ ...COMMIT_BODY, branch: undefined }, NOW);
+    assert.ok(bare.includes('lee committed 2 hours ago') && !bare.includes('committed to'), 'no branch: no "to"');
+    assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commit' }), { type: 'github', what: 'commit' });
+    assert.deepStrictEqual(R.stateOf({ ...v, links: null, want: { kind: 'commit', sha: SHA } }), { repo: 'acme/widgets', sha: SHA });
+    const page = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: COMMIT_BODY }, NOW);
+    assert.ok(page.includes('class="ptitle"') && !page.includes('data-what="repo"'), 'a page: no repo link in the header');
+    const err = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: { kind: 'error', error: { kind: 'other', message: 'x' }, sha: SHA } }, NOW);
+    assert.ok(err.includes('← Commits') && !err.includes('data-what="repo"'));
+  }
+}
+
+// ---- Permissions (note 108): the third page, a copy's switches
+const HEAD2 = { repo: 'acme/widgets', place: '/git/widgets-2 · main', copies: ['/git/widgets', '/git/widgets-2'], copy: '/git/widgets-2' };
+const swRow = (id, value, from, place) => ({ id, label: id, value, from, place });
+const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/git',
+  rows: [swRow('read', true, 'workspace', '/git'), swRow('push', true, 'copy', '/git/widgets')] };
+{
+  const lk = (x) => txt(R.linksHtml(x)).replace(/\s+/g, ' ');
+  assert.ok(/^PRs\s*·\s*Commits\s*·\s*Permissions/.test(lk({ shown: 'prs', branch: 'main', choices: [{ name: 'main', count: 2 }], permissions: true })));
+  assert.ok(/<button[^>]*data-act="permissions"[^>]*>Permissions<\/button>/.test(R.linksHtml({ shown: 'prs', branch: 'main', choices: [], permissions: true })));
+  const onP = R.linksHtml({ shown: 'permissions', permissions: true });
+  assert.ok(onP.includes('<span class="on">Permissions</span>') && onP.includes('data-act="list"') && !onP.includes('<select'));
+  assert.ok(!R.linksHtml({ shown: 'prs', branch: 'main', choices: [] }).includes('Permissions'));
+  for (const act of ['permissions', 'central']) assert.deepStrictEqual(R.clickMessage({ act }), { type: act });
+  assert.deepStrictEqual(R.clickMessage({ act: 'retry' }), { type: 'refresh' });
+  const PB = { kind: 'permissions', of: 'copy', path: '/git/widgets', label: '/git/widgets', home: false, view: SV };
+  assert.deepStrictEqual(R.switchMessage(PB, { row: 'push' }), { type: 'set', row: 'push', value: false, path: '/git/widgets' });
+  assert.deepStrictEqual(R.switchMessage(PB, { back: 'push' }), { type: 'back', row: 'push', path: '/git/widgets' });
+  assert.strictEqual(R.switchMessage({ ...PB, view: null }, { row: 'push' }), null);
+  assert.strictEqual(R.switchMessage(PB, { row: "nosuchrow" }), null, "a row the view does not have");
+  assert.strictEqual(R.switchMessage({ kind: 'list' }, { row: 'push' }), null);
+  assert.strictEqual(R.switchMessage(PB, { act: 'list' }), null);
+  const pv = R.viewHtml({ header: HEAD2, links: { shown: 'permissions', permissions: true }, want: { kind: 'permissions' }, body: PB }, NOW);
+  assert.ok(pv.includes('<div class="switches">') && !pv.includes('<h1') && txt(pv).includes("What Agentic Works' Claude tabs may do in this copy without asking first."));
+  assert.ok(pv.includes('<select'), 'the copy chooser stays on Permissions');
+  assert.ok(txt(R.viewHtml({ header: HEAD2, links: null, want: { kind: 'permissions' }, body: { ...PB, view: null } }, NOW)).includes('The Agents part did not answer, so the switches cannot be shown.'));
+  assert.deepStrictEqual(R.stateOf({ header: HEAD2, want: { kind: 'permissions' } }), { repo: 'acme/widgets', view: 'permissions', copy: '/git/widgets-2' });
+  // ---- Search: the fourth link, and a copy's search view
+  assert.ok(/Permissions<\/[a-z]+><span class="sep">·<\/span>.*Search/.test(R.linksHtml({ shown: 'list', permissions: true, search: true })));
+  assert.ok(/data-act="search"[^>]*>Search</.test(R.linksHtml({ shown: 'prs', branch: 'main', choices: [], permissions: true, search: true })));
+  assert.ok(R.linksHtml({ shown: 'search', permissions: true, search: true }).includes('<span class="on">Search</span>'));
+  assert.ok(!R.linksHtml({ shown: 'search', permissions: true, search: true }).includes('<select'), 'on Search no branch');
+  assert.ok(!R.linksHtml({ shown: 'prs', branch: 'main', choices: [] }).includes('Search'));
+  assert.deepStrictEqual(R.clickMessage({ act: 'search' }), { type: 'search' });
+  const SEV = { path: '/git/a', value: true, from: 'workspace', place: '~/git', back: null, machine: true, index: { text: 'Index: 12,430 files · keywords ready' }, ignore: { exists: false, patterns: [] } };
+  const SB = { kind: 'search', path: '/git/a', label: '~/git/a', view: SEV };
+  const sh = (b) => R.viewHtml({ header: HEAD2, links: { shown: 'search', permissions: true, search: true }, want: { kind: 'search' }, body: b }, NOW);
+  const html = sh(SB);
+  assert.ok(html.includes('from ~/git') && html.includes('Index: 12,430 files · keywords ready') && html.includes('>Create<'));
+  assert.ok(html.includes('Search this copy') && html.includes('role="switch"') && html.includes('data-act="searchSet"') && html.includes('data-act="build"') && html.includes('>Build again<'));
+  assert.ok(txt(html).includes('Left out by .codebaseignore: none'));
+  assert.ok(!html.includes('Codebase search is off on this machine'));
+  const own = txt(sh({ ...SB, view: { ...SEV, from: 'copy', back: '~/git', ignore: { exists: true, patterns: ['a', 'b'] } } }));
+  assert.ok(own.includes('this copy') && own.includes('Back to ~/git') && own.includes('2 patterns') && own.includes('Open'), own);
+  const ownNone = sh({ ...SB, view: { ...SEV, from: 'copy', back: null } });
+  assert.ok(/data-act="searchBack"[^>]*>Back</.test(ownNone));
+  assert.ok(txt(sh({ ...SB, view: { ...SEV, ignore: { exists: true, patterns: ['*'] } } })).includes('everything (*)'));
+  assert.ok(txt(sh({ ...SB, view: { ...SEV, ignore: { exists: true, patterns: ['x'] } } })).includes('1 pattern '));
+  assert.ok(sh({ ...SB, view: { ...SEV, machine: false } }).includes('<p class="dim">Codebase search is off on this machine: these settings are kept until it is on.</p>'));
+  assert.ok(txt(sh({ ...SB, view: null })).includes('The Agents part did not answer'));
+  assert.deepStrictEqual(R.switchMessage(SB, { act: 'searchSet' }), { type: 'searchSet', path: '/git/a', value: false });
+  assert.deepStrictEqual(R.switchMessage({ ...SB, view: { ...SEV, value: false } }, { act: 'searchSet' }), { type: 'searchSet', path: '/git/a', value: true });
+  assert.deepStrictEqual(R.switchMessage(SB, { act: 'searchBack' }), { type: 'searchBack', path: '/git/a' });
+  assert.deepStrictEqual(R.switchMessage(SB, { act: 'build' }), { type: 'build', path: '/git/a' });
+  assert.deepStrictEqual(R.switchMessage(SB, { act: 'ignore' }), { type: 'ignore', path: '/git/a' });
+  assert.strictEqual(R.switchMessage({ ...SB, view: null }, { act: 'build' }), null);
+  assert.deepStrictEqual(R.stateOf({ header: { repo: 'o/a', copy: '/git/a' }, want: { kind: 'search' } }), { repo: 'o/a', view: 'search', copy: '/git/a' });
+  assert.deepStrictEqual(R.stateOf({ header: { repo: 'o/a', copy: null }, want: { kind: 'search' } }), { repo: 'o/a', view: 'search' });
+  assert.deepStrictEqual(R.stateOf({ header: { ...HEAD2, copy: null }, want: { kind: 'permissions' } }), { repo: 'acme/widgets', view: 'permissions' });
+}
+
+// ---- in the webview: draws on `draw`, keeps where it is with setState, and posts what a click means
+{
+  const posted = [], saved = [], rootOn = {}, winOn = {};
+  const on = (o) => (type, fn) => { (o[type] = o[type] || []).push(fn); };
+  const clone = (m) => JSON.parse(JSON.stringify(m));   // as a webview's messages are, and so in this realm
+  const focused = [];
+  const found = [];
+  const root = { innerHTML: '', addEventListener: on(rootOn), contains: () => true,
+    querySelector: (q) => { found.push(q); return { focus: () => focused.push(q) }; } };
+  const doc = { createElement: () => root, body: { append: () => {} }, activeElement: null };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.js'), 'utf8'), {
+    acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(clone(m)), setState: (s) => saved.push(clone(s)), getState: () => undefined }),
+    document: doc, CSS: { escape: (x) => x },
+    window: { addEventListener: on(winOn), gannetSwitches: require('../media/switches.js') },
+  });
+  assert.deepStrictEqual(posted, [{ type: 'ready' }]);
+  const header = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
+  const LIST = { kind: 'list' }, PR45 = { kind: 'pull', number: 45 };
+  const draw = (body, want = LIST) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header, links: want === LIST ? links : null, want, body } } }));
+  draw({ kind: 'reading' });
+  assert.ok(root.innerHTML.includes('acme/widgets') && root.innerHTML.includes('reading…'));
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets' });
+  // what is kept is what the tab wants: a PR still being read comes back as that PR after a reload
+  draw({ kind: 'reading' }, PR45);
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
+  draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null }, PR45);
+  assert.ok(root.innerHTML.includes('Cache the token per account') && !root.innerHTML.includes('data-what="repo"'));
+  assert.ok(!root.innerHTML.includes('<nav class="links">'), 'a page has its back link instead');
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
+  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee', branch: 'develop' });
+  assert.ok(root.innerHTML.includes('data-number="48"') && root.innerHTML.includes('data-what="repo"'));
+  assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'the row of links, on its branch');
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets' });
+  draw({ kind: 'error', error: { kind: 'other', message: 'It failed.' }, number: 45 }, PR45);
+  assert.ok(root.innerHTML.includes('It failed.') && root.innerHTML.includes('← PRs'));
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
+  winOn.message.forEach((f) => f({ data: { type: 'other' } }));
+  assert.strictEqual(saved.length, 0, 'only draw draws');
+  // Permissions: saved with the chosen copy; a switch click posts the set for the copy drawn; a draw keeps the focus
+  const PW = { kind: 'permissions' };
+  const PB = { kind: 'permissions', of: 'copy', path: '/git/widgets', label: '/git/widgets', home: false, view: SV };
+  const header2 = { ...header, copies: ['/git/widgets', '/git/widgets-2'], copy: '/git/widgets-2' };
+  const drawP = () => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header: header2, links: { shown: 'permissions', permissions: true }, want: PW, body: PB } } }));
+  drawP();
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', view: 'permissions', copy: '/git/widgets-2' });
+  assert.ok(root.innerHTML.includes('data-row="push"'));
+  assert.deepStrictEqual(focused, [], 'nothing had the focus');
+  doc.activeElement = { dataset: { row: 'push' } };
+  drawP();
+  assert.deepStrictEqual(focused, ['[data-row="push"]'], 'the switch that had the focus has it again');
+  doc.activeElement = null;
+
+  posted.length = 0;
+  const el = (tagName, dataset, href) => ({ tagName, dataset, getAttribute: (n) => (n === 'href' ? href : null) });
+  // what the page did with the click: prevented its default, or stopped it before the window, where VS Code's handler is
+  const click = (t) => {
+    const did = [];
+    rootOn.click.forEach((f) => f({ target: { closest: () => t }, preventDefault: () => did.push('prevented'), stopPropagation: () => did.push('stopped') }));
+    return did;
+  };
+  assert.deepStrictEqual(click(el('DIV', { act: 'pull', number: '48' })), []);
+  // 2026-12-05, after the same in a Teams tab: VS Code opens any link clicked in a webview, on the window, whether or not
+  // the page prevents the default, and in a trusted workspace without asking; the host opened it too, with
+  // openExternal, which asks first for a domain VS Code doesn't trust
+  assert.deepStrictEqual(click(el('A', {}, 'https://github.com/mina')), [], 'a link (PR text, Open on GitHub ↗) is left to VS Code');
+  assert.deepStrictEqual(click(el('A', { act: 'chat' })), [], 'an Ask is a link with no href, the host\'s');
+  assert.deepStrictEqual(click(el('BUTTON', { act: 'act', which: 'action' })), []);
+  click(null);
+  click(el('DIV', { act: 'pull', number: 'x' }));
+  assert.deepStrictEqual(posted, [{ type: 'pull', number: 48 }, { type: 'chat' }, { type: 'act', which: 'action' }]);
+  posted.length = 0;
+  click(el('BUTTON', { row: 'push' }));
+  click(el('A', { act: 'central' }, '#'));
+  click(el('BUTTON', { act: 'retry' }));
+  assert.deepStrictEqual(posted, [{ type: 'set', row: 'push', value: false, path: '/git/widgets' }, { type: 'central' }, { type: 'refresh' }]);
+  posted.length = 0;
+  const change = (s) => rootOn.change.forEach((f) => f({ target: { closest: () => s } }));
+  change({ value: '/git/widgets-2', dataset: { act: 'copy' } });
+  assert.deepStrictEqual(posted, [{ type: 'copy', path: '/git/widgets-2' }]);
+  // the branch chooser: a branch it offers, or Another branch…, after which it shows the tab's branch again until the
+  // host draws
+  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee', branch: 'develop' });
+  posted.length = 0;
+  change({ value: 'main', dataset: { act: 'branch' } });
+  assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }]);
+  root.innerHTML = '';
+  change({ value: '', dataset: { act: 'branch' } });
+  assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }, { type: 'otherBranch' }]);
+  assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'drawn again, on the tab\'s branch');
+}
+
+console.log('REPO PAGE OK');

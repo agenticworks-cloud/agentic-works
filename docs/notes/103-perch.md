@@ -1,0 +1,363 @@
+# 103 — Perch: changes from 2026-11-28
+
+Built, 2026-11-28, on a branch cut from 1.1.11. Three changes came on 2026-12-01: a card Claude Code takes back, built
+on `fix/dropped-card`, cut from 1.1.27 and released in 1.1.28; a session that moved into a worktree, built on
+`fix/relocated-session`, cut from 1.1.28 and released in 1.1.29; and a session named with a tab's IDE context, built
+on `fix/rename-ide-context`, cut from 1.1.29 and released in 1.1.30. Perch is the Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
+before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
+was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
+[104](104-gannet.md).
+
+| Change | Asked *(Sean, 2026-11-28)* | Where, under `parts/agents` |
+| --- | --- | --- |
+| [A "no" to a card stops the session's work](#no) | "answering questions, it still spins forever when i cancel it" | `_ask`, `_stop` in `src/claudeAgent.js` |
+| [A prompt that waits is docked above the message box](#dock) | "the question just flows up away" | `dockIt`, `undock`, `settleDock` in `src/webview.js` |
+| [A link to an image or a PDF opens](#links) | "clicking preview link does not work" | `openTarget` in `src/extension.js` |
+| [A file shown rendered is the active file](#rendered) | Not for itself: it follows from "i want it to show up as mark up by default" | `watchEditors`, `ideContext` in `src/extension.js` |
+| [A card Claude Code takes back is settled](#taken) | 2026-12-01: "why do i have dot in the tab title? the session has no question to answer" | `_ask` in `src/claudeAgent.js`, `takeBack` in `src/extension.js`, `taken_back` in `src/webview.js` |
+| [A session that moved into a worktree loads after a restart](#moved) | 2026-12-01: "when the sessin name has slash, it does not load up properly on restart of works" | `claudeWhere` in `src/sessionStore.js` |
+| [Claude Code's own commands go as typed, and IDE context is no name](#renamed) | 2026-12-01: not asked; found in a session's record, and built on his "yes" | `builtinCommand` in `src/models.js`, `send` in `src/extension.js`, `claudeTitle` in `src/sessionStore.js` |
+
+A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
+or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
+waits on.
+
+<a id="no"></a>
+
+## A "no" to a card stops the session's work
+
+**Asked.** "answering questions, it still spins forever when i cancel it" *(Sean)*. He had said the same of Deny on
+2026-11-12: "when i say no for example, it shows spinning until i click the stop button". The answer then was to put
+`interrupt` in the refusal, which ends the turn that asked.
+
+**What was wrong.** That refusal ends only the turn that asked. Sub-agents working in the background go on, Claude
+Code says the session is running for as long as they do, and the tab shows working for as long as Claude Code says
+so. In the run kept, a question skipped while one sub-agent worked left the tab working for 19 s: until the
+sub-agent had ended and the model had answered its report.
+
+**What was built.** When the user's answer to a card is a "no", Perch asks Claude Code to stop, with the request the
+Stop button sends (`interrupt()`), waits for its answer, two seconds at most, and only then gives it the refusal
+(`ClaudeAgent._ask`, which is now all of `canUseTool`, and `_stop`). The stop is asked even when no turn is running:
+a sub-agent's card can be open after the turn that started it has ended. Nothing else stops anything:
+
+- an answer, Allow and Always;
+- a refusal Perch makes itself, when the tab restarted or closed;
+- a "no" on a card Claude Code has already taken back. It takes a card back when its turn is stopped while the card
+  is open, and says so through the request's `signal`. Whatever runs by then is not what the card asked about. Since
+  2026-12-01 the tab settles such a card at once ([below](#taken)), so a "no" can meet it only just before;
+- a stop that cannot be asked, fails, or is never answered: the refusal goes back all the same.
+
+**Why this.** A "no" is the user saying stop, and Stop already stops the background work with the turn
+([below](#stop)), so the two now mean the same. *(builder's call; Sean was told the cost the same day and has not
+said he wants it otherwise)*
+
+| Alternative | Why not |
+| --- | --- |
+| The refusal alone, as from 2026-11-12 | The tab shows working until the last background agent has finished |
+| Leave the background work running, and count a tab with only that left as idle | It changes what idle means for every session that runs agents in the background, card or no card |
+
+**What it costs.** A "no" to one sub-agent's card stops its siblings too, and anything else running in the
+background.
+
+**Measured.** Claude Code 2.1.332, driven through `ClaudeAgent` with no window, 2026-11-28. Idle is counted from the
+"no" to the moment the tab stopped showing working.
+
+| Case | The refusal alone | With the stop asked first |
+| --- | --- | --- |
+| A question skipped while a background sub-agent worked | Idle after 19 s | Idle after 25 ms on Agent SDK 0.3.321 and 51 ms on 0.3.330; the sub-agent stopped; nothing more in the 20 s and 12 s watched |
+| A background sub-agent's own permission card, denied | Idle after 2.5 s: the turn that answered the sub-agent's report | Idle after 17 ms |
+| A message queued behind the question, then Skip | The queued message ran | The queued message ran |
+| Stop with the question open; then, during a later turn, Skip on the card still on the page | Not run | The card's `signal` was aborted, and the later turn ran to its end |
+
+**Tests.** `test/claudeAgent.test.js`, the `refusals` block, on `_ask` and `_stop` with a stand-in for Claude Code:
+
+- Skip and Deny ask the stop, and have its answer, before the refusal is given;
+- an answer, Allow, Always and a refusal of Perch's own stop nothing;
+- a "no" on a card taken back stops nothing;
+- a stop that fails, and a tab with no session, do not hold the refusal back;
+- a stop that is never answered is waited for only as long as told.
+
+<a id="dock"></a>
+
+## A prompt that waits is docked
+
+**Asked.** "perch tab, atm, when there's question to answer, it shows question, then, if there are other agents
+running, the question just flows up away. what do claude code in vscode or cursor do for that case?" *(Sean)*; then
+"yes" to building it.
+
+**What the others do.** From users' reports and forum threads read that day; neither vendor documents the layout.
+
+| | Where the prompt is | Its weak spot |
+| --- | --- | --- |
+| Claude Code's VS Code extension | It takes over the input area, and nothing can be typed until every pending prompt is answered ([report](https://claudeissues.com/issue/81224-vs-code-a-pending-permission-prompt-blocks-the-input-box-forcing-an-immediate-co)) | It takes the keyboard when it appears, so a key meant for the message picks an option ([report](https://claudeissues.com/issue/45374-bug-askuserquestion-dialog-steals-focus-and-captures-keystrokes-while-user-is-ty), [report](https://claudeissues.com/issue/88473-vs-code-extension-askuserquestion-picker-steals-keyboard-focus-on-mount-even-whe)) |
+| Cursor | A card in the conversation (Run, Skip, Allowlist), and a "Waiting for Approval…" line above the input that stays put ([thread](https://forum.cursor.com/t/no-approve-dialog-though-agent-wait-for-the-approval/157685)) | When the card scrolls away or is not drawn, only the line is left, with no buttons; a background sub-agent that waits is not always shown ([thread](https://forum.cursor.com/t/background-subagent-can-get-stuck-when-permission-prompt-disappears-and-the-agent-list-does-not-show-that-attention-is-required/161539)) |
+
+**What was built.** A card that waits is drawn in a dock: a strip under the transcript, over the line that says what
+the agent is doing and the message box (`dockIt` in `src/webview.js`).
+
+- Its place in the transcript holds a line, *Waiting for your answer, below*.
+- Output that follows goes into the transcript above the dock, so the card does not move.
+- Several cards wait together, oldest first. The dock takes at most 55% of the pane's height and scrolls beyond
+  that.
+- It never takes the keyboard: what is being typed in the message box stays there.
+- Answered, the card goes back to its place in the transcript, as the line or the answers it became, and not to the
+  end (`undock`).
+- When the tab stops working with a card still unanswered, the card goes back to its place as it is, buttons and
+  all (`settleDock`): the turn it was asked in is over.
+- A question Codex asked without waiting stays docked after the turn, since its answer is the next message.
+- Clearing the transcript empties the dock.
+
+**Why.** The card used to be the last thing in the transcript, and the transcript follows its end: with a sub-agent
+still writing, the card went up and off the screen while the tab waited on it. The dock takes Claude Code's place for
+the prompt, by the message box where nothing scrolls, and Cursor's marker in the conversation, without the weak spot
+of either: it does not take the keyboard, and it keeps its buttons. *(Sean: "yes" to docking it; builder's calls:
+the 55%, the line's words, no keyboard, back to the transcript when the turn ends)*
+
+**Tests.** `test/page.test.js`, against jsdom: the block that begins "a prompt waiting on the user is docked", and
+the check of the pane's layout, which now expects the dock.
+
+<a id="links"></a>
+
+## A link to an image or a PDF opens
+
+**Asked.** "clicking preview link does not work" *(Sean, with a screenshot)*: a link to a `.png` in an answer.
+
+**What was wrong.** `openTarget` opened every linked file as a text document, which VS Code refuses for a file that
+is not text. The click only raised Perch's warning that the file could not be opened.
+
+**What was built.** A link to a `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico` or `.pdf` file
+(`BINARY_VIEW` in `src/extension.js`) is handed to VS Code's own `vscode.open`, which opens it as a click in the
+Explorer does. It opens where other linked files do: beside the sessions, in the first editor group that is not
+theirs. Every other file opens as text, as before, at its line if the link names one. An SVG stays text, which is
+how VS Code opens one.
+
+A linked `.md` file is one of those: it opens as text at its line, also now that a `.md` file opened from the
+Explorer is shown rendered (note [105](105-markdown.md)). Perch opens a linked file in the text editor itself.
+
+**Tests.** `test/host.test.js`: a `.png` link goes to `vscode.open` in the column beside the sessions, and not to
+the text editor.
+
+<a id="rendered"></a>
+
+## A file shown rendered is the active file
+
+**Asked.** Not for itself *(builder's call)*. It follows from "i want it to show up as mark up by default when
+clicked on vscode explorer or from gannet explorer" *(Sean)*, and from how he tells an agent what he means: "look at
+the notes/102 in the middle window". With IDE context on, a message names the file in front, so the agent knows which
+file "this" is.
+
+**What was wrong.** A Markdown file shown rendered is in a custom editor, which is no text editor, and IDE context
+read text editors only. With a note rendered in front, a message carried no file, or the text file focused before it
+when that one was still on screen. This was already so for VS Code's own **Open as Preview** and for an image; with
+the rendered page as the default for a `.md` file (note [105](105-markdown.md)) it would have been so for every
+note opened.
+
+**What was built.** A tab says which file a custom editor shows (its input has the file's `uri` and the editor's
+`viewType`). `watchEditors` in `src/extension.js` keeps that file as `shownFile`, and `ideContext` attaches it:
+
+- The message carries the path alone, `Active file: docs/notes/102-agentic-works-installer.md`: no language, cursor
+  or selection, since a rendered page has none. The tag on the message is the file's name.
+- It is the active file from the time its tab is in front, for as long as its group shows that tab. Writing in a
+  Perch tab beside it changes nothing.
+- The most recently active wins between it, a text file, and a page of chirp's or jay's.
+- Only a file on disk counts. A repo file read from GitHub attaches nothing, as an unsaved editor attaches nothing.
+- As Perch starts, the tab in front is read once, as the text editor in front is. Switched off, Perch forgets it.
+
+**Seen in a window.** What an extension can read as the tabs change, recorded in VS Code 1.129.1 on a throwaway
+profile and a virtual display, 2026-11-28:
+
+| Step | The tab in front | Active text editor |
+| --- | --- | --- |
+| A Markdown file opened rendered | A custom editor, `vscode.markdown.preview.editor`, with the file's `uri` | None |
+| A webview panel opened beside it, and focused | The panel; the note is still the tab its own group shows | None |
+| A click back into the note's group | The note again. VS Code reported a change of tab groups only, no change of tabs | None |
+| **Reopen as source file** | The same tab, now a text editor | The file |
+| **Open as Preview** | A custom editor again | None |
+| Another file opened over it in the same group | That file; no group shows the note | That file |
+| An image opened | A custom editor, `imagePreview.previewEditor`, with the file's `uri` | Not read |
+
+**Tests.** `test/host.test.js`, against a stand-in that reports tabs as the window above did: the block that begins
+"a file shown by a custom editor", and in the switch-off block the one that begins "a file a custom editor shows".
+With the listener for tab groups taken out of `watchEditors`, the click back into the note's group fails its
+assertion.
+
+<a id="taken"></a>
+
+## A card Claude Code takes back is settled
+
+Asked *(Sean, 2026-12-01)*: "why do i have dot in the tab title? the session has no question to answer". A question
+had come while his tab was out of view, which marks the tab (`● ` before its title). Its turn was then stopped with
+the question open: the session's record has Claude Code's interrupt, and his next message six seconds after it. The
+likeliest way is the send button, which is Stop while the tab works. Claude Code took the question back, but the tab
+still counted it as waiting. So the mark stayed, the card kept its buttons in the transcript, and the tab could not
+change kind. This was a row under [Still open](#open) until then.
+
+**What was built.** `ClaudeAgent._ask` listens to the request's `signal`. When Claude Code takes a card back, it
+reports `taken_back` with the card's id. A request already taken back when it reaches the tab is reported at once.
+The tab (`takeBack` in `src/extension.js`) then:
+
+- ends the wait with a refusal of its own, which stops nothing;
+- keeps the card as not answered: a question as asked, with nothing answered; a permission as the note
+  "*Tool*: taken back";
+- drops the mark, unless another card waits;
+- tells the page, which settles the card where it stands, without buttons: "question taken back", or
+  "*Tool*: taken back". Nothing is sent.
+
+A card answered first stays answered: a later stop takes nothing back. The words "taken back" are this note's own
+for it *(builder's call)*.
+
+**Measured.** Through `ClaudeAgent` with no window, on Claude Code 2.1.321 (the one Agent SDK 0.3.321 brings), on
+Haiku, 2026-12-01, with a question open:
+
+| Then | What came |
+| --- | --- |
+| Stop | `taken_back` with the question's id, at the stop; the wait ended, and the session was idle at once |
+| A message sent | Nothing was taken back in the 45 s watched. Claude Code queued the message behind the question, which kept waiting, so a message on its own does not clear the mark |
+
+**Tests.** `test/claudeAgent.test.js`: the block that begins "a card Claude Code has taken back". `test/host.test.js`:
+the block that begins "a card Claude Code takes back", where the editor tab's title loses its `● `. Its waits fail
+instead of ending the file quietly, as an await that never settles would. `test/page.test.js`: the permission card
+and the question each taken back.
+
+<a id="moved"></a>
+
+## A session that moved into a worktree loads after a restart
+
+Asked *(Sean, 2026-12-01)*: "when the sessin name has slash, it does not load up properly on restart of works". After
+a restart, his tab "log/telemetry" showed only the note that its earlier transcript is not shown.
+
+**What was wrong.** Not the slash. That session had entered a worktree (`EnterWorktree`), and when a session enters
+one, Claude Code moves its record into the worktree's own project folder: the record then says `relocated`, and
+`worktree-state` names the folders. The tab asked for the record from its own folder, which was the window's, and the
+Agent SDK finds a session from a folder only among that folder's records and its repository's worktrees'. The
+window's folder is not that repository, so the SDK found nothing. The window's five other tabs with a record had
+never entered a worktree, and all of them loaded. The slash happened to be on the one tab that had.
+
+The same lookup also served the title read from the record, a rename, a fork and a delete, and the transcript that
+goes with a switch to Codex. The conversation itself was not lost: Claude Code finds a session by its id from any
+folder when it resumes it, and goes back into the worktree (seen in the sandbox below).
+
+**What was built.** `claudeWhere` in `src/sessionStore.js`. The tab's folder is kept when the SDK finds the session
+from it, as Claude Code looks there first too; otherwise the SDK is asked from no folder, and looks in every project
+folder. The transcript, the title, rename, fork and delete all go through it. Perch's own readers of the record's
+file, for the phase and for Claude Code's notices, already looked in every project folder.
+
+**Measured.** 2026-12-01.
+
+| Where | What came |
+| --- | --- |
+| The machine where it was seen, through the Agent SDK the installed Perch carries | From the window's folder, none of the session's 1510 messages; from no folder, or from the repository's folder, all 1510 |
+| A sandbox on Claude Code 2.1.321 (Agent SDK 0.3.321), Haiku: a session started in a plain folder, went into a repository and entered a worktree | Its record moved to the worktree's project folder, and nothing of it was left in the first. Resumed from the plain folder, the session went on, back in the worktree |
+| The same session, from the plain folder, through `src/sessionStore.js` | Before: no events, no title, and a rename failed ("not found in project directory"). After: 10 events, the title, and rename, fork and delete went through |
+
+**Tests.** `test/sessionStore.test.js`, the block that begins "a session that has moved into a worktree". Its
+stand-in for the SDK finds a session from a folder only under that folder. A moved session's transcript, title,
+rename, fork and delete are found from the tab's folder, and a session found from the tab's folder is still asked from
+there. Without `claudeWhere`, the moved session's transcript comes back empty.
+
+<a id="renamed"></a>
+
+## Claude Code's own commands go as typed, and IDE context is no name
+
+Not asked: found *(2026-12-01)* while looking into the session above. One of Sean's tabs on a remote machine was
+called "tenant isolation", but the name in Claude Code's record of the session was the tab's IDE context block:
+`<ide_context>`, the note he had open, `Cursor: line 10`, `</ide_context>`. The list of past sessions, and Claude
+Code's own `/resume`, showed the block. Told what it was, he said "yes" to both changes below.
+
+**What was wrong.** A tab adds its IDE context block after each message it sends, a slash command too. Claude Code's
+own commands take what follows the name as their argument, and `/rename` makes it the session's name. On 2026-11-06,
+a minute after a message about that work, a bare `/rename` went from the tab, and the block became the name. Nothing
+showed in the chat: Claude Code runs `/rename` itself, with no turn of the model. The record has the new name and a
+message queued that minute, but not what was typed, which that Claude Code (2.1.317) did not record. The tab never
+sends `/rename` on its own, and the name is the block with nothing before it, which only a bare `/rename` gives.
+
+A running Claude Code writes its session's name again after every turn, so the block stayed. The tab leaves alone a
+record named elsewhere since (`syncTitle`; *Persistence* in
+[note 108](../../parts/agents/docs/notes/104-architecture.md#n108)). The block looked like such a name, so the tab
+never gave the record its own again.
+
+**What was built.**
+
+- A message that starts with one of Claude Code's own commands goes as typed: no IDE context, and no file in its tag
+  (`send` in `src/extension.js`). Claude Code's command list marks its own (`builtin`) and gives their other names
+  (`aliases`). `normalizeCommands` in `src/models.js` keeps both, and of two rows with one name keeps Claude Code's,
+  as that is the one `/name` runs. `builtinCommand` reads them: a typed alias counts as the command it names, unless
+  a command has it as its own name. A skill started by its slash command still gets the context, as a message does.
+  A list that marks none, before it has come or from a Claude Code that does not mark them, cannot tell the two
+  apart, and then no slash command gets the context *(builder's call: a skill loses little without it, and one of
+  Claude Code's commands can do harm with it)*. Claude tabs only.
+- A name that holds the block is not taken for the user's (`claudeTitle` in `src/sessionStore.js`). The record counts
+  as having no name, so a named tab gives it its own again when a turn ends or the list is shown (`syncTitle`). Its
+  title is the record's without the block, else the first prompt. Every title is read without the block now, as a
+  past message is: a first prompt a tab sent ended with it.
+
+**Measured.** 2026-12-01.
+
+| Where | What came |
+| --- | --- |
+| The record on the remote machine | 1104 name entries: "tenant isolation" until 17:55 UTC on 2026-11-06, the block since. That minute, one message queued and no turn. No other session there or on this machine has such a name |
+| A sandbox through `ClaudeAgent` on Claude Code 2.1.321 (Agent SDK 0.3.321), Haiku, before the change | A bare `/rename` with the block after it: the name was the block, made one line. `/rename my tab name` with it: `my tab name <ide_context> …` |
+| The same, through the branch's code | Claude Code's list held 60 commands, 43 marked as its own. `rename`, `compact`, `model`, `clear`, and `review` (another name of `code-review`) counted as its own; `brainstorming`, the short name of a plugin's skill, did not. After a bare `/rename` with the block, the title read was the first prompt, and not a name. The name given through the process was still there a turn later, and `/rename auth work`, as typed, named the session "auth work" |
+
+**Tests.** `test/models.test.js`: the block that begins "Claude Code marks its own commands". `test/host.test.js`:
+the block that begins "Claude Code's own commands take what follows them". There, `/rename`, `/rename auth work` and
+an alias go as typed; a skill's command and a message carry the context; and a list that marks none gives it to no
+command. `test/sessionStore.test.js`: the block that begins "a name that holds the context block", with the name as
+Claude Code 2.1.317 kept it and as 2.1.321 makes it, one line. That a named tab writes its name back to a record
+with no user's name was tested already, in `test/host.test.js` (the "works" tab).
+
+<a id="stop"></a>
+
+## What Stop stops
+
+Checked while making a "no" mean what Stop means. Nothing here was changed but the words that said otherwise.
+
+| | Seen on Claude Code 2.1.332, 2026-11-28 | The Agent SDK's declarations |
+| --- | --- | --- |
+| Background work | Stop with a question open while a sub-agent worked stopped the sub-agent, and the tab was idle 24 ms later | Without `perTaskStopAffordance`, which Perch does not declare, an interrupt stops the background tasks |
+| A message queued in Claude Code | Stop with a message queued behind the question, and the message ran | The messages the stop's answer lists as `still_queued` run unless taken back first |
+
+So "Stop drops what is queued" is true of the host's own queue only, which holds a Codex tab's messages. A Claude
+tab's queued message is in Claude Code, and runs next. The comment on `ClaudeAgent.interrupt()`, the `stop` row of
+Perch's architecture note and *Queueing* in its README said otherwise, and were corrected.
+
+<a id="open"></a>
+
+## Still open
+
+| | |
+| --- | --- |
+| **A "no" also stops background sub-agents** | The builder's call above; Sean has not ruled. Keeping them running and only quieting the indicator is a different change, to what counts as idle |
+| **Stop, and a "no", leave a message queued in Claude Code to run** | Claude Code's design. To drop it, each queued message would be taken back (`cancelAsyncMessage`) before the stop is asked |
+| **The "no", the dock, the link and a card taken back have not run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code, and so did a card taken back, as far as the event the tab is sent. The dock, the link, and what the tab and the page do with a card taken back are tested against jsdom and a stand-in for VS Code. Sean was shown the dock as a picture drawn outside VS Code |
+| **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
+| **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
+| **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
+| **A session that moved into a worktree is not in its folder's list of past sessions** | The list is the folder's records and its repository's worktrees', as the Agent SDK gives it, and as Claude Code's own list has it. The session [above](#moved) is listed from the repository's folder only (2026-12-01). An open tab on it is not affected |
+| **A restarted tab on a moved session has not run in a VS Code window** | The lookup ran against the real Agent SDK and Claude Code's real records, from the folder a tab asks from, but not through a reloaded window |
+| **A command going as typed has not run in a VS Code window** | The send is tested against a stand-in for VS Code. The command list, the title read and the name given again ran against the real Claude Code ([above](#renamed)) |
+| **The session on the remote machine still has the block for its name** | Until a release with this runs there. Then its tab gives the record its name at the tab's next turn, or when the list is shown. Renaming the tab, even to the same name, does it now |
+
+## Verification
+
+- `npm run -s check` and `npm run -s test:offline` in `parts/agents` pass (2026-11-28).
+- The runs under [Measured](#no) and [What Stop stops](#stop), and the record under [Seen in a window](#rendered).
+- 2026-12-01, for a card taken back: the same two in `parts/agents`, and `make test` at the root, pass; the runs are
+  under [its own Measured](#taken).
+- 2026-12-01, for a session that moved into a worktree: the same, on the branch cut from 1.1.28; the runs are under
+  [its Measured](#moved).
+- 2026-12-01, for Claude Code's own commands and IDE context as a name: the same, on the branch cut from 1.1.29; the
+  runs are under [its Measured](#renamed).
+
+## Where the rest is
+
+- The page's messages, the event kinds and the Claude agent: Perch's architecture note,
+  [107](../../parts/agents/docs/notes/104-architecture.md#n107) and
+  [108](../../parts/agents/docs/notes/104-architecture.md#n108). Perch's own notes were changed only where they
+  would otherwise be wrong: there, the `stop`, `permission` and `question` rows, new `open` and `taken_back` rows,
+  a sentence on the dock and the Claude agent's Stop, two bullets under *IDE context*, and a paragraph and a sentence
+  under *Persistence*; the tab's sketch in
+  [note 401](../../parts/agents/docs/notes/401-perch-tab-ui.md); and a row of open work in
+  [note 116](../../parts/agents/docs/notes/114-quality-and-open-work.md#n116).
+- How to use it: [parts/agents/README.md](../../parts/agents/README.md), *Permissions*, *Queueing* and
+  *IDE context*, the tab's `●` under *Where tabs live*, *Sessions across reloads*, and *Names and past sessions*.

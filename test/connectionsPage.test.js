@@ -1,0 +1,448 @@
+'use strict';
+// The Connections page (src/connectionsPage.js), run in a DOM (jsdom from parts/agents) and driven as the host drives it.
+const assert = require('node:assert');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const { JSDOM, VirtualConsole } = require(require.resolve('jsdom', { paths: [path.join(root, 'parts', 'agents')] }));
+const { connectionsHtml } = require(path.join(root, 'src', 'connectionsPage'));
+const { pageRows, addAt, LINES } = require(path.join(root, 'src', 'connectionRows'));
+
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+
+const NOW = new Date(2026, 10, 29, 14, 30).getTime();
+const TITLES = { agents: 'Agents', jira: 'Jira & Confluence', teams: 'Teams', pullRequests: 'Pull Requests', repos: 'Repos' };
+const ALL = { github: true, claude: true, tools: true, teams: true, jira: true, codex: true };
+const ACME = { steps: { gateway: 'Connect Acme AI Gateway', tools: 'Connect your Acme tools' } };
+const FILE = '/home/lee/.acme-365-token.json';
+const TOOL = { id: 'acme365', name: 'Acme 365', state: 'notConnected', doneWhen: { file: FILE } };
+
+const rowsOf = (answers, over = {}) => pageRows({ company: ACME, shown: ALL, titles: TITLES, answers, tools: [TOOL], tokenFiles: {}, now: NOW, ...over });
+const GITHUB = { id: 'github', state: 'signedOut', reason: 'gh is signed out.', accounts: [
+  { login: 'lee', via: 'gh', state: 'signedOut', reason: 'The token was refused.' }, { login: 'mina', via: 'vscode', state: 'connected' }] };
+const ANSWERS = {
+  pullRequests: { rows: [GITHUB] },
+  agents: { rows: [{ id: 'claude', state: 'connected', who: 'lee@acme.example' }, { id: 'codex', state: 'signedOut', reason: 'Codex is signed out.' }] },
+  teams: { rows: [{ id: 'teams', state: 'signedOut', reason: 'Teams asks for a sign-in.', stopped: 'The Teams view.' }] },
+  jira: { rows: [{ id: 'jira', state: 'connected', who: 'lee@acme.example' }] },
+};
+const CONTROLS = { claude: { companyGateway: 'Acme AI Gateway' }, github: { logins: ['lee'] }, teams: { rowId: 'acme365' }, jira: { rowId: '', site: 'https://acme.atlassian.net', email: 'lee@acme.example', form: true } };
+const stateOf = (over = {}) => ({
+  title: 'Acme Works', checkedAt: NOW, checkedText: 'Checked 14:30', checking: false, rows: rowsOf(ANSWERS), pick: null,
+  controls: CONTROLS, tools: [{ id: 'acme365', name: 'Acme 365', state: 'notConnected', canSignIn: true }], ...over,
+});
+// Agents' rows, one per profile (note 205), and the state with them in Claude's place and Add's place, as the host sends it
+const PROFILE_ROWS = [
+  { id: 'profile:company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true, walkthrough: false, removable: false, state: 'connected', who: 'Acme AI Gateway' },
+  { id: 'profile:p-1', name: 'claude (personal)', vendor: 'claude', way: 'signIn', company: false, walkthrough: false, removable: true, state: 'signedOut', reason: 'Signed out.' },
+  { id: 'profile:p-c', name: 'codex', vendor: 'codex', way: 'chatgpt', company: false, walkthrough: false, removable: true, state: 'signedOut' },
+  { id: 'profile:p-k', name: 'Work key', vendor: 'claude', way: 'apiKey', company: false, walkthrough: false, removable: true, state: 'connected', who: 'your Anthropic API key' },
+];
+const profileState = (profiles = PROFILE_ROWS, over = {}) => {
+  const rows = rowsOf({ ...ANSWERS, agents: { rows: profiles } });
+  return stateOf({ rows, addAt: addAt(rows, { company: ACME, shown: ALL }), ...over });
+};
+const walkthrough = (id) => PROFILE_ROWS.map((r) => ({ ...r, walkthrough: r.id === id }));
+
+// VS Code's own handling of a click in a webview, as 1.148 has it (webview/browser/pre/index.html, handleInnerClick): on
+// the page's window, after the page's own handlers, it opens any link clicked whose href isn't "#", whether or not the
+// page prevented the default, and in a trusted workspace without asking.
+function vscodeOpens(w) {
+  const opened = [];
+  w.addEventListener('click', (e) => {
+    for (const n of e.composedPath()) {
+      if (n.tagName && n.tagName.toLowerCase() === 'a' && n.href) { if (n.getAttribute('href') !== '#') opened.push(n.href); e.preventDefault(); return; }
+    }
+  });
+  return opened;
+}
+
+// a fresh page, with what it posted and helpers to drive and read it
+function page() {
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', (e) => { throw new Error('PAGE SCRIPT ERROR: ' + ((e.detail && e.detail.message) || e.message)); });
+  const out = [];
+  const raw = connectionsHtml({ nonce: 'n', cspSource: 'x' });
+  const html = raw.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+  const dom = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))) }); } });
+  const w = dom.window, d = w.document;
+  const shown = (el) => { for (let e = el; e && e !== d.body; e = e.parentElement) if (e.hidden) return false; return true; };
+  return {
+    out, w, d, shown,
+    host: (m) => w.dispatchEvent(new w.MessageEvent('message', { data: m })),
+    state: (s) => w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'state', state: s } })),
+    row: (id) => d.querySelector(`.step[data-id="${id}"]`),
+    open: () => [...d.querySelectorAll('.step.open')].map((s) => s.dataset.id),
+    button: (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent === text && shown(b)),
+    details: () => d.getElementById('details'),
+  };
+}
+
+test('rows are drawn in order, with their names, lines and marks', () => {
+  const p = page();
+  assert.deepStrictEqual(p.out, [{ type: 'ready' }], 'the page asks for its state');
+  p.state(stateOf());
+  assert.strictEqual(p.d.querySelector('h1').textContent, 'Connections for Acme Works');
+  assert.ok(p.d.body.textContent.includes('Checked 14:30'));
+  assert.deepStrictEqual([...p.d.querySelectorAll('.step')].map((s) => s.dataset.id), ['github', 'claude', 'tools', 'teams', 'jira', 'codex']);
+  assert.deepStrictEqual([...p.d.querySelectorAll('.step > .head .name')].map((n) => n.textContent),
+    ['Sign in to GitHub', 'Connect Acme AI Gateway', 'Connect your Acme tools', 'Sign in to Teams', 'Connect Jira and Confluence', 'Codex']);
+  const github = p.row('github');
+  assert.strictEqual(github.querySelector('.mark').textContent, '✗');
+  assert.strictEqual(github.querySelector('.line').textContent, 'Signed out');
+  assert.strictEqual(p.row('claude').querySelector('.mark').textContent, '✓');
+  assert.strictEqual(p.row('claude').querySelector('.line').textContent, 'Connected with lee@acme.example');
+  assert.strictEqual(p.row('claude').querySelector('.asOf').textContent, rowsOf(ANSWERS).find((r) => r.id === 'claude').asOfText);
+  // GitHub's accounts: login, way in, state and reason; a Sign In each, with what it does
+  const accounts = [...github.querySelectorAll('.account')];
+  assert.strictEqual(accounts.length, 2);
+  assert.ok(accounts[0].textContent.startsWith('lee · gh'));
+  assert.ok(accounts[0].textContent.includes(LINES.signedOut) && accounts[0].textContent.includes('The token was refused.'));
+  assert.ok(accounts[1].textContent.startsWith('mina · VS Code'));
+  const signIn = accounts[1].querySelector('button');
+  assert.strictEqual(signIn.title, "Opens VS Code's GitHub sign-in.");
+  signIn.click();
+  assert.deepStrictEqual(p.out.pop(), { type: 'githubAccount', login: 'mina', via: 'vscode' });
+  // the controls and the tools row are in place
+  assert.ok(p.button(p.row('github'), 'Sign In to GitHub') || p.button(p.row('github'), 'Add Another Account'));
+  assert.ok(p.row('tools').textContent.includes('Acme 365'));
+  assert.ok(p.row('teams').textContent.includes('Acme 365'), "Teams' own tool row");
+  p.button(p.row('codex'), 'Log In').click();
+  assert.deepStrictEqual(p.out.pop(), { type: 'codexLogin', device: false });
+  p.button(p.row('codex'), 'Device Code').click();
+  assert.deepStrictEqual(p.out.pop(), { type: 'codexLogin', device: true });
+});
+
+test('a row not connected is open, and a connected one closed; a click on a name toggles it and selects it', () => {
+  const p = page();
+  p.state(stateOf());
+  assert.deepStrictEqual(p.open(), ['github', 'tools', 'teams', 'codex']);
+  assert.ok(!p.shown(p.row('claude').querySelector('.body')), 'a closed row hides its body');
+  p.out.length = 0;
+  p.row('claude').querySelector('.name').click();
+  assert.deepStrictEqual(p.out.filter((m) => m.type !== 'agents'), [{ type: 'select', row: 'claude' }]);
+  assert.ok(p.out.some((m) => m.type === 'agents' && m.request.type === 'gatewayReady'), 'its control asks for its state once opened');
+  assert.deepStrictEqual(p.open(), ['github', 'claude', 'tools', 'teams', 'codex']);
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Connect Acme AI Gateway', 'its details are shown');
+  p.row('teams').querySelector('.name').click();
+  assert.deepStrictEqual(p.open(), ['github', 'claude', 'tools', 'codex']);
+  // a new state keeps what was toggled, and a row not toggled follows its own state
+  const signedOut = rowsOf({ ...ANSWERS, jira: { rows: [{ id: 'jira', state: 'signedOut' }] } });
+  p.state(stateOf({ rows: signedOut }));
+  assert.deepStrictEqual(p.open(), ['github', 'claude', 'tools', 'jira', 'codex']);
+  // the name is reachable and works from the keyboard
+  const name = p.row('claude').querySelector('.name');
+  assert.strictEqual(name.tabIndex, 0);
+  name.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.ok(!p.open().includes('claude'));
+});
+
+test('the row picked is open, and its details show', () => {
+  const p = page();
+  p.state(stateOf({ pick: 'jira' }));
+  assert.ok(p.open().includes('jira'), 'a connected row picked starts open');
+  const details = p.details();
+  assert.ok(p.shown(details));
+  assert.strictEqual(details.querySelector('.detailsTitle').textContent, 'Connect Jira and Confluence');
+  const jira = rowsOf(ANSWERS).find((r) => r.id === 'jira').details;
+  const labels = [...details.querySelectorAll('.detailsText h3')].map((h) => h.textContent);
+  assert.deepStrictEqual(labels, ['Now', 'What Sign In does'], 'a label with no text is left out');
+  const text = details.textContent;
+  assert.ok(text.includes(jira.now) && text.includes(jira.does) && !jira.why && !jira.stopped);
+  // the row last selected comes first; then the pick
+  p.row('teams').querySelector('.name').click();
+  assert.strictEqual(details.querySelector('.detailsTitle').textContent, 'Sign in to Teams');
+  assert.deepStrictEqual([...details.querySelectorAll('.detailsText h3')].map((h) => h.textContent), ['Now', 'Why', 'What it stopped', 'What Sign In does']);
+  assert.ok(details.textContent.includes('Teams asks for a sign-in.') && details.textContent.includes('The Teams view.'));
+  // without a pick or a selection: the first row open
+  const q = page();
+  q.state(stateOf());
+  assert.strictEqual(q.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub');
+  q.state(stateOf({ rows: rowsOf({}, { shown: { claude: true } }).map((r) => ({ ...r, open: false })) }));
+  assert.strictEqual(q.details().querySelector('.detailsTitle').textContent, 'Connect Acme AI Gateway', 'else the first row');
+});
+
+test("What it stopped shows only for a row that isn't connected and isn't unchecked (R34)", () => {
+  const labels = (answers, pick, over) => {
+    const p = page();
+    p.state(stateOf({ rows: rowsOf(answers, over), pick }));
+    assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, rowsOf(answers, over).find((r) => r.id === pick).name);
+    return [...p.details().querySelectorAll('.detailsText h3')].map((h) => h.textContent);
+  };
+  const plain = ['Now', 'What Sign In does'];
+  // connected: Claude, Jira, GitHub, and the tools row
+  assert.deepStrictEqual(labels(ANSWERS, 'claude'), plain);
+  assert.deepStrictEqual(labels(ANSWERS, 'jira'), plain);
+  assert.deepStrictEqual(labels({ ...ANSWERS, pullRequests: { rows: [{ id: 'github', state: 'connected', accounts: [{ login: 'lee', via: 'gh', state: 'connected' }] }] } }, 'github'), plain);
+  assert.deepStrictEqual(labels(ANSWERS, 'tools', { tools: [{ ...TOOL, state: 'connected' }] }), plain);
+  // unchecked: by the part's answer, and by no answer in time
+  assert.deepStrictEqual(labels({ ...ANSWERS, jira: { rows: [{ id: 'jira', state: 'unchecked', stopped: 'The Jira view.' }] } }, 'jira'), plain);
+  assert.deepStrictEqual(labels({ ...ANSWERS, teams: { error: 'timeout' } }, 'teams'), ['Now', 'Why', 'What Sign In does']);
+  // not running, and signed out: what it stopped
+  assert.deepStrictEqual(labels({ ...ANSWERS, teams: { error: 'notRunning' } }, 'teams'), ['Now', 'What it stopped', 'What Sign In does']);
+  assert.deepStrictEqual(labels(ANSWERS, 'teams'), ['Now', 'Why', 'What it stopped', 'What Sign In does']);
+  assert.deepStrictEqual(labels(ANSWERS, 'tools'), ['Now', 'What it stopped', 'What Sign In does']);
+});
+
+test('Check all posts checkAll, and reads Checking all… until a state with checking false', () => {
+  const p = page();
+  p.state(stateOf());
+  const check = p.button(p.d.body, 'Check all');
+  assert.ok(check);
+  p.out.length = 0;
+  check.click();
+  assert.deepStrictEqual(p.out, [{ type: 'checkAll' }]);
+  assert.strictEqual(check.textContent, 'Checking all…');
+  p.state(stateOf({ checking: true }));
+  assert.strictEqual(check.textContent, 'Checking all…');
+  p.state(stateOf({ checking: false, checkedText: 'Checked 14:31' }));
+  assert.strictEqual(check.textContent, 'Check all');
+  assert.ok(p.d.body.textContent.includes('Checked 14:31'));
+  // a check the host started shows too
+  const q = page();
+  q.state(stateOf({ checking: true }));
+  assert.strictEqual(q.button(q.d.body, 'Checking all…').textContent, 'Checking all…');
+});
+
+test("Claude's control has no Not Now: that is Get started's, to put a step aside (R35)", () => {
+  const p = page();
+  p.state(stateOf({ pick: 'claude' }));
+  const claude = p.row('claude');
+  assert.ok(p.shown(claude.querySelector('.body')), 'its row is open');
+  assert.ok(p.button(claude, 'Get a key'), 'its control is in place');
+  assert.deepStrictEqual([...p.d.querySelectorAll('button')].filter((b) => b.textContent === 'Not Now').length, 0, 'no Not Now anywhere, shown or hidden');
+  for (const b of claude.querySelectorAll('button')) b.click();
+  assert.ok(!p.out.some((m) => m.type === 'notNow'), 'nothing posts notNow');
+});
+
+test("a key saved with the models it has: the note stays in sight when Claude's row closes", () => {
+  const p = page();
+  p.state(stateOf({ pick: 'claude' }));
+  const claude = p.row('claude');
+  const note = () => { const x = claude.querySelector('.fitNote'); return x && p.shown(x) ? x.textContent : ''; };
+  const NOTE = "Your key can't use example-router, so Claude tabs use gpt-luna instead.";
+  p.host({ type: 'agents', replies: [{ type: 'gatewaySaved', state: { tokenSet: true }, note: NOTE }, { type: 'saved', way: 'gateway', terminalNote: '' }], of: 'getKey' });
+  assert.strictEqual(note(), NOTE, 'the note');
+  p.state(stateOf());
+  assert.ok(!p.shown(claude.querySelector('.body')), 'the row closed');
+  assert.strictEqual(note(), NOTE, 'still in sight');
+});
+
+test("a row that isn't running has no buttons", () => {
+  const p = page();
+  p.state(stateOf({ rows: rowsOf({ ...ANSWERS, agents: { error: 'notRunning' }, pullRequests: { error: 'notRunning' } }), pick: 'codex' }));
+  for (const id of ['claude', 'codex', 'github']) {
+    const r = p.row(id);
+    assert.strictEqual(r.querySelector('.line').textContent.includes("isn't running"), true, id);
+    assert.deepStrictEqual([...r.querySelectorAll('button')].map((b) => b.textContent), [], `${id} has no buttons`);
+  }
+  assert.ok(p.open().includes('codex'));
+  assert.ok(p.row('teams').querySelector('button'), 'a row running keeps its buttons');
+  // and gets them back once it runs
+  p.state(stateOf());
+  assert.ok(p.button(p.row('codex'), 'Log In'));
+  assert.ok(p.row('github').querySelector('.account button'));
+});
+
+test("a part's words are shown as text", () => {
+  const p = page();
+  const evil = '<img src=x onerror=alert(1)>';
+  const rows = rowsOf({ ...ANSWERS, teams: { rows: [{ id: 'teams', state: 'signedOut', reason: evil, notes: [evil, '<a href="https://evil.example">x</a>'], stopped: evil, who: evil }] } });
+  rows[0].accounts = [{ login: evil, via: 'gh', state: 'signedOut', reason: evil }];
+  rows[0].name = evil; rows[0].line = evil; rows[0].details.now = evil;
+  p.state(stateOf({ rows, title: evil, checkedText: evil, pick: 'teams' }));
+  assert.strictEqual(p.d.querySelectorAll('img').length, 0);
+  assert.strictEqual(p.d.querySelectorAll('.step:not([data-id="jira"]) a, #details a').length, 0, 'no link from a part');
+  assert.ok(p.row('teams').textContent.includes(evil));
+  assert.ok(p.details().textContent.includes(evil));
+  assert.ok(p.d.querySelector('h1').textContent.includes(evil));
+  // the one link, the Jira form's, is VS Code's to open (2026-12-05, after the same in a Teams tab): the host opened it
+  // too, with openExternal, which asks first for a domain VS Code doesn't trust
+  p.state(stateOf({ pick: 'jira', rows: rowsOf({ ...ANSWERS, jira: { rows: [{ id: 'jira', state: 'signedOut' }] } }) }));
+  const links = [...p.d.querySelectorAll('a')];
+  assert.strictEqual(links.length, 1);
+  assert.strictEqual(links[0].textContent, 'Create one');
+  const opened = vscodeOpens(p.w);
+  p.out.length = 0;
+  links[0].dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.deepStrictEqual([opened, p.out.filter((m) => m.type !== 'select')], [['https://id.atlassian.com/manage-profile/security/api-tokens'], []], 'VS Code opens it; the host is not asked to as well');
+});
+
+test('a new open at a row selects it, and opens it even after the user closed it', () => {
+  const p = page();
+  p.state(stateOf({ pick: 'teams', pickSeq: 1 }));
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to Teams', 'the first state with a pickSeq counts as a new open');
+  p.row('github').querySelector('.name').click();
+  p.row('teams').querySelector('.name').click();
+  assert.ok(!p.open().includes('teams'), 'the user closed it');
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to Teams');
+  p.row('github').querySelector('.name').click();
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub');
+  p.state(stateOf({ pick: 'teams', pickSeq: 2 }));
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to Teams');
+  assert.ok(p.open().includes('teams'));
+});
+
+test('an unchanged pick changes nothing', () => {
+  const p = page();
+  p.state(stateOf({ pick: 'teams', pickSeq: 2 }));
+  p.row('github').querySelector('.name').click();
+  p.row('teams').querySelector('.name').click();
+  p.row('github').querySelector('.name').click();   // github open again, and selected
+  p.state(stateOf({ pick: 'teams', pickSeq: 2 }));
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub', 'the selection stands');
+  assert.ok(!p.open().includes('teams') && p.open().includes('github'), 'the toggles stand');
+  p.state(stateOf({ pick: 'teams' }));   // no pickSeq
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Sign in to GitHub');
+  assert.ok(!p.open().includes('teams'));
+});
+
+test("a removable row has Rename and Remove; the company's has neither; Add comes after the profiles", () => {
+  const p = page();
+  p.state(profileState());
+  const labels = (id) => [...p.row(id).querySelectorAll('button')].map((b) => b.textContent);
+  const list = () => [...p.d.getElementById('rows').children].map((e) => e.dataset.id || e.textContent);
+  // each way its own: Sign In for a Claude sign-in, Log In and Device Code for ChatGPT, Change… for the rest
+  assert.deepStrictEqual(labels('profile:company'), ['Change…'], "the company's: no Rename or Remove");
+  assert.deepStrictEqual(labels('profile:p-1'), ['Sign In', 'Change…', 'Rename', 'Remove']);
+  assert.deepStrictEqual(labels('profile:p-c'), ['Log In', 'Device Code', 'Change…', 'Rename', 'Remove']);
+  const change = (id) => [...p.row(id).querySelectorAll('button')].find((b) => b.textContent === 'Change…');
+  assert.ok(change('profile:p-1').classList.contains('secondary'), 'beside Sign In: secondary');
+  assert.ok(!change('profile:p-k').classList.contains('secondary'), 'alone: primary');
+  assert.deepStrictEqual(labels('profile:p-k'), ['Change…', 'Rename', 'Remove']);
+  assert.deepStrictEqual(list(), ['github', 'profile:company', 'profile:p-1', 'profile:p-c', 'profile:p-k', '＋ Add a profile…', 'tools', 'teams', 'jira']);
+  // each posts { type: 'profile', action, id }, with the profile's own id; Add with none
+  p.out.length = 0;
+  const press = (id, label) => [...p.row(id).querySelectorAll('button')].find((b) => b.textContent === label).click();
+  press('profile:p-1', 'Sign In'); press('profile:p-c', 'Log In'); press('profile:p-c', 'Device Code'); press('profile:p-k', 'Change…');
+  press('profile:p-1', 'Change…'); press('profile:p-1', 'Rename'); press('profile:p-k', 'Remove');
+  p.button(p.d.body, '＋ Add a profile…').click();
+  assert.deepStrictEqual(p.out, [
+    ...[['signIn', 'p-1'], ['signIn', 'p-c'], ['deviceCode', 'p-c'], ['change', 'p-k'], ['change', 'p-1'], ['rename', 'p-1'], ['remove', 'p-k']].map(([action, id]) => ({ type: 'profile', action, id })),
+    { type: 'profile', action: 'add' },
+  ]);
+  // a profile gone: its row goes, and Add follows the last one left
+  p.state(profileState(PROFILE_ROWS.slice(0, 2)));
+  assert.deepStrictEqual(list(), ['github', 'profile:company', 'profile:p-1', '＋ Add a profile…', 'tools', 'teams', 'jira']);
+  // none yet: Add alone, in Claude's place
+  p.state(profileState([]));
+  assert.deepStrictEqual(list(), ['github', '＋ Add a profile…', 'tools', 'teams', 'jira']);
+  // today's claude and codex rows (Agents not running, or an older part): no Add
+  p.state(stateOf());
+  assert.deepStrictEqual(list(), ['github', 'claude', 'tools', 'teams', 'jira', 'codex']);
+});
+
+test('a name with markup shows as text', () => {
+  const p = page();
+  const evil = '<img src=x onerror=alert(1)><b>"Acme\'s" & co</b>';
+  const long = 'Acme ' + 'x'.repeat(195);
+  assert.strictEqual(long.length, 200);
+  p.state(profileState([{ ...PROFILE_ROWS[1], name: evil, who: evil, state: 'connected' }, { ...PROFILE_ROWS[3], id: 'profile:p-l', name: long }], { pick: 'profile:p-1' }));
+  const own = p.row('profile:p-1');
+  assert.deepStrictEqual([own, p.row('profile:p-l'), p.details()].map((e) => e.querySelectorAll('img, b').length), [0, 0, 0], 'no markup from a name');
+  assert.strictEqual(own.querySelector('.name').textContent, evil);
+  assert.strictEqual(own.querySelector('.line').textContent, `Signed in as ${evil}`);
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, evil, 'and in its details');
+  // 200 characters: whole, on its row and in its details
+  assert.strictEqual(p.row('profile:p-l').querySelector('.name').textContent, long);
+  p.row('profile:p-l').querySelector('.name').click();
+  assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, long);
+  // its buttons post its id, never its name
+  p.out.length = 0;
+  [...own.querySelectorAll('button')].find((b) => b.textContent === 'Rename').click();
+  assert.deepStrictEqual(p.out, [{ type: 'profile', action: 'rename', id: 'p-1' }]);
+});
+
+test("the walkthrough's row has Connect Claude's control, and with none marked no row has it (R64)", () => {
+  const p = page();
+  const withKey = () => [...p.d.querySelectorAll('.step')].filter((s) => [...s.querySelectorAll('button')].some((b) => b.textContent === 'Get a key')).map((s) => s.dataset.id);
+  p.state(profileState());
+  assert.deepStrictEqual(withKey(), [], 'none marked (until Get started marks one): on no row');
+  p.state(profileState(walkthrough('profile:company'), { pick: 'profile:company' }));
+  assert.deepStrictEqual(withKey(), ['profile:company']);
+  const company = p.row('profile:company');
+  assert.ok(p.button(company, 'Get a key') && !p.button(company, 'Change…'), "in place of its way's Change…");
+  assert.ok(p.out.some((m) => m.type === 'agents' && m.request.type === 'gatewayReady'), 'it asks for its state once opened');
+  // the host's replies reach it, on that row
+  const NOTE = "Your key can't use example-router, so Claude tabs use gpt-luna instead.";
+  p.host({ type: 'agents', replies: [{ type: 'gatewaySaved', state: { tokenSet: true }, note: NOTE }], of: 'getKey' });
+  assert.strictEqual(company.querySelector('.fitNote').textContent, NOTE);
+  // marked on another profile: the same control moves there, and the company's row has its Change… back
+  p.state(profileState(walkthrough('profile:p-1')));
+  assert.deepStrictEqual(withKey(), ['profile:p-1']);
+  assert.deepStrictEqual([[...company.querySelectorAll('button')].map((b) => b.textContent), company.querySelector('.fitNote')], [['Change…'], null]);
+  const mine = p.row('profile:p-1');
+  assert.strictEqual(mine.querySelector('.fitNote').textContent, NOTE, 'as it was');
+  const labels = [...mine.querySelectorAll('button')].map((b) => b.textContent);
+  assert.deepStrictEqual([labels.includes('Sign In'), labels.slice(-2)], [false, ['Rename', 'Remove']], 'no Sign In beside it; Rename and Remove, as the profile is the user\'s');
+  assert.deepStrictEqual(labels.slice(-3), ['Change…', 'Rename', 'Remove'], 'Change… after the control');
+  assert.ok(p.button(mine, 'Change…').classList.contains('secondary'), 'beside the control: secondary');
+  // an older part's claude row has it, as before
+  p.state(stateOf());
+  assert.deepStrictEqual(withKey(), ['claude']);
+});
+
+test("the walkthrough's row removed while Connect Claude's control fetches a key: the key's answer still ends the run", () => {
+  const p = page();
+  const KEY = { ...CONTROLS, claude: { companyGateway: 'Acme AI Gateway', keyCommand: true } };   // Get a key runs the company's helper
+  const fetching = { ...KEY, claude: { ...KEY.claude, keyRunning: true } };                      // the host's state while it runs
+  p.state(profileState(walkthrough('profile:p-1'), { pick: 'profile:p-1', controls: KEY }));
+  const getKey = p.button(p.row('profile:p-1'), 'Get a key');
+  p.out.length = 0;
+  getKey.click();
+  assert.deepStrictEqual([p.out, getKey.textContent], [[{ type: 'agents', request: { type: 'getKey' } }], 'Getting a key…']);
+  // its profile removed in another window meanwhile: its row goes, and no row has the control
+  const others = (rows) => rows.filter((r) => r.id !== 'profile:p-1');
+  p.state(profileState(others(walkthrough('profile:p-1')), { controls: fetching }));
+  assert.deepStrictEqual([p.row('profile:p-1'), p.d.getElementById('rows').contains(getKey)], [null, false]);
+  // the key's answer comes: the run ends, though the control is on no row
+  p.host({ type: 'agents', replies: [], of: 'getKey' });
+  // marked on another profile: the control there says Get a key, not Getting a key…
+  p.state(profileState(others(walkthrough('profile:company')), { controls: KEY }));
+  assert.ok(p.row('profile:company').contains(getKey));
+  assert.deepStrictEqual([getKey.textContent, getKey.disabled], ['Get a key', false]);
+});
+
+test("a Change… row's details say what Change… does, and a sign-in's what Sign In does (R65)", () => {
+  const p = page();
+  p.state(profileState());
+  const labels = (id) => { p.row(id).querySelector('.name').click(); return [...p.details().querySelectorAll('.detailsText h3')].map((h) => h.textContent); };
+  assert.deepStrictEqual(labels('profile:p-k'), ['Now', 'What Change… does']);
+  assert.ok(p.details().textContent.includes("Opens this profile's form, to change it and check it."));
+  assert.deepStrictEqual(labels('profile:company'), ['Now', 'What Change… does']);
+  assert.deepStrictEqual(labels('profile:p-1'), ['Now', 'Why', 'What it stopped', 'What Sign In does', 'What Change… does']);
+  assert.deepStrictEqual(labels('profile:p-c'), ['Now', 'What it stopped', 'What Sign In does', 'What Change… does'], "ChatGPT's Log In and Device Code");
+  assert.ok(p.details().textContent.includes("Opens this profile's name and icon, to change them."));
+});
+
+test("a row's name keeps about 6em beside its line, and wraps anywhere", () => {
+  const raw = connectionsHtml({ nonce: 'n', cspSource: 'x' });
+  // a long line and its time can't squeeze the name to a letter a line; a 200-character name wraps, whole
+  assert.match(raw, /\.step \.name \{ min-width: 6em; overflow-wrap: anywhere; \}/);
+  assert.match(raw, /\.details \.detailsTitle \{ overflow-wrap: anywhere; \}/);
+});
+
+test('the CSP is nonce-only, with no inline handlers', () => {
+  const raw = connectionsHtml({ nonce: 'n', cspSource: 'x' });
+  assert(/Content-Security-Policy[^>]*script-src 'nonce-n';/.test(raw), 'its script runs by nonce only');
+  assert(/style-src x 'nonce-n';/.test(raw));
+  assert(!/script-src[^;]*unsafe-inline/.test(raw), 'no inline scripts allowed');
+  assert(!/\son[a-z]+=/i.test(raw), 'no inline handlers');
+  assert.strictEqual(page().d.title, 'Connections');
+});
+
+(async () => {
+  let failed = 0;
+  for (const { name, fn } of tests) {
+    try {
+      await fn();
+      console.log(`ok - ${name}`);
+    } catch (e) {
+      failed++;
+      console.log(`not ok - ${name}\n${e.stack}`);
+    }
+  }
+  console.log(failed ? `${failed} of ${tests.length} failed` : `connectionsPage.test.js passed (${tests.length})`);
+  process.exitCode = failed ? 1 : 0;
+})();

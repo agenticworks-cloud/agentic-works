@@ -1,0 +1,170 @@
+# Security review: every PR into main from this repository is read before it merges, and the PR is merged once the
+# review found nothing and TruffleHog has passed.
+#
+# This runs main's copy of the workflow and of the review's code (pull_request_target), never anything from the PR: the
+# PR's commits are fetched as git objects to be read, never checked out or run. A draft isn't reviewed. A PR from a
+# fork is read by the checks alone, with no model and no secrets. The Merge job waits for the TruffleHog check from
+# secret-scan.yml. How it works and why: docs/notes/118-security-review.md.
+#
+# Check main is the same workflow run by hand (Run workflow, on main): it reads what Publish would put out next, every
+# file before the first publish, else the merges after the public head that no review or check has passed, with
+# TruffleHog, the private words and the model, and sets the status "Main check". How and why:
+# docs/notes/119-going-public.md, "Checking main".
+name: Security review
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && 'check-main' ||
+    format('security-review-{0}', github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  # The full review, with the model. The only job with the environment's secrets and variables, and with OIDC
+  # (id-token) to reach the model's API. It writes the PR's comment and the commit status. An edit reviews again only
+  # when the title, the description or the base changed.
+  review:
+    name: Review
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      (github.event.action != 'edited' || github.event.changes.title || github.event.changes.body ||
+      github.event.changes.base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: security-review
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+      id-token: write
+    outputs:
+      merge: ${{ steps.review.outputs.merge }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # its credentials stay for the fetch below
+      - name: Fetch the PR's commits
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the review's one dependency
+        working-directory: .github/security-review
+        run: npm ci --ignore-scripts
+      - name: Review
+        id: review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.sha }}
+          PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
+          PRIVATE_RULES: ${{ secrets.PRIVATE_RULES }}
+          SIZE_LIMIT_TOKENS: ${{ vars.SIZE_LIMIT_TOKENS }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: node .github/security-review/review.js
+
+  # A PR from a fork: the same script, but with no environment, no secrets and no OIDC, so it never reaches the model.
+  # It can still comment and set the status, so it has pull-requests and statuses write. It never merges.
+  fork:
+    name: Review (fork)
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      !github.event.pull_request.draft &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.sha }}
+        run: node .github/security-review/review.js
+
+  # Check main, by hand on main: reads what Publish would put out next and sets "Main check". It has the environment's
+  # secrets and variables and OIDC as the Review job does, and the statuses; it comments and merges nothing.
+  check:
+    name: Check main
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: security-review
+    permissions:
+      contents: read
+      statuses: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the review's one dependency
+        working-directory: .github/security-review
+        run: npm ci --ignore-scripts
+      - name: Check main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          PUBLIC_REPO: agenticworks-cloud/agentic-works
+          PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
+          PRIVATE_RULES: ${{ secrets.PRIVATE_RULES }}
+          CHECK_SIZE_LIMIT_TOKENS: ${{ vars.CHECK_SIZE_LIMIT_TOKENS }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: node .github/security-review/check.js
+
+  # Merges the PR when the review found nothing, once TruffleHog has passed. It writes the merge (contents and
+  # pull-requests write) and reads TruffleHog's check (checks read). It runs only when the Review job said merge.
+  merge:
+    name: Merge
+    needs: review
+    if: needs.review.outputs.merge == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Merge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/security-review/merge.js

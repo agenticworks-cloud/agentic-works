@@ -1,0 +1,101 @@
+'use strict';
+// Ask (design note 117, after note 111): what a thread tab sends to the Agents part's perch.openItemChat, and the line
+// to show when the chat did not open in this window. The Agents part finds the thread's one chat and shows it, or makes
+// it with TL;DR in its box and the sentence naming the thread kept for its first message; this file only words the
+// thread. A message's Ask sends the same, with a line naming the message for the chat's box (messageLine).
+const { dayClock } = require('./time');
+const COMMAND = 'perch.openItemChat';
+
+/** A tab name of at most `max` characters: cut at a word and ended with an ellipsis; a short text is unchanged. */
+function shortName(text, max = 24) {
+  const s = String(text == null ? '' : text).trim();
+  if (s.length <= max) return s;
+  let cut = s.slice(0, max - 1);
+  // mid-word: back to the last space, unless the text is one long word
+  if (s[max - 1] !== ' ' && cut.includes(' ')) cut = cut.slice(0, cut.lastIndexOf(' '));
+  return cut.trimEnd() + '…';
+}
+
+const addressOf = (r) => String((r && r.emailAddress && r.emailAddress.address) || '').toLowerCase();
+const nameOf = (r) => String((r && r.emailAddress && (r.emailAddress.name || r.emailAddress.address)) || '').replace(/\s+/g, ' ').trim();
+
+/** The people on a thread, newest message first, each once, his own addresses (`mine`, lowercase) left out. */
+function people(messages, mine) {
+  const seen = new Set(), out = [];
+  for (const m of [...messages].reverse()) {
+    for (const r of [m.from, ...(m.toRecipients || []), ...(m.ccRecipients || [])]) {
+      const name = nameOf(r), key = addressOf(r) || name.toLowerCase();
+      if (!name || seen.has(key) || mine.has(addressOf(r))) continue;
+      seen.add(key); out.push(name);
+    }
+  }
+  return out;
+}
+
+/**
+ * The spec for a thread's chat.
+ * @param thread  { conversationId, subject, messages }, as the tab has read it (messages oldest first)
+ * @param o       { mine: a Set of his own addresses, lowercase }
+ */
+function threadSpec(thread, { mine = new Set() } = {}) {
+  const messages = thread.messages || [];
+  const newest = messages[messages.length - 1];
+  return {
+    key: `email:${thread.conversationId}`,   // as Microsoft gives the id: case-sensitive, so not lower-cased
+    name: shortName(thread.subject),
+    tooltip: [thread.subject, people(messages, mine).join(', ')].filter(Boolean).join('\n'),
+    about: `This chat is about the email thread ${thread.subject} (conversation id ${thread.conversationId}`
+      + (newest ? `, newest message id ${newest.id}` : '') + ').',
+  };
+}
+
+/**
+ * A message's Ask: the line naming the message, for the chat's box, ending in a space for the question. Its sender
+ * ("my" for his own, "the" for none known), and its time as the tab shows it: today's at its time, another day's
+ * "of" its date. The id is left out: Microsoft's are long, and the line is seen in the box.
+ * @param message  the Graph message
+ * @param o        { mine: whether it is his own, now: a Date or ms for "today" }
+ */
+function messageLine(message, { mine = false, now = Date.now() } = {}) {
+  const name = nameOf(message.from);
+  const whose = mine ? 'my' : name ? `${name}'s` : 'the';
+  const iso = message.receivedDateTime || message.sentDateTime;
+  const time = Number.isFinite(Date.parse(iso)) ? dayClock(iso, now) : '';
+  const when = !time ? '' : time.includes(',') ? ` of ${time}` : ` at ${time}`;
+  return `About ${whose} email${when}: `;
+}
+
+/** Whether the Agents part can open a chat: its command is there. */
+async function canOpen(vscode) {
+  try { return (await vscode.commands.getCommands(true)).includes(COMMAND); } catch (_) { return false; }
+}
+
+/** perch.openItemChat's answer, a failure as 'none'. */
+async function run(vscode, spec) {
+  let r;
+  try { r = await vscode.commands.executeCommand(COMMAND, spec); } catch (_) { r = null; }
+  return r && typeof r === 'object' ? r : { result: 'none' };
+}
+
+/** The line to show when the chat did not open in this window, else null. */
+function noteOf(r) {
+  const where = typeof r.window === 'string' && r.window ? `the ${r.window} window` : 'another window';
+  if (r.result === 'elsewhere') return `Its chat is open in ${where}.`;
+  if (r.result === 'pending') return `Its chat is being opened in ${where}.`;
+  if (r.result === 'none') return "Couldn't open its chat; see the Agents output.";
+  return null;
+}
+
+/** Opens the chat; returns the line to show under the footer when it did not open here, else null. */
+async function open(vscode, spec) { return noteOf(await run(vscode, spec)); }
+
+/**
+ * A message's Ask: opens the chat with `spec.fill` for its box. { filled: true } when the line went in; else { filled:
+ * false, note }, `note` as open's (null when the chat opened here but took no line: an Agents part from before `fill`).
+ */
+async function ask(vscode, spec) {
+  const r = await run(vscode, spec);
+  return r.filled === true ? { filled: true, note: null } : { filled: false, note: noteOf(r) };
+}
+
+module.exports = { shortName, threadSpec, messageLine, canOpen, open, ask, COMMAND };

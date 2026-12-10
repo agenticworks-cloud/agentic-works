@@ -1,0 +1,781 @@
+'use strict';
+// jay: Jira Cloud in VS Code. Wires sign-in, the three pollers, the sidebar and the ticket tabs (design 101, "Signing in",
+// "Polling", "Settings", "What catches Sean's eye", "How the agent knows the ticket in front").
+const vscode = require('vscode');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { SignInNeeded, createApiTokenAuth, createFileAuth, runCommand } = require('./auth');
+const { createHttp } = require('./http');
+const { createApi, FIELDS } = require('./api');
+const { createPeriods } = require('./periods');
+const { createLoader, viewKeyOf } = require('./loader');
+const { buildTree, firstName, columnsOf, tipOf } = require('./tree');
+const { createEvents } = require('./events');
+const { createMirror } = require('./mirror');
+const { createWriter } = require('./writes');
+const { createTickets, KEY_RE } = require('./ticket');
+const { createAtlassianView } = require('./atlassian');
+const { createFrontSignal } = require('./front');
+const { Sidebar } = require('./sidebar');
+const { createPoller } = require('./poller');
+const { createConfluenceSide } = require('./confluenceSide');
+const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
+
+const TREE_MS = 60000;
+const TAB_MS = 30000;
+const MINE_MS = 300000;
+const MINE_FIRST_MIN = 6;
+const MINE_MAX_MIN = 7 * 24 * 60;
+const WITH_DESCRIPTION = FIELDS + ',description';   // the polls that feed events read it, for description mentions
+const NOTE_POLLS = ['tree', 'mine'];   // whose offline or throttle note the sidebar shows
+const OFFLINE = 'Offline, retrying';
+const THROTTLED = 'Jira is throttling, retrying';
+const SIGNED_OUT_HERE = 'Signed out from the Jira view.';
+const STOPPED = 'The Jira and Confluence views, and the tickets and pages open in tabs.';
+const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for Jira: below the root's 10 s (note 110, call 47)
+const MODES = new Set(['mine', 'all']);
+const SIGNED_OUT = 'jay.signedOut';   // set by Sign Out, cleared by Sign In: a token file alone doesn't sign jay back in
+// { fingerprint, accountId, displayName, emailAddress, projects: [{ key, name }] }: who the last sign-in was, and its project
+// list (shown at once at the next startup); the list lives inside, so it is never taken for another sign-in's
+const LAST_SESSION = 'jay.lastSession';
+const LEGACY_PROJECTS = 'jay.lastProjects';   // the list as an older jay kept it, beside the session: ignored, deleted at Sign Out
+const PATTERNS = require('../package.json').contributes.configuration.properties['jira.quarter.patterns'].default;
+const WRITES = ['saveText', 'addComment', 'editComment', 'setField', 'transition'];
+const SEARCH_MAX = 20;
+const RECENT_MAX = 10;   // the drop-down under the search boxes
+const COLUMN_NAMES = ['key', 'summary', 'assignee', 'status', 'type', 'priority', 'due', 'labels', 'estimate'];
+const DEFAULT_COLUMNS = ['key', 'summary', 'status'];
+const FILE_CHECK_MS = 30000;   // how often a token file that jay is signed out because of is stat'ed, whatever the watcher says
+const realTimers = { set: setTimeout, clear: clearTimeout };
+const SEARCH_FAILED = 'Jira search failed';
+const NOT_SIGNED_IN = { ok: false, kind: 'failed', message: 'Not signed in' };
+
+function signInText(reason, kind, file) {
+  if (kind === 'envFile' || reason === 'envFile') return `Update the Jira API token in ${file}`;
+  if (kind === 'tokenFile') return 'Sign in again with the tool that writes the token file';
+  return reason === 'none' || !kind ? 'Sign in to Jira' : 'API token rejected: Jira: Sign In again';
+}
+function signInFailure(e) {
+  if (e instanceof SignInNeeded) return 'the email or API token was rejected';
+  if (e && e.name === 'Offline') return "couldn't reach the site";
+  if (e && e.name === 'Timeout') return 'the site did not answer in time';
+  return (e && e.message) || 'unknown error';
+}
+// text ~ takes Lucene syntax: its special characters are backslash-escaped, then the result is escaped as a JQL string
+const luceneEscape = (q) => q.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, '\\$&');
+const jqlString = (v) => v.replace(/[\\"]/g, '\\$&');
+const changedSince = (prev, next) => [...next.index.values()].filter((i) => !prev.index.has(i.key) || prev.index.get(i.key).updated !== i.updated);
+
+let current = null;
+
+/**
+ * @param deps for tests: fetch, home (for ~/.jay and ~ in the token-file path), now, run (the refresh command), timers,
+ *             restoreGraceMs (the wait for VS Code to restore the tabs, savedTabs.js)
+ * @returns the running extension: dispose() and its state, for tests
+ */
+function activate(context, deps = {}) {
+  const out = vscode.window.createOutputChannel('jay');
+  const home = deps.home || os.homedir();
+  const jayDir = path.join(home, '.jay');
+  const now = deps.now || Date.now;
+  const fetchFn = deps.fetch || ((...a) => globalThis.fetch(...a));
+  const run = deps.run || runCommand;
+  const secrets = context.secrets; const store = context.globalState;
+  // jay.* settings were renamed jira.* (Agentic Works): the user's old values, once, at the scopes they were set at
+  const settingsLog = (l) => out.appendLine(`[${new Date().toISOString()}] ${l}`);
+  carryOverSettings(vscode, store, { from: 'jay', to: 'jira', keys: settingKeys(require('../package.json'), 'jira'), log: settingsLog }).catch((e) => settingsLog(`settings: carry-over failed: ${(e && e.message) || e}`));
+  const cfg = (k, d) => vscode.workspace.getConfiguration('jira').get(k, d);
+  // Where the token goes and what jay runs: from the user's settings only (the remote's, in a remote window), never a repo's
+  // workspace or folder settings. No machine scope in package.json: remote windows would ignore the local value.
+  const userCfg = (k, d) => {
+    const i = vscode.workspace.getConfiguration('jira').inspect(k) || {};
+    const v = i.globalValue !== undefined ? i.globalValue : i.defaultValue;
+    return v === undefined ? d : v;
+  };
+  const isFocused = () => vscode.window.state.focused;
+  const expand = (p) => (p === '~' || p.startsWith('~/') ? path.join(home, p.slice(1)) : p);
+  const userOut = () => !!store.get(SIGNED_OUT);
+  // SignInNeeded from anywhere (a tab, a poll) stops polling; everything else goes to the output channel
+  const log = (e) => { if (e instanceof SignInNeeded) needSignIn(e.reason); else out.appendLine(`[${new Date().toISOString()}] ${e && e.stack ? e.stack : e}`); };
+
+  // gen moves on at every restart, sign-out and SignInNeeded: results of polls from an older one are dropped
+  // notes: per poller, { offline, throttle }; account: the accountId last signed in, to notice a different one
+  // session: the myself() call of this sign-in; projectsLoad: its project list, which nothing waits for (projectsLoaded once it came).
+  // fingerprint: which sign-in this is, never the token. trusted: the account whose cache files may show (the confirmed one, or the
+  // remembered one when the fingerprint matched); remembered: the fingerprint matched (and myself hasn't said otherwise), so
+  // jay.lastSession's projects are this sign-in's
+  const s = { gen: 0, auth: null, api: null, writer: null, me: null, session: null, projects: [], projectsStale: false, account: null,
+    projectsLoad: null, projectsLoaded: false, fingerprint: null, trusted: null, remembered: false,
+    formOpen: false,   // Jira: Sign In while signed in: the form shows above the tree until a sign-in or Cancel
+    running: false, starting: false, error: null, notes: {}, view: null, fresh: false, mineKeys: new Set(), mineOkAt: null, events: null, cleared: false,
+    conf: null };   // conf: this sign-in's Confluence (confluenceSide.js), or null
+  const note = () => { for (const k of NOTE_POLLS) { const n = s.notes[k]; if (n && (n.offline || n.throttle)) return n.offline || n.throttle; } return null; };
+  const setNote = (poll, kind, text) => { const n = s.notes[poll] || (s.notes[poll] = {}); if (n[kind] === text) return; n[kind] = text; render(); };
+  // jay.signedIn: true while jay runs with a sign-in, for Agentic Works' walkthrough step; sent only when it changes
+  let signedInKey;
+  const setSignedIn = (v) => {
+    if (signedInKey === v) return;
+    signedInKey = v;
+    Promise.resolve(vscode.commands.executeCommand('setContext', 'jay.signedIn', v)).catch(() => { /* an older VS Code */ });
+  };
+  // The connection's answer for Agentic Works' Connections page (note 110): when its state began, and when Jira last answered, good
+  // or bad. jay.connection is a number raised whenever the answer's JSON differs from the last raised.
+  const conn = { state: 'unchecked', since: now(), asOf: null, raisedFor: '', number: 0, queued: false };
+  function connectionRow() {
+    let state = 'unchecked', reason;
+    const note = (kind) => NOTE_POLLS.some((k) => s.notes[k] && s.notes[k][kind]);
+    if (userOut()) { state = 'signedOut'; reason = SIGNED_OUT_HERE; }
+    else if (s.running) {
+      if (note('throttle')) { state = 'throttled'; reason = THROTTLED; }
+      else if (note('offline')) { state = 'offline'; reason = OFFLINE; }
+      else if (s.me && conn.asOf !== null) state = 'connected';
+    } else if (!s.starting && s.error) { state = 'signedOut'; reason = s.error; }
+    if (state !== conn.state) { conn.state = state; conn.since = now(); }
+    const row = { id: 'jira', state };
+    if (state === 'connected') {
+      const email = s.me.emailAddress || (s.auth && s.auth.email && s.auth.email()) || s.me.displayName;
+      let host = ''; try { host = new URL(s.auth.siteUrl()).host; } catch (_) { /* no site known */ }
+      if (email) row.who = host ? `${email} on ${host}` : email;
+    } else if (state !== 'unchecked') row.stopped = STOPPED;
+    if (reason) row.reason = reason;
+    row.since = conn.since;
+    if (conn.asOf !== null) row.asOf = conn.asOf;
+    const confNote = state === 'connected' && conf.note();
+    if (confNote) row.notes = [confNote];
+    return row;
+  }
+  // asked after every change of what the row is made of (render, an answer from Jira); one raise for the changes of one tick
+  function signalConnection() {
+    if (conn.queued) return;
+    conn.queued = true;
+    Promise.resolve().then(() => {
+      conn.queued = false;
+      const json = JSON.stringify(connectionRow());
+      if (json === conn.raisedFor) return;
+      conn.raisedFor = json;
+      return vscode.commands.executeCommand('setContext', 'jay.connection', ++conn.number);
+    }).catch(() => { /* an older VS Code */ });
+  }
+  function markAnswer() { conn.asOf = now(); signalConnection(); }
+  // whether the root has the Connections page (checked against its commands, as pull-requests' handoff does); cleared when extensions change
+  let rootCommands = null, hasConnectionsPage = false;
+  const rootHas = async (id) => {
+    if (rootCommands === null) {
+      try { rootCommands = new Set(await vscode.commands.getCommands(true)); } catch (_) { rootCommands = new Set(); }
+    }
+    return rootCommands.has(id);
+  };
+  const showConnectionsLink = async () => { rootCommands = null; hasConnectionsPage = await rootHas('agenticWorks.connections'); render(); };
+  const me = { accountId: null, displayName: null };   // the tabs hold this object; it is filled in at each sign-in
+
+  // The tabs, loader and mirror live as long as the extension; they reach the current sign-in through these.
+  const apiRef = new Proxy({}, { get: (_, k) => (...a) => { if (!s.api) throw new SignInNeeded('none'); return s.api[k](...a); } });
+  const writerRef = { pending: (k) => !!s.writer && s.writer.pending(k) };
+  for (const k of WRITES) writerRef[k] = (...a) => (s.writer ? s.writer[k](...a) : Promise.resolve(NOT_SIGNED_IN));
+  const eventsRef = { seen: (k) => { if (s.events) s.events.seen(k); }, save: () => { if (s.events) { s.events.save(); render(); } } };
+
+  const sidebar = new Sidebar(context.extensionUri);
+  const loader = createLoader({ api: apiRef, cacheDir: path.join(jayDir, 'cache'), now, fields: WITH_DESCRIPTION });
+  const mirror = createMirror({ dir: jayDir, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k) });
+  const periods = createPeriods({ api: apiRef, store, cfg, now });
+  // one perch.frontChanged for what the ticket tabs, the Atlassian view and the page tabs change in one tick
+  const frontChanged = createFrontSignal(vscode);
+  const tickets = createTickets({ frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
+    getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, keepFile: (k) => atlassian.keeps(k),
+    // Confluence is created below; these reach it lazily (design 102, "In Jira tickets")
+    confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u) });
+  // jira.ticketView: the one way a click in the sidebar opens a ticket (design 101, "Which view opens a ticket")
+  const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
+    markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
+  // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
+  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused, frontChanged,
+    timers: deps.timers, log, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
+    ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q) });
+
+  /** The 5 most recently picked project keys, newest first (globalState jay.recentProjects). */
+  const recentProjects = () => { const r = store.get('jay.recentProjects'); return Array.isArray(r) ? r.filter((k) => typeof k === 'string').slice(0, 5) : []; };
+  // ---- the view: project, period and mode as stored. The period is a quarter, sprint or fix version (jira.period, see
+  // periods.js); its default ('current') follows today's quarter or the active sprint. No key until a sprint/version list loads.
+  function choice() {
+    const project = store.get('jay.project') || null;
+    const p = periods.select(project);
+    return { ...p, project, mode: store.get('jay.mode') === 'all' ? 'all' : 'mine', key: project && p.period ? viewKeyOf(project, p.period) : null };
+  }
+
+  /** jira.columns, checked: known names only, no repeats, in the user's order, and summary always present. */
+  function columns() {
+    const v = cfg('columns', DEFAULT_COLUMNS);
+    if (!Array.isArray(v)) return DEFAULT_COLUMNS.slice();
+    const out = [];
+    for (const c of v) if (COLUMN_NAMES.includes(c) && !out.includes(c)) out.push(c);
+    if (!out.includes('summary')) out.splice(out.includes('key') ? out.indexOf('key') + 1 : 0, 0, 'summary');
+    return out;
+  }
+
+  function render() {
+    const c = choice();
+    const v = s.me && s.view && s.view.key === c.key ? s.view : null;
+    // "Loading tickets…" on the page: no view for this key on screen yet, and the tree poll will load one
+    const treeLoading = !!((s.running || s.starting) && c.key && !v);
+    const tree = v ? buildTree({ epics: v.epics, children: v.children, meId: me.accountId, mode: c.mode, placeholders: cfg('placeholderAssignees', []) }) : { groups: [] };
+    const events = {};
+    // "new epic" in quarter mode; "new in this period" for the members of a sprint or version view
+    const members = v && v.members ? new Set(v.members) : null;
+    const mark = (n) => {
+      const r = s.events.rollup(n); const newEpic = (members ? members.has(n.key) : n.kind === 'epic') && s.events.state(n.key).newEpic;
+      if (r.mention || r.bold || newEpic) events[n.key] = { mention: r.mention, bold: r.bold, newEpic };
+      n.children.forEach(mark);
+    };
+    if (s.events && v) for (const g of tree.groups) g.nodes.forEach(mark);
+    const account = !s.running && !s.starting ? null : s.me ? `Signed in as ${s.me.emailAddress || (s.auth.email && s.auth.email()) || s.me.displayName} (${s.auth.describe()})` : 'Signing in…';
+    sidebar.update({
+      signedIn: s.running || s.starting, error: s.error, note: note(), account,
+      // quarters/quarter: the period picker's choices and value, whatever the period kind
+      projects: s.projects, project: c.project, recentProjects: recentProjects(), quarters: c.choices, quarter: c.id, periodKind: c.kind, periodNote: c.note,
+      mode: c.mode, groups: tree.groups, events, columns: columns(), loading: !!(s.running && c.project && !c.period), treeLoading,
+      ...conf.state(account),
+      // the sign-in form: with no token file; shown while signed out, or above the tree once Jira: Sign In asked for it
+      signInForm: !userCfg('signIn.tokenFile', ''), formOpen: !!s.formOpen, site: userCfg('site', ''),
+      connections: hasConnectionsPage,
+    });
+    sidebar.setBadge((s.events && s.me ? s.events.badge() : 0) + conf.badge());
+    signalConnection();
+  }
+
+  /** The cached view for key, only if the account jay trusts wrote it (none trusted yet: none shown). */
+  const cachedView = (key) => (key && s.trusted ? loader.cached(key, s.trusted) : null);
+
+  /** The view on screen now: the cached one for a new project or quarter, shown at once; the tree poll then loads it in full. */
+  function switchView() {
+    const { key } = choice();
+    if (!s.view || s.view.key !== key) { s.view = cachedView(key); s.fresh = false; }
+    render();
+    treePoller.kick();
+  }
+
+  // ---- sign-in
+  async function buildAuth() {
+    const file = userCfg('signIn.tokenFile', '');
+    if (file) return createFileAuth({ file: expand(file), refreshCommand: userCfg('signIn.refreshCommand', '') || null, lockDir: jayDir, run, now });
+    const email = await secrets.get('jay.email'); const token = await secrets.get('jay.apiToken'); const site = userCfg('site', '');
+    return email && token && site ? createApiTokenAuth({ site, email, token }) : null;
+  }
+
+  /** Which sign-in this is: the token file's path as written, or the site and email of an API token. Never the token. */
+  async function fingerprintOf() {
+    const file = userCfg('signIn.tokenFile', '');
+    if (file) return 'file:' + file;
+    return 'token:' + userCfg('site', '') + '|' + ((await secrets.get('jay.email')) || '');
+  }
+  const lastSession = () => { const v = store.get(LAST_SESSION); return v && typeof v === 'object' ? v : null; };
+  /** The remembered sign-in's project list. */
+  const lastProjects = () => { const l = lastSession(); const r = l && l.projects; return Array.isArray(r) ? r.filter((p) => p && typeof p.key === 'string') : []; };
+
+  /** The account this sign-in is. Someone else than before: what jay holds in memory was theirs (seen.json on disk is this machine's and stays). */
+  function becomeAccount(accountId) {
+    if (s.account && s.account !== accountId) {
+      Object.assign(s, { view: null, fresh: false, mineKeys: new Set(), mineOkAt: null, events: createEvents({ file: path.join(jayDir, 'seen.json'), now }) });
+      conf.forget();
+    }
+    s.account = accountId;
+  }
+
+  /** Who this is: once per sign-in. The polls wait for this only; the project list follows without blocking them. */
+  function ensureSession() {
+    if (!s.session) {
+      const api = s.api;
+      const p = s.session = (async () => {
+        const who = await api.myself();
+        if (s.api !== api) return;
+        markAnswer();
+        // another account than the remembered one: its project list was that account's
+        if (s.remembered && s.account !== who.accountId) { s.remembered = false; if (!s.projectsLoaded) s.projects = []; }
+        becomeAccount(who.accountId);
+        s.me = who; Object.assign(me, who); s.trusted = who.accountId;
+        s.writer = createWriter({ api, meId: who.accountId, now });
+        conf.onSession(who);
+        const projects = s.projectsLoaded ? s.projects : s.remembered ? lastProjects() : [];
+        store.update(LAST_SESSION, { fingerprint: s.fingerprint, accountId: who.accountId, displayName: who.displayName || null, emailAddress: who.emailAddress || null,
+          projects: projects.map((x) => ({ key: x.key, name: x.name })) });
+        render();
+        loadProjects();
+        tickets.resumeWaiting();
+      })();
+      p.catch(() => { if (s.session === p) s.session = null; });
+    }
+    return s.session;
+  }
+
+  /** The projects this sign-in can browse, in the background; remembered for the next startup. A failure tries again at the next tree poll. */
+  function loadProjects() {
+    if (s.projectsLoad) return;
+    const api = s.api;
+    const p = s.projectsLoad = api.projects().then((projects) => {
+      if (s.api !== api) return;
+      s.projectsLoad = null; s.projectsLoaded = true;
+      s.projects = projects;
+      // kept with the session it belongs to: the one myself confirmed for this sign-in
+      const l = lastSession();
+      if (l && l.fingerprint === s.fingerprint && s.me && l.accountId === s.me.accountId) store.update(LAST_SESSION, { ...l, projects: projects.map((x) => ({ key: x.key, name: x.name })) });
+      render();
+    }, (e) => {
+      if (s.api !== api) return;
+      if (s.projectsLoad === p) s.projectsLoad = null;
+      s.projectsStale = true;
+      if (!(e && (e.name === 'Offline' || e.name === 'Timeout'))) log(e);
+    });
+  }
+
+  function stopAll() { s.gen++; for (const p of pollers) p.stop(); conf.stop(); stopFileCheck(); }
+
+  /** Builds the sign-in from the settings and secrets, and polls if there is one. */
+  async function restart() {
+    stopAll();
+    periods.markStale();   // another sign-in may see other sprints, or be allowed what this one was refused
+    const g0 = s.gen;
+    // nothing of the last sign-in shows until this one says who it is
+    Object.assign(s, { running: false, starting: true, auth: null, api: null, writer: null, me: null, session: null, error: null, notes: {}, view: null, fresh: false,
+      projects: [], trusted: null, remembered: false, conf: null });
+    setSignedIn(false);
+    Object.assign(me, { accountId: null, displayName: null });
+    render();
+    watchTokenFile();
+    const auth = userOut() ? null : await buildAuth();
+    const fingerprint = auth ? await fingerprintOf() : null;
+    if (g0 !== s.gen) return;
+    s.starting = false;
+    if (!auth) { s.error = userOut() ? null : signInText('none'); render(); startFileCheck(); return; }
+    s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn }), auth); s.cleared = false;
+    conf.build(auth);
+    Object.assign(s, { fingerprint, projectsLoad: null, projectsLoaded: false, projectsStale: false });
+    if (!s.events) s.events = createEvents({ file: path.join(jayDir, 'seen.json'), now });
+    // the same sign-in as last time: show who it was, its projects and the cached tree now; myself() confirms it in the background
+    const last = lastSession();
+    if (last && last.fingerprint === fingerprint && typeof last.accountId === 'string') {
+      becomeAccount(last.accountId);
+      const who = { accountId: last.accountId, displayName: last.displayName || null, emailAddress: last.emailAddress || null };
+      s.me = who; Object.assign(me, who); s.trusted = who.accountId; s.remembered = true;
+      s.projects = lastProjects();
+      s.view = cachedView(choice().key);
+    }
+    s.running = true;
+    setSignedIn(true);
+    render();
+    for (const p of pollers) p.start();
+    conf.start();
+  }
+
+  function needSignIn(reason) {
+    if (!s.running) return;
+    s.starting = false;
+    stopAll();
+    s.running = false; s.error = signInText(reason, s.auth && s.auth.kind, userCfg('signIn.tokenFile', ''));
+    setSignedIn(false);
+    render();
+    startFileCheck();
+  }
+
+  // File watching is unreliable for files outside the workspace and over Remote-SSH: while signed out because of the token file,
+  // its mtime and size are also checked every 30 s, and a change since the sign-out (or the file appearing) restarts.
+  const timers = deps.timers || realTimers;
+  let fileCheck = null;   // { timer, sig, file }
+  function stopFileCheck() { if (fileCheck && fileCheck.timer !== null) timers.clear(fileCheck.timer); fileCheck = null; }
+  const sigOf = (file) => fs.promises.stat(file).then((st) => `${st.mtimeMs}:${st.size}`, () => null);
+  function startFileCheck() {
+    stopFileCheck();
+    const setting = userCfg('signIn.tokenFile', '');
+    if (!setting || s.running || s.starting || userOut()) return;
+    const check = fileCheck = { timer: null, sig: undefined, file: expand(setting) };
+    const arm = () => { if (fileCheck === check) check.timer = timers.set(tick, FILE_CHECK_MS); };
+    const tick = async () => {
+      check.timer = null;
+      const sig = await sigOf(check.file);
+      if (fileCheck !== check) return;
+      if (check.sig === undefined) check.sig = sig;
+      if (sig !== check.sig) { stopFileCheck(); restart().catch(log); return; }
+      arm();
+    };
+    // the baseline is the file as it is at the sign-out
+    sigOf(check.file).then((sig) => { if (fileCheck === check && check.sig === undefined) check.sig = sig; });
+    arm();
+  }
+
+  let watcher = null, watched = '';
+  function watchTokenFile() {
+    const file = userCfg('signIn.tokenFile', '') ? expand(userCfg('signIn.tokenFile', '')) : '';
+    if (file === watched) return;
+    if (watcher) watcher.dispose();
+    watcher = null; watched = file;
+    if (!file) return;
+    watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)));
+    // the auth re-reads the file by itself when it changes; signed out because of it, jay tries again
+    const changed = () => { if (!s.running && !userOut()) restart().catch(log); };
+    watcher.onDidChange(changed); watcher.onDidCreate(changed);
+  }
+
+  /** A Sign Out made in the view, cleared: the token file is heeded again (its watch and its 30 s check). Done by a sign-in
+   *  checked good, and by the root's Connections page before the token file's tool signs in (jay.refresh { signIn: true };
+   *  note 110, calls 28 and 29). */
+  const clearSignOut = () => store.update(SIGNED_OUT, undefined);
+
+  /** Checks a sign-in with myself(); on success clears the signed-out flag. Returns null, or why it failed (never the token). */
+  async function check(auth) {
+    try { await createApi(createHttp({ auth, fetch: fetchFn }), auth).myself(); }
+    catch (e) { return signInFailure(e); }
+    await clearSignOut();
+    return null;
+  }
+
+  /** Signs in with a token file: its sign-in is tried again, errors as a notification (the sidebar shows a button, not the form). */
+  async function signInTokenFile() {
+    const why = await check(await buildAuth());
+    if (why) { vscode.window.showErrorMessage(`jay couldn't sign in: ${why}`); return; }
+    await restart();
+  }
+
+  let pendingSite = null;   // the jira.site value Sign In is writing: its settings change needn't restart again
+  let signingIn = false;    // a form sign-in is being checked: a second submit waits for it
+  /**
+   * Signs in with an API token: the sidebar form's submit, and any other caller. Checks the site's shape, then the email and
+   * token with Jira, and only then stores them and restarts.
+   * @returns null on success, else the message for the form (never containing the token)
+   */
+  async function signInWith({ site, email, token }) {
+    const str = (v) => (typeof v === 'string' ? v.trim() : '');
+    const url = str(site).replace(/\/+$/, ''); const mail = str(email); const tok = str(token);
+    if (!url || !mail || !tok) return 'Fill in the site URL, email and API token.';
+    if (!/^https:\/\/[^/\s]+$/i.test(url)) return 'The site URL must look like https://yourcompany.atlassian.net';
+    const why = await check(createApiTokenAuth({ site: url, email: mail, token: tok }));
+    if (why) return `Couldn't sign in: ${why.split(tok).join('…')}`;
+    await secrets.store('jay.email', mail);
+    await secrets.store('jay.apiToken', tok);
+    if (userCfg('site', '') !== url) { pendingSite = url; await vscode.workspace.getConfiguration('jira').update('site', url, true); }
+    s.formOpen = false;
+    await restart();
+    return null;
+  }
+
+  /**
+   * The form's sign-in, answering what is wrong: the sidebar form's submit and the jay.signInWith command share it.
+   * @returns null once signed in, else the message (never containing the token)
+   */
+  async function signInFromForm(m) {
+    if (userCfg('signIn.tokenFile', '')) return 'Jira signs in with its token file (jira.signIn.tokenFile).';
+    if (signingIn) return 'A sign-in is already being checked.';
+    signingIn = true;
+    try { return (await signInWith(m)) || null; } catch (e) { log(e); return "Couldn't sign in: unknown error"; } finally { signingIn = false; }
+  }
+
+  /** The sidebar form's submit: the answer goes back to the form, never with the token. */
+  async function submitSignIn(m) {
+    if (signingIn || userCfg('signIn.tokenFile', '')) return;
+    const error = await signInFromForm(m);
+    sidebar.reply({ type: 'signInResult', ok: !error, error: error || null });
+  }
+
+  /** Jira: Sign In. A token file: tries it again, as before. Otherwise the form in the Jira view, its first empty field focused. */
+  async function signIn() {
+    if (userCfg('signIn.tokenFile', '')) return signInTokenFile();
+    if (s.running || s.starting) { s.formOpen = true; render(); }   // signed in: the form opens above the tree, to sign in again
+    await Promise.resolve(vscode.commands.executeCommand('workbench.view.extension.jay')).catch(() => { /* no such view container */ });
+    sidebar.focusSignIn();
+  }
+
+  /** This window's part of a sign-out: stop, close the tabs, forget what is in memory, delete the ~/.jay files. */
+  function signOutHere() {
+    // stop everything that could write under ~/.jay first, so nothing re-creates a file once it is cleared
+    stopAll();
+    tickets.disposeAll(); atlassian.clear(); conf.signOut();
+    Object.assign(s, { running: false, starting: false, auth: null, api: null, writer: null, me: null, session: null, events: null, view: null, fresh: false,
+      projects: [], trusted: null, remembered: false, mineKeys: new Set(), mineOkAt: null, error: null, notes: {}, cleared: true });
+    setSignedIn(false);
+    Object.assign(me, { accountId: null, displayName: null });
+    mirror.clearAll(); periods.clear();
+    render();
+  }
+
+  async function signOut() {
+    signOutHere();
+    await store.update(SIGNED_OUT, true);
+    await store.update(LAST_SESSION, undefined);
+    await store.update(LEGACY_PROJECTS, undefined);
+    await secrets.delete('jay.email');
+    await secrets.delete('jay.apiToken');
+  }
+  /** Signed out in another window (its flag is shared through globalState): sign out here too, once. */
+  function signedOutElsewhere() { if (userOut() && !s.cleared) { signOutHere(); return true; } return false; }
+
+  // ---- the polls
+  /** After an await: false if the poll belongs to an older sign-in (and, after a sign-out, wipes what it may have cached). */
+  function live(g0) {
+    if (g0 === s.gen) return true;
+    if (s.cleared) { mirror.clearAll(); conf.wipe(); }
+    return false;
+  }
+  const mineOf = (issues) => issues.filter((i) => i.assignee && i.assignee.accountId === me.accountId).map((i) => i.key);
+
+  async function observe(issues, g0, mineKeys) {
+    for (const i of issues) {
+      const { comments } = await s.api.comments(i.key);
+      if (!live(g0)) return false;
+      s.events.observe(i, comments, { meId: me.accountId, mineKeys });
+    }
+    return true;
+  }
+
+  async function pollTree() {
+    const g0 = s.gen;
+    await ensureSession();
+    if (!live(g0)) return;
+    if (s.projectsStale) { s.projectsStale = false; loadProjects(); }   // in the background: the tree doesn't wait for it
+    for (;;) {
+      // the sprint or version list first (cached for 15 minutes); a refusal falls back to quarters inside periods.js.
+      // A project picked meanwhile needs its own list: its kick was dropped while this poll ran.
+      const project = store.get('jay.project') || null;
+      const fetched = await periods.ensure(project);
+      if (!live(g0)) return;
+      if ((store.get('jay.project') || null) !== project) continue;
+      if (fetched) render();
+      const c = choice();
+      if (!c.project || !c.key) { render(); return; }
+      const patterns = cfg('quarter.patterns', PATTERNS);
+      let prev = s.view && s.view.key === c.key ? s.view : null; let view, changed;
+      if (prev && s.fresh) ({ view, changed } = await loader.refresh(prev, { patterns }));
+      else {
+        if (!prev && (prev = cachedView(c.key))) { s.view = prev; render(); }
+        view = await loader.load({ project: c.project, period: c.period, patterns, owner: s.trusted });
+        changed = prev ? changedSince(prev, view) : null;   // a first load only sets each ticket's baseline
+      }
+      if (!live(g0)) return;
+      if (choice().key !== c.key) continue;   // another project or quarter was picked meanwhile
+      const mineKeys = new Set([...s.mineKeys, ...mineOf([...view.index.values()])]);
+      if (changed === null) for (const i of view.index.values()) s.events.observe(i, [], { meId: me.accountId, mineKeys });
+      else if (!(await observe(changed, g0, mineKeys))) return;
+      s.events.observeEpics(view.key, view.members || view.epics.map((e) => e.key));
+      s.events.save();
+      if (choice().key !== c.key) continue;
+      s.view = view; s.fresh = true;
+      render();
+      return;
+    }
+  }
+
+  async function pollTabs() {
+    const g0 = s.gen;
+    await ensureSession();
+    if (!live(g0)) return;
+    await tickets.refreshVisible();
+    if (live(g0)) await atlassian.refreshFront();
+  }
+
+  async function pollMine() {
+    const g0 = s.gen;
+    await ensureSession();
+    if (!live(g0)) return;
+    // the window reaches back to the last poll that succeeded (+1 min), so a slow unfocused cycle misses nothing
+    const t = now();
+    const minutes = s.mineOkAt === null ? MINE_FIRST_MIN : Math.min(Math.ceil((t - s.mineOkAt) / 60000) + 1, MINE_MAX_MIN);
+    const found = await s.api.search(`assignee = currentUser() AND updated >= "-${minutes}m"`, { fields: WITH_DESCRIPTION });
+    if (!live(g0)) return;
+    s.mineKeys = new Set(found.map((i) => i.key));
+    const mineKeys = new Set([...s.mineKeys, ...(s.view ? mineOf([...s.view.index.values()]) : [])]);
+    if (!(await observe(found, g0, mineKeys))) return;
+    s.events.save();
+    s.mineOkAt = t;
+    render();
+  }
+
+  /** Throttling and offline go back to the poller, which backs off; SignInNeeded stops all three. */
+  const guarded = (name, fn) => async () => {
+    if (signedOutElsewhere()) return;
+    try {
+      await fn();
+      setNote(name, 'offline', null);
+      markAnswer();
+    } catch (e) {
+      if (e && e.name === 'Offline') setNote(name, 'offline', OFFLINE); else markAnswer();   // Jira answered, if badly
+      if (e instanceof SignInNeeded) return needSignIn(e.reason);
+      throw e;
+    }
+  };
+  const addPoller = (name, fn, everyMs) => createPoller({ run: guarded(name, fn), everyMs, isFocused, timers: deps.timers,
+    onThrottle: (text) => setNote(name, 'throttle', text), onError: log });
+  const treePoller = addPoller('tree', pollTree, TREE_MS);
+  const pollers = [treePoller, addPoller('tab', pollTabs, TAB_MS), addPoller('mine', pollMine, MINE_MS)];
+
+  // ---- the page
+  /** The sidebar's search of all of Jira. Any failure is only an error reply: sign-in, pollers and the note stay as they are. */
+  async function searchJira(m) {
+    if (typeof m.query !== 'string' || m.query.length < 3 || m.query.length > 200 || typeof m.id !== 'number') return;
+    const { id, query } = m;
+    const api = s.api;
+    if (!api) { sidebar.reply({ type: 'searchResults', id, query, error: SEARCH_FAILED }); return; }
+    try {
+      const upper = query.trim().toUpperCase();
+      // a key-like query (DEMO-12, but also UTF-8) is looked up on its own: `OR key = X` fails the whole search when X doesn't exist
+      const byKey = KEY_RE.test(upper) ? api.issue(upper).catch((e) => { if (e && (e.status === 404 || e.status === 400)) return null; throw e; }) : null;
+      const jql = `text ~ "${jqlString(luceneEscape(query))}" ORDER BY updated DESC`;
+      const [found, hit] = await Promise.all([api.search(jql, { fields: FIELDS, max: SEARCH_MAX }), byKey]);
+      const all = hit ? [hit, ...found.filter((i) => i.key !== hit.key)] : found;
+      const items = all.slice(0, SEARCH_MAX).map((i) => ({
+        key: i.key, summary: i.summary, who: firstName(i.assignee), ...columnsOf(i), ...tipOf(i, me.accountId, cfg('placeholderAssignees', [])),
+        status: i.status && i.status.category === 'new' ? null : (i.status && i.status.name) || null,
+        mine: !!i.assignee && i.assignee.accountId === me.accountId,
+      }));
+      sidebar.reply({ type: 'searchResults', id, query, items });
+    } catch (e) {
+      sidebar.reply({ type: 'searchResults', id, query, error: SEARCH_FAILED });
+    }
+  }
+
+  /** The tickets Sean viewed last, anywhere (Jira's own history). If Jira can't say, the ones opened in VS Code, from jay's own record. */
+  async function recentJira(m) {
+    if (typeof m.id !== 'number') return;
+    const { id } = m;
+    try {
+      if (!s.api) throw new Error('signed out');
+      const found = await s.api.search('issuekey in issueHistory() ORDER BY lastViewed DESC', { fields: 'summary,lastViewed', max: RECENT_MAX });
+      const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
+      sidebar.reply({ type: 'recentResults', id, items: found.slice(0, RECENT_MAX).map((i) => ({ key: i.key, summary: i.summary, at: ms(i.lastViewed) })) });
+    } catch (e) {
+      const index = s.view ? s.view.index : new Map();
+      const mine = s.events ? s.events.recent(RECENT_MAX) : [];
+      sidebar.reply({ type: 'recentResults', id, fallback: true,
+        items: mine.map(({ key, at }) => { const i = index.get(key); return { key, summary: i ? i.summary : '', at }; }) });
+    }
+  }
+
+  /** A project in the list; before this sign-in's list has come, also one remembered from the last, or the current one. */
+  const knownProject = (key) => typeof key === 'string' && (s.projects.some((p) => p.key === key)
+    || (!s.projectsLoaded && ((s.remembered && lastProjects().some((p) => p.key === key)) || key === store.get('jay.project'))));
+
+  sidebar.onMessage((m) => {
+    if (conf.message(m)) return;
+    if (m.type === 'connections') { Promise.resolve(vscode.commands.executeCommand('agenticWorks.connections', { row: 'jira' })).catch(log); return; }
+    if (m.type === 'signIn') { (userCfg('signIn.tokenFile', '') ? signInTokenFile() : signIn()).catch(log); return; }
+    if (m.type === 'signInForm') { submitSignIn(m); return; }
+    if (m.type === 'signInCancel') { s.formOpen = false; render(); return; }
+    if (m.type === 'open') {
+      const key = typeof m.key === 'string' ? m.key.trim().toUpperCase() : '';
+      if (KEY_RE.test(key) && s.running) atlassian.open(key).catch(log);
+      return;
+    }
+    if (m.type === 'search') { searchJira(m); return; }
+    if (m.type === 'recent') { recentJira(m); return; }
+    if (m.type === 'setMode') { if (MODES.has(m.mode)) { store.update('jay.mode', m.mode); s.fresh = false; switchView(); } return; }
+    if (m.type === 'setProject') { if (knownProject(m.key)) { store.update('jay.project', m.key); store.update('jay.recentProjects', [m.key, ...recentProjects().filter((k) => k !== m.key)].slice(0, 5)); switchView(); } return; }
+    // setQuarter is the older name of setPeriod; either is checked against the picker's current choices
+    if (m.type === 'setPeriod' || m.type === 'setQuarter') { if (periods.choose(store.get('jay.project') || null, m.id)) switchView(); }
+  });
+
+  function onSettings(e) {
+    const own = pendingSite !== null && userCfg('site', '') === pendingSite;   // Sign In wrote it and restarts by itself
+    if (own) pendingSite = null;
+    if (e.affectsConfiguration('jira.signIn') || (e.affectsConfiguration('jira.site') && !own)) restart().catch(log);
+    if (e.affectsConfiguration('jira.quarter') || e.affectsConfiguration('jira.period')) { s.fresh = false; switchView(); }
+    if (e.affectsConfiguration('jira.placeholderAssignees') || e.affectsConfiguration('jira.columns')) render();
+    if (e.affectsConfiguration('jira.agentFiles') && cfg('agentFiles', true) === false) mirror.clearFiles();
+    conf.settings(e);
+  }
+
+  /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with
+   *  a tools row that keeps the token file) first clears a Sign Out made in the view, so the restart reads the file. */
+  async function refresh(opts) {
+    if (opts && opts.signIn === true) await clearSignOut();
+    if (!s.running) { if (!userOut()) await restart(); return; }
+    s.projectsStale = true; periods.markStale();
+    for (const p of pollers) p.kick();
+    conf.kick(true);
+  }
+
+  /** One request to Jira for the Connections page; never signs back in a sign-out made in the view. */
+  async function askJira() {
+    if (userOut()) return;
+    try {
+      const was = s.running;
+      if (!was) { if (s.starting) return; await restart(); if (!s.running) return; }
+      await (was ? s.api.myself() : ensureSession());
+      for (const k of NOTE_POLLS) setNote(k, 'offline', null);
+      markAnswer();
+    } catch (e) {
+      if (e instanceof SignInNeeded) needSignIn(e.reason);
+      if (e && e.name === 'Offline') setNote('tree', 'offline', OFFLINE); else markAnswer();   // Jira answered, if badly
+    }
+  }
+  /** The answer to jay.connectionState: { fresh: true } asks Jira first (up to 8 s); a plain ask answers from what jay last heard,
+   *  and kicks the pollers (not waited for) when that is older than their poll. Never throws. */
+  async function connectionState(opts) {
+    try {
+      if (opts && opts.fresh === true) {
+        let timer;
+        await Promise.race([askJira(), new Promise((r) => { timer = setTimeout(r, FRESH_MS); })]).finally(() => clearTimeout(timer));
+      } else if (s.running && !userOut() && (conn.asOf === null || now() - conn.asOf > TREE_MS)) for (const p of pollers) p.kick();
+    } catch (e) { log(e); }
+    try { return { rows: [connectionRow()] }; } catch (e) { log(e); return { rows: [{ id: 'jira', state: 'unchecked' }] }; }
+  }
+
+  let switchingOff = false;   // confirmStop said yes: dispose closes the tabs
+  function dispose() {
+    stopAll();
+    setSignedIn(false);
+    if (watcher) watcher.dispose();
+    watcher = null;
+    stopFileCheck();
+    // a window closing: the tabs stay, VS Code disposes the panels itself, and the serializer restores them after a reload.
+    // Switched off with the window open (Agentic Works): they close, and are kept to open again when jay is switched on.
+    if (switchingOff) { tickets.switchOff(); conf.switchOff(); mirror.dropCurrent(); } else { tickets.windowClosing(); conf.windowClosing(); }
+    tickets.dispose(); atlassian.dispose(); conf.dispose();
+  }
+
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('jay.sidebar', sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conf.kick(false); } }),
+    vscode.workspace.onDidChangeConfiguration(onSettings),
+    // Sign Out in another window deletes the shared secrets after setting the flag
+    secrets.onDidChange((e) => { if (e && (e.key === 'jay.email' || e.key === 'jay.apiToken')) signedOutElsewhere(); }),
+    vscode.extensions.onDidChange(() => { showConnectionsLink().catch(log); }),
+    // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, above)
+    vscode.commands.registerCommand('jay.refresh', (opts) => refresh(opts)),
+    // for the Connections page in Agentic Works: one row, never throwing; { fresh: true } asks Jira first
+    vscode.commands.registerCommand('jay.connectionState', (opts) => connectionState(opts)),
+    vscode.commands.registerCommand('jay.signIn', () => signIn()),
+    // for the Get started page in Agentic Works: the form's sign-in as a command; the answer is null or the message, never the token
+    vscode.commands.registerCommand('jay.signInWith', (m) => signInFromForm(m || {})),
+    vscode.commands.registerCommand('jay.signOut', () => signOut()),
+    vscode.commands.registerCommand('jay.focusSearch', () => sidebar.focusSearch()),
+    // after jay saw the Atlassian page fail and routed clicks to its own view: Sean signed in again there (design 101)
+    vscode.commands.registerCommand('jay.useAtlassianView', () => atlassian.useAgain()),
+    vscode.commands.registerCommand('jay.activeIssueFile', () => (cfg('agentFiles', true) === false ? tickets.noFile('agent files off') : atlassian.frontFile() || tickets.frontFile())),
+    // for other extensions (perch): open a ticket as a sidebar click does; the project keys loaded for this sign-in
+    vscode.commands.registerCommand('jay.openTicket', async (key) => {
+      const k = typeof key === 'string' ? key.trim().toUpperCase() : '';
+      if (!KEY_RE.test(k) || !s.running) return false;
+      try { await atlassian.open(k); } catch (e) { log(e); }
+      return true;
+    }),
+    vscode.commands.registerCommand('jay.projectKeys', () => (s.running ? (s.projectsLoaded ? s.projects : s.remembered ? lastProjects() : []).map((p) => p.key) : [])),
+    // for perch: open a Confluence link in jay (false: open the browser), which links are jay's, and the page in front's file
+    vscode.commands.registerCommand('jay.openPage', (url) => conf.openPage(url)),
+    vscode.commands.registerCommand('jay.siteUrl', () => conf.siteUrl()),
+    vscode.commands.registerCommand('jay.activePageFile', () => conf.activePageFile()),
+    out,
+  );
+
+  conf.title();
+  render();
+  showConnectionsLink().catch(log);
+  restart().catch(log);
+  tickets.restoreSaved(); conf.restoreSaved();
+  current = { dispose, state: s, pollers, switchOff: () => { switchingOff = true; } };
+  return current;
+}
+
+function deactivate() { if (current) current.dispose(); current = null; }
+
+/** Asked by a host that switches jay off while the window stays open (Agentic Works), just before it does: jay never says no,
+ *  and the stop then closes its tabs, keeping the list of them to open again when it is switched on. */
+async function confirmStop() {
+  if (current) current.switchOff();
+  return true;
+}
+
+module.exports = { activate, deactivate, confirmStop };

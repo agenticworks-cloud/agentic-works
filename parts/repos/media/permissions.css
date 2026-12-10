@@ -1,0 +1,3 @@
+/* A workspace's Permissions tab (note 108): a table of switches, in the theme's colours. */
+body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground); background: var(--vscode-editor-background); }

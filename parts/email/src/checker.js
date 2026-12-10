@@ -1,0 +1,148 @@
+'use strict';
+// One check (note 117, "Which emails count"): the Inbox's changes since the last one, judged, then Sent Items for the
+// answers. No timers here: the poller says when. Made anew for each sign-in, so it asks for his addresses once.
+const { toHim, fromHim, senderIsAutomated, isEvent, headersAutomated } = require('./rules');
+
+const SKIP_UNDER_MS = 60000;           // another window checked this recently
+const LOOK_BACK_MS = 7 * 24 * 3600 * 1000;
+const EXPIRED_BACK_MS = 3600 * 1000;   // an expired delta link starts again this long before the last check
+const SENT_OVERLAP_MS = 5 * 60000;     // Sent Items is read from this long before the last check
+
+const iso = (ms) => new Date(ms).toISOString();
+const time = (s) => Date.parse(s);
+
+/** The check's sign-in is over (Sign Out, another account, here or in another window): it writes nothing more. */
+class Stale extends Error { constructor() { super('The sign-in of this check is over'); this.name = 'Stale'; } }
+
+/**
+ * @param o.alive()  whether the check's sign-in is still the current one, and the folder's records still its account's:
+ *                   asked after each of its asks to Microsoft and just before each write (R37)
+ */
+function createChecker({ mail, store, now, log = () => {}, alive = () => true }) {
+  const live = () => { if (!alive()) throw new Stale(); };
+  let addressesAsked = null;
+  /** His addresses, asked once; a failure is forgotten so the next check asks again. */
+  function addresses() {
+    if (!addressesAsked) {
+      addressesAsked = Promise.resolve().then(() => mail.me()).then((list) => new Set(list), (e) => { addressesAsked = null; throw e; });
+    }
+    return addressesAsked;
+  }
+
+  /** The record kept for a Graph message; the store sets changedAt. */
+  function recordOf(m, state) {
+    const f = (m.from && m.from.emailAddress) || {};
+    return {
+      id: m.id, conversationId: m.conversationId, receivedDateTime: m.receivedDateTime,
+      from: { name: f.name || '', address: f.address || '' },
+      subject: m.subject, preview: m.bodyPreview, webLink: m.webLink, state,
+    };
+  }
+
+  /** To him, from a person: the cheap checks first, and the headers (a Graph call each) only for what passes. */
+  async function counts(m, mine) {
+    if (!toHim(m, mine) || fromHim(m, mine)) return false;
+    const sender = (m.from && m.from.emailAddress && m.from.emailAddress.address) || '';
+    if (senderIsAutomated(sender) || isEvent(m)) return false;
+    return !headersAutomated(await headersOf(m));
+  }
+
+  /** A message's headers. One Microsoft won't give (403: not allowed; 404: gone since the delta) counts as having none,
+   *  so that one message can't hold up every check after it; any other failure fails the check, which tries again. */
+  async function headersOf(m) {
+    try { return await mail.headers(m.id); } catch (e) {
+      if (e && e.name === 'GraphError' && (e.status === 403 || e.status === 404)) {
+        log(`the headers of a message could not be read (${e.status}): it is judged without them`);
+        return [];
+      }
+      throw e;
+    }
+  }
+
+  /** The delta from the link, or from the time; an expired link starts again from the oldest email that counts. */
+  async function readDelta(prev, since) {
+    if (!(prev && prev.deltaLink)) return { delta: await mail.inboxDelta({ since }), expiredCounting: null };
+    try {
+      return { delta: await mail.inboxDelta({ deltaLink: prev.deltaLink }), expiredCounting: null };
+    } catch (e) {
+      if (!e || e.name !== 'DeltaExpired') throw e;
+    }
+    const counting = store.emails().filter((r) => r.state === 'counting');
+    const candidates = counting.map((r) => time(r.receivedDateTime));
+    if (prev.lastChecked) candidates.push(prev.lastChecked - EXPIRED_BACK_MS);
+    const from = Math.max(Math.min(...candidates), time(since));
+    log('the delta link expired; reading again from ' + iso(from));
+    return { delta: await mail.inboxDelta({ since: iso(from) }), expiredCounting: counting };
+  }
+
+  /** One check; 'stale', having written nothing more, once its sign-in is over. */
+  async function check(o) {
+    try { return await checkOnce(o); } catch (e) {
+      if (e instanceof Stale) return 'stale';
+      throw e;
+    }
+  }
+
+  async function checkOnce({ force = false } = {}) {
+    const prev = store.check();
+    if (!force && prev && now() - prev.lastChecked < SKIP_UNDER_MS) return 'skipped';
+    const start = now();
+    const mine = await addresses();
+    live();
+    const since = (prev && prev.since) || iso(start - LOOK_BACK_MS);
+    const { delta, expiredCounting } = await readDelta(prev, since);
+    live();
+
+    const stored = new Map(store.emails().map((r) => [r.id, r]));
+    const put = (r) => { live(); store.put(r); };
+    const toGone = (r) => put(Object.assign({}, r, { state: 'gone' }));
+
+    // An expired link: the counting emails the fresh read doesn't report have left the Inbox.
+    if (expiredCounting) {
+      const reported = new Set(delta.changed.map((m) => m.id));
+      for (const r of expiredCounting) if (!reported.has(r.id)) { toGone(r); stored.set(r.id, Object.assign({}, r, { state: 'gone' })); }
+    }
+    for (const id of delta.removed) {
+      const r = stored.get(id);
+      if (r && r.state === 'counting') { toGone(r); stored.set(id, Object.assign({}, r, { state: 'gone' })); }
+    }
+
+    // Emails that start counting in this check: judged, but kept only once Sent Items says he hasn't answered.
+    const starting = new Map();
+    for (const m of delta.changed) {
+      if (starting.has(m.id)) continue;
+      if (time(m.receivedDateTime) < time(since)) continue;
+      const r = stored.get(m.id);
+      if (r && r.state !== 'gone') continue;
+      const yes = await counts(m, mine);
+      live();
+      if (yes) starting.set(m.id, m);
+    }
+
+    // Sent Items, read at most once: from the last check, and from the arrival of an email starting to count.
+    const counting = [...stored.values()].filter((r) => r.state === 'counting');
+    const reads = [];
+    if (prev && prev.sentUntil != null) reads.push(prev.sentUntil - SENT_OVERLAP_MS);
+    for (const m of starting.values()) reads.push(time(m.receivedDateTime));
+    if (!reads.length) for (const r of counting) reads.push(time(r.receivedDateTime));
+    let sent = [];
+    if ((counting.length || starting.size) && reads.length) { sent = await mail.sentSince(iso(Math.min(...reads))); live(); }
+
+    const answeredAfter = (conversationId, receivedDateTime) =>
+      sent.some((s) => s.conversationId === conversationId && time(s.sentDateTime) > time(receivedDateTime));
+    for (const r of counting) if (answeredAfter(r.conversationId, r.receivedDateTime)) put(Object.assign({}, r, { state: 'answered' }));
+    for (const m of starting.values()) {
+      if (!answeredAfter(m.conversationId, m.receivedDateTime)) put(recordOf(m, 'counting'));
+    }
+
+    live();
+    store.prune();
+    live();
+    store.setCheck({ since, deltaLink: delta.deltaLink, lastChecked: start, sentUntil: start });
+    return 'checked';
+  }
+
+  return { check };
+}
+
+module.exports = { createChecker };

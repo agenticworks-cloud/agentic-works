@@ -1,0 +1,335 @@
+'use strict';
+// Skills (src/skills.js): the company file's skills and Agentic Works' own (its skills/ folder) copied to
+// ~/.claude/skills/<id>/ and ~/.agents/skills/<id>/, each kind with a record of its own (~/.config/agentic-works/
+// skills.json and own-skills.json); a copy the user edited, or one Agentic Works never wrote, is left alone; a skill
+// dropped from the company file, or no longer shipped, is removed. The own skills' frontmatter parses as YAML.
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { syncSkills, ownSkills, RECORD, OWN_RECORD } = require('../src/skills');
+
+const temps = [];
+process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+function setup() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-skills-'));
+  temps.push(home);
+  const src = path.join(home, 'pkg', 'skills', 'teams');
+  fs.mkdirSync(path.join(src, 'refs'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'SKILL.md'), '---\nname: teams\n---\nv1\n');
+  fs.writeFileSync(path.join(src, 'refs', 'more.md'), 'more\n');
+  const logs = [];
+  const sync = (skills) => syncSkills(skills, { home, log: (l) => logs.push(l) });
+  return { home, src, logs, sync, skill: [{ id: 'teams', source: src }] };
+}
+const claude = (s) => path.join(s.home, '.claude', 'skills', 'teams');
+const agents = (s) => path.join(s.home, '.agents', 'skills', 'teams');
+const read = (f) => fs.readFileSync(f, 'utf8');
+const exists = (p) => { try { fs.lstatSync(p); return true; } catch (e) { return false; } };
+
+// installed in both places, recorded; a second pass changes nothing
+{
+  const s = setup();
+  const r = s.sync(s.skill);
+  assert.deepStrictEqual(r.installed, ['teams in ~/.claude/skills', 'teams in ~/.agents/skills']);
+  assert.strictEqual(read(path.join(claude(s), 'SKILL.md')), '---\nname: teams\n---\nv1\n');
+  assert.strictEqual(read(path.join(agents(s), 'refs', 'more.md')), 'more\n');
+  const rec = JSON.parse(read(path.join(s.home, RECORD)));
+  assert.deepStrictEqual(Object.keys(rec.skills.teams.targets).sort(), ['.agents/skills', '.claude/skills']);
+  assert.strictEqual(fs.statSync(path.join(s.home, RECORD)).mode & 0o777, 0o600);
+  const again = s.sync(s.skill);
+  assert.deepStrictEqual([again.installed, again.updated, again.removed, again.kept], [[], [], [], []]);
+}
+
+// a new version replaces Agentic Works' own copy
+{
+  const s = setup();
+  s.sync(s.skill);
+  fs.writeFileSync(path.join(s.src, 'SKILL.md'), '---\nname: teams\n---\nv2\n');
+  fs.rmSync(path.join(s.src, 'refs'), { recursive: true });
+  const r = s.sync(s.skill);
+  assert.deepStrictEqual(r.updated, ['teams in ~/.claude/skills', 'teams in ~/.agents/skills']);
+  assert.ok(read(path.join(claude(s), 'SKILL.md')).endsWith('v2\n'));
+  assert.ok(!fs.existsSync(path.join(claude(s), 'refs')), 'a file gone from the source goes');
+}
+
+// a copy the user edited is left alone, even when a new version comes, and isn't removed when dropped
+{
+  const s = setup();
+  s.sync(s.skill);
+  fs.appendFileSync(path.join(claude(s), 'SKILL.md'), 'my note\n');
+  fs.writeFileSync(path.join(s.src, 'SKILL.md'), '---\nname: teams\n---\nv2\n');
+  const r = s.sync(s.skill);
+  assert.deepStrictEqual(r.kept, ['teams in ~/.claude/skills']);
+  assert.deepStrictEqual(r.updated, ['teams in ~/.agents/skills']);
+  assert.ok(read(path.join(claude(s), 'SKILL.md')).endsWith('v1\nmy note\n'), 'the edit stays');
+  assert.ok(s.logs.some((l) => l.includes('was edited; left as it is')));
+  const gone = s.sync([]);
+  assert.deepStrictEqual(gone.removed, ['teams in ~/.agents/skills']);
+  assert.deepStrictEqual(gone.kept, ['teams in ~/.claude/skills']);
+  assert.ok(fs.existsSync(path.join(claude(s), 'SKILL.md')), 'the edited copy stays');
+  assert.ok(!fs.existsSync(agents(s)));
+  assert.deepStrictEqual(JSON.parse(read(path.join(s.home, RECORD))).skills, {}, 'no longer Agentic Works\'');
+}
+
+// a folder of the same name Agentic Works never wrote is the user's
+{
+  const s = setup();
+  fs.mkdirSync(claude(s), { recursive: true });
+  fs.writeFileSync(path.join(claude(s), 'SKILL.md'), 'mine\n');
+  const r = s.sync(s.skill);
+  assert.deepStrictEqual(r.kept, ['teams in ~/.claude/skills']);
+  assert.strictEqual(read(path.join(claude(s), 'SKILL.md')), 'mine\n');
+  s.sync([]);
+  assert.strictEqual(read(path.join(claude(s), 'SKILL.md')), 'mine\n', 'never removed');
+}
+
+// dropped from the company file: an unedited copy is removed
+{
+  const s = setup();
+  s.sync(s.skill);
+  const r = s.sync([]);
+  assert.deepStrictEqual(r.removed, ['teams in ~/.claude/skills', 'teams in ~/.agents/skills']);
+  assert.ok(!fs.existsSync(claude(s)) && !fs.existsSync(agents(s)));
+}
+
+// a source that can't be used changes nothing
+{
+  const s = setup();
+  s.sync(s.skill);
+  fs.rmSync(path.join(s.src, 'SKILL.md'));
+  const r = s.sync(s.skill);
+  assert.deepStrictEqual([r.installed, r.updated, r.removed], [[], [], []]);
+  assert.ok(fs.existsSync(path.join(claude(s), 'SKILL.md')));
+  assert.ok(s.logs.some((l) => l.includes('no SKILL.md')));
+}
+
+// a link in the source: the skill isn't used (never followed, never installed incomplete)
+{
+  const s = setup();
+  fs.writeFileSync(path.join(s.home, 'secret'), 'x');
+  fs.symlinkSync(path.join(s.home, 'secret'), path.join(s.src, 'link.md'));
+  const r = s.sync(s.skill);
+  assert.deepStrictEqual(r.installed, []);
+  assert.ok(!fs.existsSync(claude(s)));
+  assert.ok(s.logs.some((l) => l.includes('link.md is a link')));
+}
+
+// a copy already as the source has it is Agentic Works', record or not (a pass cut short): recorded, so later removable
+{
+  const s = setup();
+  s.sync(s.skill);
+  fs.rmSync(path.join(s.home, RECORD));
+  const r = s.sync(s.skill);
+  assert.deepStrictEqual([r.installed, r.kept], [[], []]);
+  assert.deepStrictEqual(s.sync([]).removed, ['teams in ~/.claude/skills', 'teams in ~/.agents/skills']);
+}
+
+// a malformed record is mended, not fatal
+{
+  const s = setup();
+  fs.mkdirSync(path.dirname(path.join(s.home, RECORD)), { recursive: true });
+  fs.writeFileSync(path.join(s.home, RECORD), JSON.stringify({ skills: { teams: null, '../x': { targets: { '.claude/skills': {} } }, other: { targets: 7 } } }));
+  assert.deepStrictEqual(s.sync(s.skill).installed.length, 2);
+  assert.deepStrictEqual(Object.keys(JSON.parse(read(path.join(s.home, RECORD))).skills), ['teams']);
+}
+
+// a link the user added inside Agentic Works' copy counts as an edit: never deleted
+{
+  const s = setup();
+  s.sync(s.skill);
+  fs.symlinkSync('/tmp', path.join(claude(s), 'mine'));
+  const r = s.sync([]);
+  assert.deepStrictEqual(r.kept, ['teams in ~/.claude/skills']);
+  assert.ok(exists(path.join(claude(s), 'mine')));
+}
+
+// an executable file stays executable, and losing the bit is an edit
+{
+  const s = setup();
+  fs.writeFileSync(path.join(s.src, 'run.sh'), '#!/bin/sh\n', { mode: 0o755 });
+  s.sync(s.skill);
+  assert.ok(fs.statSync(path.join(claude(s), 'run.sh')).mode & 0o100);
+  fs.chmodSync(path.join(claude(s), 'run.sh'), 0o644);
+  assert.deepStrictEqual(s.sync([]).kept, ['teams in ~/.claude/skills']);
+}
+
+// another window's pass holds the lock: nothing done; a stale lock is taken over
+{
+  const s = setup();
+  const lockFile = `${path.join(s.home, RECORD)}.lock`;
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  fs.writeFileSync(lockFile, '');
+  assert.strictEqual(s.sync(s.skill).busy, true);
+  assert.ok(!fs.existsSync(claude(s)));
+  const old = new Date(Date.now() - 120000);
+  fs.utimesSync(lockFile, old, old);
+  assert.strictEqual(s.sync(s.skill).installed.length, 2);
+  assert.ok(!fs.existsSync(lockFile), 'released');
+}
+
+// no leftovers beside the copies
+{
+  const s = setup();
+  s.sync(s.skill);
+  assert.deepStrictEqual(fs.readdirSync(path.join(s.home, '.claude', 'skills')), ['teams']);
+}
+
+// no skills and nothing recorded: no record file is written
+{
+  const s = setup();
+  s.sync([]);
+  assert.ok(!fs.existsSync(path.join(s.home, RECORD)));
+}
+
+// Agentic Works' own skills: ownSkills lists the repo's skills/ folder; the pass serves them with their own record
+{
+  const root = path.join(__dirname, '..');
+  assert.deepStrictEqual(ownSkills(root), [{ id: 'agentic-works-items', source: path.join(root, 'skills', 'agentic-works-items') },
+    { id: 'agentic-works-topic', source: path.join(root, 'skills', 'agentic-works-topic') }]);
+  const empty = setup().home;
+  assert.deepStrictEqual(ownSkills(empty), []);
+  fs.mkdirSync(path.join(empty, 'skills', 'b'), { recursive: true });
+  fs.mkdirSync(path.join(empty, 'skills', 'a'), { recursive: true });
+  fs.mkdirSync(path.join(empty, 'skills', 'no-skill-md'), { recursive: true });
+  fs.writeFileSync(path.join(empty, 'skills', 'b', 'SKILL.md'), 'b\n');
+  fs.writeFileSync(path.join(empty, 'skills', 'a', 'SKILL.md'), 'a\n');
+  fs.writeFileSync(path.join(empty, 'skills', 'stray.txt'), 'x\n');
+  assert.deepStrictEqual(ownSkills(empty).map((k) => k.id), ['a', 'b'], 'folders with a SKILL.md, sorted');
+}
+
+// a folder whose name isn't a valid id is no skill of Agentic Works' own: the record drops such a name, so its copies
+// would never be touched again
+{
+  const root = setup().home;
+  for (const id of ['Bad Name', 'good-one']) {
+    fs.mkdirSync(path.join(root, 'skills', id), { recursive: true });
+    fs.writeFileSync(path.join(root, 'skills', id, 'SKILL.md'), `${id}\n`);
+  }
+  assert.deepStrictEqual(ownSkills(root).map((k) => k.id), ['good-one']);
+}
+
+// every SKILL.md under skills/ starts with frontmatter that parses as YAML: no value of a `key: value` line holds `: `
+// or ` #`, which an unquoted value can't (Codex skips a skill whose frontmatter doesn't parse); it has name and
+// description
+{
+  const dir = path.join(__dirname, '..', 'skills');
+  const files = fs.readdirSync(dir).map((d) => path.join(dir, d, 'SKILL.md')).filter((f) => fs.existsSync(f));
+  assert.ok(files.length, 'skills/ has a skill');
+  for (const f of files) {
+    const front = /^---\n([\s\S]*?)\n---\n/.exec(read(f));
+    assert.ok(front, `${f} starts with its frontmatter`);
+    const keys = [];
+    for (const line of front[1].split('\n')) {
+      const kv = /^([A-Za-z][\w-]*):(?: (.*))?$/.exec(line);
+      if (!kv) continue;
+      keys.push(kv[1]);
+      assert.ok(!/: |:$| #/.test(kv[2] || ''), `${f}: ${kv[1]}'s value holds ": " or " #", which YAML can't parse unquoted`);
+    }
+    for (const k of ['name', 'description']) assert.ok(keys.includes(k), `${f}: its frontmatter has ${k}`);
+  }
+}
+
+function ownSetup() {
+  const s = setup();
+  const src = path.join(s.home, 'pkg', 'skills', 'agentic-works-items');
+  fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(path.join(src, 'SKILL.md'), '---\nname: agentic-works-items\n---\nv1\n');
+  const own = [{ id: 'agentic-works-items', source: src }];
+  const dir = (t) => path.join(s.home, t, 'agentic-works-items');
+  const ownSync = (skills, extra = {}) => syncSkills(skills, { home: s.home, log: (l) => s.logs.push(l), record: OWN_RECORD, ...extra });
+  return { ...s, src, own, dir, ownSync, ownRecord: path.join(s.home, OWN_RECORD) };
+}
+
+// with no company file: installed in both targets, recorded apart
+{
+  const o = ownSetup();
+  const r = o.ownSync(o.own);
+  assert.deepStrictEqual(r.installed, ['agentic-works-items in ~/.claude/skills', 'agentic-works-items in ~/.agents/skills']);
+  assert.ok(fs.existsSync(path.join(o.dir('.claude/skills'), 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(o.dir('.agents/skills'), 'SKILL.md')));
+  assert.deepStrictEqual(Object.keys(JSON.parse(read(o.ownRecord)).skills), ['agentic-works-items']);
+  assert.ok(!fs.existsSync(path.join(o.home, RECORD)), 'the company record is not made');
+}
+
+// updated while unedited; left once edited; removed once no longer shipped
+{
+  const o = ownSetup();
+  o.ownSync(o.own);
+  fs.writeFileSync(path.join(o.src, 'SKILL.md'), '---\nname: agentic-works-items\n---\nv2\n');
+  const r = o.ownSync(o.own);
+  assert.deepStrictEqual(r.updated, ['agentic-works-items in ~/.claude/skills', 'agentic-works-items in ~/.agents/skills']);
+  fs.appendFileSync(path.join(o.dir('.claude/skills'), 'SKILL.md'), 'my note\n');
+  fs.writeFileSync(path.join(o.src, 'SKILL.md'), '---\nname: agentic-works-items\n---\nv3\n');
+  const e = o.ownSync(o.own);
+  assert.deepStrictEqual(e.kept, ['agentic-works-items in ~/.claude/skills']);
+  assert.ok(o.logs.includes('Skills: agentic-works-items in ~/.claude/skills was edited; left as it is'));
+  const g = o.ownSync([], { gone: 'no longer shipped with Agentic Works' });
+  assert.deepStrictEqual(g.removed, ['agentic-works-items in ~/.agents/skills']);
+  assert.ok(!fs.existsSync(o.dir('.agents/skills')));
+  assert.ok(o.logs.includes('Skills: agentic-works-items in ~/.agents/skills removed (no longer shipped with Agentic Works)'));
+  assert.ok(o.logs.includes('Skills: agentic-works-items in ~/.claude/skills is no longer shipped with Agentic Works but was edited; left as it is'));
+  assert.ok(fs.existsSync(path.join(o.dir('.claude/skills'), 'SKILL.md')), 'the edited copy stays');
+}
+
+// removed once no longer shipped, with the log line
+{
+  const o = ownSetup();
+  o.ownSync(o.own);
+  const g = o.ownSync([], { gone: 'no longer shipped with Agentic Works' });
+  assert.deepStrictEqual(g.removed, ['agentic-works-items in ~/.claude/skills', 'agentic-works-items in ~/.agents/skills']);
+  assert.ok(o.logs.includes('Skills: agentic-works-items in ~/.claude/skills removed (no longer shipped with Agentic Works)'));
+  assert.ok(!fs.existsSync(o.dir('.claude/skills')) && !fs.existsSync(o.dir('.agents/skills')));
+}
+
+// an older pass, which knows only skills.json, leaves the own copies and their record alone
+{
+  const o = ownSetup();
+  o.ownSync(o.own);
+  const before = read(o.ownRecord);
+  const copy = read(path.join(o.dir('.claude/skills'), 'SKILL.md'));
+  const r = syncSkills([], { home: o.home });
+  assert.deepStrictEqual([r.installed, r.updated, r.removed, r.kept], [[], [], [], []]);
+  assert.strictEqual(read(o.ownRecord), before);
+  assert.strictEqual(read(path.join(o.dir('.claude/skills'), 'SKILL.md')), copy);
+  assert.ok(fs.existsSync(path.join(o.dir('.agents/skills'), 'SKILL.md')));
+}
+
+// locks apart
+{
+  const o = ownSetup();
+  fs.mkdirSync(path.dirname(o.ownRecord), { recursive: true });
+  fs.writeFileSync(`${o.ownRecord}.lock`, '');
+  assert.strictEqual(o.ownSync(o.own).busy, true);
+  assert.ok(!fs.existsSync(o.dir('.claude/skills')));
+  assert.strictEqual(syncSkills(o.skill, { home: o.home }).busy, undefined, 'the company\'s pass is not held up');
+  assert.ok(fs.existsSync(`${o.ownRecord}.lock`), 'the other lock is untouched');
+}
+
+// a folder of the own id that Agentic Works never wrote is the user's: left byte for byte, the other target gets the copy
+{
+  const o = ownSetup();
+  fs.mkdirSync(o.dir('.claude/skills'), { recursive: true });
+  fs.writeFileSync(path.join(o.dir('.claude/skills'), 'SKILL.md'), 'mine\n');
+  const r = o.ownSync(o.own);
+  assert.deepStrictEqual(r.kept, ['agentic-works-items in ~/.claude/skills']);
+  assert.deepStrictEqual(r.installed, ['agentic-works-items in ~/.agents/skills']);
+  assert.strictEqual(read(path.join(o.dir('.claude/skills'), 'SKILL.md')), 'mine\n');
+  assert.ok(o.logs.includes('Skills: agentic-works-items in ~/.claude/skills wasn\'t put there by Agentic Works; left as it is'));
+}
+
+// a skill the user turned off (src/skillChoices.js): removed as a dropped one is, the reason said; edited, left
+{
+  const s = setup();
+  s.sync(s.skill);
+  const r = syncSkills([], { home: s.home, log: (l) => s.logs.push(l), off: ['teams'] });
+  assert.deepStrictEqual(r.removed, ['teams in ~/.claude/skills', 'teams in ~/.agents/skills']);
+  assert.ok(s.logs.includes('Skills: teams in ~/.claude/skills removed (turned off in the Skills list)'), s.logs.join('\n'));
+  s.sync(s.skill);
+  fs.writeFileSync(path.join(claude(s), 'SKILL.md'), 'mine\n');
+  const kept = syncSkills([], { home: s.home, log: (l) => s.logs.push(l), off: ['teams'] });
+  assert.deepStrictEqual([kept.kept, kept.removed], [['teams in ~/.claude/skills'], ['teams in ~/.agents/skills']]);
+  assert.ok(s.logs.includes('Skills: teams in ~/.claude/skills is turned off in the Skills list but was edited; left as it is'));
+}
+
+console.log('skills.test.js passed');

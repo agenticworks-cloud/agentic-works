@@ -1,0 +1,588 @@
+'use strict';
+// Email (pigeon), the part's frame: the view's state, the commands its welcome lines run, the one hold on mail
+// Teams' sign-in keeps while Email is on, and, while the view is ready, a check every two minutes whose result the
+// sidebar shows, his folders and a search, read while the view is on screen, and a tab for each thread he opens, a reply
+// box under it, and the plain-text copies of the open threads that agents read.
+const os = require('node:os');
+const path = require('node:path');
+const vscode = require('vscode');
+const { viewState } = require('./viewState');
+const { createGraph } = require('./graph');
+const { createFaces } = require('./faces');
+const { createMail } = require('./mail');
+const { createStore, accountIn } = require('./store');
+const { createChecker } = require('./checker');
+const { createPoller } = require('./poller');
+const { createSerial } = require('./serial');
+const { createFolders } = require('./folders');
+const { rowsOf, badgeOf, needsYouLine, recordRow, messageRow } = require('./list');
+const { EmailSidebar } = require('./sidebar');
+const { Threads, VIEW_TYPE, isHttps } = require('./thread');
+const { createSavedTabs } = require('./savedTabs');
+const { createCopies } = require('./copies');
+const { createFrontSignal } = require('./front');
+
+const CHECK_EVERY_MS = 120000;
+
+const OPEN_TABS_KEY = 'pigeon.openTabs.v1';   // workspaceState: the thread tabs open in this workspace (savedTabs.js)
+const AGENT_FILES = 'agentFiles';   // email.agentFiles: whether the copies are written
+const TEAMS_SWITCH = 'teams.enabled';   // agenticWorks.teams.enabled, the setting that switches the Teams part
+
+let current = null;
+
+// `deps` is for tests only: fetch, configDir, cacheDir, now, timers, sleep, watch.
+function activate(context, deps = {}) {
+  const subs = [];
+  const now = deps.now || Date.now;
+  const configDir = deps.configDir || path.join(os.homedir(), '.config', 'agentic-works');
+  const output = vscode.window.createOutputChannel('Email');
+  subs.push(output);
+  const log = (line) => output.appendLine(line);
+  const cacheDir = deps.cacheDir || path.join(os.homedir(), '.cache', 'agentic-works');
+  const agentFiles = () => vscode.workspace.getConfiguration('email').get(AGENT_FILES, true) !== false;
+  const teamsOn = () => vscode.workspace.getConfiguration('agenticWorks').get(TEAMS_SWITCH, true) !== false;
+
+  let service;            // Teams' sign-in while it is offered
+  let serviceListener = null;
+  let wanting = null;     // the one hold on mail, while the service is there
+  // Email's own flags; the service's signedIn and mail changes clear them. Only `refused` is set in this file for now.
+  const flags = { lost: false, refused: false, cantRead: false };
+  let shown;
+
+  // Checks: the folder every window shares (made at the first sign-in), a checker for each sign-in, and what the view
+  // says about the last check.
+  let store = null;
+  let storeListener = null;
+  let checker = null;
+  let retrying = false;
+  let forceNext = false;   // the next run is Check Now's: the 60-second skip doesn't apply
+
+  // Thread tabs: the sign-in's mail, whose `me` answers from one ask of Graph for each sign-in.
+  let signIn = null;      // { mail, addresses() } of the current sign-in
+  let switchingOff = false;
+  let disposed = false;   // Email stopped: an answer that comes later starts nothing again
+  const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
+  const copies = createCopies({ dir: path.join(cacheDir, 'email'), enabled: agentFiles, now });
+  // the thread tabs' reads and the folders' go one at a time, in the order asked; the checks never wait on them
+  const serial = createSerial();
+  const photosDir = path.join(cacheDir, 'email', 'photos');   // also a resource root of the thread tabs
+  // People's photos, shared: the list and the reading view show them, from this one `faces`. Its
+  // Graph is the current sign-in's, so a photo is asked only while signed in (a failure is transient: asked again).
+  let photoGraph = null;
+  const faces = createFaces({
+    dir: photosDir, now,
+    bytes: (p, o) => (photoGraph ? photoGraph.bytes(p, o) : Promise.reject(Object.assign(new Error('Not signed in'), { name: 'SignInNeeded' }))),
+  });
+  const threads = new Threads({
+    faces, photosDir, copies, frontChanged: createFrontSignal(vscode), serial,
+    extensionUri: context.extensionUri, now, saved, log, signIn: () => signIn, store: () => store, chatEveryMs: deps.chatEveryMs, onCleared: () => refresh(),
+    account: () => accountIn(path.join(configDir, 'email')),   // read from the folder: no sign-in is needed to know it
+  });
+
+  // His folders, and the search: read again in rounds (after each check that works while the view is on screen, and as
+  // it comes on screen) and when he picks one. A read of an earlier sign-in shows nothing: the model compares `sign()`
+  // by identity.
+  const folders = createFolders({ sign: () => signIn, serial, now, onChange: () => refresh() });
+  const NEEDS = { key: 'needs' };   // the first place: the records', not the folders model's
+  const QUICK_LINKS = [{ key: 'needs', name: 'Needs you' }, { key: 'inbox', name: 'Inbox' }, { key: 'sent', name: 'Sent Items' }];
+  const NOTE_READ = "Couldn't read this folder.";
+  const NOTE_LIST = "Couldn't read your folders.";
+  let sel = { key: NEEDS.key, tab: 'focused', name: '' };   // what the page shows: Needs you, the Inbox (Focused or Other), a folder, the search
+  let beforeSearch = sel;     // what it showed before the search, which Close Search returns to
+  let sentId = null;          // the id of Sent Items, once asked: the quick link names it by its Outlook name
+
+  const isNode = (e) => !!e && (e.kind === 'folder' || e.kind === 'other' || e.kind === 'search');
+  const inOrder = (nodes, depth = 0) => nodes.flatMap((n) => [{ node: n, depth }, ...inOrder(n.children || [], depth + 1)]);
+  const placed = () => inOrder(folders.list.top).map((x) => x.node);
+
+  /** The model's node for `s`: null for Needs you or what is not (yet) there. */
+  function nodeFor(s) {
+    if (s.key === NEEDS.key) return null;
+    if (s.key === 'search') return folders.search;
+    const here = placed();
+    const node = s.key === 'inbox' ? here.find((n) => n.other) : here.find((n) => n.id === (s.key === 'sent' ? sentId : s.key));
+    return node && node.other && s.tab === 'other' ? node.other : node;
+  }
+
+  /** The nodes that show `s` open: Other shows only while its Inbox is open, as the rounds read it. */
+  function openFor(s) {
+    const node = nodeFor(s);
+    if (!node) return [];
+    return node.kind === 'other' ? [placed().find((n) => n.other === node), node].filter(Boolean) : [node];
+  }
+
+  const handlers = {
+    pick: (key) => pick(key).catch(log),
+    tab: (t) => { if (t === 'focused' || t === 'other') select({ ...sel, tab: t }); },
+    open: (id) => openRow(id),
+    clear: (id) => clear(id),
+    more: () => { const node = nodeFor(sel); if (node) Promise.resolve(inProgress(() => folders.more(node))).catch(log); },
+    closeSearch: () => { if (sel.key === 'search') select(beforeSearch); },
+    cmd: (id) => runCommand(id),
+    shown: () => { if (shown === 'ready') folders.round().catch(log); },
+  };
+  // hidden and always empty: its badge is the activity-bar badge, set on each check so it shows before the webview is ever opened
+  const badgeView = vscode.window.createTreeView('pigeon.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
+  const sidebar = new EmailSidebar(context.extensionUri, { faces, photosDir, handlers });
+  subs.push(
+    vscode.window.registerWebviewViewProvider('pigeon.list', sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    sidebar,
+    badgeView,
+  );
+  const offFaces = faces.onChanged(() => sidebar.facesChanged());
+  subs.push({ dispose: () => { (offFaces.dispose || offFaces)(); } });
+
+  /** Shows `next`: what the old place had open closes (the search goes), and the new place opens, read at once. */
+  function select(next) {
+    const had = openFor(sel);
+    const wasSearch = sel.key === 'search';
+    if (next.key === 'search' && !wasSearch) beforeSearch = sel;
+    sel = next;
+    const keep = openFor(sel);
+    if (wasSearch && next.key !== 'search') folders.closeSearch();
+    for (const node of had) if (!keep.includes(node) && node.kind !== 'search') folders.closed(node);
+    refresh();
+  }
+
+  /** The page's pick: Needs you, a quick link, or a folder of the dropdown. */
+  async function pick(key) {
+    if (typeof key !== 'string' || shown !== 'ready') return;
+    if (key === 'sent') await ensureSent(true);
+    const next = { key, tab: 'focused', name: '' };
+    if (key !== NEEDS.key) {
+      const node = nodeFor(next);
+      // not found: the list is not read yet, or couldn't be (the page says so), and the pick waits for it; one that
+      // can't be in a list that is read is not a pick
+      if (!node && folders.list.state === 'ready' && (key !== 'sent' || sentId)) return;
+      if (node && key !== 'inbox' && key !== 'sent' && node.other) next.key = 'inbox';   // the Inbox from the dropdown is the quick link's
+      else if (node && key !== 'sent' && sentId && node.id === sentId) next.key = 'sent';
+    }
+    select(next);
+  }
+
+  /** Sent Items' id, asked of Outlook by its name. Asked once for each sign-in unless `again` (a new pick of it, or
+   *  Retry): a refresh never asks again, so a failure cannot make a loop of asks. */
+  let askingSent = null;
+  let askedSentFor = null;
+  function ensureSent(again = false) {
+    const s = signIn;
+    if (sentId || !s) return Promise.resolve();
+    if (askingSent) return askingSent;
+    if (askedSentFor === s && !again) return Promise.resolve();
+    askedSentFor = s;
+    askingSent = serial.run(() => s.mail.wellKnown()).then((known) => { if (s === signIn) sentId = known.sentitems || null; },
+      (e) => { log(String(e)); }).finally(() => { askingSent = null; refresh(); });   // refresh asks no more: it shows the note
+    return askingSent;
+  }
+
+  /** A row of Needs you, a folder or the search, by the id the page has: its thread's tab; a draft's, the draft in
+   *  Outlook on the web, where it is finished, since a tab can't edit one. */
+  function openRow(id) {
+    const node = nodeFor(sel);
+    const message = node && (node.rows || []).find((m) => (m.conversationId || m.id) === id);
+    if (message) { openMessage(message); return; }
+    if (sel.key === NEEDS.key && store && rowsOf(store.emails()).some((r) => r.conversationId === id)) threads.open(id);
+  }
+
+  function openMessage(message) {
+    const { isDraft, webLink, conversationId } = message || {};
+    if (isDraft) return isHttps(webLink) ? vscode.env.openExternal(webLink) : undefined;
+    if (typeof conversationId === 'string' && conversationId) threads.open(conversationId);
+    return undefined;
+  }
+
+  function clear(conversationId) {
+    if (!store || !conversationId) return;
+    store.clear(conversationId);
+    refresh();
+    threads.recount();   // its tab, if open, at once: the folder's watch may come later, or not at all
+  }
+
+  // the page's state-screen buttons: Email's own commands, and no other
+  const PAGE_COMMANDS = ['pigeon.signIn', 'pigeon.allowMail', 'pigeon.switchTeamsOn', 'pigeon.refresh'];
+  function runCommand(id) {
+    if (!PAGE_COMMANDS.includes(id)) return undefined;
+    // Retry on a note: what failed is read again (the list, a More…, a first read, a search), then Check Now's round
+    if (id === 'pigeon.refresh' && shown === 'ready') {
+      const node = nodeFor(sel);
+      if (sel.key === 'sent' && !sentId) ensureSent(true);
+      if (folders.list.state === 'failed') Promise.resolve(inProgress(() => folders.retry('list'))).catch(log);
+      else if (node && (node.error === 'more' || node.error === 'read')) Promise.resolve(inProgress(() => folders.retry(node))).catch(log);
+    }
+    // "Mail wasn't allowed" has Try again, which asks again
+    return vscode.commands.executeCommand(id === 'pigeon.refresh' && shown === 'mailRefused' ? 'pigeon.allowMail' : id);
+  }
+
+  /** The page's rows, note and More… for the place `sel` shows. */
+  function placeOf(ready, records, lastChecked) {
+    const none = { rows: [], more: false, note: null };
+    if (!ready) return none;
+    if (sel.key === NEEDS.key) {
+      return { rows: records.map((r) => recordRow(r, now())), more: false, note: lastChecked != null && !records.length ? { text: 'Nothing needs you.', retry: false } : null };
+    }
+    const node = nodeFor(sel);
+    if (!node) {
+      // a folder found gone (a 404) is out of the list: it says so; the search, not made yet, or a list not yet read, nothing
+      if (sel.key === 'search') return none;
+      if (folders.list.state === 'failed' || (sel.key === 'sent' && !sentId && folders.list.state === 'ready')) return { ...none, note: { text: NOTE_LIST, retry: true } };
+      return folders.list.state === 'ready' ? { ...none, note: { text: NOTE_READ, retry: false } } : none;
+    }
+    const kind = node.kind === 'search' ? 'search' : 'folder';
+    if (node.error === 'read') return { ...none, note: { text: kind === 'search' ? "Couldn't search." : NOTE_READ, retry: true } };
+    if (node.error === 'words') return { ...none, note: { text: "Microsoft couldn't search for those words.", retry: false } };
+    if (node.rows == null) return none;
+    const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now() }));
+    if (!rows.length && node.done) return { ...none, note: { text: kind === 'search' ? 'No emails found.' : 'Nothing here.', retry: false } };
+    return { rows, more: !node.done, note: node.error === 'more' ? { text: "Couldn't read more.", retry: true } : null };
+  }
+
+  function refresh() {
+    const checked = store && store.check();
+    const lastChecked = checked ? checked.lastChecked : null;
+    const ready = shown === 'ready';
+    const records = ready && store ? rowsOf(store.emails()) : [];
+    const node = ready ? nodeFor(sel) : null;
+    if (ready && sel.key === 'sent' && !sentId) ensureSent();   // a pick that waited for the list
+    // the place he picked opens, and is read, now: a folder not found yet opens when the list is read
+    if (node) for (const n of openFor(sel)) if (!n.open) folders.opened(n).catch(log);
+    if (node && node.name) sel.name = node.name;
+    const place = placeOf(ready, records, lastChecked);
+    const inbox = node && (node.other || node.kind === 'other');
+    let pickInfo = { key: NEEDS.key, kind: 'needsYou', name: 'Needs you' };
+    if (sel.key === 'search') pickInfo = { key: 'search', kind: 'search', name: node ? node.words : folders.lastWords };
+    else if (sel.key !== NEEDS.key) pickInfo = { key: sel.key, kind: node && node.kind === 'other' ? 'other' : 'folder', name: sel.name || (node && node.name) || '' };
+    // note 117's badge paragraph: if a live check shows VS Code does not surface a hidden view's badge, set it in EmailSidebar.post() instead (shows on first open)
+    badgeView.badge = badgeOf(records);
+    sidebar.update({
+      view: shown,
+      needs: { count: records.length, line: needsYouLine({ lastChecked, retrying, count: records.length }) },
+      quickLinks: QUICK_LINKS,
+      folders: ready ? inOrder(folders.list.top).map(({ node: n, depth }) => ({ key: n.id, name: n.name, indent: depth })) : [],
+      pick: pickInfo,
+      tab: inbox ? sel.tab : null,
+      ...place,
+    });
+  }
+
+  /** Sign Out and another account: the folders, the search and what the page picked are gone. */
+  function forgetFolders() {
+    sel = { key: NEEDS.key, tab: 'focused', name: '' };
+    beforeSearch = sel;
+    sentId = null;
+    folders.forget();
+  }
+
+  function ensureStore() {
+    if (store) return store;
+    store = createStore({ dir: path.join(configDir, 'email'), now, watch: deps.watch });
+    // a reply's outcome, a clear: the tabs show it. Another window's Sign Out or account: this one's are gone too, and
+    // its sign-in begins again once the folder names it again
+    storeListener = store.onDidChange(() => { accountLeft(); accountBack(); refresh(); threads.recount(); });
+    return store;
+  }
+
+  // Errors come from Teams' and Email's own modules: told apart by name and status, never by instanceof.
+  function onCheckError(e) {
+    if (e && e.name === 'SignInNeeded') { flags.lost = true; recompute(); return; }
+    if (e && e.name === 'GraphError' && e.status === 403) { flags.cantRead = true; recompute(); return; }
+    log(`The check failed: ${(e && e.name) || 'Error'}${e && e.status ? ' ' + e.status : ''}: ${(e && e.message) || e}`);
+    retrying = true;
+    refresh();
+  }
+
+  // A check belongs to the sign-in whose checker made it. When that sign-in is superseded (signed out and in again,
+  // another account, the service gone, or another window's Sign Out in the folder) its result changes nothing and it
+  // writes nothing more (its alive() says so): the new sign-in waits for it to end, and the same run then goes on with
+  // the new checker at once.
+  let epoch = 0;          // moves at each sign-in and each drop of the checker
+  let signing = null;     // the new sign-in's preparation, while it waits for the old check to end
+  let activeCheck = null; // the check in flight, never rejecting
+  let knownAccount = null;   // the account this window's sign-in wrote in account.json; null while none is current
+
+  function dropChecker() { epoch++; checker = null; signIn = null; }
+
+  /** The folder's account.json was removed, or names another account: another window signed out, or in as another
+   *  account, and wiped the folder. This window does what its own Sign Out does; doing it twice is harmless (R37). */
+  function accountLeft() {
+    if (knownAccount === null || !store || store.accountId() === knownAccount) return;
+    knownAccount = null;
+    dropChecker();
+    threads.dropAll();
+    forgetFolders();
+    copies.clearAll();
+    faces.clear();
+  }
+
+  /** The folder changed: once it names this window's sign-in again (a window signed in again as this account), the
+   *  sign-in begins again here, since this window's Teams, still signed in, may never say a word of it. */
+  function accountBack() {
+    const st = service ? service.state() : null;
+    if (stateOf(st) === 'ready' && signInBack(st)) beginSignIn(true);
+  }
+
+  async function run() {
+    for (;;) {
+      if (signing) await signing;
+      const mine = checker;
+      if (!mine) return;
+      const force = forceNext;
+      forceNext = false;
+      let failure = null;
+      let result = null;
+      activeCheck = mine.check({ force }).then((r) => { result = r; }, (e) => { failure = { e }; });
+      await activeCheck;
+      if (mine !== checker) continue;
+      if (failure) throw failure.e;
+      if (result === 'stale') return;   // its sign-in is over: the next one says what is shown
+      retrying = false;
+      refresh();
+      threads.refresh().catch(log);
+      // then his folders, while the view is on screen: queued after the tabs' reads, and never holding up a check
+      if (sidebar.visible) folders.round().catch(log);
+      return;
+    }
+  }
+
+  const poller = createPoller({
+    run, everyMs: CHECK_EVERY_MS, isFocused: () => vscode.window.state.focused, timers: deps.timers,
+    onThrottle: (note) => { retrying = !!note; refresh(); }, onError: onCheckError,
+  });
+
+  /** A sign-in: the records are of this account or are wiped, and checks are made on this sign-in's token. `named`: it
+   *  begins again only because the folder names its account (signInBack), and is made only if the folder still does. */
+  function beginSignIn(named = false) {
+    const st = service.state();
+    if (!st.signedIn) return;
+    dropChecker();
+    knownAccount = null;   // the folder's account is this sign-in's to write: no other window's change is heard till then
+    const mine = epoch;
+    const settled = activeCheck || Promise.resolve();
+    const made = (async () => {
+      await settled;   // nothing of the old sign-in's check may land after the account switch
+      if (mine !== epoch) return;
+      const id = st.accountId || 'unknown';
+      const s = ensureStore();
+      // another window signed out, or in as another account, while this one waited, deaf to the folder: it does what
+      // accountLeft does, never writes its account back nor wipes the other's records, and checks nothing till the
+      // folder names its account again
+      if (named && s.accountId() !== id) { threads.dropAll(); forgetFolders(); copies.clearAll(); faces.clear(); return; }
+      const account = s.account(id);
+      knownAccount = id;
+      // another account: the tabs, the folders and the copies hold the other mailbox's mail
+      if (account === 'another') { threads.dropAll(); forgetFolders(); copies.clearAll(); faces.clear(); }
+      const graph = createGraph({ tokens: service, fetch: deps.fetch || ((...a) => fetch(...a)) });
+      photoGraph = graph;
+      const graphMail = createMail({ graph, now });
+      // his addresses are asked of Graph once for this sign-in, whether a check or a thread tab asks first
+      let asked = null;
+      const mail = Object.assign({}, graphMail, { me: () => asked || (asked = graphMail.me().catch((e) => { asked = null; throw e; })) });
+      // the check writes only while this sign-in is the current one and the folder's records are still its account's
+      checker = createChecker({ mail, store: s, now, log, alive: () => mine === epoch && s.accountId() === id });
+      signIn = { mail, addresses: mail.me };
+      // his own photo is /me's: the first of his addresses is his mail address
+      mail.me().then((own) => { if (mine === epoch && own[0]) faces.setMe(own[0]); }).catch(() => { /* asked again with the next ask */ });
+      retrying = false;
+      refresh();
+      // the same account signing in again after a lost sign-in: its open tabs read at once, not at the next check
+      if (account !== 'another') threads.refresh().catch(log);
+    })();
+    const prepared = made.then(() => { if (signing === prepared) signing = null; });
+    signing = prepared;
+  }
+
+  /** The view's state for the service's state() `st` (null while none is offered) and Email's own flags. */
+  function stateOf(st) {
+    return viewState({
+      teamsOn: teamsOn(), offered: !!service, signedIn: !!st && st.signedIn, mail: st ? st.mail : 'unknown',
+      lost: flags.lost, refused: flags.refused, cantRead: flags.cantRead,
+    });
+  }
+
+  // Every event recomputes from the service's state(); a reason alone never says what changed.
+  function recompute() {
+    const st = service ? service.state() : null;
+    const next = stateOf(st);
+    if (!st || !st.signedIn) dropChecker();
+    else if (next === 'ready' && signInBack(st)) beginSignIn(true);
+    if (next === shown) return;
+    const was = shown;
+    shown = next;
+    Promise.resolve(vscode.commands.executeCommand('setContext', 'pigeon.state', next)).catch(() => { /* an older VS Code */ });
+    if (next === 'ready') poller.start(); else if (was === 'ready') poller.stop();
+    refresh();
+  }
+
+  /** Whether the sign-in begins again here, with no word from Teams and no checker made or being made: only when the
+   *  folder names its account, and this window holds no other account as its own. Else nothing would check till the
+   *  next sign-in.
+   *  - Teams says signed out for a moment while it reads again a token another window wrote (a sign-in code's), with
+   *    no event when the moment is over. A recompute in that moment drops the checker (R38).
+   *  - Another window's Sign Out, or its sign-in as another account, dropped it (accountLeft), and a window has since
+   *    signed in as this account again, while this window's Teams stayed signed in.
+   *  A check of the checker dropped still writes nothing: its alive() is of an earlier epoch (R37). */
+  function signInBack(st) {
+    if (checker || signing) return false;
+    const id = st.accountId || 'unknown';
+    if (knownAccount !== null && knownAccount !== id) return false;
+    return !!store && store.accountId() === id;
+  }
+
+  function release() {
+    if (serviceListener) serviceListener.dispose();
+    serviceListener = null;
+    if (wanting) wanting.dispose();
+    wanting = null;
+  }
+
+  /** Sign Out: the tabs, the copies and what Email kept about the account are gone. A lost sign-in is not this. The
+   *  check in flight is stopped first, so it writes nothing into the wiped folder (R37). */
+  function signedOut() {
+    dropChecker();
+    knownAccount = null;
+    threads.dropAll();
+    forgetFolders();
+    copies.clearAll();
+    faces.clear();
+    photoGraph = null;
+    ensureStore().wipe();
+    refresh();
+  }
+
+  function setService(value) {
+    if (value === service) return;
+    release();
+    service = value;
+    if (service) {
+      wanting = service.wantMail();
+      serviceListener = service.onDidChange(({ reason }) => {
+        if (reason === 'signedIn' || reason === 'mail') { flags.lost = false; flags.refused = false; flags.cantRead = false; }
+        if (reason === 'forget') signedOut();
+        if (reason === 'signedIn') { beginSignIn(); poller.kick(); }
+        recompute();
+      });
+      beginSignIn();
+    }
+    recompute();
+  }
+
+  // a context without services (a test of its own) never has the offer
+  if (context.services) {
+    const use = context.services.use('microsoftSignIn');
+    subs.push(use, use.onDidChange(setService));
+    if (use.value) setService(use.value);
+  }
+
+  subs.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration(`agenticWorks.${TEAMS_SWITCH}`)) recompute();
+    if (e.affectsConfiguration(`email.${AGENT_FILES}`)) { if (agentFiles()) threads.recopy(); else copies.clearAll(); }   // off means the copies go
+  }));
+
+  // Agentic Works' keepOn for Teams (src/extension.js), copied: a part cannot reach the host's method. Puts the switch
+  // back on at the scope where it was set to false: the value there is removed when the wider one is already true.
+  async function switchTeamsOn() {
+    const config = vscode.workspace.getConfiguration('agenticWorks');
+    const set = config.inspect(TEAMS_SWITCH) || {};
+    const T = vscode.ConfigurationTarget;
+    const inWorkspace = set.workspaceValue !== undefined;
+    const wider = inWorkspace && set.globalValue !== undefined ? set.globalValue : set.defaultValue;
+    await config.update(TEAMS_SWITCH, wider === true ? undefined : true, inWorkspace ? T.Workspace : T.Global);
+  }
+
+  // Every answer is taken at once, 'allowed' too: Teams says 'mail' only when its own state changed, and another window
+  // may have changed it first (R38).
+  async function allowMail() {
+    if (!service) return;
+    const answer = await service.allowMail();
+    if (disposed) return;   // Email stopped while it waited (a sign-in code can take minutes): nothing starts again
+    if (answer === 'failed') flags.refused = true;
+    if (answer === 'allowed') flags.refused = false;
+    recompute();
+  }
+
+  // The window coming forward: another window may have allowed mail, or signed in or out, which this window's Teams
+  // learns when it reads its token again. Its token is read first, so the state taken then is the one now (R38).
+  async function cameForward() {
+    const asked = service;
+    if (asked) { try { await asked.accessToken(); } catch (e) { /* signed out, or offline: the state says which */ } }
+    if (asked === service && !disposed) recompute();
+  }
+  subs.push(vscode.window.onDidChangeWindowState((w) => {
+    if (w.focused) cameForward().catch((e) => log(String(e)));
+  }));
+
+  const command = (id, fn) => subs.push(vscode.commands.registerCommand(id, fn));
+  command('pigeon.switchTeamsOn', switchTeamsOn);
+  command('pigeon.signIn', async () => { if (service) await service.signIn(); });
+  command('pigeon.allowMail', allowMail);
+  // Check Now: a forced check. Under "can't read mail" it clears the 403, so the state becomes ready and the poller's
+  // first run is the forced one. In any other state there is nothing to check.
+  command('pigeon.refresh', () => {
+    if (shown === 'ready') { forceNext = true; poller.kick(); }
+    else if (shown === 'cantRead') { forceNext = true; flags.cantRead = false; recompute(); }
+  });
+  command('pigeon.clear', (row) => { if (row) clear(row.conversationId); });
+
+  // the copy of the thread in front, for the Agents part: null while its tab is hidden or copies are off
+  command('pigeon.activeThreadFile', () => threads.activeFile());
+  command('pigeon.openThread', (conversationId) => { if (typeof conversationId === 'string' && conversationId) threads.open(conversationId); });
+  command('pigeon.openRow', openMessage);
+  subs.push(vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel, state) => threads.restore(panel, state) }));
+
+  // What he starts himself (More…, Try again, a search) shows VS Code's progress line at the top of the view; a
+  // round's reads, in the background, don't, so that the view doesn't flicker after every check.
+  const inProgress = (task) => vscode.window.withProgress({ location: { viewId: 'pigeon.list' } }, task);
+  // Search, from the title bar, the Command Palette (the view shown first) or the note on words Microsoft refused: the
+  // box opens with the last words. Escape, or nothing typed, changes nothing.
+  command('pigeon.search', async () => {
+    if (shown !== 'ready') return undefined;
+    await vscode.commands.executeCommand('pigeon.list.focus');
+    const words = await vscode.window.showInputBox({
+      title: 'Search email', value: folders.lastWords, placeHolder: 'Words, or from:ana, subject:budget',
+    });
+    if (!words || !words.trim()) return undefined;
+    select({ key: 'search', tab: 'focused', name: '' });
+    return inProgress(() => folders.find(words.trim()));
+  });
+  command('pigeon.closeSearch', () => handlers.closeSearch());
+  // More… and Try again carry the node they are on; the note on the folders that couldn't be read, 'list'
+  command('pigeon.more', (node) => (isNode(node) ? inProgress(() => folders.more(node)) : undefined));
+  command('pigeon.retry', (target) => {
+    if (target !== 'list' && !isNode(target)) return undefined;
+    return inProgress(() => folders.retry(target));
+  });
+
+  recompute();
+
+  // tabs closed by a switch-off are opened again when Email is switched on; a closing window keeps them as they are
+  saved.restore({
+    isOpen: (id) => threads.tabs.has(id),
+    open: (e) => threads.open(e.data.conversationId, { preserveFocus: true }),
+    openTitles: () => [...threads.tabs.values()].map((t) => t.panel.title),
+  });
+
+  current = {
+    switchOff: () => { switchingOff = true; },
+    dispose() {
+      disposed = true;
+      if (switchingOff) { saved.switchOff(() => threads.closeAll()); copies.clearAll(); } else saved.windowClosing();
+      saved.dispose();
+      poller.stop();
+      dropChecker();   // a sign-in waiting on a check in flight makes nothing once that check ends
+      release();
+      if (storeListener) storeListener.dispose();
+      if (store) store.dispose();
+      store = null; storeListener = null; checker = null;
+      threads.dispose();
+      for (const d of subs.splice(0)) d.dispose();
+    },
+  };
+  context.subscriptions.push({ dispose: () => { if (current) { current.dispose(); current = null; } } });
+}
+
+function deactivate() { if (current) current.dispose(); current = null; }
+
+// Asked by a host that switches Email off while the window stays open, just before it does: Email never says no, and
+// the stop then closes its tabs, keeping them to open again.
+async function confirmStop() { if (current) current.switchOff(); return true; }
+
+module.exports = { activate, deactivate, confirmStop };

@@ -1,0 +1,663 @@
+'use strict';
+// The Get started page, run in a DOM (jsdom from parts/agents) and driven as the host drives it.
+const assert = require('node:assert');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const { JSDOM, VirtualConsole } = require(require.resolve('jsdom', { paths: [path.join(root, 'parts', 'agents')] }));
+const { getStartedHtml } = require(path.join(root, 'src', 'getStartedPage'));
+
+const virtualConsole = new VirtualConsole();
+virtualConsole.on('jsdomError', (e) => { console.error('PAGE SCRIPT ERROR:', (e.detail && e.detail.message) || e.message); process.exitCode = 1; });
+const raw = getStartedHtml({ nonce: 'n', cspSource: 'x' });
+assert(/Content-Security-Policy[^>]*script-src 'nonce-n';/.test(raw), 'its script runs by nonce only');
+assert(!/script-src[^;]*unsafe-inline/.test(raw), 'no inline scripts allowed');
+assert(!/\son[a-z]+=/i.test(raw), 'no inline handlers');
+const html = raw.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+const out = [];
+const dom = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))) }); } });
+const w = dom.window, d = w.document;
+const host = (m) => w.dispatchEvent(new w.MessageEvent('message', { data: m }));
+const shown = (el) => { for (let e = el; e && e !== d.body; e = e.parentElement) if (e.hidden) return false; return true; };
+const step = (id) => d.querySelector(`.step[data-id="${id}"]`);
+const open = () => [...d.querySelectorAll('.step.open')].map((s) => s.dataset.id);
+const button = (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent === text && shown(b));
+const st = (o) => Object.assign({ title: 'Get started with Agentic Works', steps: [], claude: { companyGateway: '' }, github: { logins: [] }, teams: { rowId: '' }, jira: { rowId: '', site: '', email: '', form: true }, parts: [] }, o);
+const S = (id, name, done = false, waiting = '') => ({ id, name, done, waiting });
+
+assert.deepStrictEqual(out, [{ type: 'ready' }], 'the page asks for its state');
+assert.strictEqual(d.title, 'Get started');
+
+// ---- a company gateway
+host({ type: 'state', state: st({ title: 'Get started with Example Works', claude: { companyGateway: 'Example Gateway' },
+  steps: [S('github', 'Sign in to GitHub', true), S('claude', 'Connect Example Gateway'), S('parts', 'Choose your parts')] }) });
+assert.strictEqual(d.querySelector('h1').textContent, 'Get started with Example Works');
+assert.deepStrictEqual([...d.querySelectorAll('.step')].map((s) => s.querySelector('.name').textContent), ['Sign in to GitHub', 'Connect Example Gateway', 'Choose your parts']);
+assert.deepStrictEqual(open(), ['claude'], 'the first step not done is open');
+assert.ok(step('github').classList.contains('done'));
+assert.ok(!step('claude').classList.contains('done'));
+assert.ok(shown(step('github').querySelector('.tick')), 'a done step has its tick');
+assert.ok(!shown(step('claude').querySelector('.tick')));
+assert.ok(!shown(step('github').querySelector('.body')), 'a closed step hides its controls');
+// the company gateway in place: no Base URL, a Key; Check and save posts and empties the field
+assert.ok(out.some((m) => m.type === 'agents' && m.request.type === 'gatewayReady'));
+assert.ok(out.some((m) => m.type === 'agents' && m.request.type === 'ready'));
+const claude = step('claude');
+assert.ok(claude.textContent.includes('Example Gateway'));
+assert.strictEqual([...claude.querySelectorAll('input')].filter(shown).some((i) => /base url/i.test(i.placeholder || '') || i.id === 'baseUrl'), false, 'no Base URL');
+assert.ok(!button(claude, 'Log In'), 'the other ways are not offered');
+button(claude, 'Get a key').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'getKey' } });
+const key = claude.querySelector('input[type=password]');
+assert.ok(shown(key));
+key.value = ' k-1 '; [...claude.querySelectorAll('button')].find((b) => b.textContent === 'Check and save').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'gatewaySave', baseUrl: '', token: 'k-1', models: {}, force: false } });
+assert.strictEqual(key.value, '');
+host({ type: 'agents', replies: [{ type: 'gatewayVerdict', text: 'Example Gateway rejected the key.', canForce: false }] });
+assert.ok(claude.textContent.includes('Example Gateway rejected the key.'));
+host({ type: 'agents', error: "Agents (Claude Code and Codex) isn't running." });
+assert.ok(claude.textContent.includes("isn't running."));
+// the terminal box is there too
+const terminal = [...claude.querySelectorAll('input[type=checkbox]')].find(shown);
+assert.ok(terminal, 'the terminal box');
+terminal.checked = true; terminal.dispatchEvent(new w.Event('change'));
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'terminal', on: true } });
+host({ type: 'agents', replies: [{ type: 'state', state: { company: { gatewayName: 'Example Gateway' }, connection: 'gateway', connected: true, terminal: { on: false } } }] });
+assert.strictEqual(terminal.checked, false, 'the box follows the state');
+// a step's name toggles it
+step('github').querySelector('.name').click(); assert.deepStrictEqual(open().sort(), ['claude', 'github']);
+step('github').querySelector('.name').click(); assert.deepStrictEqual(open(), ['claude']);
+assert.strictEqual(out.filter((m) => m.type === 'agents' && m.request.type === 'gatewayReady').length, 1, 'asked once, when the step first opened');
+
+// github: signed in as, Add Another Account
+host({ type: 'state', state: st({ github: { logins: ['a', 'b'] }, steps: [S('github', 'Sign in to GitHub', true)] }) });
+assert.ok(step('github').textContent.includes('Signed in as a, b.'));
+assert.ok(!step('claude'), 'steps not shown are gone');
+assert.deepStrictEqual(open(), [], 'every step done: none opens by itself');
+step('github').querySelector('.name').click();
+button(step('github'), 'Add Another Account').click();
+assert.deepStrictEqual(out.pop(), { type: 'github' });
+host({ type: 'state', state: st({ steps: [S('github', 'Sign in to GitHub', false, 'Waiting for the sign-in in the terminal…')] }) });
+assert.ok(!step('github').textContent.includes('Signed in as'));
+button(step('github'), 'Sign In to GitHub').click();
+assert.deepStrictEqual(out.pop(), { type: 'github' });
+// a waiting line in its step
+const waiting = step('github').querySelector('.waiting');
+assert.strictEqual(waiting.textContent, 'Waiting for the sign-in in the terminal…');   // any waiting text, as the host sends it
+assert.ok(shown(waiting));
+host({ type: 'state', state: st({ steps: [S('github', 'Sign in to GitHub')] }) });
+assert.ok(!shown(step('github').querySelector('.waiting')));
+// GitHub's sign-in on the page: while it starts, Cancel alone (to 1.1.13 nothing: a sign-in that stayed there could
+// only be waited out); its code in place with Copy code & open and Cancel
+const ghStep = (github, waitingText = '') => host({ type: 'state', state: st({ github: { logins: [], running: false, phase: '', code: null, note: '', ...github }, steps: [S('github', 'Sign in to GitHub', false, waitingText)] }) });
+const ghButtons = () => [...step('github').querySelectorAll('button')].filter(shown).map((b) => b.textContent);
+ghStep({ running: true, phase: 'starting' }, "Starting GitHub's sign-in…");
+assert.deepStrictEqual(ghButtons(), ['Cancel'], 'starting: no Sign In, and it can be cancelled');
+assert.ok(!shown(step('github').querySelector('.signInCode')));
+button(step('github'), 'Cancel').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubCancel' });
+// gh waits on a code the page couldn't read: GitHub's page to paste it on (gh may have copied it), and Cancel
+ghStep({ running: true, phase: 'nocode' }, "This page couldn't read the code gh printed.");
+assert.deepStrictEqual(ghButtons(), ['Open GitHub', 'Cancel']);
+assert.ok(!shown(step('github').querySelector('.signInCode')), 'no code to show');
+button(step('github'), 'Open GitHub').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubOpenPage' });
+button(step('github'), 'Cancel').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubCancel' });
+// git being set up: gh is signed in by now, and stopping here would leave git not set up; nothing to press
+ghStep({ running: true, phase: 'finishing' }, 'Setting up git to use your sign-in…');
+assert.deepStrictEqual(ghButtons(), []);
+ghStep({ running: true, phase: 'code', code: { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device' } }, 'Copy the code, then enter it on GitHub in your browser.');
+assert.deepStrictEqual(ghButtons(), ['Copy code & open', 'Cancel'], 'the code\'s own two');
+const ghCode = step('github').querySelector('.signInCode');
+assert.ok(shown(ghCode));
+assert.strictEqual(ghCode.querySelector('.userCode').textContent, 'AB12-CD34');
+assert.ok(ghCode.textContent.includes('https://github.com/login/device') && !ghCode.querySelector('a'), 'the address is text');
+button(step('github'), 'Copy code & open').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubCopyCode' });
+button(step('github'), 'Cancel').click();
+assert.deepStrictEqual(out.pop(), { type: 'githubCancel' });
+// it failed: the reason, and Sign In to GitHub to try again
+ghStep({ note: "GitHub's sign-in didn't finish: error: access_denied" });
+assert.ok(!shown(ghCode), 'the code goes');
+const ghNote = step('github').querySelector('.note');
+assert.ok(shown(ghNote));
+assert.strictEqual(ghNote.textContent, "GitHub's sign-in didn't finish: error: access_denied");
+assert.ok(button(step('github'), 'Sign In to GitHub'));
+ghStep({});
+assert.ok(!shown(ghNote));
+// signed in with a note (git not set up): the note shows beside who is signed in
+host({ type: 'state', state: st({ github: { logins: ['octocat'], running: false, code: null, note: "Signed in, but git isn't set up to use it: run gh auth setup-git in a terminal." }, steps: [S('github', 'Sign in to GitHub', true)] }) });
+step('github').querySelector('.name').click();   // a done step opens when its name is clicked
+assert.ok(shown(ghNote) && step('github').textContent.includes('Signed in as octocat.'));
+
+// ---- no company gateway: the four ways inline
+out.length = 0;
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+const c = step('claude');
+assert.deepStrictEqual(open(), ['claude']);
+for (const name of ['An LLM gateway', 'Claude subscription', 'Anthropic API key', 'AWS Bedrock']) assert.ok(c.textContent.includes(name), name);
+host({ type: 'agents', replies: [{ type: 'gatewayState', state: { baseUrl: 'https://gw.example.com', tokenSet: true, models: {} } },
+  { type: 'state', state: { company: null, connection: null, connected: false, terminal: { on: false }, apiKeySet: false, bedrockOpen: false, profiles: [], loggedIn: false } }] });
+const baseUrl = c.querySelector('input[name=baseUrl]');
+assert.strictEqual(baseUrl.value, 'https://gw.example.com');
+assert.ok(shown(baseUrl));
+const gwToken = c.querySelector('input[name=gatewayToken]');
+assert.strictEqual(gwToken.type, 'password');
+gwToken.value = ' t-1 ';
+const gwSection = c.querySelector('.way[data-way="gateway"]');
+button(gwSection, 'Check and save').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'gatewaySave', baseUrl: 'https://gw.example.com', token: 't-1', models: {}, force: false } });
+assert.strictEqual(gwToken.value, '');
+assert.ok(!button(gwSection, 'Save anyway'));
+host({ type: 'agents', replies: [{ type: 'gatewayVerdict', text: 'The gateway answered oddly.', canForce: true }] });
+assert.ok(gwSection.textContent.includes('The gateway answered oddly.'));
+button(gwSection, 'Save anyway').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'gatewaySave', baseUrl: 'https://gw.example.com', token: 't-1', models: {}, force: true } });
+assert.ok(!button(gwSection, 'Save anyway'));
+// typing after an unexpected answer: Save anyway goes, and the held token with it
+for (const edit of [() => { baseUrl.value = 'https://other.example.com'; baseUrl.dispatchEvent(new w.Event('input', { bubbles: true })); },
+  () => { gwToken.value = 't-2'; gwToken.dispatchEvent(new w.Event('input', { bubbles: true })); }]) {
+  gwToken.value = ' t-1 ';
+  button(gwSection, 'Check and save').click(); out.pop();
+  host({ type: 'agents', replies: [{ type: 'gatewayVerdict', text: 'The gateway answered oddly.', canForce: true }] });
+  assert.ok(button(gwSection, 'Save anyway'));
+  edit();
+  assert.ok(!button(gwSection, 'Save anyway'), 'an edit hides Save anyway');
+  button(gwSection, 'Check and save').click();
+  assert.strictEqual(out.pop().request.force, false, 'the edit is checked');
+  assert.strictEqual(gwToken.value, '');
+}
+baseUrl.value = 'https://gw.example.com';
+// the held token goes with the next answer that is an error: Agents isn't running, a gateway verdict, a gateway error
+for (const answer of [{ type: 'agents', error: "Agents (Claude Code and Codex) isn't running." },
+  { type: 'agents', replies: [{ type: 'verdict', way: 'gateway', text: 'Something went wrong there. Try again.', ok: false, canForce: false }] },
+  { type: 'agents', replies: [{ type: 'gatewayError', text: 'The base URL must be an http:// or https:// address.' }] }]) {
+  gwToken.value = 't-3';
+  button(gwSection, 'Check and save').click(); out.pop();
+  host({ type: 'agents', replies: [{ type: 'gatewayVerdict', text: 'The gateway answered oddly.', canForce: true }] });
+  assert.ok(button(gwSection, 'Save anyway'));
+  host(answer);
+  assert.ok(!button(gwSection, 'Save anyway'), 'an error hides Save anyway');
+  // Save anyway offered again without a new check: no token is left to send
+  host({ type: 'agents', replies: [{ type: 'gatewayVerdict', text: 'The gateway answered oddly.', canForce: true }] });
+  button(gwSection, 'Save anyway').click();
+  assert.strictEqual(out.pop().request.token, '', 'the held token was cleared');
+}
+host({ type: 'agents', replies: [] });
+// subscription
+button(c, 'Log In').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'subscription' } });
+// the host says the login is waiting at once (Claude's login answers only once it ends), and clears it with the answer
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', false, 'Signing in to Claude in the terminal…'), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+assert.strictEqual(c.querySelector('.waiting').textContent, 'Signing in to Claude in the terminal…');
+assert.ok(shown(c.querySelector('.waiting')));
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+assert.ok(!shown(c.querySelector('.waiting')));
+// API key
+const apiKey = c.querySelector('input[name=apiKey]');
+assert.strictEqual(apiKey.type, 'password');
+apiKey.value = ' sk-ant-x ';
+button(c.querySelector('.way[data-way="apiKey"]'), 'Check and save').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'apiKey', key: 'sk-ant-x' } });
+assert.strictEqual(apiKey.value, '');
+host({ type: 'agents', replies: [{ type: 'verdict', way: 'apiKey', text: 'Anthropic rejected the key.', ok: false, canForce: false }] });
+assert.ok(c.querySelector('.way[data-way="apiKey"]').textContent.includes('Anthropic rejected the key.'));
+// Bedrock: Use Bedrock…, then Profile, Region, Check and save, Save anyway
+const bedrock = c.querySelector('.way[data-way="bedrock"]');
+assert.ok(!shown(bedrock.querySelector('select')), 'Bedrock\'s form waits until it is picked');
+button(bedrock, 'Use Bedrock…').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'bedrockPick' } });
+host({ type: 'agents', replies: [{ type: 'state', state: { company: null, connection: null, connected: false, terminal: { on: false }, apiKeySet: false, bedrockOpen: true,
+  profiles: [{ name: 'default', region: 'us-west-2' }, { name: 'work', region: 'eu-west-1' }], bedrock: { profile: 'work', region: 'eu-west-1' }, loggedIn: true } }] });
+assert.ok(shown(bedrock.querySelector('select')));
+assert.ok(!button(bedrock, 'Use Bedrock…'));
+assert.strictEqual(bedrock.querySelector('select').value, 'work');
+assert.strictEqual(bedrock.querySelector('input[name=region]').value, 'eu-west-1');
+assert.ok(button(c, 'Use the Subscription'), 'logged in: the subscription is used, not logged in to');
+button(bedrock, 'Check and save').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'bedrock', profile: 'work', region: 'eu-west-1', force: false } });
+host({ type: 'agents', replies: [{ type: 'verdict', way: 'bedrock', text: 'No AWS CLI here.', ok: false, canForce: true }] });
+button(bedrock, 'Save anyway').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'bedrock', profile: 'work', region: 'eu-west-1', force: true } });
+// conflicts: the list, Replace, Keep Mine
+host({ type: 'agents', replies: [{ type: 'conflicts', way: 'bedrock', list: [{ key: 'AWS_REGION', from: 'us-east-1', to: 'eu-west-1' }, { key: 'ANTHROPIC_API_KEY', from: 'sk-…ab', to: null }] }] });
+assert.ok(c.textContent.includes('AWS_REGION: us-east-1'));
+assert.ok(c.textContent.includes('ANTHROPIC_API_KEY: sk-…ab'));
+button(c, 'Replace').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'replace', keys: ['AWS_REGION', 'ANTHROPIC_API_KEY'] } });
+assert.ok(!button(c, 'Replace'), 'answered: the list goes');
+host({ type: 'agents', replies: [{ type: 'conflicts', way: 'bedrock', list: [{ key: 'AWS_REGION', from: 'us-east-1', to: 'eu-west-1' }] }] });
+button(c, 'Keep Mine').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'keep' } });
+host({ type: 'agents', replies: [{ type: 'saved', way: 'bedrock', terminalNote: 'Terminal claude uses it too.' }] });
+assert.ok(c.textContent.includes('Terminal claude uses it too.'));
+// Not Now
+button(c, 'Not Now').click();
+assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'claude' });
+// agents: new tabs
+step('agents').querySelector('.name').click();
+button(step('agents'), 'New Claude Tab').click();
+assert.deepStrictEqual(out.pop(), { type: 'newTab', kind: 'claude' });
+button(step('agents'), 'New Codex Tab').click();
+assert.deepStrictEqual(out.pop(), { type: 'newTab', kind: 'codex' });
+// gateway.openTabOnTalk: the tab opens by itself, no choice of tab; Open Claude Tab while none is open
+const talk = (agents) => st({ claude: { companyGateway: 'Example Gateway' }, agents, steps: [S('claude', 'Connect Claude', true), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] });
+host({ type: 'state', state: talk({ autoTab: true, openTab: false }) });
+assert.ok(!button(step('agents'), 'New Claude Tab') && !button(step('agents'), 'New Codex Tab'), 'no New Claude Tab or New Codex Tab');
+assert.ok(step('agents').textContent.includes('A Claude tab opens on Example Gateway by itself, with "Hello" typed in it. Press Enter to send it.'));
+assert.ok(!button(step('agents'), 'Open Claude Tab'), 'a tab is open: no Open Claude Tab');
+host({ type: 'state', state: talk({ autoTab: true, openTab: true }) });
+button(step('agents'), 'Open Claude Tab').click();
+assert.deepStrictEqual(out.pop(), { type: 'openTab' });
+assert.ok(!button(step('agents'), 'New Codex Tab'), 'the recovery is the one button');
+host({ type: 'state', state: talk({ autoTab: false, openTab: false }) });
+assert.ok(button(step('agents'), 'New Claude Tab') && button(step('agents'), 'New Codex Tab') && !button(step('agents'), 'Open Claude Tab'), 'without it: as before');
+assert.ok(![...step('agents').querySelectorAll('p')].some((x) => shown(x) && x.textContent.includes('by itself')), 'nor its text');
+// codebase: Turn On, Not Now
+step('codebase').querySelector('.name').click();
+button(step('codebase'), 'Turn On').click();
+assert.deepStrictEqual(out.pop(), { type: 'codebaseOn' });
+button(step('codebase'), 'Not Now').click();
+assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'codebase' });
+// skill pack: one button, which asks the host to open the list
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('agents', 'Talk to Claude or Codex'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+step('skillPack').querySelector('.name').click();
+button(step('skillPack'), 'Choose a skill pack').click();
+assert.deepStrictEqual(out.pop(), { type: 'chooseSkillPack' });
+button(step('skillPack'), 'Not Now').click();
+assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'skillPack' });
+// tools: every row, Not Now
+const row = (o) => Object.assign({ id: 'x', name: 'X', about: '', kind: 'none', page: '', state: 'notConnected', reason: '', prompt: null, conflict: false, signedIn: false }, o);
+const mail = row({ id: 'mail', name: 'Example Mail', kind: 'mcpTool', state: 'connecting', prompt: { text: 'Enter code ABCD', url: 'https://login.example.com/device', code: 'ABCD' } });
+const docs = row({ id: 'docs', name: 'Example Docs', kind: 'tokenPage' });
+host({ type: 'rows', rows: [mail, docs] });
+step('tools').querySelector('.name').click();
+assert.deepStrictEqual([...step('tools').querySelectorAll('.tool')].map((t) => t.dataset.id), ['mail', 'docs']);
+const docsToken = step('tools').querySelector('.tool[data-id="docs"] input[type=password]');
+docsToken.value = ' tok ';
+button(step('tools').querySelector('.tool[data-id="docs"]'), 'Check and save').click();
+assert.deepStrictEqual(out.pop(), { type: 'tool', message: { type: 'token', id: 'docs', token: 'tok' } });
+assert.strictEqual(docsToken.value, '');
+button(step('tools'), 'Not Now').click();
+assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'tools' });
+// a step done moves the open one on; one opened by hand stays open
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', true), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+assert.ok(!open().includes('claude'), 'done: it closes');
+assert.ok(open().includes('agents'), 'the next not done opens');
+assert.ok(open().includes('tools') && open().includes('codebase'), 'opened by hand: kept');
+// a step opened by hand closes once it is done, even while the first not done is another
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub'), S('claude', 'Gateway'), S('agents', 'Talk')] }) });
+step('claude').querySelector('.name').click();
+assert.ok(open().includes('github') && open().includes('claude'));
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub'), S('claude', 'Gateway', true), S('agents', 'Talk')] }) });
+assert.ok(!open().includes('claude'), 'opened by hand, then done: it closes');
+assert.ok(open().includes('github'));
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('agents', 'Talk')] }) });
+assert.deepStrictEqual(open().filter((x) => ['github', 'claude', 'agents'].includes(x)), ['agents']);
+// a done step reopened by hand stays open while nothing changes
+step('claude').querySelector('.name').click();
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('agents', 'Talk')] }) });
+assert.ok(open().includes('claude'), 'reopened: kept');
+// an earlier step appears; the old step stays open while not done, then closes when done
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('early', 'Early'), S('agents', 'Talk')] }) });
+assert.ok(open().includes('early') && open().includes('agents'));
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('early', 'Early'), S('agents', 'Talk', true)] }) });
+assert.ok(!open().includes('agents') && open().includes('early'), 'the old step closes once done');
+// two steps done in one state: both close, only the next opens
+host({ type: 'state', state: st({ steps: [S('a1', 'A1'), S('a2', 'A2'), S('a3', 'A3')] }) });
+step('a2').querySelector('.name').click();
+host({ type: 'state', state: st({ steps: [S('a1', 'A1', true), S('a2', 'A2', true), S('a3', 'A3')] }) });
+assert.deepStrictEqual(open(), ['a3']);
+
+// ---- email: an empty box with a your.name@<domain> placeholder, focused when the step opens; a bare name gets the
+// domain on Save; a refresh keeps what is typed
+host({ type: 'state', state: st({ email: { domain: 'example.com', value: '' }, steps: [S('email', 'Your work email')] }) });
+{
+  const e = step('email');
+  assert.deepStrictEqual(open(), ['email']);
+  const box = e.querySelector('input[name=email]');
+  assert.ok(shown(box));
+  assert.deepStrictEqual([box.value, box.placeholder], ['', 'your.name@example.com'], 'empty, the example in grey');
+  host({ type: 'state', state: st({ email: { domain: 'example.com', example: 'first.last', value: '' }, steps: [S('email', 'Your work email')] }) });
+  assert.strictEqual(box.placeholder, 'first.last@example.com', "the company's own example");
+  host({ type: 'state', state: st({ email: { domain: 'example.com', value: '' }, steps: [S('email', 'Your work email')] }) });
+  assert.strictEqual(w.document.activeElement, box, 'the box has the focus when the step opens');
+  box.value = 'me.name';
+  button(e, 'Save').click();
+  assert.deepStrictEqual(out.pop(), { type: 'emailSave', email: 'me.name@example.com' }, 'a bare name gets the domain');
+  box.value = '';
+  const sent = out.length;
+  host({ type: 'state', state: st({ email: { domain: 'example.com', value: '' }, steps: [S('email', 'Your work email')] }) });
+  assert.strictEqual(out.length, sent, 'a refresh sends nothing');
+  box.value = 'me.name@example.com';
+  host({ type: 'state', state: st({ email: { domain: 'example.com', value: '' }, steps: [S('email', 'Your work email')] }) });
+  assert.strictEqual(box.value, 'me.name@example.com', 'what is typed stays');
+  button(e, 'Save').click();
+  assert.deepStrictEqual(out.pop(), { type: 'emailSave', email: 'me.name@example.com' });
+  host({ type: 'email', error: 'Enter your address ending in @example.com.' });
+  assert.ok(shown(e.querySelector('.error')) && e.textContent.includes('ending in @example.com'));
+  host({ type: 'email', error: null });
+  assert.ok(!shown(e.querySelector('.error')));
+  // what git does with the address: a line under the box, in sight once the step closes too, until the next save
+  const gitLine = () => e.querySelector('.gitLine');
+  // rendered and empty before a save, so that a screen reader reads it out once it has words
+  assert.ok(gitLine() && shown(gitLine()) && gitLine().textContent === '', 'no line before a save');
+  assert.strictEqual(gitLine().getAttribute('role'), 'status', 'read out when it changes');
+  host({ type: 'email', git: 'Git: your commits in acme-co repos use me.name@example.com.' });
+  assert.ok(shown(gitLine()));
+  assert.strictEqual(gitLine().textContent, 'Git: your commits in acme-co repos use me.name@example.com.');
+  host({ type: 'state', state: st({ email: { domain: 'example.com', value: 'me.name@example.com' }, steps: [S('email', 'Your work email', true)] }) });
+  assert.ok(!open().includes('email') && shown(gitLine()), 'closed once done, the line still in sight');
+  host({ type: 'email', error: 'Enter your address ending in @example.com.' });
+  assert.ok(shown(gitLine()), 'an error leaves it');
+  // git's answer to an earlier save, coming after an error, leaves the error
+  host({ type: 'email', git: 'Git: your commits in acme-co repos use me.name@example.com.' });
+  assert.ok(!e.querySelector('.error').hidden && e.querySelector('.error').textContent.includes('ending in'), 'the error stays');
+  host({ type: 'email', git: '' });
+  assert.ok(shown(gitLine()) && gitLine().textContent === '', 'an empty line takes the words away');
+  host({ type: 'email', error: null });
+  assert.strictEqual(box.value, 'me.name@example.com');
+  box.blur();
+  e.querySelector('.name').click();
+  assert.strictEqual(w.document.activeElement, box, 'reopened by hand: focused again');
+  box.value = 'x@example.com';
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  assert.deepStrictEqual(out.pop(), { type: 'emailSave', email: 'x@example.com' });
+  button(e, 'Not Now').click();
+  assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'email' });
+}
+// a saved address fills an untouched box
+host({ type: 'state', state: st({ steps: [] }) });
+host({ type: 'state', state: st({ email: { domain: 'example.com', value: 'saved@example.com' }, steps: [S('email', 'Your work email', true)] }) });
+assert.strictEqual(step('email').querySelector('input[name=email]').value, 'saved@example.com');
+
+// ---- teams and jira
+out.length = 0;
+host({ type: 'state', state: st({ teams: { rowId: 'mail' }, jira: { rowId: '', site: 'https://example.atlassian.net', form: true },
+  steps: [S('teams', 'Sign in to Teams'), S('jira', 'Sign in to Jira'), S('parts', 'Choose your parts')],
+  parts: [{ id: 'teams', title: 'Teams', on: true }, { id: 'jira', title: 'Jira & Confluence', on: false }] }) });
+host({ type: 'rows', rows: [mail] });
+assert.deepStrictEqual([...step('teams').querySelectorAll('.tool')].map((t) => t.dataset.id), ['mail'], 'the teams row, in its step');
+assert.ok(!button(step('teams'), 'Sign In to Teams'));
+button(step('teams'), 'Copy code and open').click();
+assert.deepStrictEqual(out.pop(), { type: 'tool', message: { type: 'copyAndOpen', id: 'mail' } });
+host({ type: 'state', state: st({ teams: { rowId: '' }, steps: [S('teams', 'Sign in to Teams')] }) });
+assert.strictEqual([...step('teams').querySelectorAll('.tool')].filter(shown).length, 0);
+button(step('teams'), 'Sign In to Teams').click();
+assert.deepStrictEqual(out.pop(), { type: 'teamsSignIn' });
+// a sign-in that didn't finish: the note in its step, gone with the next state that has none
+assert.ok(!shown(step('teams').querySelector('.note')));
+host({ type: 'state', state: st({ teams: { rowId: '', note: "Teams isn't signed in. Try again, or see the Teams view for why." }, steps: [S('teams', 'Sign in to Teams')] }) });
+assert.ok(shown(step('teams').querySelector('.note')));
+assert.strictEqual(step('teams').querySelector('.note').textContent, "Teams isn't signed in. Try again, or see the Teams view for why.");
+assert.ok(!shown(step('teams').querySelector('.waiting')));
+host({ type: 'state', state: st({ teams: { rowId: '' }, steps: [S('teams', 'Sign in to Teams', false, 'Finish signing in in your browser.')] }) });
+assert.ok(!shown(step('teams').querySelector('.note')));
+// the page's own sign-in: its code in place, Copy code & open and Cancel; the address as text, not a link
+assert.ok(!shown(step('teams').querySelector('.signInCode')), 'no code: no code row');
+host({ type: 'state', state: st({ teams: { rowId: '', code: { userCode: 'ABCD-1234', verificationUri: 'https://microsoft.com/devicelogin' } }, steps: [S('teams', 'Sign in to Teams', false, 'Finish signing in in your browser.')] }) });
+const codeRow = step('teams').querySelector('.signInCode');
+assert.ok(shown(codeRow));
+assert.strictEqual(codeRow.querySelector('.userCode').textContent, 'ABCD-1234');
+assert.ok(codeRow.textContent.includes('https://microsoft.com/devicelogin') && !codeRow.querySelector('a'), 'the address is text');
+assert.ok(shown(step('teams').querySelector('.waiting')), 'the waiting line stays');
+assert.ok(!button(step('teams'), 'Sign In to Teams'), 'signing in already: no Sign In');
+button(step('teams'), 'Copy code & open').click();
+assert.deepStrictEqual(out.pop(), { type: 'teamsCopyCode' });
+button(step('teams'), 'Cancel').click();
+assert.deepStrictEqual(out.pop(), { type: 'teamsCancel' });
+host({ type: 'state', state: st({ teams: { rowId: '', code: null }, steps: [S('teams', 'Sign in to Teams', true)] }) });
+assert.ok(!shown(codeRow), 'signed in: the code row goes');
+// jira: the form, prefilled site and email (a company file's), and nothing sent until Sign in is pressed
+const sentBefore = out.length;
+host({ type: 'state', state: st({ jira: { rowId: '', site: 'https://example.atlassian.net', email: 'you@example.com', form: true }, steps: [S('jira', 'Sign in to Jira')] }) });
+const j = step('jira');
+assert.deepStrictEqual(open(), ['jira']);
+assert.strictEqual(j.querySelector('input[name=site]').value, 'https://example.atlassian.net');
+assert.strictEqual(j.querySelector('input[name=email]').value, 'you@example.com');
+assert.ok(!out.slice(sentBefore).some((m) => m.type === 'jiraForm'), 'a prefill sends nothing');
+// a later state's email replaces one the user hasn't changed
+host({ type: 'state', state: st({ jira: { rowId: '', site: 'https://example.atlassian.net', email: 'other@example.com', form: true }, steps: [S('jira', 'Sign in to Jira')] }) });
+assert.strictEqual(j.querySelector('input[name=email]').value, 'other@example.com');
+assert.strictEqual(j.querySelector('a').href, 'https://id.atlassian.com/manage-profile/security/api-tokens');
+assert.strictEqual(j.querySelector('a').textContent, 'Create one');
+j.querySelector('input[name=site]').value = ' https://example.atlassian.net/ ';
+j.querySelector('input[name=email]').value = ' me@example.com ';
+const jt = j.querySelector('input[name=token]');
+assert.strictEqual(jt.type, 'password');
+jt.value = ' jt-1 ';
+button(j, 'Sign in').click();
+assert.deepStrictEqual(out.pop(), { type: 'jiraForm', site: 'https://example.atlassian.net/', email: 'me@example.com', token: 'jt-1' });
+assert.strictEqual(jt.value, '');
+host({ type: 'jira', error: 'the email or API token was rejected' });
+assert.ok(shown(j.querySelector('.error')));
+assert.strictEqual(j.querySelector('.error').textContent, 'the email or API token was rejected');
+host({ type: 'jira', error: null });
+assert.ok(!shown(j.querySelector('.error')));
+host({ type: 'state', state: st({ jira: { rowId: '', site: 'https://example.atlassian.net', email: 'you@example.com', form: true }, steps: [S('jira', 'Sign in to Jira')] }) });
+assert.strictEqual(j.querySelector('input[name=email]').value, ' me@example.com ', 'a later state keeps the email typed over the prefill');
+assert.strictEqual(j.querySelector('input[name=site]').value, ' https://example.atlassian.net/ ', 'a site typed over the prefill is kept');
+host({ type: 'state', state: st({ jira: { rowId: '', site: '', form: false }, steps: [S('jira', 'Sign in to Jira')] }) });
+assert.ok(!shown(j.querySelector('input[name=site]')));
+button(j, 'Sign In').click();
+assert.deepStrictEqual(out.pop(), { type: 'jiraSignIn' });
+host({ type: 'state', state: st({ jira: { rowId: 'mail', site: '', form: true }, steps: [S('jira', 'Sign in to Jira')] }) });
+assert.ok(!shown(j.querySelector('input[name=site]')));
+assert.ok(!button(j, 'Sign In'));
+assert.deepStrictEqual([...j.querySelectorAll('.tool')].map((t) => t.dataset.id), ['mail']);
+
+// parts: a switch each, Done, All settings
+host({ type: 'state', state: st({ steps: [S('parts', 'Choose your parts')], parts: [{ id: 'teams', title: 'Teams', on: true }, { id: 'jira', title: 'Jira & Confluence', on: false }] }) });
+const p = step('parts');
+const boxes = [...p.querySelectorAll('input[type=checkbox]')];
+assert.deepStrictEqual(boxes.map((b) => b.checked), [true, false]);
+assert.ok(p.textContent.includes('Jira & Confluence'));
+boxes[0].checked = false; boxes[0].dispatchEvent(new w.Event('change'));
+assert.deepStrictEqual(out.pop(), { type: 'part', id: 'teams', on: false });
+host({ type: 'state', state: st({ steps: [S('parts', 'Choose your parts')], parts: [{ id: 'teams', title: 'Teams', on: true }, { id: 'jira', title: 'Jira & Confluence', on: false }] }) });
+assert.strictEqual(p.querySelectorAll('input[type=checkbox]')[0].checked, true, 'the page follows the setting');
+button(p, 'Done').click();
+assert.deepStrictEqual(out.pop(), { type: 'partsDone' });
+button(p, 'All settings').click();
+assert.deepStrictEqual(out.pop(), { type: 'openSettings' });
+
+// ---- the gateway refused the saved key: the step says so, with the gateway's reason, and Get a key replaces it
+{
+  const refusedState = (refused) => st({ claude: { companyGateway: 'Example Gateway', keyCommand: true, refused }, steps: [S('claude', 'Connect Example Gateway')] });
+  host({ type: 'state', state: refusedState({ reason: 'Key is blocked' }) });
+  const c = step('claude'), r = c.querySelector('.refused');
+  assert.ok(shown(r), 'shown');
+  assert.strictEqual(r.textContent, 'Example Gateway refused your saved key (Key is blocked). Get a key to replace it.');
+  host({ type: 'state', state: refusedState({ reason: '' }) });
+  assert.strictEqual(c.querySelector('.refused').textContent, 'Example Gateway refused your saved key. Get a key to replace it.', 'no reason given');
+  host({ type: 'state', state: refusedState(null) });
+  assert.ok(!shown(c.querySelector('.refused')), 'gone once a key works');
+}
+
+// ---- the company's key helper: Get a key runs it in Agents; when it can't, the reason, Try again and the manual way
+{
+  host({ type: 'state', state: st({ steps: [] }) });   // a fresh claude step
+  const steps = (waiting = '') => [S('claude', 'Connect Example Gateway', false, waiting)];
+  const helperState = (waiting) => st({ claude: { companyGateway: 'Example Gateway', keyCommand: true }, steps: steps(waiting) });
+  host({ type: 'state', state: helperState() });
+  const c = step('claude');
+  const keyField = c.querySelector('input[name=companyKey]');
+  assert.ok(c.textContent.includes('Get a key signs you in to Example Gateway'));
+  assert.deepStrictEqual([!!button(c, 'Get a key'), !!button(c, 'Paste a key instead'), !!button(c, 'Open the key page'), shown(keyField), !!button(c, 'Check and save')],
+    [true, true, false, false, false], 'Get a key first; the key field behind Paste a key instead');
+  button(c, 'Get a key').click();
+  assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'getKey' } });
+  const n = out.length; [...c.querySelectorAll('button')].find((b) => b.textContent === 'Getting a key…').click();
+  assert.strictEqual(out.length, n, 'not twice while it runs');
+  assert.ok(button(c, 'Getting a key…') && button(c, 'Getting a key…').disabled && !button(c, 'Get a key'), 'the button says it is running');
+  assert.ok(!!button(c, 'Cancel'), 'Cancel while it runs');
+  host({ type: 'state', state: helperState('Getting your Example Gateway key…') });
+  assert.ok(shown(c.querySelector('.waiting')) && c.querySelector('.waiting').textContent === 'Getting your Example Gateway key…', 'the step says so (the host\'s waiting line)');
+  // it can't: the reason, Try again, Open the key page, the key field, Check and save
+  host({ type: 'agents', replies: [{ type: 'gatewayKeyFailed', text: "Couldn't get a key automatically: You have reached the key limit." }], of: 'getKey' });
+  host({ type: 'state', state: helperState() });
+  assert.ok(c.textContent.includes("Couldn't get a key automatically: You have reached the key limit."));
+  assert.deepStrictEqual([!!button(c, 'Try again'), !!button(c, 'Open the key page'), shown(keyField), !!button(c, 'Check and save'), !!button(c, 'Paste a key instead')],
+    [true, true, true, true, false], 'nothing dead-ends');
+  button(c, 'Open the key page').click();
+  assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'keyPage' } });
+  keyField.value = 'k-2'; button(c, 'Check and save').click();
+  assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'gatewaySave', baseUrl: '', token: 'k-2', models: {}, force: false } });
+  host({ type: 'agents', replies: [{ type: 'gatewayVerdict', text: 'Example Gateway rejected the key.', canForce: false }], of: 'gatewaySave' });
+  // Try again; its key refused by the gateway: the usual verdict, and the manual way stays
+  button(c, 'Try again').click();
+  assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'getKey' } });
+  assert.ok(!c.textContent.includes('rejected the key'), 'the verdicts clear as it starts');
+  host({ type: 'agents', replies: [{ type: 'gatewayVerdict', text: 'Example Gateway rejected the key.', canForce: false }], of: 'getKey' });
+  assert.ok(c.textContent.includes('Example Gateway rejected the key.'));
+  assert.deepStrictEqual([!!button(c, 'Try again'), shown(keyField), !!button(c, 'Save anyway')], [true, true, false]);
+  // saved
+  button(c, 'Try again').click(); out.pop();
+  host({ type: 'agents', replies: [{ type: 'gatewaySaved', state: { tokenSet: true } }, { type: 'saved', way: 'gateway', terminalNote: '' }], of: 'getKey' });
+  assert.ok(!!button(c, 'Get a key') && !button(c, 'Try again'), 'Get a key again once saved');
+  assert.ok(shown(c.querySelector('.box')) || c.textContent.includes('Saved.'));
+  const note = () => { const x = c.querySelector('.fitNote'); return x && shown(x) ? x.textContent : ''; };
+  assert.strictEqual(note(), '', 'no note: none shown');
+  // saved with the models the key has in place of the company's (Sean, 2026-12-03): the note says which, past the
+  // replies after it (the way saved clears the verdicts), until the next run starts
+  const NOTE = "Your key can't use example-router-bargain, so Claude tabs use gpt-luna instead.";
+  button(c, 'Get a key').click(); out.pop();
+  host({ type: 'agents', replies: [{ type: 'gatewaySaved', state: { tokenSet: true }, note: NOTE }, { type: 'saved', way: 'gateway', terminalNote: '' }], of: 'getKey' });
+  assert.strictEqual(note(), NOTE, 'the note');
+  // the step turns done and closes: the note stays in sight under it, as the email step's git line does, read out
+  host({ type: 'state', state: st({ claude: { companyGateway: 'Example Gateway', keyCommand: true }, steps: [S('claude', 'Connect Example Gateway', true)] }) });
+  assert.ok(!shown(c.querySelector('.body')), 'the step closed');
+  assert.strictEqual(note(), NOTE, 'the note, still in sight');
+  assert.strictEqual(c.querySelector('.fitNote').getAttribute('role'), 'status');
+  host({ type: 'state', state: helperState() });   // not done again: open
+  button(c, 'Get a key').click(); out.pop();
+  assert.strictEqual(note(), '', 'gone as the next run starts');
+  host({ type: 'agents', replies: [{ type: 'gatewaySaved', state: { tokenSet: true } }, { type: 'saved', way: 'gateway', terminalNote: '' }], of: 'getKey' });
+  assert.strictEqual(note(), '', 'a save without one: none');
+  // an answer that says nothing ends the run too; Agents not running is a failure
+  button(c, 'Get a key').click(); out.pop();
+  host({ type: 'agents', replies: [], of: 'getKey' });
+  assert.strictEqual(button(c, 'Get a key').disabled, false);
+  button(c, 'Get a key').click(); out.pop();
+  host({ type: 'agents', error: "Agents (Claude Code and Codex) isn't running." });
+  assert.ok(!!button(c, 'Try again') && shown(keyField));
+  host({ type: 'agents', replies: [] });
+  // a page opened while a key is being fetched (reloaded): the host's state says so; Cancel stops it
+  host({ type: 'agents', replies: [{ type: 'gatewaySaved', state: { tokenSet: true } }], of: 'getKey' });
+  assert.ok(!button(c, 'Cancel'), 'no Cancel when nothing runs');
+  host({ type: 'state', state: st({ claude: { companyGateway: 'Example Gateway', keyCommand: true, keyRunning: true }, steps: steps('Getting your Example Gateway key… Sign in in the window that opened.') }) });
+  assert.ok(button(c, 'Getting a key…') && button(c, 'Getting a key…').disabled, 'running, as the host says');
+  assert.strictEqual(c.querySelector('.waiting').textContent, 'Getting your Example Gateway key… Sign in in the window that opened.');
+  button(c, 'Cancel').click();
+  assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'cancelKey' } });
+  host({ type: 'agents', replies: [], of: 'cancelKey' });
+  assert.ok(!!button(c, 'Getting a key…'), 'the answer to Cancel is not the end of the run');
+  host({ type: 'agents', replies: [{ type: 'gatewayKeyFailed', text: 'Cancelled.' }], of: 'getKey' });
+  host({ type: 'state', state: helperState() });
+  assert.ok(!!button(c, 'Try again') && !button(c, 'Cancel') && c.textContent.includes('Cancelled.'), 'cancelled: Try again');
+  // a state that no longer says running does not end a run this page started (its answer does)
+  button(c, 'Try again').click(); out.pop();
+  host({ type: 'state', state: helperState() });
+  assert.ok(!!button(c, 'Getting a key…'));
+  host({ type: 'agents', replies: [{ type: 'gatewaySaved', state: { tokenSet: true } }], of: 'getKey' });
+}
+
+{
+// secrets: on (the default): Keep it on, no Not Now; off: Turn it on and Not Now, and why when this workspace turned it off
+const secretsState = (secretCheck) => st({ secretCheck, steps: [S('secrets', 'Check messages for secrets')] });
+host({ type: 'state', state: secretsState(undefined) });
+assert.ok(open().includes('secrets'), 'the only step not done: open');
+const sec = step('secrets');
+const says = (t) => [...sec.querySelectorAll('p')].some((x) => shown(x) && x.textContent.includes(t));
+assert.ok(says('The secret check is on.'), 'no word from the host: on, the default');
+assert.ok(!!button(sec, 'Keep it on') && !button(sec, 'Turn it on') && !button(sec, 'Not Now'));
+button(sec, 'Keep it on').click();
+assert.deepStrictEqual(out.pop(), { type: 'secretsOn' });
+host({ type: 'state', state: secretsState({ on: false, offHere: false }) });
+assert.ok(says('The secret check is off.') && !says('The secret check is on.'));
+assert.ok(!button(sec, 'Keep it on') && !!button(sec, 'Turn it on') && !!button(sec, 'Not Now'));
+assert.ok(!says('.vscode/settings.json'));
+button(sec, 'Turn it on').click();
+assert.deepStrictEqual(out.pop(), { type: 'secretsOn' });
+button(sec, 'Not Now').click();
+assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'secrets' });
+host({ type: 'state', state: secretsState({ on: false, offHere: true }) });
+assert.ok(says("This workspace's .vscode/settings.json turns it off; Turn it on takes that out."));
+host({ type: 'state', state: secretsState({ on: true, offHere: false }) });
+assert.ok(!!button(sec, 'Keep it on') && !says('.vscode/settings.json'));
+}
+
+// words from the company file are text, never markup
+host({ type: 'state', state: st({ title: '<img src=x onerror=alert(1)>', steps: [S('parts', '<b>x</b>')], parts: [{ id: 'odd', title: '<i>odd</i>', on: true }] }) });
+assert.strictEqual(d.querySelector('img'), null);
+assert.strictEqual(d.querySelector('b'), null);
+assert.strictEqual(d.querySelector('h1').textContent, '<img src=x onerror=alert(1)>');
+
+// nothing posted ever held a secret it was not sent to hold, and no reply put one in a field
+assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelectorAll('input[type=password]')].every((i) => i.value === ''));
+
+// ---- the details beside the steps, on a fresh page: the step last opened or clicked, else the one opened for being
+// the first not done, else the first; its name, then the host's text; a link in it goes to the host
+{
+  assert.match(raw, /\.layout \{[^}]*display: grid; grid-template-columns: minmax\(300px, 440px\) minmax\(0, 640px\)/, 'wide: the steps, narrow (Sean: \"the description becomes so squeezed\"), then the details beside them');
+  assert.match(raw, /\.details \{[^}]*position: sticky; top: 16px;/, 'the details stay in view while the page scrolls');
+  assert.match(raw, /@media \(max-width: 760px\) \{ \.layout \{ grid-template-columns: minmax\(0, 680px\); \} \.details \{ position: static;/, 'narrow: the details under the steps');
+  assert.match(raw, /--vscode-panel-border/);
+  const sent = [];
+  const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: (m) => sent.push(JSON.parse(JSON.stringify(m))) }); } });
+  const pw = page.window, pd = pw.document;
+  const send = (m) => pw.dispatchEvent(new pw.MessageEvent('message', { data: m }));
+  const at = (id) => pd.querySelector(`.step[data-id="${id}"]`);
+  const aside = pd.getElementById('details');
+  const heading = () => aside.querySelector('.detailsTitle').textContent;
+  const D = (id, name, done = false, details = `<p>${id} text</p>`) => ({ id, name, done, waiting: '', details });
+  assert.deepStrictEqual([...pd.querySelector('.layout').children].map((e) => e.id), ['steps', 'details'], 'the details after the steps: under them when narrow');
+  assert.ok(!shown(aside), 'no state yet: no details');
+  const three = (o = {}) => st({ steps: [D('github', 'Sign in to GitHub', true, '<p>github text <a href="https://cli.github.com/">cli.github.com</a></p>'),
+    D('agents', o.agentsName || 'Talk to Claude or Codex', !!o.agentsDone), D('parts', 'Choose your parts')] });
+  send({ type: 'state', state: three() });
+  assert.ok(shown(aside));
+  assert.strictEqual(heading(), 'Talk to Claude or Codex', 'before any click: the step opened for being the first not done');
+  assert.strictEqual(aside.querySelector('.detailsText').innerHTML, '<p>agents text</p>', 'the host\'s text as it is');
+  assert.strictEqual(aside.querySelector('h2').textContent, heading(), 'a heading with the step\'s name');
+  // a click on a step's name, opening it or closing it
+  at('github').querySelector('.name').click();
+  assert.strictEqual(heading(), 'Sign in to GitHub');
+  assert.ok(aside.textContent.includes('github text'));
+  at('github').querySelector('.name').click();
+  assert.ok(!at('github').classList.contains('open'));
+  assert.strictEqual(heading(), 'Sign in to GitHub', 'closed by a click: still the one last clicked');
+  // a click anywhere in a step; Enter on a name
+  at('parts').click();
+  assert.strictEqual(heading(), 'Choose your parts');
+  at('agents').querySelector('.name').dispatchEvent(new pw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.strictEqual(heading(), 'Talk to Claude or Codex');
+  // a later state keeps it, with that state's name; once it is done, the details follow the next open step
+  send({ type: 'state', state: three({ agentsName: 'Talk to Example Gateway' }) });
+  assert.strictEqual(heading(), 'Talk to Example Gateway');
+  send({ type: 'state', state: three({ agentsName: 'Talk to Example Gateway', agentsDone: true }) });
+  assert.strictEqual(heading(), 'Choose your parts', 'done: the details move on');
+  // the clicked step gone: the one opened for being the first not done, then (all done) the first
+  send({ type: 'state', state: st({ steps: [D('github', 'Sign in to GitHub', true), D('parts', 'Choose your parts')] }) });
+  assert.strictEqual(heading(), 'Choose your parts');
+  send({ type: 'state', state: st({ steps: [three().steps[0], D('agents', 'Talk to Claude or Codex', true)] }) });
+  assert.strictEqual(heading(), 'Sign in to GitHub');
+  // a link is VS Code's to open (2026-12-05, after the same in a Teams tab). VS Code's own handling of a click in a
+  // webview, as 1.148 has it (webview/browser/pre/index.html, handleInnerClick): on the page's window, after the page's
+  // own handlers, it opens any link clicked whose href isn't "#", whether or not the page prevented the default, and in
+  // a trusted workspace without asking. The host opened it too, with openExternal, which asks first for a domain VS
+  // Code doesn't trust.
+  const opened = [];
+  pw.addEventListener('click', (e) => {
+    for (const n of e.composedPath()) if (n.tagName && n.tagName.toLowerCase() === 'a' && n.href) { if (n.getAttribute('href') !== '#') opened.push(n.href); e.preventDefault(); return; }
+  });
+  const link = aside.querySelector('a');
+  link.dispatchEvent(new pw.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.deepStrictEqual([opened, sent.filter((m) => m.type === 'openLink')], [['https://cli.github.com/'], []], 'VS Code opens it; the host is not asked to as well');
+  // a step without details: none shown
+  send({ type: 'state', state: st({ steps: [D('parts', 'Choose your parts', false, '')] }) });
+  assert.ok(!shown(aside));
+}
+
+console.log('getStartedPage.test.js passed');

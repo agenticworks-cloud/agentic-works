@@ -1,0 +1,547 @@
+'use strict';
+// The editor-facing half of the meter: polling, caching, each sign-in folder's own reading (note 205), the cost of the
+// machine's conversations for a tab on an API key or Bedrock, Codex's reading and its Bedrock settings, the OpenAI key's
+// move out of secret storage, and Claude's sign-in. The gauge itself is the footer of each tab; perch puts nothing in the
+// status bar.
+// Merged from AI Meter. The logic it drives lives in ./meter and has no VS Code dependency.
+const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
+const { createMeter, summarize } = require('./meter');
+const CodexBedrock = require('./codexBedrock');
+const { readCodexUsage } = require('./codexMeter');
+const { sdkClaude, onPath, terminalRun } = require('./binaries');
+const { readSecretFile, anthropicKeyFile } = require('./claudeConnections');
+const { isDefaultFolder, writeAtomic } = require('./profileFolder');
+const { SIGN_IN_CLEARS, SIGN_IN_REMOVES } = require('./profileLaunch');
+const Share = require('./usageShare');
+
+const CACHE_KEY = 'perch.meter.limits';    // where ~/.claude's reading was kept before it was shared (usageShare): read once
+const CODEX_SECRET = 'perch.codex.apiKey';   // where an earlier build kept the OpenAI key, in VS Code's secret storage (moveCodexKey)
+const POLL_RETRY_MS = Share.RETRY_MS;  // fast retry until the first successful fetch, by any window
+const LOGIN_WAIT_MS = 15 * 60000;      // how long a login is waited for
+// a sign-in's and a sign-out's Bedrock and Vertex, off: a claude on either does not sign in to a claude.ai login (R83)
+const OFF_CLOUDS = { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0' };
+// for `claude --settings`, which ranks above the user's settings files: env.CLAUDE_CODE_USE_BEDROCK=1 in ~/.claude/settings.json
+// is applied over the process's environment, and so would a Vertex switch there be
+const SIGN_IN_SETTINGS = JSON.stringify({ env: OFF_CLOUDS });
+const unref = (t) => { if (t && typeof t.unref === 'function') t.unref(); return t; };
+/** A Claude Code folder as a sign-in is kept by: '' for ~/.claude (no CLAUDE_CONFIG_DIR), else its full path. */
+const folderKey = (claudeDir) => (!claudeDir || isDefaultFolder(claudeDir) ? '' : path.resolve(claudeDir));
+/**
+ * What a sign-in's terminal changes in the environment it inherits (login: its typed line and the terminal's own, both
+ * from these values), and a sign-out's run (logoutRun); null takes a name out, '' would set it. What a sign-in's process
+ * runs without (SIGN_IN_REMOVES, R34) taken out; CLAUDE_CONFIG_DIR as the profile's process gets it, to the letter, as
+ * on macOS the login's Keychain item is named from that string: a folder of its own as given, and for ~/.claude this
+ * process's own, as that profile's process inherits it, else taken out (R79; R39, open, decides both alike); Bedrock
+ * and Vertex off.
+ */
+function signInEnv(claudeDir) {
+  const env = {};
+  for (const k of SIGN_IN_REMOVES) env[k] = null;
+  const inherited = process.env.CLAUDE_CONFIG_DIR;
+  env.CLAUDE_CONFIG_DIR = folderKey(claudeDir) ? claudeDir : typeof inherited === 'string' ? inherited : null;
+  return Object.assign(env, OFF_CLOUDS);
+}
+/** A reading as the file shares it, taken into a window's own (the window's, or a folder's): what it shows and waits by. */
+function adopt(r, s) {
+  if (s.limits) { r.limits = s.limits; r.fetchedAt = s.fetchedAt || null; }
+  if ('error' in s) r.error = s.error || null;
+  r.backoffUntil = s.backoffUntil || 0; r.backoffMs = s.backoffMs || 0;
+  if (s.answeredAt && !r.polledAt) r.polledAt = s.answeredAt;   // a window that has not asked itself: when another did
+}
+
+class MeterHost {
+  /**
+   * @param {(claude: object, why: 'poll'|'config'|'codex', codex: object) => void} onChange
+   * @param {{ program?: () => { path: string, from: string }, now?: () => number }} [o]  the claude program the tabs run, as resolveProgram gives it; the clock
+   */
+  constructor(context, onChange, { program, now } = {}) {
+    this.context = context;
+    this.onChange = onChange || (() => {});
+    this.meter = createMeter();
+    this.limits = null;
+    this.fetchedAt = null;
+    this.now = now || Date.now;
+    this.polledAt = null;              // when the last poll that asked (the usage endpoint, or the transcripts) ended, good or bad; null before any
+    this.cost = null;
+    this.error = null;
+    this.mode = 'subscription';
+    this.backoffUntil = 0;             // no request to the usage endpoint before this time
+    this.backoffMs = 0;
+    this.asking = null;                // the window's request to the usage endpoint, while it is out
+    this.pollTimer = null; this.retryTimer = null; this.credWatcher = null; this.credDebounce = null;
+    this.claudeProgram = program || (() => ({ path: '', from: 'none' }));
+    this.signIn = null;                // the login running in a terminal, while it is waited for
+    this.loginPollMs = 2000;
+    // the sign-in folders the tabs are on, as their processes are given them (follow), and each folder's reading, by that
+    // string: its meter, what the usage endpoint last said with its login, and its own backoff (readingOf)
+    this.followed = new Set();
+    this.readings = new Map();
+    // the cost of the machine's Claude conversations, for a tab on an API key or Bedrock (follow, costState): whether a tab
+    // wants it, and when it was last counted (this.cost holds it, the window's own reading while it counts cost)
+    this.costWanted = false;
+    this.costAt = null;
+    this.costError = null;
+    this.disposed = false;
+    this.disposables = [];
+    // every window's readings, one file a sign-in (usageShare): ~/.claude's taken in now, from the cache an earlier build
+    // kept in VS Code's storage when the file has none yet
+    this.shareDir = Share.usageDir();
+    this.shareWatcher = null; this.shareDebounce = null;
+    this.limits = null;
+    const home = Share.read(this.shareFile(''));
+    const cached = context.globalState.get(CACHE_KEY);
+    if (!home.limits && Array.isArray(cached)) {
+      const moved = Object.assign({}, home, { folder: '', limits: cached, fetchedAt: context.globalState.get(CACHE_KEY + '.at') || null });
+      try { if (!Share.read(this.shareFile('')).limits) Share.write(this.shareFile(''), moved); } catch (_) { /* not writable: shown from memory */ }
+      adopt(this, moved);
+    } else adopt(this, home);
+    if (cached !== undefined && Share.read(this.shareFile('')).limits) {   // let go once it is in the file
+      context.globalState.update(CACHE_KEY, undefined); context.globalState.update(CACHE_KEY + '.at', undefined); }
+  }
+
+  /** A sign-in's file, by the folder its process is given ('' or none: ~/.claude). */
+  shareFile(folder) { return Share.fileFor(this.shareDir, folderKey(folder)); }
+  /**
+   * Ask the usage endpoint for a sign-in's reading `r` (the window's, or a folder's), shared with every window: the file's
+   * reading taken in first; asked only when it is due (Share.due: never inside a refusal's wait; forced, else when the last
+   * ask by any window is an interval old) and no other window is asking. The answer goes to the file, and from it to `r`.
+   * Returns the ask, which never rejects; null when none is made.
+   */
+  askShared(r, folder, { force = false, since, tries = 35 } = {}) {
+    if (r.asking) return r.asking;
+    // a folder that cannot be written (r.unshared, found at the first claim): the window's own reading and wait, as before
+    const file = this.shareFile(folder), now = Date.now(), shared = r.unshared ? this.sharedOf(r) : Share.read(file);
+    if (since === undefined) since = now;
+    if (!r.unshared) adopt(r, shared);
+    // forced: unless an ask begun at or after `since` (the Refresh, the login written), by any window, has answered it
+    force = force && !(shared.askedAt >= since && shared.answeredAt >= shared.askedAt);
+    if (!Share.due(shared, { now, every: this.num('pollMinutes', 5) * 60000, force })) return null;
+    const held = Share.claim(file, { now });
+    if (!held) {
+      // another window is asking. A forced ask (a Sign In, Refresh) may need the login just written: once it is done, again
+      if (force && tries > 0 && !this.disposed) unref(setTimeout(() => { if (this.disposed) return; const again = this.askShared(r, folder, { force, since, tries: tries - 1 }); if (again) again.then(() => this.emit('poll')); }, 1000));
+      return null;
+    }
+    r.unshared = !!held.unshared;   // each claim says it afresh: a passing hiccup does not keep the window out for good
+    const put = (s) => { try { Share.write(file, Object.assign(s, { folder: folderKey(folder) })); } catch (_) { /* not writable: this window's alone */ } };
+    put(Object.assign(Share.read(file), { askedAt: now }));
+    const asking = r.asking = r.meter.fetchUsage().then((answer) => {
+      const s = Share.answered(held.unshared ? this.sharedOf(r) : Share.read(file), answer || { limits: null, error: 'bad-response' }, Date.now());
+      put(s); adopt(r, s);
+      r.polledAt = this.now();
+    }, () => { /* left as it was */ }).finally(() => { held.release(); if (r.asking === asking) r.asking = null; });
+    return asking;
+  }
+  /** A window's own reading as the file would hold it, for a folder that cannot be written. */
+  sharedOf(r) { return { limits: r.limits, fetchedAt: r.fetchedAt, error: r.error, backoffMs: r.backoffMs, backoffUntil: r.backoffUntil }; }
+  /** Another window wrote a reading: take in the readings this window shows, and tell the pages (debounced). */
+  shareChanged() {
+    clearTimeout(this.shareDebounce);
+    this.shareDebounce = unref(setTimeout(() => {
+      if (this.disposed) return;
+      if (this.mode !== 'cost' && !this.asking && !this.unshared) adopt(this, Share.read(this.shareFile('')));
+      for (const [f, r] of this.readings) if (!r.asking && !r.unshared) adopt(r, Share.read(this.shareFile(f)));
+      this.emit('poll');
+    }, 100));
+  }
+
+  cfg(key) { return vscode.workspace.getConfiguration('agents').get('meter.' + key); }
+  num(key, fallback) { const v = Number(this.cfg(key)); return Number.isFinite(v) && v > 0 ? v : fallback; }
+
+  resolveMode() {
+    const m = this.cfg('mode') || 'auto';
+    if (m === 'auto') return this.meter.bedrockConfigured() ? 'cost' : 'subscription';
+    return m === 'cost' ? 'cost' : 'subscription';
+  }
+  backend() { return this.meter.bedrockConfigured() ? 'api' : 'subscription'; }
+  /** Minutes the prompt cache stays warm, for a tab on the given backend (or the backend a new tab would get); `extra`
+   * is what the tab's process is given beyond this one's environment, such as a gateway file's variables. */
+  cacheMinutes(backend, extra) { try { return this.meter.promptCacheMinutes(backend || this.backend(), extra); } catch (_) { return 60; } }
+
+  /** How a Claude reading is drawn, as the settings say. */
+  shown() { return { display: this.cfg('display') || 'remaining', showModelWeekly: this.cfg('showModelWeekly') !== false, warnBelow: this.num('warnBelow', 25), errorBelow: this.num('errorBelow', 10) }; }
+
+  state() {
+    const api = this.meter.bedrockConfigured();
+    return summarize(
+      { mode: this.mode, backend: api ? 'api' : 'subscription', apiCredentials: api ? this.meter.awsCredentialsPresent() : true, limits: this.limits, cost: this.cost, error: this.error, fetchedAt: this.fetchedAt, retryAt: this.backoffUntil || null },
+      this.shown());
+  }
+
+  /**
+   * A sign-in's reading, for the folder its process is given (none: ~/.claude): ~/.claude's is the window's own, unless
+   * the window counts cost, which asks no usage; a folder's is its own (none until it is first asked).
+   * @returns {{ limits: object[]|null, error: string|null, fetchedAt: number|null, polledAt: number|null, retryAt: number|null }}
+   */
+  usageOf(folder) {
+    const r = this.ownReading(folder) ? this.readings.get(folder) || {} : this;
+    return { limits: r.limits || null, error: r.error || null, fetchedAt: r.fetchedAt || null, polledAt: r.polledAt || null, retryAt: r.backoffUntil || null };
+  }
+  /** A sign-in's reading (usageOf) as the footer draws it: its subscription's limits, or why there are none. */
+  usageState(folder) {
+    const u = this.usageOf(folder);
+    return summarize({ mode: 'subscription', backend: 'subscription', apiCredentials: true, limits: u.limits, error: u.error, fetchedAt: u.fetchedAt, retryAt: u.retryAt }, this.shown());
+  }
+  /** Whether a folder's reading is its own, asked by its own meter: a folder of its own; ~/.claude while the window counts cost. */
+  ownReading(folder) { return !!folderKey(folder) || this.mode === 'cost'; }
+  /** A folder's reading, as the file every window shares has it when first wanted; its meter reads that folder's login (~/.claude's: the window's meter). */
+  readingOf(folder) {
+    let r = this.readings.get(folder);
+    if (!r) { this.readings.set(folder, r = { meter: folderKey(folder) ? createMeter({ claudeDir: folder }) : this.meter, limits: null, error: null, fetchedAt: null, polledAt: null, backoffUntil: 0, backoffMs: 0, asking: null }); adopt(r, Share.read(this.shareFile(folder))); }
+    return r;
+  }
+  /**
+   * The sign-in folders the tabs are on now, as their processes are given them: those whose readings are their own
+   * (ownReading) are asked at each poll, as every window shares them (askShared). One newly followed shows the shared
+   * reading at once, and is asked now when that is due; the pages are told. `cost`: a Claude tab is on an API key or Bedrock, so the cost of the machine's conversations is
+   * counted at each poll; wanted anew, it is counted at once unless counted within the poll interval, and the pages are
+   * told. While the window counts cost, its own reading is that cost.
+   */
+  follow(folders, { cost = false } = {}) {
+    if (this.disposed) return;
+    const was = this.followed, every = this.num('pollMinutes', 5) * 60000;
+    this.followed = new Set(folders);
+    const fresh = this.ownFolders().filter((f) => !was.has(f));
+    const asks = fresh.map((f) => this.askFolder(f)).filter(Boolean);
+    if (asks.length) Promise.all(asks).then(() => this.emit('poll'));
+    else if (fresh.length) Promise.resolve().then(() => this.emit('poll'));
+    const count = !!cost && !this.costWanted && this.mode !== 'cost' && (this.costAt === null || Date.now() - this.costAt >= every);
+    this.costWanted = !!cost;
+    if (count) Promise.resolve().then(() => { if (this.disposed || !this.costWanted) return; this.countCost(); this.emit('poll'); });
+  }
+  /** Count the cost of the machine's Claude conversations, from its transcripts, for the tabs that want it (costState). */
+  countCost() {
+    try { this.cost = this.meter.computeCostStats(); this.costAt = Date.now(); this.costError = null; } catch (_) { this.costError = 'cost-scan'; }
+  }
+  /**
+   * The cost of the machine's Claude conversations, estimated from its transcripts at list prices, as the footer draws it
+   * under a tab on an API key or Bedrock (note 205): the window's own reading while it counts cost, else the count made
+   * for those tabs; "no data yet" before either.
+   */
+  costState() {
+    const own = this.mode === 'cost';
+    return summarize({ mode: 'cost', backend: 'api', apiCredentials: true, cost: this.cost, error: own ? this.error : this.costError, fetchedAt: own ? this.fetchedAt : this.costAt }, this.shown());
+  }
+  ownFolders() { return [...this.followed].filter((f) => this.ownReading(f)); }
+  /**
+   * Ask the usage endpoint with a folder's own login, shared with every window (askShared): when due, or `force`d.
+   * Returns the ask, which never rejects; null when none is made.
+   */
+  askFolder(folder, { force = false, since } = {}) { return this.askShared(this.readingOf(folder), folder, { force, since }); }
+  /**
+   * A Claude turn has ended on a tab on `folder`'s login. It asks nothing: every window's poll asks each sign-in once an
+   * interval, which is fresh enough (Sean, 2026-12-07), and an ask at each turn's end, in every window, is what the
+   * endpoint refused.
+   */
+  turnEnded() {}
+  /**
+   * A login has landed in `folder` (watchSignIn), a followed folder whose reading is its own: its reading is asked at
+   * once, however fresh the shared one, as it was the old login's. One out already was asked with the login before, so
+   * this one follows it, rather than being joined to it. Not inside a refusal's wait; the pages are told when it comes.
+   */
+  signedIn(folder) {
+    if (this.disposed || !folder || !this.followed.has(folder) || !this.ownReading(folder)) return;
+    const ask = () => { const asked = this.askFolder(folder, { force: true }); if (asked) asked.then(() => this.emit('poll')); };
+    const r = this.readingOf(folder);
+    if (r.asking) r.asking.then(ask); else ask();
+  }
+
+  /**
+   * ChatGPT plan usage, as Codex last recorded it on this machine: the machine's ChatGPT login's, which the footer shows
+   * under a tab on that login only (note 205). A file read: no request is made.
+   */
+  codexState() {
+    let u;
+    try { u = readCodexUsage(); } catch (_) { u = { limits: null, error: 'codex-scan' }; }
+    const s = summarize({ mode: 'subscription', backend: 'subscription', limits: u.limits, error: u.error, fetchedAt: u.at },
+      { vendor: 'Codex', display: this.cfg('display') || 'remaining', warnBelow: this.num('warnBelow', 25), errorBelow: this.num('errorBelow', 10) });
+    s.plan = u.plan || ''; s.reached = u.reached || null; s.credits = u.credits || null;
+    s.asOf = true;                     // the reading is as old as the last Codex turn, not as the last poll
+    s.backend = 'chatgpt'; s.backendLabel = 'ChatGPT';
+    return s;
+  }
+  refreshCodex() { this.emit('codex'); }
+
+  /** How Codex reaches Bedrock: perch's settings, else the AWS region and profile of the environment and of Claude Code's settings. */
+  codexBedrock() { return CodexBedrock.bedrockSettings({ cfg: (k) => vscode.workspace.getConfiguration('agents').get(k), env: process.env, claudeEnv: this.meter.settingsEnv ? this.meter.settingsEnv() : {} }); }
+
+  /**
+   * The OpenAI key an earlier build kept in VS Code's secret storage, moved into `file` (the OpenAI key's file, a path),
+   * where every install on the machine finds it, as the Anthropic key is kept (note 205). The file is written only when
+   * it is missing or empty (atomically, mode 600). A missing one is made new, never replacing one another install has
+   * made since it was looked for, which is then read as found there (R28); an empty one is replaced. The secret is
+   * deleted only once the file holds the key; a file holding another key (another install's) is left as it is, and so is
+   * the secret. Never throws; the key is never returned.
+   * @param {string} file  the file, a path
+   * @param {string} [name]  the file as the reason names it (`~/…`)
+   * @returns {Promise<{ moved: boolean, kept?: string, unreadable?: string }>}  moved: the secret is gone; kept: why it
+   *   stays, in a phrase; unreadable: why secret storage could not be read, so whether it holds a key is not known
+   */
+  async moveCodexKey(file, name = file) {
+    const secrets = this.context.secrets;
+    if (!secrets || !secrets.get) return { moved: false };
+    const why = (e) => String((e && (e.code || e.message)) || e);
+    const kept = (what, e) => ({ moved: false, kept: `${what}: ${why(e)}` });
+    let key;
+    try { key = String((await secrets.get(CODEX_SECRET)) || '').trim(); } catch (e) { return { moved: false, unreadable: why(e) }; }
+    if (!key) return { moved: false };
+    // the key the file holds: '' for an empty file, null for none
+    const read = () => { try { return fs.readFileSync(file, 'utf8').trim(); } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; } };
+    let held;
+    try { held = read(); } catch (e) { return kept(`${name} could not be read`, e); }
+    if (held === null) {
+      try { writeAtomic(file, key + '\n', { replace: false }); held = key; }
+      catch (e) {
+        if (!e || e.code !== 'EEXIST') return kept(`${name} could not be written`, e);
+        try { held = read(); } catch (e2) { return kept(`${name} could not be read`, e2); }   // made since: as found there
+        if (held === null) return kept(`${name} could not be written`, e);
+      }
+    }
+    if (held && held !== key) return { moved: false, kept: `${name} holds another key` };
+    if (!held) { try { writeAtomic(file, key + '\n'); } catch (e) { return kept(`${name} could not be written`, e); } }   // there, but empty
+    try { await secrets.delete(CODEX_SECRET); } catch (e) { return kept('secret storage could not be written', e); }
+    return { moved: true };
+  }
+
+  emit(why) { if (this.disposed) return; const s = this.state(); try { this.onChange(s, why, this.codexState()); } catch (_) { /* a listener must not break polling */ } }
+
+  start() {
+    this.mode = this.resolveMode();
+    this.emit('poll');                 // the shared reading first, so the gauge is there immediately after a reload
+    this.poll(undefined, { force: false });   // a window opening asks only when no other has lately
+    this.schedule();
+    // another window's reading, as it writes it
+    try {
+      fs.mkdirSync(this.shareDir, { recursive: true, mode: 0o700 });
+      this.shareWatcher = unref(fs.watch(this.shareDir, (_event, filename) => { if (!filename || /\.json$/.test(filename)) this.shareChanged(); }));
+      // the folder deleted, say: no more news from other windows, but each ask still reads the file
+      this.shareWatcher.on('error', () => { try { this.shareWatcher.close(); } catch (_) { /* closed */ } this.shareWatcher = null; });
+    } catch (_) { /* not there, or fs.watch unsupported: each poll reads the file */ }
+    // Re-poll as soon as the credentials file changes, so a logout/login cycle recovers at once.
+    try {
+      this.credWatcher = unref(fs.watch(this.meter.claudeDir, (_event, filename) => {
+        if (filename && filename !== '.credentials.json') return;
+        clearTimeout(this.credDebounce);
+        // login writes the file more than once. The window's reading alone: a change here says nothing of another folder's login
+        // every window sees the change: an ask begun after it, by any of them, has the new login
+        this.credDebounce = unref(setTimeout(() => {
+          let since; try { since = fs.statSync(path.join(this.meter.claudeDir, '.credentials.json')).mtimeMs; } catch (_) { since = undefined; }
+          this.poll(undefined, { folders: false, force: true, since });
+        }, 1000));
+      }));
+      this.credWatcher.on('error', () => { try { this.credWatcher.close(); } catch (_) { /* closed */ } this.credWatcher = null; });
+    } catch (_) { /* ~/.claude missing, or fs.watch unsupported: polling still covers it */ }
+    this.disposables.push(
+      vscode.workspace.onDidChangeConfiguration((e) => { if (!e.affectsConfiguration('agents.meter')) return; this.schedule(); this.poll('config', { force: e.affectsConfiguration('agents.meter.mode') }); }),
+    );
+  }
+
+  schedule() { clearInterval(this.pollTimer); this.pollTimer = unref(setInterval(() => this.poll(undefined, { force: false }), this.num('pollMinutes', 5) * 60000)); }
+
+  /**
+   * Read again: the window's reading, each followed sign-in folder's (follow), each with its own backoff, and the cost
+   * when a tab wants it. The pages are told the window's as it comes, not held for a folder's, and the folders' once they
+   * have all come. `folders` false: the window's alone (its fast retry; a change in ~/.claude; a folder's waits for the
+   * next poll or its sign-in). `force` (Refresh, the default): asked whatever another window asked lately, though never
+   * inside a refusal's wait, and not when an ask begun at or after `since` (default: now) has answered; false (the
+   * timer, a window opening): only what is due (askShared).
+   */
+  async poll(why, { folders = true, force = true, since } = {}) {
+    this.mode = this.resolveMode();
+    const asks = folders ? this.ownFolders().map((f) => this.askFolder(f, { force, since })).filter(Boolean) : [];
+    // the cost, for the tabs on an API key or Bedrock: the window's own reading while it counts cost (pollWindow)
+    if (folders && this.costWanted && this.mode !== 'cost') this.countCost();
+    await this.pollWindow({ force, since });
+    this.emit(why || 'poll');
+    if (!asks.length) return;
+    await Promise.all(asks);
+    this.emit(why || 'poll');
+  }
+
+  /** The window's reading: the cost of the transcripts, or the usage endpoint asked with ~/.claude's login, shared. */
+  async pollWindow({ force = true, since } = {}) {
+    if (this.mode === 'cost') {
+      try { this.cost = this.meter.computeCostStats(); this.fetchedAt = Date.now(); this.error = null; } catch (_) { this.error = 'cost-scan'; }
+      this.polledAt = this.now();
+      if (this.retryTimer) { clearInterval(this.retryTimer); this.retryTimer = null; }
+      return;
+    }
+    const asked = this.askShared(this, '', { force, since });
+    if (asked) await asked;
+    const stopRetry = () => { if (this.retryTimer) { clearInterval(this.retryTimer); this.retryTimer = null; } };
+    if (this.limits && !this.error) stopRetry();
+    else if (this.error === 'rate-limited' || Date.now() < this.backoffUntil) {
+      // never fast-retry: the endpoint has said to slow down, to every window
+      stopRetry();
+    } else if (!this.limits && !this.retryTimer) {
+      // Nothing cached yet: retry fast until the first success. Credential errors are included; they are cheap
+      // (no request is made) and this covers a login that rewrites the credentials file moments after startup.
+      this.retryTimer = unref(setInterval(() => this.poll(undefined, { folders: false, force: false }), POLL_RETRY_MS));
+    }
+  }
+
+  /**
+   * Whether a Claude session started now would have something to authenticate with, on the backend it would get: the
+   * window's, or the one given. 'apiKey': the Anthropic API key Connect Claude keeps (~/.config/agentic-works/anthropic-key).
+   * 'api', API / Bedrock: AWS credentials only. With none given, on the subscription: an exported key, else the login.
+   */
+  canRun(backend) {
+    if (backend === 'apiKey') return !!readSecretFile(anthropicKeyFile());
+    if ((backend || this.backend()) === 'api') return this.meter.awsCredentialsPresent();
+    return !!(process.env.ANTHROPIC_API_KEY || this.meter.readCredentials());
+  }
+
+  /**
+   * The login in a Claude Code folder, or null: ~/.claude's (none given) as the window's meter reads it, another
+   * folder's as its own meter does, from its .credentials.json, else on macOS its own Keychain item (a reading kept a few
+   * seconds: meter.js). Read to tell whether one is there, and to ask the usage endpoint; never shown or passed on.
+   */
+  credentialsOf(claudeDir) { return (folderKey(claudeDir) ? this.readingOf(claudeDir).meter : this.meter).readCredentials(); }
+
+  /** Whether the sign-in waiting now is the one of `claudeDir` (none given: ~/.claude). */
+  signingIn(claudeDir) { return !!this.signIn && this.signIn.dir === folderKey(claudeDir); }
+
+  /**
+   * Resolves true once a login is there, in `claudeDir` (none given: ~/.claude), false when the wait runs out. Polled; the
+   * credentials file may not exist yet. While that folder's login runs in a terminal, this is that login's wait (see
+   * watchSignIn).
+   */
+  waitForLogin({ claudeDir, timeoutMs = LOGIN_WAIT_MS, intervalMs = this.loginPollMs } = {}) {
+    if (this.signingIn(claudeDir)) return this.signIn.done;
+    return new Promise((resolve) => {
+      if (this.credentialsOf(claudeDir)) { resolve(true); return; }
+      const t0 = Date.now();
+      const timer = unref(setInterval(() => {
+        if (this.credentialsOf(claudeDir)) { clearInterval(timer); resolve(true); }
+        else if (Date.now() - t0 >= timeoutMs) { clearInterval(timer); resolve(false); }
+      }, intervalMs));
+    });
+  }
+
+  /** The login in `claudeDir` now (none given: ~/.claude), to tell a new one by. Kept in memory for the comparison, never shown. */
+  loginStamp(claudeDir) { const c = this.credentialsOf(claudeDir); return c ? JSON.stringify(c) : ''; }
+
+  /**
+   * Wait for the login running in `terminal`, into `claudeDir` (none given: ~/.claude), as the one login, until a login
+   * is there that was not there when it began, until the terminal is closed (on Windows it closes as the program ends),
+   * or until the wait runs out. The credentials of an old login may still be there, so their being there is not enough.
+   * Resolves true when a new login is there.
+   */
+  watchSignIn(terminal, claudeDir) {
+    const was = this.loginStamp(claudeDir), t0 = Date.now();
+    const landed = () => { const now = this.loginStamp(claudeDir); return !!now && now !== was; };
+    let finish, over = false;
+    const s = { terminal, dir: folderKey(claudeDir), done: new Promise((resolve) => { finish = resolve; }) };
+    s.end = (ok) => {
+      if (over) return;
+      over = true; clearInterval(timer); closed.dispose();
+      if (this.signIn === s) this.signIn = null;
+      finish(ok);
+      // a login landed in a folder a tab is on: its reading, asked now (~/.claude's is the window's poll's, as its file changes)
+      if (ok) this.signedIn(claudeDir);
+    };
+    const timer = unref(setInterval(() => { if (landed()) s.end(true); else if (Date.now() - t0 >= LOGIN_WAIT_MS) s.end(false); }, this.loginPollMs));
+    const closed = vscode.window.onDidCloseTerminal((t) => { if (t === terminal) s.end(landed()); });   // a last look, for a login made as it closed
+    this.signIn = s;
+    return s.done;
+  }
+
+  /**
+   * The claude to log in with: the one the tabs run (agents.claude.executable, else the SDK's own, else the Claude Code
+   * extension's), else one on PATH. '' when there is none.
+   */
+  loginProgram() {
+    let p = null;
+    try { p = this.claudeProgram(); } catch (_) { /* none to be had */ }
+    p = p || { path: '', from: 'none' };
+    return p.path || (p.from === 'sdk' ? sdkClaude() : '') || onPath('claude');
+  }
+
+  /**
+   * Log in to the subscription, with Claude Code's own sign-in run in a terminal: in `claudeDir`, a sign-in profile's
+   * folder of its own, else in ~/.claude. One at a time: pressed again while one waits, its terminal is brought back.
+   * Returns true when a sign-in was opened, false when none was.
+   */
+  async login({ claudeDir, email } = {}) {
+    if (this.signIn) {
+      this.signIn.terminal.show();
+      vscode.window.showInformationMessage('Perch: a Claude login is already waiting for you, in the Claude login terminal.');
+      return false;
+    }
+    // Preferred: the CLI's own sign-in, `claude auth login`, in a terminal. The Claude Code panel is no way in: revealing
+    // it shows the session already running there, which keeps the backend it started on and never offers a login page,
+    // and a panel started under env.CLAUDE_CODE_USE_BEDROCK=1 in settings.json is on Bedrock and does not count as logged out.
+    // That settings value is applied over the process environment, so it is overridden with --settings (Vertex's too),
+    // and in the run's environment. A folder of its own is Claude Code's folder for the run (CLAUDE_CONFIG_DIR), so the
+    // login lands there and ~/.claude is left as it is: given as the profile's process is given it, to the letter, as on
+    // macOS the login's Keychain item is named from that string (meter.keychainService). What a sign-in's process runs
+    // without (SIGN_IN_REMOVES, R34) is taken out too (signInEnv). The typed line carries that environment itself
+    // (terminalRun), as the shell's startup files, or a tmux server they attach to, could otherwise put CLAUDE_CONFIG_DIR
+    // back and sign another folder in, ~/.claude's main login included (R79); the terminal's own environment says the same
+    const own = folderKey(claudeDir);
+    const program = this.loginProgram();
+    if (program) {
+      const run = terminalRun(program, ['--settings', SIGN_IN_SETTINGS, 'auth', 'login'].concat(email ? ['--email', email] : []), process.platform, signInEnv(claudeDir));
+      const terminal = vscode.window.createTerminal(Object.assign({ name: 'Claude login' }, run.options));
+      terminal.show();
+      if (run.text) terminal.sendText(run.text);
+      this.watchSignIn(terminal, claudeDir);
+      return true;
+    }
+    // a folder of its own has no other way in: the Claude Code panel signs ~/.claude in
+    if (own) {
+      vscode.window.showErrorMessage('Perch: found no claude program to sign in with, here or on PATH. Set agents.claude.executable to a claude program, then sign in.');
+      return false;
+    }
+    // No program to run: the panel is the last resort. It shows its login page only when it starts logged out on the subscription.
+    if (vscode.extensions.getExtension('anthropic.claude-code')) {
+      for (const cmd of ['claude-vscode.editor.openLast', 'claude-vscode.sidebar.open']) {
+        try { await vscode.commands.executeCommand(cmd); return true; } catch (_) { /* try the next */ }
+      }
+    }
+    vscode.window.showErrorMessage('Perch: found no claude program to log in with, here or on PATH. Install the Claude Code extension, or set agents.claude.executable to a claude program, then log in.');
+    return false;
+  }
+
+  /**
+   * How to sign a sign-in's folder of its own out (Remove, note 205): Claude Code's own `auth logout`, by the program a
+   * sign-in runs (loginProgram), in a sign-in terminal's environment (signInEnv), Bedrock and Vertex off so that its
+   * login is revoked as well as forgotten, and with the keys and token the profile's process runs without blanked
+   * (SIGN_IN_CLEARS), as that process has them. `{ argv, env }`, env whole, for a run without a shell; null when there is
+   * no program. ~/.claude is signed in and out by its own Sign In only, and a folder that is a link is never signed out
+   * through it (R58): asked for either, this throws.
+   */
+  logoutRun(claudeDir) {
+    if (!folderKey(claudeDir)) throw new Error('~/.claude is never signed out here.');
+    let link = false;
+    try { link = fs.lstatSync(claudeDir).isSymbolicLink(); } catch (_) { /* nothing there */ }
+    if (link) throw new Error(`${claudeDir} is a link: it is never signed out through it.`);
+    const program = this.loginProgram();
+    if (!program) return null;
+    const env = Object.assign({}, process.env);
+    for (const [k, v] of Object.entries(signInEnv(claudeDir))) { if (v === null) delete env[k]; else env[k] = v; }
+    for (const k of SIGN_IN_CLEARS) env[k] = '';
+    return { argv: [program, '--settings', SIGN_IN_SETTINGS, 'auth', 'logout'], env };
+  }
+
+  /** The sign-in waiting in `claudeDir`, a folder of its own, if one is (Remove): over without a login, its terminal closed. */
+  endSignIn(claudeDir) {
+    if (!folderKey(claudeDir) || !this.signingIn(claudeDir)) return;
+    const s = this.signIn;
+    s.end(false);
+    try { s.terminal.dispose(); } catch (_) { /* closed already */ }
+  }
+
+  dispose() {
+    this.disposed = true;              // a reading that comes after is told to no one
+    clearInterval(this.pollTimer); clearInterval(this.retryTimer); clearTimeout(this.credDebounce); clearTimeout(this.shareDebounce);
+    if (this.credWatcher) this.credWatcher.close();
+    if (this.shareWatcher) this.shareWatcher.close();
+    if (this.signIn) this.signIn.end(false);
+    for (const d of this.disposables) d.dispose();
+  }
+}
+
+module.exports = { MeterHost };

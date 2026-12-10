@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#424242" stroke-width="1.5" stroke-linejoin="round">
+  <!-- the Activity Bar's two chevrons (jay-icon.svg), for a ticket tab in a light theme: a tab's icon isn't recoloured for the theme -->
+  <path d="M20.5 3.5v12l-4-4v-4h-4l-4-4z"/>
+  <path d="M14.5 9.5v12l-4-4v-4h-4l-4-4z"/>
+</svg>

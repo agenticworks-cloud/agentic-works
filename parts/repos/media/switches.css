@@ -1,0 +1,44 @@
+/* The switches of a workspace or a copy (note 108): a table, in the theme's colours. */
+.switches h1 { font-size: 1.3em; font-weight: 600; margin: 16px 0 8px; overflow-wrap: anywhere; }
+.switches p { margin: 4px 0; overflow-wrap: anywhere; }
+.switches .dim { color: var(--vscode-descriptionForeground); }
+.switches .broken { margin: 12px 0; padding: 6px 8px; border-left: 3px solid var(--vscode-inputValidation-warningBorder, var(--vscode-editorWarning-foreground));
+  background: var(--vscode-inputValidation-warningBackground, transparent); }
+.switches .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+.switches table { border-collapse: collapse; margin-top: 16px; min-width: 24em; }
+.switches th, .switches td { text-align: left; padding: 5px 16px 5px 6px; vertical-align: middle; }
+.switches thead th { font-weight: 600; border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+.switches tbody th { font-weight: normal; }
+.switches tr.all th { font-weight: 600; }
+.switches tr.all td, .switches tr.all th { border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+.switches tr.note td { padding-top: 0; padding-bottom: 6px; color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+
+/* a switch: on, off, or neither (the rows differ), drawn as a knob half way */
+.switches .sw { position: relative; width: 34px; height: 18px; padding: 0; border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--vscode-checkbox-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.6)));
+  background: var(--vscode-checkbox-background, transparent); }
+.switches .sw .knob { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--vscode-descriptionForeground);
+  transition: left 0.1s; }
+.switches .sw.on { background: var(--vscode-button-background); border-color: var(--vscode-button-background); }
+.switches .sw.on .knob { left: 18px; background: var(--vscode-button-foreground); }
+.switches .sw.mixed { border-style: dashed; background: var(--vscode-inputOption-activeBackground, transparent); }
+.switches .sw.mixed .knob { left: 10px; background: var(--vscode-foreground); }
+.switches .sw:focus-visible, .switches .retry:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.switches .retry { font: inherit; padding: 4px 12px; border: 0; border-radius: 2px; cursor: pointer;
+  color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.switches .retry:hover { background: var(--vscode-button-hoverBackground); }
+
+/* a copy's rows say where each value comes from; the line that links the central tab ends the page */
+.switches .from { white-space: nowrap; }
+.switches .central { margin-top: 18px; }
+.switches .central a { color: var(--vscode-textLink-foreground); }
+.switches .central a:hover { color: var(--vscode-textLink-activeForeground); }
+.switches .back { font: inherit; padding: 1px 8px; margin-left: 6px; border: 1px solid var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.5)); border-radius: 2px; cursor: pointer;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); background: var(--vscode-button-secondaryBackground, transparent); }
+.switches .back:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.2)); }
+.switches .back:focus-visible, .switches .central a:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+
+/* the codebase search section of a workspace's tab */
+.switches.search h2 { font-size: 1.1em; font-weight: 600; margin: 22px 0 8px; }
+.switches .searchrow { display: flex; align-items: center; gap: 12px; margin: 8px 0; }

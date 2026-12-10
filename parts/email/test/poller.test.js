@@ -1,0 +1,123 @@
+'use strict';
+const test = require('node:test'); const assert = require('node:assert');
+const { createPoller, UNFOCUSED_FACTOR, BACKOFF_START_MS, BACKOFF_MAX_MS, THROTTLE_NOTE } = require('../src/poller');
+const { GraphError, GraphTimeout, Offline, TokenTimeout } = require('../src/graph');
+
+/** Timers the test fires by hand: `delays` records what was asked for, `fire()` runs the pending one. */
+function fakeTimers() {
+  const t = { delays: [], pending: null, set(fn, ms) { t.delays.push(ms); t.pending = fn; return ms; }, clear() { t.pending = null; }, async fire() { const f = t.pending; t.pending = null; await f(); } };
+  return t;
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('constants', () => { assert.deepStrictEqual([UNFOCUSED_FACTOR, BACKOFF_START_MS, BACKOFF_MAX_MS], [4, 5000, 300000]); });
+
+test('focused interval', async () => {
+  const timers = fakeTimers(); let runs = 0;
+  const p = createPoller({ run: async () => { runs++; }, everyMs: 5000, isFocused: () => true, timers });
+  p.start(); await settle();
+  assert.strictEqual(runs, 1, 'start runs at once');
+  assert.deepStrictEqual(timers.delays, [5000]);
+  await timers.fire(); await settle();
+  assert.strictEqual(runs, 2);
+  p.stop();
+  assert.strictEqual(timers.pending, null);
+});
+
+test('unfocused interval is 4x', async () => {
+  const timers = fakeTimers();
+  const p = createPoller({ run: async () => {}, everyMs: 5000, isFocused: () => false, timers });
+  p.start(); await settle();
+  assert.deepStrictEqual(timers.delays, [20000]);
+  p.stop();
+});
+
+test('no overlap', async () => {
+  const timers = fakeTimers(); let runs = 0, release;
+  const p = createPoller({ run: () => { runs++; return new Promise((r) => { release = r; }); }, everyMs: 5000, isFocused: () => true, timers });
+  p.start(); await settle();
+  p.kick(); p.kick(); await settle();
+  assert.strictEqual(runs, 1);
+  release(); await settle();
+  assert.deepStrictEqual(timers.delays, [5000]);
+  p.kick(); await settle();
+  assert.strictEqual(runs, 2, 'kick between runs runs now');
+  p.stop();
+});
+
+test('429 waits retry-after then resets', async () => {
+  const timers = fakeTimers(); const notes = []; let n = 0;
+  const p = createPoller({ run: async () => { if (n++ === 0) throw new GraphError(429, 'TooManyRequests', 'slow', 7000); }, everyMs: 5000, isFocused: () => true, onThrottle: (x) => notes.push(x), timers });
+  p.start(); await settle();
+  assert.deepStrictEqual(timers.delays, [7000]);
+  await timers.fire(); await settle();
+  assert.deepStrictEqual(timers.delays, [7000, 5000]);
+  assert.deepStrictEqual(notes, ['retrying', null]);
+  p.stop();
+});
+
+test('503 without retry-after backs off exponentially', async () => {
+  const timers = fakeTimers();
+  const p = createPoller({ run: async () => { throw new GraphError(503, null, 'busy', null); }, everyMs: 5000, isFocused: () => true, timers });
+  p.start(); await settle();
+  for (let i = 0; i < 8; i++) { await timers.fire(); await settle(); }
+  assert.deepStrictEqual(timers.delays, [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000, 300000]);
+  p.stop();
+});
+
+test('other errors keep the normal interval', async () => {
+  const timers = fakeTimers(); const errs = [];
+  const p = createPoller({ run: async () => { throw new Error('boom'); }, everyMs: 5000, isFocused: () => true, onError: (e) => errs.push(e.message), timers });
+  p.start(); await settle();
+  assert.deepStrictEqual(timers.delays, [5000]);
+  assert.deepStrictEqual(errs, ['boom']);
+  p.stop();
+});
+
+test('stopped poller does not reschedule after its run ends', async () => {
+  const timers = fakeTimers(); let release;
+  const p = createPoller({ run: () => new Promise((r) => { release = r; }), everyMs: 5000, isFocused: () => true, timers });
+  p.start(); await settle();
+  p.stop(); release(); await settle();
+  assert.deepStrictEqual(timers.delays, []);
+});
+
+test('offline backs off as a 429 does and says so once', async () => {
+  const timers = fakeTimers(); const notes = [];
+  const p = createPoller({ run: async () => { throw new Offline(); }, everyMs: 5000, isFocused: () => true, onThrottle: (x) => notes.push(x), timers });
+  p.start(); await settle();
+  await timers.fire(); await settle();
+  assert.deepStrictEqual(timers.delays, [5000, 10000]);
+  assert.deepStrictEqual(notes, [THROTTLE_NOTE], 'told once, not on every failed run');
+  p.stop();
+});
+
+test('a timeout backs off and calls onThrottle, a token that never came in time too', async () => {
+  for (const make of [() => new GraphTimeout(), () => new TokenTimeout()]) {
+    const timers = fakeTimers(); const notes = [];
+    const p = createPoller({ run: async () => { throw make(); }, everyMs: 5000, isFocused: () => true, onThrottle: (x) => notes.push(x), timers });
+    p.start(); await settle();
+    assert.deepStrictEqual(timers.delays, [5000]);
+    assert.deepStrictEqual(notes, ['retrying']);
+    p.stop();
+  }
+});
+
+test('any 5xx backs off and honours Retry-After; a 4xx other than 429 does not', async () => {
+  for (const status of [500, 502, 504]) {
+    const timers = fakeTimers(); const notes = [];
+    const p = createPoller({ run: async () => { throw new GraphError(status, null, 'down', status === 502 ? 9000 : null); }, everyMs: 5000, isFocused: () => true, onThrottle: (x) => notes.push(x), timers });
+    p.start(); await settle();
+    assert.deepStrictEqual(timers.delays, [status === 502 ? 9000 : 5000], 'status ' + status);
+    assert.deepStrictEqual(notes, ['retrying']);
+    p.stop();
+  }
+  const timers = fakeTimers(); const notes = []; const errs = [];
+  const p = createPoller({ run: async () => { throw new GraphError(403, 'Forbidden', 'no', null); }, everyMs: 5000, isFocused: () => true, onThrottle: (x) => notes.push(x), onError: (e) => errs.push(e.status), timers });
+  p.start(); await settle();
+  assert.deepStrictEqual(timers.delays, [5000]);
+  assert.deepStrictEqual([notes, errs], [[], [403]]);
+  p.stop();
+});
+
+test('the note says retrying and never names Teams', () => { assert.strictEqual(THROTTLE_NOTE, 'retrying'); });

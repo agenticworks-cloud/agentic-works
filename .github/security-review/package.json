@@ -1,0 +1,6 @@
+{
+  "name": "security-review",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": { "@anthropic-ai/sdk": "1.17.0" }
+}

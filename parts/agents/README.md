@@ -1,0 +1,1453 @@
+# perch
+
+Claude Code and Codex as tabs in VS Code, in the editor area or the sidebar.
+Any number of sessions, each on a profile of its own, with usage built in;
+a tab can change vendor in the middle of a task.
+
+- **Continue in the other vendor, or another model** — the footer's list hands the conversation to a Codex or Claude profile as text, a model and effort picked from its menu ([switching](#switching-between-claude-and-codex-in-a-tab)).
+- **A profile per tab** — named ways to connect, picked in the footer: Claude sign-ins (each with a login of its own), an API key, Bedrock or an LLM gateway for Claude; ChatGPT, an API key or Bedrock for Codex ([profiles](#profiles-in-the-footer)).
+- **Codebase search by meaning** — a keyword index per repository, one search service per machine and a `codebase_search` tool for both agents that searches across your repositories, keywords at once and MiniLM once installed, switched per workspace and per repository ([codebase search](#codebase-search)).
+- **Usage in the footer** — the plan's windows or the cost, a panel with the detail, the session's threads and sub-agents, and each turn's tokens under its answer ([usage](#usage-in-the-footer)).
+- **Permissions as the vendor has them** — Claude's modes and Codex's sandbox and approval policy, per tab, with the prompts answered in the tab ([permissions](#permissions)).
+
+[![The working layout: the Explorer, files in the middle, a locked group of Perch tabs on the right, the terminal below](docs/notes/901-window.png)](docs/notes/901-setup.md#3b-the-window-annotated)
+
+## Why: the vendors' own agents, so their caching
+
+perch runs the **Claude Code CLI** and the **Codex CLI** themselves, one
+process per tab, through the vendors' own SDKs. It is a shell around
+them, not an agent of its own. That is the whole design, and the reason
+is tokens.
+
+### The principle
+
+An agent's token use is a function of prompt caching, and prompt caching
+is a function of a byte-identical prompt prefix.
+
+An agent sends the whole conversation to the model at every step of a
+turn: system prompt, tool definitions, every message and tool result so
+far, then the new step. What keeps that affordable is prompt caching: the
+part of a call's prefix that matches a recent call is billed at a tenth of
+the input rate (writing the cache costs a quarter more). On a 100k-token
+conversation a cached step bills the equivalent of about 10k input
+tokens; a cold one about 125k. A cache hit needs the prefix byte-identical
+from step to step, and only the program that lays out the prompt can
+guarantee that. Claude Code and Codex do. A harness that replaces them
+with its own loop and its own prompt gets its own caching, its own
+compaction, and API billing instead of your subscription.
+
+The cache itself is the provider's. On the vendors' own APIs it is the
+reference. On Amazon Bedrock, which hosts the models rather than proxying
+the vendors, both vendors' caching works as their own does (measured for
+Codex on Bedrock: every turn after the first read its whole prefix from
+the cache), with a lag on the newest options (the hour-long Claude cache
+only on some models, no 5m/1h breakdown). Behind a proxy such as an LLM
+gateway, whether the markers survive depends on the route; perch shows
+what came back, and [note 103](docs/notes/101-purpose-and-rationale.md#n103) says what was measured.
+
+```
+PERCH TAB   (the vendor's agent lays out the prompt; perch never touches it)
+
+  turn 1   [system · tools · conversation so far] [new message]  → cache written
+  turn 2   [same bytes, unchanged ................] [new message]  → cache hit, 0.1×
+  turn 3   [same bytes, unchanged ................] [new message]  → cache hit, 0.1×
+
+A WELL-BUILT HARNESS   (Cursor, measured on the same model and provider)
+
+  turn 1   [system · tools · conversation so far] [new message]  → cache written
+  turn 2   [same bytes, unchanged ................] [new message]  → cache hit, 0.1×   (~96 % read back)
+  turn 3   [same bytes, unchanged ................] [new message]  → cache hit, 0.1×
+
+A HARNESS THAT RE-RENDERS CONTEXT NEAR THE FRONT   (Continue, as its source lays it out)
+
+  turn 1   [system · editor state A · @context · history] [message]  → cache written
+  turn 2   [system · editor state B · @context' · history] [message] → prefix changed: cache miss, 1×
+```
+
+So the cache is not what separates a shell from a harness: a harness that
+keeps its prefix stable caches as well as the terminal does. What perch
+guarantees is narrower: it adds nothing that could bust the vendor's
+cache, and it keeps the vendor's billing. The rest of the difference is
+the billing path (a subscription applies only to the vendor's own agent;
+a harness is API billing by construction) and the agent itself (prompt,
+tools, compaction, permissions, tool-call style).
+
+### Where the difference comes from
+
+1. **Prompt assembly.** A harness runs its own agent loop over the
+   vendor's model and writes the editor's state into the prompt (the open
+   file, the selection, @-mentioned files, the workspace tree). Where that
+   lands decides the cache: near the front, where it changes between
+   turns, it invalidates everything after it (Continue's context
+   providers, as its source lays them out); behind a stable prefix, it
+   costs nothing (Cursor, measured). perch never builds a request. The
+   prompt an agent sends from a perch tab is the one it would send from a
+   terminal, so a tab's cache hits are the terminal's cache hits, and a
+   tab costs what a terminal session costs. IDE context in perch is
+   appended to the message, at the end, where it changes nothing that
+   came before.
+
+2. **Compaction and sub-agents.** A harness that keeps one growing chat
+   buffer re-sends every raw tool output on every turn until the window
+   is full. The vendors' agents compact on their own judgement, keep
+   `CLAUDE.md`, memory, skills, hooks, and MCP servers in play, and
+   (Claude Code especially) run searches and other side work in
+   sub-agents whose transcripts never enter the main conversation. A
+   perch tab inherits all of that unchanged, because it is that agent.
+
+3. **Sessions across reloads.** perch keeps no transcript of its own. A
+   tab remembers the agent's session id and, after a window reload or a
+   move to another profile, resumes that session from the agent's own record
+   (`~/.claude/projects/`, `~/.codex/sessions/`), so the prompt prefix is
+   the same bytes as before. Within the cache's life (an hour on a
+   subscription, five minutes on the API) the earlier turns are still
+   cached; beyond it, the next turn re-warms the same prefix once, rather
+   than a reconstructed one. The sessions list, names, transcripts, and
+   usage gauges are all read from those files and ask nothing of a model.
+   A Claude session that has entered a worktree is found where Claude
+   Code moved its record: the worktree's own folder under
+   `~/.claude/projects/`.
+
+### Side by side
+
+| | perch | Cursor | Continue |
+| --- | --- | --- | --- |
+| Agent | the vendor's own: Claude Code, Codex, through their SDKs | Cursor's own loop and middleware, in a forked editor | Continue's own harness, in an extension |
+| Prompt | laid out by the vendor's agent; perch adds nothing | Cursor's own, closed source; its prefix stays stable in practice | rebuilt each turn from @-context providers |
+| Cache behaviour | the terminal's: a stable prefix, hits turn after turn | the same: ~96 % of each turn read back on turns 2+, measured (Claude Code 95 %) | dynamic context in the prefix breaks the match (from its source; not measured) |
+| Cost basis | your existing subscriptions and logins; an API key, Bedrock or a gateway on a profile that uses one | Cursor's plans and request credits, or an API key | your own API key |
+| Compaction, memory, MCP | the vendor's: `CLAUDE.md`, hooks, skills, MCP, sub-agents | Cursor's own indexing and context filters | Continue's client-side providers |
+| Cost of a long session | that of a terminal session | about 10 % more than Claude Code on the same model and provider (twice the tool calls, at cached rates), on Cursor's plans rather than your subscription | not measured; its prefix re-rendering says more than a terminal session |
+
+The Cursor figures are one controlled measurement (Claude Code and Cursor
+on Opus 5.5 through Bedrock, the same prompts, one price basis,
+2026-10-06); an earlier version of this page said "several times a
+terminal session" on no source, and a public 5.5× figure turns out to be
+one run on mixed models with no cache analysis. What perch can show is
+that a tab's cache reads and costs are a terminal's, turn by turn, in its
+own footer. The full reasoning, with what has and has not been verified,
+is in the design notes, [102](docs/notes/101-purpose-and-rationale.md#n102) and
+[103](docs/notes/101-purpose-and-rationale.md#n103).
+
+| Tab kind | Agent | How it runs | Auth |
+| --- | --- | --- | --- |
+| Claude | Claude Code | `@anthropic-ai/claude-agent-sdk`, streaming input, `canUseTool` for permission prompts | your existing `claude` login |
+| Codex | Codex | `@openai/codex-sdk`, one `codex exec` per turn on one thread | your existing `codex` login |
+
+Installed from the marketplace, perch runs the `claude` and `codex`
+programs that come with the **Claude Code** and **ChatGPT** extensions,
+so those two must be installed as well.
+
+## Where tabs live
+
+`agents.newTabs` decides where a new tab opens.
+
+**`editor`** (the default): each session is a native editor tab, like a
+file. The tab row is the first line: there is no container icon row and no
+view title above it, because those belong to VS Code's sidebars and an
+extension cannot remove them. Tabs carry their profile's icon, can be
+dragged, split, and reordered, and open beside your editor. The **+** in
+the editor title bar opens the list of your profiles, to start a new one on
+one of them ([Tabs](#tabs)). The icon is a company's mark
+(`icons.claude`) on the company's profile, and on another its way's,
+Claude's own, Codex's or the cube, or one picked for it
+([profiles](#profiles-in-the-footer)), as is its badge in the sidebar's tab
+strip, and a switch in its footer shows at once. A working tab's icon turns
+into VS Code's spinner until the turn ends and the tasks Claude Code runs
+for it in the background, subagents and commands, are done; a tab showing a
+company's mark shows that mark being drawn instead, when the company file
+has a drawing of it (`icons.working`). A tab showing Claude's own shows
+Claude's splash breathing, each ray pulling in and out at its own time
+while the whole splash fades to a quarter and back, made from the installed
+Claude Code's icon (`src/splashIcon.js`). A tab showing Codex's shows the
+Codex extension's knot drawn: over a faint copy of the knot, one triangle a
+side at a time, each side's two lines together, then the other, then a
+fade, made from the installed Codex extension's knots (`src/knotIcon.js`).
+Without the extension, or when its icon isn't a splash of rays or a knot,
+the tab spins. A tab showing the cube shows it turning, its lines pulsing
+orange. The working line above the message box starts with the same moving
+icon in place of its spinner, or, in the sidebar, which has no editor tab
+to keep in step with, the drawing itself: the company's for a tab showing
+its mark, the knot's for one showing Codex's. Between turns, while only
+those tasks run, the line says what runs in the background, in grey, with a
+slower spinner of its own. A tab waiting on a permission prompt or a
+question while hidden starts with `●`. A prompt Claude Code takes back, its
+turn stopped while the prompt was open, no longer counts as waiting.
+Closing the editor tab closes the session.
+
+**`sidebar`**: sessions are tabs inside the AI view, under the Perch
+icon in the activity bar.
+
+With no tab of its own, the Perch view lists the past sessions of the
+workspace folder, Claude's and Codex's together, newest first, under the
+two buttons that start a new tab. Type to search: switching to the view
+puts the focus in the search box. Click a session to open it, or to go
+to the tab already open on it. On hover, the ✎ on a row
+renames the session, open or not. The ⑂ on a Claude row forks it: a
+copy of the whole conversation opens in a new tab,
+named "… (fork)", with the settings of the tab open on the original, and
+the original is left as it is. Codex rows have none: Codex forks only in
+its own terminal (`codex fork`).
+
+Tabs across the top of the list show the folder's other parts, each with
+its count. The search box searches the tab showing, and picking a tab
+puts the focus in it:
+
+- **Skills**: the skills Claude Code loads here: the folder's own
+  (`.claude/skills`), yours (`~/.claude/skills`), those synced from
+  claude.ai, and each enabled plugin's. A skill whose folder holds more
+  than its `SKILL.md` opens, with ▸, onto its files. With Agentic Works
+  and a company file that lists skills, the company's come first, each
+  with a switch, and All on and All off: on is copied for Claude Code and
+  Codex at once, off removed; a chat sees it from its next start. A
+  company file whose MCP server is its skill catalog gets one row above
+  them, "<company>'s skill catalog", with one switch: on, Agentic Works
+  registers that server for Claude (Connect your tools opens when it has
+  no token yet); off, it takes it out, the token kept.
+- **Rules**: the rules the topic of the tab in front is picked by (see
+  below), the one that wins first: the tab's own, the company's, then
+  Agentic Works' own. Hover for the rule and its word limit. Click to open
+  the tab's rule file, to edit, the company file at its `topic` entry, or
+  Agentic Works' question, read-only.
+- **MCP**: the MCP servers of this folder's `.mcp.json`, of your
+  `~/.claude.json` (for this folder and everywhere), of enabled plugins,
+  and of Codex's `config.toml`, each with what it runs or where it is,
+  never its environment or headers. With a Claude tab running, each of
+  its servers also says how it is: connected, failed, needs-auth.
+- **Agents** and **Commands**: the folder's, yours and plugins' sub-agent
+  definitions (`.claude/agents`) and slash commands (`.claude/commands`).
+
+Each row says where it comes from; hover for what it is and its file;
+click to open the file, at its entry where the file can say. The tab you
+chose is kept.
+
+Both can be used at once. `Agents: Move Tab to the Editor Area` and
+`Agents: Move Tab to the Sidebar` move the active tab; the session, its
+agent, and its transcript are untouched. There are `Move All` versions of
+both. Tabs saved before this setting existed follow it on the next reload.
+
+An editor group that holds only Perch tabs is locked, the way a terminal's
+is, so a file opened from the Explorer goes to the group beside it and not
+in among the sessions. When the last Perch tab leaves a group that still
+has other tabs, Perch takes the lock off again, so files open there as
+anywhere else (VS Code 1.92 or later). `agents.lockGroup` turns both off.
+
+After a window reload VS Code brings the editor tabs back where they were,
+and each resumes its session.
+
+## Tabs
+
+Press **+** to open the list of profiles, headed *New tab on*: in the editor
+title bar, or in the sidebar view's tab bar, or click the sidebar's
+**＋ New tab ▾** link. Every profile of both vendors is a row, with its mark
+and its way in grey. Click one to open a tab on it, or **›** to pick one of
+its models, and that model's **›** to pick an effort. In the sidebar, with no
+room beside the list, **›** opens the next list in its place, with **‹** at
+its top to go back; the footer's list does the same. **＋ Add your own…**
+comes last, and opens a tab on the new profile once it connects. (From the
+Command Palette with no Perch tab in front, it is a quick pick of Claude and
+Codex.)
+Under each answer, the line of time, tokens and cost ends with **⑂** (Claude
+tabs), which copies the conversation up to that answer into a new tab, named
+*name (fork)*, and **⧉**, which copies the answer in Markdown. The design is
+[note 208](docs/notes/208-new-tabs-fork-and-copy.md).
+
+Each tab is its own session
+with its own agent process, context, mode, draft, and transcript. Open as
+many as you like of either kind. When a gateway file exists (see
+[Logins](#logins)), a Claude tab can be put on an **LLM gateway**: a
+tab whose Claude Code reaches an Anthropic-compatible endpoint of your
+own, such as a company's LLM proxy, while the other tabs stay on your
+login. Paste an image into the message box to
+attach it: up to eight to a message, each scaled down to at most 1568 px
+on its long side, the most the API keeps as is. A tab is titled from its first message,
+or by you (see below).
+While a session works, the foot of its transcript says what it is doing
+and for how long, with the tab's topic between, in muted yellow: a few words a small
+model picks, in the background, from each message of six words or more you
+send, and from a shorter reply (*ok*, *do B*) with the agent's last answer
+before it (*Running Agent… · secret check in tool output · 3m 59s*). Between
+turns the topic is at the end of the transcript: first in the turn's summary
+line when that is the last thing in it (*secret check in tool output · done ·
+72.1s · …*), else on a line of its own under the last thing, right-aligned,
+as in a tab brought back after a window reload, which shows no summary
+lines. A Claude tab asks Haiku, on the tab's own profile. Where Claude Code
+says that profile won't serve Haiku (a gateway without it, or Bedrock with
+it not turned on), the tab asks its own model instead, and so does every
+tab on that profile until the window reloads; the output channel says so
+once. A Codex tab asks a small GPT model, on its own profile too (on
+Bedrock, the tab's own model). Neither question is kept as a session, so
+Sessions doesn't list it. The topic is kept with the tab, and a message
+that goes on with it leaves it as it is. A label the model puts before the
+topic (*New topic:*) is left out, and an answer that explains itself first
+is read from its last line. Each answer, taken or not, is a line in the
+Agents output channel.
+Click the topic to change it where it is: Enter saves it, Escape leaves it,
+and a click elsewhere saves it; nothing in it clears it, for the next
+message to name. The line goes on around the box without drawing it again,
+and a turn starting or ending takes it, as typed, where the topic goes.
+`Agents: Topic…`, also in the tab's menu, asks in VS Code's input box.
+How the topic is picked can be changed. A company file's `topic` adds a
+rule and a word limit (see Agentic Works' README). A tab can have its own
+too: tell it, as in *when picking the topic, name the session a handoff
+note came from* or *topics of up to eight words*. Its agent saves the rule
+with Agentic Works' `agentic-works-topic` skill, in
+`~/.config/agentic-works/topic-rules/<tab id>.md`, named to the agent's
+process as `AGENTIC_WORKS_TOPIC_RULE`. A new rule replaces the old one,
+and asking the tab to drop it removes it. Both rules go after Agentic
+Works' own question, the tab's last, and where they disagree the later
+one wins. A limit is 2 to 12 words; with none, the topic is 2 to 4 words.
+Neither rule can change the answer's form: the same topic, or a new one.
+A rule applies from the next message the topic is asked about, and closing
+the tab removes its rule.
+A dot on a tab means it is working; a red dot means it is waiting on a
+permission prompt. Middle-click or × closes a tab and stops its agent.
+
+Claude's and Codex's tab icons are the vendors' own, read at runtime from
+the Claude Code and ChatGPT extensions if they are installed. perch ships
+no logos: the cube is a drawing of its own. It uses each extension's
+glyph, tinted as the vendor tints it on its own tabs: Claude's spark in
+orange, the ChatGPT blossom in the theme's text colour.
+Without a glyph it uses the marketplace image, and without the extension
+a letter, C or X.
+
+Answers are drawn as Markdown: headings, lists, tables, code, links. A
+link to a file opens it in the editor, at its line if it names one; an
+image or a PDF opens as it does from the Explorer. Each
+code block, and each tool call's command, shows a copy button when the
+pointer is over it. The
+transcript keeps to its end as more arrives, until you scroll away to
+read; scroll back to the end and it follows again. While it is away
+from its end, a round ↓ button shows at its foot, with a dot once
+something new has come in below; click it to go back to the end.
+Sending a message goes back to the end too. A long tool result is
+clipped and lets the wheel pass, so scrolling the transcript never
+catches on one; click it to open it and scroll inside, click again to
+close it.
+
+Agents start lazily: an open tab costs nothing until you send a message.
+
+Tabs survive a window reload. perch saves each tab's session id and the
+agent resumes its own saved conversation on the next message. The earlier
+transcript is read back from the agent's own record of the session: the
+last thousand entries of it, with images as a count and Codex's sealed
+reasoning left out.
+
+## Names and past sessions
+
+A tab is named from its first message until you name it yourself: run
+`Agents: Rename Active Tab…`, or double-click a tab's name in the sidebar.
+
+`Agents: Sessions…` (the clock icon in the title bar) lists the past
+sessions of the workspace folder, Claude's and Codex's together, newest
+first. Type to search. Choose one to open a tab on it, or go to the tab
+already open on it. The pencil on a row renames that session, open or not.
+The bin deletes it, after asking: the agent's own record of the session is
+removed from this machine (Claude Code's by the Agent SDK, Codex's by
+`codex delete`), and a tab open on it is closed first. A tab you have not
+named shows the title its agent's record has, so a tab and its row in the
+list say the same name.
+
+perch keeps no list or names of its own. It reads each agent's records,
+and writes a name where that agent keeps names: for Claude, in the
+session's file under `~/.claude/projects/`, through the Agent SDK, which
+is where Claude Code's own `/rename` writes; for Codex, as a line added to
+`~/.codex/session_index.jsonl`. So a session named in Claude Code has that
+name here, and the reverse. A name that is a tab's IDE context, left by a
+`/rename` an earlier version sent with it, is not taken for a name: a tab
+you have named gives the session its name again. A tab named before its first message has no
+record yet; its name is written when its first turn ends.
+
+Tabs do not share history. **Hand off** (`Agents: Hand Off Last Answer to
+Another Tab…`, in the `…` menu of the title bar and in the command
+palette) pastes the active tab's
+last answer into another tab's input box, or into a new tab. That is the
+only bridge between tabs, on purpose: shared context would defeat each
+agent's caching. One tab can change vendor, though: the next section.
+
+## Switching between Claude and Codex in a tab
+
+A tab can go on with the other vendor: Claude does the work, GPT-6 Astra
+reviews it and opens the PR, in the same tab. The footer's list of
+profiles, behind its mark and its profile pill
+([profiles](#profiles-in-the-footer)), has the other vendor's profiles
+too. Each opens **Continue on Codex** or **Continue on Claude**: the
+models that profile runs. Clicking the profile's own name goes on with
+the model last used there; clicking a model row uses that model's default
+effort; its › menu pins one of the effort levels that model accepts.
+`Agents: Continue This Tab in Codex…` and `…in Claude…` also switch from
+the command palette and the title bar's `…` menu, restoring that vendor's
+remembered effort when it is valid for the model chosen there. The switch
+is immediate, and nothing is sent until you send. Only an idle tab
+switches.
+
+Neither vendor can resume the other's session (the records are each
+vendor's own, and the reasoning in them is sealed to the provider that
+made it), so the new agent is handed the conversation as text, ahead of
+your next message: every message of yours and every reply, in full; each
+tool call as one line (`Read src/a.js`, `Bash: make test → failed`),
+without its output; no thinking. Tool output is three quarters to nine
+tenths of a working session, so this is about a tenth of its tokens. A
+task-sized conversation goes whole; a long one sends its latest turns,
+and Claude's latest compaction summary, inline, up to about 40K tokens,
+and writes the whole of it to a file under `~/.cache/perch/handoff/`,
+readable by you alone, which the message names. A divider in the
+transcript, with the new vendor's mark, says how much goes and from
+where to where, by profile (`sent from Claude on claude (personal) to
+Codex on your ChatGPT login`), as a warning when the conversation leaves an
+account of your own, Bedrock or a gateway, for a vendor's service; its
+**Preview** opens the exact text, until the first message has taken it.
+
+The composer, the footer's mark, profile pill and usage readings, and the
+editor tab's icon follow the vendor and the profile the tab is on.
+Each vendor keeps its own model, effort, and mode: a vendor
+the tab has not used starts on its defaults, one it used before gets back
+what it had, and a permission mode is never carried across. Switching
+back resumes the vendor's earlier session, on the profile picked now, and
+hands it only what the other said since, so Claude's prompt cache is
+still warm if the detour was short. After a window reload the tab reads both records back, in the
+order it went, dividers included. A tab that has been on both shows the
+other vendor's dot beside its mark in the sidebar and the way it went in
+its tooltip and in the sessions list (`Claude → Codex → Claude`), where
+any of its records opens it; a name you give it goes to every record.
+Each switch is logged in the Perch output channel (View › Output ›
+Perch). The design and the measurements are in
+[note 202](docs/notes/202-switching-vendors-in-a-tab.md).
+
+## Setup, step by step
+
+1. **VS Code 1.92 or later.** Under Remote-SSH or code-server, connect
+   first and do the rest in that window: Perch, the agents and the index
+   run where the workspace is.
+2. **Install Perch** from the Marketplace; Agentic Works Audio
+   (dictation's recorder, on the local machine) and the Claude Code and
+   ChatGPT extensions (whose programs Perch runs) come with it. Reload, then
+   **Ctrl+Alt+P** (Cmd+Alt+P on a Mac).
+3. **The layout in the picture.** Open a file, start a Perch tab, drag
+   its tab to the right edge of the editor area: a second group. Perch
+   locks a group that holds only its tabs, so files from the Explorer go
+   to the middle group — which must stay unlocked: lock it too and
+   every file opens a third group. **+** in the Perch group's title bar
+   opens the next session there. It all comes back after a reload.
+4. **Pick a profile** for each kind of tab. A tab whose vendor has none
+   opens the footer's list on **＋ Add your own…**, where a name and a
+   way make one: a Claude sign-in (the login already in `~/.claude`, or
+   a new one in the browser), an API key, Bedrock or a gateway for
+   Claude; ChatGPT, an OpenAI key or Bedrock for Codex. A company's
+   install comes with the company's gateway profile.
+   [Profiles](#profiles-in-the-footer) and [Logins](#logins) have each
+   one.
+
+In the picture: the Perch group's tabs and title bar (**+** new tab, the
+clock for past sessions); the transcript with a tool card and the turn's
+result line; the composer with its tools (**+** files, **/** commands,
+the context ring, the cache clock, the model pill, IDE context, the
+permission bolt, the microphone, send); and the footer: the profile's
+icon and the profile pill, **usage**, **index**, **sub-agents**, and the
+plan's reading. The picture is from before profiles: its footer shows
+the other vendor's mark and the backend pill, `sub`. Since then the
+composer's **+** for files is a paperclip, and the footer's **usage**
+pill is gone: the reading opens the same panel. Every control is
+numbered and named in [note 901](docs/notes/901-setup.md), which is the
+same guide at full length.
+
+## Install
+
+From the marketplace: install **Perch**; Agentic Works Audio, the
+microphone companion, and the Claude Code and ChatGPT extensions come with it. Log
+in to each vendor when Perch asks, on the first message to a tab of that
+kind (see Logins below).
+
+From a checkout:
+
+```
+make install         # in the repository's root: Agentic Works, linked into the extension dirs
+make install-audio   # in parts/agents: Agentic Works Audio, linked the same way
+```
+
+Step by step, from a bare VS Code to the working layout and a profile
+for each vendor: [note 901](docs/notes/901-setup.md).
+
+Reload the window, then press **Ctrl+Alt+P** (Cmd+Alt+P on a Mac):
+`Agents: Open` brings back the tab you last used, or, with none open, the
+sessions list, which starts a new tab of either kind at the top. The same
+is behind the Perch icon in the activity bar and `Agents: New Tab…` in the
+command palette.
+
+## Profiles, in the footer
+
+A profile is a named way to connect, for the whole machine, and each tab runs on one, picked in its footer. So one
+window can have a Claude tab on a company's Claude Enterprise, one on a personal subscription, and one on the
+company's gateway, each going on with its own conversation. The design, and the decisions made as it was built, are
+in [note 205](docs/notes/205-profiles.md).
+
+| Vendor | Way | What the profile holds |
+|---|---|---|
+| Claude | Claude sign-in | a Claude Code folder with a login of its own, or `~/.claude` |
+| Claude | AI gateway | a gateway file: the company's, or one of its own |
+| Claude | Anthropic API key | a key file, readable by you alone |
+| Claude | Bedrock | an AWS profile and region |
+| Codex | ChatGPT sign-in | Codex's own login, in `~/.codex`; one such profile at most |
+| Codex | OpenAI API key | a key file, readable by you alone |
+| Codex | Bedrock | Codex's Bedrock settings, as [below](#usage-in-the-footer) |
+
+**The footer** starts with the icon of the tab's profile (below), a picture that opens nothing and moves while the tab
+works, then the profile pill, which reads the profile's name, with ⚠ while it can't run and why in its tooltip.
+A tab with no profile reads `no profile`. The pill opens the list: every profile of both vendors, in your order, each
+with its icon and its way in grey, the tab's ticked, and **＋ Add your own…** last, with a plug at the end of its row
+that opens the Connections page at the tab's profile.
+
+- A profile of the tab's vendor moves the tab there. Its process ends, after the turn if one is running, and the next
+  message resumes the same conversation on the new profile; the prompt cache starts over. A Claude tab takes the model
+  and effort it last had on that profile, else those last chosen there in any tab, else the profile's default.
+- A profile of the other vendor opens **Continue on Codex**, or **Continue on Claude**: the models that profile runs,
+  each with its efforts. The conversation goes over as text, as in
+  [switching](#switching-between-claude-and-codex-in-a-tab). While a turn runs they are greyed out, marked "Once
+  this turn has ended."
+- Between two Claude sign-ins the conversation goes on, as their folders share `~/.claude`'s conversations. If the
+  new account's org refuses another account's session, the tab says so and goes on in a copy of it, under the new
+  account, sending the message again. The original stays as it was.
+- A Codex tab moved between OpenAI and Bedrock, whose threads can't cross, hands the whole thread over as text to a
+  new one, after the turn.
+- **Renaming.** The ✎ right after a profile's name, shown while the pointer is on its row or the row has the focus,
+  or F2 on the row, makes the name a field in its row, with the list still open. Enter saves; Escape puts the name
+  back; a click outside closes the list and keeps the old name. A name that can't be used (taken, ignoring case;
+  empty; over 200 characters) says why under the field. The tabs on the profile stay on it, and nothing restarts,
+  even during a turn. Every profile but the company's, which the company file names, can be renamed here or with
+  **Rename** on the Connections page.
+- **Moving.** Drag a row up or down, as a tab in VS Code: a line shows where it will land, and the list stays open. A
+  press that moves less than 4 pixels is still a click. Alt+↑ and Alt+↓ move the focused row one place; Escape stops a
+  drag. Every profile moves, the company's too, and **＋ Add your own…** stays last. The order is one for the machine,
+  kept in the list's file: every window's list and the Connections page follow it. Nothing restarts, even during a
+  turn.
+
+**New tabs** start on their vendor's profile last used: the profile of the last message sent, in any window; with
+none yet, the vendor's first in the list. A tab whose vendor has no profile opens its list on **＋ Add your own…**, and its messages wait until it has one. So does a
+tab whose profile was removed in another window. A message on a profile that can't run (signed out, no key, no AWS
+credentials) goes back in the box, with that profile's way in: **Sign In**, its gateway file, or what to set up.
+
+**Adding.** **＋ Add your own…** in the list, and **＋ Add a profile…** on the Connections page, open Connect Claude's
+panel as **Add a Profile**: a name (at most 200 characters, as for Rename and Change…), then the way, with its form
+and its check.
+
+- A Claude sign-in runs from `~/.claude` while no profile does. If `~/.claude` holds a login already, **Use This
+  Login** adds it as it is, and **Sign In…** signs in another account in a folder of its own,
+  `~/.config/agentic-works/profiles/<id>/claude/`, so that login is never replaced. Sign In… runs `claude auth login`
+  for the folder in a terminal; the browser does the rest, a company's SSO included. On Linux and macOS the line it
+  types names the folder itself (through `/usr/bin/env`), as the profile's process gets it, so what your shell's
+  startup files export, or a tmux server holds, can't sign another folder in.
+- Such a folder shares everything in `~/.claude` through links (`CLAUDE.md`, settings, skills, agents, commands,
+  plugins, conversations and history), except what belongs to the account. Its `.claude.json` is its own, with your
+  MCP servers and each project's trust copied in at each start; MCP servers that sign in with OAuth sign in again
+  under it. On macOS its login has a Keychain item of its own. On Windows, where links need an administrator, a
+  sign-in runs on `~/.claude` only.
+- A key, gateway or Bedrock profile is saved once its check passes. Where a check can't tell, **Save anyway** saves it
+  unchecked.
+- A profile added from a tab's list moves that tab to it once it is connected; one added from the Connections page
+  moves none.
+
+**The account a sign-in lands on.** Claude Code's sign-in approves whichever account claude.ai is signed in as in your
+browser, so a Claude sign-in profile names its account: Sign In… asks for an **Account email** (Use This Login takes
+the account `~/.claude` holds), kept in `~/.config/agentic-works/profile-accounts.json`. Every sign-in of the profile
+runs `claude auth login --email <account>`, Connect Claude's **Log In** included, and the login that lands is checked:
+it must be that account, and not another sign-in profile's. One that isn't the profile's account, in a folder of its
+own, is signed out at once. One on another profile's account, one in `~/.claude`, or one whose sign-out fails stays
+where it is, and the profile reads as on the wrong account. Either way the profile is signed out or on the wrong
+account, and doesn't run: its tabs wait with **Sign In**, and the panel, or a warning, says which account landed and to
+log out of claude.ai in the browser, or sign in there as the profile's account, then press **Sign In** again, as in
+[note 205](docs/notes/205-profiles.md#the-account-a-sign-in-lands-on). One whose account couldn't be read doesn't run
+either, until a sign-in passes. Profiles added before this take the account their login is for, once.
+
+**The Connections page** shows the profiles where Claude's row was, in the list's order, each with its state
+(`Signed in as <email>`, `Connected with …`) and its controls: **Sign In** for a Claude sign-in, **Log In** and
+**Device Code** for ChatGPT, then **Change…**, and **Rename** and **Remove** on those you added. The profile Connect
+Claude set up has Connect Claude's control in place of its way's, then **Change…** unless it is the company's. The
+Sessions view's **Connections** button opens the page at the active tab's profile, and the list's plug at its own
+tab's.
+
+- **Change…** opens the profile's name, its icon (below) and its way's form. A Claude sign-in's, ChatGPT's and the
+  one Connect Claude set up show a line in place of the form: only their name and icon change there. The company's
+  **Change…** is Connect Claude's, where its key is set. A Save that changes only the name or the icon keeps them at
+  once and checks nothing; one that changes a setting, or nothing, is checked as before. The Claude tabs on it take up
+  a changed setting, after a turn that runs.
+- **Remove** asks first, saying what goes and how many tabs are on it. It deletes only what the profile made for
+  itself, in `~/.config/agentic-works/profiles/<id>/`: a sign-in's folder, once what its runs made there has moved
+  into `~/.claude` and Claude Code's own sign-out has run there; and its own key or gateway file. The conversations
+  stay, and so do `~/.claude`, `~/.codex` and the files Connect Claude saved.
+
+**A profile's icon** shows on its tabs, in the editor and in the sidebar's tab strip, at the head of the working line,
+as the footer's mark, and in the pill's list. There are four: Claude's, Codex's, the cube (a cube in outline, Agentic
+Works' own drawing) and the company's mark, where the company file has one. A profile starts on its way's: Claude's for
+a Claude sign-in, a gateway or an Anthropic key; Codex's for ChatGPT or an OpenAI key; the cube for Bedrock, Claude's or
+Codex's. The company's profile shows the company's mark. Another is picked in the **Icon** row of a profile's
+**Change…**, where its way's own reads `default`; picking that one makes it follow its way again. The picks are kept in
+`~/.config/agentic-works/profile-icons.json`, by profile id, and every window follows the file, so a pick shows at
+once, mid-turn too, and nothing restarts; Remove deletes a profile's entry. While a tab works, its icon moves on the
+editor tab, the working line and the footer, as in [Where tabs live](#where-tabs-live): the cube turns, its lines
+pulsing orange. An icon that can't be shown here (Claude Code or the Codex extension not installed, or the company file
+without its mark) shows as its way's. The design is note 205's
+[A profile's icon](docs/notes/205-profiles.md#a-profiles-icon).
+
+**Where things are kept.** The list is `~/.config/agentic-works/profiles.json`, with no secrets in it, shared by
+every VS Code on the machine. Keys are in files readable by you alone: Connect Claude's
+`~/.config/agentic-works/anthropic-key`, the OpenAI key's `~/.config/agentic-works/openai-key`, and a profile's own
+in its folder. Each is flushed to disk before it is put in place. Two installs that share a HOME but not a company
+file share the list, and the one without a company file takes the company's profile off at each start: give one of
+them its own list with `PERCH_PROFILES_FILE`. A profile removed in one window while another window's tab still runs on
+it can leave its folder behind, unlisted, to delete by hand.
+
+**From an earlier version.** The first start with profiles makes the profiles your tabs and Connect Claude were on,
+and Codex's, if you had chosen its backend: `claude (personal)` on `~/.claude`, `AI gateway`, `Anthropic API key`,
+`Bedrock`, `codex`, `OpenAI API key` and `Codex on Bedrock`, or the company's. A login no tab used makes none. The
+OpenAI key moves out of VS Code's secret storage into its file. The window's backend goes, and with it Agents: Switch
+Claude Backend (Subscription / API), Agents: Switch Codex Backend (ChatGPT / API key), Agents: Set OpenAI API Key for
+Codex… and Agents: Forget the OpenAI API Key for Codex. Every tab is on a profile, picked from the profile pill in its
+footer, and a key is set with Add, or with a profile's Change… on the Connections page.
+
+## Logins
+
+Both agents run on the logins on the machine with the workspace: Claude
+Code's (`~/.claude`, and a Claude sign-in profile's own folder) and
+Codex's (`~/.codex/auth.json`). Nothing is copied from elsewhere, so a
+fresh remote has neither. Each tab runs on its profile
+([profiles](#profiles-in-the-footer)); these are the profiles' ways.
+
+- **Claude, on a sign-in**: the first message to a tab on a Claude
+  sign-in profile with no login is held back, the text put back in the
+  box, and **Sign In** offered: `claude auth login` in a terminal, for
+  that profile's folder, run with the `claude` the tabs run
+  (`agents.claude.executable` when it is set), and off Bedrock and Vertex
+  even when `~/.claude/settings.json` sets `CLAUDE_CODE_USE_BEDROCK=1` or
+  `CLAUDE_CODE_USE_VERTEX=1` (for `~/.claude`, the Claude Code panel only
+  when no program is found). On Linux and macOS the line typed into the
+  terminal carries that environment itself, through `/usr/bin/env`.
+  Perch notices when the login lands and says so; send the message
+  again. One login runs at a time: pressed again while one waits, Sign
+  In brings its terminal back, and closing that terminal ends the wait.
+  On Windows the terminal runs `claude` itself, with no shell in between,
+  and closes when it ends. The footer's "log in" does the same at any
+  time, for the tab's profile.
+- **Claude, on Bedrock or an API key**: a Bedrock profile runs on the
+  AWS credentials or a profile on the workspace machine (`~/.aws`, or
+  `AWS_*` variables), with the AWS profile and region it was added with;
+  the models go in the `env` block of `~/.claude/settings.json`
+  (`ANTHROPIC_MODEL`, and the small/fast model if you use one). An
+  exported `ANTHROPIC_API_KEY` is no AWS credential: without one, a
+  Bedrock profile, Claude's or Codex's, can't run. An Anthropic API key
+  profile runs on its key file only: its process has no other token, no
+  `ANTHROPIC_BASE_URL` and no `apiKeyHelper`, so the key goes only to
+  Anthropic's API. No Claude profile runs on Vertex. With nothing to run
+  on, the first message is held back, and the note opens that file, or
+  Connect Claude for a key.
+- **LLM gateway**: a Claude tab can be put on a gateway, an
+  Anthropic-compatible endpoint reached with `ANTHROPIC_BASE_URL` and a
+  token, as a company's LLM proxy is. The variables live in a file of
+  yours, `~/.config/gateway-claude/env` by default
+  (`agents.claude.gatewayEnv`), written as a shell reads it: `export
+  ANTHROPIC_BASE_URL=…`, `export ANTHROPIC_AUTH_TOKEN=…` (or
+  `ANTHROPIC_API_KEY`), and any model names (`ANTHROPIC_MODEL`,
+  `ANTHROPIC_DEFAULT_OPUS_MODEL`, …). The same file can drive a terminal
+  launcher. **Agents: Set Up a Gateway…** fills it in from a form in an
+  editor tab: the base URL, the token (shown only as set, with Replace;
+  it is never sent back to the page) and, folded away, the model names.
+  Saving makes the file from the template when there is none, else
+  changes only those lines and keeps the rest (comments, your own lines,
+  `ENABLE_PROMPT_CACHING_1H`); the file is left readable by you alone
+  (0600), and a folder made for it by you alone (0700). The form then
+  offers **New Claude Tab on the Gateway**. A tab on the gateway runs its Claude Code process with those
+  variables added to its environment (Bedrock and Vertex off unless the
+  file sets them; the token variable the file doesn't set, and
+  `CLAUDE_CODE_OAUTH_TOKEN`, blanked, so no exported key or claude.ai
+  token goes to the gateway), and that is all: nothing is
+  written to `~/.claude/settings.json`, the token is never in a file of
+  Perch's, and the session, its record, your `CLAUDE.md`, memory, and MCP
+  servers are the same as any other tab's. A gateway is a profile: the
+  company's, on this file, or one added with **AI gateway** in Add a
+  Profile, with a file of its own. Put a tab on it from the footer's list
+  under any Claude tab (or with `Agents: New Claude Tab on the Gateway`);
+  new Claude tabs start on the profile last used. The template also sets
+  `ENABLE_PROMPT_CACHING_1H=1`: on a token Claude Code would keep the
+  prompt cache for five minutes, after which a turn re-sends the whole
+  conversation at the cache-write rate; the hour costs more per write and
+  less by the first pause over five minutes. Remove the line if the gateway
+  rejects the request. The first message to a tab whose file is
+  missing or incomplete is held back, and the note's **Open the File**
+  opens that profile's file (made from a template, readable by you
+  alone); the button stays under the note. What `~/.claude/settings.json`
+  says does not matter: with Claude set to Bedrock there, a tab on the
+  gateway still goes to the gateway, because Perch gives its process the gateway's
+  variables (all but the token) as settings of its own, which Claude Code
+  applies over the user's.
+  A tab on the gateway runs its process through a small relay of
+  Perch's on the loopback interface, which forwards each request to the
+  gateway unchanged and reads the header in which a LiteLLM gateway
+  names the model that answered (`x-litellm-model-name`); a routed name
+  such as `auto` may send each request anywhere. The line under
+  each answer then says what answered the turn's requests, `via
+  gpt-6-luna ×3, grok-4.6`, and what the gateway charged for them,
+  `$0.0021 this turn`, its own figure (`x-litellm-response-cost`,
+  summed) in place of Claude Code's estimate at Anthropic list prices,
+  which does not apply to a gateway's names; the tooltip has the
+  session's total by the same reckoning. A streamed response carries no price from the gateway, so a
+  turn is priced at list rates for the model that answered each request
+  (LiteLLM's public price table, fetched weekly) and shown with `≈`; the
+  tooltip says so, and gives the token's running total as the gateway
+  counts it. The model button's tooltip
+  names the last model. The agent is still Claude Code; the model is
+  whatever the gateway chose.
+- **Codex, on ChatGPT**: the first message to a tab on Codex's ChatGPT
+  profile, on a machine with no login, is held back, the text put back in
+  the box, and the login offered two ways.
+  **Log In** runs `codex login` on the workspace machine and opens
+  ChatGPT's sign-in page in your browser; the page returns to a local port,
+  which VS Code forwards to the workspace machine when it is remote, so
+  this works for anyone with a browser. **Device Code** runs
+  `codex login --device-auth` in a terminal instead: a link and a one-time
+  code, for a machine with no forwarding, which ChatGPT has to allow first
+  (Settings → Security and login → App security → "Enable device code
+  sign-in"). On Windows that terminal runs `codex` itself, with no shell
+  in between, and closes when it ends; closing it ends the wait. Either
+  way Perch notices when the login lands and says so; send the message
+  again.
+  A login can also end later: ChatGPT ends the session on a logout, a
+  password change, a revoked session, or when the same login is refreshed
+  on another machine. **Give each machine its own login: never copy
+  `~/.codex/auth.json` from one machine to another**, since the two copies
+  share one session and the first to refresh it ends the other's. When
+  Codex reports its login refused (`token_revoked`,
+  `refresh_token_invalidated`, "Your session has ended"), the tab puts the
+  message, and any queued behind it, back in the box, says why under the
+  error with **Log In** and **Device Code**, and holds further messages on
+  that machine until there is a new login (or until another Codex there
+  refreshes the file), across window reloads. The login waits for a new
+  `auth.json`, so signing in again works though the old file is still
+  there. One login runs at a time (it listens on a fixed port): pressed
+  again while one waits, from the note, the notification, or another tab,
+  a button opens the same sign-in page again, or brings back the Device
+  Code terminal; once the login lands, every
+  login note in every Codex tab says so in place of its buttons.
+  On the gateway the model menu is the gateway's own list
+  (`GET /v1/models`), one entry per model, grouped Claude, OpenAI and
+  routers; the effort menu offers the levels the gateway names
+  (`opus-high`), and the choice is sent as that name. The default is
+  `ANTHROPIC_MODEL`. When the gateway does not answer, the menu is the
+  file's names: opus, sonnet and haiku as `ANTHROPIC_DEFAULT_*_MODEL`
+  map them. Each Claude profile keeps its own model and effort: a tab
+  moved to a profile takes what it last had there; on one it was never
+  on, what was last chosen there in any tab; else that profile's default.
+
+## Permissions
+
+Claude: the SDK calls back on every tool use and perch shows Allow /
+Always / Deny. The request reads as what it is: for an edit, the file
+and the change as a diff, removed lines then added; for a new file, the
+file and what goes in it; for a command, the command and what it is for.
+A prompt that waits for you stays above the message box, whatever the
+transcript goes on to show.
+Deny, like Skip on a question Claude asks, stops what the session is
+doing, sub-agents working in the background included, and hands the turn
+back to you, as Stop does; answering a question,
+with No or anything else, lets Claude carry on.
+The default mode for new tabs is a setting
+(`agents.claude.permissionMode`) and each tab can switch live.
+
+Each workspace of the Repos sidebar has five switches for what a Claude tab may do without asking in its folders
+(read, edit, delete, git commit, git push), and each local copy of a repo can override them for itself. They are set
+from the shield on a workspace line in the Repos sidebar, and a copy's in its repo's tab (its Permissions page, opened
+from the copy's row or the repo's). Five more are not about a folder and are set
+once for every tab: run shell commands, fetch from the web, read from Jira, Confluence, Teams, …, send, post or change
+there, and start sub-agents. They live in the central **Permissions** tab, opened from the **Permissions** entry in the
+Agents sidebar (or the shield in the Repos sidebar's title bar), and all start on, in a fresh install and in one
+updated from an earlier version. The tab's **This tab** section shows, for one Claude tab, each of the ten rows, whether
+it is on or asks, and where that comes from; it follows the Claude tab used last. **Permissions…**, the last row of a
+Claude tab's permission mode menu, opens it for that tab. It opens where a file would, as a repo's tab does, and
+splits the window only when every group holds chats. See
+[note 108](../../docs/notes/108-permissions.md#split).
+A workspace's dot folders, such as a repository's `.git`, `.vscode` and `.claude`, follow them as its other folders
+do, and so does Claude Code's own check on writing a file of its lists (one there, a `lefthook.yml`, an `.npmrc`);
+home's own dot folders (`~/.ssh`, `~/.claude`) and `~/Library` always ask, also where a link among them leads (a
+dotfiles repository's), and so does Claude Code's folder where the tab's `CLAUDE_CONFIG_DIR` puts it.
+The folders in `/tmp` are covered too, for reading and editing only, while `agents.permissions.tmp` is on, as it is
+by default: files directly in `/tmp` still ask, and so do commands in a tab working there
+([note 108](../../docs/notes/108-permissions.md#tmp)).
+Of home's own, only Agentic Works' copies are read without asking: the chats and channels the Teams part writes
+(`~/.chirp`), the tickets and pages the Jira part writes (`~/.jay`), the Repos part's PR and commit pages
+(`~/.cache/agentic-works/repo-pages`), and the email threads the Email part writes (`~/.cache/agentic-works/email`).
+They follow "Read from Jira, Confluence, Teams, …" of the workspace the tab works in, wherever in it, and a tab in no
+workspace reads them without asking. Only reading, only those files by name, and never through a link ([note
+108](../../docs/notes/108-permissions.md#copies)).
+
+Codex: the SDK runs `codex exec`, which is non-interactive. Approvals
+resolve by policy (`agents.codex.approvalPolicy`) and the sandbox
+(`agents.codex.sandboxMode`). There is no per-command prompt.
+
+Codex's sandbox on Linux is bubblewrap, which needs unprivileged user
+namespaces; a container that forbids them (a JupyterHub pod, say) fails
+every command with `bwrap: No permissions to create a new namespace`, and
+Codex has no other sandbox there. When that happens Perch asks whether to
+run Codex without a sandbox, for that tab or for every tab on that
+machine from then on; the choice is remembered by hostname, and such tabs
+say so when they open.
+
+## The composer
+
+Each kind of tab takes its own vendor's look, so a Claude tab feels like
+Claude Code and a Codex tab like Codex.
+
+**Claude tab**, left to right:
+
+| Tool | What it does |
+| --- | --- |
+| paperclip | Add files or folders to the message, from anywhere on the machine: each becomes a chip above the message box (see below). |
+| **/** | Slash commands, read from Claude Code. Typing `/` opens the same list, filtered as you type; Enter completes. |
+| ring | How full the context window is. Amber at 80%, red at 95%. |
+| clock | Minutes until the prompt cache goes cold. A message sent before then is billed at the cached rate. One hour on a subscription, five minutes on API or Bedrock, unless you set `promptCacheTtl`. |
+| pill | Model and effort. Opens a menu for both. |
+| bolt | Permission mode: Ask, Edits, Plan, Auto, Bypass. |
+| square | Send. While Claude is working it becomes Stop. |
+
+**Codex tab**: the paperclip, then the sandbox behind a shield (Read only,
+Workspace, Full access, the last in amber), the model with its effort,
+**IDE context**, and a round send button.
+
+**Adding files** ([note 114](../../docs/notes/114-adding-files-to-chat.md)). A file or folder added
+to a message shows as a chip above the message box (its name, the full path on hover, an × to take
+it off) and goes with the next message only; a message queued while a turn runs takes its chips with
+it. Four ways in: the paperclip; typing `@` at the start of the box
+or after a space, which lists the files and folders under the tab's folder that match what follows
+(`@/…` or `@~/…` lists that folder instead; arrows, Enter or a click to pick, Tab to go into a folder,
+Escape to close); dropping files from VS Code's Explorer on the composer (hold Shift, as VS Code asks
+for a drop into a page; the system's file manager gives a page no path, so use the paperclip for those);
+and **Add to Chat** on a file or folder in the Repos sidebar. On Linux and Windows the paperclip first asks
+**Files…** or **Folders…**, as VS Code's dialog there takes one or the other. Claude gets each as an
+`@`-mention, which Claude Code expands itself (quoted when the path has a space); Codex gets the paths
+in a short block and reads them. A file gone by the time the message is sent is left out, and the
+message's tag says so. The transcript shows the files' names as the message's tag. Codex runs on this machine through the SDK;
+Codex Cloud tasks are not offered (the SDK has no way to run a thread
+there), so there is no "Work locally" chooser as in the Codex extension.
+
+**ChatGPT apps and plugins in a Codex tab** (Gmail, SharePoint, and the
+rest of ChatGPT's plugin directory) are Codex's own: perch runs `codex
+exec`, which takes the plugins installed in the ChatGPT account it is
+logged in with and the apps connected there. Two things happen outside
+perch, once, on the machine where the tab's Codex runs (over Remote-SSH,
+the remote host, as the remote user):
+
+1. Install the plugin with the same `codex` perch runs there (the one in
+   the ChatGPT extension when perch's own is not packaged):
+   `codex plugin list`, then `codex plugin add sharepoint@openai-curated-remote`.
+   It is recorded in the ChatGPT account and cached under `~/.codex/plugins/`.
+2. Connect the app on chatgpt.com, in your browser, signed in to the same
+   ChatGPT account and workspace as that machine's `~/.codex/auth.json`.
+   The first call to an app that is not connected shows a note with a
+   **Connect on ChatGPT** button: the link Codex gives, which its own reply
+   does not show. Microsoft's sign-in happens there; nothing of it passes
+   through perch or the host.
+
+To keep an app read-only, block its tools that say they write, in
+`~/.codex/config.toml` on that machine:
+`[apps.<connector_id>]` `destructive_enabled = false` (SharePoint's id is
+`connector_1e4f6a44acf14e3ca1d96672f8c945bc`).
+
+When a Codex turn starts **sub-agents**, each shows as a line in the
+transcript when it starts, reports, takes a follow-up task, and finishes
+(`⤷ desktop_audio_transport started`), and the line at the foot says how
+many are working (`sub-agents: 2 working, 1 done`, each by name in its
+tooltip). Click that count for a table of them: each one's model and
+reasoning effort, turns, and tokens, read from the sub-agent's own thread
+file as it grows; a sub-agent's end line says the same, as does a past
+turn's when a session is read back, and the line that ends the turn opens
+to the same table. What they report is encrypted, so only that they
+reported can be shown. A **question Codex asks without waiting** shows as a card that
+says so: the turn carries on, and your answers go to it as your next
+message, queued behind the turn if it is still working. The SDK streams
+neither, so perch reads them from the thread's own record in
+`~/.codex/sessions/` as the turn runs.
+
+For the **whole session's usage**, click **sub-agents** in the footer of
+a tab. It opens a table with one row per thread: the main thread, each
+sub-agent it started, and the totals. Codex's threads are read from their
+rollout files, Claude's from the session's file and the sub-agent files
+Claude Code keeps beside it. Each row has the model and effort,
+turns, input (the cached part shown too), output, and what those tokens
+would cost at OpenAI's list prices (LiteLLM's public price table), with
+each one's share of the session. Click a column to sort the sub-agents by
+it. The table is read from the session's files when you open it, and again
+at the end of each turn while it is open. On a ChatGPT plan nothing is
+billed per token, so the cost says where the work went, not what you pay.
+
+A **web search** shows what it searched for, or the page it opened or
+looked in, once it completes, with the pages it found under it. Codex says
+what a search was only when it ends, so until then the card reads
+`web search …` and the foot of the transcript *Searching the web*.
+
+**IDE context**, on both kinds of tab, is on by default for new tabs
+(`agents.ideContext`) and remembered per tab. The toggle is green when on
+and grey when off. When on, each message carries
+the active file and, if there is one, the selection with its line numbers,
+as the vendors' own panels do. The transcript shows your message with a
+small tag, the file's name and the lines if any, not the attachment itself. The context is read when you
+write the message, so a queued message keeps the file that was open then.
+A message that starts with one of Claude Code's own commands, such as
+`/rename` or `/compact`, goes as you typed it, without the context: those
+commands take what follows them as their argument. A skill you start with
+its slash command gets the context, as a message does.
+A Perch tab in the editor area takes the focus while you type, so the
+file attached is the one last focused, as long as it is still open on
+screen; the tag on your message says which. A file shown some other way
+than as text (a Markdown file opened rendered, an image) is attached by
+its path alone while its tab is the one its group shows: it has no
+cursor or selection to send. A repo's tab from the Repos part, while it shows a PR's page or a commit's page, is
+named the same way, by a file with what the page shows, labelled `(PR)` or `(commit)`
+([note 109](../../docs/notes/109-repo-branch-and-commits.md)).
+
+**Open chat.** The other parts' **Ask** links (on a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
+call the hidden command `perch.openItemChat`: it opens the item's one Claude chat, sending nothing, or makes it with
+TL;DR in its box, not sent. A sentence naming the item goes ahead of the new chat's first message, unseen in its
+bubble. A chat open in another window is only named ([note 111](../../docs/notes/111-open-chat.md)). A Teams
+message's own **Ask** passes `fill`, a line naming the message: it goes in the chat's box, on a line of its own after
+a draft, in place of TL;DR in a chat not yet sent, and `filled` in the result says it went in.
+
+**Earlier messages.** The arrow keys walk the tab's earlier messages,
+as a shell does: Up from the first line of the box goes back, Down from
+the last line comes forward, and past the newest the draft you were
+writing returns.
+
+**Queueing.** Enter always sends. While the agent is working, the message
+is queued behind the current turn and marked so. Claude Code queues it
+itself; Codex takes one turn at a time, so perch holds the queue and feeds
+it as each turn ends. The × on a queued message takes it back until its
+turn starts (its words stay in the box's history: press the up arrow to
+get them back); once a turn has taken it up, the tab says it was too
+late. Stop ends the turn. On a Codex tab it also drops what is queued; on
+a Claude tab a queued message runs next, so take it back first if it
+should not.
+
+**Secret check.** Before a message goes, Send looks in it, in the page
+and on the text alone, for something that looks like a password or key:
+a vendor API key, a GitHub, Slack or AWS token, a Google API key, a JSON
+Web Token, a private key, a password in a URL, `password=…` and the
+like, or a long random string. If it finds any the message stays in the
+box, and a strip above the composer says how many values it found and
+lists them: a row for each, with its line, the rule's name and the value
+as typed, highlighted in its line (five rows, the rest behind **N
+more**). Clicking a row selects the value in the box and scrolls to it;
+clicking again goes to its next place. The strip offers **Send anyway**
+(this text, in this tab), **Not a secret** (never flagged again
+anywhere; Perch keeps only each value's SHA-256 hash, with when it was
+marked, its rule and its length), **Off for this repo** (turns the check
+off for the tab's folder, then sends), **Edit** and **Why?**.
+`agents.secretCheck.enabled` turns it off; `agents.secretCheck.ignore`
+lists regular expressions for values never to flag, matched in full.
+Both can be set per repo: in a multi-root workspace a folder's own
+`.vscode/settings.json` decides for the tabs working in it, and `Agents:
+Turn the Secret Check Off for This Folder` (and `…On for This Folder`)
+write it there for the active tab's folder. `Agents: Remove Values
+Marked Not a Secret…` lists the values marked, newest first, by when,
+rule and length, and has the check flag the ones you pick again (a
+message already sent stays sent); `Agents: Clear Secret-Check
+Exceptions` forgets every "Not a secret". The rules are in note 110.
+
+The same check covers what the agent's tools return: before a command
+reads a secret store or credential file it asks you, saying the agent
+will see the secret; after any tool, a value the rules find is kept from
+the agent and you get a note naming the rule, not the value. On the note,
+**Show** shows you the value for 30 seconds (Perch holds it in memory
+only, up to its first 4,000 characters), **Why?** opens what the rule
+matches, and **Not a secret** lets the value through from then on and,
+if the agent didn't get it, tells the agent with your next message (a
+slash command goes as typed, so the message after it) that it may run
+the call again; the output it missed stays missed. It runs
+in the tabs and, through hooks Perch keeps in `~/.claude/settings.json`,
+in Claude Code anywhere on the machine. Outside the tabs, a failed
+command's output, and output in a session that keeps no session file,
+reach the agent, and you get a warning instead; on Windows nothing is
+installed, so only the tabs are checked. Uninstalling the extension
+removes the hooks. `agents.secretCheck.commands` adds commands to ask
+about. The design and what was built are in
+[note 112](../../docs/notes/112-secret-check-tool-output.md).
+
+Not included: Codex's microphone. A webview cannot open the microphone;
+Codex does it with a companion extension that records natively. perch could
+do the same, but dictation also needs a speech-to-text service, which is a
+choice for you to make.
+
+## Model and effort
+
+The model and effort menu opens from the pill (Claude) or the model name
+(Codex).
+
+The lists come from the agents themselves, so they match your account:
+
+| | Models from | Efforts from | Default labels |
+| --- | --- | --- | --- |
+| Claude | the Claude Code CLI, asked at startup without sending a message | each model's supported levels | `default · Sonnet 4.6` names the model Claude Code starts on, then the one the session reports |
+| Codex | `~/.codex/models_cache.json` | each model's supported levels | `default · GPT-5.6-Sol` and `default · ultra` come from `~/.codex/config.toml` |
+
+The effort list follows the selected model. A model with no effort
+control says so in the menu, and an effort the new model does not accept
+resets to default. `Agents: Refresh Model Lists` re-reads both.
+
+Claude: model, effort, and mode all change live, from the next message.
+Hover the model selector to see the model actually running.
+
+On default, Claude Code starts on `ANTHROPIC_MODEL` if it is set, else
+the `model` in its settings, else its own default (Opus 5.5 today), and
+the pill names that model. Once the session runs, the pill and the
+effort list follow the model the session reports. Choosing default in a
+running session gives Claude Code's own default, not the model the
+session started on; the option's tooltip says which is which.
+
+Claude Code itself can move a session to another model. When a model's
+safeguards refuse a response, it retries the response on a fallback
+model and keeps the session there: Opus 5.5 to Opus 4.8, say. The pill
+then names the model running, in the warning colour, with the reason in
+its tooltip, and Claude Code's notice is in the transcript, also when
+the session is opened again later. A turn answered by a model other
+than the one chosen ends its line with `answered by Opus 4.8`: each
+response names the model that gave it. A new session starts on the
+chosen model again.
+
+Codex: model, effort, and sandbox change from the next message too. Codex
+runs each turn as a process of its own, so perch takes the thread up again
+with the new choice. Codex itself notes in the transcript when a thread
+recorded with one model is carried on with another. The sandbox menu also
+shows the approval policy.
+
+A model chosen by its id rather than from the list, Bedrock's
+`us.anthropic.claude-fable-5-1` or a `[1m]` form, is named as the
+catalog names the same model (`Fable 5.1 (1M)`), offers that model's
+efforts, and is sent under the name the tab's profile knows it by.
+
+Defaults for new tabs: `agents.claude.model`, `agents.claude.effort`,
+`agents.claude.permissionMode`, `agents.codex.model`,
+`agents.codex.reasoningEffort`, `agents.codex.sandboxMode`.
+`agents.claude.defaultBackend` (`gateway` starts new Claude tabs on the
+gateway until a message has been sent on a Claude profile, or Connect Claude
+has set one up) and `agents.firstStart.openClaudeTab`
+(opens one tab on the right at the next start, once: Claude on the Claude
+profile last used when that is ready, else Codex on the Codex profile last
+used when that is, else Claude with no profile, which offers to add one) are for an
+installer that sets a machine up. A pill in a Claude tab's footer names the
+phase of a skill-driven workflow (Design, Plan, Build, Finish); see
+[the design](docs/notes/203-workflow-phase-and-first-start.md).
+
+A Claude tab on the company's gateway shows the person's budget in its footer, as `27.1d 86%` (the time until it
+refills, then the share left), when the company file names a `budgetCommand`; a click opens the usage panel, whose
+Budget row links to the company's usage page. See [the design](docs/notes/204-gateway-budget.md).
+
+Build's task count (Sean, 2026-11-24): in Build the pill reads `Build 5/9`,
+the tasks marked complete in subagent-driven-development's ledger
+(`.superpowers/sdd/<plan>/progress.md`, the one the session last named) of
+the `### Task <N>:` headings in its plan; with no ledger found it is the
+plain `Build`.
+
+## Codebase search
+
+Claude and Codex tabs get one more tool, `codebase_search`: a question
+in plain words finds the files that answer it, even when they share no
+names with it. It is Cursor's codebase index, done the Perch way: a tool
+the agent calls, so results come after the cached prompt, never into it.
+The design and the measurements are in
+[note 201](docs/notes/201-codebase-indexing.md). One search service for the machine, and search across your
+repositories — the two stages of [note 206](docs/notes/206-codebase-search-across-repos.md)'s step 3 — are built:
+their decisions are in that note's
+[Building it](docs/notes/206-codebase-search-across-repos.md#building-it). What comes next is in the same
+note: a search pack.
+
+- **Off by default, one switch for the machine.** The user setting
+  `agents.codebaseIndex.enabled` turns search on for the machine — every
+  repository in your workspaces; `Agents: Toggle Codebase Search` flips
+  it. A folder's or a workspace's own setting no longer turns search on;
+  it turns a repository off, from the Repos part's tabs or the footer
+  (below). A change reaches each tab from its next message: a Claude tab
+  restarts, after its turn if one is running (its tool list is part of
+  its cached prompt, so the cache starts over once); a Codex tab's next
+  turn is a process of its own anyway.
+- **One search service for the machine.** Each tab's search server
+  passes its calls to it, over a local socket, so the model and the
+  vectors are held once, however many tabs search. The first window with
+  search on starts it, and it stops once no window and no search has
+  wanted it for 10 minutes. It indexes one folder at a time, the most
+  used first, on one thread at the lowest priority, a search's own folder
+  ahead of the rest. On battery it waits, though a search still brings
+  its own folder's keywords up to date; with under 2 GiB of disk free it
+  waits altogether, and the answers say so. A repository that has
+  stopped it twice in a row is set aside until the next version, and the
+  tool says so.
+- **Keywords at once, meaning once installed.** Keyword search (BM25)
+  needs only the machine's `python3`, 3.8 or newer with SQLite FTS5.
+  Search by meaning needs an embedding model, MiniLM, in a private
+  environment of about 300 MB under `~/.local/share/perch/codeindex`:
+  Perch offers it once, as the first tab starts, and `Agents: Install
+  Codebase Search by Meaning` installs it later. The search service moves
+  onto it at once: the window that installed it starts it again, and no
+  tab restarts.
+- **Across your repositories,** each with a keyword index of its own.
+  The repositories come from your workspace folders and the Repos
+  sidebar: every checkout and its linked worktrees, and the loose files
+  of a folder that is no repository. A search made in a repository
+  returns that repository's own top hits, then up to three lines from
+  other repositories, each with its full path; a search made outside any
+  repository ranks every repository together. The tool takes a `repo` to
+  name one by its name or `owner/name`, and returns 8 hits instead of 5
+  outside a repository. Each repository's own switch, and a whole
+  workspace's, live in the Repos part's tabs and the footer; a copy's
+  switch can turn it off even where the machine has search on.
+- **The index stays on the machine with the code.** It is kept in
+  `~/.cache/codebase-index/`, outside the repository, private to you: a
+  keyword index per folder, one vector store for the machine, which the
+  copies of a repository share, and the service's own files (its lock and
+  socket, what it is doing, a file per window, and its log). The log,
+  `service.log`, says when the service started and stopped, and why, and
+  what failed; never a query or your code's text. Past 1 MiB it is moved
+  to `service.log.1`. The index is brought up to date from the files
+  that changed. Under Remote-SSH it is built on the remote, where the
+  agents run; nothing leaves that machine but the one-time download. The
+  first index of a repository of about 1,500 files takes seconds by
+  keywords and a few minutes by meaning, on a CPU, in the background:
+  until then the tool says how far it has got and the agent goes on with
+  grep.
+- **What is left out:** whatever git ignores, lockfiles, binaries, files
+  over 256 KB, credentials (key and token files by name, such as `.env`,
+  `*.pem`, a kubeconfig or gcloud's token caches, and any section whose
+  text holds a private key, a token, or a password or secret written
+  out), every hidden file and directory of a
+  folder that is no repository (a home directory opened as the workspace:
+  the repositories inside it are each taken by git's own view), and the
+  patterns in a `.codebaseignore` at the repository root (`dir/` for a directory, else a path pattern such as `*.min.js`).
+  A `.codebaseignore` that is just `*` turns search off for that
+  repository; the tool stays, and says so. An index an older Perch made
+  is replaced. Where search by meaning is installed, its vectors screened
+  under the current rules move into the new store when the folder is
+  first indexed again, so none is made twice; its file is then deleted
+  once nothing has written it for a day. A folder not indexed since keeps
+  the file until nothing has written it for 30 days. Only the indexer
+  makes an index again: the footer's panel and the searches only read.
+  When the rules change, the next update drops what now counts as a
+  credential, with its vectors, and leaves no copy in the index's files.
+- **Codex may need telling.** Claude reaches for the tool by itself;
+  Codex, in testing, kept to `rg`. A line in the repository's `AGENTS.md`
+  ("use `codebase_search` when you do not know the names involved")
+  changes that.
+- **In a terminal too.** The server is Perch's `codeindex/server.py`;
+  `claude mcp add -s user codebase -- python3 <it>` or `codex mcp add
+  codebase -- python3 <it>` gives the CLIs the same tool outside Perch.
+  There the server starts the search service itself, which indexes the
+  folders as they are searched and stops 10 minutes after the last search.
+- `agents.codebaseIndex.python` names the Python to run it on, if not
+  `python3`.
+- `agents.codebaseIndex.threads`, 1 to 8 (default 1), gives the service
+  more threads to make vectors with: they are done sooner, and take more
+  of the machine meanwhile. The highest among the windows with search on
+  counts.
+- **Its switches and its state, in the footer.** Under a tab, the
+  **index** button next to **sub-agents** opens a table: the copies of
+  the tab's own folder first, then the window's folders, each with a
+  switch, where its value comes from (a workspace, a copy's own, or "this
+  copy" with a **Back** to drop it), and its index — files and sections
+  indexed, how many sections have vectors, whether it is searched by
+  keywords or by meaning, and its state: being built, its place in the
+  queue, paused and why, set aside, or up to date. The switch in the
+  header is the machine's, as the command and the setting are. The table
+  is read from the indexes' files every few seconds while the panel is
+  open, so a first build shows its counts growing; it only reads, and
+  never starts a build.
+- **A status bar item** shows while the service is indexing and a
+  repository waits: "Indexing 3/137" with a spinner, "Indexing paused
+  3/137" when paused, or "Indexing waits 3/137" on battery, low disk, or
+  an unreadable switches file. Its tooltip names the repository and how
+  far it has got, or why it waits; a click pauses or resumes. The pause
+  is kept on disk, so it outlasts a restart; while it holds, a search
+  still brings its own repository's keywords up to date.
+- **From the Repos part's tabs.** A workspace's tab has a Codebase
+  search section with one switch for all the repositories in it; a
+  checked-out repository's tab has a **Search** link, beside PRs,
+  Commits and Permissions, with its own switch, its index, and what it
+  leaves out.
+- **Not on Windows.** The search service needs a local socket: on
+  Windows the footer's panel and the toggle say "Codebase search does not
+  run on Windows.", and tabs get no tool.
+
+Whether it pays depends on the repository, which is why it is off until
+you turn it on. On a well-documented one of 1,500 files, Claude and Codex
+found nine answers in ten without it, and the tool cost Claude a step or
+two a question; it helps where the names in the code are not what you
+would ask for.
+
+## Usage, in the footer
+
+The footer follows the active tab.
+
+**Under a Codex tab**: the **profile pill** and the plan's usage: percent
+remaining and time to reset for the five-hour window and the week, which
+opens the usage panel. The pill's list moves the tab between Codex's profiles: your
+ChatGPT login, an OpenAI API key and Amazon Bedrock
+([profiles](#profiles-in-the-footer)). An OpenAI key profile keeps its key
+in a file readable by you alone, never in VS Code's storage; Codex gets
+it per turn, so open tabs move on their next message with nothing
+restarted. An exported `CODEX_API_KEY` or `OPENAI_API_KEY` never reaches
+a ChatGPT or Bedrock profile's turns. Between OpenAI and Bedrock a thread can't cross:
+the next message hands it over whole, as text, to a new one. Bedrock uses
+Codex's own Bedrock provider with the AWS
+credentials on the machine (a profile, `AWS_*` variables, or
+`AWS_BEARER_TOKEN_BEDROCK`); the region and profile come from
+`agents.codex.bedrock.region` and `.profile`, else from the environment or
+the env block of `~/.claude/settings.json`, where a machine set up for
+Claude on Bedrock has them. By default Codex goes through the Bedrock
+runtime's OpenAI-compatible endpoint in your region, with models named
+`us.openai.<model>` and the same `bedrock:*` permissions Claude uses;
+`agents.codex.bedrock.endpoint: mantle` uses Bedrock Mantle instead
+(us-east-1 by default, `openai.<model>`, its own IAM action). The ChatGPT
+connector apps are off on Bedrock, where they cannot work; left on, their
+schemas cost about 25 K tokens a request. The model menu stays Codex's;
+each name is sent in Bedrock's form. On the key or on Bedrock there is no plan and no limit to show,
+only per-token billing on that account.
+Add and Change… set the key, and Remove deletes a profile's own key
+file. Codex records the plan's usage in its session files after every turn, so
+perch reads them from `~/.codex/sessions/` and makes no request. The
+figure is as of the last Codex turn on this machine, from any Codex client,
+and the tooltip says when that was. A window whose reset time has passed
+is shown as full again. perch re-reads after each Codex turn it runs.
+
+**Under a Claude tab**:
+
+- the **profile pill**, the tab's profile by name, with a warning while
+  it can't run. Click it for the list of
+  profiles ([profiles](#profiles-in-the-footer)). A profile's settings go
+  to the tab's next process as settings of its own, which Claude Code
+  applies over `~/.claude/settings.json`, so two tabs can run on
+  different profiles side by side and nothing is written to the file;
+  `claude` in a terminal still gets that file's. A move ends the tab's
+  process (after its current turn, if one is running) and the next
+  message resumes the same conversation on the new profile, as after a
+  window reload; the prompt cache starts over. Under a tab on a gateway
+  the gauge shows the company's budget on the company's profile, where
+  its file names one, and nothing else: the gateway's usage is not
+  reported here, and the line under each answer shows its tokens and
+  which models answered.
+- a **usage gauge**. On a Claude sign-in, from that profile's own login:
+  percent remaining and time to reset for the 5-hour session, the week,
+  and any model-scoped weekly limit, amber or red when one runs low. A
+  Claude Enterprise seat billed per use has no windows: the gauge shows
+  the percent of its monthly spend limit left, and the tooltip the
+  amounts left, used and the limit. It turns red while spending is off,
+  and shows `—` when the seat has no spend limit either. A sign-in not
+  used for a while shows `—` too, until its next message, which Claude
+  Code renews its login with; the Connections page still shows it
+  signed in. On
+  an API key or Bedrock: the model in use and today's tokens and
+  estimated cost, from the local transcripts. Hover for detail.
+- the usage panel, which the gauge opens (a **usage** pill beside
+  **index** and **sub-agents** did the same until 2026-12-05). Under
+  either vendor the panel has the same shape: the profile and its way; the plan as the vendor reports it (ChatGPT names
+  yours, `Pro`, with its credits; Anthropic's usage endpoint names none,
+  so none is shown); each window with its percent remaining, a word for
+  a low one beside its colour, and its reset time (an Enterprise seat's
+  monthly spend: the percent and amount left, with no reset date, which
+  the usage endpoint doesn't give); when the reading was
+  made (a Codex reading is as of the last Codex turn on this machine);
+  **refresh**, or **log in** when that is what is missing; a link to the
+  account's usage page; and **session breakdown**, which opens the
+  sub-agents table. On the API key or on Bedrock it says there are no
+  plan limits, only the account's bill, and under Claude's API key or
+  Bedrock it shows the cost estimate, marked as one; through the gateway it says
+  nothing is reported. A stale reading is kept and marked stale. One of
+  the three panels is open at a time; Escape closes it.
+
+This is [AI Meter](https://github.com/seanahn/ai-meter) merged into perch.
+The gauge lives in the footer of each tab; perch puts nothing in the
+status bar. AI Meter can stay installed for a gauge that is visible
+whatever editor is open.
+
+Privacy is unchanged from AI Meter. Subscription mode reads the OAuth token
+Claude Code stores, for each sign-in profile its own folder's, and sends it
+only to `api.anthropic.com/api/oauth/usage`. Cost mode makes no network
+requests. Costs are estimates at Anthropic list prices; Bedrock or partner
+billing may differ.
+
+The usage endpoint rate-limits. When it does, perch keeps the last reading,
+marks it stale in the tooltip, and leaves the endpoint alone for at least a
+minute, doubling up to half an hour. Clicking refresh during that pause
+makes no request. Every VS Code window shares one reading per sign-in, in
+`~/.config/agentic-works/usage/`: one window asks for all of them, when
+the reading is 5 minutes old, and a pause holds them all.
+
+Settings: `agents.meter.mode`, `pollMinutes`, `display`, `showModelWeekly`,
+`warnBelow`, `errorBelow`.
+
+## Dictation
+
+The microphone in the composer dictates into the message box. Click to
+start, click again to finish, Escape to discard.
+
+Speech-to-text is Whisper, running locally. Nothing you say leaves your
+machines. The first use asks to set it up: about 4 GB, into a private
+environment under `~/.local/share/perch/voice`. It needs a `python3`;
+one without `venv`/`pip` support (Debian and Ubuntu before
+`python3-venv` is installed) is fine, pip is fetched from
+`bootstrap.pypa.io` into the private environment.
+
+Recording is done by a second extension, **Agentic Works Audio**
+(`agenticworks.agentic-works-audio`), which must be installed on the
+computer you sit at, because that is where the microphone is. It
+replaces Perch Audio: when it starts and finds that installed, it
+removes it, if it can record and transcribe itself, and answers the old
+`_perch.audio.*` commands for whatever still calls them. Perch calls its
+`_agenticWorks.audio.*` commands, and falls back to the old ones; once
+in each window, 20 seconds after it starts, it installs Agentic Works
+Audio where only the old one answers.
+
+| You work | Install Agentic Works Audio on | Whisper runs on |
+| --- | --- | --- |
+| Directly on this machine | this machine (`make install-audio`) | this machine |
+| From a computer with an NVIDIA GPU, over Remote-SSH | that computer (it comes with Perch) | that computer, in Agentic Works Audio; only the text goes to the remote |
+| From a laptop with no GPU, over Remote-SSH | the laptop | the remote machine; the audio goes there |
+
+`agents.voice.runOn` overrides the choice (`local` or `remote`). Agentic
+Works Audio carries the same engine as Perch, so a GPU under your desk is used even
+when the workspace is a CPU-only container far away.
+
+If no microphone is connected, the button says so. `Agentic Works Audio:
+Choose Microphone…` picks among several.
+
+Bluetooth ear buds and headsets work too. In their music profile (A2DP)
+they have no microphone at all, so Agentic Works Audio lists them from the sound
+server's card list, switches them to the headset profile for the
+recording (mSBC, 16 kHz, when the device offers it) and back to music
+when it ends. Music through them pauses for the length of the dictation.
+A plugged-in microphone is preferred when there is one; pick the headset
+by name to dictate into it regardless.
+
+The model follows the machine: `large-v3-turbo` on an NVIDIA GPU, `small`
+on a CPU (`agents.voice.model` names one instead). On a CPU the turbo
+model's encoder alone takes seconds; `small` returns a sentence in about
+one, at a little less accuracy. Setting `agents.voice.language` (`en`,
+`ko`, …) halves the wait again, because detecting the language is a
+second pass over the audio.
+
+From VS Code 1.148, `agents.voice.language` is also VS Code's own
+setting, for its voice mode, and VS Code's declaration is the one that
+counts: it offers `auto` and nine languages, starts at `auto`, and is
+taken from user settings only. Dictation reads the same setting, so one
+language serves both; `auto`, like an empty value, detects the language
+each time. Any other language Whisper knows can still be typed into
+`settings.json`, which VS Code marks as not one of its choices.
+
+Verified end to end on 2026-09-30, dictating messages into a tab, on
+this machine (GPU) and over Remote-SSH to a CPU-only container.
+
+A web address in an error or a note is a link. The footer's icon is a picture only: continuing the tab on the other
+vendor is in the profile pill's list (see [Switching](#switching-between-claude-and-codex-in-a-tab)), and under a
+Codex tab the usage panel's **Manage ChatGPT usage** link opens your ChatGPT usage page, where limits and credits are
+managed.
+
+## Skill packs
+
+Each chat works with one skill pack: tstack, pstack, Superpowers, Trivialpowers, or none, in that order. tstack is
+pstack with no spec and no test written first ([tstack](../../docs/notes/116-skill-packs.md#tstack)). The pill's card
+lists them under the phases; a pick is for that chat from its next message, and new chats start with the pack the user
+picked last, else the company file's `skillPack.default`, else Trivialpowers. A pick made before the company file named
+a pack gives way to it once; a pick made while it names one always wins. The first default is picked in the walkthrough.
+A pack that is not installed is shown dimmed with an Install button. Claude and Codex tabs both have it. A Claude chat
+handed pstack or tstack gets pstack's model sheet, with every role on the chat's own model, where its Claude folder has
+none ([pstack's model sheet](../../docs/notes/116-skill-packs.md#models)). The design and what was tried: [note
+116](../../docs/notes/116-skill-packs.md).
+
+## Cost
+
+Both agents run on your subscriptions through their normal logins. This
+is for personal use on your own machine. Shipping it to other people
+would require API-key billing under both vendors' terms.
+
+## Packaging and publishing
+
+`make package` builds `perch-<version>.vsix` of this part's manifest, about 8 MB. It carries the
+two SDKs but not the `claude` and `codex` programs they run: those are
+hundreds of megabytes, and built for one platform. A packaged Perch runs
+the programs inside the Claude Code and ChatGPT extensions, so those two
+extensions must be installed where Perch is: they are in Perch's
+`extensionPack`, so the marketplace installs them with it, on the
+workspace side, and either can be removed if only one vendor is wanted.
+`agents.claude.executable` and `agents.codex.executable` name a program of
+your own instead. In this checkout, installed from npm, the SDKs bring
+their own programs and those are used.
+
+Install the file on another machine with
+`code --install-extension perch-<version>.vsix`.
+
+This part publishes nothing. Agentic Works Audio, the microphone
+companion, is an extension of its own, because it has to run on the
+computer you sit at while Perch runs with the workspace. It is
+published, as `agenticworks.agentic-works-audio`, by the root's
+`make release-publish` (note 115), at its own version, the one in
+`audio/package.json`. While that version has no tag,
+`agentic-works-audio-v<version>`, the root's `make release` builds its
+`.vsix` and checks that it holds the recorder's libraries and the
+engine, and `make release-publish` publishes it first, before the GitHub
+release. Once the version is tagged, a change to its files stops the
+release until the version is raised; with no change, nothing of it is
+built or published. Perch names it in its `extensionPack`, so installing
+Perch from the marketplace installs it too, each on the machine it
+belongs on. Installed from a `.vsix` file, Perch does not fetch it:
+build it with `make package-audio`, which makes
+`agentic-works-audio-<version>.vsix`, and install that file as well.
+
+In a checkout, `make install-audio` links `parts/agents/audio` as
+`agenticworks.agentic-works-audio-<version>` into the VS Code and
+code-server extension folders under your home directory. Agentic Works
+itself is installed with `make install` in the repository's root.
+
+## Layout
+
+- `src/extension.js` — the view, sessions, tab state, persistence, commands
+- `src/claudeAgent.js` — Claude Agent SDK session, no VS Code dependency
+- `src/gateway.js` — the gateway file: reading it, what makes it usable, the environment a tab gets; no VS Code dependency
+- `src/relay.js` — the loopback relay a gateway tab's process goes through, which reads which model answered; no VS Code dependency
+- `src/codexAgent.js` — Codex SDK thread, no VS Code dependency
+- `src/models.js` — model catalogs read from the agents, no VS Code dependency
+- `src/meter.js` — Claude usage and cost, no VS Code dependency
+- `src/binaries.js` — where the agents' programs are: the SDK's own, or the vendor extension's
+- `src/codexMeter.js` — ChatGPT plan usage, read from Codex's session files
+- `src/markdown.js` — an answer's Markdown, drawn as DOM nodes; written into the page as source
+- `src/sessionStore.js` — past sessions and their names, read from and written to the agents' own records
+- `src/handoff.js` — a tab's conversation as text the other vendor's agent can read, for a switch; no VS Code dependency
+- `src/meterHost.js` — polling, each sign-in folder's reading, login and sign-out
+- `src/profiles.js` — the profile list, the named ways a tab connects; no VS Code dependency
+- `src/profileStore.js` — the list's file, `~/.config/agentic-works/profiles.json`, shared by every window and install
+- `src/profileFolder.js` — a Claude sign-in's own folder: its login and account file, links to the rest of `~/.claude`
+- `src/profileLaunch.js` — a profile as the settings a Claude or Codex process starts with, and whether it can start now
+- `src/profileUpgrade.js` — an earlier version's ways as profiles, and Connect Claude's profile
+- `src/profilePanel.js` — Add a Profile and Change…, in Connect Claude's panel
+- `src/profileActions.js` — a profile row's actions on the Connections page: Sign In, Change…, Rename, Remove
+- `src/profileIcons.js` — a profile's icon: the icons, each way's own, and the file of the icons picked; no VS Code dependency
+- `scripts/cubeIcon.js` — draws the cube's files in `media/`; run by hand, not shipped
+- `media/cube-*.svg` — the cube, a profile's icon: still and turning, for a light and a dark theme
+- `src/voice.js`, `src/voiceHost.js` — the speech-to-text engine, and dictation
+- `voice/server.py` — Whisper behind JSON lines
+- `src/codeIndex.js` — codebase search's Perch side: the Python it runs on, the server a tab gets, the install of search by meaning
+- `codeindex/indexer.py`, `codeindex/server.py` — the codebase index (BM25, and vectors when installed), and a tab's
+  MCP server, a thin client of the search service that answers from disk while the service starts
+- `codeindex/indexing.py` — the indexer thread: the queue, priorities, power and disk, the upkeep
+- `codeindex/service.py` — the search service, one per machine: its lock and socket, the indexer, the answers
+- `audio/` — Agentic Works Audio, the recording companion, an extension of its own
+- `src/webview.js` — the page: tab bar, per-tab panes, compose box
+- `test/meter.test.js` — usage and cost, against throwaway home directories
+- `test/profiles.test.js`, `test/profileStore.test.js`, `test/profileFolder.test.js`, `test/profileLaunch.test.js`,
+  `test/profileUpgrade.test.js` — profiles, against a temporary home, never the real `~/.claude` or `~/.config`
+- `test/codexMeter.test.js` — Codex usage, against throwaway session directories
+- `test/markdown.test.js` — what each construct becomes, and that nothing written becomes markup
+- `test/sessionStore.test.js` — listing and naming, against throwaway directories and a fake Agent SDK
+- `test/handoff.test.js` — the handoff text, against made-up transcripts and a throwaway Claude config directory
+- `test/models.test.js` — catalog parsing, no model calls
+- `test/voice.test.js` — the engine, against a stand-in server
+- `test/codeIndex.test.js` — codebase search's install and server choice, against a stand-in Python
+- `test/codeindex_test.py` — the index, against throwaway git repositories, no model
+- `test/codeservice_test.py` — the service, the indexer and the tabs' servers, against throwaway git repositories and
+  a temporary cache, no model
+- `audio/test/recorder.test.js` — the recorder, with a library that plays back frames
+- `test/host.test.js` — host logic against a stubbed VS Code API, no model calls
+- `test/page.test.js` — the real page script in a DOM, no model calls
+- `test/harness.mjs` — one live turn through each agent, uses your logins
+
+`make test-offline` runs everything except the live harness. `make test` runs all of it.

@@ -1,0 +1,253 @@
+{
+  "name": "jay",
+  "displayName": "jay",
+  "description": "Jira and Confluence in a sidebar of its own: your epics and tickets by quarter, and your Confluence pages, each an editor tab, with their text available to the AI agent beside them. Not affiliated with Atlassian.",
+  "version": "0.2.6",
+  "publisher": "seanahn",
+  "license": "MIT",
+  "icon": "media/listing-icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/seanahn/jay"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:jay.ticket",
+    "onWebviewPanel:jay.page"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "jay",
+          "title": "Jira and Confluence",
+          "icon": "media/jay-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "jay": [
+        {
+          "type": "webview",
+          "id": "jay.sidebar",
+          "name": "Jira"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "jay.refresh",
+        "title": "Jira: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "jay.signIn",
+        "title": "Jira: Sign In",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "jay.signOut",
+        "title": "Jira: Sign Out",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "jay.focusSearch",
+        "title": "Jira: Search Tickets"
+      },
+      {
+        "command": "jay.useAtlassianView",
+        "title": "Jira: Use the Atlassian View Again"
+      },
+      {
+        "command": "jay.activeIssueFile",
+        "title": "Jira: Active Issue File"
+      },
+      {
+        "command": "jay.openTicket",
+        "title": "Jira: Open Ticket"
+      },
+      {
+        "command": "jay.signInWith",
+        "title": "Jira: Sign In With"
+      },
+      {
+        "command": "jay.projectKeys",
+        "title": "Jira: Project Keys"
+      },
+      {
+        "command": "jay.openPage",
+        "title": "Jira: Open Confluence Page"
+      },
+      {
+        "command": "jay.siteUrl",
+        "title": "Jira: Site URL"
+      },
+      {
+        "command": "jay.activePageFile",
+        "title": "Jira: Active Page File"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "jay.activeIssueFile",
+          "when": "false"
+        },
+        {
+          "command": "jay.openTicket",
+          "when": "false"
+        },
+        {
+          "command": "jay.signInWith",
+          "when": "false"
+        },
+        {
+          "command": "jay.projectKeys",
+          "when": "false"
+        },
+        {
+          "command": "jay.openPage",
+          "when": "false"
+        },
+        {
+          "command": "jay.siteUrl",
+          "when": "false"
+        },
+        {
+          "command": "jay.activePageFile",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "jay.refresh",
+          "when": "view == jay.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jay.signIn",
+          "when": "view == jay.sidebar",
+          "group": "2_account@1"
+        },
+        {
+          "command": "jay.signOut",
+          "when": "view == jay.sidebar",
+          "group": "2_account@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "jay",
+      "properties": {
+        "jira.site": {
+          "type": "string",
+          "default": "",
+          "description": "Your Jira Cloud site URL, for example https://example.atlassian.net. Used when you sign in with an API token."
+        },
+        "jira.signIn.tokenFile": {
+          "type": "string",
+          "default": "",
+          "description": "A token file another tool keeps: either an OAuth credentials JSON file, or a jira-mcp wrapper or env file with JIRA_URL, JIRA_USERNAME and JIRA_API_TOKEN lines (never run). When set, jay uses that login instead of signing in itself, and never writes the file."
+        },
+        "jira.signIn.refreshCommand": {
+          "type": "string",
+          "default": "",
+          "description": "A command that refreshes the token file. jay runs it when the token has expired."
+        },
+        "jira.period": {
+          "type": "string",
+          "enum": ["quarter", "sprint", "fixVersion"],
+          "enumDescriptions": ["Quarters, matched on epics by the quarter patterns", "The project's sprints (Jira Software)", "The project's fix versions"],
+          "default": "quarter",
+          "description": "What the sidebar's second picker lists: quarters, sprints or fix versions."
+        },
+        "jira.quarter.fiscalYearStart": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "default": 1,
+          "description": "The month the fiscal year starts, 1 to 12. The default, 1, is the calendar year."
+        },
+        "jira.quarter.patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "label:FY{YYYY}Q{Q}",
+            "label:FY{YY}-Q{Q}",
+            "summary:[Q{Q}FY{YY}]"
+          ],
+          "description": "Templates that mark an epic as in a quarter. 'label:' templates match a label exactly; 'summary:' templates match part of the title. Use {YYYY}, {YY} and {Q}."
+        },
+        "jira.placeholderAssignees": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Display names or account ids that count as unclaimed, so their tickets show under Unclaimed."
+        },
+        "jira.columns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["key", "summary", "assignee", "status", "type", "priority", "due", "labels", "estimate"]
+          },
+          "default": ["key", "summary", "status"],
+          "description": "The columns the sidebar shows on each row, in order. The summary is always shown."
+        },
+        "jira.ticketView": {
+          "type": "string",
+          "enum": ["atlassian", "jay"],
+          "enumDescriptions": ["The issue page of Atlassian's own extension (atlassian.atlascode), falling back to jay's tab when it isn't installed or fails", "jay's own ticket tab"],
+          "default": "jay",
+          "description": "Which view a click on a ticket opens, in the tree, in Jira results and on \"Open KEY\"."
+        },
+        "jira.agentFiles": {
+          "type": "boolean",
+          "default": true,
+          "description": "Write each open ticket to ~/.jay as plain text (files readable only by you), so an AI agent beside jay knows which ticket is open. Off: no files, and jay.activeIssueFile returns nothing."
+        },
+        "jira.confluence.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Jira | Confluence switch and check Confluence for mentions."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "for f in src/*.js media/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
+    "test": "node --test --test-force-exit --test-timeout=20000 test/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsdom": "^25.0.0",
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-dropcursor": "1.8.4",
+    "prosemirror-gapcursor": "1.4.1",
+    "prosemirror-history": "1.5.2",
+    "prosemirror-inputrules": "1.7.0",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.25.13",
+    "prosemirror-schema-list": "1.6.1",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-transform": "1.12.7",
+    "prosemirror-view": "1.43.0"
+  },
+  "keywords": [
+    "jira",
+    "atlassian",
+    "agent",
+    "claude",
+    "issues"
+  ]
+}
