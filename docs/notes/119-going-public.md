@@ -3,7 +3,7 @@
 A design, 2026-12-08. Sean agreed to its main lines as they were played back ("correct", "looks good"), and approved
 the written design the same day ("yes").
 
-Status: built on works5 and merged locally into main in d27fa00 (2026-12-09); on GitHub's main through PR #9 (2026-12-10). The switch-over's steps 1 to 5 were done on 2026-12-10: the private repo is `agenticworks-cloud/awp` and its clone points there, [note 118](118-security-review.md)'s review is set up, and `agenticworks-cloud/agentic-works` is the new public repo, empty, with its settings, its two rulesets and the App. Check main (step 6) ran the same day and found 16 lines that point to the company; those names, and their other copies, were made up in c1929a82 ([Checking main](#check)). Sean ran the first publish (step 7), with `checked`, on 2026-12-11: the public repo's first commit, `5928f04`, has the files of `2f64983`, GitHub's main after PR #10. A release holds only files the public repo's main has ([Releases and tags](#releases)). The build plan was deleted in this commit; `git show f7cbce540eedba73abfff44f03528f194bb5916a:docs/superpowers/plans/2026-12-08-going-public.md` prints it. This status merged locally into main in `c22f1e1`.
+Status: built on works5 and merged locally into main in d27fa00 (2026-12-09); on GitHub's main through PR #9 (2026-12-10). The switch-over's steps 1 to 5 were done on 2026-12-10: the private repo is `agenticworks-cloud/awp` and its clone points there, [note 118](118-security-review.md)'s review is set up, and `agenticworks-cloud/agentic-works` is the new public repo, empty, with its settings, its two rulesets and the App. Check main (step 6) ran the same day and found 16 lines that point to the company; those names, and their other copies, were made up in c1929a82 ([Checking main](#check)). That commit reached GitHub's main through PR #10, whose review passed and merged it, and Sean ran the first publish (step 7) on 2026-12-11: `5928f04`, "First public version", with the files of GitHub's main `2f649838`. It brought release v1.1.37; that release was deleted from both repos the same day, its tags kept, and the Marketplace listing, 1.1.18 to 1.1.37, was unpublished ([Releases and tags](#releases)). From outside (step 8): one branch and one commit, the tag on it, pull requests restricted; a push refused is not tried yet. Since PR #11 (2026-12-11, public commit `41907eb3`), `make release-publish` makes a release only from files the public repo's main has ([Releases and tags](#releases)). The build plan was deleted in this commit; `git show f7cbce540eedba73abfff44f03528f194bb5916a:docs/superpowers/plans/2026-12-08-going-public.md` prints it. This status merged locally into main in `f16ab64`.
 
 What Sean said or asked for is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The company's
 name is taken out of Sean's words, as "…".
@@ -56,6 +56,8 @@ All on 2026-12-08, unless dated.
 - Asked whether the note describes what he wants built: "yes".
 - 2026-12-11, after the first publish, on releases: "make release or publish should do that from the public repo, which
   by then should be blessed". To the check that does it, in [Releases and tags](#releases): "yes".
+- 2026-12-11, on the Marketplace listing, which still had 1.1.18 to 1.1.37: "can we delete all existing version,
+  everything and publish a new one?" Told that a removed extension's name can't be used again, he unpublished it.
 
 <a id="why"></a>
 
@@ -295,6 +297,15 @@ written where an agent would look before running one, in each option's descripti
   releases keep its files and tag as they are, and `Publish` never changes it.
 - So the first publish brings the latest release, and `releases/latest` works for everyone. That release's tag is on
   the first public commit, whose files may be a little newer than the release's.
+- The first publish brought v1.1.37. It was deleted from both repos on 2026-12-11, and both tags kept *(Sean)*. A
+  release is removed in that order, the private one first: for every public `v*` tag, `Publish` makes a missing public
+  release from the private one, and GitHub lets no release take the tag of a deleted immutable one, so a public release
+  deleted alone would be made again, or fail, on every run. The next release, 1.1.38, is built from main as read.
+- The Marketplace listing, `agenticworks.agentic-works`, is unpublished *(Sean, 2026-12-11)*: 1.1.18 to 1.1.37 went
+  there by hand ([note 101](101-agentic-works.md)). Unpublished, not removed: since March 2026 the Marketplace never
+  lets a removed extension's name be used again, even by its own publisher
+  ([its announcement](https://github.com/microsoft/vsmarketplace/discussions/1708)), and it offers no way to remove a
+  single version. Nothing installs Agentic Works from there: the installer installs its own .vsix.
 - `make release-site` checks the installer at the public URL; when it isn't there yet, it says to wait for `Publish`
   rather than to run `make release-publish` again.
 
@@ -642,3 +653,5 @@ same commit; the plan holds only its steps and the code's names.
 - The links to old PRs in notes 108 and 113 work only for Sean.
 - The model's findings are examples, not a list. Of the 14 lines that named Sean's machine, the first Check main
   flagged one. A finding is a name to search the whole tree for.
+- `make release-publish` checks the release it makes, not the ones made before it ([Releases and tags](#releases)).
+- Unpublishing hides a listing; a copy downloaded while it was listed stays where it went.

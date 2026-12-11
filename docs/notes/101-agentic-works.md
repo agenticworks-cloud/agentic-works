@@ -2096,6 +2096,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Markdown files open rendered, with Edit and Preview on the tab row (note 105); a "no" stops the session and a
     waiting card is docked over the message box (note 103); the Repos panel's sections and sticky scroll (note 104).
   - **Checked.** The manifest test watched failing first: the icon is not a part's, and is a 128×128 PNG.
+  - **Unpublished on 2026-12-11** *(Sean)*, with 1.1.18 to 1.1.37 on it ([note 119](119-going-public.md#releases)).
 - **The pinned prompt looks like the prompt — Built (1.0.2)** *(Sean, 2026-11-27, on the strip over an answer: "the
   following user prompt is still not quite obvious"; "check how claude code cli in vscode or cursor do")*. Claude Code
   (2.1.332) pins the turn's own prompt bubble, unchanged, at the top while its answer scrolls, over a band that fades

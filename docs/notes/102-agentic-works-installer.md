@@ -32,7 +32,8 @@ first. *(Sean)*
   0.4.3: the installer installs `gh` and Agentic Works' walkthrough signs it in (step 4b). Codebase search was asked here in 0.2.0–0.3.3; it is now off unless `--codebase-search`, and
   Agentic Works' walkthrough offers it (note 101) *(Sean, 2026-11-24)*.
 - Anything company-specific: gateways, MCP servers, company apps.
-- The Marketplace: Agentic Works is not published there yet. *(Sean: GitHub for now)*
+- The Marketplace: Agentic Works is not published there. *(Sean: GitHub for now)* 1.1.18 to 1.1.37 were, by hand
+  (note 101), and Sean unpublished them on 2026-12-11 (note 119).
 - A graphical installer (`.pkg`, `.deb`): a `.sh` is fine on both systems. *(Sean)*
 
 ### Anti-goals
