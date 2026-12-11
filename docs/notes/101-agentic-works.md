@@ -1060,6 +1060,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     - *A switch* writes the choice, then runs `agenticWorks.syncCompanySkills`, the company's pass with the company file
       and the choices read afresh, and the list is read again. A chat sees the change from its next start. Perch on its
       own keeps the choice for Agentic Works' next start.
+    - *The switch's look (2026-12-11)* *(Sean: "can we fix the checkbox's locations? they look super ugly and i myself
+      cannot figure out what they do"; built on works4, merged locally into main in `dbb173fc`)*: an On/Off pill at the
+      right end of the row, every switch in one column, where a checkbox at its left was; its word is its state, and
+      its tooltip says what a click does. The catalog's row has the same switch.
   - *A company's skill catalog, one switch (2026-12-08)* *(Sean, of a company whose skills, 308 of them, sit behind
     its own MCP server, searched and fetched on demand: "just have a on/off swith for the entire set", the switch
     registering the server for Claude; merged locally into main in `ee973fa` and included in 1.1.38)*:
@@ -1068,7 +1072,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     - *The choice:* `catalogs: { <server id>: false }` in `skill-choices.json`, beside `skills`; on unless turned off,
       so only `false` is kept *(my call: on by default, as the company file asks for the server; it is registered only
       once its row is connected)*.
-    - *The Skills list:* one row first, above the skills' header, "<company>'s skill catalog", `on <server name>`, and
+    - *The Skills list:* one row first, above the skills' header, "<company>'s skill catalog", `via <server name>`, and
       "not connected yet" while on and not in `~/.claude.json`, or "still in Claude Code" while off and an entry of
       that name is there; dimmed when off; no file to open.
     - *The switch* writes the choice and runs `agenticWorks.applySkillCatalog` (Tools.applyCatalog). Off: Agentic

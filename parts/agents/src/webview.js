@@ -293,7 +293,9 @@ ${glyphCss}
   #past .cohd .ct { flex: 1; }
   #past .cohd button { font-size: 11px; padding: 1px 6px; border: none; border-radius: 3px; background: none; color: var(--vscode-textLink-foreground); cursor: pointer; }
   #past .cohd button:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #past .row input.sw { flex: none; margin: 0; cursor: pointer; accent-color: var(--vscode-focusBorder, #0078d4); }
+  #past .row button.sw { flex: none; margin-left: 2px; padding: 1px 9px; font-size: 10px; line-height: 15px; border-radius: 9px; border: 1px solid var(--vscode-panel-border); background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
+  #past .row button.sw.on { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); background: var(--vscode-toolbar-hoverBackground); }
+  #past .row button.sw:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   #past .row.off .t { color: var(--vscode-descriptionForeground); }
   #past .row .tw { flex: none; width: 12px; font-size: 10px; color: var(--vscode-descriptionForeground); text-align: center; }
   #past .row .tw:not(:empty) { cursor: pointer; }
@@ -787,15 +789,22 @@ ${glyphCss}
   // Claude tab can say); what it is and its file on hover; a click opens the file, at the line its entry starts on where known
   function itemRows(rows, k) {
     const list = explorer[k] || [];
+    // a skill's on/off switch: an On/Off pill at the row's right edge (not a left checkbox), so every switch lines up in one
+    // column and its word says what it does. flip is called with the new value.
+    const mkSwitch = (on, name, flip) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'sw' + (on ? ' on' : ''); b.textContent = on ? 'On' : 'Off';
+      b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(!!on)); b.setAttribute('aria-label', name);
+      b.title = on ? 'On: click to turn off' : 'Off: click to turn on';
+      b.addEventListener('click', (e) => { e.stopPropagation(); flip(!on); });
+      return b;
+    };
     // the company's skill catalog (note 101): first, one switch for the whole set; Agentic Works registers its MCP server
     // for Claude, or takes it out; a chat sees it from its next start
     for (const x of k === 'skills' ? list.filter((y) => y.catalog) : []) {
       const r = el('div', 'row item' + (x.catalog.on ? '' : ' off')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = '';
       r.title = [x.name, x.description].filter(Boolean).join('\\n');
-      const sw = document.createElement('input'); sw.type = 'checkbox'; sw.className = 'sw'; sw.checked = !!x.catalog.on; sw.setAttribute('role', 'switch');
-      sw.setAttribute('aria-label', x.name); sw.title = x.catalog.on ? 'On: turn off' : 'Off: turn on';
-      sw.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'catalogChoice', id: x.catalog.id, on: sw.checked }); });
-      r.append(el('span', 'tw', ''), sw, el('span', 't', x.name), el('span', 'w', ['on ' + x.catalog.server, x.catalog.note].filter(Boolean).join(' · ')));
+      r.append(el('span', 'tw', ''), el('span', 't', x.name), el('span', 'w', ['via ' + x.catalog.server, x.catalog.note].filter(Boolean).join(' · ')),
+        mkSwitch(!!x.catalog.on, x.name, (on) => vscode.postMessage({ type: 'catalogChoice', id: x.catalog.id, on })));
       rows.append(r);
     }
     // the company's skills (note 101): first, under its name, with how many are on, All on and All off
@@ -817,10 +826,8 @@ ${glyphCss}
       const tw = el('span', 'tw', more ? (openNodes.has(x.file) ? '▾' : '▸') : '');
       if (x.company) {
         // its switch: on is copied for Claude and Codex, off removed; a chat sees it from its next start
-        const sw = document.createElement('input'); sw.type = 'checkbox'; sw.className = 'sw'; sw.checked = !!x.company.on; sw.setAttribute('role', 'switch');
-        sw.setAttribute('aria-label', x.name); sw.title = x.company.on ? 'On: turn off' : 'Off: turn on';
-        sw.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'skillChoice', ids: [x.name], on: sw.checked }); });
-        r.append(tw, sw, el('span', 't', x.name), el('span', 'w', [x.company.core ? 'core' : '', x.company.note].filter(Boolean).join(' · ')));
+        r.append(tw, el('span', 't', x.name), el('span', 'w', [x.company.core ? 'core' : '', x.company.note].filter(Boolean).join(' · ')),
+          mkSwitch(!!x.company.on, x.name, (on) => vscode.postMessage({ type: 'skillChoice', ids: [x.name], on })));
       } else r.append(tw, el('span', 't', x.name), el('span', 'w' + (x.status ? ' st-' + String(x.status).replace(/[^a-z-]/gi, '') : ''), x.source + (x.status ? ' · ' + x.status : '')));
       if (x.file) r.addEventListener('click', () => vscode.postMessage({ type: 'open', target: x.file + (x.line ? '#L' + x.line : '') }));
       rows.append(r);
