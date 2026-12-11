@@ -68,14 +68,22 @@ release: audio-release-check package
 release-test: release
 	AGENTIC_WORKS_REQUIRE_DIST=1 python3 -m unittest installer/test/test_release.py
 
-## Refuse to publish from a tree with uncommitted changes, or a HEAD that origin's main doesn't have: the release's tag
-## is made at HEAD. main takes changes only through PRs, so the branch pushed for one has HEAD before its scan passes
+## Refuse to publish from a tree with uncommitted changes, a HEAD that origin's main doesn't have, or HEAD's files
+## before Publish has made them public: the release's tag is made at HEAD, and what it holds is made from HEAD's files
+## (note 119). main takes changes only through PRs, so the branch pushed for one has HEAD before its scan passes.
+## Public: a commit on the public repo's main has HEAD's files (AGENTIC_WORKS_PUBLIC_REPO: a local one, for the tests)
+PUBLIC_REPO = https://github.com/agenticworks-cloud/agentic-works.git
 release-publish-check:
 	@[ -z "$$(git status --porcelain)" ] || { echo "the tree has uncommitted changes; commit them first"; exit 1; }
 	@[ -n "$$(git branch -r --list origin/main --contains HEAD)" ] || \
 	  { echo "HEAD isn't in origin/main; land it through a PR, and fetch once it has merged"; exit 1; }
+	@pub=$${AGENTIC_WORKS_PUBLIC_REPO:-$(PUBLIC_REPO)}; \
+	  git fetch -q --no-tags --write-fetch-head "$$pub" main || { echo "couldn't fetch the public repo's main from $$pub"; exit 1; }; \
+	  git log --format=%T FETCH_HEAD | grep -qxF "$$(git rev-parse 'HEAD^{tree}')" || \
+	  { echo "HEAD's files aren't public yet; wait for Publish to copy them, or see what stopped it (Actions, Publish, in agenticworks-cloud/awp)"; exit 1; }
 
 ## Publish Agentic Works Audio when dist/ has a new version of it, then dist/ as a GitHub release, tagged at HEAD.
+## dist/'s .vsix may hold only HEAD's files and npm packages, and its installer must be the one HEAD's files make.
 ## The release and the tags are made in the private repo (awp); the Publish workflow, started last,
 ## copies them to the public one (note 119). The owner's action: nothing in the build or the tests runs it
 release-publish: release-publish-check
@@ -84,6 +92,10 @@ release-publish: release-publish-check
 	@sha=$$(cd dist && (sha256sum $(VSIX) 2> /dev/null || shasum -a 256 $(VSIX)) | cut -d' ' -f1); \
 	  grep -q "^AGENTIC_WORKS_SHA256=\"$$sha\"$$" dist/agentic-works-install.sh || { echo "dist/ is stale (the .vsix doesn't match the installer's checksum); run make release"; exit 1; }; \
 	  [ ! -f $(VSIX) ] || cmp -s $(VSIX) dist/$(VSIX) || { echo "dist/ is stale (differs from $(VSIX)); run make release"; exit 1; }
+	@node scripts/vsix-check.js dist/$(VSIX) || { echo "dist/ is stale (its .vsix holds files HEAD hasn't); run make release"; exit 1; }
+	@tmp=$$(mktemp -d) && sh installer/build-release.sh $(VERSION) dist/$(VSIX) "$$tmp" && \
+	  cmp -s "$$tmp/agentic-works-install.sh" dist/agentic-works-install.sh; same=$$?; rm -rf "$$tmp"; \
+	  [ "$$same" = 0 ] || { echo "dist/ is stale (its installer isn't the one HEAD's files make); run make release"; exit 1; }
 	node scripts/audio-release.js publish
 	@printf 'Agentic Works %s\n\nInstall: curl -fsSL https://agenticworks.cloud/install | bash\n' \
 	  "$(VERSION)" > dist/release-notes.md

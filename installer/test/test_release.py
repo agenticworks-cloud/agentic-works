@@ -84,41 +84,53 @@ class ReleasePublishCheckTest(unittest.TestCase):
     """release-publish's refusals, through its release-publish-check prerequisite, in a scratch git repo holding a
     copy of the Makefile. release-publish itself (which runs gh) is only read, never run."""
 
-    def git(self, cwd: Path, *args: str) -> None:
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd, check=True,
-                       capture_output=True, timeout=60)
+    def git(self, cwd: Path, *args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd,
+                              check=True, capture_output=True, text=True, timeout=60).stdout.strip()
 
-    def check(self, repo: Path) -> subprocess.CompletedProcess:
-        return subprocess.run(["make", "--no-print-directory", "release-publish-check"], cwd=repo,
-                              capture_output=True, text=True, timeout=60)
+    def scratch(self, tmp: Path) -> tuple[Path, Path, Path]:
+        origin, public, repo = tmp / "origin.git", tmp / "public.git", tmp / "repo"
+        for bare in (origin, public):
+            self.git(tmp, "init", "-q", "--bare", str(bare))
+        self.git(tmp, "init", "-q", str(repo))
+        (repo / "Makefile").write_bytes((ROOT / "Makefile").read_bytes())
+        self.git(repo, "add", "Makefile")
+        self.git(repo, "commit", "-q", "-m", "one")
+        return origin, public, repo
+
+    def publish(self, repo: Path, public: Path, tree: str = "HEAD^{tree}") -> None:
+        tip = self.git(repo, "ls-remote", str(public), "refs/heads/main").split()
+        parent = ["-p", tip[0]] if tip else []
+        commit = self.git(repo, "commit-tree", tree, *parent, "-m", "Published")
+        self.git(repo, "push", "-q", str(public), f"{commit}:refs/heads/main")
+
+    def check(self, repo: Path, public: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(["make", "--no-print-directory", "release-publish-check"], cwd=repo, capture_output=True,
+                              env={**os.environ, "AGENTIC_WORKS_PUBLIC_REPO": str(public)}, text=True, timeout=60)
 
     def test_refuses_a_dirty_tree_or_an_unpushed_head(self):
         with tempfile.TemporaryDirectory() as tmp:
-            origin, repo = Path(tmp) / "origin.git", Path(tmp) / "repo"
-            self.git(Path(tmp), "init", "-q", "--bare", str(origin))
-            self.git(Path(tmp), "init", "-q", str(repo))
-            (repo / "Makefile").write_bytes((ROOT / "Makefile").read_bytes())
-            self.git(repo, "add", "Makefile")
-            self.git(repo, "commit", "-q", "-m", "one")
+            origin, public, repo = self.scratch(Path(tmp))
+            self.publish(repo, public)
 
-            out = self.check(repo)  # no origin
+            out = self.check(repo, public)  # no origin
             self.assertNotEqual(out.returncode, 0, out)
             self.assertIn("HEAD isn't in origin/main; land it through a PR", out.stdout + out.stderr)
 
             self.git(repo, "remote", "add", "origin", str(origin))
             self.git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
             self.git(repo, "fetch", "-q", "origin")
-            out = self.check(repo)
+            out = self.check(repo, public)
             self.assertEqual(out.returncode, 0, out)
 
             (repo / "stray").write_text("x\n")  # untracked
-            out = self.check(repo)
+            out = self.check(repo, public)
             self.assertNotEqual(out.returncode, 0, out)
             self.assertIn("uncommitted changes", out.stdout + out.stderr)
 
             self.git(repo, "add", "stray")
             self.git(repo, "commit", "-q", "-m", "two")  # committed, not pushed
-            out = self.check(repo)
+            out = self.check(repo, public)
             self.assertNotEqual(out.returncode, 0, out)
             self.assertIn("HEAD isn't in origin/main", out.stdout + out.stderr)
 
@@ -126,27 +138,54 @@ class ReleasePublishCheckTest(unittest.TestCase):
         """main takes changes only through PRs, so the branch pushed for one (land) has HEAD before the PR's scan has
         passed. Once the PR's merge commit is on main, HEAD is in it."""
         with tempfile.TemporaryDirectory() as tmp:
-            origin, repo = Path(tmp) / "origin.git", Path(tmp) / "repo"
-            self.git(Path(tmp), "init", "-q", "--bare", str(origin))
-            self.git(Path(tmp), "init", "-q", str(repo))
-            (repo / "Makefile").write_bytes((ROOT / "Makefile").read_bytes())
-            self.git(repo, "add", "Makefile")
-            self.git(repo, "commit", "-q", "-m", "one")
+            origin, public, repo = self.scratch(Path(tmp))
+            self.publish(repo, public)
             self.git(repo, "remote", "add", "origin", str(origin))
             self.git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
             self.git(repo, "commit", "-q", "--allow-empty", "-m", "two")
             self.git(repo, "push", "-q", "origin", "HEAD:refs/heads/land")
             self.git(repo, "fetch", "-q", "origin")
-            out = self.check(repo)
+            out = self.check(repo, public)
             self.assertNotEqual(out.returncode, 0, out)
             self.assertIn("HEAD isn't in origin/main", out.stdout + out.stderr)
 
-            merge = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree",
-                                    "HEAD^{tree}", "-p", "origin/main", "-p", "HEAD", "-m", "Merge pull request #1"],
-                                   cwd=repo, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+            merge = self.git(repo, "commit-tree", "HEAD^{tree}", "-p", "origin/main", "-p", "HEAD", "-m",
+                             "Merge pull request #1")
             self.git(repo, "push", "-q", "origin", f"{merge}:refs/heads/main")
             self.git(repo, "fetch", "-q", "origin")
-            out = self.check(repo)
+            out = self.check(repo, public)
+            self.assertEqual(out.returncode, 0, out)
+
+    def test_refuses_files_publish_has_not_made_public(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, public, repo = self.scratch(Path(tmp))
+            self.git(repo, "remote", "add", "origin", str(origin))
+            self.git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+            self.git(repo, "fetch", "-q", "origin")
+
+            out = self.check(repo, public)  # nothing published
+            self.assertNotEqual(out.returncode, 0, out)
+            self.assertIn("couldn't fetch the public repo's main", out.stdout + out.stderr)
+
+            self.publish(repo, public)
+            out = self.check(repo, public)
+            self.assertEqual(out.returncode, 0, out)
+
+            (repo / "README.md").write_text("two\n")
+            self.git(repo, "add", "README.md")
+            self.git(repo, "commit", "-q", "-m", "two")
+            self.git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")  # merged; Publish hasn't copied it
+            self.git(repo, "fetch", "-q", "origin")
+            out = self.check(repo, public)
+            self.assertNotEqual(out.returncode, 0, out)
+            self.assertIn("HEAD's files aren't public yet", out.stdout + out.stderr)
+
+            self.publish(repo, public)
+            later = self.git(repo, "commit-tree", "HEAD~1^{tree}", "-p", "HEAD", "-m", "three")
+            self.git(repo, "push", "-q", "origin", f"{later}:refs/heads/main")
+            self.git(repo, "fetch", "-q", "origin")
+            self.publish(repo, public, f"{later}^{{tree}}")
+            out = self.check(repo, public)
             self.assertEqual(out.returncode, 0, out)
 
     def test_publish_is_checked_and_targets_head(self):
@@ -154,6 +193,8 @@ class ReleasePublishCheckTest(unittest.TestCase):
         rule = re.search(r"^release-publish:(.*)\n((?:\t.*\n|  .*\n)+)", text, re.M)
         self.assertIsNotNone(rule, "no release-publish rule")
         self.assertIn("release-publish-check", rule.group(1).split())
+        self.assertIn("node scripts/vsix-check.js dist/$(VSIX)", rule.group(2))
+        self.assertIn("sh installer/build-release.sh $(VERSION) dist/$(VSIX)", rule.group(2))
         gh = [line for line in rule.group(2).splitlines() if "gh release create" in line]
         self.assertEqual(len(gh), 1, rule.group(2))
         self.assertIn('--target "$$(git rev-parse HEAD)"', rule.group(2))

@@ -3,7 +3,7 @@
 A design, 2026-12-08. Sean agreed to its main lines as they were played back ("correct", "looks good"), and approved
 the written design the same day ("yes").
 
-Status: built on works5 and merged locally into main in d27fa00 (2026-12-09); on GitHub's main through PR #9 (2026-12-10). The switch-over's steps 1 to 5 were done on 2026-12-10: the private repo is `agenticworks-cloud/awp` and its clone points there, [note 118](118-security-review.md)'s review is set up, and `agenticworks-cloud/agentic-works` is the new public repo, empty, with its settings, its two rulesets and the App. Check main (step 6) ran the same day and found 16 lines that point to the company; those names, and their other copies, were made up in c1929a82 ([Checking main](#check)). The first publish (step 7) is Sean's, with `checked`, once that commit is on GitHub's main. The build plan was deleted in this commit; `git show f7cbce540eedba73abfff44f03528f194bb5916a:docs/superpowers/plans/2026-12-08-going-public.md` prints it. This status merged locally into main in `c22f1e1`.
+Status: built on works5 and merged locally into main in d27fa00 (2026-12-09); on GitHub's main through PR #9 (2026-12-10). The switch-over's steps 1 to 5 were done on 2026-12-10: the private repo is `agenticworks-cloud/awp` and its clone points there, [note 118](118-security-review.md)'s review is set up, and `agenticworks-cloud/agentic-works` is the new public repo, empty, with its settings, its two rulesets and the App. Check main (step 6) ran the same day and found 16 lines that point to the company; those names, and their other copies, were made up in c1929a82 ([Checking main](#check)). Sean ran the first publish (step 7), with `checked`, on 2026-12-11: the public repo's first commit, `5928f04`, has the files of `2f64983`, GitHub's main after PR #10. A release holds only files the public repo's main has ([Releases and tags](#releases)). The build plan was deleted in this commit; `git show f7cbce540eedba73abfff44f03528f194bb5916a:docs/superpowers/plans/2026-12-08-going-public.md` prints it. This status merged locally into main in `c22f1e1`.
 
 What Sean said or asked for is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The company's
 name is taken out of Sean's words, as "…".
@@ -54,6 +54,8 @@ All on 2026-12-08, unless dated.
 - On the private repo's name, after I had proposed `agentic-works-private`: "can we do agentic-works-p?" (Renamed again
   on 2026-12-09: "can we change the private repo name to awp?"; the private repo is now `awp`.)
 - Asked whether the note describes what he wants built: "yes".
+- 2026-12-11, after the first publish, on releases: "make release or publish should do that from the public repo, which
+  by then should be blessed". To the check that does it, in [Releases and tags](#releases): "yes".
 
 <a id="why"></a>
 
@@ -277,6 +279,13 @@ written where an agent would look before running one, in each option's descripti
   an npm package, for Agentic Works and for Audio alike *(my call)*.
 - `make release-publish` works as today, against the private repo's new name: the GitHub release, its tag and Audio's
   tag are made there *(my call)*. At its end it starts `Publish` by hand, on main.
+- A release holds only what is public already *(Sean)*. `make release-publish` refuses unless a commit on the public
+  repo's main has HEAD's files, and unless `dist/`'s .vsix holds only those files and npm packages and its installer
+  is the one they make. Audio's .vsix is built from HEAD already. Without this, Audio's Marketplace publish, which goes
+  out before `Publish` runs, could hold a file of a merge `Publish` stops at, and a `dist/` built at another commit
+  could hold files that aren't public *(my call)*.
+- It compares files, not commits: the public repo's commits are `Publish`'s own, so the release and its tags are still
+  made in the private repo, at HEAD *(my call)*.
 - `Publish` copies tags named `v*` and `agentic-works-audio-v*` to the public repo, each on the first public commit
   that holds the tagged commit: the one made from the merge that brought it into main, or, for a tag made before the
   first publish, the first public commit. A tag whose merge isn't public yet waits for a later run, and the summary
@@ -474,9 +483,9 @@ goes the same way, without a key to change: a PR that changes the string, then `
   skip. The build writes that file on Sean's machine from today's lists before taking them out of the tests
   *(my call)*.
 - `scripts/vsix-check.js`, `Makefile` and `test/package.test.js`: `release` checks what each .vsix holds
-  ([Releases and tags](#releases)); `release-publish` on `agenticworks-cloud/awp`, starting `Publish` at
-  its end; `release-site`'s message when the installer isn't public yet; `test` runs Publish's tests.
-  `installer/test/test_release.py` checks those two rules.
+  ([Releases and tags](#releases)); `release-publish` on `agenticworks-cloud/awp`, only from files the public repo
+  has, starting `Publish` at its end; `release-site`'s message when the installer isn't public yet; `test` runs
+  Publish's tests. `installer/test/test_release.py` checks those two rules.
 - `scripts/audio-release.js` and `test/audioRelease.test.js`: `REPO` the new name, and Audio's .vsix checked as
   Agentic Works' is.
 - `README.md`: a line that Agentic Works takes issues, not pull requests, since its changes come from its maintainer.
@@ -531,6 +540,13 @@ same commit; the plan holds only its steps and the code's names.
 
 - `make release-publish` makes the release and its tag in `awp`, then starts Publish there
   (`gh workflow run publish.yml --repo agenticworks-cloud/awp --ref main`).
+- `release-publish-check`, after its two checks, fetches the public repo's main (`git fetch --no-tags`, which writes
+  only `FETCH_HEAD`) and looks for HEAD's tree among the trees of all its commits, so merges published since HEAD
+  don't matter. After a run with `as-one-commit`, only its last merge's files are there, so a release is made from
+  that merge or a later one. A fetch that fails stops it. `AGENTIC_WORKS_PUBLIC_REPO` names a local repo instead, for
+  the tests.
+- `release-publish` checks `dist/` against HEAD with its other checks, before Audio's publish: `scripts/vsix-check.js`
+  on its .vsix, and the installer made again from HEAD's files and that .vsix, byte for byte.
 - `make release-site`, when the installer isn't public yet, says to wait for Publish and run it again.
 
 **Check main**
@@ -602,6 +618,10 @@ same commit; the plan holds only its steps and the code's names.
 - Rulesets don't cover releases. Immutable releases keep a published release's files and tag, but Sean, or an agent
   as him, can still edit its title and notes, or delete it; and notes edited by hand in the private repo go out as
   edited.
+- The release check is in the Makefile: `scripts/audio-release.js publish`, `vsce` or `gh release create` run by hand
+  skip it.
+- It checks that `dist/` holds nothing that isn't public, not that it is new: one built before merges that only added
+  files, at the same version, goes out without them.
 - Issues, and the replies on them, go public unreviewed.
 - A key that the review, TruffleHog and push protection all miss is published. Then: change the key, and remove it
   through a PR; it stays in the public history until Sean rewrites that history by hand, with the rules off for it,

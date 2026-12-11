@@ -852,9 +852,11 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
 - `make release` writes `dist/agentic-works-<version>.vsix` and `dist/agentic-works-install.sh` (the helper inlined as a
   here-document written to a temp file at start); `make release-test` runs the release tests on it, failing rather
   than skipping without `dist/`. `make release-publish` creates the GitHub release with `gh`, tagged at HEAD
-  (`--target`); `release-publish-check` refuses unless the tree is clean and HEAD is in origin's main (main takes
-  changes only through PRs, so the branch pushed for one isn't enough), and the publish refuses a stale `dist/`
-  (version, checksum or `.vsix` not matching) — Sean's action, never run by the build or the tests.
+  (`--target`); `release-publish-check` refuses unless the tree is clean, HEAD is in origin's main (main takes
+  changes only through PRs, so the branch pushed for one isn't enough) and a commit on the public repo's main has
+  HEAD's files (note 119), and the publish refuses a stale `dist/` (version, checksum or `.vsix` not matching, a file
+  in the `.vsix` that HEAD hasn't, or an installer HEAD's files don't make) — Sean's action, never run by the build or
+  the tests.
 - Agentic Works Audio (note 115): while its version `<V>` has no tag `agentic-works-audio-v<V>`, `make release` also
   builds `dist/agentic-works-audio-<V>.vsix` and checks that it holds the recorder's libraries and the engine, and
   `make release-publish` publishes it before the GitHub release; with the tag there and its files changed since, the
