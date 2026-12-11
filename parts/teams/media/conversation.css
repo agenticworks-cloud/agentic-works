@@ -7,7 +7,7 @@ body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family
 .msg { max-width: 80%; margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: var(--vscode-editorWidget-background, var(--vscode-textBlockQuote-background)); }
 .msg.mine { margin-left: auto; background: var(--vscode-editor-inactiveSelectionBackground); }
 .msg.pending { opacity: .6; }
-.msg .meta { font-size: 11px; color: var(--vscode-descriptionForeground); display: flex; gap: 8px; margin-bottom: 2px; }
+.msg .meta { font-size: 11px; color: var(--vscode-descriptionForeground); display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
 .avatar { width: 20px; height: 20px; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
 .quote-meta .avatar { width: 14px; height: 14px; margin-right: 4px; }
 .msg .meta .sender { font-weight: 600; color: var(--vscode-foreground); }

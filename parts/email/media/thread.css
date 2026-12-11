@@ -8,7 +8,7 @@ body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family
 .messages { flex: 1; overflow-y: auto; padding: 8px 16px; }
 .msg { position: relative; max-width: 80%; margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: var(--vscode-editorWidget-background, var(--vscode-textBlockQuote-background)); }
 .msg.mine { margin-left: auto; background: var(--vscode-editor-inactiveSelectionBackground); }
-.msg .meta { font-size: 11px; color: var(--vscode-descriptionForeground); display: flex; gap: 8px; margin-bottom: 2px; }
+.msg .meta { font-size: 11px; color: var(--vscode-descriptionForeground); display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
 .msg .meta .mark, .older { color: var(--vscode-descriptionForeground); }
 .older { font-size: 11px; margin: 6px 0; display: flex; gap: 8px; align-items: center; }
 .older[hidden] { display: none; }

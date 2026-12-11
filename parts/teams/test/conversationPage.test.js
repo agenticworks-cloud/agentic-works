@@ -890,6 +890,13 @@ test('a sender with a faceSrc gets a round photo before the name, in a message a
   assert.strictEqual(q.nextElementSibling.className, 'sender');
 });
 
+test('a message\'s photo is centered on its sender line, not hung below the name', () => {
+  // the line is a flex row, where an img's vertical-align does nothing: without this, the name sat at the top of the
+  // photo's 20px and the photo's middle was about 4px below the name's (in Chrome, as VS Code draws it)
+  assert.ok(/\.msg \.meta\s*\{[^}]*display:\s*flex[^}]*\}/.test(CSS), 'the sender line is a flex row');
+  assert.ok(/\.msg \.meta\s*\{[^}]*align-items:\s*center/.test(CSS), 'centering the photo and the name');
+});
+
 test('a re-posted message with a new faceSrc updates the photo', () => {
   const p = page(); p.send(INIT);
   p.send({ type: 'messages', reset: true, messages: [m('1', { faceSrc: 'x/u1.jpg' })] });

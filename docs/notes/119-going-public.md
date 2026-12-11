@@ -360,10 +360,8 @@ limit before any model call, so it cost nothing. With `CHECK_SIZE_LIMIT_TOKENS` 
 `security-review`, the second read every part in 191 seconds: 6.42 million tokens in and 30,000 out, about $26 at the
 prices above.
 
-It found 16 lines, each pointing to the company: a colleague's name, its Jira project and a team chat, the name of
-Sean's machine on its network, its GitHub names thinly renamed, and rows of a real inbox drawn in a note. The model
-flagged one or two lines of each name. A search of the tree for the same names found about 320 more lines, mostly in
-tests, and c1929a82 made all of them up.
+It found 16 lines that point to the company; the model flagged one or two lines of each name. A search of the tree for
+the same names found about 320 more lines, mostly in tests, and c1929a82 made all of them up.
 
 The secret scan's run over the whole history (Actions, Secret scan, Run workflow) is still worth doing once: a key in
 the private history doesn't go public, but it is still a key to change. It doesn't hold up the first publish
@@ -651,7 +649,7 @@ same commit; the plan holds only its steps and the code's names.
 - GitHub doesn't say how long a job may keep asking for OIDC tokens. Should Check main's sign-in fail late in its 3
   hours, it stops partway, sets no status, and is run again.
 - The links to old PRs in notes 108 and 113 work only for Sean.
-- The model's findings are examples, not a list. Of the 14 lines that named Sean's machine, the first Check main
-  flagged one. A finding is a name to search the whole tree for.
+- The model's findings are examples, not a list: the first Check main flagged one or two lines of each name, and the
+  tree held about 320 more. A finding is a name to search the whole tree for.
 - `make release-publish` checks the release it makes, not the ones made before it ([Releases and tags](#releases)).
 - Unpublishing hides a listing; a copy downloaded while it was listed stays where it went.

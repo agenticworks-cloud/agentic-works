@@ -657,3 +657,10 @@ test('a thread posted again with a new src updates the avatar; no src draws no i
   p.send(thread([m('1')]));
   assert.strictEqual(p.d.querySelectorAll('img.avatar').length, 0);
 });
+
+test('the sender\'s photo is centered on the sender line, not hung below the name', () => {
+  // the line is a flex row, where an img's vertical-align does nothing: without this, the name sat at the top of the
+  // photo's 28px and the photo's middle was 6 to 8px below the name's (in Chrome, as VS Code draws it)
+  assert.ok(/\.msg \.meta\s*\{[^}]*display:\s*flex[^}]*\}/.test(CSS), 'the sender line is a flex row');
+  assert.ok(/\.msg \.meta\s*\{[^}]*align-items:\s*center/.test(CSS), 'centering the photo and the name');
+});

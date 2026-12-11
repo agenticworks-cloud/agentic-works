@@ -214,3 +214,12 @@ finalize commit that follows) is `cc6a4169` — read it with
 live: that coworkers' photos actually resolve against the tenant with the current sign-in (people with no Exchange
 mailbox or no photo correctly fall back to initials); that the TreeView `iconPath` `?v=` query reloads a replaced
 photo; and the overall look at the real sizes.
+
+**A message's photo on its sender line** (2026-12-11). Sean, of a Teams conversation: "the round human pic is not
+aligned. it seems to be a little lower than the name row". A message's sender line, in a Teams conversation and in an
+open email alike, is a flex row, where the photo's `vertical-align: middle` does nothing, so the name sat at the top
+of the photo: a Teams photo's middle (20px) was 4px below the name's in the Ubuntu font and 2.3px in Noto Sans, an
+email's (28px) 8px and 6.3px (measured in Chrome under VS Code 1.148's webview styles). Both lines now center their
+items (`align-items: center`), within 0.2px. A photo that stands in a line of text as a letter does, in a Teams quote
+or an email's To and CC, sits about 1px low, the usual middle; those are unchanged. Built on works3, merged locally
+into main in `9f6d5b4c`.
