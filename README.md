@@ -358,14 +358,15 @@ MIT. See [LICENSE](LICENSE).
 
 [docs/notes/112-secret-check-tool-output.md](docs/notes/112-secret-check-tool-output.md): the secret check on what tools return: an ask before a secret store is read, and keys kept from the agent.
 
-[docs/notes/113-agent-instructions.md](docs/notes/113-agent-instructions.md): where the instructions Claude and Codex read come from, and which of them Agentic Works, a company or the user should ship. Its first recommendation, a skill of Agentic Works' own for the item in front, is built on works2, not yet merged or released.
+[docs/notes/113-agent-instructions.md](docs/notes/113-agent-instructions.md): where the instructions Claude and Codex read come from, and which of them Agentic Works, a company or the user should ship. Its first recommendation, a skill of Agentic Works' own for the item in front, was built on works2, then merged and released in 1.1.33.
 
 [docs/notes/117-email.md](docs/notes/117-email.md): the Email part, which counts the emails that need you on the
 activity bar and opens each thread in a tab to read, ask about and answer; built on works5, merged locally into main in
 `872a1bf` and included in 1.1.38.
 
-[docs/notes/118-security-review.md](docs/notes/118-security-review.md): the security review of pull requests: a model reads every PR into main for credentials and for the private rules' words, and a PR merges by itself only when it and the secret scan both pass. Built on works6, not yet set up or merged.
+[docs/notes/118-security-review.md](docs/notes/118-security-review.md): the security review of pull requests: a model reads every PR into main for credentials and for the private rules' words, and a PR merges by itself only when it and the secret scan both pass. Built on works6, merged into main, and set up on 2026-12-10.
 
 [docs/notes/119-going-public.md](docs/notes/119-going-public.md): going public: this repo stays private, where work is
 pushed and reviewed, and a public repo gets each merge into main the review passed, one commit with its PR's title,
-from a workflow whose GitHub App is the only thing allowed to write there. Built, not yet set up.
+from a workflow whose GitHub App is the only thing allowed to write there. Built, set up on 2026-12-10, and first
+published on 2026-12-11.

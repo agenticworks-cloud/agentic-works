@@ -2053,18 +2053,20 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   `19d97a6` and included in 1.1.38 (note 117, *Folders and search (the second version)*). Then its Inbox split into
   Focused and Other, as Outlook splits it *(Sean, 2026-12-09: "yes")*: merged locally into main in `349af22` and
   included in 1.1.38 (note 117, *Focused and Other (2026-12-09)*).
-- **The security review of PRs — Merged locally into main in `288ee99`, not yet set up** *(Sean,
+- **The security review of PRs — Merged locally into main in `288ee99`, set up on 2026-12-10** *(Sean,
   2026-12-07: "i just need the security part"; [note 118](118-security-review.md), approved the same day)*. A model
   reads every PR into main for credentials TruffleHog may miss and for anything the private rules name, in everything
   a merge makes public; a PR merges by itself only when the review and the secret scan both pass. Signs in to the
   Claude API with GitHub's own token, no stored key. Built on works6; the Console, GitHub settings and the private
-  rules are Sean's to set up.
-- **Going public — Built, not yet set up** *(Sean, 2026-12-08: "i'm plannnig to move it to public soon";
+  rules were set up on 2026-12-10 ([note 118, Setting it up](118-security-review.md#setup)).
+- **Going public — Built, set up on 2026-12-10 and first published on 2026-12-11** *(Sean, 2026-12-08:
+  "i'm plannnig to move it to public soon";
   [note 119](119-going-public.md), approved the same day)*. This repo stays private, where work is pushed and
   reviewed, and a public repo gets each merge into main that the review passed, one commit with its PR's title, from a
   workflow (`Publish`) whose GitHub App is the only thing allowed to write there. A mode of the security review, Check
-  main, reads every file of main once before the first publish. Built on works5; the rename to `awp`, the
-  public repo, the App and the first publish are Sean's.
+  main, reads every file of main once before the first publish. Built on works5. The rename to `awp`, the public repo
+  and the App were set up on 2026-12-10, and Sean ran the first publish on 2026-12-11
+  ([note 119](119-going-public.md)).
 - **People photos — Built (1.1.38)** *(Sean, 2026-12-09: "can we have the ppl photos like how outlook client
   does?"; [note 120](120-people-photos.md), approved the same day)*. Each person in the email list, the open email, the
   Teams chat list and a Teams conversation gets their round photo, fetched from the user's own Microsoft sign-in
