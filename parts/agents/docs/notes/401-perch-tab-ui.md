@@ -199,7 +199,7 @@ company's gateway profile the reading had opened the gateway's usage page instea
 opens the panel there too now, whose Budget row links to that page, and its two sign-in states
 keep their own click. This replaces the button described below, and acceptance criteria 5 and 6:
 both vendors still show the reading in the same place, and it opens the same panel. Built on
-`works5`, merged locally into main in `9e355eb` (2026-12-05).
+`works5`, merged locally into main in `9e355eb` (2026-12-05) and included in 1.1.38.
 
 Replace the Codex-only plan badge with a small **usage** toggle on every tab. The label describes
 the action; plan names such as `plus`, `pro`, or `max` are data shown inside its panel.

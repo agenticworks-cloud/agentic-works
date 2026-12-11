@@ -2,9 +2,9 @@
 
 A design, 2026-12-01, from a conversation with Sean on works4, and what was built from it (stage 1, merged from
 works4 and released in 1.1.31). Changed on 2026-12-05, on works7, merged locally into main in `0d2f2ea` (2026-12-06),
-not yet released: a click sends nothing, and a new chat waits with TL;DR in its box (*Goals*, *A click*,
+included in 1.1.38: a click sends nothing, and a new chat waits with TL;DR in its box (*Goals*, *A click*,
 *The sentence naming the item*). Added on 2026-12-06, on works7, merged locally into main in `db09725` (2026-12-06),
-not yet released: an **Ask** on each Teams message, which puts a line naming the message in the conversation's chat's
+included in 1.1.38: an **Ask** on each Teams message, which puts a line naming the message in the conversation's chat's
 box (*A message's Ask*). Where the build differed from the design, the text below says what was built. What Sean said
 or agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The plan the build followed was
 deleted at the end; its last commit is `4de1f39` (`git show 4de1f39:docs/superpowers/plans/2026-12-01-open-chat.md`).
@@ -442,7 +442,7 @@ design above differ, the build is described above, marked *(my call)*. The Agent
 
 ### Nothing sent (2026-12-05)
 
-Built on works7, from local main at `ecd40af`; merged locally into main in `0d2f2ea` (2026-12-06), not yet released.
+Built on works7, from local main at `ecd40af`; merged locally into main in `0d2f2ea` (2026-12-06), included in 1.1.38.
 In the Agents part, `openItemSession` only shows a chat; `makeItemChat` shows this window's tab waiting for its first
 message, else makes the tab, puts TL;DR in its box (`deliver`, `fill`) and keeps `about` in the tab's `records`. The
 tab's `itemWaiting` is kept with the tab and cleared when a message is sent. `holdClaim` keeps a waiting tab's claim:
@@ -454,7 +454,7 @@ tab's first message went to Codex. The parts send `about` where they sent `promp
 
 ### A message's Ask (2026-12-06)
 
-Built on works7, from local main at `7f62461`; merged locally into main in `db09725` (2026-12-06), not yet released.
+Built on works7, from local main at `7f62461`; merged locally into main in `db09725` (2026-12-06), included in 1.1.38.
 In the Agents part, `openItemChat` takes `fill` and hands it to `openItemSession` and `makeItemChat`, which return
 `filled`; `deliver` has a kind `line`, which the page puts in the box (`line` in `webview.js`) or, before the page is
 ready, joins to the tab's `prefill`. Both use the same rule, `onALine` (in `extension.js` and in the page). `replay`

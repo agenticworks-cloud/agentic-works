@@ -441,7 +441,7 @@ how the copies are found and which one answers for a repository a tab is not in.
 
 Credentials kept out of the index, and an index that holds one cleaned (What is indexed; Security
 and privacy), were built on `works4` from local `main` at `98250e2` and merged locally into main in
-`228e96f` (2026-12-05), not yet released.
+`228e96f` (2026-12-05) and included in 1.1.38.
 
 ## What is indexed
 

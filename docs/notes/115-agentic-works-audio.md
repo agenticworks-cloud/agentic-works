@@ -2,8 +2,9 @@
 
 Back to [101](101-agentic-works.md).
 
-Built, 2026-12-05, on branch feat/agentic-works-audio, and merged locally into main in `b9faf88` (2026-12-06); not
-released yet. Its icon, Sean's pick of four drafts, replaced Perch Audio's on 2026-12-06 (*The extension*). A design,
+Built, 2026-12-05, on branch feat/agentic-works-audio, merged locally into main in `b9faf88` (2026-12-06) and
+included in 1.1.38, as Audio 1.0.0. Its icon, Sean's pick of four drafts, replaced Perch Audio's on 2026-12-06 (*The
+extension*). A design,
 2026-12-05, from a conversation with Sean; he approved it the same day. The sections below say what was built, and
 *Settled while building* what the build decided; *What there is today* is the repo before the build. What Sean said is
 quoted; what I decided is marked *(my call)*, for him to check. How it reads for a user:
@@ -398,8 +399,8 @@ My calls, made while planning the build. The plan had the code-level names; it i
 - **The icon:** four drafts for Sean to pick from, at least two not on the dark rounded square both other icons use.
   He picked D, on a dark circle (2026-12-06).
 
-Built: branch feat/agentic-works-audio, merged locally into main in `b9faf88` (2026-12-06); the plan's last commit:
-b0c23de.
+Built: branch feat/agentic-works-audio, merged locally into main in `b9faf88` (2026-12-06) and included in 1.1.38; the
+plan's last commit: b0c23de.
 
 ## Settled while building (2026-12-05)
 

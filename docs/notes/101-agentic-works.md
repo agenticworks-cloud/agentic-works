@@ -962,8 +962,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     and VS Code opens a clicked one itself, as it does any link clicked in a webview, in a trusted workspace without
     asking. The host used to open it as well, with `openExternal`, which VS Code doesn't stop by the page's
     preventDefault: so it opened twice, and asked first for a domain VS Code doesn't trust (2026-12-05, after the
-    same in a Teams tab). That fix was built on works4, merged locally into main in 591114f (2026-12-05); not yet
-    released. Not checked live: the layout in a real VS Code window.
+    same in a Teams tab). That fix was built on works4, merged locally into main in 591114f (2026-12-05)
+    and included in 1.1.38. Not checked live: the layout in a real VS Code window.
 
 - **Jira pre-filled; Search your code by meaning — Built (0.5.3)** *(Sean, 2026-11-24: "Connect Jira and
   Confluence, the same, use [the company's site] and the email address, we already know. then search your code, remove the
@@ -1041,7 +1041,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     "Not connected:" (`notYet` on the row); a check that ran and failed is still red.
   - *Turned on and off by the user (2026-12-08)* *(Sean, of a company shipping its core skills on and the rest for
     whoever wants them: "is it possible for a user to control that through ui", and "also turn off the core 20";
-    merged locally into main in `ee973fa`)*:
+    merged locally into main in `ee973fa` and included in 1.1.38)*:
     - *The file:* a `skills` entry may say `"default": false`: off until the user turns it on. Absent or true, on
       until the user turns it off. Any other value makes the file invalid, as a bad entry does. An older Agentic Works
       ignores it and copies every skill listed.
@@ -1062,7 +1062,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       own keeps the choice for Agentic Works' next start.
   - *A company's skill catalog, one switch (2026-12-08)* *(Sean, of a company whose skills, 308 of them, sit behind
     its own MCP server, searched and fetched on demand: "just have a on/off swith for the entire set", the switch
-    registering the server for Claude; merged locally into main in `ee973fa`)*:
+    registering the server for Claude; merged locally into main in `ee973fa` and included in 1.1.38)*:
     - *The file:* an `mcpServers` entry may say `"skillCatalog": true`, on one entry at most; any other value, or a
       second one, makes the file invalid. It is a Connect your tools row as any other.
     - *The choice:* `catalogs: { <server id>: false }` in `skill-choices.json`, beside `skills`; on unless turned off,
@@ -1215,7 +1215,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     starting; without the company file, the copy or a python3 it runs nothing, and the Agents part's start does it, as
     before. A Reload Window doesn't go through the launcher. *(Sean, 2026-12-06: "the [company's] launcher copy the icon
     in before it starts VS Code"; built on `works5` from local `main` at `2684f71`, merged locally into main in
-    `c248b34`)*
+    `c248b34` and included in 1.1.38)*
     - *Claude's calls:* the helper's own step, not a second copy of its rule in the launcher, so the installer and
       the launcher can't differ; run at every launcher call, not only one that starts VS Code (about 30 ms, and
       nothing to run without a company file); python3 from the PATH as it starts; like the installer's step, it
@@ -1266,10 +1266,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
   has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
   webview tab, and the icon switching back and forth.
-  - *While its background tasks run — Built, not yet released* *(Sean, 2026-12-06: "when there are only subagent works
+  - *While its background tasks run — Built (1.1.38)* *(Sean, 2026-12-06: "when there are only subagent works
     with no main work, the busy animation on the tab icon goes away. is that the desirable behavior?", then "ok" to
     "While any of a tab's background tasks run, including subagents, keep its icon showing the same busy animation as
-    during a turn"; built on `works8` from local `main` at `dc13c41`, merged locally into main in `802653e`)*. The
+    during a turn"; built on `works8` from local `main` at `dc13c41`, merged locally into main in `802653e` and
+    included in 1.1.38)*. The
     icon followed the turn alone. Between turns the working line said what ran in the background, in grey, since
     2026-11-19 ([the Agents part's architecture note](../../parts/agents/docs/notes/104-architecture.md)), but the
     editor tab went still while its subagents worked, and moved again when they reported back. Now it works on, as in
@@ -1444,13 +1445,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   so they don't touch the title)*, and the list keeps its 14 px under them. In headless Chromium the buttons went
   from 22 px to 4 px below the top of the view. Not yet seen in VS Code.
   Built on works2; merged locally into main in 3bdb66c (2026-12-05) and included in 1.1.37.
-- **Topic rules: the company's, a tab's own, and a Rules tab — Built, not yet released** *(2026-12-05: "a user
+- **Topic rules: the company's, a tab's own, and a Rules tab — Built (1.1.38)** *(2026-12-05: "a user
   should be able to customize it per session, for example, from the worker session, the user may want to prompt like
   "when deciding topic, if you're working on a handoff note, use the session name that the work was done like
   worker1"", then "i also want a company be able to customer for their company installer" and "i just wanted rules to
   show up in a list on ui, as we list skills already")*. The question a tab's topic is asked with stays Agentic Works'
   own (`parts/agents/src/topic.js`); two rules can go after it. Built on works4; merged locally into main in f59ad5f
-  (2026-12-05).
+  (2026-12-05) and included in 1.1.38.
   - *The company's:* `topic` in the company file, `{ "rule", "words" }`, both optional: text of 1 to 500 characters,
     and the most words a topic may have, 2 to 12. A bad value is dropped with a note, and the rest of the file loads.
   - *A tab's own:* the user says it in the tab, in plain words. The tab's agent saves it with a skill Agentic Works
@@ -1475,9 +1476,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     anything but the topic, and prefixed names for Agentic Works' own skills in the Skills list (only a plugin's
     skills get one; left as it is).
   - *Checked:* the topic, company, explorer, host and page tests, and `make test`. Not yet seen in VS Code.
-- **The user sets a tab's topic — Built, not yet released** *(Sean, 2026-12-05: "in the session, the topic is not
+- **The user sets a tab's topic — Built (1.1.38)** *(Sean, 2026-12-05: "in the session, the topic is not
   quite right, but before we fix the rules, we need a way for user to override it", then "Haiku allowed", and on
-  clicking it: "it flickers? is it doable?")*. Built on works2 and merged locally into main in ed98d90 (2026-12-06).
+  clicking it: "it flickers? is it doable?")*. Built on works2 and merged locally into main in ed98d90 (2026-12-06)
+  and included in 1.1.38.
   - *Ways in:* a click on the topic, on the working line while a turn runs or at the transcript's end between turns
     (hover says "— click to change the topic"), and **Topic…** in the tab's menu beside Rename, in the sidebar and in
     an editor tab. The topic is one element whose text is replaced, so it can be clicked while a turn runs; the line
@@ -1490,11 +1492,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Haiku goes on:* it is given the user's topic as the current one; its SAME keeps it, and a new topic of its own
     replaces it. A question already out about an earlier message is dropped when the user sets one.
   - *Checked:* the host and page tests and the part's offline suite. Not yet seen in VS Code.
-- **A Claude tab on a profile without Haiku names its topic with its own model — Built, not yet released** *(Sean,
+- **A Claude tab on a profile without Haiku names its topic with its own model — Built (1.1.38)** *(Sean,
   2026-12-06: "to determine topic like "worker session setup", we use haiku, right? and haiku is anthropic model?
   what's the fallback for openai, then?", then "what do you suggest?", and "yes" to that profile's tabs using their
   own model, as a Codex tab does on Bedrock; built on `works8` from local `main` at `65ed65f`, merged locally into
-  main in `8e72727`)*. A Claude tab's topic is asked of Haiku (`claude -p --model haiku`) where the tab runs. On a
+  main in `8e72727` and included in 1.1.38)*.
+  A Claude tab's topic is asked of Haiku (`claude -p --model haiku`) where the tab runs. On a
   profile that won't serve Haiku, a gateway without it or Bedrock with it not turned on, no topic was named, and the
   output channel said so at every message of six words or more. Now, when Claude Code says the profile won't serve
   that model, the same question goes to the model the tab's process runs: its own (at its effort, where the gateway
@@ -1516,7 +1519,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Checked:* the topic and host tests (Claude Code's 404 on stdout, Bedrock's on stderr, a LiteLLM gateway's 400 on
     a gateway whose model names carry the effort), each part of the change undone in turn, and `make test`. Not yet
     seen in VS Code.
-- **The explorers' search has the focus — Built, not yet released** *(Sean, 2026-12-05: "for sessions and teams
+- **The explorers' search has the focus — Built (1.1.38)** *(Sean, 2026-12-05: "for sessions and teams
   explorers, the search entry, can we give it focus when the tab is select[ed] and switched to?")*. With no tab of its
   own, the Agents sidebar is an explorer (Sessions, Skills, Rules, MCP, Agents, Commands). Its search box now takes
   the focus when a tab is picked and when the view is switched to, so typing searches at once. The Teams sidebar's
@@ -1538,8 +1541,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       search and the filter took the focus and the typing. Clicking a button or plain text, and dragging over text,
       worked as before.
     - Not yet seen in VS Code.
-  Built on works2; merged locally into main in ddf569e (2026-12-05).
-- **The topic between turns, at the transcript's end — Built, not yet released** *(2026-12-05: "the topic atm shows
+  Built on works2; merged locally into main in ddf569e (2026-12-05) and included in 1.1.38.
+- **The topic between turns, at the transcript's end — Built (1.1.38)** *(2026-12-05: "the topic atm shows
   only when the session is busy. but it would be good if we can show the topic when the last message is turn message,
   maybe before the done ... if the last message is not the turn summary, show the topic right aligned", then "yes" to
   the suggestion)*. While a turn runs, the tab's topic is in the working line, as before. Between turns it is at the end
@@ -1560,8 +1563,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the transcript keeps to its end when the line comes. A topic that changes between turns changes where it is.
   - *Checked:* the page tests (each of 13 rules, removed in turn, made one fail) and `make test`; and the page drawn in
     headless Chrome both ways. Not yet seen in VS Code.
-  Built on works4; merged locally into main in b534f70 (2026-12-05).
-- **A tab's topic in muted yellow, wherever it shows — Built, not yet released** *(Sean, 2026-12-06, at a working
+  Built on works4; merged locally into main in b534f70 (2026-12-05) and included in 1.1.38.
+- **A tab's topic in muted yellow, wherever it shows — Built (1.1.38)** *(Sean, 2026-12-06, at a working
   line reading "Working… · handoff note workflow · 19m 05s": "the topic, that reads as 'handoff note workflow' in the
   screen shot, can we do muted yellow everywhere?")*. The topic was the grey of the line it is in, and dimmed on the
   working line. Now it is muted yellow in both places the page draws it, in an editor tab and in the sidebar: on the
@@ -1579,8 +1582,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Checked:* the page tests (each new rule, undone in turn, made one fail), the part's offline suite and `make test`;
     and the two lines drawn in headless Chrome with Light Modern's, Dark Modern's, Light+'s, Dark+'s and both
     high-contrast themes' colors. Not yet seen in VS Code.
-  Built on works6 from main at `d9450cd`; merged locally into main in `f6e5fb5` (2026-12-06).
-- **A short reply asks for the topic, with the answer before it — Built, not yet released** *(Sean, 2026-12-06:
+  Built on works6 from main at `d9450cd`; merged locally into main in `f6e5fb5` (2026-12-06) and included in 1.1.38.
+- **A short reply asks for the topic, with the answer before it — Built (1.1.38)** *(Sean, 2026-12-06:
   "works8's current topic reads as worker session setup and it should be something like busy icon on only subagent
   works. the reason is i guess the topic decision calls to haiku happens only with my prompts. but this case, a prompt
   response had the clue", then "wouldn't that add LLM cost significantly?", and, to the figures below and to building
@@ -1589,7 +1592,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   suggestion for the busy icon. Once a tab has an answer, such a message is a reply and is asked about too, with the
   agent's last answer before it, which is where its subject is. A message of six words or more is asked as before,
   without the answer. Built on works9, from local main at `65ed65f`; merged locally into main in `e48b63d`
-  (2026-12-06).
+  (2026-12-06) and included in 1.1.38.
   - *The answer:* the last text the tab's transcript shows, so a tab restarted, or brought back after a reload, still
     has it. Whole up to 1,500 characters, else its first 1,000 and last 500 with an ellipsis between *(my call: an
     answer's end is where it asks what the reply answers; what was agreed was its start)*. The question names it as
@@ -1614,14 +1617,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Luna model, which LiteLLM's table prices as Haiku 5.5 (gpt-6-luna) or at twice that (gpt-5.6-luna).
   - *Checked:* the topic and host tests, the part's offline suite and `make test`. No question was put to Haiku
     itself; not yet seen in VS Code.
-- **The topic changed where it is — Built, not yet released** *(Sean, 2026-12-07, at VS Code's input box at the top of
+- **The topic changed where it is — Built (1.1.38)** *(Sean, 2026-12-07, at VS Code's input box at the top of
   the window: "atm, when clicking the current topic, it uses the vscodes' top entry box, to edit, can we do in-place
   or above the topic?", then "but won't it flicker as the line itself constantly changes?", and "yes" to the answer
   below)*. A click on the topic, on the working line or at the transcript's end, turns its words into a box with them
   in it, chosen, where they were. Enter saves, Escape leaves it as it was, and a click elsewhere, in the page or out
   of it, saves, as a rename in the Explorer does. Nothing in it clears the topic, for the next message to name; up to
   80 characters, as before. Built on works9, from local main at `082294e`; merged locally into main in `7194dca`
-  (2026-12-07).
+  (2026-12-07) and included in 1.1.38.
   - *No flicker:* while the box is open the page doesn't draw it again, nor anything in it, and a topic Haiku names
     meanwhile doesn't replace what is typed. The words before it on the working line (*Running Bash…*, *Waiting for
     your answer*) wait, and catch up when it closes; the time after it goes on, so the box doesn't move. In a narrow
@@ -1656,7 +1659,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the pixel through the line's redraws, the line its height, and the box its text, caret and keyboard through a
     turn's end and start, past the blur Chrome sent at each, and through real clicks on the dots beside it. Not yet
     seen in VS Code, so not VS Code's right-click menu.
-- **A profile's own icon, and a cube for Bedrock — Built (works6, not yet released)** *(Sean, 2026-12-05: "for user
+- **A profile's own icon, and a cube for Bedrock — Built (1.1.38)** *(Sean, 2026-12-05: "for user
   defined profiles, can we allow using [the company's] icon as well? ... And, i want to also provide AWS icon, both
   static/animated for Bedrock profile")*. Each profile the user added gets an icon of its own: its way's until another
   is picked on its Change…, that is Claude's, Codex's or, for Bedrock, a cube in outline that turns and pulses orange
@@ -1665,9 +1668,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   footer, the working line and the pill's list; while its tab works, it moves on the editor tab, the working line and
   the footer, as it does here. The design, and what was built, is note 205's
   [A profile's icon](../../parts/agents/docs/notes/205-profiles.md#a-profiles-icon). Built on works6 from main at
-  `1a9191d`; merged locally into main in `760da70` (2026-12-06).
-- **A copy's switches in its repo's tab, one button on a repo row, and row buttons that fit — Built, not yet
-  released** *(Sean, 2026-12-06: "when there's permission and PRs and commits, can we combine them into one icon? the
+  `1a9191d`; merged locally into main in `760da70` (2026-12-06) and included in 1.1.38.
+- **A copy's switches in its repo's tab, one button on a repo row, and row buttons that fit — Built (1.1.38)**
+  *(Sean, 2026-12-06: "when there's permission and PRs and commits, can we combine them into one icon? the
   panel will combine as well", then "approve" to the design; and, for the row buttons, "the branch it's on is very
   long", then "looks good"; [note 108](108-permissions.md#repotab) and Repos note
   [101](../../parts/repos/docs/notes/101-gannet.md))*. In the Repos sidebar, a repo row's shield and panel button are
@@ -1676,9 +1679,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   chosen copy's switches, with a chooser when the repo has several copies, and a copy row's shield opens it on that
   copy. A copy's own Permissions tab is gone; a workspace keeps its own. A row's hover buttons keep their width: when
   the row is too narrow, the branch gives way first, then the name (Repos note 101, *A long name or branch*). Built on
-  feat/repos-row-buttons and merged locally into main in `4b9472e` (2026-12-06); not yet released or tried in a real
-  window.
-- **The Permissions tab opens among the files, not in a new split — Built, not yet released** *(Sean, 2026-12-06,
+  feat/repos-row-buttons and merged locally into main in `4b9472e` (2026-12-06) and included in 1.1.38; not yet tried in
+  a real window.
+- **The Permissions tab opens among the files, not in a new split — Built (1.1.38)** *(Sean, 2026-12-06,
   after a click on Permissions at the foot of a repo's tab: "when i click permissions, it splits the middle window and
   opens up. can we not split the window?")*. The central Permissions tab always opened beside the group in front, so a
   click in a repo's tab split that group. It opens now where a workspace's or a copy's tab does, by the Repos part's
@@ -1687,15 +1690,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   into `column.js`, copied byte for byte into the Agents part, and a root test keeps the two the same
   (`test/column.test.js`), as `frontTime.js` is kept *(my call)*. Notes 106 and 108 say so. Checked: the Permissions
   tab's tests (four layouts of groups; each of five changes undoing it made one fail), the Repos part's tests and
-  `make test`. Built on works6 from main at `f07c5ff`; merged locally into main in `7be36f4` (2026-12-06); not yet tried
-  in a real window.
-- **A row's arrow, icon and name closer together — Built, not yet released** *(Sean, 2026-12-06: "there's bigger
+  `make test`. Built on works6 from main at `f07c5ff`; merged locally into main in `7be36f4` (2026-12-06) and included
+  in 1.1.38; not yet tried in a real window.
+- **A row's arrow, icon and name closer together — Built (1.1.38)** *(Sean, 2026-12-06: "there's bigger
   spaces between the collapse/expand icons and the node icon and the node name, compact them"; Repos note
   [101](../../parts/repos/docs/notes/101-gannet.md))*. In the Repos sidebar's trees, a row's icon sits right against
   its arrow and its name 4 px after the icon; folder and file names still line up, and the boxes under a row move with
-  it. Built on feat/repos-compact-rows and merged locally into main in `03a6b67` (2026-12-06); not yet released or tried
-  in a real window.
-- **Agentic Development Skill Pack, chosen for each chat — Built, not yet released** *(Sean, 2026-12-06: "now
+  it. Built on feat/repos-compact-rows and merged locally into main in `03a6b67` (2026-12-06) and included in 1.1.38;
+  not yet tried in a real window.
+- **Agentic Development Skill Pack, chosen for each chat — Built (1.1.38)** *(Sean, 2026-12-06: "now
   trivialpowers, can we allow user to choose between trivialpowers, superpowers and pstack, during walkthrough and per
   session ... and allow not using at all", then "codex as well"; [note 116](116-skill-packs.md))*. A chat works with
   tstack, pstack (open-pstack), Superpowers, Trivialpowers or no pack, in that order, picked on the workflow pill's
@@ -1704,16 +1707,17 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   the company file named a pack gives way to it once. Claude and Codex tabs both have it (Superpowers not on Codex until
   its Codex plugin is known). A pack that is not installed shows dimmed, with Install. The installer installs the three
   and leaves only Trivialpowers on. It replaces note 106's workflow choice per checkout. Built on works2 from main at
-  `c4ce4737`; merged locally into main in `eea680d` (2026-12-06); not yet tried in a real window. tstack, pstack with no
-  spec and no test written first, was built afterwards on works7 (2026-12-07), merged locally into main in `4ccbf3d`
-  ([note 116, tstack](116-skill-packs.md#tstack)).
+  `c4ce4737`; merged locally into main in `eea680d` (2026-12-06) and included in 1.1.38; not yet tried in a real window.
+  tstack, pstack with no spec and no test written first, was built afterwards on works7 (2026-12-07), merged locally
+  into main in `4ccbf3d` and included in 1.1.38 ([note 116, tstack](116-skill-packs.md#tstack)).
   - *The company's default:* `skillPack` in the company file, `{ "default": "<id>" }`: the pack new chats start with
     until the user picks one (note 116). The id is one of `tstack`, `pstack`, `superpowers`, `trivialpowers` or `none`.
     A bad value is dropped with a note, and the rest of the file loads.
-- **A way back to the end of the transcript — Built, not yet released** *(Sean, 2026-12-07: "today, if i scroll up to
+- **A way back to the end of the transcript — Built (1.1.38)** *(Sean, 2026-12-07: "today, if i scroll up to
   check the chat history in the chat tab, there's no way to come down to the bottm without scrolling all the way down.
   what does cursor or claude code cli in vscode do?", then "yes" to doing as Claude Code does; built on `works8` from
-  local `main` at `e7cd5f2`, merged locally into main in `80f4ca9`)*. Scrolled up in a chat tab, the wheel was the
+  local `main` at `e7cd5f2`, merged locally into main in `80f4ca9` and included in 1.1.38)*.
+  Scrolled up in a chat tab, the wheel was the
   only way back down. Claude Code's extension (2.1.337) shows a round ↓ over the foot of its transcript while the end
   is out of view, with a dot once new output has come in, and goes to the end when a message is sent; Cursor 3.0 added
   a "scroll to bottom" button to its agent panel. A chat tab now does as Claude Code does: while its transcript is
@@ -1738,10 +1742,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     suite and `make test`; and the page drawn in headless Chrome, dark and light: the transcript as tall with the
     button as without it, the button 8 px above its foot, centred and on top where it's clicked, and a click reaching
     the end. Not yet seen in VS Code.
-- **Dictation works again on VS Code 1.148 — Built, not yet released** *(Sean, 2026-12-07: "agentic-works audio is
+- **Dictation works again on VS Code 1.148 — Built (1.1.38)** *(Sean, 2026-12-07: "agentic-works audio is
   broken, it cannot show what i say", at a tab that said "Voice input: 'auto' is not a valid language code (accepted
   language codes: af, am, …)"; built on `works8` from local `main` at `aa4050a`, merged locally into main in
-  `76cdde7`)*. VS Code 1.148 has a voice mode of its own, with settings under `agents.voice.`, among them
+  `76cdde7` and included in 1.1.38)*.
+  VS Code 1.148 has a voice mode of its own, with settings under `agents.voice.`, among them
   `agents.voice.language`: `auto` and nine languages, `auto` by default, taken from user settings only. VS Code
   registers it before Agentic Works can, so Agentic Works' own declaration of that key, empty by default for "detect",
   is refused (the window's log: *Cannot register 'agents.voice.language'. This property is already registered.*).
@@ -1996,9 +2001,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **Open chat — Built (1.1.31)** *(Sean, 2026-12-01; [note 111](111-open-chat.md), stage 1, works4)*. A
   footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
-  part's `perch.openItemChat`. Since 2026-12-05 (works7, merged locally into main in 0d2f2ea) a click sends nothing:
+  part's `perch.openItemChat`. Since 2026-12-05 (works7, merged locally into main in 0d2f2ea and included in 1.1.38)
+  a click sends nothing:
   the chat is shown, or made with TL;DR in its box, unsent ([note 111](111-open-chat.md)). Since 2026-12-06 (works7,
-  merged locally into main in db09725) each Teams message has its own **Ask**: the conversation's chat, with a line
+  merged locally into main in db09725 and included in 1.1.38) each Teams message has its own **Ask**:
+  the conversation's chat, with a line
   naming the message in its box, or on the clipboard when the chat is open in another window *(Sean)*.
 - **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 Built (1.1.33)**
   *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note 113](113-agent-instructions.md)
@@ -2017,34 +2024,35 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Repos sidebar (`perch.addToChat`). Claude Code expands the `@`-mentions Perch sends; Codex is given the paths to read.
   Merged locally into main in 4854e05 (2026-12-04). Since 2026-12-05 the **+** is a paperclip and the link is gone
   *(Sean: the two did the same)*.
-- **Agentic Works Audio — Built, not yet released** *(Sean, 2026-12-05: "i want to move perch-audio to
+- **Agentic Works Audio — Built (1.1.38)** *(Sean, 2026-12-05: "i want to move perch-audio to
   agenticworks-cloud repo"; [note 115](115-agentic-works-audio.md), approved the same day)*. Dictation's recording
   companion, Perch Audio, renamed and moved to the `agenticworks` publisher as `agenticworks.agentic-works-audio`, its
   code staying in `parts/agents/audio`. A machine with the old `seanahn.perch-audio` moves over by itself, the new one
   answers the old one's commands once it is gone, and the release publishes the new one only when it has changed.
-  Built on feat/agentic-works-audio and merged locally into main in b9faf88 (2026-12-06); not yet tried in a real
-  window. Its icon, since 2026-12-06, is a white microphone in a light-blue ring on a dark circle
-  *(Sean, of four drafts: "D")*.
-- **Agentic Works' exports hold nothing — Built, not yet released** *(2026-12-06, works5; Sean said "continue" to
+  Built on feat/agentic-works-audio and merged locally into main in b9faf88 (2026-12-06) and included in 1.1.38 as
+  Audio 1.0.0; not yet tried in a real window. Its icon, since 2026-12-06, is a white microphone in a light-blue
+  ring on a dark circle *(Sean, of four drafts: "D")*.
+- **Agentic Works' exports hold nothing — Built (1.1.38)** *(2026-12-06, works5; Sean said "continue" to
   closing it now, on its own)*. Found while designing an Email part that would share Teams' sign-in: `activate`
   returned Agentic Works' whole object, which VS Code hands to any extension that asks
   (`vscode.extensions.getExtension(…).exports`). The object held the extension's context, and so its secret storage,
   where the Teams part keeps a sign-in code's tokens. Only the tests read it. `activate` now returns nothing, and
   `start`, which it runs, returns the object to the tests. An extension that goes looking inside the extension host,
   which all extensions share, can still find its way in; this shuts the way open to any extension that asks. Built on
-  works5 and merged locally into main in `6380b31` (2026-12-06).
-- **Email — Built, not yet released** *(Sean, 2026-12-06: "once in a while i miss emails that i need to act on";
+  works5 and merged locally into main in `6380b31` (2026-12-06) and included in 1.1.38.
+- **Email — Built (1.1.38)** *(Sean, 2026-12-06: "once in a while i miss emails that i need to act on";
   [note 117](117-email.md), approved the same day, works5)*. An Email part: an Activity Bar icon whose badge counts
   the emails that need him (in the Inbox, to him in To, from a person, not yet answered or cleared), a list of them,
   and a tab per thread with a reply box and the Teams tab's **Ask**. It signs in with the Teams part's Microsoft
   sign-in, which gains a mail step, through the first of the shared services between parts (*Stronger links*,
-  above). Built on works5 from main at `ffcab478`, merged locally into main in `872a1bf` (2026-12-07); not yet tried in
+  above). Built on works5 from main at `ffcab478`, merged locally into main in `872a1bf` (2026-12-07) and included in
+  1.1.38; not yet tried in
   a real window, and the live checks against his mailbox wait on him (note 117, *Checked against his Inbox*). Its
   second version, folders and search *(Sean, 2026-12-08: "can we have inbox, sent, etc?" and "have a search entry")*:
   Needs you stays as the first folder, below a search, above his Outlook folders; merged locally into main in
-  `19d97a6`, not yet released (note 117, *Folders and search (the second version)*). Then its Inbox split into
-  Focused and Other, as Outlook splits it *(Sean, 2026-12-09: "yes")*: merged locally into main in `349af22`, not yet
-  released (note 117, *Focused and Other (2026-12-09)*).
+  `19d97a6` and included in 1.1.38 (note 117, *Folders and search (the second version)*). Then its Inbox split into
+  Focused and Other, as Outlook splits it *(Sean, 2026-12-09: "yes")*: merged locally into main in `349af22` and
+  included in 1.1.38 (note 117, *Focused and Other (2026-12-09)*).
 - **The security review of PRs — Merged locally into main in `288ee99`, not yet set up** *(Sean,
   2026-12-07: "i just need the security part"; [note 118](118-security-review.md), approved the same day)*. A model
   reads every PR into main for credentials TruffleHog may miss and for anything the private rules name, in everything
@@ -2057,14 +2065,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   workflow (`Publish`) whose GitHub App is the only thing allowed to write there. A mode of the security review, Check
   main, reads every file of main once before the first publish. Built on works5; the rename to `awp`, the
   public repo, the App and the first publish are Sean's.
-- **People photos — Built, not yet released** *(Sean, 2026-12-09: "can we have the ppl photos like how outlook client
+- **People photos — Built (1.1.38)** *(Sean, 2026-12-09: "can we have the ppl photos like how outlook client
   does?"; [note 120](120-people-photos.md), approved the same day)*. Each person in the email list, the open email, the
   Teams chat list and a Teams conversation gets their round photo, fetched from the user's own Microsoft sign-in
   (`/users/{id}/photo/$value`) and cached on disk, with the Outlook colored-initials disc when there is no photo. One
   SVG per person serves the native tree icon and the webviews, so no webview is opened to a remote host. Built on
   `people-photos`; not yet tried in a real window — whether coworkers' photos resolve against the tenant waits on Sean
   (note 120, *Known limits*).
-- **Email: a flat list under a folder picker — Built, not yet released** *(Sean, 2026-12-10: "each mail thread is not
+- **Email: a flat list under a folder picker — Built (1.1.38)** *(Sean, 2026-12-10: "each mail thread is not
   aligned properly … can we show the first line of the message as second line just like how outlook client does? can we
   also not have it in a tree structure, but, show selector on top of the sidebar, then, just plain list of email
   threads?"; [note 117](117-email.md), *A flat list under a folder picker (the third version)*, approved the same day)*.

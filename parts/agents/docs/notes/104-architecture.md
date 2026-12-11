@@ -607,7 +607,7 @@ shows is IDE context like a ticket (`jay.page`, answered by
 links too (`linkified`, as for plain text elsewhere; no markup is parsed),
 so a link pasted into a prompt opens the same way as one in an answer.
 The stop at the document was built on works4 and merged locally into main
-in 591114f (2026-12-05); not yet released.
+in 591114f (2026-12-05) and included in 1.1.38.
 
 ---
 

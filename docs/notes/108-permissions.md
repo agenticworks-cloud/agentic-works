@@ -436,9 +436,9 @@ after search by meaning and the workflow skills *(Sean)*.
 ## Per copy, central, and this tab (2026-12-05)
 
 Designed and built 2026-12-05 on `works2` (no PR: commits on `works2`; the last commit with its plan is `6cde6d0`),
-merged locally into main in `c869ce9` (2026-12-05), not yet released. It changes where some switches live: five stay
-per folder, now overridable per copy from the GitHub side; five move to one central place; and a Claude tab can show
-what it may do. It replaces stage 3 (a checkout's Permissions section on note 106's Settings page).
+merged locally into main in `c869ce9` (2026-12-05) and included in 1.1.38. It changes where some switches live: five
+stay per folder, now overridable per copy from the GitHub side; five move to one central place; and a Claude tab can
+show what it may do. It replaces stage 3 (a checkout's Permissions section on note 106's Settings page).
 
 ### Asked
 
@@ -720,8 +720,8 @@ Between the parts *(my calls, after the builder check)*:
 ## In the repo's tab (2026-12-06)
 
 Designed 2026-12-06 on `feat/repos-row-buttons`, approved by Sean the same day ("approve"), planned, and built the
-same day. Built: branch `feat/repos-row-buttons`, merged locally into main in `4b9472e` (2026-12-06); the plan's last
-commit: 4248e382 (the plan is deleted). The Repos README says what it does
+same day. Built: branch `feat/repos-row-buttons`, merged locally into main in `4b9472e` (2026-12-06) and included in
+1.1.38; the plan's last commit: 4248e382 (the plan is deleted). The Repos README says what it does
 ([Repos README](../../parts/repos/README.md)). A copy's switches move from a tab of their own into its repo's tab (note
 [106](106-repo-panel.md)), as a third link after PRs and Commits, and a repo row's shield and panel button become one
 button. It replaces [A copy's tab](#copytab) of 2026-12-05. Nothing else of that round changes: the switches, where
@@ -984,8 +984,8 @@ My calls, made building it, for Sean to check with those above:
 
 ## A safety check's card (2026-12-10)
 
-Built on `works3` the same day, merged locally into main in `077f73c`. When Claude Code's own safety check asks, the
-card now says why, in Claude Code's words, as it has said why a hook asked since note
+Built on `works3` the same day, merged locally into main in `077f73c` and included in 1.1.38. When Claude Code's own
+safety check asks, the card now says why, in Claude Code's words, as it has said why a hook asked since note
 [112](112-secret-check-tool-output.md). No switch answers a safety check, and none is to.
 
 ### Asked
@@ -1280,13 +1280,14 @@ background; a question never waits for it.
    call)*.
 
 **Per copy, central, and this tab**, beside the stages: built 2026-12-05 on `works2` and merged locally into main in
-`c869ce9` (2026-12-05), not yet released, in place of stage 3 ([Per copy, central, and this tab](#split)). The Agents
-README's [Permissions](../../parts/agents/README.md#permissions) and the Repos README's
+`c869ce9` (2026-12-05) and included in 1.1.38, in place of stage 3 ([Per copy, central, and this tab](#split)).
+The Agents README's [Permissions](../../parts/agents/README.md#permissions) and the Repos README's
 [Workspaces](../../parts/repos/README.md#workspaces) say how it reads.
 
 **In the repo's tab**, beside the stages: designed and approved, then built, 2026-12-06 on
-`feat/repos-row-buttons` and merged locally into main in `4b9472e` (2026-12-06), not yet released. A copy's switches
-move into its repo's tab, and a repo row's shield into its panel button ([In the repo's tab](#repotab)). Repos only.
+`feat/repos-row-buttons` and merged locally into main in `4b9472e` (2026-12-06) and included in 1.1.38. A copy's
+switches move into its repo's tab, and a repo row's shield into its panel button ([In the repo's tab](#repotab)).
+Repos only.
 
 **/tmp's folders**, beside the stages: built 2026-11-29, after stage 1, and released in 1.1.21 ([/tmp's
 folders](#tmp)).

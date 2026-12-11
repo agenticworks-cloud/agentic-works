@@ -1,11 +1,13 @@
 # 116 — Agentic Development Skill Pack: choosing one, for each chat
 
-Designed 2026-12-06, built on `works2` and merged locally into main in `eea680d` (2026-12-06), not yet released. No PR;
+Designed 2026-12-06, built on `works2` and merged locally into main in `eea680d` (2026-12-06), included in 1.1.38.
+No PR;
 the last commit with its plan is `4f0f60e6` (`git show 4f0f60e6:docs/superpowers/plans/2026-12-06-skill-packs.md`). It
 is described below as built; where the build settled something the design left open it says so, and *(My call)* marks
 what was the builder's. [pstack's model sheet](#models) was added afterwards, on `works7`. [tstack](#tstack), a
-fifth pack, was designed and built afterwards too, on `works7` (2026-12-07), merged locally into main in `4ccbf3d`; the
-last commit with its plan is `7143ef33` (`git show 7143ef33:docs/superpowers/plans/2026-12-07-tstack.md`).
+fifth pack, was designed and built afterwards too, on `works7` (2026-12-07), merged locally into main in `4ccbf3d` and
+included in 1.1.38; the last commit with its plan is `7143ef33`
+(`git show 7143ef33:docs/superpowers/plans/2026-12-07-tstack.md`).
 
 A user picks which **skill pack** a chat works with: tstack, pstack, Superpowers, Trivialpowers, or none (five
 choices, four packs and None). The first default is picked in the walkthrough; each chat keeps its own; a new chat
@@ -28,7 +30,7 @@ replaced by this note) and drops 106's choice per checkout. Where it sits in the
 | [A switch in a chat](#switch) | From the next message, and the agent told |
 | [Codex](#codex) | |
 | [pstack's model sheet](#models) | Every pstack role on the chat's own model, where a Claude folder has no sheet |
-| [tstack](#tstack) | pstack with no spec and no test written first; a company's default pack. Built on `works7`, merged locally into main in `4ccbf3d` |
+| [tstack](#tstack) | pstack with no spec and no test written first; a company's default pack. Built on `works7`, merged locally into main in `4ccbf3d`, included in 1.1.38 |
 | [What was tried](#tried) | Throwaway runs against Claude Code and Codex, and what they showed |
 | [Which part does what](#parts) | As built |
 | [The flows](#flows) | Three diagrams |
@@ -404,7 +406,7 @@ Taken from [note 106](106-repo-panel.md#switch), with "workflow" now "skill pack
 ## pstack's model sheet
 
 Added on `works7` (2026-12-06) and merged locally into main in `9ba579c` (2026-12-07), after the build above
-([Asked](#asked)).
+([Asked](#asked)), and included in 1.1.38.
 
 - **Why.** By default pstack hands some of its work to other agents, as its role defaults say: a bug fix's code,
   performance work and hill-climbing to Codex (`codex:gpt-6.2-sol@xhigh`); exploring and other judgment calls to Gemini
@@ -471,8 +473,8 @@ Added on `works7` (2026-12-06) and merged locally into main in `9ba579c` (2026-1
 
 ## tstack: pstack with no spec and no test written first
 
-Designed 2026-12-07 and built on `works7` the same day, merged locally into main in `4ccbf3d` ([Asked](#asked)). The
-commits, after the plan's `1697a434`:
+Designed 2026-12-07 and built on `works7` the same day, merged locally into main in `4ccbf3d` and included in 1.1.38
+([Asked](#asked)). The commits, after the plan's `1697a434`:
 
 - `3baa0fee`: the pack table in `skillPacks.js`: tstack's entry, the order, pstack's plugin read through the chat's
   choice, tstack's deny, hooks and words, `newChatPack`, the card's row order.

@@ -121,4 +121,5 @@ As designed, with these choices where the design left room or met a limit:
 Merged locally into main in 4854e05 (2026-12-04). Included in 1.1.34.
 
 The paperclip in place of the **+**, and the "Add file…" link taken out (The ways in, 1 and 2; Sean, 2026-12-05),
-were built on `works5` from local `main` at `97ae060`, merged locally into main in `9e355eb` (2026-12-05).
+were built on `works5` from local `main` at `97ae060`, merged locally into main in `9e355eb` (2026-12-05) and included
+in 1.1.38.

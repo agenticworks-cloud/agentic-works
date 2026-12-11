@@ -362,7 +362,7 @@ MIT. See [LICENSE](LICENSE).
 
 [docs/notes/117-email.md](docs/notes/117-email.md): the Email part, which counts the emails that need you on the
 activity bar and opens each thread in a tab to read, ask about and answer; built on works5, merged locally into main in
-`872a1bf`, not yet released.
+`872a1bf` and included in 1.1.38.
 
 [docs/notes/118-security-review.md](docs/notes/118-security-review.md): the security review of pull requests: a model reads every PR into main for credentials and for the private rules' words, and a PR merges by itself only when it and the secret scan both pass. Built on works6, not yet set up or merged.
 

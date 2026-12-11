@@ -383,8 +383,8 @@ well. The sign-in form's **Create one** link was the same, and is now
 VS Code's alone too. "Open in Jira" is a button, which jay opens, so it
 can still ask first. Checked in the page and host tests, with a
 stand-in for VS Code's handler. Not yet seen in VS Code. Built on
-works4, merged locally into main in 591114f (2026-12-05); not yet
-released.
+works4, merged locally into main in 591114f (2026-12-05) and
+included in 1.1.38.
 
 **Editing (Sean).** From the tab, Sean can:
 

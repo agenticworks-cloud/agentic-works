@@ -1,6 +1,6 @@
 # 101 — Gannet: GitHub as a drive in VS Code
 
-Built, 2026-11-25 (0.1.0); Workspaces built, 2026-11-25 (0.2.0); 0.3.0 (owners, workspace directories) built, 2026-11-25; 0.4.0 (one webview sidebar) built, 2026-11-25 (no PR: commits to `main`; the last commit with its plan is 8bc8c34); 0.4.1 (Hide Owner, Check Out Another Copy, the cat icon without its circle) built, 2026-11-25; 0.4.2 (a smaller cat, two cats on All repos, Reveal that works in a remote window) built, 2026-11-27; 0.5.0 (new folders not on GitHub yet) built, 2026-11-27 (no PR: commits to `main`; the last commit with its plan is d8e7785). 0.5.1 (a new folder named and placed in the sidebar, not in VS Code's boxes; Hide Owner's eye, a Hidden row to show them again) built, 2026-11-27; 0.5.2 (a spinning Loading repos… row until the first rows come, no lone Add folder… before the workspace list, no "private", a smaller eye) built, 2026-11-27. 0.5.3 (the sidebar titled GitHub) built, 2026-11-27; 0.5.4 (the cat in the activity bar) built, 2026-11-27; 0.5.5 (New Folder… always shown, Add Workspace…) built, 2026-11-27; 0.5.6 (this machine's checkouts in Recent, by local activity) built, 2026-11-27; 0.5.7 (a repo dragged or pinned between Recent and All repos) built, 2026-11-27; git colours on files and folders (0.5.x, no version of its own) built, 2026-12-07, on branch `works3` from `main` at `2ab86762` with no PR, merged locally into main in `66bc90a`; its plan last at `a609946c`. How to build, install and use it: [README.md](../../README.md).
+Built, 2026-11-25 (0.1.0); Workspaces built, 2026-11-25 (0.2.0); 0.3.0 (owners, workspace directories) built, 2026-11-25; 0.4.0 (one webview sidebar) built, 2026-11-25 (no PR: commits to `main`; the last commit with its plan is 8bc8c34); 0.4.1 (Hide Owner, Check Out Another Copy, the cat icon without its circle) built, 2026-11-25; 0.4.2 (a smaller cat, two cats on All repos, Reveal that works in a remote window) built, 2026-11-27; 0.5.0 (new folders not on GitHub yet) built, 2026-11-27 (no PR: commits to `main`; the last commit with its plan is d8e7785). 0.5.1 (a new folder named and placed in the sidebar, not in VS Code's boxes; Hide Owner's eye, a Hidden row to show them again) built, 2026-11-27; 0.5.2 (a spinning Loading repos… row until the first rows come, no lone Add folder… before the workspace list, no "private", a smaller eye) built, 2026-11-27. 0.5.3 (the sidebar titled GitHub) built, 2026-11-27; 0.5.4 (the cat in the activity bar) built, 2026-11-27; 0.5.5 (New Folder… always shown, Add Workspace…) built, 2026-11-27; 0.5.6 (this machine's checkouts in Recent, by local activity) built, 2026-11-27; 0.5.7 (a repo dragged or pinned between Recent and All repos) built, 2026-11-27; git colours on files and folders (0.5.x, no version of its own) built, 2026-12-07, on branch `works3` from `main` at `2ab86762` with no PR, merged locally into main in `66bc90a` and included in 1.1.38; its plan last at `a609946c`. How to build, install and use it: [README.md](../../README.md).
 Built on `main` with no PR (the first commits of a new repo); the build plan was last present at `0569daa`.
 Workspaces were also built on `main` with no PR; their plan was last present at `701cd3b`.
 0.3.0 was also built on `main` with no PR; its plan was last present at `6022bdf`.
@@ -235,7 +235,7 @@ GANNET
     stay pinned. *(builder's calls)*
   - **Picking a clone** in New Folder's list makes it a copy of its repo when it isn't one yet (cloned in a terminal
     since the last scan), and pins that copy unless it is shown in Recent already. *(builder's call)*
-  - Built on works4, merged locally into main in `fb877bb` (2026-12-05); not yet released.
+  - Built on works4, merged locally into main in `fb877bb` (2026-12-05) and included in 1.1.38.
 - **The full list is cached on disk, once read.** Fetching every page takes long for an account that reaches many
   repos, so after the first fetch each account's list is kept in a file in Gannet's global storage and used on
   every later start, in every window, with no fetch. Only ⟳ fetches it again (and replaces the file); the
@@ -813,7 +813,7 @@ Calls made while building it *(builder's calls)*:
 
 Designed and built 2026-12-05 on `works2` (Repos 0.5.7, no release); no PR: commits on `works2`; the last commit
 with its plan is aa886b3. Merged locally into main in `6744854` (2026-12-05), with main's pins per copy: a copy
-row's pin goes before its bin, in one group of buttons (`a11cec1`). Not yet released. Left open: a copy deleted
+row's pin goes before its bin, in one group of buttons (`a11cec1`). Included in 1.1.38. Left open: a copy deleted
 while unpinned keeps its mark in the machine's file, so a new copy at the same path starts out unpinned.
 
 Sean, 2026-12-05: "when i want to delete something, i'm already looking at the github side. so, let's add the same
@@ -1208,8 +1208,8 @@ files everywhere. What is left out was merged locally into main in `0c9a606` (20
 
 ## Git colours on files and folders (0.5.x)
 
-Built: branch `works3` from `main` at `2ab86762`, 2026-12-07; no PR: merged locally into main in `66bc90a`; the plan's
-last commit: a609946c. The README's paragraph on it: [README.md](../../README.md).
+Built: branch `works3` from `main` at `2ab86762`, 2026-12-07; no PR: merged locally into main in `66bc90a` and
+included in 1.1.38; the plan's last commit: a609946c. The README's paragraph on it: [README.md](../../README.md).
 
 A checkout's files and folders look as they do in VS Code's Explorer. A changed file has its name in the theme's git
 colour and its letter at the row's end; an ignored one is grey; a folder with changes inside takes their colour and a

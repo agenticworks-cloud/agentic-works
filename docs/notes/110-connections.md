@@ -1324,8 +1324,8 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     form's `Create one`, and VS Code opens it itself (2026-12-05). It went to the host as `openLink`, with its
     default stopped, as on Get started; but VS Code opens any link clicked in a webview whether or not the page stops
     the default, so it opened twice, and asked first for a domain VS Code doesn't trust. The host now opens no link
-    the page names, on this page or on Get started. Built on works4, merged locally into main in 591114f (2026-12-05);
-    not yet released.
+    the page names, on this page or on Get started. Built on works4, merged locally into main in 591114f (2026-12-05)
+    and included in 1.1.38.
 36. **The details column** is for the row last opened; before any is, the row the page was opened at, else the first
     open row, else the first row. A new open at a row (a view's `All connections…`, the Command Palette) counts as
     opening it: the host's state carries `pickSeq`, a number that goes up with each open at a row, and when the page

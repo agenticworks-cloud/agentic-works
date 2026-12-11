@@ -587,7 +587,7 @@ to check them himself once the code is released.
     this (pointer, `Go to the quoted message`) only while the tab has
     that message; a quote of one it hasn't loaded does nothing *(my
     call)*. Both were built on works2 and merged locally into main in
-    6f59d1a (2026-12-05); not yet released.
+    6f59d1a (2026-12-05) and included in 1.1.38.
 - **Copy link** copies Teams' own link to the message, which shows the
   message in Teams when opened. "Link copied" shows beside the message for
   about two seconds (my guess in the mockups): in its top line, beside
@@ -1206,7 +1206,7 @@ These were made while writing the v1 plan (2026-11-18). They all count as
     SharePoint does with a file it can't show; chirp opens no link a tab
     names. Checked in the page and host tests. Not yet seen in VS Code.
     Both fixes were built on works4 and merged locally into main in
-    591114f (2026-12-05); not yet released.
+    591114f (2026-12-05) and included in 1.1.38.
   - Inline images (Graph hosted content, which needs auth) and
     attachments show as named links that open in the browser. Since
     2026-12-03 they show in the message (see "Images and files").

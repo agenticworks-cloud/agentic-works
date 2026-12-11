@@ -1,8 +1,8 @@
 # 208 — New tabs from the profile list, and fork and copy on an answer
 
 Proposal, 2026-12-09 (Sean). Status: designed, and approved by Sean on 2026-12-09 ("loos good"); built on 2026-12-10,
-on `works2`, merged locally into main in `58b249d` (see [Built](#built)). The plan's decisions are under [Build
-rulings](#build-rulings). The
+on `works2`, merged locally into main in `58b249d` and included in 1.1.38 (see [Built](#built)). The plan's decisions
+are under [Build rulings](#build-rulings). The
 README says what it does now, under [Tabs](../../README.md#tabs). Written against Agentic Works 1.1.37: "today"
 below, and the line numbers, are that code's. It builds on [note 205](205-profiles.md): profiles, the footer's list,
 and [New tabs](205-profiles.md#new-tabs).
@@ -111,7 +111,7 @@ and [New tabs](205-profiles.md#new-tabs).
 - **The sidebar tab strip's "+"** opens it under the "+".
 - **The sidebar's New tab link:** one link, **＋ New tab ▾**, in place of New Claude tab and New Codex tab. It opens
   the list under it. It has no button's box *(Sean, 2026-12-10: "we don't need a box, just make it look like a
-  link", merged locally into main in `b86370b`)*.
+  link", merged locally into main in `b86370b` and included in 1.1.38)*.
 - **Agents: New Tab… from the Command Palette** opens the list in the Perch tab in front, as its "+" does. With none
   in front, it stays today's quick pick of Claude and Codex *(my call)*.
 
@@ -148,7 +148,8 @@ and [New tabs](205-profiles.md#new-tabs).
 - **Where the list has no room beside it** (the sidebar), a submenu opens in its place, the list hidden, with a row
   back at its top named for the row it came from (‹ Acme). ← and Escape go back too. The pointer passing over a row
   opens no submenu there, as it would cover the list under the pointer; › and → do *(Sean, 2026-12-10: "the drill
-  down menu overlaps and it becomes really not usable", merged locally into main in `b86370b`)*. Until then each
+  down menu overlaps and it becomes really not usable", merged locally into main in `b86370b` and included in
+  1.1.38)*. Until then each
   opened on top of the one before. The footer's list, which covered itself the same way there, does the same.
 - **Not in this list** *(my call: it only opens tabs)*: renaming (✎, F2), moving rows, and the Connections plug at the
   end of Add's row.
@@ -387,5 +388,5 @@ Built on 2026-12-10.
   final review's fixes; the Agents part's sessionStore, claudeAgent, host and page tests.
 - **The plan:** `docs/superpowers/plans/2026-12-09-new-tabs-fork-and-copy.md`, removed in 314d57be. The last commit
   that has it is ec2be073: `git show ec2be073:docs/superpowers/plans/2026-12-09-new-tabs-fork-and-copy.md`.
-- **No PR:** merged locally into main in `58b249d`, with a merge, not a squash.
+- **No PR:** merged locally into main in `58b249d`, with a merge, not a squash, and included in 1.1.38.
 - **The protocol:** [note 104](104-architecture.md#n107)'s page protocol tables.

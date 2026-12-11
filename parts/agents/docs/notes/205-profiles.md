@@ -2,7 +2,8 @@
 
 Proposal, 2026-12-03. Status: design approved by Sean the same day; built, 2026-12-04, on branch `feat/profiles`
 ([Built](#built)). [A profile's icon](#a-profiles-icon), proposed 2026-12-05, is built, 2026-12-06, on branch `works6`
-from `main` at `1a9191d`, merged locally into main in `760da70` (2026-12-06). The plan's decisions and the build's are
+from `main` at `1a9191d`, merged locally into main in `760da70` (2026-12-06)
+and included in 1.1.38. The plan's decisions and the build's are
 under [Build rulings](#build-rulings). Written against Agentic Works 1.1.33: "today" below, and the line numbers before
 [Build rulings](#build-rulings), are that code's. How a user works with profiles: the README's
 [Profiles, in the footer](../../README.md#profiles-in-the-footer).
@@ -339,7 +340,7 @@ The ways, each as it is today:
 ### A profile's icon
 
 Proposed 2026-12-05 (What Sean decided); built, 2026-12-06, on branch `works6` from `main` at `1a9191d`, merged locally
-into main in `760da70` (2026-12-06) ([Built](#built)). The README tells it under
+into main in `760da70` (2026-12-06) and included in 1.1.38 ([Built](#built)). The README tells it under
 [Profiles, in the footer](../../README.md#profiles-in-the-footer). The plan's calls, and the rulings made while it was
 built, are under [Build rulings](#build-rulings), "A profile's icon". Until it was built, a tab's mark followed its
 vendor: the company's mark on the company's profile, Claude's on any other Claude profile, and Codex's, or the company's
@@ -793,7 +794,8 @@ under [Profiles, in the footer](../../README.md#profiles-in-the-footer). The rul
 
 ### One reading for every window
 
-Built on branch `works2` from `main` at `c77dbfe`, merged locally into main in `de30e51` (2026-12-07).
+Built on branch `works2` from `main` at `c77dbfe`, merged locally into main in `de30e51` (2026-12-07) and included in
+1.1.38.
 
 Until 2026-12-07 every VS Code window asked the usage endpoint for itself, for each sign-in it showed, on its timer
 and at every turn's end, and each window kept its own wait after a refusal. With a few windows open the endpoint
@@ -1014,7 +1016,8 @@ Changing a profile's icon (2026-12-05; [A profile's icon](#a-profiles-icon)), an
     turn, as with Claude's splash.
 29. (2026-12-05, built) A Change… Save that changes only the name or the icon checks nothing, as Rename doesn't; one
     that changes the way's settings, or nothing at all, checks them as today.
-30. (2026-12-07, built, merged locally into main in `22b6cbd`) The cube's tile reads `Bedrock`, not `Cube` *(Sean, of
+30. (2026-12-07, built, merged locally into main in `22b6cbd`, included in 1.1.38) The cube's tile reads `Bedrock`,
+    not `Cube` *(Sean, of
     the Change a Profile panel: "the cube is for bedrock"; the tiles are named for what each icon stands for, as
     Claude's and Codex's are)*. Any icon still fits any profile (23).
 
@@ -1704,15 +1707,16 @@ rulings) was built on `fix/idle-sign-in-reads-signed-in` from `main` at `16adf19
 
 The user's order in the footer's list, and its plug (What Sean decided; The footer; The footer's order and its plug,
 in the build rulings) were built on `works4` from local `main` at `5005464`, merged locally into main in `1a7bb95`
-(2026-12-05).
+(2026-12-05) and included in 1.1.38.
 
 The account a sign-in lands on (What Sean decided; The account a sign-in lands on; my calls 13-21) was built on
-`feat/sign-in-account` from `main` at `5005464`, merged locally into main in `455f78e` (2026-12-05), not yet
-released. Its plan, `docs/superpowers/plans/2026-12-05-sign-in-account.md`, was deleted after commit `c1d8d1a`, the
+`feat/sign-in-account` from `main` at `5005464`, merged locally into main in `455f78e` (2026-12-05) and included
+in 1.1.38. Its plan, `docs/superpowers/plans/2026-12-05-sign-in-account.md`, was deleted after commit `c1d8d1a`, the
 last that has it. At the merge, Connect Claude's Log In with `~/.claude` already on another profile's account was made
 to open a sign-in instead of connecting (`571d16a`; Every sign-in is given it, above): the Important item the final
 review left open.
 
 A profile's icon (What Sean decided; A profile's icon; my calls 22-29; A profile's icon, in the build rulings) was
-built on `works6` on 2026-12-06, from `main` at `1a9191d`; merged locally into main in `760da70` (2026-12-06). The plan,
+built on `works6` on 2026-12-06, from `main` at `1a9191d`; merged locally into main in `760da70` (2026-12-06) and
+included in 1.1.38. The plan,
 `docs/superpowers/plans/2026-12-06-profile-icons.md`, was deleted after commit `819c6dc`, the last that has it.

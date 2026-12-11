@@ -4,18 +4,20 @@ Proposal, 2026-12-06. Status: design approved by the owner the same day; step 1,
 under [Step 1](#step-1-the-test). It decided: MiniLM 8-bit by meaning alone, with 8-bit stored vectors; the tool goes
 on, so steps 2 and 3 follow; and step 4's file list is built, on by default. Step 1's plan is deleted; the last commit
 holding it is 028e03af (`git show 028e03af:docs/superpowers/plans/2026-12-06-codebase-search-test.md`; no PR: built on
-`works4` from `main` at `ecd40af5`, merged locally into main in `b30d30bf`). Written against Agentic Works 1.1.37:
+`works4` from `main` at `ecd40af5`, merged locally into main in `b30d30bf`, included in 1.1.38).
+Written against Agentic Works 1.1.37:
 "today" below is that code. Follows [note 201](201-codebase-indexing.md), which built codebase search (the README's
 [Codebase search](../../README.md#codebase-search) describes it), and changes six of its rules ([What changes in note
 201](#what-changes-in-note-201)). Decisions are marked *(owner)*, the owner's in the conversation of 2026-12-05 and 06,
 or *(my call)*, mine, for the owner to check. A builder read an earlier draft and asked seven questions; the answers are
 in place. Step 3's rules for branch switches and worktrees were added 2026-12-07, after the owner asked about them; all
-are my calls (built on `works4` from `main` at `41e27b4b`, merged locally into main in `7f50b74b`). On 2026-12-08 the
+are my calls (built on `works4` from `main` at `41e27b4b`, merged locally into main in `7f50b74b`, included in 1.1.38).
+On 2026-12-08 the
 owner asked for search to be turned on and off per workspace and per repository, from the repo's tab: Switches, in
 step 3, replaces the skip list and note [106](../../../../docs/notes/106-repo-panel.md)'s stage 2. The same day the
 owner chose to build step 3 before step 2, on the search the machine already has; it is built in two stages
 ([Building it](#building-it)), both now built on `works4` from `main` at `cb5c9773`, merged locally into main in
-`cdf0183`.
+`cdf0183` and included in 1.1.38.
 
 ## Why
 
@@ -683,13 +685,14 @@ marked)*
 **In two stages,** a plan each, each leaving search working:
 
 1. **One search service for the machine,** over what search covers today: the window's folders where the setting is on.
-   Built on `works4` from `main` at `cb5c9773`, with no PR, merged locally into main in `cdf0183`. Its plan is
+   Built on `works4` from `main` at `cb5c9773`, with no PR, merged locally into main in `cdf0183` and included in
+   1.1.38. Its plan is
    deleted; the last commit holding it is b6344255
    (`git show b6344255:docs/superpowers/plans/2026-12-08-codebase-search-service.md`). This note keeps its decisions,
    below; what a user sees of it is in the README's [Codebase search](../../README.md#codebase-search).
 2. **Across repositories:** what is indexed, the switches, what a search returns, and turning it on (the notice, the
    status bar item, the walkthrough). Built on `works4`, on top of the first stage, with no PR, merged locally into
-   main in `cdf0183`. Its plan is deleted; the last commit holding it is 73efbe3e
+   main in `cdf0183` and included in 1.1.38. Its plan is deleted; the last commit holding it is 73efbe3e
    (`git show 73efbe3e:docs/superpowers/plans/2026-12-09-codebase-search-across-repos.md`). Its decisions are below the
    first stage's; what a user sees of it is in the README's [Codebase search](../../README.md#codebase-search).
 

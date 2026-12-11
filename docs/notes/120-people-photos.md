@@ -166,7 +166,7 @@ Cache miss — fetch and store, with the failure path that matters most (the per
 
 ## Status
 
-**Built, not yet released** — on branch `people-photos`, from main at `7b1d063e`. Design approved by Sean 2026-12-09
+**Built (1.1.38)** — on branch `people-photos`, from main at `7b1d063e`. Design approved by Sean 2026-12-09
 ("yes"); the Microsoft photo permission is resolved (the sign-in already carries `User.Read.All`, see
 [Microsoft permissions](#permissions)). Built subagent-driven in seven commits, each task reviewed, with a
 whole-branch review (verdict: ready to merge; no leak path, no CSP widening, no XSS, `clear()` on every
@@ -207,8 +207,8 @@ The commits:
 
 The last commit that still contains the plan (`docs/superpowers/plans/2026-12-09-people-photos.md`, deleted in the
 finalize commit that follows) is `cc6a4169` — read it with
-`git show cc6a4169:docs/superpowers/plans/2026-12-09-people-photos.md`. Merged locally into main by the peer `works`
-session (merge, not squash); no PR.
+`git show cc6a4169:docs/superpowers/plans/2026-12-09-people-photos.md`. Merged locally into main in `8a288533`
+(2026-12-09) by the peer `works` session (merge, not squash); no PR. Included in 1.1.38.
 
 **Known limits / waiting on Sean (live checks):** nothing here was run in a real VS Code window. Worth confirming
 live: that coworkers' photos actually resolve against the tenant with the current sign-in (people with no Exchange

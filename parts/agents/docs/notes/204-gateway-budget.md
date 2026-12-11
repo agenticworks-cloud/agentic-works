@@ -448,7 +448,8 @@ plan was deleted after commit `4c6e012`. The README links here: [README](../../R
 
 The reading opening the usage panel on the company's profile too (Intent, 2026-12-05) was built on `works5` from
 local `main` at `97ae060`, with the footer's `[usage]` pill taken out (note 401), merged locally into main in
-`9e355eb` (2026-12-05). `budgetView` no longer gives the `page` action, and its hover's last line is "Click
+`9e355eb` (2026-12-05) and included in 1.1.38.
+`budgetView` no longer gives the `page` action, and its hover's last line is "Click
 for detail." with or without a `usagePage`, which now only makes the panel's Budget row a link.
 
 ## Known limits

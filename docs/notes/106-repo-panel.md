@@ -402,7 +402,7 @@ and never markup the page trusts:
   a webview, and in a trusted workspace without asking. The page used to send a click on one to the host too,
   which opened it with `openExternal`: so it opened twice, and for a domain VS Code doesn't trust it asked first
   (2026-12-05, after the same in a Teams tab). The host now opens no link the page names. Built on works4, merged
-  locally into main in 591114f (2026-12-05); not yet released.
+  locally into main in 591114f (2026-12-05) and included in 1.1.38.
 - The page tells the host what was clicked and never which PR to act on. The host acts on the PR it last drew in
   that tab, and only while it is drawn: the reason link and **Open its chat** are for that one, and a click while
   "reading…" shows does nothing *(builder's call)*. What a tab that comes back after a reload may take from its page
@@ -1040,9 +1040,10 @@ Each stage can be planned, built, checked and merged on its own. They go in this
 3. **A chat in a checkout.** **New Chat Here**; what a chat in another folder shows; the lists of past chats. Parts:
    Repos, Agents. It needs neither of the first two, and can go before them.
 4. **The workflow.** Replaced by [note 116](116-skill-packs.md), **built** on `works2` and merged locally into main in
-   `eea680d` (2026-12-06): the choice is a skill pack kept with each chat, with the last pick the default for new chats,
-   not a choice per checkout. The pill's text and the switch on its card, telling the agent, and a command list per tab
-   are in it. Originally: the checkout's choice in Settings; new chats starting with it. Parts: Agents, Repos.
+   `eea680d` (2026-12-06) and included in 1.1.38: the choice is a skill pack kept with each chat, with the last pick
+   the default for new chats, not a choice per checkout. The pill's text and the switch on its card, telling the agent,
+   and a command list per tab are in it. Originally: the checkout's choice in Settings; new chats starting with it.
+   Parts: Agents, Repos.
 
 <a id="open"></a>
 

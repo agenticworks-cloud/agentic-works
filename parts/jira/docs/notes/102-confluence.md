@@ -201,7 +201,7 @@ already open focuses its tab.
   on a link in an editor only places the cursor. "Open in Confluence" is
   a button, which jay opens, so it can still ask first. Checked in the
   page and host tests. Not yet seen in VS Code. Built on works4, merged
-  locally into main in 591114f (2026-12-05); not yet released.
+  locally into main in 591114f (2026-12-05) and included in 1.1.38.
 
 ## How the agent knows the page in front
 

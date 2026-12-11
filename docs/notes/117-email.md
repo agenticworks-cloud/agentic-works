@@ -3,7 +3,7 @@
 Back to [101](101-agentic-works.md).
 
 A design, 2026-12-06, from a conversation with Sean on works5; he approved it the same day. Built on works5 from main at
-`ffcab478`, 2026-12-06 and 2026-12-07; merged locally into main in `872a1bf` (2026-12-07), not yet released, and the
+`ffcab478`, 2026-12-06 and 2026-12-07; merged locally into main in `872a1bf` (2026-12-07), included in 1.1.38, and the
 live checks against his mailbox still wait on him (*Checked against his Inbox*). It is described below as built. No PR;
 the last commit with its plan is `5337594f` (`git show 5337594f:docs/superpowers/plans/2026-12-06-email.md`). What Sean
 said or agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him to check, and what the build decided
@@ -11,8 +11,8 @@ said or agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him
 
 Its second version, Sean's folders and a search, is described at the end, in [Folders and search (the second
 version)](#folders-and-search-the-second-version) (designed 2026-12-08, approved the same day, and built that day;
-merged locally into main in `19d97a6` (2026-12-09), not yet released). Its Inbox split into Focused and Other, as
-Outlook splits it, followed on 2026-12-09, merged locally into main in `349af22`, not yet released (*Focused and
+merged locally into main in `19d97a6` (2026-12-09), included in 1.1.38). Its Inbox split into Focused and Other, as
+Outlook splits it, followed on 2026-12-09, merged locally into main in `349af22` and included in 1.1.38 (*Focused and
 Other (2026-12-09)*, there).
 
 ## Why
@@ -105,7 +105,8 @@ opening Outlook to make sure.
   been opened in the window (`resolveWebviewView` makes the view the badge belongs to). So the Teams, Jira and PRs
   badges are missing in a window until their view has been opened there. A tree view's badge shows from the start.
 - **Agentic Works' exports hold nothing**, since 2026-12-06, ahead of Email (works5, merged locally into main in
-  `6380b31`; [note 101](101-agentic-works.md)). Until then `activate` returned Agentic Works' whole object, and VS
+  `6380b31` and included in 1.1.38; [note 101](101-agentic-works.md)).
+  Until then `activate` returned Agentic Works' whole object, and VS
   Code hands what it returns to any extension that asks (`vscode.extensions.getExtension(…).exports`). The object
   held the extension's context, and so the secret storage where a sign-in code's tokens are kept.
 
@@ -314,7 +315,8 @@ however many there are *(my call)*.
   call, in the build)*. The address goes to VS Code as a string, which it opens as it is. Given one as a Uri, as
   first built, it decoded the address's query and encoded it again: each link Outlook's Safe Links had wrapped came
   out with the `?` of the address inside it as `%253F`, and Microsoft answered "Bad Request" *(Sean, 2026-12-09:
-  "clicking the link shows bad reqeuest"; fixed the same day, merged locally into main in `e69c5ac`)*. **Open in
+  "clicking the link shows bad reqeuest"; fixed the same day, merged locally into main in `e69c5ac` and included in
+  1.1.38)*. **Open in
   Outlook** and a draft's row open their links the same way, a `%2B` in an email's id having come out a `+`.
 - **A picture's address is left out** *(Sean, 2026-12-10, of a tracking picture's `[https://…]` in an email: "what is
   this?", then "yes" to its being hidden, a picture that is a link keeping its link)*. Graph's text form writes a
@@ -322,7 +324,7 @@ however many there are *(my call)*.
   picture alone on its line goes with its line, one that is a link shows as a link named **Picture**, and one inside a
   line goes with the spaces after it *(my calls)*. Other words in brackets, such as an alert's `[FIRING:1]`, stay. The
   copies for agents keep the text as Graph gives it *(built 2026-12-10 on works3, merged locally into main in
-  `5c5f0fb`)*.
+  `5c5f0fb` and included in 1.1.38)*.
 - **Attachments** are listed by name and size, and open only in Outlook *(my call)*. Inline ones, the pictures in a
   message's body such as a logo, are not listed *(my call, in the build)*.
 - **At the top** *(Sean)*: **Open in Outlook**, which opens the newest message in Outlook on the web, and **Clear**,
@@ -769,8 +771,8 @@ all four.
    email in *Why*, since a list marker on it would make check 3 drop it. Test replies go only on a thread with just
    him on it. The first read, without headers, is in *Checked against his Inbox*, and so are the reads that still
    wait on him.
-4. **Agentic Works' exports: closed**, on their own, ahead of Email; merged locally into main in `6380b31` (*What
-   there is today*).
+4. **Agentic Works' exports: closed**, on their own, ahead of Email; merged locally into main in `6380b31` and
+   included in 1.1.38 (*What there is today*).
 
 ## My calls, for Sean to check
 
@@ -979,10 +981,10 @@ Found in the build:
 
 A design, 2026-12-08, from a conversation with Sean on works3; he approved it the same day ("approve"). Built on works3
 from main at `cb5c9773`, 2026-12-08, in the commits `cb5c9773..493ab28e`, then fixed after its final review on
-2026-12-09; merged locally into main in `19d97a6` (2026-12-09), not yet released, and the live checks against his
+2026-12-09; merged locally into main in `19d97a6` (2026-12-09), included in 1.1.38, and the live checks against his
 mailbox still wait on him. Its Inbox split into Focused and Other was designed and built on works3 on 2026-12-09
-(*Focused and Other (2026-12-09)*), with no plan of its own; merged locally into main in `349af22` (2026-12-09). It
-is described below as built.
+(*Focused and Other (2026-12-09)*), with no plan of its own; merged locally into main in `349af22` (2026-12-09) and
+included in 1.1.38. It is described below as built.
 No PR: Sean merges it locally. The last commit with its plan is `493ab28e` (`git show
 493ab28e:docs/superpowers/plans/2026-12-08-email-folders.md`). It adds to the first version above and changes it only
 where it says so; the sections it changes (*The list*, *The thread tab*, *What agents read*, *How it works*) are
@@ -1561,7 +1563,7 @@ it: "yes" *(Sean)*.
 
 A design, 2026-12-09, from a conversation with Sean on works (the people-photos session); he approved it the same day
 ("approve"). Built on works (branch `email-flat-list`) by subagent-driven development, 2026-12-10, in the commits
-`7a63c933..b76e5838`; merged locally into main in `<sha>` *(left for the merge)*, not yet released, and the live
+`7a63c933..b76e5838`; merged locally into main in `a03d1b21` (2026-12-10), included in 1.1.38, and the live
 checks against his mailbox still wait on him. No PR: Sean merges it locally. The last commit with its plan is
 `fc1a83bb` (`git show fc1a83bb:docs/superpowers/plans/2026-12-10-email-flat-list.md`). It changes the second version's
 look only — the same folders, the same Focused/Other, the same thread tab, the same checks — and changes how the list
