@@ -20,7 +20,10 @@ has no photo.
 - A round photo beside the person in four places:
   - the **email list** — the sender on the row (the screenshot that prompted this);
   - the **open email** — the from, and each to/cc recipient;
-  - the **Teams chat list** — each row's person (or group);
+  - the **Teams chat list** — each row's person (or group). Changed on 2026-12-11: the photo stands beside both the
+    name and the message line, 28px, the size and place of the email list's *(Sean: "mail's user pic is over 2 lines,
+    can we do the same to chat's user pics?")*. Built on works6, merged locally into main in `afc916c9` and
+    included in 1.1.39;
   - a **Teams conversation** — each message's sender.
 - Photos come from the user's **own Microsoft Graph sign-in** — the Email part's Graph client and the Teams part's
   Graph client, both of which already exist — via `/users/{id}/photo/$value` (and `/me/photo/$value` for the
@@ -222,4 +225,4 @@ of the photo: a Teams photo's middle (20px) was 4px below the name's in the Ubun
 email's (28px) 8px and 6.3px (measured in Chrome under VS Code 1.148's webview styles). Both lines now center their
 items (`align-items: center`), within 0.2px. A photo that stands in a line of text as a letter does, in a Teams quote
 or an email's To and CC, sits about 1px low, the usual middle; those are unchanged. Built on works3, merged locally
-into main in `9f6d5b4c`.
+into main in `9f6d5b4c` and included in 1.1.39.

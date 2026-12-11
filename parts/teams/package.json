@@ -36,6 +36,11 @@
           "type": "webview",
           "id": "chirp.sidebar",
           "name": "Chats and Channels"
+        },
+        {
+          "id": "chirp.badge",
+          "name": "Badge",
+          "when": "false"
         }
       ]
     },
@@ -86,6 +91,16 @@
       {
         "command": "chirp.signInCode",
         "title": "Teams: The Sign-in Code Waiting"
+      },
+      {
+        "command": "chirp.countEveryMessage",
+        "title": "Count Every New Message",
+        "category": "Teams"
+      },
+      {
+        "command": "chirp.countMentionsOnly",
+        "title": "Count Mentions Only",
+        "category": "Teams"
       }
     ],
     "menus": {
@@ -101,9 +116,27 @@
         {
           "command": "chirp.signInCode",
           "when": "false"
+        },
+        {
+          "command": "chirp.countEveryMessage",
+          "when": "config.teams.needsYou.mentionsOnly"
+        },
+        {
+          "command": "chirp.countMentionsOnly",
+          "when": "!config.teams.needsYou.mentionsOnly"
         }
       ],
       "view/title": [
+        {
+          "command": "chirp.countEveryMessage",
+          "when": "view == chirp.sidebar && config.teams.needsYou.mentionsOnly",
+          "group": "1_needs@1"
+        },
+        {
+          "command": "chirp.countMentionsOnly",
+          "when": "view == chirp.sidebar && !config.teams.needsYou.mentionsOnly",
+          "group": "1_needs@1"
+        },
         {
           "command": "chirp.refresh",
           "when": "view == chirp.sidebar",
@@ -160,6 +193,12 @@
           "type": "boolean",
           "default": true,
           "description": "Write each open conversation to ~/.chirp as plain text (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
+        },
+        "teams.needsYou.mentionsOnly": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "In group chats, only messages that @mention you need you. Off: every new message does."
         }
       }
     }

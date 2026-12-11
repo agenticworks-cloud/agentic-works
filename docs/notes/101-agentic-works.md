@@ -1061,7 +1061,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       and the choices read afresh, and the list is read again. A chat sees the change from its next start. Perch on its
       own keeps the choice for Agentic Works' next start.
     - *The switch's look (2026-12-11)* *(Sean: "can we fix the checkbox's locations? they look super ugly and i myself
-      cannot figure out what they do"; built on works4, merged locally into main in `dbb173fc`)*: an On/Off pill at the
+      cannot figure out what they do"; built on works4, merged locally into main in `dbb173fc` and
+      included in 1.1.39)*: an On/Off pill at the
       right end of the row, every switch in one column, where a checkbox at its left was; its word is its state, and
       its tooltip says what a click does. The catalog's row has the same switch.
   - *A company's skill catalog, one switch (2026-12-08)* *(Sean, of a company whose skills, 308 of them, sit behind
@@ -2087,6 +2088,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   (avatar, sender + time, subject, greyed preview). The activity-bar badge stays from start-up through a hidden
   `pigeon.badge` view. Built on `email-flat-list`; the live checks — that the hidden-view badge shows, and the look at
   real sizes — wait on Sean (note 117, *Decided in the build (2026-12-10)*).
+- **Teams: the chats that need you — Built (1.1.39)** *(Sean, 2026-12-11: "can we make it
+  configurable? count metions only versus any new message? and does it make sense to have Needs you for chat as welll?",
+  then "i want to implement needs you folder together"; [note 121](121-teams-needs-you.md), approved the same day,
+  works7)*. A Needs you section first in the Teams sidebar, which the Teams icon's badge counts: one-to-ones where the
+  other person spoke last, and group chats' @mentions, until he answers or clears them; with mentions only switched off
+  from the sidebar's … menu, a group chat's new messages too, until he reads them; and channel posts that @mention him.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

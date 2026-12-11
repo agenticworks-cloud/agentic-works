@@ -14,6 +14,7 @@ class Sidebar {
     this.view = null;
     this.state = { chats: [], teams: [], status: null, connections: false };
     this.openers = [];
+    this.clearers = [];
     this.companyAppHandlers = [];
     this.ready = false; this.formPending = false;
   }
@@ -42,6 +43,8 @@ class Sidebar {
       // the signed-out page's link to the root's Connections page, at the Teams row
       else if (m && m.type === 'connections') vscode.commands.executeCommand('agenticWorks.connections', { row: 'teams' });
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
+      // Clear on a Needs you row: its record's key
+      else if (m && m.type === 'clear' && m.key) for (const fn of this.clearers) fn(String(m.key));
       else if (m && m.type === 'findPeople') vscode.commands.executeCommand('chirp.findPeople', String(m.query || ''));
       else if (m && m.type === 'startChat') vscode.commands.executeCommand('chirp.startChat', String(m.userId || ''), String(m.name || ''));
       else if (m && Object.prototype.hasOwnProperty.call(ACTIONS, m.type)) vscode.commands.executeCommand(ACTIONS[m.type]);
@@ -69,20 +72,20 @@ class Sidebar {
     const reduceMotion = vscode.workspace.getConfiguration('workbench').get('reduceMotion') === 'on';
     const webview = this.view.webview;
     // a row's face as the page can load it: the faces' file, its query changing when a photo arrives (same path, new bytes)
-    const chats = this.faces ? this.state.chats.map((r) => {
-      if (!r.face) return r;
+    const withFace = (r) => {
+      if (!this.faces || !r.face) return r;
       const uri = vscode.Uri.file(this.faces.uriFor(r.face, r.name));
       return Object.assign({}, r, { faceSrc: String(webview.asWebviewUri(this.faceV ? uri.with({ query: `v=${this.faceV}` }) : uri)) });
-    }) : this.state.chats;
-    webview.postMessage(Object.assign({ type: 'state', reduceMotion, meName: this.meName() }, this.state, { chats }));
-    // only mentions Sean hasn't read: a chat that mentions him and is still unread, a channel mention not yet opened
-    const names = this.state.chats.filter((r) => r.mention && r.unread).map((r) => r.name)
-      .concat(...this.state.teams.map((t) => (t.channels || []).filter((c) => c.mention).map((c) => `${t.name} › ${c.name}`)));
-    // a 0 badge is hidden; setting undefined may leave the last badge on screen
-    this.view.badge = { value: names.length, tooltip: names.length ? `Mentions you: ${names.join(', ')}` : '' };
+    };
+    const out = Object.assign({ type: 'state', reduceMotion, meName: this.meName() }, this.state, { chats: this.state.chats.map(withFace) });
+    if (out.needs) out.needs = Object.assign({}, out.needs, { rows: out.needs.rows.map(withFace) });
+    // no badge on this view: the Teams icon's is the hidden chirp.badge view's, as VS Code adds up a container's badges
+    webview.postMessage(out);
   }
 
   onOpen(fn) { this.openers.push(fn); }
+  /** Clear on a Needs you row: fn(key). */
+  onClear(fn) { this.clearers.push(fn); }
   onUseCompanyApp(fn) { this.companyAppHandlers.push(fn); }
 
   /** Opens the company-app form, prefilled, and focuses it; a page not loaded yet gets it once it is. */

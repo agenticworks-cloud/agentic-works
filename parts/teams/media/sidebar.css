@@ -9,7 +9,10 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row { padding: 3px 12px 3px 20px; cursor: pointer; color: var(--vscode-descriptionForeground); line-height: 1.35; }
 .row:hover { background: var(--vscode-list-hoverBackground); }
 .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-.row .avatar { width: 18px; height: 18px; border-radius: 50%; align-self: center; flex: none; }
+/* a chat with a face: the face beside both lines, the size of the mail list's (Sean, 2026-12-11) */
+.row.face { display: flex; gap: 8px; }
+.row .avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; margin-top: 2px; }
+.row .body { flex: 1; min-width: 0; }
 .row .line { display: flex; align-items: baseline; gap: 4px; }
 .row .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-foreground); }
 .row .preview { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
@@ -20,6 +23,11 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row.selected .name, .row.selected .preview { color: inherit; }
 .row .count { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
 .row .at { color: var(--vscode-errorForeground); font-weight: 700; }
+.section.needs-head { cursor: pointer; }
+.section .twisty { display: inline-block; width: 12px; }
+.section .needs-line { margin-left: 6px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
+.row .clear { visibility: hidden; padding: 0 6px; background: none; color: var(--vscode-descriptionForeground); }
+.row:hover .clear, .row.selected .clear, .row .clear:focus { visibility: visible; }
 .row.team { padding-left: 12px; color: var(--vscode-foreground); }
 .row.team .twisty { display: inline-block; width: 12px; }
 .row.channel { padding-left: 32px; }

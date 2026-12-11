@@ -370,6 +370,16 @@ test('whyRefused: what each refusal says', () => {
   assert.strictEqual(kind(' ! [remote rejected] abc -> main (pre-receive hook declined)'), 'other');
 });
 
+test("whyRefused: a refused commit's hash holding 401 or 403 doesn't make it the token's", () => {
+  // two hashes git printed in real refusals: 403 inside the first, 401 inside the second
+  for (const sha of ['2c5fb80c99305d66196b984cc68c59826ebc4038', 'e6040180d3e4666168331dd6f91a1004fd39753e']) {
+    const behind = `To /tmp/pub.git\n ! [rejected]        ${sha} -> main (fetch first)\n`
+      + "error: failed to push some refs to '/tmp/pub.git'\n";
+    assert.strictEqual(whyRefused(behind).kind, 'behind', sha);
+    assert.strictEqual(whyRefused(` ! [rejected]        ${sha} -> v1.2.3 (already exists)\n`).kind, 'other', sha);
+  }
+});
+
 test('parseAllow and envFrom', () => {
   assert.deepStrictEqual(parseAllow('#12, 15'), [12, 15]);
   assert.deepStrictEqual(parseAllow(''), []);

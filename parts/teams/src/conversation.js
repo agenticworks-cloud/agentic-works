@@ -88,6 +88,9 @@ function viewMessage(m, meId, nameOf = () => null, restoring = new Set(), postId
   return v;
 }
 
+/** The newest createdDateTime among messages (Teams' time), or null when there are none. */
+const newestTime = (messages) => messages.reduce((a, m) => (m.createdDateTime && (!a || Date.parse(m.createdDateTime) > Date.parse(a)) ? m.createdDateTime : a), null);
+
 /** What changes when a message is edited, deleted, or (for a post) gets a reply. */
 const signature = (m) => [m.lastModifiedDateTime || m.lastEditedDateTime || '', m.deletedDateTime || '', ...(m.replies || []).map((r) => r.id + '@' + (r.lastModifiedDateTime || '') + '@' + (r.deletedDateTime || ''))].join('|');
 
@@ -99,7 +102,9 @@ class Conversations {
    * @param o.tenantId()        for markChatRead
    * @param o.getChat(id)       the chat as the last chat-list poll saw it, or undefined
    * @param o.getChannel(teamId, id)  { team, name } from the teams list, or undefined
-   * @param o.onRead(chatId)    a chat was marked read (the sidebar un-bolds it)
+   * @param o.onRead(chatId, iso)  a chat was marked read (the sidebar un-bolds it); iso: Teams' time of the newest message
+   *                            the tab shows, or null when it shows none
+   * @param o.onSent(target, message)  a send worked, to the sender's target (Needs you takes the row out); optional
    * @param o.onOpened(key)     a conversation was opened (its mention clears)
    * @param o.addPoller(run, everyMs)
    * @param o.saved             the open tabs, kept for a host that closes them (savedTabs.js); optional
@@ -575,6 +580,9 @@ class Conversations {
     } else if (msg.id && !tab.messages.some((x) => x.id === msg.id)) tab.messages.push(tab.ref.kind === 'channel' ? Object.assign({}, msg, { replies: [] }) : msg);
     tab.panel.webview.postMessage({ type: 'sent', pendingId: m.pendingId, message: this.view(tab, msg, me.id) });
     this.mirror.write(this.conv(tab), tab.messages);
+    // only once the tab shows it sent: a throw from Needs you would make a delivered message look unsent, and Retry
+    // would post it again
+    if (this.onSent) { try { this.onSent(target, msg); } catch (e) { this.log(e); } }
   }
 
   /**
@@ -909,12 +917,15 @@ class Conversations {
     tab.panel.webview.postMessage({ type: 'copied', id: m.id });
   }
 
-  /** Marks the chat read in Teams, only while its tab is on screen and the window has focus. */
+  /**
+   * Marks the chat read in Teams, only while its tab is on screen and the window has focus. Read up to the newest
+   * message the tab shows, in Teams' time: this machine's clock may run ahead.
+   */
   async maybeMarkRead(tab) {
     if (tab.ref.kind !== 'chat' || !tab.pendingRead || !tab.loaded) return;
     if (!tab.panel.visible || !this.isFocused()) return;
     tab.pendingRead = false;
-    try { await this.api.markChatRead(this.g, tab.ref.id, (await this.me()).id, this.tenantId()); this.onRead(tab.ref.id); }
+    try { await this.api.markChatRead(this.g, tab.ref.id, (await this.me()).id, this.tenantId()); this.onRead(tab.ref.id, newestTime(tab.messages)); }
     catch (e) { tab.pendingRead = true; throw e; }
   }
 

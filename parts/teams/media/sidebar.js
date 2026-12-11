@@ -7,13 +7,18 @@
   let state = { chats: [], teams: [], status: null, meName: '', connections: false };
   // the highlighted row, by what it is (a chat, a channel, a team, a person), not by its position: the list reorders
   let selectedKey = null;
-  const keyOf = (r) => r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : '');
+  const keyOf = (r) => (r.dataset.needs ? 'needs:' + r.dataset.needs : '') || r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : '');
   const refKey = (ref) => JSON.stringify(ref.kind === 'channel' ? { kind: 'channel', teamId: ref.teamId, id: ref.id } : { kind: 'chat', id: ref.id });
   const selectedIndex = () => allRows().findIndex((r) => keyOf(r) === selectedKey);
 
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const filter = el('input', 'filter'); filter.type = 'text'; filter.placeholder = 'Filter chats and channels'; filter.setAttribute('aria-label', 'Filter chats and channels');
   const status = el('div', 'status'); status.hidden = true;
+  // Needs you: the chats and channels waiting on him, above Chats; the heading folds it
+  const needsHead = el('div', 'section needs-head'); needsHead.setAttribute('role', 'button'); needsHead.tabIndex = 0; needsHead.hidden = true;
+  const needsTwisty = el('span', 'twisty'), needsLine = el('span', 'needs-line');
+  needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsLine);
+  const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
   const chatsHead = el('div', 'section', 'Chats');
   const chats = el('div', 'list chats'); chats.setAttribute('role', 'listbox');
   const teamsHead = el('div', 'section', 'Teams and Channels');
@@ -21,7 +26,7 @@
   const account = el('div', 'account'); account.hidden = true;
   const signin = el('div', 'signin'); signin.hidden = true;
   const channelsNote = el('div', 'channels-note'); channelsNote.hidden = true;
-  d.body.append(filter, account, status, signin, chatsHead, chats, teamsHead, channelsNote, teams);
+  d.body.append(filter, account, status, signin, needsHead, needsList, chatsHead, chats, teamsHead, channelsNote, teams);
   const button = (label, type, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', () => vscode.postMessage({ type })); return b; };
   const local = (label, fn, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', fn); return b; };
   // the signed-out page: the sign-in (or its wait, or its code), then the company-app section, built once so what is
@@ -153,20 +158,62 @@
     row.dataset.ref = JSON.stringify({ kind: 'chat', id: r.id });
     if (r.tooltip) row.title = r.tooltip;   // the whole last message on hover; an attribute, so plain text
     const line = el('div', 'line');
-    if (r.faceSrc) { const img = el('img', 'avatar'); img.setAttribute('alt', ''); img.setAttribute('src', r.faceSrc); line.append(img); }
     if (r.mention) line.append(el('span', 'at', '@'));
     line.append(el('span', 'name', r.name));
     if (r.unread && r.unreadCount != null) line.append(el('span', 'count', String(r.unreadCount)));
-    row.append(line);
-    if (r.preview) row.append(preview(r.preview));
+    const body = el('div', 'body');
+    body.append(line);
+    if (r.preview) body.append(preview(r.preview));
+    // the face beside both lines, name and message, as in the mail list (Sean, 2026-12-11)
+    if (r.faceSrc) { const img = el('img', 'avatar'); img.setAttribute('alt', ''); img.setAttribute('src', r.faceSrc); row.append(img); row.classList.add('face'); }
+    row.append(body);
     return row;
   }
+
+  /** A Needs you row: like a chat's, with a Clear button, and never the pulse. */
+  function needsRow(r) {
+    const row = el('div', 'row needs-row'); row.setAttribute('role', 'option');
+    row.dataset.needs = r.key;
+    row.dataset.ref = JSON.stringify(r.ref);
+    if (r.tooltip) row.title = r.tooltip;
+    const line = el('div', 'line');
+    if (r.mention) line.append(el('span', 'at', '@'));
+    line.append(el('span', 'name', r.name));
+    const clear = el('button', 'clear', '✓'); clear.title = 'Clear: done, or not for me'; clear.setAttribute('aria-label', 'Clear');
+    line.append(clear);
+    const body = el('div', 'body');
+    body.append(line);
+    if (r.preview) body.append(preview(r.preview));
+    // the face beside both lines, as on a chat's row
+    if (r.faceSrc) { const img = el('img', 'avatar'); img.setAttribute('alt', ''); img.setAttribute('src', r.faceSrc); row.append(img); row.classList.add('face'); }
+    row.append(body);
+    return row;
+  }
+
+  function renderNeeds() {
+    const n = state.needs;
+    const show = !!n && !(!state.account && !!state.signIn);
+    needsHead.hidden = !show;
+    const closed = !!saved.needsClosed;
+    needsList.hidden = !show || closed;
+    needsHead.setAttribute('aria-expanded', String(!closed));
+    needsTwisty.textContent = closed ? '›' : '⌄';
+    if (!show) { needsList.replaceChildren(); return; }
+    const words = n.mentionsOnly ? 'mentions only' : 'every new message';
+    needsLine.textContent = n.count > 0 ? `${n.count} · ${words}` : words;
+    if (closed) { needsList.replaceChildren(); return; }
+    const rows = (n.rows || []).filter((r) => matches(r.name)).map(needsRow);
+    if (!rows.length) rows.push(el('div', 'empty', !n.checked ? 'Checking…' : filter.value.trim() ? 'No matches' : 'Nothing needs you.'));
+    needsList.replaceChildren(...rows);
+  }
+  function toggleNeeds() { saved.needsClosed = !saved.needsClosed; vscode.setState(saved); render(); }
 
   function render() {
     d.body.classList.toggle('reduce-motion', !!state.reduceMotion);
     status.hidden = !state.status;
     status.className = 'status' + (state.status ? ' ' + state.status.kind : '');
     status.textContent = state.status ? state.status.text : '';
+    renderNeeds();
     chats.replaceChildren(...state.chats.filter((r) => matches(r.name)).map(chatRow));
     teams.replaceChildren(...renderTeams());
     // never just blank: loading on a first run (nothing cached yet), then a plain empty state
@@ -238,8 +285,10 @@
     if (q.length >= 2 && !state.chats.some((r) => matches(r.name))) peopleTimer = setTimeout(() => vscode.postMessage({ type: 'findPeople', query: q }), 300);
   });
   d.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('.needs-head')) { toggleNeeds(); return; }
     const row = e.target.closest && e.target.closest('.row');
     if (!row) return;
+    if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs }); return; }
     selectedKey = keyOf(row); mark(); activate(row);
   });
   d.addEventListener('keydown', (e) => {
@@ -249,6 +298,9 @@
       else if (e.key === 'Escape' && formOpen) { e.preventDefault(); closeForm(); (state.companyApp ? changeLink : companyToggle).focus(); }
       return;
     }
+    // the heading and the Clear button take Enter (and Space on the heading) themselves
+    if (e.target === needsHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } return; }
+    if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('clear')) return;
     const rows = allRows();
     if (e.key === 'Escape' && e.target === filter) { filter.value = ''; render(); return; }
     if (e.key === '/' && e.target !== filter) { e.preventDefault(); filter.focus(); return; }

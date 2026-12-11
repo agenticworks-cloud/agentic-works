@@ -96,3 +96,45 @@ test('a hit that is not found is not tried again', async () => {
   await scanChannelMentions({ api, g: {}, me: ME, state: st });
   assert.strictEqual(api.calls.filter((c) => c[0] === 'get').length, 1);
 });
+
+const SINCE = Date.parse('2026-11-11T00:00:00Z');
+test('a hit the flags looked at before Needs you existed is fetched once more for Needs you, then never again', async () => {
+  const st = createMentionState(memento(), () => Date.parse('2026-11-18T00:00:00Z'));
+  st.markSeen('a');   // looked at by the flags before the update
+  const api = scanApi([hit('a', '2026-11-18T10:00:00Z')], { a: Object.assign(said(true), { id: 'a' }) });
+  const heard = [];
+  const pass = () => scanChannelMentions({ api, g: {}, me: ME, state: st, since: SINCE, onMention: (x) => heard.push(x) });
+  await pass(); await pass();
+  assert.strictEqual(api.calls.filter((c) => c[0] === 'get').length, 1);
+  assert.deepStrictEqual(heard.map((x) => [x.teamId, x.channelId, x.message.id, x.replyToId]), [['T', 'C', 'a', null]]);
+  assert.deepStrictEqual(st.flagged(), [], 'the flags had looked at it already');
+  st.reset(); await pass();
+  assert.strictEqual(api.calls.filter((c) => c[0] === 'get').length, 2, 'Sign Out forgets what Needs you looked at');
+});
+
+test('Needs you hears the hits at or after since; the flags still go by the baseline', async () => {
+  const st = createMentionState(memento(), () => Date.parse('2026-11-18T12:00:00Z'));
+  const api = scanApi([hit('old', '2026-11-10T10:00:00Z'), hit('mid', '2026-11-18T10:00:00Z', { channelIdentity: { teamId: 'T', channelId: 'M' } }), hit('new', '2026-11-18T13:00:00Z')],
+    { old: said(true), mid: Object.assign(said(true), { id: 'mid' }), new: Object.assign(said(true), { id: 'new' }) });
+  const heard = [];
+  await scanChannelMentions({ api, g: {}, me: ME, state: st, since: SINCE, onMention: (x) => heard.push(x.message.id) });
+  assert.deepStrictEqual(api.calls.filter((c) => c[0] === 'get').map((c) => c[3]), ['mid', 'new']);
+  assert.deepStrictEqual(heard, ['mid', 'new']);
+  assert.deepStrictEqual(st.flagged(), ['channel:T/C'], "'mid' is older than the baseline: Needs you only");
+});
+
+test("Needs you's seen list holds under one look-back start; a new start (the folder emptied and claimed again) looks at the hits once more", async () => {
+  const mm = memento();
+  const at12 = () => Date.parse('2026-11-18T12:00:00Z');   // a baseline after the hit: every fetch here is Needs you's
+  const api = scanApi([hit('a', '2026-11-18T10:00:00Z')], { a: Object.assign(said(true), { id: 'a' }) });
+  const heard = [];
+  const pass = (st, since) => scanChannelMentions({ api, g: {}, me: ME, state: st, since, onMention: (x) => heard.push(x.message.id) });
+  const gets = () => api.calls.filter((c) => c[0] === 'get').length;
+  await pass(createMentionState(mm, at12), SINCE);
+  const st = createMentionState(mm, at12);   // a restart keeps the list, and the start it was made under
+  await pass(st, SINCE);
+  assert.deepStrictEqual([gets(), heard], [1, ['a']]);
+  const LATER = Date.parse('2026-11-12T00:00:00Z');
+  await pass(st, LATER); await pass(st, LATER);
+  assert.deepStrictEqual([gets(), heard], [2, ['a', 'a']], 'fetched once more under the new start, and heard, then never again');
+});

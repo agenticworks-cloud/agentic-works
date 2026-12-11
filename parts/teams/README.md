@@ -11,9 +11,17 @@ summarize it or draft a reply.
 chirp is not made by or affiliated with Microsoft.
 
 - **Sidebar:** chirp's icon in the Activity Bar. A filter box, which
-  has the focus when you switch to the sidebar, then Chats
+  has the focus when you switch to the sidebar, then **Needs you**, then Chats
   (unread ones in bold, a red pulsing `@` on those that mention you),
-  then Teams and Channels. The badge counts unread mentions.
+  then Teams and Channels. Needs you lists the chats and channels waiting
+  on you, and the badge counts them: a one-to-one chat the other person
+  spoke last in; a group chat's @mention; with the switch off, a group
+  chat's new messages; and a channel post's @mention. A row leaves when you
+  answer there, or clear it with the button on the row; with the switch
+  off, a group chat's new messages also leave once you read the chat. The
+  switch is in the Teams view's `…` menu: **Count Every New Message** and
+  **Count Mentions Only** (the setting `teams.needsYou.mentionsOnly`, on
+  by default). The design: [note 121](../../docs/notes/121-teams-needs-you.md).
 - **Chat tabs:** messages as in Teams, with a message box. Enter sends,
   Shift+Enter adds a new line, and typing `@` offers the chat's members.
   Opening a chat marks it read in Teams, but only while its tab is
@@ -164,6 +172,12 @@ agent beside chirp know which conversation you mean by "the chat". Set
 `teams.agentFiles` to `false` to turn it off; the files are deleted
 when you do.
 
+Needs you keeps its records in `~/.config/agentic-works/teams/needs/`, one
+file for each chat or channel, readable only by you. Every window of every
+editor that runs Agentic Works shares them, so a clear shows in all of
+them. Sign Out empties the folder; a window still signed in (in another
+editor, say) starts it again at its next poll.
+
 **Download** on an image or file saves it to `~/Downloads`; **Open** saves
 it to a new folder of its own under the system's temp folder
 (`chirp-files-…`, readable only by you) and opens it there: images and
@@ -188,7 +202,8 @@ Setup notes: [docs/notes/901-setup.md](docs/notes/901-setup.md).
 
 What chirp is for and the decisions behind it:
 [docs/notes/101-design.md](docs/notes/101-design.md), and sign-in in
-[docs/notes/201-sign-in.md](docs/notes/201-sign-in.md).
+[docs/notes/201-sign-in.md](docs/notes/201-sign-in.md). Needs you and the
+badge: [note 121](../../docs/notes/121-teams-needs-you.md).
 
 ## License
 

@@ -65,20 +65,23 @@ Mockups: `.superpowers/brainstorm/*/content/layout-v2.html`,
 
 Two people in outline in the Activity Bar, drawn for chirp: the one behind
 is shorter, as in the Teams logo, but there is no T, like VS Code's own
-icons (Sean's change, 2026-11-29). It has a badge counting only mentions of Sean he
-hasn't read: chats that mention him and are still unread, and channels
-that mention him and haven't been opened (Sean's change, 2026-11-18).
-Its tooltip names them. Clicking it replaces the whole sidebar
-with chirp, the way Source Control does; the Explorer icon brings files
-back.
+icons (Sean's change, 2026-11-29). It has a badge. Since
+[Agentic Works' note 121](../../../../docs/notes/121-teams-needs-you.md) the badge counts Needs you: the
+chats and channels waiting on Sean, one per chat or channel. Its tooltip names them, newest first, at most
+three. Until then it counted only mentions of Sean he hadn't read: chats that mention him and are still
+unread, and channels that mention him and haven't been opened (Sean's change, 2026-11-18).
+Clicking it replaces the whole sidebar with chirp, the way Source Control does;
+the Explorer icon brings files back.
 
 Top to bottom:
 
-1. A filter box that narrows both sections by name.
-2. **Chats**: every chat, most recent first. Each row shows the chat's
+1. A filter box that narrows the sections by name.
+2. **Needs you**: the chats and channels waiting on Sean, newest first,
+   which the badge counts ([note 121](../../../../docs/notes/121-teams-needs-you.md)).
+3. **Chats**: every chat, most recent first. Each row shows the chat's
    name (its topic, or the other people's names when it has none) and a
    one-line preview: `Sender: start of the last message`.
-3. **Teams and Channels**: each team Sean belongs to, expandable to its
+4. **Teams and Channels**: each team Sean belongs to, expandable to its
    channels.
 
 Row states:
@@ -445,13 +448,14 @@ the reason shown.
 | What | How often (window focused) | Graph call (v1.0) |
 | --- | --- | --- |
 | Chat list | 30 s | `/me/chats?$expand=lastMessagePreview,members&$orderby=lastMessagePreview/createdDateTime desc`; each chat's `viewpoint.lastMessageReadDateTime` decides unread |
-
-The chat list is the **50 most recently active chats**, by Sean's choice (2026-11-18). A full list was tried: every chat, merged and refreshed every 30 minutes, with chats nobody wrote in left out. It brought in hundreds of old and meeting chats he didn't recognize, and he preferred the short list. That version is on the local branch `all-chats`. An older chat comes back to the top as soon as someone writes in it.
 | Chat mentions | with the chat list | for each chat whose last message changed since the last poll, fetch its new messages and check `mentions` for Sean's user id |
 | Channel mentions | 60 s | one search: `POST /search/query` with entity type `chatMessage`, recent messages matching Sean's name; each hit in a channel is fetched and kept only if its `mentions` include Sean's user id |
+| Needs you ([note 121](../../../../docs/notes/121-teams-needs-you.md)) | with the chat list, and with channel mentions | the chat poll also reads the 20 newest messages (`/chats/{id}/messages?$top=20`), within the look-back, of each group chat whose last message changed since it was last judged (and of a one-to-one whose last message isn't a person's), and of each chat whose last message was deleted while its record still held that message; the channel pass reads, for each channel row, the mention's message, its thread's replies and the channel's posts (`/teams/{t}/channels/{c}/messages/{id}`, `…/messages/{post}/replies`, `…/messages?$expand=replies`) |
 | Teams and channels list | on start and every 30 min | `/me/joinedTeams`, `/teams/{id}/channels` |
 | Open chat tab | 5 s | `/chats/{id}/messages`, newest first, until already-loaded messages |
 | Open channel tab | 5 s | `/teams/{t}/channels/{c}/messages?$expand=replies` |
+
+The chat list is the **50 most recently active chats**, by Sean's choice (2026-11-18). A full list was tried: every chat, merged and refreshed every 30 minutes, with chats nobody wrote in left out. It brought in hundreds of old and meeting chats he didn't recognize, and he preferred the short list. That version is on the local branch `all-chats`. An older chat comes back to the top as soon as someone writes in it.
 
 - With the window not focused, every interval is about four times longer.
 - Sean's user id comes from `/me`, fetched once at start.
@@ -1238,7 +1242,8 @@ These were made while writing the v1 plan (2026-11-18). They all count as
 Each of these was made while building and checking with Sean on
 2026-11-18. They describe what shipped.
 
-- **Badge:** see "The chirp sidebar": unread mentions only. A zero count
+- **Badge:** see "The chirp sidebar": since [note 121](../../../../docs/notes/121-teams-needs-you.md) it counts
+  Needs you (it counted unread mentions only). A zero count
   is set as 0, which VS Code hides; clearing it with `undefined` left a
   stale "1" on screen.
 - **Teams in the sidebar:** a collapsed team shows the `@` and pulse of a

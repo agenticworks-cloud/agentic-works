@@ -77,3 +77,17 @@ test("the chat tabs' icons are the Activity Bar's two people, in a light and a d
   }
   assert.ok(!fs.existsSync(path.join(root, 'media', 'teams-tab.svg')), 'the Teams-like purple icon is gone');
 });
+
+test('the switch: a user setting, two commands, and the … menu item that names the other choice', () => {
+  const p = pkg.contributes.configuration.properties['teams.needsYou.mentionsOnly'];
+  assert.deepStrictEqual([p.type, p.default, p.scope, p.description], ['boolean', true, 'application', 'In group chats, only messages that @mention you need you. Off: every new message does.']);
+  const cmd = (id) => pkg.contributes.commands.find((c) => c.command === id);
+  assert.deepStrictEqual([cmd('chirp.countEveryMessage').title, cmd('chirp.countEveryMessage').category], ['Count Every New Message', 'Teams']);
+  assert.deepStrictEqual([cmd('chirp.countMentionsOnly').title, cmd('chirp.countMentionsOnly').category], ['Count Mentions Only', 'Teams']);
+  const menu = (where, id) => pkg.contributes.menus[where].find((e) => e.command === id);
+  assert.deepStrictEqual(menu('view/title', 'chirp.countEveryMessage'), { command: 'chirp.countEveryMessage', when: 'view == chirp.sidebar && config.teams.needsYou.mentionsOnly', group: '1_needs@1' });
+  assert.deepStrictEqual(menu('view/title', 'chirp.countMentionsOnly'), { command: 'chirp.countMentionsOnly', when: 'view == chirp.sidebar && !config.teams.needsYou.mentionsOnly', group: '1_needs@1' });
+  assert.strictEqual(menu('commandPalette', 'chirp.countEveryMessage').when, 'config.teams.needsYou.mentionsOnly');
+  assert.strictEqual(menu('commandPalette', 'chirp.countMentionsOnly').when, '!config.teams.needsYou.mentionsOnly');
+  assert.deepStrictEqual(pkg.contributes.views.chirp[1], { id: 'chirp.badge', name: 'Badge', when: 'false' });
+});

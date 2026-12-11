@@ -10,6 +10,9 @@ const api = require('./api');
 const { createPoller } = require('./poller');
 const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
+const { createNeedsStore } = require('./needsStore');
+const { createNeedsCheck } = require('./needsCheck');
+const { fromPerson } = require('./needsYou');
 const { Sidebar } = require('./sidebar');
 const { createFaces } = require('./faces');
 const { createMirror } = require('./mirror');
@@ -34,6 +37,8 @@ const OFFLINE = 'Offline, retrying';
 const FRESH_MS = 8000;   // a fresh connection answer waits this long for Microsoft: below the root's 10 s (note 110, calls 23, 47)
 const STOPPED = "The Teams view's chats and channels.";
 const chatKey = (id) => 'chat:' + id;
+// throttled, Microsoft out of reach, or the sign-in lost: every read after it fails alike, so a poll's reads stop
+const stopsReads = (e) => !!e && (e.status === 429 || e.status === 503 || e.name === 'Offline' || e.name === 'GraphTimeout' || e.name === 'SignInNeeded');
 // a sign-in that ended this way may have met Microsoft's "Need admin approval" page, which chirp can't see on either path
 const HINT_KINDS = new Set(['declined', 'expired', 'consent']);
 const SIGN_IN_KEYS = ['method', 'tokenFile', 'clientId', 'tenant'];
@@ -43,7 +48,7 @@ let current = null;
 
 /**
  * @param deps for tests: cacheDir (the photos' folder; else the extension's global storage + /photos), fetch, chirpDir, watchFile, unwatchFile, setInterval, clearInterval, secrets, sleep, clientId,
- *             restoreGraceMs
+ *             restoreGraceMs, configDir (Needs you's folder is its teams/needs; else ~/.config/agentic-works), now, watch
  * @returns the running extension: refresh(), dispose(), and its parts for the later wiring
  */
 function activate(context, deps = {}) {
@@ -56,7 +61,10 @@ function activate(context, deps = {}) {
   const fetchFn = deps.fetch || ((...a) => globalThis.fetch(...a));
   const defaultClientId = deps.clientId || CHIRP_CLIENT_ID;   // chirp's own app (a test's stand-in for it)
   const secrets = deps.secrets || context.secrets;
+  const now = deps.now || Date.now;
+  const configDir = deps.configDir || path.join(os.homedir(), '.config', 'agentic-works');   // shared with Agentic Works' other parts
   const cfg = (k) => vscode.workspace.getConfiguration('teams').get(k);
+  const setMentionsOnly = (value) => vscode.workspace.getConfiguration('teams').update('needsYou.mentionsOnly', value, vscode.ConfigurationTarget.Global);
   const mentions = createMentionState(context.globalState);
   const isFocused = () => vscode.window.state.focused;
 
@@ -171,6 +179,23 @@ function activate(context, deps = {}) {
   const methodNow = () => (auth.current() ? auth.current().method : null);
   const channelsOn = () => s.channels === 'enabled';
   const userOut = () => !!context.globalState.get(USER_SIGNED_OUT);
+  // Needs you (note 121): the chats waiting on Sean, kept in a folder of records every window shares. The Teams icon's
+  // badge is a hidden, always empty view's, so it shows from the window's start, before the sidebar's webview is ever
+  // opened; VS Code adds up the badges of a container's views, so the sidebar's own view carries none.
+  const badgeView = vscode.window.createTreeView('chirp.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
+  context.subscriptions.push(badgeView);
+  const needsStore = createNeedsStore({ dir: path.join(configDir, 'teams', 'needs'), watch: deps.watch });
+  const needs = createNeedsCheck({
+    store: needsStore, now, log, channelsOn,
+    mentionsOnly: () => cfg('needsYou.mentionsOnly') !== false,
+    // "Team › Channel" from the teams list: getChannel's lookup, as getChannel is made further down
+    channelName: (teamId, id) => {
+      const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
+      return c ? `${t.name} › ${c.name}` : null;
+    },
+    onView: (v) => { badgeView.badge = v.badge; sidebar.update({ needs: { rows: v.rows, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } }); },
+  });
+  sidebar.onClear((key) => needs.clear(key));
   // every Sign Out, settings change or account change starts a new generation; poll results from an older one are dropped
   let gen = 0;
   function accountRow() { const a = auth.account(); return a ? { username: a.username || a.name || '', method: methodNow() } : null; }
@@ -197,7 +222,8 @@ function activate(context, deps = {}) {
 
   // fetched once per sign-in: a profile from the cache only draws the rows until then, in case the login changed
   let meFetched = false;
-  async function ensureMe() { if (!meFetched) { s.me = await api.me(g); meFetched = true; if (faces) faces.setMe(s.me && s.me.id); } return s.me; }
+  // signed in, Needs you shows the account once it is known: a start offline learns it here, not in authenticated()
+  async function ensureMe() { if (!meFetched) { s.me = await api.me(g); meFetched = true; if (faces) faces.setMe(s.me && s.me.id); if (!s.signedOut && s.me) needs.show(s.me.id); } return s.me; }
 
   function chatRows() {
     const meId = s.me ? s.me.id : null;
@@ -210,11 +236,10 @@ function activate(context, deps = {}) {
     lastMessagePreview: c.lastMessagePreview && { id: c.lastMessagePreview.id, createdDateTime: c.lastMessagePreview.createdDateTime, from: c.lastMessagePreview.from, body: c.lastMessagePreview.body } });
   function saveLists() { context.globalState.update(LISTS_KEY, { me: s.me, chats: s.chats.map(slim), teams: s.teams }); }
 
-  /** An unread chat whose last message changed: does it mention Sean, and how many are unread? */
-  async function checkChat(c, me) {
+  /** An unread chat whose last message changed, and its newest messages: does it mention Sean, and how many are unread? */
+  function checkChat(c, me, messages) {
     const last = c.lastMessagePreview;
     const read = c.viewpoint && c.viewpoint.lastMessageReadDateTime;
-    const { messages } = await api.chatMessages(g, c.id, { top: 20 });
     const fresh = messages.filter((m) => !read || Date.parse(m.createdDateTime) > Date.parse(read));
     const hit = fresh.find((m) => model.mentionsUser(m, me.id));
     if (hit) mentions.flag(chatKey(c.id), hit.id);
@@ -233,14 +258,45 @@ function activate(context, deps = {}) {
       if (!model.isUnread(c, me.id)) { mentions.clear(chatKey(c.id)); s.counts.delete(c.id); s.lastPreview.set(c.id, last && last.id); continue; }
       if (s.lastPreview.get(c.id) !== (last && last.id)) todo.push(c);
     }
-    // the list shows at once; the mention checks follow, a few at a time, and update the rows when done
+    // the list shows at once; the reads follow, a few at a time, and update the rows when done
     s.chats = chats;
     if (s.status && s.status.kind !== 'note') s.status = null;
     sidebar.update({ chats: chatRows(), status: s.status || s.throttle, chatsLoaded: true });
     saveLists();
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(CHECK_PARALLEL, todo.length) }, async () => { while (next < todo.length && g0 === gen) await checkChat(todo[next++], me); }));
+    // Needs you writes only while this poll is the window's, and the folder still this account's: another window may
+    // sign out, or in as someone else, meanwhile
+    const alive = () => g0 === gen && needsStore.accountId() === me.id;
+    const claimed = needs.claim(me.id);   // a folder that names no account (Sign Out in another window) is this window's again
+    const judged = new Set(claimed ? needs.fromList(chats, me.id, alive).map((c) => c.id) : []);
+    let stop = null;
+    // one read serves both: the unread chats' mentions and counts in Chats, and Needs you's judging
+    async function readChat(c) {
+      let messages;
+      try { ({ messages } = await api.chatMessages(g, c.id, { top: 20 })); } catch (e) {
+        // throttled, Microsoft out of reach, or the sign-in lost (it fails every read alike): the reads not yet started
+        // stop, and the poll fails once those in flight end, so a lost sign-in signs out then. Any other failure holds
+        // back only this chat, logged unless it is a chat he can't read any more or one that is gone (403, 404)
+        if (stopsReads(e)) stop = stop || e;
+        else if (!(e && (e.status === 403 || e.status === 404))) log(e);
+        return;
+      }
+      if (todo.includes(c)) checkChat(c, me, messages);
+      if (claimed) needs.judge(c, messages, me.id, alive);
+    }
+    // a few at a time, until one stops the reads (and the reads after it), or the poll is no longer the window's
+    async function readAll(list) {
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(CHECK_PARALLEL, list.length) }, async () => { while (next < list.length && !stop && g0 === gen) await readChat(list[next++]); }));
+    }
+    // Chats' reads first, and its rows update when they end; then the reads only Needs you needs, up to 50 on a fresh
+    // folder, so Chats' counts and red @ never wait for them, nor for a 429 among them
+    await readAll(todo);
     if (todo.length && g0 === gen) sidebar.update({ chats: chatRows() });
+    await readAll(chats.filter((c) => judged.has(c.id) && !todo.includes(c)));
+    // "Checking…" ends with the window's first chat poll, also when the folder is another account's (none shows).
+    // Either way what the poll wrote shows now, not when the folder's watcher hears it
+    if (!stop && g0 === gen) needs.polled(); else needs.render();
+    if (stop) throw stop;
   }
 
   /** What a failed poll means for the sidebar. */
@@ -280,6 +336,7 @@ function activate(context, deps = {}) {
     s.signedOut = true;
     setSignedIn(false);
     for (const p of pollers) p.stop();
+    needs.hide();   // a lost sign-in keeps the records, for when it is back; Sign Out empties them (signOut)
     setSignIn({ stage: 'signedOut' });
     const method = cfg('signIn.method') || 'auto';
     if (method === 'tokenFile' && !tokenFile) setStatus({ kind: 'signin', text: NO_TOKEN_FILE });
@@ -333,6 +390,7 @@ function activate(context, deps = {}) {
     const another = !!prev && prev !== me.id;
     const wasIn = signedInKey === true;
     if (another) { signInChanged('forget'); clearData(); s.me = me; meFetched = true; if (faces) faces.setMe(me.id); }
+    needs.signedIn(me.id);   // the folder is this account's: another account's records go
     signedIn();
     if (another && wasIn) signInChanged('signedIn');   // setSignedIn says nothing when it was already true: this is a new account
   }
@@ -349,6 +407,7 @@ function activate(context, deps = {}) {
     const granted = methodNow() === 'tokenFile' || app.company;
     s.channels = granted ? (s.channels === 'forbidden' ? 'forbidden' : 'enabled') : (auth.hasChannels() ? 'enabled' : 'off');
     sidebar.update({ signIn: null, account: accountRow(), channels: s.channels, status: s.status || s.throttle });
+    needs.render();   // channel rows count only while channels are on
     signalConnection();
     for (const p of pollers) p.start();
   }
@@ -436,6 +495,7 @@ function activate(context, deps = {}) {
     } finally {
       endStep();
       sidebar.update({ signIn: null, channels: s.channels });
+      needs.render();
       mailChanged();
     }
   }
@@ -484,10 +544,12 @@ function activate(context, deps = {}) {
     await context.globalState.update(MAIL_WANTED, undefined);
     signInChanged('forget');   // Sign Out, never a lost login: others drop what they keep of this account
     clearData();
+    needs.signedOut();
     s.channels = 'off';
     s.signedOut = false;   // so signedOut() below runs in full
     signedOut();
     sidebar.update({ channels: s.channels });
+    needs.render();
   }
 
   const chatPoller = addPoller(pollChats, CHAT_LIST_MS);
@@ -502,7 +564,7 @@ function activate(context, deps = {}) {
     try { teams = await api.joinedTeams(g); }
     catch (e) {
       // a login without the channel permissions: chats still work, and the Teams section says why
-      if (e && e.status === 403) { s.channels = 'forbidden'; sidebar.update({ channels: s.channels }); return; }
+      if (e && e.status === 403) { s.channels = 'forbidden'; sidebar.update({ channels: s.channels }); needs.render(); return; }
       throw e;
     }
     const out = [];
@@ -514,14 +576,54 @@ function activate(context, deps = {}) {
     if (g0 !== gen) return;
     s.teams = out;
     sidebar.update({ teams: teamRows(), teamsLoaded: true });
+    needs.render();   // a channel row's name follows the teams list
     saveLists();
   }
   const teamsPoller = addPoller(pollTeams, TEAMS_MS);
+  // A channel row of Needs you (note 121), on the channel pass: the message that keeps it there, deleted, gone (404) or
+  // in a team he has left (403), takes it out; else his newest reply in its thread, or post in the channel, answers it
+  async function checkChannel(c, me, alive) {
+    let message;
+    try { message = await api.channelMessage(g, c.teamId, c.channelId, c.messageId, c.replyToId); } catch (e) {
+      if (e && (e.status === 403 || e.status === 404)) { needs.gone(c.key, c.messageId, alive); return; }
+      throw e;
+    }
+    if (message && message.deletedDateTime) { needs.gone(c.key, c.messageId, alive); return; }
+    const replies = await api.postReplies(g, c.teamId, c.channelId, c.postId, { top: 20 });
+    const { posts } = await api.channelMessages(g, c.teamId, c.channelId, { top: 20 });
+    // the posts only, not their replies: a reply of his under another post doesn't answer (note 121's known limits)
+    const his = replies.concat(posts).filter((m) => fromPerson(m) && m.from.user.id === me.id).map((m) => m.createdDateTime);
+    const newest = his.reduce((a, t) => (!a || Date.parse(t) > Date.parse(a) ? t : a), null);
+    if (newest) needs.channelAnswered(c.key, newest, alive);
+  }
   async function pollMentions() {
     if (!channelsOn()) return;
+    const g0 = gen;
     const before = mentions.flagged().join();
-    await scanChannelMentions({ api, g, me: await ensureMe(), state: mentions });
+    const me = await ensureMe();
+    // a Sign Out (or a settings change) while /me was asked: the claim below would write into the folder it emptied
+    if (g0 !== gen) return;
+    // Needs you writes only while this pass is the window's, and the folder still this account's, as in pollChats
+    const alive = () => g0 === gen && needsStore.accountId() === me.id;
+    const claimed = needs.claim(me.id);   // a folder that names no account (Sign Out in another window) is this window's again
+    await scanChannelMentions({ api, g, me, state: mentions, since: claimed ? needsStore.since() : null, onMention: (hit) => needs.mention(hit, me.id, alive) });
     if (mentions.flagged().join() !== before) sidebar.update({ teams: teamRows() });
+    // the channel rows, one at a time. As a chat's read in pollChats: throttled, Microsoft out of reach, or the sign-in
+    // lost stops the rest, and the pass fails once the check in flight ends; any other failure skips only its channel,
+    // logged unless it is one he can't read any more or that is gone (403, 404)
+    const toCheck = claimed ? needs.channelsToCheck() : [];
+    let stop = null;
+    for (const c of toCheck) {
+      // channels refused meanwhile (the first pass starts with the teams list) leave the rows unchecked: a login without
+      // the channel permissions is refused (403) as a team he left would be, and would take out every window's rows
+      if (g0 !== gen || !channelsOn()) break;
+      try { await checkChannel(c, me, alive); } catch (e) {
+        if (stopsReads(e)) { stop = e; break; }
+        if (!(e && (e.status === 403 || e.status === 404))) log(e);
+      }
+    }
+    needs.render();
+    if (stop) throw stop;
   }
   const mentionPoller = addPoller(pollMentions, MENTIONS_MS);
   const getChannel = (teamId, id) => {
@@ -540,12 +642,18 @@ function activate(context, deps = {}) {
     addPoller: (run, everyMs) => addPoller(run, everyMs),
     onFront: (ref) => sidebar.front(ref),
     onOpened: (key) => { mentions.clear(key); sidebar.update({ chats: chatRows(), teams: teamRows() }); },
-    onRead: (chatId) => {
+    onRead: (chatId, iso) => {
       const c = s.chats.find((x) => x.id === chatId);
       if (c) c.viewpoint = Object.assign({}, c.viewpoint, { lastMessageReadDateTime: new Date().toISOString() });
       s.counts.delete(chatId); mentions.clear(chatKey(chatId));
       sidebar.update({ chats: chatRows() });
+      // Teams' time of the newest message the tab shows, else this machine's clock: a record only moves forward, so a
+      // clock running ahead would hide, in every window, a group chat's new messages that arrive within the skew
+      needs.read(chatId, iso || new Date(now()).toISOString());
     },
+    // his answer from the part's own box takes the row out at once: a chat's, or a channel's (a new post, or a reply in
+    // the mention's thread); the next poll confirms it
+    onSent: (target, msg) => needs.answered(target, (msg && msg.createdDateTime) || new Date(now()).toISOString()),
   });
   sidebar.onOpen((ref) => { try { conversations.open(ref); } catch (e) { log(e); } });
 
@@ -563,11 +671,18 @@ function activate(context, deps = {}) {
     if (userOut()) { s.signedOut = false; return signedOut(); }
     try { await auth.accessToken(); } catch (e) {
       if (e instanceof SignInNeeded) { s.signedOut = false; return signedOut(); }
-      if (e instanceof Offline) { setStatus({ kind: 'offline', text: OFFLINE }); return signedIn(); }   // the pollers back off
+      // the pollers back off. Signed in without authenticated(), maybe as someone new (a settings change): the first
+      // poll that reaches Microsoft learns who it is, and ensureMe() shows their Needs you
+      if (e instanceof Offline) { setStatus({ kind: 'offline', text: OFFLINE }); meFetched = false; return signedIn(); }
       log(e); s.signedOut = false; signedOut();
       return setStatus({ kind: 'error', text: `chirp couldn't sign in: ${e && e.message}` });
     }
-    try { await authenticated(); } catch (e) { onPollError(e); }
+    try { await authenticated(); } catch (e) {
+      onPollError(e);
+      // who it is wasn't learnt: Microsoft out of reach, or asking to wait. Signed in all the same, as above, so the
+      // pollers start, back off, and the first poll that gets through learns it
+      if (stopsReads(e) && !(e instanceof SignInNeeded)) { meFetched = false; signedIn(); }
+    }
   }
 
   // other parts' sign-in (note 117); a context without services (Teams' own tests) offers nothing
@@ -580,7 +695,11 @@ function activate(context, deps = {}) {
       // a change that leaves the sign-in settings as they were (Use a Company Microsoft App's own writes) is not a restart
       if (e.affectsConfiguration('teams.signIn') && !writingApp && signInKey() !== builtKey) onSettings().catch(log);
       if (e.affectsConfiguration('teams.agentFiles') && cfg('agentFiles') === false) mirror.clearAll();   // off means the plain-text chats go too
+      if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
     }),
+    // the switch is the user's own setting, so these write it for all their windows
+    vscode.commands.registerCommand('chirp.countEveryMessage', () => setMentionsOnly(false)),
+    vscode.commands.registerCommand('chirp.countMentionsOnly', () => setMentionsOnly(true)),
     vscode.commands.registerCommand('chirp.activeConversationFile', () => conversations.activeConversationFile()),
     // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, below)
     vscode.commands.registerCommand('chirp.refresh', (opts) => refresh(opts)),
@@ -717,6 +836,7 @@ function activate(context, deps = {}) {
     if (offFaces) (offFaces.dispose || offFaces)();
     sidebar.dispose();
     for (const p of pollers) p.stop(); stopWatching();
+    needs.dispose(); needsStore.dispose();
     setSignedIn(false);
   }
 
@@ -726,6 +846,8 @@ function activate(context, deps = {}) {
     s.me = cached.me || null; if (faces && s.me) faces.setMe(s.me.id); s.chats = cached.chats || []; s.teams = cached.teams || [];
     sidebar.update({ chats: chatRows(), teams: teamRows() });
   }
+  // Needs you and the badge from the folder at once, for the account this window last signed in with
+  if (cached && cached.me && !userOut()) needs.show(cached.me.id); else needs.render();
   // a first run has nothing cached: the sidebar says it's loading until each list's first answer
   sidebar.update({ signIn: null, account: null, channels: s.channels, chatsLoaded: !!cached, teamsLoaded: !!(cached && cached.teams && cached.teams.length) });
   showConnectionsLink().catch(log);
@@ -735,7 +857,7 @@ function activate(context, deps = {}) {
     open: (e) => conversations.open(e.data, { preserveFocus: true }),
     openTitles: () => [...conversations.tabs.values()].map((t) => t.panel.title),
   });
-  current = { switchOff: () => { switchingOff = true; }, mentionPoller, teamsPoller, teamRows, pollers, refresh, dispose, g, api, get auth() { return auth; }, mentions, sidebar, mirror, conversations, log, state: s, addPoller, chatPoller, isFocused, onPollError, chatRows };
+  current = { switchOff: () => { switchingOff = true; }, mentionPoller, teamsPoller, teamRows, pollers, refresh, dispose, g, api, get auth() { return auth; }, mentions, sidebar, mirror, conversations, log, state: s, addPoller, chatPoller, isFocused, onPollError, chatRows, needs, needsStore };
   return current;
 }
 

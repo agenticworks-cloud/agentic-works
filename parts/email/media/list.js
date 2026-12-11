@@ -32,6 +32,7 @@
     cantRead: ["Couldn't read your mail.", null, null],
   };
 
+  let lastFlash = null;   // the flash last shown, so a new one plays once and a repeat of the same state does not
   function render(s) {
     const scr = SCREENS[s.view];
     screen.replaceChildren(); screen.hidden = !scr; main.hidden = !!scr;
@@ -45,10 +46,13 @@
 
     quick.replaceChildren();
     for (const q of s.quickLinks || []) {
-      const a = el('div', 'quicklink' + (q.key === pickKey ? ' selected' : ''));
-      a.setAttribute('role', 'button'); a.tabIndex = 0;
+      // Needs you with nothing in it can't be clicked into: dimmed, no handlers (Sean, 2026-12-11)
+      const disabled = q.key === 'needs' && !!s.needs && s.needs.count === 0;
+      const a = el('div', 'quicklink' + (q.key === pickKey ? ' selected' : '') + (disabled ? ' disabled' : ''));
       a.append(el('span', 'ql-name', q.name));
       if (q.key === 'needs' && s.needs) a.append(el('span', 'ql-line', s.needs.line));
+      if (disabled) { a.setAttribute('aria-disabled', 'true'); quick.append(a); continue; }
+      a.setAttribute('role', 'button'); a.tabIndex = 0;
       a.addEventListener('click', () => post({ type: 'show', key: q.key }));
       a.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); post({ type: 'show', key: q.key }); } });
       quick.append(a);
@@ -81,6 +85,16 @@
     for (const r of s.rows || []) list.append(renderRow(r));
     foot.replaceChildren();
     if (s.more) foot.append(btn('More…', 'more', () => post({ type: 'more' })));
+
+    // the move off an emptied Needs you: the list fades in once so he notices. The class lives on the list (which
+    // survives re-renders, only its rows are replaced), and is cleared when the animation ends — so the fast follow-up
+    // state that fills the Inbox in does not cut it short (Sean, 2026-12-11).
+    if (s.flash && s.flash !== lastFlash) {
+      list.classList.add('flash-move');
+      const done = () => { list.classList.remove('flash-move'); list.removeEventListener('animationend', done); };
+      list.addEventListener('animationend', done);
+    }
+    lastFlash = s.flash || null;
   }
 
   function renderRow(r) {

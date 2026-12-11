@@ -90,6 +90,9 @@ function activate(context, deps = {}) {
   let sel = { key: NEEDS.key, tab: 'focused', name: '' };   // what the page shows: Needs you, the Inbox (Focused or Other), a folder, the search
   let beforeSearch = sel;     // what it showed before the search, which Close Search returns to
   let sentId = null;          // the id of Sent Items, once asked: the quick link names it by its Outlook name
+  let prevNeedsCount = 0;     // Needs-you records at the last refresh: a drop to none while he is on Needs you moves him to the Inbox (Sean, 2026-12-11)
+  let flashInbox = false;     // one-shot: the page plays a short move effect on the Inbox link, so he notices the move
+  let leavingNeeds = false;   // guards the re-entrant refresh the move makes
 
   const isNode = (e) => !!e && (e.kind === 'folder' || e.kind === 'other' || e.kind === 'search');
   const inOrder = (nodes, depth = 0) => nodes.flatMap((n) => [{ node: n, depth }, ...inOrder(n.children || [], depth + 1)]);
@@ -241,6 +244,17 @@ function activate(context, deps = {}) {
     const lastChecked = checked ? checked.lastChecked : null;
     const ready = shown === 'ready';
     const records = ready && store ? rowsOf(store.emails()) : [];
+    // Needs you emptied under him (he cleared the last mail, or a check did): move to the Inbox with a one-shot flash,
+    // so he never lands on an empty list and notices the move. Only a non-empty→empty drop moves; a Needs you empty from
+    // the start keeps its place (its link is disabled instead). The Inbox must be read for the move; else it waits.
+    if (!leavingNeeds && ready && sel.key === NEEDS.key && !records.length && prevNeedsCount > 0
+        && nodeFor({ key: 'inbox', tab: 'focused', name: '' })) {
+      prevNeedsCount = 0; flashInbox = true; leavingNeeds = true;
+      select({ key: 'inbox', tab: 'focused', name: '' });   // its own refresh sends the Inbox state, carrying the flash
+      leavingNeeds = false;
+      return;
+    }
+    prevNeedsCount = records.length;
     const node = ready ? nodeFor(sel) : null;
     if (ready && sel.key === 'sent' && !sentId) ensureSent();   // a pick that waited for the list
     // the place he picked opens, and is read, now: a folder not found yet opens when the list is read
@@ -260,8 +274,10 @@ function activate(context, deps = {}) {
       folders: ready ? inOrder(folders.list.top).map(({ node: n, depth }) => ({ key: n.id, name: n.name, indent: depth })) : [],
       pick: pickInfo,
       tab: inbox ? sel.tab : null,
+      flash: flashInbox ? 'inbox' : null,   // always sent: the provider merges state, so a one-shot must be cleared explicitly
       ...place,
     });
+    flashInbox = false;   // one-shot: it rode this one state out
   }
 
   /** Sign Out and another account: the folders, the search and what the page picked are gone. */

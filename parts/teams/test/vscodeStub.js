@@ -21,6 +21,7 @@ function fakeWebview() {
 
 function install() {
   const ui = { providers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [], extraCommands: [] };
+  ui.treeViews = {};   // by id, the last made: the tests read a view's badge
   const configChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
   ui.session = () => undefined;
@@ -55,6 +56,7 @@ function install() {
       onDidChangeWindowState: windowState.event,
       registerWebviewViewProvider: (id, provider) => { ui.providers[id] = provider; return { dispose() {} }; },
       registerWebviewPanelSerializer: (id, s) => { ui.serializer = s; return { dispose() {} }; },
+      createTreeView: (id, options) => { const view = { id, options, badge: undefined, dispose() {} }; ui.treeViews[id] = view; return view; },
       createWebviewPanel,
       tabGroups,
       createOutputChannel: () => ({ appendLine: (l) => ui.out.push(l), dispose() {} }),

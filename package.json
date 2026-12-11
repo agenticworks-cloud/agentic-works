@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.38",
+  "version": "1.1.39",
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
     "vscode": "^1.94.0"
@@ -122,6 +122,11 @@
           "id": "chirp.sidebar",
           "name": "Chats and Channels",
           "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+        },
+        {
+          "id": "chirp.badge",
+          "name": "Badge",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
         }
       ]
     },
@@ -606,6 +611,16 @@
         "title": "Teams: The Sign-in Code Waiting"
       },
       {
+        "command": "chirp.countEveryMessage",
+        "title": "Count Every New Message",
+        "category": "Teams"
+      },
+      {
+        "command": "chirp.countMentionsOnly",
+        "title": "Count Mentions Only",
+        "category": "Teams"
+      },
+      {
         "command": "agenticWorks.openSettings",
         "title": "Agentic Works: Settings",
         "icon": "$(gear)"
@@ -1064,6 +1079,14 @@
           "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
         },
         {
+          "command": "chirp.countEveryMessage",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (config.teams.needsYou.mentionsOnly)"
+        },
+        {
+          "command": "chirp.countMentionsOnly",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (!config.teams.needsYou.mentionsOnly)"
+        },
+        {
           "command": "chirp.refresh",
           "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
         },
@@ -1260,6 +1283,16 @@
           "command": "gannet.openCentralPermissions",
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (view == gannet.main && config.agenticWorks.agents.enabled)",
           "group": "navigation@3"
+        },
+        {
+          "command": "chirp.countEveryMessage",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar && config.teams.needsYou.mentionsOnly)",
+          "group": "1_needs@1"
+        },
+        {
+          "command": "chirp.countMentionsOnly",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar && !config.teams.needsYou.mentionsOnly)",
+          "group": "1_needs@1"
         },
         {
           "command": "chirp.refresh",
@@ -2119,6 +2152,12 @@
             "type": "boolean",
             "default": true,
             "description": "Write each open conversation to ~/.chirp as plain text (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
+          },
+          "teams.needsYou.mentionsOnly": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "In group chats, only messages that @mention you need you. Off: every new message does."
           }
         }
       }

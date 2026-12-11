@@ -1783,3 +1783,24 @@ a read that fails (offline, 429, 5xx, a 404 on the folder)
   window *(the fallback Sean accepted)*.
 - **That coworkers' photos and the three-line rows read well at real sizes**, across the quick links, the folders, and
   Focused/Other.
+
+### An emptied Needs you (2026-12-11)
+
+Sean, 2026-12-11: "when needs you is empty, or became empty by checking all the mails, can we disable clicking it and
+move to inbox automatically? it it became empty by checking the last mail, so a short transition effect so that a user
+can notice that". Built on the branch `email-needs-empty` (`c393c62b`), merged locally into main in `7db48f3d` and
+included in 1.1.39.
+
+- **Needs you's quick link is off while nothing needs him** *(Sean)*: dimmed, and clicking it does nothing, whichever
+  folder is the pick.
+- **Emptied under him, the list moves to the Inbox** *(Sean)*: when Needs you is the pick and goes from some emails to
+  none (he clears the last, or a check finds none left), the pick becomes the Inbox, Focused, and the list fades in
+  once, in about a third of a second, so he sees the move *(the effect, my call, in the build)*. Under reduced motion
+  it moves without the fade.
+- **Empty from the start, it stays** *(my call, in the build)*: a window whose first check finds nothing keeps Needs
+  you as the pick, with "Nothing needs you.", and only its link is off. Sean's words name this case too ("when needs
+  you is empty"), so it is his to keep or change.
+- **No Inbox yet, no move** *(found at the merge)*: if the folder list couldn't be read when Needs you empties, there
+  is no Inbox to move to. The move is dropped, not made once the list is read, and he stays on the empty Needs you.
+
+**Still to check, live:** the fade on a real clear, and the greyed link.

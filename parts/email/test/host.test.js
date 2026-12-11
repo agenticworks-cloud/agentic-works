@@ -517,6 +517,30 @@ test("Clear on a row tells that thread's open tab at once, with no word from the
   w.stop();
 });
 
+test('clearing the last Needs-you mail moves to the Inbox, once, with a flash so he notices', async () => {
+  const graph = fakeGraph();
+  graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.messages = [inbound('a')];
+  const w = boot({ offered: true, graph });
+  await settle();
+  assert.deepStrictEqual([w.page().pick.kind, w.page().needs.count], ['needsYou', 1]);
+  await w.send({ type: 'clear', id: 'conv-a' });
+  assert.deepStrictEqual([w.page().pick.key, w.page().needs.count], ['inbox', 0], 'moved to the Inbox');
+  assert.ok(w.posted().some((m) => m.pick.key === 'inbox' && m.flash === 'inbox'), 'a state carried the move flash');
+  assert.strictEqual(w.page().flash, null, 'the flash is a one-shot: the latest state does not keep it');
+  w.stop();
+});
+
+test('a Needs you empty from the start keeps its place; the move is only for emptying under him', async () => {
+  const graph = fakeGraph();
+  graph.folders = [mailFolder('inbox', 'Inbox')];   // the Inbox is read, so a move would have somewhere to go
+  const w = boot({ offered: true, graph });   // no inbound mail: Needs you is empty from the first check
+  await settle();
+  assert.deepStrictEqual([w.page().pick.kind, w.page().needs.count], ['needsYou', 0], 'still on Needs you, not bounced');
+  assert.deepStrictEqual(w.notes(), ['Nothing needs you.']);
+  w.stop();
+});
+
 test('a check that finds the sign-in lost shows Sign in, drops the count and keeps the records', async () => {
   const graph = fakeGraph();
   graph.messages = [inbound('a')];
@@ -1660,7 +1684,7 @@ function teamsWindow({ services, sec, globalState }) {
   const dir = tmpConfig();
   const context = { extensionUri: { fsPath: path.join(__dirname, '..', '..', 'teams') }, globalState, workspaceState: memento(), subscriptions: [], services: services.forPart('teams') };
   const api = teamsExt.activate(context, { fetch: microsoft.fetch, chirpDir: path.join(dir, 'chirp'), downloadsDir: path.join(dir, 'downloads'), tempDir: path.join(dir, 'tmp'),
-    watchFile: () => {}, unwatchFile: () => {}, secrets: sec, sleep: async () => {}, clientId: 'cid' });
+    watchFile: () => {}, unwatchFile: () => {}, secrets: sec, sleep: async () => {}, clientId: 'cid', configDir: dir });
   const offered = services.forPart('test').use('microsoftSignIn');
   return { api, microsoft, service: () => offered.value, stop: () => { api.dispose(); for (const d of context.subscriptions.splice(0)) d.dispose(); } };
 }

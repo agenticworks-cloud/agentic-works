@@ -37,6 +37,25 @@ test('quick links render; Needs you shows its line; click posts show', () => {
   assert.deepStrictEqual(p.posted.at(-1), { type: 'show', key: 'sent' });
 });
 
+test('Needs you is disabled when empty: dimmed, no role, a click posts nothing', () => {
+  const p = page(); p.send(state({ needs: { count: 0, line: 'Nothing needs you' }, pick: { key: 'inbox', kind: 'folder', name: 'Inbox' } }));
+  const needs = p.d.querySelector('.quicklink');
+  assert.ok(needs.classList.contains('disabled'));
+  assert.strictEqual(needs.getAttribute('role'), null);
+  assert.strictEqual(needs.getAttribute('aria-disabled'), 'true');
+  const before = p.posted.length;
+  click(p.w, needs);
+  assert.strictEqual(p.posted.length, before, 'a disabled Needs you posts nothing');
+});
+
+test('a move flash fades the list in once', () => {
+  const p = page(); p.send(state({ flash: 'inbox' }));
+  assert.ok(p.d.querySelector('.list').classList.contains('flash-move'), 'the list animates on the flash');
+  // a plain state does not animate (the class is otherwise owned by animationend, which jsdom does not fire)
+  const p2 = page(); p2.send(state({ flash: null }));
+  assert.ok(!p2.d.querySelector('.list').classList.contains('flash-move'));
+});
+
 test('All folders control renders folders and picking posts show', () => {
   const p = page(); p.send(state());
   const sel = p.d.querySelector('select.folders');

@@ -444,14 +444,151 @@ test('the chat in front in the editor is highlighted', () => {
   assert.strictEqual(selectedId(p), 'c', 'a file in front leaves the last chat highlighted');
 });
 
-test('a chat row with a faceSrc draws a round avatar img in its line; one without draws none', () => {
+test('a chat row with a faceSrc draws a round avatar beside both its lines; one without draws none', () => {
   const p = page();
   p.send(state({ chats: [row({ id: 'a', name: 'Ted <b>Tran</b>', faceSrc: 'vscode-resource://x/a.p.svg?v=1' }), row({ id: 'b', name: 'Group' })] }));
   const rows = [...p.d.querySelectorAll('.chats .row')];
-  const img = rows[0].querySelector('.line img.avatar');
-  assert.ok(img, 'avatar in the line');
+  const img = rows[0].querySelector(':scope > img.avatar');
+  assert.ok(img, 'avatar beside the lines, not in the name line');
+  assert.strictEqual(img.nextElementSibling.className, 'body');
+  assert.ok(img.nextElementSibling.querySelector('.line') && img.nextElementSibling.querySelector('.preview'), 'name and message beside it');
+  assert.ok(/\.row\.face\s*\{[^}]*display:\s*flex/.test(CSS), 'side by side');
+  assert.ok(/\.row \.avatar[^{]*\{[^}]*height:\s*28px/.test(CSS), 'two lines tall');
   assert.strictEqual(img.getAttribute('src'), 'vscode-resource://x/a.p.svg?v=1');
   assert.strictEqual(img.getAttribute('alt'), '');
   assert.strictEqual(rows[1].querySelector('img.avatar'), null);
   assert.ok(/\.row \.avatar[^{]*\{[^}]*border-radius:\s*50%/.test(CSS), 'round');
+});
+
+const need = (o) => Object.assign({ key: 'chat:n1', ref: { kind: 'chat', id: 'n1' }, name: 'Ben Carter', mention: false, preview: 'Can you look?', tooltip: 'Ben Carter: Can you look?\n11/17/2026, 11:00:00 AM' }, o);
+const needs = (rows, o) => Object.assign({ rows, count: rows.length, mentionsOnly: true, checked: true }, o);
+
+test('Needs you comes first, with its count and the switch on its line', () => {
+  const p = page();
+  p.send(state({ needs: needs([need(), need({ key: 'chat:g', ref: { kind: 'chat', id: 'g' }, name: 'Ops, Ana, Ben', mention: true, preview: 'Ana: @Sean Ahn the keys' })], { mentionsOnly: false }), chats: [row({ id: 'n1' })] }));
+  const heads = [...p.d.querySelectorAll('.section')];
+  assert.ok(heads[0].textContent.includes('Needs you'));
+  assert.strictEqual(heads[0].querySelector('.needs-line').textContent, '2 · every new message');
+  const rows = [...p.d.querySelectorAll('.needs .row')];
+  assert.deepStrictEqual(rows.map((r) => r.querySelector('.name').textContent), ['Ben Carter', 'Ops, Ana, Ben']);
+  assert.deepStrictEqual(rows.map((r) => !!r.querySelector('.at')), [false, true]);
+  assert.ok(!rows[1].classList.contains('mention'), 'no pulse');
+  assert.strictEqual(rows[1].querySelector('.preview mark').textContent, 'Sean Ahn');
+  assert.strictEqual(rows[0].title, 'Ben Carter: Can you look?\n11/17/2026, 11:00:00 AM');
+});
+
+test("a Needs you row's photo stands beside both its lines, as a chat row's does; one without has none", () => {
+  const p = page();
+  p.send(state({ needs: needs([need({ faceSrc: 'vscode-resource://x/n1.p.svg?v=1' }),
+    need({ key: 'chat:g', ref: { kind: 'chat', id: 'g' }, name: 'Ops, Ana, Ben' })]) }));
+  const rows = [...p.d.querySelectorAll('.needs .row')];
+  const img = rows[0].querySelector(':scope > img.avatar');
+  assert.ok(img, 'beside the lines, not in the name line');
+  assert.ok(rows[0].classList.contains('face'), 'the row lays them side by side');
+  const body = img.nextElementSibling;
+  assert.strictEqual(body.className, 'body');
+  assert.ok(body.querySelector('.line .name') && body.querySelector('.line button.clear') && body.querySelector('.preview'),
+    'the name, Clear and the message beside it');
+  assert.strictEqual(img.getAttribute('src'), 'vscode-resource://x/n1.p.svg?v=1');
+  assert.strictEqual(rows[1].querySelector('img.avatar'), null);
+  assert.ok(!rows[1].classList.contains('face'));
+});
+
+test('Checking… before the first check, then Nothing needs you.', () => {
+  const p = page();
+  p.send(state({ needs: needs([], { checked: false }) }));
+  assert.strictEqual(p.d.querySelector('.needs .empty').textContent, 'Checking…');
+  p.send(state({ needs: needs([]) }));
+  assert.strictEqual(p.d.querySelector('.needs .empty').textContent, 'Nothing needs you.');
+  assert.strictEqual(p.d.querySelector('.needs-line').textContent, 'mentions only');
+});
+
+test('a click opens the row; Clear posts clear and opens nothing', () => {
+  const p = page();
+  p.send(state({ needs: needs([need()]) }));
+  p.d.querySelector('.needs .row').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', ref: { kind: 'chat', id: 'n1' } });
+  const clear = p.d.querySelector('.needs .row .clear');
+  assert.deepStrictEqual([clear.title, clear.getAttribute('aria-label')], ['Clear: done, or not for me', 'Clear']);
+  const opens = () => p.posted.filter((m) => m.type === 'open').length; const n = opens();
+  clear.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+  assert.deepStrictEqual([p.posted.at(-1), opens()], [{ type: 'clear', key: 'chat:n1' }, n]);
+  assert.ok(/\.row \.clear[^{]*\{[^}]*visibility:\s*hidden/.test(CSS) && /\.row:hover \.clear/.test(CSS), 'Clear shows on hover');
+});
+
+test('the heading folds the section, and it stays folded', () => {
+  const p = page();
+  p.send(state({ needs: needs([need()]) }));
+  p.d.querySelector('.needs-head').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+  assert.strictEqual(p.d.querySelector('.list.needs').hidden, true);
+  p.send(state({ needs: needs([need()]) }));
+  assert.strictEqual(p.d.querySelector('.list.needs').hidden, true);
+  assert.strictEqual(p.d.querySelector('.needs-head').getAttribute('aria-expanded'), 'false');
+});
+
+test('the arrow keys go through Needs you, then Chats, one row at a time', () => {
+  const p = page();
+  p.send(state({ needs: needs([need({ key: 'chat:a', ref: { kind: 'chat', id: 'a' } })]), chats: [row({ id: 'a' }), row({ id: 'b' })] }));
+  p.key('ArrowDown');
+  assert.deepStrictEqual([...p.d.querySelectorAll('.row.selected')].map((r) => r.parentElement.classList.contains('needs')), [true]);
+  p.key('ArrowDown');
+  assert.deepStrictEqual([...p.d.querySelectorAll('.row.selected')].map((r) => r.parentElement.classList.contains('chats')), [true]);
+});
+
+test('the filter narrows Needs you too', () => {
+  const p = page();
+  p.send(state({ needs: needs([need(), need({ key: 'chat:g', name: 'Ops' })]) }));
+  const f = p.d.querySelector('input.filter');
+  f.value = 'ops'; f.dispatchEvent(new p.w.Event('input'));
+  assert.deepStrictEqual([...p.d.querySelectorAll('.needs .row .name')].map((n) => n.textContent), ['Ops']);
+  f.value = 'zzz'; f.dispatchEvent(new p.w.Event('input'));
+  assert.strictEqual(p.d.querySelector('.needs .empty').textContent, 'No matches');
+});
+
+test('Enter and Space on the heading fold and open the section', () => {
+  const p = page();
+  p.send(state({ needs: needs([need()]) }));
+  const head = p.d.querySelector('.needs-head'), list = p.d.querySelector('.list.needs');
+  p.key('Enter', head);
+  assert.deepStrictEqual([list.hidden, head.getAttribute('aria-expanded')], [true, 'false']);
+  p.key(' ', head);
+  assert.deepStrictEqual([list.hidden, head.getAttribute('aria-expanded')], [false, 'true']);
+});
+
+test('Enter on Clear posts clear once and opens nothing, though the row is selected', () => {
+  const p = page();
+  p.send(state({ needs: needs([need()]) }));
+  p.key('ArrowDown');
+  assert.strictEqual(p.d.querySelectorAll('.needs .row.selected').length, 1);
+  const clear = p.d.querySelector('.needs .row .clear');
+  p.key('Enter', clear);
+  // a real button turns Enter into a click; jsdom doesn't
+  clear.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+  assert.deepStrictEqual(p.posted.filter((m) => m.type === 'clear' || m.type === 'open'), [{ type: 'clear', key: 'chat:n1' }]);
+});
+
+test('the tab in front selects its Chats row only, not its Needs you row', () => {
+  const p = page();
+  p.send(state({ needs: needs([need({ key: 'chat:a', ref: { kind: 'chat', id: 'a' } })]), chats: [row({ id: 'a' })] }));
+  p.send({ type: 'front', ref: { kind: 'chat', id: 'a' } });
+  assert.deepStrictEqual([...p.d.querySelectorAll('.row.selected')].map((r) => r.parentElement.className), ['list chats']);
+});
+
+test('a folded Needs you is skipped by the arrow keys', () => {
+  const p = page();
+  p.send(state({ needs: needs([need({ key: 'chat:a', ref: { kind: 'chat', id: 'a' } })]), chats: [row({ id: 'a' }), row({ id: 'b' })] }));
+  p.d.querySelector('.needs-head').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+  p.key('ArrowDown');
+  const sel = [...p.d.querySelectorAll('.row.selected')];
+  assert.deepStrictEqual(sel.map((r) => r.parentElement.classList.contains('chats')), [true]);
+  assert.strictEqual(sel[0], p.d.querySelector('.chats .row'));
+});
+
+test('no Needs you while signed out, or from a host that sends none', () => {
+  const p = page();
+  p.send(state({ needs: needs([need()]), signIn: { stage: 'signedOut' }, account: null }));
+  assert.strictEqual(p.d.querySelector('.needs-head').hidden, true);
+  const q = page();
+  q.send(state({}));
+  assert.deepStrictEqual([q.d.querySelector('.needs-head').hidden, q.d.querySelector('.list.needs').hidden], [true, true]);
 });

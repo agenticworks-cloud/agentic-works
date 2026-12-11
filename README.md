@@ -370,3 +370,7 @@ activity bar and opens each thread in a tab to read, ask about and answer; built
 pushed and reviewed, and a public repo gets each merge into main the review passed, one commit with its PR's title,
 from a workflow whose GitHub App is the only thing allowed to write there. Built, set up on 2026-12-10, and first
 published on 2026-12-11.
+
+[docs/notes/121-teams-needs-you.md](docs/notes/121-teams-needs-you.md): Teams' Needs you: a section at the top of the
+Teams sidebar for the chats and channels waiting on you, which the Teams icon's badge counts, kept in a folder every
+window shares, with a mentions-only switch in the view's menu. Built on works7 and included in 1.1.39.

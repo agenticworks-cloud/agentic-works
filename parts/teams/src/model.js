@@ -92,4 +92,4 @@ function chatRow(chat, meId, { mention = false, unreadCount: count = null } = {}
   return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId), tooltip: tooltipText(chat, meId), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId) };
 }
 
-module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, PREVIEW_CHARS };
+module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, first, PREVIEW_CHARS };

@@ -48,8 +48,10 @@ function whyRefused(stderr) {
   const kind = (() => {
     if (text.includes(' without `workflows` permission')) return 'workflows';
     if (text.includes('GH013')) return 'rules';
-    if (['Authentication failed', 'Invalid username or token', 'Permission to', '403', '401']
-      .some((s) => text.includes(s))) return 'token';
+    // a status only in git's own words ("The requested URL returned error: 403"): every refusal also prints the
+    // pushed commit's 40-character hash, which holds "401" or "403" about one time in fifty
+    if (['Authentication failed', 'Invalid username or token', 'Permission to'].some((s) => text.includes(s))
+      || /error: 40[13]\b/.test(text)) return 'token';
     if (text.includes('[rejected]') && (text.includes('non-fast-forward') || text.includes('fetch first'))) {
       return 'behind';
     }
