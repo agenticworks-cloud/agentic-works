@@ -1426,6 +1426,29 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the answer is cleaned rather than the question changed)*.
   - *Checked:* the Agents tests (the page's, the host's and the topic's), and Haiku's own answers to the prompt the tab
     had sent, which are now read as the topics they meant. Not yet seen in VS Code.
+- **The working line says Compacting… while Claude compacts — Built (1.1.40)** *(Sean,
+  2026-12-11: "when context is compacted on claude, atm, above the composer, it shows working... is it possible to say
+  compacting...?", then "yes" to the change as described; built on works2, merged locally into main in `02a176dc` and
+  included in 1.1.40)*.
+  While Claude Code compacts a Claude tab's conversation, by
+  /compact or by itself, the working line above the message box says *Compacting…* where it said *Working…*, the turn's
+  time running on. Once it is done, the line says what Claude is doing again, and the transcript's *context compacted*
+  stays. A prompt waiting on the user is still said first.
+  - *Between turns* *(my call)*: Claude Code also compacts a long conversation while its tab sits idle (`idleCompaction`,
+    on by default). The line then says *Compacting…* in the grey of background tasks, timed from its start, with the
+    tasks counted after it, so a message sent meanwhile doesn't look stuck. The tab strip and the editor tab's icon are
+    as they were.
+  - *A failure* *(my call)*: the transcript says *context not compacted:* and Claude Code's reason, or *context not
+    compacted* alone when it gives none; nothing when the user stopped it. A /compact the user typed that fails may give
+    its reason twice, in that note and on the turn's own line.
+  - *How it's read:* Claude Code (2.1.321) sends a status of `compacting` as it starts and again every 30 seconds, and
+    as it ends a status naming no mode, with `compact_result: 'failed'` and `compact_error` when it failed. A status
+    naming the mode it changed to says nothing of compacting. The agent tells the tab once as it starts and once as it
+    ends (`compacting`, `parts/agents/src/claudeAgent.js`); the compact boundary, a request of the conversation's own
+    and the process ending end it too. The tab keeps since when, in its state as its background tasks are; a restart
+    clears it.
+  - *Codex:* its SDK says nothing of compacting, so a Codex tab still says *Working…*.
+  - *Checked:* the Agents tests (the agent's, the host's and the page's). Not yet seen in VS Code.
 - **A tab's topic is kept as no session — Built (1.1.35)** *(Sean, 2026-12-05: "looking at the session list,
   there are Repos file search... sessions, what are they?", then "yes" to stopping them and deleting the ones kept)*.
   Each topic question was a session of its own: `claude -p` keeps every run unless told not to, so every message of six
@@ -2397,11 +2420,34 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - Get started, on a refusal: Connect and Talk are no longer done, the record that the talk step's tab opened is
     cleared, and the Connect step says "<gateway> refused your saved key (<reason>). Get a key to replace it." Once a
     key works, the tab opens by itself with "Hello" typed in, as for someone new (unless a Perch tab is open: then
-    Open Claude Tab).
+    Open Claude Tab). *Since 2026-12-12 Talk stays done, and the tab opens so only for someone who hasn't talked to the
+    gateway yet: Talk stays done, below.*
   - Get started's steps column is narrower (300–440px, was 680px) and its details get up to 640px; they stack only
     below 760px (Sean: "the description becomes so squeezed").
   - With a company gateway, Talk is ticked by `perch.gatewayAnswered` (a Claude tab on the gateway had a turn answered),
     no longer by a message sent, which may have been refused.
+- **Talk stays done; any pick of a skill pack does its step — Built (1.1.40)** *(Sean, 2026-12-12:
+  "talk to [the company's] ai gateway becomes unchecked when we lose connection to [the company's] ai gateway one even
+  after the initial walkthrough. but this one specifically is just to help people on-board. so, if we lose connection
+  to the gateway or not should not un-check it. it should not show up on the connections panel, right? furthermore, why
+  did get started with [the company's build] even show up?", then "yes" to the change as described; built on works2,
+  merged locally into main in `fcf507f8` and included in 1.1.40)*.
+  - *Talk:* a refused key still undoes Connect, whose step says the gateway's reason and is done again by itself once a
+    key works. Talk, once done, stays done: it is there to help people on board, and whether the gateway answers now is
+    the Connections page's to show, on the gateway profile's row (Talk has no row there, and gets none). Someone who
+    hadn't talked to the gateway yet still gets the tab opening by itself, "Hello" typed in, once a key works; someone
+    who had gets no tab *(my call: the tab opening by itself is for someone new)*.
+  - *The skill pack step:* `perch.skillPackChosen` was set only by a pick in the walkthrough's list and by Get started's
+    Not Now, so a pack picked on a chat's card left the step undone. The Agents part sets it on every pick of the
+    default pack now, a card's included, and as a window starts where a pick is stored, so a pick made on a card before
+    this build does the step at the next start.
+  - *Why the page showed:* Get started opens at each start while a shown step is neither done nor Not Now'd (*Get
+    started comes back until it's finished*, 0.5.8). Here two weren't: Talk, undone by a refused key and done again
+    only by a gateway tab's answer (a tab on another profile doesn't count), and the skill pack step, picked on a card.
+    A window in that state still has Talk to do: one answered message in a Claude tab on the gateway (the step's Open
+    Claude Tab) does it for good.
+  - *Checked:* the Get started tests and the Agents host tests, each new test failing first, and failing again with the
+    Talk-done check before the tab, the call at start or the once-a-window check taken out. Not yet seen in VS Code.
 - **A request file opens Get started once — Built (1.1.5)** *(Sean, 2026-11-27: a new user of a company's setup goes
   through the walkthrough; "there will be some file under user's home directory that tells if it's first time use")*.
   A company's installer leaves `~/.config/agentic-works/open-get-started` (`AGENTIC_WORKS_GET_STARTED_REQUEST`

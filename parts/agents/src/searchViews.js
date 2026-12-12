@@ -83,4 +83,29 @@ function indexLine(folder, meaning) {
   return s;
 }
 
-module.exports = { copyOf, workspaceView, copyView, indexLine };
+/**
+ * The index's row for a copy, the footer panel's columns (Sean, 2026-12-11): { files, sections, vectors, search, state }.
+ * `vectors` is null without search by meaning. `search` and `state` say what the footer's do (webview.js indexSearch and
+ * indexState), and `state` also says the queue paused from the status bar, as the index line did.
+ */
+function indexRow(folder, meaning) {
+  const f = folder || {};
+  const sections = f.sections || 0, vectors = f.vectors || 0;
+  const short = !!meaning && sections > 0 && vectors < 0.9 * sections;   // the server's rule for search by meaning: 90% of the sections
+  const search = f.on === false || f.off || f.built === undefined ? '—' : meaning && sections && !short ? 'meaning' : 'keywords';
+  const queued = Number.isInteger(f.queued) && f.queued > 0 ? f.queued : null;
+  let state;
+  if (f.on === false) state = 'off';
+  else if (f.off) state = 'off: .codebaseignore is *';
+  else if (f.failed) state = 'set aside: it stopped the indexer twice';
+  else if (f.updating) state = 'indexing files';
+  else if (f.embedding) state = 'making vectors';
+  else if ((!f.built || queued || short) && PAUSE[f.paused]) state = PAUSE[f.paused];
+  else if (!f.built) state = 'not built yet' + (queued ? ', ' + ordinal(queued) + ' in the queue' : '');
+  else if (queued) state = ordinal(queued) + ' in the queue';
+  else if (short) state = `vectors ${vectors.toLocaleString('en-US')} of ${sections.toLocaleString('en-US')}`;
+  else state = 'up to date';
+  return { files: f.files || 0, sections, vectors: meaning ? vectors : null, search, state };
+}
+
+module.exports = { copyOf, workspaceView, copyView, indexLine, indexRow };

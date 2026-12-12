@@ -142,6 +142,7 @@ class ClaudeAgent {
       if (!this.abort.signal.aborted) this.emit({ kind: 'error', text: String(err && err.message || err) });
     } finally {
       this.alive = false; this.ended = true; this.running = false; this.pending = 0; this._settle();
+      compacting(this, false);   // nor does it compact any more
       this.replaced.clear();   // no result can come now: the values found are dropped
       if (this.relay) { this.relay.stop(); this.relay = null; }
       this.emit({ kind: 'busy', busy: false });
@@ -291,10 +292,15 @@ class ClaudeAgent {
         // the mode Claude Code is in, said at its start and at each change: it can enter plan by itself (EnterPlanMode), and
         // in plan no switch answers (_ask)
         if ((m.subtype === 'init' || m.subtype === 'status') && typeof m.permissionMode === 'string') this.reportedMode = m.permissionMode;
+        // compacting the conversation (Sean, 2026-12-11): Claude Code says "compacting" as it starts, again every 30
+        // seconds, and as it ends a status that names no mode, "failed" and why when it failed; one naming the mode it
+        // changed to says nothing of it. A failure is said with Claude Code's reason, unless the user stopped it
+        if (m.subtype === 'status' && (m.status === 'compacting' || typeof m.permissionMode !== 'string')) compacting(this, m.status === 'compacting');
+        if (m.subtype === 'status' && m.compact_result === 'failed' && !/abort|cancel/i.test(String(m.compact_error || ''))) this.emit({ kind: 'status', text: 'context not compacted' + (m.compact_error ? ': ' + m.compact_error : '') });
         // the model actually in use, for the tab's tooltip; Claude Code's version, for whether it can take an output the
         // secret check replaces (secretHooks)
         if (m.subtype === 'init') { if (m.model) this.emit({ kind: 'model', id: m.model }); if (typeof m.claude_code_version === 'string') this.ccVersion = m.claude_code_version; }
-        else if (m.subtype === 'compact_boundary') this.emit({ kind: 'status', text: 'context compacted' });
+        else if (m.subtype === 'compact_boundary') { compacting(this, false); this.emit({ kind: 'status', text: 'context compacted' }); }
         else if (m.subtype === 'session_state_changed') this._state(m.state);
         else if (m.subtype === 'background_tasks_changed') this._tasks(m.tasks);
         else if (m.subtype === 'model_refusal_fallback') this._fellBack(m);
@@ -474,6 +480,13 @@ class ClaudeAgent {
   }
 
   dispose() { this.queue.close(); this.abort.abort(); if (this.relay) { this.relay.stop(); this.relay = null; } }
+}
+
+/** Whether Claude Code compacts the conversation now: the tab is told once as it starts and once as it ends. */
+function compacting(agent, on) {
+  if (!!agent.compacting === on) return;
+  agent.compacting = on;
+  agent.emit({ kind: 'compacting', on });
 }
 
 /**

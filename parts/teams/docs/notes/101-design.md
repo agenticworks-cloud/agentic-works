@@ -79,24 +79,28 @@ Top to bottom:
 2. **Needs you**: the chats and channels waiting on Sean, newest first,
    which the badge counts ([note 121](../../../../docs/notes/121-teams-needs-you.md)).
 3. **Chats**: every chat, most recent first. Each row shows the chat's
-   name (its topic, or the other people's names when it has none) and a
-   one-line preview: `Sender: start of the last message`.
+   photo and name (its topic, or the other people's names when it has
+   none). Its tooltip holds the whole last message, the sender's full name
+   first. Until 2026-12-11 a second line previewed it, `Sender: start of
+   the last message`; Sean then asked "on teams chat sidebar, can we not
+   show the last message? just show the pic and name." Needs you's rows
+   keep that line.
 4. **Teams and Channels**: each team Sean belongs to, expandable to its
    channels.
 
 Row states:
 
-- **Unread** (chats only): name and preview bold and bright, with an
+- **Unread** (chats only): name bold and bright, with an
   unread count when it can be computed from loaded messages (otherwise
   bold alone).
 - **Read**: gray, normal weight. Channels are always in this state unless
   they mention Sean.
 - **Mentions Sean** (chats and channels): a red `@` before the name, and
   the row pulses slowly (to about a third opacity and back over about 2.4
-  seconds) until the conversation is opened. In a chat preview, Sean's
-  name is highlighted. With reduced motion turned on in VS Code, the row
-  does not pulse; the `@` and an accent background mark it instead
-  *(builder's call)*.
+  seconds) until the conversation is opened. In a Needs you row's
+  preview, Sean's name is highlighted. With reduced motion turned on in
+  VS Code, the row does not pulse; the `@` and an accent background mark
+  it instead *(builder's call)*.
 
 The highlighted row is the chat or channel itself, not a position: it
 stays on its chat when the list reorders. It also follows the editor:
@@ -133,7 +137,11 @@ sidebar list once it has a message among the 50 most recent.
 
 ### A chat tab
 
-Clicking a chat opens it as an editor tab titled with the chat's name.
+Clicking a chat opens it as an editor tab. Since 2026-12-12 the tab is
+labelled **Teams**, whatever chat it shows: one chat is open at a time,
+and the page's header names it (Sean chose "Kind only"; built on
+`tab-titles-by-kind`, merged locally into main in `df060c3c` and
+included in 1.1.40).
 Every chirp tab, chat or channel, carries the Activity Bar's two people
 (Sean, 2026-12-01; before, a Teams-like icon in Teams purple). VS Code
 doesn't recolor tab icons for the theme, so there are two files, in VS
@@ -190,8 +198,7 @@ Opening a chat that already has a tab focuses that tab.
     mentions too.
   - Not in channels yet, and only people already in the chat.
   - The tab checks the chat's members on every poll. Someone added
-    later appears in the @ list, the header and the tab title without
-    reopening it.
+    later appears in the @ list and the header without reopening it.
 
 **Read state** *(builder's call)*: a chat is marked read in Teams
 (`markChatReadForUser`) when its tab is visible and the VS Code window has
@@ -204,7 +211,8 @@ marked it read in Teams.
 
 ### A channel tab
 
-Clicking a channel opens it as an editor tab titled `Team › Channel`.
+Clicking a channel opens it as an editor tab, labelled **Teams** too
+*(builder's call)*; its header names it `Team › Channel`.
 
 - One card per post, newest at the bottom: author, time, subject if any,
   and text.
@@ -739,7 +747,8 @@ still left out. A post's replies come out oldest first after this rule
 message deleted (`lastMessagePreview.isDeleted`), the chat's preview reads
 "You: This message has been deleted." (or the sender's first name and the
 same text) instead of an empty line. Its tooltip says the same, with the
-full name *(planning call)*.
+full name *(planning call)*. Since the chat list shows no preview line
+(2026-12-11), only the tooltip says it there.
 
 ### Reply with quote
 

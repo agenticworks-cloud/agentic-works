@@ -2127,6 +2127,22 @@ window.close();
   tabs6({ background: [] }); assert.strictEqual(foot(), null, 'all done: nothing');
   assert.strictEqual(tabEl().classList.contains('bg'), false);
 
+  // compacting (Sean, 2026-12-11: "when context is compacted on claude, atm, above the composer, it shows working... is it
+  // possible to say compacting...?"): in a turn, said in place of what it is doing, timed by the turn; between turns, where
+  // Claude Code compacts a tab left idle, as quietly as what runs in the background, timed from its start
+  tabs6({ busy: true, busySince: Date.now() - 64000, compacting: Date.now() - 3000 });
+  assert.deepStrictEqual(foot(), ['work', 'Compacting…', '1m 04s'], 'in a turn: compacting, timed by the turn');
+  e6({ kind: 'tool_start', name: 'Bash' }); assert.strictEqual(foot()[1], 'Compacting…', 'nothing else is said over it while it lasts');
+  tabs6({ busy: true, busySince: Date.now() - 65000 }); assert.strictEqual(foot()[1], 'Running Bash…', 'done: what it does, as before');
+  e6({ kind: 'permission', id: 'pc', tool: 'Bash', input: {} }); tabs6({ busy: true, busySince: Date.now(), compacting: Date.now() });
+  assert.deepStrictEqual(foot().slice(0, 2), ['work ask', 'Waiting for your answer'], 'a prompt waiting on the user is said first');
+  p6.$$('.pane')[0].querySelector('.perm button').click();
+  tabs6({ compacting: Date.now() - 12000 });
+  assert.deepStrictEqual(foot(), ['work bg', 'Compacting…', '12s'], 'between turns: quietly, timed from its start');
+  tabs6({ compacting: Date.now() - 12000, background: [run] });
+  assert.deepStrictEqual(foot(), ['work bg', 'Compacting…', '12s · 1 in the background'], 'before what runs in the background, which is counted');
+  tabs6({}); assert.strictEqual(foot(), null, 'done: nothing');
+
   // the tab's topic: after what it is doing, in muted yellow, cut short first when the pane is narrow; the whole of it
   // in the tooltip
   {
@@ -2583,9 +2599,14 @@ window.close();
     const rowText = (i) => [...box().querySelectorAll('tr')][i].children[1].textContent, backButton = (i) => [...box().querySelectorAll('tr')][i].querySelector('button.back');
     assert.ok(/^Codebase search is on on this machine · 7 of 10 repositories indexed/.test(what()));
     assert.strictEqual(hsw().title, 'Codebase search is on on this machine: click to turn it off, in your user settings. Each tab takes a change up from its next message.');
-    assert.deepStrictEqual([rowText(1).includes('from /git'), backButton(1), rowText(2).includes('this copy'), backButton(2).textContent, backButton(3).textContent], [true, null, true, 'Back to /git', 'Back']);
+    assert.deepStrictEqual([rowText(1).includes('from workspace /git'), backButton(1), rowText(2).includes('this copy'), backButton(2).textContent, backButton(3).textContent], [true, null, true, 'Back to /git', 'Back']);
     out9.length = 0; backButton(2).click();
     assert.deepStrictEqual(out9.pop(), { type: 'searchBack', sid: 'c', root: '/w/b', kind: 'checkout' });
+    // where a value comes from says what that place is, the home folder as ~ (Sean, 2026-12-11: the tab's folder
+    // "from /home/sahn" read as if the home folder were indexed)
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, home: '/home/u',
+      folders: [f('works', 14, 94, 94, { kind: 'folder', from: 'workspace', place: '/home/u' }), f('d', 10, 100, 100, { kind: 'worktree', from: 'main', place: '/home/u/git/d' })] });
+    assert.deepStrictEqual([rowText(1).trim(), rowText(2).trim()], ['on from workspace ~', 'on from main checkout ~/git/d']);
     // what is happening to each folder, the first that holds (note 206): a copy set aside, the indexer at it, the queue
     // paused and why for a folder with work outstanding (not built, queued, or short of vectors; one up to date waits
     // on nothing), its place in the service's queue

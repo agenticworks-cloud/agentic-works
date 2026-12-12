@@ -12,9 +12,9 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   replied or forwarded on its thread since it came, or cleared it. The first start looks back 7 days. Two emails on
   one thread count once.
 - **The list** starts with **Needs you**: each thread's sender, subject and first words, newest first. Its line
-  shows the count and when the last check worked ("2 · Last checked 14:02"), and "Nothing needs you." when none
-  count. Click a row to open its thread; **Clear** (the check mark when you hover a row) is for done, or not for you,
-  and the row goes in every window.
+  shows the count and when the last check worked ("2 · Last checked 14:02"). When none count, the list goes to the
+  Inbox. Click a row to open its thread; **Clear** (the check mark when you hover a row) is for done, or not for
+  you, and the row goes in every window.
 - **The folders** are below it: Inbox, Sent Items, Drafts, Archive, Deleted Items and Junk Email, then your own, with
   the folders inside them. A folder starts closed. Opened, it shows its newest 25 threads, one row each, and
   **More…** adds 25 more. The Inbox shows its Focused emails, as Outlook does, with **Other** first inside it. A row

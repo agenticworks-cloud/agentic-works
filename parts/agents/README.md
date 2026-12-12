@@ -170,7 +170,11 @@ icon in place of its spinner, or, in the sidebar, which has no editor tab
 to keep in step with, the drawing itself: the company's for a tab showing
 its mark, the knot's for one showing Codex's. Between turns, while only
 those tasks run, the line says what runs in the background, in grey, with a
-slower spinner of its own. A tab waiting on a permission prompt or a
+slower spinner of its own. While Claude Code compacts a Claude tab's
+conversation, by /compact or by itself, the line says Compacting… in place
+of what the turn does; between turns, where Claude Code compacts a tab left
+idle, it says so in that grey. A failed compaction is said in the
+transcript with Claude Code's reason. A tab waiting on a permission prompt or a
 question while hidden starts with `●`. A prompt Claude Code takes back, its
 turn stopped while the prompt was open, no longer counts as waiting.
 Closing the editor tab closes the session.
@@ -1349,6 +1353,8 @@ pstack with no spec and no test written first ([tstack](../../docs/notes/116-ski
 lists them under the phases; a pick is for that chat from its next message, and new chats start with the pack the user
 picked last, else the company file's `skillPack.default`, else Trivialpowers. A pick made before the company file named
 a pack gives way to it once; a pick made while it names one always wins. The first default is picked in the walkthrough.
+A chat keeps its pack through a reload, and past its tab: opened again from Sessions, by its session id, or forked from
+the list, it starts with the pack it was last on ([kept by its session](../../docs/notes/116-skill-packs.md#kept)).
 A pack that is not installed is shown dimmed with an Install button. Claude and Codex tabs both have it. A Claude chat
 handed pstack or tstack gets pstack's model sheet, with every role on the chat's own model, where its Claude folder has
 none ([pstack's model sheet](../../docs/notes/116-skill-packs.md#models)). The design and what was tried: [note

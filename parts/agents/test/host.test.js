@@ -1070,6 +1070,22 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     agent.finish(); await flush();
     assert.deepStrictEqual([v2.tab(c).busy, agent.lastAnswer], [false, 'answer to and then this'], 'the queued message ran as soon as the turn ended');
 
+    // ---- compacting (Sean, 2026-12-11): a state of the tab, as background tasks are, since Claude said it started; the
+    // page's working line says it
+    {
+      assert.strictEqual(v2.tab(c).compacting, 0, 'not compacting');
+      const from = Date.now(); agent.emit({ kind: 'compacting', on: true }); await flush();
+      const since = v2.tab(c).compacting;
+      assert.ok(since >= from && since <= Date.now(), 'since it started: ' + since);
+      agent.emit({ kind: 'compacting', on: true }); await flush();
+      assert.strictEqual(v2.tab(c).compacting, since, 'said again: its start stays');
+      agent.emit({ kind: 'compacting', on: false }); await flush();
+      assert.strictEqual(v2.tab(c).compacting, 0, 'done');
+      agent.emit({ kind: 'compacting', on: true }); await flush();
+      m.perch.get(c).restart();
+      assert.strictEqual(v2.tab(c).compacting, 0, 'its process ended: no longer');
+    }
+
     // Codex takes one turn at a time, so the queue is kept by perch
     const before = v2.events(x).length;                                       // the replay already told the page this tab is idle
     v2.fire({ type: 'send', sid: x, text: 'hold 1' }); const cx = created[created.length - 1];
@@ -13084,6 +13100,77 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(packOf(again, st.sessions[0].id), ['none', 'none']);
   }
 
+  // ---- a chat's pack kept with its session, past its tab (note 116, A chat's pack; Sean: "per session(or per
+  // transcript) you remember what the user was using"): its tab closed and the window reloaded, the chat reopened from
+  // Sessions, opened by its id, or forked from the list starts with the pack it was last on, its conversation told
+  // nothing new; a session with no record starts with the default (call 9)
+  {
+    const SP = require('../src/skillPacks');
+    const told = (...lines) => `\n\n<skill_pack>\n${lines.join('\n')}\n</skill_pack>`;
+    const m = install(undefined, { globals: { 'perch.skillPack.default': 'tstack' } }); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const chat = async (id) => {
+      v.fire({ type: 'new', kind: 'claude' }); const sid = v.lastTabs().active;
+      v.fire({ type: 'send', sid, text: 'hi' }); await flush();
+      created[created.length - 1].emit({ kind: 'session', id }); await flush();
+      return sid;
+    };
+    const sid = await chat('sess-ts');
+    // a second chat, switched to Trivialpowers and its tab closed before its next message
+    const sid2 = await chat('sess-picked');
+    v.fire({ type: 'setPack', sid: sid2, pack: 'trivialpowers' }); await flush();
+    v.fire({ type: 'close', sid }); v.fire({ type: 'close', sid: sid2 }); await flush();
+    // the window reloads, with Trivialpowers the default by now (that pick)
+    const r = install(m.memento._dump(), { globals: { 'perch.skillPack.default': 'trivialpowers' } }); await flush();
+    const v2 = fakeView(); r.registered['perch.main'].resolveWebviewView(v2.view); v2.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(r.perch.sessions.length, 0, 'its tab stays closed');
+    const back = r.perch.resumeSession({ kind: 'claude', id: 'sess-ts', title: 'Old work' }); await flush();
+    const n = created.length;
+    v2.fire({ type: 'send', sid: back.id, text: 'again' }); await flush();
+    assert.deepStrictEqual(created[n].o.pluginSettings, SP.claudeSettings('tstack', null), 'reopened from Sessions: the pack it was last on, not the default');
+    assert.deepStrictEqual([back.pack, back.packTold, created[n].sent], ['tstack', 'tstack', ['again']], 'its conversation is told nothing');
+    // opened by its id, its tab closed again: the same
+    v2.fire({ type: 'close', sid: back.id }); await flush();
+    const shown = (await r.perch.showSession('sess-ts')).s;
+    assert.deepStrictEqual([shown.pack, shown.packTold], ['tstack', 'tstack'], 'opened by its id: the same');
+    // forked from the list, with no tab open on it: the copy starts with it too
+    v2.fire({ type: 'close', sid: shown.id }); await flush();
+    await r.perch.forkPast({ kind: 'claude', id: 'sess-ts', title: 'Old work' }); await flush();
+    const fork = r.perch.sessions.find((s) => s.agentSessionId === 'sess-ts-fork');
+    assert.deepStrictEqual(fork && [fork.pack, fork.packTold], ['tstack', 'tstack'], 'a fork of it: the same');
+    // the chat switched before its tab closed: its pick, and its conversation told of the switch with its next message
+    const picked = r.perch.resumeSession({ kind: 'claude', id: 'sess-picked', title: 'Picked' }); await flush();
+    const n2 = created.length;
+    v2.fire({ type: 'send', sid: picked.id, text: 'next' }); await flush();
+    assert.deepStrictEqual(created[n2].o.pluginSettings, SP.claudeSettings('trivialpowers', null), 'its pick');
+    const on = SP.TELL_ON('Trivialpowers', SP.PACKS.find((p) => p.id === 'trivialpowers').entry);
+    assert.deepStrictEqual(created[n2].sent, ['next' + told(SP.TELL_OFF('tstack'), on)], 'a switch it was not told of yet: told now');
+    // a session with no record: the default, told nothing
+    const none = r.perch.resumeSession({ kind: 'claude', id: 'sess-none', title: 'Never here' }); await flush();
+    assert.deepStrictEqual([none.pack, none.packTold], ['trivialpowers', 'trivialpowers'], 'no record: the default (call 9)');
+    // the latest 500 are kept: one more written, the oldest goes, and the last changed is last
+    const full = {}; for (let i = 0; i < 500; i++) full['claude:old-' + i] = { pack: 'pstack', told: 'pstack' };
+    const f = install({ 'perch.packBySession.v1': full }); await flush();
+    const fv = fakeView(); f.registered['perch.main'].resolveWebviewView(fv.view); fv.fire({ type: 'ready' }); await flush();
+    fv.fire({ type: 'new', kind: 'claude' }); const fs1 = fv.lastTabs().active;
+    fv.fire({ type: 'send', sid: fs1, text: 'hi' }); await flush();
+    const keys = Object.keys(f.memento._dump()['perch.packBySession.v1']);
+    assert.deepStrictEqual([keys.length, keys[0], keys[keys.length - 1]], [500, 'claude:old-1', 'claude:' + f.perch.get(fs1).agentSessionId]);
+    // a tab saved by a build before the record, restored and closed before anything is saved: kept as it closes
+    const o1 = install(undefined, { globals: { 'perch.skillPack.default': 'tstack' } }); await flush();
+    const ov1 = fakeView(); o1.registered['perch.main'].resolveWebviewView(ov1.view); ov1.fire({ type: 'ready' }); await flush();
+    ov1.fire({ type: 'new', kind: 'claude' }); const os = ov1.lastTabs().active;
+    ov1.fire({ type: 'send', sid: os, text: 'hi' }); await flush();
+    const oldId = o1.perch.get(os).agentSessionId, before = o1.memento._dump();
+    delete before['perch.packBySession.v1'];   // as the build before saved it
+    const o2 = install(before, { globals: { 'perch.skillPack.default': 'trivialpowers' } }); await flush();
+    const ov2 = fakeView(); o2.registered['perch.main'].resolveWebviewView(ov2.view); ov2.fire({ type: 'ready' }); await flush();
+    ov2.fire({ type: 'close', sid: os }); await flush();
+    const o3 = install(o2.memento._dump(), { globals: { 'perch.skillPack.default': 'trivialpowers' } }); await flush();
+    const reopened = o3.perch.resumeSession({ kind: 'claude', id: oldId, title: 'Old' }); await flush();
+    assert.deepStrictEqual([reopened.pack, reopened.packTold], ['tstack', 'tstack'], 'a tab from before the record, closed at once');
+  }
+
   // ---- the default with a company file: the company's pack until a pick, and a pick from before it giving way to it once
   // (note 116, A company's default; call 46). Each test has a company file of its own, under a temp folder
   {
@@ -14031,6 +14118,24 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert(m.ui.lists.every((l) => l.disposed), 'each list is let go');
     m.perch.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- perch.skillPackChosen from any pick of the default pack: a chat card's too, and a pick already stored, as the
+  // window starts (Sean, 2026-12-12: the step stayed unticked with a pack picked on a chat's card)
+  {
+    const chosen = (m) => m.ui.contexts.filter((c) => c[0] === 'perch.skillPackChosen');
+    let m = install(undefined, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    assert.deepStrictEqual(chosen(m), [], 'nothing picked: not set');
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const sid = v.lastTabs().active;
+    v.fire({ type: 'setPack', sid, pack: 'pstack' }); await flush();
+    assert.deepStrictEqual([m.perch.defaultPack(), chosen(m)], ['pstack', [['perch.skillPackChosen', true]]], "a chat card's pick sets it");
+    v.fire({ type: 'setPack', sid, pack: 'none' }); await flush();
+    assert.deepStrictEqual([m.perch.defaultPack(), chosen(m)], ['none', [['perch.skillPackChosen', true]]], 'once in a window');
+    m.perch.dispose();
+    m = install(undefined, { config: { 'claude.executable': '/opt/claude' }, globals: { 'perch.skillPack.default': 'trivialpowers' } }); await flush();
+    assert.deepStrictEqual(chosen(m), [['perch.skillPackChosen', true]], 'a pick stored before: set as the window starts');
+    m.perch.dispose();
   }
 
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared

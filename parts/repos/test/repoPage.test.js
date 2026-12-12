@@ -388,6 +388,15 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.ok(txt(sh({ ...SB, view: { ...SEV, ignore: { exists: true, patterns: ['x'] } } })).includes('1 pattern '));
   assert.ok(sh({ ...SB, view: { ...SEV, machine: false } }).includes('<p class="dim">Codebase search is off on this machine: these settings are kept until it is on.</p>'));
   assert.ok(txt(sh({ ...SB, view: null })).includes('The Agents part did not answer'));
+  // the index as the footer's panel has it: files, sections, with vectors, search, state (Sean, 2026-12-11)
+  const ROW = { files: 2233, sections: 41870, vectors: 41000, search: 'meaning', state: 'up to date' };
+  const table = sh({ ...SB, view: { ...SEV, index: { text: 'Index: 2,233 files · keywords ready · meaning 98%', row: ROW } } });
+  const cells = (h, tag) => [...h.matchAll(new RegExp(`<${tag}[^>]*>([^<]*)</${tag}>`, 'g'))].map((m) => m[1]);
+  assert.deepStrictEqual(cells(table, 'th'), ['files', 'sections', 'with vectors', 'search', 'state']);
+  assert.deepStrictEqual(cells(table, 'td'), ['2,233', '41,870', '41,000', 'meaning', 'up to date']);
+  assert.ok(!table.includes('Index: 2,233') && table.includes('>Build again<'), 'the table in place of the line, Build again kept');
+  assert.deepStrictEqual(cells(sh({ ...SB, view: { ...SEV, index: { text: '', row: { ...ROW, vectors: null, search: 'keywords' } } } }), 'td').slice(2, 4), ['—', 'keywords'], 'no search by meaning: no vector count');
+  assert.ok(/\.search table[^{]*\{/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'switches.css'), 'utf8')), 'styled');
   assert.deepStrictEqual(R.switchMessage(SB, { act: 'searchSet' }), { type: 'searchSet', path: '/git/a', value: false });
   assert.deepStrictEqual(R.switchMessage({ ...SB, view: { ...SEV, value: false } }, { act: 'searchSet' }), { type: 'searchSet', path: '/git/a', value: true });
   assert.deepStrictEqual(R.switchMessage(SB, { act: 'searchBack' }), { type: 'searchBack', path: '/git/a' });

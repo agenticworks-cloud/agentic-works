@@ -17,7 +17,7 @@ const { VoiceHost } = require('./voiceHost');
 const { CodeIndex, newerVersion, ownVersion } = require('./codeIndex');
 const { SearchStatusBar } = require('./searchStatusBar');
 const { createSearchSwitches } = require('./searchSwitches');
-const { copyOf, workspaceView, copyView, indexLine } = require('./searchViews');
+const { copyOf, workspaceView, copyView, indexLine, indexRow } = require('./searchViews');
 const { resolveProgram, sdkCodex, sdkClaude, terminalRun } = require('./binaries');
 const codexAuth = require('./codexAuth');
 const { bedrockConfig, bedrockModel, configArgs } = require('./codexBedrock');
@@ -92,6 +92,10 @@ const EFFORTS = {
 };
 const SKILL_PACK_KEY = 'perch.skillPack.default';   // the user's pick of the skill pack new chats start with (note 116)
 const SKILL_PACK_UNDER_KEY = 'perch.skillPack.under';   // what the company file named when that pick was made: '' for nothing, missing for a pick from before (note 116, call 46)
+// each chat's pack by its session, past its tab (note 116, A chat's pack): { '<kind>:<session id>': { pack, told } }, the
+// last changed last, the latest PACK_RECORDS_MAX kept
+const PACK_RECORDS_KEY = 'perch.packBySession.v1';
+const PACK_RECORDS_MAX = 500;
 const STATE_KEY = 'perch.sessions.v1';
 const GATEWAY_DEFAULT_KEY = 'perch.claude.newTabsOnGateway';   // an earlier build's: true once its footer put a tab on the gateway, until on another way; read for new Claude tabs (newTabProfile) and the upgrade
 const REFUSED_LOGIN_KEY = 'perch.codex.refusedLogin';   // the authStamp of the Codex login Codex last refused here, until auth.json holds another
@@ -1317,6 +1321,7 @@ class Session {
         return;
       case 'model': this.ran(ev.id); this.view.sendTabs(); return;
       case 'background': this.background = Array.isArray(ev.tasks) ? ev.tasks : []; this.view.sendTabs(); return;   // what runs on between turns: a state of the tab
+      case 'compacting': this.compacting = ev.on ? this.compacting || Date.now() : 0; this.view.sendTabs(); return;   // Claude compacts its context: since when, a state of the tab too
       case 'fallback': {             // Claude: the model's safeguards refused a response, and Claude Code retried it on another model
         if (ev.scope !== 'local' && ev.to) {   // for the session, from now on; a sub-agent's one response leaves it where it was
           this.swap = { from: ev.from || '', to: ev.to, category: ev.category || '' };
@@ -2447,7 +2452,7 @@ class Session {
     this.restartWhenIdle = false; this.moveWhenIdle = false; this.copying = null; this.packStarting = null;
     if (!this.agent) return;
     this.packSending = null;
-    this.agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.handoffSent = false; this.recordsSent = 0; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
+    this.agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.compacting = 0; this.handoffSent = false; this.recordsSent = 0; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
     if (this.reconcile()) this.view.persist();   // on default, the next process starts on the model new sessions start on, which may lack the effort
     for (const r of this.pending.values()) r({ decision: 'deny', message: 'session restarted' });
     this.pending.clear();
@@ -2486,6 +2491,7 @@ class Session {
       queued: this.queue.length,
       subagents: this.kind === 'codex' && this.busy && this.collab.size ? this.collabSummary() : null,
       background: this.background || [],   // Claude's tasks that run on between turns (a command or agent in the background)
+      compacting: this.compacting || 0,    // since when Claude compacts its context, in a turn or between turns; 0 while it does not
       ide: this.ide,
       chips: this.chips.map((c) => ({ id: c.id, name: require('path').basename(c.path) || c.path, path: c.path, dir: c.dir })),   // the path, for the chip's tooltip
       context: this.kind === 'claude' ? this.context : null,
@@ -2932,16 +2938,17 @@ class PerchView {
     if (typeof p !== 'string' || !p) return null;
     const c = copyOf(p), store = this.switches.read() || { workspaces: {}, copies: {} };
     const out = copyView(c.path, { store, holders: this.searchHolders(), machine: this.searchOn(), kind: c.kind, main: c.main });
-    let text = '';
+    let text = '', table = null;
     try {
       if (!this.searchUsable) await this.probeSearch();
       if (!this.searchUsable) throw new Error('no Python here can run it');
-      const st = await this.codeIndex.status([c.path]), row = (st.folders || [])[0] || {};
-      text = indexLine(Object.assign({}, row, { on: out.value }, st.service ? {} : { queued: null, paused: null }), !!st.meaning);
+      const st = await this.codeIndex.status([c.path]), row = Object.assign({}, (st.folders || [])[0] || {}, { on: out.value }, st.service ? {} : { queued: null, paused: null });
+      text = indexLine(row, !!st.meaning);
+      table = indexRow(row, !!st.meaning);   // the footer panel's columns, for the repo tab's table (Sean, 2026-12-11)
     } catch (_) { text = 'Index: not read'; }
     let ignore = { exists: false, patterns: [] };
     try { ignore = { exists: true, patterns: require('fs').readFileSync(require('path').join(c.path, '.codebaseignore'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')) }; } catch (_) { /* none */ }
-    return Object.assign(out, { index: { text }, ignore });
+    return Object.assign(out, { index: table ? { text, row: table } : { text }, ignore });
   }
   /** Once a machine, as a tab starts with codebase search: keywords need nothing; meaning is an install. */
   async offerSearch() {
@@ -5542,7 +5549,17 @@ class PerchView {
   setDefaultPack(id) {
     if (!isPack(id)) return;
     const gs = this.context.globalState;
-    return Promise.all([gs.update(SKILL_PACK_KEY, id), gs.update(SKILL_PACK_UNDER_KEY, this.companyPack())]);
+    return Promise.all([gs.update(SKILL_PACK_KEY, id), gs.update(SKILL_PACK_UNDER_KEY, this.companyPack())]).then(() => this.sayPackChosen());
+  }
+  /**
+   * perch.skillPackChosen, once in a window, where a pick of the default pack is stored: Agentic Works' Agentic Development
+   * Skill Pack step is done on it. Any pick counts, the walkthrough's list's or a chat card's, and one stored before, which
+   * is looked at as the window starts (Sean, 2026-12-12: the step stayed unticked with a pack picked on a chat's card).
+   */
+  sayPackChosen() {
+    if (this.packChosenSaid || !isPack(this.context.globalState.get(SKILL_PACK_KEY))) return;
+    this.packChosenSaid = true;
+    Promise.resolve(vscode.commands.executeCommand('setContext', 'perch.skillPackChosen', true)).catch(() => { /* an older VS Code */ });
   }
   /**
    * A pick made before the company file named a pack gives way to it, once (note 116, call 46): the pick and what it was
@@ -5599,8 +5616,7 @@ class PerchView {
         if (!r.ok) vscode.window.showWarningMessage(`${pick.label} could not be installed: ${r.line}`);
         continue;
       }
-      await this.setDefaultPack(pick.pack);
-      Promise.resolve(vscode.commands.executeCommand('setContext', 'perch.skillPackChosen', true)).catch(() => { /* an older VS Code */ });
+      await this.setDefaultPack(pick.pack);   // and the step is done (sayPackChosen)
       return;
     }
   }
@@ -5777,7 +5793,30 @@ class PerchView {
     }
     return r;
   }
-  persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.publishOpen(); }
+  persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.recordPacks(); this.publishOpen(); }
+  /**
+   * Each open chat's pack, kept by its session past its tab (note 116, A chat's pack): a pick waiting for the turn to end
+   * counts, and what its conversation was last told of goes with it. Written only when one has changed.
+   */
+  recordPacks() {
+    const all = Object.assign({}, this.context.workspaceState.get(PACK_RECORDS_KEY));
+    let changed = false;
+    for (const s of this.sessions) {
+      if (!s.agentSessionId) continue;
+      const key = s.kind + ':' + s.agentSessionId, pack = s.packWhenIdle || s.pack, told = s.packTold, was = all[key];
+      if (was && was.pack === pack && was.told === told) continue;
+      delete all[key]; all[key] = { pack, told }; changed = true;   // the last changed last
+    }
+    if (!changed) return;
+    const keys = Object.keys(all);
+    for (const k of keys.slice(0, keys.length - PACK_RECORDS_MAX)) delete all[k];
+    this.context.workspaceState.update(PACK_RECORDS_KEY, all);
+  }
+  /** The pack a chat was last on, as recordPacks kept it for its session: { pack, told }, or null with no record. */
+  packRecord(kind, id) {
+    const r = id ? (this.context.workspaceState.get(PACK_RECORDS_KEY) || {})[kind + ':' + id] : null;
+    return r && isPack(r.pack) ? { pack: r.pack, told: isPack(r.told) ? r.told : r.pack } : null;
+  }
 
   /** The Claude sessions of this window's open tabs, for the other windows' Open chat (note 111); written when they change. */
   publishOpen(again) {
@@ -6651,7 +6690,7 @@ class PerchView {
   async indexStatus(s) {
     if (!s) return;
     const say = (o) => { const f = this.surface(s); if (f && f.ready) f.webview.postMessage(Object.assign({ type: 'indexStatus', sid: s.id, at: Date.now() }, o)); };
-    const folders = this.searchFolders(s), base = { on: this.searchOn(), progress: null, folders };
+    const folders = this.searchFolders(s), base = { on: this.searchOn(), progress: null, folders, home: require('os').homedir() };   // home: the panel says ~ for it
     if (!folders.length) { say(Object.assign(base, { why: 'No folder is open in this window: nothing to search.' })); return; }
     if (!this.searchUsable) await this.probeSearch();
     base.usable = this.searchUsable;
@@ -6673,18 +6712,23 @@ class PerchView {
    *  `gateway` puts a Claude tab on the gateway (true) or on none of its own (false); `profile` on that profile ('' for
    *  none), and `wayWanted` on that way waiting for its profile, as a copy of a tab's session is; `dir` runs its agent in
    *  that folder rather than the window's; `after` is a tab id: the new tab goes right after it (its editor tab in its group); `note` opens its transcript with a line of perch's own;
-   *  `pack` starts it on that skill pack rather than the default, as a fork of a tab is, and no pick gives way in it (note 208) */
-  addSession(kind, { fill, location, resume, title, gateway, profile, wayWanted, dir, note, after, pack } = {}) {
+   *  `pack` starts it on that skill pack rather than the default, as a fork of a tab is, and no pick gives way in it (note 208);
+   *  `packTold` is what its conversation was last told of, with `pack`. A tab on a session with no `pack` given starts with the
+   *  pack the chat was last on, where its session has a record (packRecord), else with the default (note 116) */
+  addSession(kind, { fill, location, resume, title, gateway, profile, wayWanted, dir, note, after, pack, packTold } = {}) {
     if (kind !== 'claude' && kind !== 'codex') return null;
     if (kind === 'claude' && typeof profile !== 'string') ({ profile, wayWanted } = this.newTabProfile(gateway, resume));
     else if (kind === 'codex' && typeof profile !== 'string') ({ profile, wayWanted } = this.lastProfile('codex'));   // Codex's last used, else none
     const vendor = kind === 'claude' ? 'Claude' : 'Codex';
     // a machine where Codex's sandbox cannot start (codexNoSandbox): new Codex tabs run without one, and say so
     const mode = kind === 'codex' && this.codexUnsandboxedHere() ? 'danger-full-access' : undefined;
+    // a chat opened again after its tab closed: the pack it was last on, as its conversation was last told (note 116)
+    const kept = resume && !isPack(pack) ? this.packRecord(kind, resume) : null;
+    if (kept) ({ pack, told: packTold } = kept);
     // a pick from before the company file named a pack gives way to it now, once (note 116), in a chat that starts on the default
     const gaveWay = isPack(pack) ? '' : this.takeGiveWay();
     const s = new Session(this, resume
-      ? { kind, title: cleanTitle(title) || `${vendor} ${String(resume).slice(0, 8)}`, titled: true, resume, mode, location: location || this.where(), profile, wayWanted, dir, pack }
+      ? { kind, title: cleanTitle(title) || `${vendor} ${String(resume).slice(0, 8)}`, titled: true, resume, mode, location: location || this.where(), profile, wayWanted, dir, pack, packTold }
       : { kind, title: `${vendor} ${++this.counters[kind]}`, mode, location: location || this.where(), profile, wayWanted, dir, pack });
     const i = after ? this.sessions.findIndex((t) => t.id === after) : -1;
     if (i >= 0) this.sessions.splice(i + 1, 0, s); else this.sessions.push(s);
@@ -6723,6 +6767,7 @@ class PerchView {
   closeSession(id) {
     const i = this.sessions.findIndex((s) => s.id === id);
     if (i < 0) return;
+    this.recordPacks();   // its pack, kept past it: a tab restored from a build before the record has none until now
     if (this.lastClaude === id) this.lastClaude = null;
     const s = this.sessions[i];
     this.voice.closed(id);
@@ -7047,7 +7092,8 @@ class PerchView {
   /**
    * A copy of a past session, opened in a tab of its own: to take the conversation somewhere else without the original seeing
    * it. Claude Code's whole conversation is copied (sessionStore.forkSession); the new tab has the settings of the tab open
-   * on the original, if one is. Codex's SDK cannot fork, and that is said.
+   * on the original, if one is, and the skill pack of that tab, else the one the original was last on (note 116). Codex's
+   * SDK cannot fork, and that is said.
    */
   async forkPast(p) {
     let got;
@@ -7055,7 +7101,8 @@ class PerchView {
     catch (err) { vscode.window.showErrorMessage('Perch: ' + String((err && err.message) || err)); return; }
     if (!got || !got.id) return;
     const from = this.owner(p.kind, p.id);
-    const s = this.addSession(p.kind, { resume: got.id, title: got.title, profile: from ? from.profile : undefined, wayWanted: from ? from.wayWanted : undefined });
+    const kept = from ? { pack: from.pack, told: from.packTold } : this.packRecord(p.kind, p.id);   // as the copy's conversation was last told
+    const s = this.addSession(p.kind, { resume: got.id, title: got.title, profile: from ? from.profile : undefined, wayWanted: from ? from.wayWanted : undefined, pack: kept ? kept.pack : undefined, packTold: kept ? kept.told : undefined });
     if (s && from) { s.model = from.model; s.effort = from.effort; s.mode = from.mode; this.persist(); this.sendTabs(); }
     this.sendPast();
   }
@@ -7234,6 +7281,8 @@ class PerchView {
 function activate(context) {
   watchEditors(context);
   const perch = new PerchView(context);
+  // a skill pack picked before: the walkthrough's step is done (said now, before Agentic Works looks at its steps)
+  perch.sayPackChosen();
   // the AI activity bar icon: the company's mark (icons.ai), else the bird; a newer version patched as it lands, and a
   // reload offered when this window read the other one
   startBarIcon({ vscode, context, mark: (perch.companyIcons().ai || {}).light, log: (l) => perch.trace(l) });

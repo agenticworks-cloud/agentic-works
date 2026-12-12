@@ -7,7 +7,8 @@ is described below as built; where the build settled something the design left o
 what was the builder's. [pstack's model sheet](#models) was added afterwards, on `works7`. [tstack](#tstack), a
 fifth pack, was designed and built afterwards too, on `works7` (2026-12-07), merged locally into main in `4ccbf3d` and
 included in 1.1.38; the last commit with its plan is `7143ef33`
-(`git show 7143ef33:docs/superpowers/plans/2026-12-07-tstack.md`).
+(`git show 7143ef33:docs/superpowers/plans/2026-12-07-tstack.md`). A chat's pack [kept by its session](#kept), past
+its tab, was added on `works3` (2026-12-11), merged locally into main in `cb36577d` and included in 1.1.40.
 
 A user picks which **skill pack** a chat works with: tstack, pstack, Superpowers, Trivialpowers, or none (five
 choices, four packs and None). The first default is picked in the walkthrough; each chat keeps its own; a new chat
@@ -25,7 +26,7 @@ replaced by this note) and drops 106's choice per checkout. Where it sits in the
 | [The packs](#packs) | Which plugin is which, for Claude Code and for Codex |
 | [Installing](#install) | All installed by default; a missing one, dimmed, with Install |
 | [The walkthrough](#walkthrough) | The first default |
-| [A chat's pack](#chat) | Kept with the chat; a new chat takes the user's pick, else the company file's, else Trivialpowers |
+| [A chat's pack](#chat) | Kept with the chat, and by its session past its tab; a new chat takes the user's pick, else the company file's, else Trivialpowers |
 | [The pill and its card](#card) | |
 | [A switch in a chat](#switch) | From the next message, and the agent told |
 | [Codex](#codex) | |
@@ -77,6 +78,8 @@ replaced by this note) and drops 106's choice per checkout. Where it sits in the
 - Engineers get the release from the Marketplace before their company file names tstack, and the Get started page
   offers the step meanwhile. Whether a pick made before the company file names tstack gives way to tstack when the file
   arrives (recommended): "yes".
+- 2026-12-11: "it seems after restarting, each tab loses the agentic development skill pack that it was using, such
+  as tstack or trivialpowers? can we make them sticky?" ([Kept by its session](#kept)).
 
 <a id="why"></a>
 
@@ -143,7 +146,10 @@ As it was before the build:
   Sign in to GitHub to Choose your parts; with this step it has ten. The **Get started page** (`src/getStarted.js`),
   the first-start onboarding, mirrors it and carries the step too, after "Talk to Claude or Codex", with **Choose a
   skill pack** and **Not Now** (which leaves Trivialpowers the default and ticks the step, on the page and in the
-  walkthrough, whose step is done by `perch.skillPackChosen`). *(My call.)*
+  walkthrough, whose step is done by `perch.skillPackChosen`). *(My call.)* The Agents part sets
+  `perch.skillPackChosen` on any pick of the default pack, in the step's list or on a chat's card, and as a window
+  starts where a pick is stored (`sayPackChosen` in `extension.js`; Sean, 2026-12-12: a pack picked on a card had left
+  the step undone, and Get started opening at each start; note 101, *Talk stays done*).
 - **The installer** ([note 102](102-agentic-works-installer.md)) installed VS Code, Agentic Works, `gh`, Claude Code and
   Codex, and no plugin; it now installs the three packs' plugins ([Installing](#install)).
 
@@ -260,9 +266,11 @@ As it was before the build:
 
 ## A chat's pack
 
-- **Each chat keeps its pack** with the tab: a reloaded window, a reopened tab and a move between sidebar and editor
-  keep it. A chat reopened from Sessions starts with what Agentic Works last recorded for it; with no record, with
-  the default. *(Sean: "per session(or per transcript) you remember what the user was using")*
+- **Each chat keeps its pack** with the tab: a reloaded window, a restart of the extensions, a reopened tab and a move
+  between sidebar and editor keep it. It is kept by the chat's session too, past its tab: a chat opened again after
+  its tab closed (from Sessions, by its session id, or forked from the Sessions list) starts with the pack it was last
+  on ([Kept by its session](#kept)); with no record, with the default. *(Sean: "per session(or per transcript) you
+  remember what the user was using")*
 - **A tab that moves between Claude and Codex, or to another profile,** keeps its pack. Where the pack is not
   installed for the new agent or profile, the chat works without one, says so in a line, and its card offers
   **Install**; the default does not change; the agent is told as for a switch. *(My call.)* The line is the default's
@@ -276,6 +284,40 @@ As it was before the build:
   says so in a line ("pstack is your default and is not installed for Codex. This chat works without a skill pack."),
   and the card offers **Install**. The default stays as it was.
 - **`/clear`** keeps the chat's pack.
+
+<a id="kept"></a>
+
+### Kept by its session (2026-12-11)
+
+Asked 2026-12-11 ("can we make them sticky?"). What had happened, from Sean's window's saved state, its logs and the
+chats' transcripts:
+
+- **The restart into the first build that keeps packs** (a local build of main, numbered 1.1.37, 2026-12-10 10:15
+  PST). Tabs saved by the build before had no pack on record, so each took the default, tstack then, as this note says
+  for a tab from before packs. Their processes had been running Trivialpowers, which `~/.claude` turned on for every
+  chat. That happened once for each tab; six of them were switched back to Trivialpowers the next morning.
+- **A chat opened again after its tab closed** took the default: the pack was kept only in the tab's own record, which
+  goes when the tab closes. works6's chat, on Trivialpowers until 2026-12-07, came back on tstack when it was reopened
+  from Sessions on 2026-12-11.
+- **A restart itself keeps a tab's pack.** After the extensions restarted (2026-12-11 15:28 PST, 1.1.39), every tab's
+  record was unchanged, and a chat's new process was handed its pack.
+
+What is built:
+
+- **Each open chat's pack is recorded by its session** (`<kind>:<session id>`), with what its conversation was last
+  told of, whenever the tabs are saved and as a tab closes (`recordPacks`); a pick waiting for the turn to end counts.
+  A tab restored from a build before the record has one by the time it closes. The record stays when the tab closes.
+  It is kept in the window's workspace state (`perch.packBySession.v1`), and the 500 last changed are kept. *(My
+  call: the window's state, since Sessions lists this folder's chats; 500, under 50 KB.)*
+- **A tab opened on a session** with no pack given starts with the recorded pack (`packRecord`, in `addSession`): one
+  reopened from Sessions, and one opened by its session id (`showSession`: a PR's chat, and an item's). Its
+  conversation is as last told: a switch it had not been told of yet is told with its next message.
+- **A fork from the Sessions list** takes the pack of the tab open on the original, else the original's record, as ⑂
+  on an answer takes its tab's ([note 208](../../parts/agents/docs/notes/208-new-tabs-fork-and-copy.md)).
+  *(My call.)*
+- **No record** (a chat last used before this build, or in another window): the default, told nothing (call 9).
+
+Built on works3, merged locally into main in `cb36577d` and included in 1.1.40.
 
 <a id="card"></a>
 
@@ -999,7 +1041,8 @@ As built, all in the Agents part (`parts/agents/src`; the [README](../../parts/a
 - `claudeAgent.js` (`pluginSettings`) and `codexAgent.js` (`pluginOverride`, appended in `_client()`): hand a chat's
   choice to its process.
 - `extension.js`: the default (`defaultPack`, `setDefaultPack`, kept in the extension's global state under
-  `perch.skillPack.default`); a tab's `pack` and `packTold`, kept with its state; the switch (`setPack`, `switchPack`,
+  `perch.skillPack.default`); a tab's `pack` and `packTold`, kept with its state, and by its session past the tab
+  (`recordPacks`, `packRecord`, read by `addSession` and `forkPast`); the switch (`setPack`, `switchPack`,
   `packFailed`, `packCheck`, `packTell`, `packView`, `packLoadedSay`; a switch's restart asks `claudeStartHeld`, as
   send() does); what is installed (`installedFor`, `refreshInstalled`, `listFresh`, `packInstalled`, `packRun`); Install
   (`installPackFor`, `installPack`, `turnOffAfterInstall`); the walkthrough's list (`chooseSkillPack`, command
@@ -1218,6 +1261,9 @@ Settled while planning the build (2026-12-07), from the check in [What was tried
     and hooks (`mergeSettings` in `claudeAgent.js`), never in their place.
 53. **The company file's pack ids are a list of their own** in `company.js` (`SKILL_PACK_IDS`), held to `PACKS` by a
     test. The file's two copies, at the root and in the Agents part, cannot both reach `skillPacks.js`.
+54. **A chat's pack by its session** ([Kept by its session](#kept), 2026-12-11): in the window's workspace state, the
+    500 last changed, each with what its conversation was last told of. A fork from the Sessions list takes the
+    original's pack.
 
 <a id="builder"></a>
 
@@ -1230,7 +1276,9 @@ Settled while planning the build (2026-12-07), from the check in [What was tried
 - Restart, or switching the running process without one (106, What was tried, 7). *(Built: a restart, idle at
   once, busy when the turn and the messages queued behind it end.)*
 - Where the chat's pack and the default are kept, and their shape. *(Built: the pack and what the agent was last told
-  with the tab's kept state; the default in the extension's global state, `perch.skillPack.default`, on this machine.)*
+  with the tab's kept state, and by the chat's session in the window's state, `perch.packBySession.v1`
+  ([Kept by its session](#kept)); the default in the extension's global state, `perch.skillPack.default`, on this
+  machine.)*
 - How Codex is handed a per-process plugin setting. *(Built: a raw `--config` string, `codexOverride`; [Codex](#codex).)*
 - Words on the walkthrough list's rows. *(Built: [The walkthrough](#walkthrough).)*
 - The card closing a moment after the pointer leaves the pill. *(Built: a quarter of a second; [The pill and its
@@ -1273,6 +1321,8 @@ Settled while planning the build (2026-12-07), from the check in [What was tried
 | The deny, outranked | A setting stronger than the chat's (one an organization manages) may allow what the deny refuses. The rules still say not to use the `tdd` skill. |
 | A company default of none, in the give-way line | It reads "New chats now start with None, the pack your company picked, …". |
 | A tab from before the packs, restored while a pick waits to give way | It starts on the company's pack without the line; the next new chat says it. |
+| A chat with no record, reopened | A chat last used before the record was built (2026-12-11), or in another window, starts with the default, not the pack its process ran. Reading that from its transcript ("or per transcript") is not built. |
+| A Claude chat that moved to Codex | Its Claude session's record keeps the pack it had when it moved. A pick made on Codex reaches the Claude session's record only when the tab is back on that session. |
 | Two windows and the give-way | A second window can say the line again, in the moment before VS Code passes the cleared pick to it. |
 | An Install's trace from tstack's row | The output's trace says "skill pack tstack" while it installs pstack's plugin. |
 | The rules without pstack | Where the plugin list is not known and pstack's plugin is in fact missing, a tstack chat's process has the rules but no pstack. The line for what loaded then names a stronger setting ([The line for what loaded](#open), above). |
@@ -1326,3 +1376,16 @@ Settled while planning the build (2026-12-07), from the check in [What was tried
     chat names, a pipe, the colon, more spellings of an import, and the command's name. The same reviewer's re-check
     of it found the chat's line wrong where a profile's link fails, an HTML block left open still taking the line, and
     two places where this note said more than the code and tests do. The third commit fixes those.
+- [Kept by its session](#kept), on works3 (2026-12-11):
+  - Before the fix, read from Sean's window, read-only: the tabs' saved records before and after the Dec 10 restart,
+    the extension host's logs, and the packs each chat's transcript shows its processes loaded. After his restart of
+    the extensions, the process of a Trivialpowers chat was seen handed Trivialpowers.
+  - `parts/agents/test/host.test.js` ("a chat's pack kept with its session, past its tab"): a tstack chat, its tab
+    closed and the window reloaded with Trivialpowers the default, is handed tstack when reopened from Sessions and
+    told nothing; opened by its id and forked from the list, the same; a chat switched and closed before its next
+    message is told of the switch; a session with no record gets the default; one record more than 500 lets the oldest
+    go; a tab saved by the build before, restored and closed at once, keeps its pack. It failed before the fix (handed
+    the default), and its last case before the record was written as a tab closes.
+  - Mutation checks, each of which made it fail: the fork not given the original's pack; the record's told-of pack
+    left out; no limit of 500.
+  - The Agents part's `npm run -s test:offline`, and the root's tests.

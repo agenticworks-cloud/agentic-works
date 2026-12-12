@@ -915,7 +915,8 @@ ${glyphCss}
     if (p.wasBusy && !busy) settleDock(p);
     p.wasBusy = busy;
     const bg = (t && Array.isArray(t.background)) ? t.background : [];
-    p.work.hidden = !busy && !bg.length;
+    const compacting = !!(t && t.compacting);   // Claude compacts its context, in a turn or between turns: since when
+    p.work.hidden = !busy && !bg.length && !compacting;
     p.work.title = bg.length ? bg.map((x) => x.description + (x.since ? ' · ' + span(Date.now() - x.since) : '')).join('\\n') : '';
     // the tab's topic (src/topic.js), a few words on what the session is about, while a turn runs, asking included. While
     // the user types in its box (editTopic), the box is left as it is, wherever it is, and the words before it on this
@@ -927,15 +928,22 @@ ${glyphCss}
     else { p.topic.textContent = topic; p.topic.title = topicTip(topic); p.topic.hidden = !topic; }
     placeTopic(p, !busy && t && typeof t.topic === 'string' ? t.topic : '');   // between turns, at the transcript's end
     if (ed) keepBox(ed, keep);
-    if (!busy && bg.length) {     // between turns, what runs on in the background (Claude Code's tasks): quieter than a turn
+    if (!busy && (bg.length || compacting)) {     // between turns, what runs on in the background (Claude Code's tasks, its compacting): quieter than a turn
       p.doing = ''; p.asking = 0; p.subs.hidden = true;
       p.work.className = 'work bg';
-      p.what.textContent = 'In the background: ' + (bg.length > 1 ? bg.length + ' tasks' : bg[0].description || 'a task');
-      const oldest = Math.min(...bg.map((x) => x.since || Date.now()));
-      p.took.textContent = span(Date.now() - oldest); p.took.title = '';
+      // Claude Code compacting a tab left idle is said first, the tasks counted beside it (Sean, 2026-12-11)
+      if (compacting) {
+        p.what.textContent = 'Compacting…';
+        p.took.textContent = span(Date.now() - t.compacting) + (bg.length ? ' · ' + bg.length + ' in the background' : '');
+      } else {
+        p.what.textContent = 'In the background: ' + (bg.length > 1 ? bg.length + ' tasks' : bg[0].description || 'a task');
+        p.took.textContent = span(Date.now() - Math.min(...bg.map((x) => x.since || Date.now())));
+      }
+      p.took.title = '';
     } else if (busy) {
       p.work.className = 'work' + (p.asking ? ' ask' : '');
-      if (!still) p.what.textContent = p.asking ? 'Waiting for your answer' : (p.doing || 'Working') + '…';
+      // compacting in a turn is said in place of what it does, which goes on once it is done (Sean, 2026-12-11)
+      if (!still) p.what.textContent = p.asking ? 'Waiting for your answer' : compacting ? 'Compacting…' : (p.doing || 'Working') + '…';
       p.took.textContent = t.busySince ? span(Date.now() - t.busySince) : '';
       if (t.queued) p.took.textContent += (p.took.textContent ? ' · ' : '') + t.queued + ' queued';
       if (bg.length) p.took.textContent += (p.took.textContent ? ' · ' : '') + bg.length + ' in the background';
@@ -1261,7 +1269,11 @@ ${glyphCss}
         const back = el('button', 'back', f.back ? 'Back to ' + f.back : 'Back'); back.title = f.back ? 'Drop this copy\\'s own setting: it follows ' + f.back + ' again' : 'Drop this copy\\'s own setting';
         back.addEventListener('click', () => { back.disabled = true; vscode.postMessage({ type: 'searchBack', sid: p.sid, root: f.root, kind: f.kind }); });
         sw.append(back);
-      } else if (f.from === 'workspace' || f.from === 'main') sw.append(el('span', 'dim', ' from ' + (f.place || '')));
+      } else if (f.from === 'workspace' || f.from === 'main') {
+        // what the place is, and the home folder as ~ (Sean, 2026-12-11: "from /home/sahn" read as if home were indexed)
+        const pl = f.place || '', h = u.home, at = h && (pl === h || pl.startsWith(h + '/')) ? '~' + pl.slice(h.length) : pl;
+        sw.append(el('span', 'dim', (f.from === 'main' ? ' from main checkout ' : ' from workspace ') + at));
+      }
       tr.append(name, sw, el('td', 'n', num(f.files)), el('td', 'n', num(f.sections)), el('td', 'n', u.meaning ? num(f.vectors) : '—'), el('td', null, indexSearch(u, f)), el('td', null, indexState(u, f)));
       table.append(tr);
     }

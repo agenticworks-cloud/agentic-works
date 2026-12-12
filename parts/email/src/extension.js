@@ -244,13 +244,14 @@ function activate(context, deps = {}) {
     const lastChecked = checked ? checked.lastChecked : null;
     const ready = shown === 'ready';
     const records = ready && store ? rowsOf(store.emails()) : [];
-    // Needs you emptied under him (he cleared the last mail, or a check did): move to the Inbox with a one-shot flash,
-    // so he never lands on an empty list and notices the move. Only a non-empty→empty drop moves; a Needs you empty from
-    // the start keeps its place (its link is disabled instead). The Inbox must be read for the move; else it waits.
-    if (!leavingNeeds && ready && sel.key === NEEDS.key && !records.length && prevNeedsCount > 0
+    // Needs you with nothing in it lands on the Inbox instead of an empty list: whenever a check has worked and
+    // nothing needs him, move there (Sean, 2026-12-11). A live non-empty→empty drop (he cleared the last mail, or a
+    // check did) fades the Inbox in once so he notices the move; a Needs you empty from the first check lands
+    // quietly. Either way it waits until a check has worked and the Inbox can be read; else it holds its place.
+    if (!leavingNeeds && ready && sel.key === NEEDS.key && !records.length && lastChecked != null
         && nodeFor({ key: 'inbox', tab: 'focused', name: '' })) {
-      prevNeedsCount = 0; flashInbox = true; leavingNeeds = true;
-      select({ key: 'inbox', tab: 'focused', name: '' });   // its own refresh sends the Inbox state, carrying the flash
+      flashInbox = prevNeedsCount > 0; prevNeedsCount = 0; leavingNeeds = true;
+      select({ key: 'inbox', tab: 'focused', name: '' });   // its own refresh sends the Inbox state; flash only on a drop
       leavingNeeds = false;
       return;
     }

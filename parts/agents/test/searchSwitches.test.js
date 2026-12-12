@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
-const { copyOf, workspaceView, copyView, indexLine } = require('../src/searchViews');
+const { copyOf, workspaceView, copyView, indexLine, indexRow } = require('../src/searchViews');
 const { switchOf, createSearchSwitches, SWITCHES_FILE } = require('../src/searchSwitches');
 
 const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'search-switches.json'), 'utf8'));
@@ -69,6 +69,16 @@ try {
   assert.strictEqual(indexLine(row({ queued: 12, paused: 'disk' }), false), 'Index: 10 files · keywords ready · 12th in the queue · paused: under 2 GiB free');
   assert.strictEqual(indexLine(row({ queued: 2, paused: 'user' }), false), 'Index: 10 files · keywords ready · 2nd in the queue · paused from the status bar');
   assert.strictEqual(indexLine(row({ paused: 'user' }), false), 'Index: 10 files · keywords ready', 'paused with nothing waiting: not said');
+  // the index's row, the footer panel's columns (Sean, 2026-12-11: "can we have sections and vectors, etc, on the main window tab?")
+  assert.deepStrictEqual(indexRow(row({ files: 2233, sections: 41870, vectors: 41870 }), true), { files: 2233, sections: 41870, vectors: 41870, search: 'meaning', state: 'up to date' });
+  assert.deepStrictEqual(indexRow(row({ vectors: 50 }), true), { files: 10, sections: 100, vectors: 50, search: 'keywords', state: 'vectors 50 of 100' });
+  assert.deepStrictEqual(indexRow(row({ vectors: 50 }), false), { files: 10, sections: 100, vectors: null, search: 'keywords', state: 'up to date' });
+  const state = (o, m = true) => indexRow(row(o), m).state;
+  assert.deepStrictEqual([state({ on: false }), state({ off: true }), state({ failed: true }), state({ updating: true }), state({ embedding: true })],
+    ['off', 'off: .codebaseignore is *', 'set aside: it stopped the indexer twice', 'indexing files', 'making vectors']);
+  assert.deepStrictEqual([state({ built: false }), state({ built: false, queued: 2 }), state({ vectors: 100, queued: 3 }), state({ vectors: 0, queued: 1, paused: 'battery' }), state({ vectors: 0, queued: 1, paused: 'user' }), state({ vectors: 100, paused: 'user' })],
+    ['not built yet', 'not built yet, 2nd in the queue', '3rd in the queue', 'paused: on battery', 'paused from the status bar', 'up to date']);
+  assert.strictEqual(indexRow(row({ on: false }), true).search, '—');
   assert.strictEqual(indexLine(row({ queued: 21 }), false), 'Index: 10 files · keywords ready · 21st in the queue');
   console.log('searchSwitches.test: ok');
 } finally {

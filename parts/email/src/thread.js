@@ -38,7 +38,7 @@ const CHAT_TRIES = 12;   // looks for the Agents part's command, after the first
 const LOCK_TRIES = 5;
 const LOCK_APART_MS = 20;
 const blockFor = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const NEW_TAB_TITLE = 'Email';   // until the thread has been read and has a subject
+const TAB_TITLE = 'Email';   // one tab per kind, so the tab's label names the kind; the page's header shows the subject
 const isHttps = (url) => typeof url === 'string' && /^https:\/\//i.test(url);
 const nameOf = (r) => (r && r.emailAddress && (r.emailAddress.name || r.emailAddress.address)) || '';
 const namesOf = (list) => (Array.isArray(list) ? list : []).map(nameOf).filter(Boolean);
@@ -135,7 +135,7 @@ class Threads {
     const tab = this.tabs.get(conversationId);
     if (tab) { tab.panel.reveal(); if (!preserveFocus) this._closeOthers(conversationId); return tab; }
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, NEW_TAB_TITLE, where,
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, TAB_TITLE, where,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: this._roots() });
     const attached = this._attach(panel, conversationId);
     if (!preserveFocus) this._closeOthers(conversationId);
@@ -228,6 +228,7 @@ class Threads {
       active: panel.active, toFront: panel.active,   // brought to the front, and its copy not yet made current.email
     };
     this.tabs.set(id, tab);
+    panel.title = TAB_TITLE;   // restore brings the panel back with its last label (a subject, from before this): reset it
     if (this.saved) this.saved.opened(id, { conversationId: id }, panel.title);
     panel.webview.options = { enableScripts: true, localResourceRoots: this._roots() };
     panel.webview.html = this._html(panel.webview);
@@ -839,8 +840,7 @@ class Threads {
           ...(MARKS[m.folder] ? { mark: MARKS[m.folder] } : {}),
         })),
       };
-      if (tab.panel.title !== subject) tab.panel.title = subject;
-      if (this.saved) this.saved.retitled(tab.id, subject);
+      // the tab's label stays the kind (TAB_TITLE, set at attach); the subject rides tab.view to the page's header
       this._post(tab, tab.view);
     } catch (e) {
       if (stale()) return;

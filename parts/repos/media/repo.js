@@ -291,6 +291,20 @@
     : switches.notRunningHtml(b.label, b.home === true, b.of, true));
 
   /**
+   * The copy's index with Build again: the footer panel's columns when the Agents part gives its row (Sean, 2026-12-11:
+   * "can we have sections and vectors, etc, on the main window tab?"), else its line, as an older Agents part sends.
+   */
+  function indexHtml(ix) {
+    const again = button('data-act="build"', 'Build again');
+    const r = ix && ix.row;
+    if (!r || typeof r !== 'object') return `<div class="searchrow"><span>${esc(ix && ix.text)}</span> ${again}</div>`;
+    const n = (x) => (typeof x === 'number' ? x.toLocaleString('en-US') : '—');
+    const cols = [['files', n(r.files)], ['sections', n(r.sections)], ['with vectors', n(r.vectors)], ['search', esc(r.search)], ['state', esc(r.state)]];
+    return `<div class="searchrow"><table><tr>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr>`
+      + `<tr>${cols.map(([, c], i) => `<td${i < 3 ? ' class="n"' : ''}>${c}</td>`).join('')}</tr></table> ${again}</div>`;
+  }
+
+  /**
    * A copy's Search view (note 206): its switch with where the value comes from, the index line with Build again, and
    * what .codebaseignore leaves out. The Agents part not answering draws what Permissions does, with Retry.
    */
@@ -306,7 +320,7 @@
     return '<div class="switches search">'
       + (v.machine === false ? '<p class="dim">Codebase search is off on this machine: these settings are kept until it is on.</p>' : '')
       + `<div class="searchrow"><span>Search this copy</span><button type="button" class="sw ${v.value === true ? 'on' : 'off'}" role="switch" data-act="searchSet" aria-checked="${v.value === true ? 'true' : 'false'}" aria-label="Search this copy"><span class="knob"></span></button> ${where}</div>`
-      + `<div class="searchrow"><span>${esc(v.index && v.index.text)}</span> ${button('data-act="build"', 'Build again')}</div>`
+      + indexHtml(v.index)
       + `<div class="searchrow"><span>Left out by .codebaseignore: ${left}</span> ${button('data-act="ignore"', ig.exists === true ? 'Open' : 'Create')}</div></div>`;
   }
 

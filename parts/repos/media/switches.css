@@ -42,3 +42,8 @@
 /* the codebase search section of a workspace's tab */
 .switches.search h2 { font-size: 1.1em; font-weight: 600; margin: 22px 0 8px; }
 .switches .searchrow { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+/* a copy's index, the footer panel's columns (Sean, 2026-12-11) */
+.switches.search table { border-collapse: collapse; }
+.switches.search th { text-align: left; font-weight: normal; color: var(--vscode-descriptionForeground); padding: 0 14px 2px 0; }
+.switches.search td { padding: 0 14px 0 0; white-space: nowrap; }
+.switches.search th:nth-child(-n+3), .switches.search td.n { text-align: right; font-variant-numeric: tabular-nums; }

@@ -597,9 +597,10 @@ test('open twice focuses one tab', async () => {
   assert.strictEqual(ui.panels.length, 1);
   assert.strictEqual(panel.revealed, 1);
   assert.strictEqual(panel.viewType, 'chirp.conversation');
-  assert.strictEqual(panel.title, 'Design Team Chat');
+  assert.strictEqual(panel.title, 'Teams', 'one tab per kind: the tab is labelled by its kind, not the chat');
   const init = panel.webview.posted.find((x) => x.type === 'init');
-  assert.deepStrictEqual(init.ref, { kind: 'chat', id: PLAT, name: 'Design Team Chat' }, 'the name rides along, for a title after reload');
+  assert.strictEqual(init.title, 'Design Team Chat', 'the page header still names the chat');
+  assert.deepStrictEqual(init.ref, { kind: 'chat', id: PLAT, name: 'Design Team Chat' }, 'the name rides along, for the header before the list loads');
   const msgs = panel.webview.posted.find((x) => x.type === 'messages');
   assert.deepStrictEqual(msgs.messages.map((x) => [x.id, x.mine, x.from]), [['m1', true, 'Sean Ahn'], ['m2', false, 'Ben Carter']]);
   panel.dispose(); h.api.dispose();
@@ -760,7 +761,7 @@ test('tabs come back after off/on', async () => {
   for (const p of ui.panels.filter((q) => !q.disposed)) p.webview._receive({ type: 'ready' });
   await settle(60);
   assert.deepStrictEqual(openRefs(), [PLAT, OTHER], 'the same two, at once and once');
-  assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed).map((p) => p.title), ['Design Team Chat', 'Ops Chat']);
+  assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed).map((p) => p.title), ['Teams', 'Teams'], 'both labelled by kind');
   h2.api.dispose();
 });
 
@@ -830,20 +831,20 @@ test('off at startup: a tab Agentic Works closed comes back when chirp starts', 
 });
 
 // After a reload VS Code brings a tab back only as it is shown: one behind another sits in the tab groups with no page
-test('a reload with a tab not yet shown: no second tab, even after its title changed', async () => {
+test('a reload with a tab not yet shown: no second tab', async () => {
   ui.focused = true; ui.panels.length = 0; ui.resetTabs();
   const ws = memento();
   const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 });
-  // restored before the chat list loads: titled 'Teams chat' at first, then the chat's name
+  // one tab per kind: the tab is labelled 'Teams' whether or not the chat list has loaded (the page's header names the chat)
   const first = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
   await ui.serializer.deserializeWebviewPanel(first, { ref: { kind: 'chat', id: PLAT } });
-  assert.strictEqual(first.title, 'Teams chat');
+  assert.strictEqual(first.title, 'Teams');
   ui.resolveSidebar(); first.webview._receive({ type: 'ready' }); await settle();
-  assert.strictEqual(first.title, 'Design Team Chat');
+  assert.strictEqual(first.title, 'Teams');
   ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes
 
   ui.panels.length = 0;
-  const waiting = ui.openTab({ label: 'Design Team Chat', viewType: 'chirp.conversation' });
+  const waiting = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
   const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar();
   await settle(60);
   assert.strictEqual(ui.panels.length, 0, 'its tab is there, waiting to be shown');
@@ -1019,7 +1020,7 @@ test('channel tab title and mirror path', async () => {
   view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: CHAN } });
   const panel = ui.panels.at(-1);
   panel.webview._receive({ type: 'ready' }); await settle();
-  assert.strictEqual(panel.title, 'Product Team › chirp-test');
+  assert.strictEqual(panel.title, 'Teams', 'a channel tab is labelled by its kind too');
   const init = panel.webview.posted.find((x) => x.type === 'init');
   assert.deepStrictEqual([init.kind, init.ref.teamId, init.ref.id], ['channel', TEAM, CHAN]);
   const msgs = panel.webview.posted.find((x) => x.type === 'messages');
@@ -1914,8 +1915,8 @@ test('someone added to the chat shows up in the open tab: title, header and @ li
   const upd = panel.webview.posted.filter((x) => x.type === 'header').at(-1);
   assert.ok(upd, 'the tab is told');
   assert.deepStrictEqual(upd.people.map((p) => p.name), ['Ben Carter', 'Mia Torres']);
-  assert.strictEqual(upd.title, 'Ben, Mia');
-  assert.strictEqual(panel.title, 'Ben, Mia');
+  assert.strictEqual(upd.title, 'Ben, Mia', 'the page header follows the rename');
+  assert.strictEqual(panel.title, 'Teams', 'but the tab label stays the kind');
   const n = panel.webview.posted.filter((x) => x.type === 'header').length;
   await h.api.conversations.poll('chat:' + PLAT);
   assert.strictEqual(panel.webview.posted.filter((x) => x.type === 'header').length, n, 'nothing new, nothing sent');
@@ -2354,7 +2355,7 @@ test('finding people and starting a chat opens its tab', async () => {
   await ui.commands['chirp.startChat']('u1', 'Nora Lane'); await settle();
   assert.deepStrictEqual(w.started.members.map((m) => m['user@odata.bind']), ["https://graph.microsoft.com/v1.0/users('me')", "https://graph.microsoft.com/v1.0/users('u1')"]);
   const panel = ui.panels.at(-1);
-  assert.strictEqual(panel.title, 'Nora Lane');
+  assert.strictEqual(panel.title, 'Teams', 'a chat opened from People is labelled by kind too');
   panel.webview._receive({ type: 'ready' }); await settle();
   assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').ref.id, '19:me_u1@unq.gbl.spaces');
 });

@@ -165,7 +165,7 @@ class Conversations {
     const tab = this.tabs.get(key);
     if (tab) { tab.panel.reveal(); if (!preserveFocus) this.closeOthers(key); if (tab.loaded) this.onOpened(key); return tab; }
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, this.titleFor(ref), where, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: this.roots() });
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, this.tabLabel(ref), where, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: this.roots() });
     const made = this.attach(panel, ref);
     made.picked = !preserveFocus;
     if (!preserveFocus) this.closeOthers(key);
@@ -186,11 +186,14 @@ class Conversations {
     const chat = this.getChat(ref.id);
     return chat ? Object.assign({}, ref, { name: model.chatName(chat, this.meId()) }) : ref;
   }
+  /** The conversation's own name, shown in the page's header (and used for the mirror file and Open-chat). */
   titleFor(ref) {
     const r = this.named(ref);
     if (r.kind === 'channel') return r.team && r.name ? `${r.team} › ${r.name}` : 'Teams channel';
     return r.name || 'Teams chat';
   }
+  /** The VS Code tab's label. One tab per kind, so it names the kind, not this chat (the page's header names the chat). */
+  tabLabel() { return 'Teams'; }
 
   attach(panel, ref) {
     const key = keyOf(ref);
@@ -203,7 +206,7 @@ class Conversations {
       // it, or made it active before its first load finished, so that load is in front whatever focus the window reports
       wasActive: !!panel.active, picked: false };
     this.tabs.set(key, tab);
-    panel.title = this.titleFor(tab.ref);
+    panel.title = this.tabLabel(tab.ref);
     if (this.saved) this.saved.opened(key, tab.ref, panel.title);
     // the Activity Bar's two people, in each kind of theme's colour (a tab's icon isn't recoloured for the theme)
     panel.iconPath = { light: vscode.Uri.joinPath(this.extensionUri, 'media', 'teams-tab-light.svg'),
@@ -398,7 +401,7 @@ class Conversations {
     const r = tab.ref = this.named(tab.ref);
     if (r.kind === 'channel') return { kind: 'channel', id: r.id, teamId: r.teamId, team: r.team || '', name: r.name || '' };
     const chat = this.getChat(r.id);
-    return { kind: 'chat', id: r.id, name: r.name || tab.panel.title, members: chat ? (chat.members || []).map((x) => x.displayName).filter(Boolean) : [] };
+    return { kind: 'chat', id: r.id, name: r.name || this.titleFor(tab.ref), members: chat ? (chat.members || []).map((x) => x.displayName).filter(Boolean) : [] };
   }
 
   /** A page of the newest messages (or channel posts), oldest first, and the link to older ones. Deleted ones are kept,
@@ -429,9 +432,9 @@ class Conversations {
     tab.next = next;
     const conv = this.conv(tab);
     const chat = await this.checkChat(tab);
-    this.setTitle(tab, this.titleFor(tab.ref));
+    this.setTitle(tab, this.tabLabel(tab.ref));
     tab.header = this.headerOf(tab, conv, me.id);
-    tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: tab.panel.title, members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), chat, people: this.people(tab, me.id), emoji: this.emojiPrefs() });
+    tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: this.titleFor(tab.ref), members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), chat, people: this.people(tab, me.id), emoji: this.emojiPrefs() });
     tab.panel.webview.postMessage({ type: 'messages', reset: true, more: !!next, messages: tab.messages.map((x) => this.view(tab, x, me.id)) });
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile (signing out): nothing is written
     const file = this.mirror.write(conv, tab.messages);
@@ -485,11 +488,11 @@ class Conversations {
     if (h === tab.header) return;
     tab.header = h;
     const v = JSON.parse(h);
-    this.setTitle(tab, v.title);
+    this.setTitle(tab, this.tabLabel(tab.ref));   // the tab's label stays the kind; v.title (the new name) rides the header below
     tab.panel.webview.postMessage(Object.assign({ type: 'header' }, v));
   }
 
-  /** The tab's title, kept with it in the saved list: a tab restored after a reload is known by it (savedTabs.js). */
+  /** The tab's label, kept with it in the saved list: a tab restored after a reload is known by it (savedTabs.js). */
   setTitle(tab, title) {
     tab.panel.title = title;
     if (this.saved) this.saved.retitled(tab.key, title);

@@ -545,6 +545,11 @@ switch per workspace and one per copy decide what is indexed, the way Permission
     drops the copy's own value, as in Permissions.
   - The index line gives the copy's state as `codebase_status` does: keywords ready, meaning a percentage, its place
     in the queue, off or failed.
+    Changed on 2026-12-11: the line is a table with the footer panel's columns, files, sections, with vectors, search
+    (meaning or keywords) and state (up to date, vectors made so far, its place in the queue, paused and why, being
+    built, off, set aside), **Build again** beside it *(Sean: "can we have sections and vectors, etc, on the main window
+    tab?")*. The Agents part sends the row (`searchViews.indexRow`) beside the line; a page given only the line, by an
+    older Agents part, draws the line. Built on `works6`, merged locally into main in `a4f80969` and included in 1.1.40.
   - **Build again** checks the copy now, ahead of the queue, as a search does.
   - **Left out** names the copy's `.codebaseignore` and how many patterns it has. **Open** opens it; with none, the
     button reads **Create** and makes an empty one, as note 106 designed it.
@@ -928,6 +933,10 @@ marked)*
   outlasts a restart; while it holds, as on battery, a search still checks its own copy.
 - **The footer's panel** lists the copies of the tab's folder, then the window's folders, each with its switch and where
   its value comes from, or "this copy" and Back. Its head switch is the machine's, and its title says so.
+  Changed on 2026-12-11: where the value comes from says what that place is, "from workspace ~" or "from main checkout
+  ~/git/x", with the home folder as `~` *(Sean asked whether the tab's folder "from /home/sahn" was right: it was, the
+  value of the `~` workspace that holds the folder, but it read as if the home folder were indexed, which it never is)*.
+  Built on `works6`, merged locally into main in `a4f80969` and included in 1.1.40.
 - **The Repos part.** A workspace's tab gains a Codebase search section after its permissions: one switch, "Search the
   repositories in {label}", and a line on what it covers. A repo's tab gains Search, after PRs, Commits and
   Permissions, as drawn under Switches, above. With search off on the machine both say so, and their switches still

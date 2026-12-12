@@ -73,7 +73,7 @@ const counting = (id, conv = 'conv-1') => ({
 async function ready(panel) { panel.webview._receive({ type: 'ready' }); await settle(); }
 const lastThread = (panel) => [...panel.webview.posted].reverse().find((m) => m.type === 'thread');
 
-test('one tab per thread, titled with the subject without its prefixes; a second open shows it', async () => {
+test('one tab per thread, labelled by kind; the header subject drops its prefixes; a second open shows it', async () => {
   const w = make();
   w.mail.threads['conv-1'] = [msg('m1', { subject: 'Nightly job failed' }), msg('m2', { subject: ' RE:  re: Fwd: FW:Nightly job failed' })];
   w.threads.open('conv-1');
@@ -84,7 +84,8 @@ test('one tab per thread, titled with the subject without its prefixes; a second
   assert.strictEqual(panel.options.retainContextWhenHidden, true);
   assert.deepStrictEqual(panel.options.localResourceRoots.map((u) => u.fsPath), [path.join(__dirname, '..', 'media')]);
   await ready(panel);
-  assert.strictEqual(panel.title, 'Nightly job failed');
+  assert.strictEqual(panel.title, 'Email', 'one tab per kind: the tab is labelled by its kind, not the subject');
+  assert.strictEqual(lastThread(panel).subject, 'Nightly job failed', 'the header subject drops RE:/FW:/Fwd:');
   w.threads.open('conv-1');
   assert.strictEqual(w.panels().length, 1);
   assert.strictEqual(panel.revealed, 1);
@@ -246,7 +247,7 @@ test('a restored tab reads its thread again', async () => {
   await ready(panel);
   assert.strictEqual(w.mail.calls, 1);
   assert.strictEqual(lastThread(panel).messages.length, 1);
-  assert.strictEqual(panel.title, 'Nightly job failed');
+  assert.strictEqual(panel.title, 'Email', 'restore resets the label (VS Code brought it back with its old subject) to the kind');
   // a tab with no memory, or for a thread that is open already, is closed
   const blank = vscode.window.createWebviewPanel('pigeon.thread', 'x', 1, {});
   w.threads.restore(blank, undefined);
@@ -276,9 +277,9 @@ test('the thread is read again after each check while its tab is open', async ()
   w.mail.threads['conv-1'] = [msg('m1'), msg('m2', { subject: 'RE: Nightly job failed again', uniqueBody: { content: 'Again.' } })];
   await w.threads.refresh();
   assert.strictEqual(lastThread(panel).messages.length, 2);
-  assert.strictEqual(lastThread(panel).subject, 'Nightly job failed again');
-  assert.strictEqual(panel.title, 'Nightly job failed again');
-  assert.strictEqual(w.saved.entries()[0].title, 'Nightly job failed again');
+  assert.strictEqual(lastThread(panel).subject, 'Nightly job failed again', 'the header subject follows the thread');
+  assert.strictEqual(panel.title, 'Email', 'the tab label stays the kind');
+  assert.strictEqual(w.saved.entries()[0].title, 'Email');
   // a closed tab is not read
   panel.dispose();
   const calls = w.mail.calls;
@@ -297,7 +298,7 @@ test("a read that fails on a tab's first open says so, and the next check reads 
   w.mail.fail = null;
   await w.threads.refresh();
   assert.strictEqual(lastThread(panel).messages.length, 1);
-  assert.strictEqual(panel.title, 'Nightly job failed');
+  assert.strictEqual(panel.title, 'Email');
 });
 
 test("with nobody signed in yet, a tab, a restored one too, waits without saying it couldn't read, and reads once signed in",
@@ -328,7 +329,7 @@ test('a failed re-read keeps what the tab shows, and logs', async () => {
   w.mail.fail = Object.assign(new Error('Graph said no'), { name: 'GraphError', status: 500 });
   await w.threads.refresh();
   assert.strictEqual(panel.webview.posted.length, shown, 'nothing new is posted');
-  assert.strictEqual(panel.title, 'Nightly job failed');
+  assert.strictEqual(panel.title, 'Email');
   assert.ok(w.logs.some((l) => l.includes('Graph said no')));
   // the page asking again (it reloaded) gets what was read before
   await ready(panel);
@@ -341,7 +342,7 @@ test('a read begun under an earlier sign-in changes nothing when it ends after a
   w.threads.open('conv-1');
   const panel = w.panels()[0];
   await ready(panel);
-  assert.strictEqual(panel.title, 'Nightly job failed');
+  assert.strictEqual(panel.title, 'Email');
   const posted = panel.webview.posted.length;
   // the old account's read is held open; another account signs in; then the old read ends
   let release;
@@ -355,8 +356,8 @@ test('a read begun under an earlier sign-in changes nothing when it ends after a
   release();
   await reading;
   assert.strictEqual(panel.webview.posted.length, posted, 'nothing posted');
-  assert.strictEqual(panel.title, 'Nightly job failed', 'no retitle');
-  assert.strictEqual(w.saved.entries()[0].title, 'Nightly job failed');
+  assert.strictEqual(panel.title, 'Email', 'no retitle: the label is always the kind');
+  assert.strictEqual(w.saved.entries()[0].title, 'Email');
   // a failure of the old read is not shown either
   w.signIn = old;
   old.mail.thread = async () => { await held; throw new Error('old failure'); };

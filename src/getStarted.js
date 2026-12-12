@@ -203,13 +203,16 @@ class GetStarted {
   // The Agents part's word that the gateway refuses the saved key (src/signInActions.js)
   refusal() { return this.signIn.refusal(); }
 
-  // A refused key undoes the gateway's two steps and the record that the talk step's tab opened, so that a working key
-  // takes the user through them again, the tab opening by itself as for someone new (Sean, 2026-11-27)
+  // A refused key undoes the Connect step and the record that the talk step's tab opened, so that a working key takes the
+  // user through Connect again, and someone who has not talked to the gateway yet gets the tab opening by itself as for
+  // someone new (Sean, 2026-11-27). Talk stays done once done: it is there to help people on board, and whether the
+  // gateway answers now is the Connections page's to show (Sean, 2026-12-12: "if we lose connection to the gateway or not
+  // should not un-check it")
   forgetGatewaySteps() {
     if (!this.refusal()) return;
     const done = this.done();
-    if (done.claude || done.agents) {
-      delete done.claude; delete done.agents;
+    if (done.claude) {
+      delete done.claude;
       Promise.resolve(this.store.update(DONE_KEY, done)).catch((err) => this.log(`Get started: could not record a step: ${errorMessage(err)}`));
     }
     if (this.store.get(AUTO_TAB_KEY)) {
@@ -218,7 +221,7 @@ class GetStarted {
     Object.assign(this.autoTab, { settled: false, tries: 0 });
   }
 
-  // Every step whose signal is true is recorded done; done is cleared only for the gateway's steps, by a refused key
+  // Every step whose signal is true is recorded done; done is cleared only for Connect's gateway step, by a refused key
   noteDone() {
     this.forgetGatewaySteps();
     const s = this.signals();

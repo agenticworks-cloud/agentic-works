@@ -9,9 +9,12 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row { padding: 3px 12px 3px 20px; cursor: pointer; color: var(--vscode-descriptionForeground); line-height: 1.35; }
 .row:hover { background: var(--vscode-list-hoverBackground); }
 .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-/* a chat with a face: the face beside both lines, the size of the mail list's (Sean, 2026-12-11) */
+/* a row with a face: the face beside its lines, the size of the mail list's (Sean, 2026-12-11) */
 .row.face { display: flex; gap: 8px; }
 .row .avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; margin-top: 2px; }
+/* a chat's row has one line, the name, since its message went (Sean, 2026-12-11): the name centered on the face */
+.row.chat.face { align-items: center; }
+.row.chat .avatar { margin-top: 0; }
 .row .body { flex: 1; min-width: 0; }
 .row .line { display: flex; align-items: baseline; gap: 4px; }
 .row .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-foreground); }

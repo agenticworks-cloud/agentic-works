@@ -163,8 +163,8 @@
     if (r.unread && r.unreadCount != null) line.append(el('span', 'count', String(r.unreadCount)));
     const body = el('div', 'body');
     body.append(line);
-    if (r.preview) body.append(preview(r.preview));
-    // the face beside both lines, name and message, as in the mail list (Sean, 2026-12-11)
+    // no last-message preview in the chat list: just the pic and the name (Sean, 2026-12-11).
+    // the whole last message is still on r.title for hover, and the Needs-you rows keep theirs.
     if (r.faceSrc) { const img = el('img', 'avatar'); img.setAttribute('alt', ''); img.setAttribute('src', r.faceSrc); row.append(img); row.classList.add('face'); }
     row.append(body);
     return row;

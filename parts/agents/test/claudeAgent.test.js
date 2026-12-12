@@ -793,6 +793,44 @@ const refusals = (async () => {
     assert.strictEqual(mergeSettings(base, undefined), base);
     assert.deepStrictEqual(base.permissions.deny, ['Bash(rm:*)'], 'the arguments are not changed');
   }
+  // ---- compacting (Sean, 2026-12-11: "when context is compacted on claude, atm, above the composer, it shows working...
+  // is it possible to say compacting...?"). Claude Code (2.1.321) says "compacting" as it starts and again every 30 seconds
+  // while it goes on; as it ends, a status that names no mode, "failed" and why when it failed. A status naming the mode it
+  // changed to says nothing of compacting. The tab is told once as it starts and once as it ends; a failure is said with
+  // Claude Code's reason, unless the user stopped it
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const P = ClaudeAgent.prototype;
+    const status = (s, more) => Object.assign({ type: 'system', subtype: 'status', status: s, session_id: 's' }, more);
+    const boundary = { type: 'system', subtype: 'compact_boundary', session_id: 's', compact_metadata: { trigger: 'auto', pre_tokens: 180000 } };
+    const told = (events) => events.filter((e) => e.kind === 'compacting' || (e.kind === 'status' && /compact/.test(e.text))).map((e) => (e.kind === 'compacting' ? e.on : e.text));
+    // message by message
+    const out = [], a = { sessionId: 's', waiting: [], emit: (e) => out.push(e), _taken: P._taken };
+    const say = (m) => { P._onMessage.call(a, m); return told(out.splice(0)); };
+    assert.deepStrictEqual(say(status('compacting')), [true], 'it starts');
+    assert.deepStrictEqual(say(status('compacting')), [], 'said again 30 seconds on: nothing new');
+    assert.deepStrictEqual(say(status(null, { permissionMode: 'plan' })), [], 'a change of mode meanwhile does not end it');
+    assert.strictEqual(a.reportedMode, 'plan', 'and its mode is still read');
+    assert.deepStrictEqual(say(status(null, { compact_result: 'success' })), [false], 'it ends');
+    assert.deepStrictEqual(say(boundary), ['context compacted'], 'and is said as before');
+    assert.deepStrictEqual([say(status('compacting')), say(boundary)], [[true], [false, 'context compacted']], 'the boundary ends it too');
+    assert.deepStrictEqual([say(status('compacting')), say(status(null))], [[true], [false]], 'skipped: ended, nothing said');
+    assert.deepStrictEqual([say(status('compacting')), say(status('requesting'))], [[true], [false]], 'a request of the conversation\'s own: over');
+    assert.deepStrictEqual([say(status('requesting')), say(status(null, { permissionMode: 'default' }))], [[], []], 'no compacting: nothing');
+    const why = 'Conversation too long. Press esc twice to go up a few messages and try again.';
+    assert.deepStrictEqual([say(status('compacting')), say(status(null, { compact_result: 'failed', compact_error: why }))], [[true], [false, 'context not compacted: ' + why]], 'failed: why, in Claude Code\'s words');
+    assert.deepStrictEqual(say(status(null, { compact_result: 'failed' })), ['context not compacted'], 'failed, with no reason given');
+    for (const stopped of ['aborted', 'API Error: Request was aborted.', 'Compaction canceled.']) assert.deepStrictEqual(say(status(null, { compact_result: 'failed', compact_error: stopped })), [], 'the user stopped it: nothing to add');
+    // the process ends while it compacts: ended with it
+    const run = async (messages) => {
+      const events = [], sdk = { query: () => (async function* () { for (const m of messages) yield m; })() };
+      const agent = new ClaudeAgent({ cwd: '/w', executable: '/nonexistent/perch-test/claude', emit: (e) => events.push(e), askPermission: async () => ({ decision: 'deny' }), sdk });
+      await agent.done;
+      return told(events);
+    };
+    assert.deepStrictEqual(await run([status('compacting')]), [true, false], 'the process ended mid-way');
+    assert.deepStrictEqual(await run([status('compacting'), status(null, { compact_result: 'success' })]), [true, false], 'ended once, not again as the process ends');
+  }
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });

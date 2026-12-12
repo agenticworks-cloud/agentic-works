@@ -998,7 +998,10 @@ test('a company gateway: talking to it is ticked by the gateway answering, not b
   await s.extension.deactivate();
 });
 
-test('a refused key: both gateway steps and the tab record cleared, the reason shown; a working key opens the tab again', async () => {
+// Talk is onboarding, not the connection's state, which the Connections page shows: once done it stays done, whatever the
+// gateway says later (Sean, 2026-12-12: "this one specifically is just to help people on-board. so, if we lose connection
+// to the gateway or not should not un-check it")
+test('a refused key: Connect and the tab record cleared, the reason shown, Talk kept; a working key ticks Connect again', async () => {
   const s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { github: true, claude: true, agents: true },
     'agenticWorks.getStarted.autoTabOpened': true });
   const f = fakePerch(s);
@@ -1007,21 +1010,37 @@ test('a refused key: both gateway steps and the tab record cleared, the reason s
   await s.run('setContext', 'perch.gatewayRefused', 'Key is blocked');
   await settle();
   st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.filter((x) => x.done).map((x) => x.id), ['github'], 'Connect and Talk are not done any more');
+  assert.deepStrictEqual(st.steps.filter((x) => x.done).map((x) => x.id), ['github', 'agents'], 'Connect is not done any more; Talk still is');
   assert.deepStrictEqual(st.claude.refused, { reason: 'Key is blocked' }, 'the step says why');
-  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'the tab may open again');
-  assert.deepStrictEqual(s.store.get('agenticWorks.getStarted.done'), { github: true }, 'and that is kept');
+  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'the tab record cleared');
+  assert.deepStrictEqual(s.store.get('agenticWorks.getStarted.done'), { github: true, agents: true }, 'and that is kept');
   assert.deepStrictEqual(f.calls, [], 'no tab on a refused key');
-  // a new key the gateway takes: ready, the step done again, and the tab opens with Hello typed in
+  // a new key the gateway takes: ready, Connect done again; no tab, as Talk is done (someone who has talked to it)
   await s.run('setContext', 'perch.gatewayRefused', false);
   await s.run('setContext', 'perch.gatewayReady', true);
-  await until(() => s.store.get('agenticWorks.getStarted.autoTabOpened'));
-  assert.deepStrictEqual(f.calls, ['sessionCount', 'openGatewayTab']);
+  await settle();
   st = await s.stateOf();
-  assert.deepStrictEqual([st.claude.refused, (await s.step('claude')).done], [null, true]);
+  assert.deepStrictEqual([st.claude.refused, (await s.step('claude')).done, (await s.step('agents')).done, f.calls], [null, true, true, []]);
   // refused with no reason given
   await s.run('setContext', 'perch.gatewayRefused', true);
   assert.deepStrictEqual((await s.stateOf()).claude.refused, { reason: '' });
+  await s.extension.deactivate();
+});
+
+test('a refused key before Talk was done: a working key opens the tab with Hello typed in, as for someone new', async () => {
+  const s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { github: true, claude: true },
+    'agenticWorks.getStarted.autoTabOpened': true });
+  const f = fakePerch(s);
+  await s.run('setContext', 'perch.gatewayRefused', 'Key is blocked');
+  await settle();
+  assert.deepStrictEqual([s.store.get('agenticWorks.getStarted.done'), s.store.get('agenticWorks.getStarted.autoTabOpened')], [{ github: true }, undefined]);
+  await s.run('setContext', 'perch.gatewayRefused', false);
+  await s.run('setContext', 'perch.gatewayReady', true);
+  await settle();
+  assert.strictEqual(f.calls[0], 'sessionCount', 'the tab is on its way within a settle: the no-tab check above is not too early');
+  await until(() => s.store.get('agenticWorks.getStarted.autoTabOpened'));
+  assert.deepStrictEqual([f.calls, f.args[0]], [['sessionCount', 'openGatewayTab'], [{ fill: 'Hello' }]]);
+  assert.strictEqual((await s.step('claude')).done, true);
   await s.extension.deactivate();
 });
 

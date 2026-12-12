@@ -23,7 +23,10 @@ has no photo.
   - the **Teams chat list** — each row's person (or group). Changed on 2026-12-11: the photo stands beside both the
     name and the message line, 28px, the size and place of the email list's *(Sean: "mail's user pic is over 2 lines,
     can we do the same to chat's user pics?")*. Built on works6, merged locally into main in `afc916c9` and
-    included in 1.1.39;
+    included in 1.1.39. Since works4 (merged locally into main in `5133a28c` and included in 1.1.40) a chat's row has
+    no message line, only the photo and the name *(Sean: "on teams chat sidebar, can we not show the last message?
+    just show the pic and name.")*; the last message is the row's tooltip. The photo stays 28px, and the name is
+    centered on it (`9cf34b3d`, found at the merge: at the photo's top it sat 8px above its middle);
   - a **Teams conversation** — each message's sender.
 - Photos come from the user's **own Microsoft Graph sign-in** — the Email part's Graph client and the Teams part's
   Graph client, both of which already exist — via `/users/{id}/photo/$value` (and `/me/photo/$value` for the

@@ -413,13 +413,15 @@ test('an open thread tab is read again after each check, and his addresses are a
   await settle();
   const shown = () => panel.webview.posted.filter((m) => m.type === 'thread');
   assert.strictEqual(shown().length, 1);
-  assert.strictEqual(panel.title, 'Budget');
+  assert.strictEqual(shown().at(-1).subject, 'Budget', 'the header subject');
+  assert.strictEqual(panel.title, 'Email', 'the tab is labelled by its kind');
   graph.thread = [threadMessage('t1', 'Budget'), threadMessage('t2', 'RE: Budget plan')];
   w.clock.t += 2 * MIN;
   await w.timers.fire();
   assert.strictEqual(shown().length, 2);
   assert.deepStrictEqual(shown()[1].messages.map((m) => m.id), ['t1', 't2']);
-  assert.strictEqual(panel.title, 'Budget plan');
+  assert.strictEqual(shown().at(-1).subject, 'Budget plan', 'the header subject follows the newest message');
+  assert.strictEqual(panel.title, 'Email', 'the tab label does not');
   assert.strictEqual(graph.urls.filter((u) => u.startsWith(GRAPH + '/me?')).length, 1, 'his addresses were asked once');
   w.stop();
 });
@@ -531,13 +533,13 @@ test('clearing the last Needs-you mail moves to the Inbox, once, with a flash so
   w.stop();
 });
 
-test('a Needs you empty from the start keeps its place; the move is only for emptying under him', async () => {
+test('a Needs you empty from the start lands on the Inbox, quietly (no flash)', async () => {
   const graph = fakeGraph();
-  graph.folders = [mailFolder('inbox', 'Inbox')];   // the Inbox is read, so a move would have somewhere to go
+  graph.folders = [mailFolder('inbox', 'Inbox')];   // the Inbox is read, so the move has somewhere to go
   const w = boot({ offered: true, graph });   // no inbound mail: Needs you is empty from the first check
   await settle();
-  assert.deepStrictEqual([w.page().pick.kind, w.page().needs.count], ['needsYou', 0], 'still on Needs you, not bounced');
-  assert.deepStrictEqual(w.notes(), ['Nothing needs you.']);
+  assert.deepStrictEqual([w.page().pick.key, w.page().needs.count], ['inbox', 0], 'landed on the Inbox, not an empty Needs you');
+  assert.ok(!w.posted().some((m) => m.flash === 'inbox'), 'the from-start landing is quiet: no fade flash');
   w.stop();
 });
 
@@ -791,7 +793,8 @@ test('after a lost sign-in the same account signing in reads the open tabs at on
   w.world.signedIn = true; w.made.changed('signedIn');
   await settle();
   assert.strictEqual(shown().length, 2);
-  assert.strictEqual(panel.title, 'Budget later');
+  assert.strictEqual(shown().at(-1).subject, 'Budget later', 'the header subject');
+  assert.strictEqual(panel.title, 'Email');
   w.stop();
 });
 
@@ -1170,6 +1173,7 @@ const IN_VIEW = { location: { viewId: 'pigeon.list' } };   // VS Code's progress
 
 test("after a check, the page lists his folders, Outlook's first, and has the three quick links", async () => {
   const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
   graph.folders = [mailFolder('projects', 'Projects'), mailFolder('junkemail', 'Junk Email'),
     mailFolder('inbox', 'Inbox'), mailFolder('alerts', 'Alerts'), mailFolder('deleteditems', 'Deleted Items'),
     mailFolder('sentitems', 'Sent Items'), mailFolder('archive', 'Archive'), mailFolder('drafts', 'Drafts')];
@@ -1185,6 +1189,7 @@ test("after a check, the page lists his folders, Outlook's first, and has the th
 
 test('the folders are read only while the view is on screen, and at once when it comes back', async () => {
   const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
   graph.folders = [mailFolder('inbox', 'Inbox')];
   const w = boot({ offered: true, graph });
   w.view._setVisible(false);   // the window opens on another sidebar
@@ -1214,6 +1219,7 @@ test("picking a folder shows its threads, one folder open at a time; a row opens
   const draftLink = 'https://outlook.office365.com/owa/?ItemID=AAkALg%2BAAA%2FEWg0%3D&exvsurl=1'
     + '&viewmodel=ReadMessageItem';
   const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('drafts', 'Drafts')];
   graph.folderMessages = {
     'folder-inbox': [
@@ -1263,6 +1269,7 @@ test("picking a folder shows its threads, one folder open at a time; a row opens
 
 test('Search opens the box with the last words; the results show; Close Search returns to the folder picked before it', async () => {
   const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('drafts', 'Drafts')];
   graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')], 'folder-drafts': [inFolder('drafts', 'd1')] };
   graph.found = [inFolder('inbox', 's1', { subject: 'Budget review' })];
@@ -1325,6 +1332,7 @@ test('Search does nothing while the checks are stopped', async () => {
 
 test('Sign Out forgets the folders and the search; a lost sign-in forgets nothing', async () => {
   const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him, so it returns to Needs you, not the empty→Inbox landing
   graph.folders = [mailFolder('inbox', 'Inbox')];
   graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')] };
   graph.found = [inFolder('inbox', 's1')];
@@ -1353,6 +1361,7 @@ test('Sign Out forgets the folders and the search; a lost sign-in forgets nothin
 
 test("a sign-in as another account, or another window's Sign Out, forgets the folders and the search too", async () => {
   const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him, so it returns to Needs you, not the empty→Inbox landing
   graph.folders = [mailFolder('inbox', 'Inbox')];
   graph.found = [inFolder('inbox', 's1')];
   const w = boot({ offered: true, graph });
@@ -1369,6 +1378,7 @@ test("a sign-in as another account, or another window's Sign Out, forgets the fo
 
   const { one, two, graph: twos, hear } = await twoWindowsOneAccount();
   twos.folders = [mailFolder('inbox', 'Inbox')];
+  twos.messages = [inbound('nu')];   // one mail needs him, so two stays on Needs you, not the empty→Inbox landing
   await two.commands['pigeon.refresh']();
   await settle();
   await search(two, 'budget');
@@ -1382,6 +1392,7 @@ test("a sign-in as another account, or another window's Sign Out, forgets the fo
 
 test('Check Now reads the open folder again, and only the one picked', async () => {
   const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('sentitems', 'Sent Items')];
   graph.folderMessages = {
     'folder-inbox': [inFolder('inbox', 'i1')], 'folder-sentitems': [inFolder('sentitems', 's1')],
@@ -1405,6 +1416,7 @@ test('Check Now reads the open folder again, and only the one picked', async () 
 test("the Inbox shows its Focused emails and a Focused/Other toggle; Other is read when picked, tried again, and left alone once left",
   async () => {
     const graph = fakeGraph();
+    graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
     graph.folders = [mailFolder('inbox', 'Inbox')];
     const from = (name, address) => ({ from: { emailAddress: { name, address } } });
     // an alert, sorted into Other, `n` + 1 minutes old

@@ -29,18 +29,17 @@ test('renders unread bold with count', () => {
   assert.deepStrictEqual(rows.map((r) => r.classList.contains('unread')), [true, false, true]);
   assert.strictEqual(rows[0].querySelector('.count').textContent, '3');
   assert.strictEqual(rows[2].querySelector('.count'), null);
-  assert.strictEqual(rows[0].querySelector('.preview').textContent, 'X: hi');
+  assert.strictEqual(rows[0].querySelector('.preview'), null, 'chat rows show no last message, just the pic and name');
   assert.ok(/\.row\.unread[^{]*\{[^}]*font-weight:\s*(bold|[6-9]00)/.test(CSS), 'unread rows are bold');
 });
 
-test("mention row pulses and marks Sean's name", () => {
+test('mention row pulses', () => {
   const p = page();
   p.send(state({ chats: [row({ name: 'Launch Review', unread: true, mention: true, preview: 'Theo: Sam Ortiz Sean Ahn v1 PR here' })] }));
   const r = p.d.querySelector('.chats .row');
   assert.ok(r.classList.contains('mention'));
   assert.strictEqual(r.querySelector('.at').textContent, '@');
-  assert.strictEqual(r.querySelector('.preview mark').textContent, 'Sean Ahn');
-  assert.strictEqual(r.querySelector('.preview').textContent, 'Theo: Sam Ortiz Sean Ahn v1 PR here');
+  assert.strictEqual(r.querySelector('.preview'), null, 'still no last message on a chat row, even a mention');
   assert.ok(/\.row\.mention[^{]*\{[^}]*animation:\s*pulse 2\.4s ease-in-out infinite/.test(CSS));
   assert.ok(/@keyframes pulse[\s\S]*opacity:\s*0?\.33/.test(CSS));
 });
@@ -444,16 +443,20 @@ test('the chat in front in the editor is highlighted', () => {
   assert.strictEqual(selectedId(p), 'c', 'a file in front leaves the last chat highlighted');
 });
 
-test('a chat row with a faceSrc draws a round avatar beside both its lines; one without draws none', () => {
+test('a chat row with a faceSrc draws a round avatar beside its name, centered on it; one without draws none', () => {
   const p = page();
   p.send(state({ chats: [row({ id: 'a', name: 'Ted <b>Tran</b>', faceSrc: 'vscode-resource://x/a.p.svg?v=1' }), row({ id: 'b', name: 'Group' })] }));
   const rows = [...p.d.querySelectorAll('.chats .row')];
   const img = rows[0].querySelector(':scope > img.avatar');
   assert.ok(img, 'avatar beside the lines, not in the name line');
   assert.strictEqual(img.nextElementSibling.className, 'body');
-  assert.ok(img.nextElementSibling.querySelector('.line') && img.nextElementSibling.querySelector('.preview'), 'name and message beside it');
+  assert.ok(img.nextElementSibling.querySelector('.line'), 'the name line beside the avatar');
+  assert.strictEqual(img.nextElementSibling.querySelector('.preview'), null, 'and no last-message line');
   assert.ok(/\.row\.face\s*\{[^}]*display:\s*flex/.test(CSS), 'side by side');
-  assert.ok(/\.row \.avatar[^{]*\{[^}]*height:\s*28px/.test(CSS), 'two lines tall');
+  assert.ok(/\.row \.avatar[^{]*\{[^}]*height:\s*28px/.test(CSS), "the mail list's size");
+  // one line now: the name centered on the face, not at its top (Needs you's two-line rows keep the top)
+  assert.ok(/\.row\.chat\.face\s*\{[^}]*align-items:\s*center/.test(CSS), 'the name centered on the face');
+  assert.ok(/\.row\.chat \.avatar\s*\{[^}]*margin-top:\s*0/.test(CSS), "and the face without the two-line rows' nudge");
   assert.strictEqual(img.getAttribute('src'), 'vscode-resource://x/a.p.svg?v=1');
   assert.strictEqual(img.getAttribute('alt'), '');
   assert.strictEqual(rows[1].querySelector('img.avatar'), null);

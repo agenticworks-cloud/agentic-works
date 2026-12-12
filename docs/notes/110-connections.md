@@ -531,12 +531,13 @@ Paths start at the repo's root.
   only, hidden from the palette.
 - **No step is unticked when a service drops.** `agenticWorks.getStarted.done` only grows (getStarted.js:208-216),
   though the parts clear their `…signedIn` keys on sign-out (note [101](101-agentic-works.md), lines 249-253).
-  - The one exception is `perch.gatewayRefused`: it unticks Connect and Talk, and shows "<gateway> refused your saved
+  - The one exception is `perch.gatewayRefused`: it unticks Connect, and shows "<gateway> refused your saved
     key… Get a key to replace it." (getStarted.js:241-261; getStartedPage.js:379-381). The page then opens again at
-    the next start (extension.js:482-489; when exactly is inferred).
+    the next start (extension.js:482-489; when exactly is inferred). It unticked Talk too until 2026-12-12; Talk
+    stays ticked now, being there to help people on board (note 101, *Talk stays done*).
   - A gateway that can't be reached counts as ready (note 101, lines 1517-1518).
   - Tests in test/getStarted.test.js: "a step ticks from its part's context key, and stays ticked"; "a refused key:
-    both gateway steps…".
+    Connect and the tab record cleared…"; "a refused key before Talk was done…".
 - **Freshness:** the page's state is read again only when a page is created: the tools are checked again, and gh's
   logins read again (getStarted.js:144-150). Bringing an open page to the front does neither (getStarted.js:129-132).
 - **GitHub's step** (src/githubSignIn.js; gh keeps the token): a failure leaves its reason on the step, or in a

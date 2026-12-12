@@ -296,8 +296,11 @@ start (*What there is today*).
 
 ### The thread tab
 
-One tab per thread *(Sean)*, titled with the subject without the `RE:`, `FW:` or `Fwd:` in front, in any case and
-however many there are *(my call)*.
+One tab per thread *(Sean)*. One such tab is open at a time (a dirty draft keeps a second alive): so the tab's label
+is the kind, **Email**, not this thread *(Sean, 2026-12-12: "the tab title as, for example, teams instead of [the chat's
+name]" — the same call for Teams' conversation tab, labelled **Teams**)*. The subject, without the `RE:`, `FW:` or
+`Fwd:` in front, in any case and however many there are *(my call)*, shows in the thread's own header, where the tab's
+label used to carry it. Built on `tab-titles-by-kind`, merged locally into main in `df060c3c` and included in 1.1.40.
 
 - **The messages** *(Sean)*, each with its sender, time, To and CC, and body. Oldest at the top and newest at the
   bottom, scrolled to the bottom, as the Teams tab is *(my call)*. They come from every folder but Drafts, so his own
@@ -1797,10 +1800,14 @@ included in 1.1.39.
   none (he clears the last, or a check finds none left), the pick becomes the Inbox, Focused, and the list fades in
   once, in about a third of a second, so he sees the move *(the effect, my call, in the build)*. Under reduced motion
   it moves without the fade.
-- **Empty from the start, it stays** *(my call, in the build)*: a window whose first check finds nothing keeps Needs
-  you as the pick, with "Nothing needs you.", and only its link is off. Sean's words name this case too ("when needs
-  you is empty"), so it is his to keep or change.
-- **No Inbox yet, no move** *(found at the merge)*: if the folder list couldn't be read when Needs you empties, there
-  is no Inbox to move to. The move is dropped, not made once the list is read, and he stays on the empty Needs you.
+- **Empty from the start, to the Inbox too** *(Sean: "needs you is empty. then, i thought we wanted to move to inbox
+  and show what's in inbox.")*: a window whose first check finds nothing lands on the Inbox, Focused, once the Inbox
+  can be read, quietly: the fade is only for a move under him. Until a check has worked it stays on Needs you, which
+  says "Checking…". It used to keep Needs you, with "Nothing needs you." *(my call in the build, his to change)*.
+  Built on works4 (`26be923d`, 2026-12-12), merged locally into main in `5133a28c` and included in 1.1.40.
+- **No Inbox yet, the move waits**: if the folder list can't be read when Needs you empties, he stays on the empty
+  Needs you until it is read, then moves to the Inbox, quietly. Until works4 the move was dropped *(found at the merge
+  of `7db48f3d`)*; at works4's merge the same probe moved him once the list was read.
 
-**Still to check, live:** the fade on a real clear, and the greyed link.
+**Still to check, live:** the fade on a real clear, the greyed link, and the Inbox at a first open with nothing
+needing him.
