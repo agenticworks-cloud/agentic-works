@@ -137,7 +137,7 @@ test('users batches 100 and never asks twice for an id', async () => {
   const { cf, calls } = mk([reply, reply]);
   const m = await cf.users(ids);
   assert.strictEqual(calls.length, 2); assert.strictEqual(calls[0].p, '/api/v2/users-bulk'); assert.strictEqual(calls[0].b.accountIds.length, 100); assert.strictEqual(calls[1].b.accountIds.length, 50);
-  assert.deepStrictEqual(m.get('acc-149'), { accountId: 'acc-149', displayName: 'N acc-149' });
+  assert.deepStrictEqual(m.get('acc-149'), { accountId: 'acc-149', displayName: 'N acc-149', accountType: undefined, avatar: null });
   await cf.users(['acc-1', 'acc-2']); assert.strictEqual(calls.length, 2, 'cached');
   assert.strictEqual(calls[0].o.read, true);
   const { cf: c2, calls: k2 } = mk([reply]); await c2.users(['a', 'a', 'b']); assert.deepStrictEqual(k2[0].b.accountIds, ['a', 'b']);
@@ -145,10 +145,10 @@ test('users batches 100 and never asks twice for an id', async () => {
 test('search maps page and comment hits; a comment hit takes the container id', async () => {
   const { cf, calls } = mk([fx('conf-search-mentions')]);
   const r = await cf.search('mention = "acc-me"', { limit: 10, start: 5 });
-  assert.deepStrictEqual(calls[0], { m: 'GET', p: '/rest/api/search', q: { cql: 'mention = "acc-me"', limit: 10, start: 5, expand: 'content.version,content.space,content.container' } });
+  assert.deepStrictEqual(calls[0], { m: 'GET', p: '/rest/api/search', q: { cql: 'mention = "acc-me"', limit: 10, start: 5, expand: 'content.version,content.space,content.container,content.history' } });
   assert.strictEqual(r.total, 7);
   assert.deepStrictEqual(r.items[0], { id: '1001', type: 'page', title: 'Demo Home', spaceKey: 'DEMO', pageId: '1001', lastModified: '2026-11-05T10:00:00.000Z',
-    by: { accountId: 'acc-bo', displayName: 'Bo Sample' }, webUrl: 'https://example.atlassian.net/wiki/spaces/DEMO/pages/1001/Demo+Home' });
+    by: { accountId: 'acc-bo', displayName: 'Bo Sample' }, creatorId: null, webUrl: 'https://example.atlassian.net/wiki/spaces/DEMO/pages/1001/Demo+Home' });
   assert.strictEqual(r.items[1].type, 'comment'); assert.strictEqual(r.items[1].id, '5001'); assert.strictEqual(r.items[1].pageId, '1010');
   await mk([{ results: [] }]).cf.search('x');
   const d = mk([{ results: [] }]); await d.cf.search('x'); assert.strictEqual(d.calls[0].q.limit, 25); assert.strictEqual(d.calls[0].q.start, 0);
@@ -157,4 +157,32 @@ test('probe asks for one space and throws what http throws', async () => {
   const { cf, calls } = mk([{ results: [] }]);
   assert.strictEqual(await cf.probe(), true); assert.deepStrictEqual(calls[0], { m: 'GET', p: '/api/v2/spaces', q: { limit: 1 } });
   await assert.rejects(mk([() => { throw new JiraError(403, []); }]).cf.probe(), { status: 403 });
+});
+
+test('pageComments flattens footer and inline with replies', async () => {
+  const c = (id, who, at) => ({ id, version: { authorId: who, createdAt: at }, body: { atlas_doc_format: { value: JSON.stringify({ type: 'doc', id }) } } });
+  const { cf, calls } = mk([
+    { results: [c('f1', 'u1', 't1')] }, { results: [c('f1r', 'u2', 't2')] },
+    { results: [c('i1', 'u3', 't3'), c('i2', 'u1', 't4')] }, { results: [] }, { results: [c('i2r', 'u2', 't5')] }]);
+  const r = await cf.pageComments('1010');
+  assert.deepStrictEqual(r.map((x) => x.id), ['f1', 'f1r', 'i1', 'i2', 'i2r']);
+  assert.deepStrictEqual(r[1], { id: 'f1r', authorId: 'u2', createdAt: 't2', adf: { type: 'doc', id: 'f1r' } });
+  assert.strictEqual(calls[1].p, '/api/v2/footer-comments/f1/children'); assert.strictEqual(calls[4].p, '/api/v2/inline-comments/i2/children');
+});
+test('pageComments reads more than the newest 50', async () => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: 'c' + i, version: { authorId: 'u', createdAt: 't' + String(i).padStart(2, '0') } }));
+  const { cf } = mk([{ results: many }, ...many.map(() => ({ results: [] })), { results: [] }]);
+  assert.strictEqual((await cf.pageComments('1')).length, 60);
+});
+test('users keeps accountType and an absolute avatar', async () => {
+  const { cf } = mk([{ results: [{ accountId: 'a', displayName: 'Ana Lima', accountType: 'atlassian', profilePicture: { path: '/wiki/aa-avatar/a' } }, { accountId: 'b', displayName: 'Bot', accountType: 'app' }] }]);
+  const m = await cf.users(['a', 'b']);
+  assert.deepStrictEqual(m.get('a'), { accountId: 'a', displayName: 'Ana Lima', accountType: 'atlassian', avatar: 'https://example.atlassian.net/wiki/aa-avatar/a' });
+  assert.strictEqual(m.get('b').avatar, null);
+});
+test('search items carry creatorId when history is expanded', async () => {
+  const { cf, calls } = mk([{ results: [{ content: { id: '1', type: 'page', title: 'T', history: { createdBy: { accountId: 'u9' } } } }, { content: { id: '2', type: 'page', title: 'U' } }] }]);
+  const r = await cf.search('x');
+  assert.ok(calls[0].q.expand.includes('content.history'));
+  assert.deepStrictEqual(r.items.map((i) => i.creatorId), ['u9', null]);
 });

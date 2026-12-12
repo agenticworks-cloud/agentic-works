@@ -1649,11 +1649,14 @@ assert.strictEqual($('#menu'), null, 'a menu does not outlive its tab');
 assert(shown($('#empty')), 'empty state is visible with no tabs'); assert.strictEqual($('#input').disabled, true);
 assert(!shown($('#meter')), 'with no tab there is no agent to report on');
 assert.deepStrictEqual([$('#composer').className, $('#t-model .m').textContent, $('#t-mode').textContent], ['off', '', '']);
-assert.deepStrictEqual($$('#empty button').map((x) => x.textContent), ['＋ New tab ▾'], 'one button: the list has the kinds (note 208)');
-assert(!/No tab open here/.test($('#empty').textContent), 'the button says it: no line above it');
-assert.deepStrictEqual([$$('#empty .k').length, $('#e-new').getAttribute('aria-haspopup')], [0, 'menu']);
-assert(/#e-new \{[^}]*border: none; background: none; color: var\(--vscode-textLink-foreground\)/.test(css), 'a link, not a button\'s box (Sean, 2026-12-10)');
-$('#e-new').click(); assert.deepStrictEqual(menuItems().map((i) => i.label), NEW_ROWS, 'it opens the list, under it');
+// no New tab link: the + in the view's title bar opens the list (Sean, 2026-12-12: "why can't we just have a + icon next
+// to the connection icon on the title?"), the host asking the page as the editor tab's + does
+assert.deepStrictEqual([$$('#empty button').length, $('#e-new'), /#e-new|\.empty \.btns/.test(css)], [0, null, false], 'nothing above the sessions');
+assert(!/No tab open here/.test($('#empty').textContent));
+// little space above the sessions (Sean, 2026-12-12: "there's huge space before the New tab link and after, vertically, can we compact?")
+{ const rule = (sel) => (css.match(new RegExp('\\n\\s*' + sel.replace(/[#.]/g, '\\$&') + ' \\{([^}]*)\\}')) || [])[1] || '';
+  assert.deepStrictEqual([/padding: 6px 16px/.test(rule('.empty')), /margin-top: 0/.test(rule('#past'))], [true, true], 'the empty sidebar compact'); }
+host({ type: 'openNewTab' }); assert.deepStrictEqual(menuItems().map((i) => i.label), NEW_ROWS, 'the title bar\'s +: the list, at the top right');
 pickItem('claude (personal)'); assert.deepStrictEqual(out.pop(), { type: 'new', kind: 'claude', profile: 'p-1' });
 // the sidebar with no tab: the past sessions of this folder under the two buttons, to search and open
 assert.strictEqual($$('#past .row').length, 0, 'none until the host sends them');
@@ -1780,8 +1783,8 @@ assert.deepStrictEqual([d.body.classList.contains('bare'), shownAs('#tabs'), sho
 // two new tab buttons, can we remo[v]e it")
 {
   const px = (sel, prop) => { const v = window.getComputedStyle($(sel))[prop]; assert.ok(/^\d+(\.\d+)?px$|^0$/.test(v), `${sel} ${prop}: ${v}`); return parseFloat(v); };
-  const above = [px('#empty', 'paddingTop'), px('#empty .btns', 'marginTop')];
-  assert.ok(above[0] + above[1] <= 4, `the space above the buttons: ${above.join(' + ')} px`);
+  const above = [px('#empty', 'paddingTop'), px('#past', 'marginTop')];
+  assert.ok(above[0] + above[1] <= 4, `the space above the sessions: ${above.join(' + ')} px`);
 }
 // its search box has the focus as the explorer is switched to (Sean, 2026-12-05: "for sessions and teams explorers, the
 // search entry, can we give it focus when the tab is select and switched to?")
@@ -1803,8 +1806,6 @@ assert.deepStrictEqual([d.body.classList.contains('bare'), shownAs('#tabs'), sho
   assert.strictEqual(d.activeElement, d.body, 'on a page that hasn\'t the focus (the user is in an editor), the lists coming take none');
   focused(true); lists();
   assert.strictEqual(d.activeElement, find(), 'the lists drawn on a page with the focus and nothing in it holding it (a view just opened): the search');
-  $('#e-new').focus(); lists();
-  assert.strictEqual(d.activeElement, $('#e-new'), 'a button above the lists holding the focus keeps it as they come again');
   find().value = ''; find().dispatchEvent(new window.Event('input'));
   $('#past .refresh').focus(); gains();
   assert.strictEqual(d.activeElement, $('#past .refresh'), 'a button holding the focus keeps it');

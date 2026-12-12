@@ -30,6 +30,12 @@ test('manifest', () => {
   assert.strictEqual(props['jira.confluence.enabled'].description, 'Show the Jira | Confluence switch and check Confluence for mentions.');
   assert.strictEqual(p.contributes.viewsContainers.activitybar[0].title, 'Jira and Confluence');
   assert.strictEqual(p.contributes.views.jay[0].name, 'Jira', 'the view title is set at run time');
+  // Needs you's badge (note 122): a hidden, empty tree view in the same container, so it shows from the window's start
+  const badge = p.contributes.views.jay.find((v) => v.id === 'jay.badge');
+  assert.ok(badge, 'jay.badge is contributed');
+  assert.strictEqual(badge.when, 'false');
+  assert.strictEqual(badge.name, 'Needs you');
+  assert.ok(badge.type === undefined || badge.type === 'tree', 'a tree view');
   assert.ok(p.activationEvents.includes('onWebviewPanel:jay.page'));
   for (const c of ['jay.openTicket', 'jay.projectKeys', 'jay.openPage', 'jay.siteUrl', 'jay.activePageFile']) {
     assert.ok(p.contributes.commands.some((x) => x.command === c), c + ' is contributed');

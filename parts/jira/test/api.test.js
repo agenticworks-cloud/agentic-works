@@ -176,3 +176,71 @@ test('remoteLinks maps object url and title', async () => {
   assert.deepStrictEqual(await api.remoteLinks('DEMO-1'), [{ url: 'https://example.atlassian.net/wiki/x/AbCd', title: 'Demo Home' }, { url: 'https://example.com/a', title: 'https://example.com/a' }]);
   assert.strictEqual(calls[0].p, '/rest/api/3/issue/DEMO-1/remotelink');
 });
+
+const iso = (n) => new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString();
+test('who keeps accountType and the 48px avatar', () => {
+  const { who, person } = require('../src/api');
+  assert.deepStrictEqual(who({ accountId: 'a1', displayName: 'Ana Lima', accountType: 'app', avatarUrls: { '48x48': 'https://x/48.png' } }),
+    { accountId: 'a1', displayName: 'Ana Lima', accountType: 'app', avatar: 'https://x/48.png' });
+  assert.deepStrictEqual(who({ accountId: 'a2', displayName: 'Ben Carter' }), { accountId: 'a2', displayName: 'Ben Carter', accountType: undefined, avatar: null });
+  assert.strictEqual(who(null), null);
+  assert.deepStrictEqual(person({ accountId: 'a1', displayName: 'Ana', accountType: 'app' }), { accountId: 'a1', displayName: 'Ana' });
+});
+test('commentsSince pages until older than since', async () => {
+  const c = (id, n) => ({ id, author: { accountId: 'a1', displayName: 'Ana Lima', accountType: 'atlassian' }, created: iso(n), updated: iso(n), body: { type: 'doc' } });
+  const p1 = Array.from({ length: 100 }, (_, i) => c(String(300 - i), 300 - i));
+  const p2 = [c('200', 200), c('100', 100)];
+  const { api, calls } = mk([{ comments: p1, total: 102 }, { comments: p2, total: 102 }, { comments: [], total: 102 }]);
+  const got = await api.commentsSince('ACME-1', iso(150));
+  assert.deepStrictEqual(calls.map((x) => x.q.startAt), [0, 100]);
+  assert.strictEqual(calls[0].p, '/rest/api/3/issue/ACME-1/comment');
+  assert.deepStrictEqual({ o: calls[0].q.orderBy, m: calls[0].q.maxResults }, { o: '-created', m: 100 });
+  assert.strictEqual(got[0].id, '200'); assert.strictEqual(got[got.length - 1].id, '300');
+  assert.ok(got.every((x, i) => i === 0 || got[i - 1].created <= x.created));
+  assert.strictEqual(got[0].author.accountType, 'atlassian');
+  const one = mk([{ comments: [c('5', 5)], total: 1 }]);
+  assert.strictEqual((await one.api.commentsSince('ACME-1', iso(0))).length, 1); assert.strictEqual(one.calls.length, 1, 'no more pages');
+});
+test('changelog reads backwards from the last page', async () => {
+  const e = (id, n) => ({ id: String(id), author: { accountId: 'a1', displayName: 'Ana Lima' }, created: iso(n),
+    items: [{ field: 'assignee', from: 'x', to: 'y', fromString: 'X', toString: 'Y' }, { field: 'status', from: '1', to: '2', fromString: 'Open', toString: 'Done' }] });
+  const last = Array.from({ length: 100 }, (_, i) => e(150 + i, 250 + i)); const mid = Array.from({ length: 100 }, (_, i) => e(50 + i, 100 + i));
+  const { api, calls } = mk([{ values: [], total: 250 }, { values: last, total: 250 }, { values: mid, total: 250 }, { values: [], total: 250 }]);
+  const got = await api.changelog('ACME-1', iso(150));
+  assert.deepStrictEqual(calls.slice(1).map((c) => c.q.startAt), [150, 50]);
+  assert.strictEqual(calls[1].p, '/rest/api/3/issue/ACME-1/changelog'); assert.strictEqual(calls[1].q.maxResults, 100);
+  assert.strictEqual(got[0].created >= iso(150), true);
+  assert.ok(got.every((x, i) => i === 0 || got[i - 1].created <= x.created));
+  assert.deepStrictEqual(got[0].items, [{ field: 'assignee', from: 'x', to: 'y' }, { field: 'status', from: '1', to: '2' }]);
+  assert.strictEqual(got[0].author.displayName, 'Ana Lima');
+  const small = mk([{ values: [], total: 1 }, { values: [e(1, 1)], total: 1 }]); assert.strictEqual(small.api && (await small.api.changelog('ACME-1', iso(0))).length, 1);
+  assert.strictEqual(small.calls[1].q.startAt, 0);
+});
+test('issueForNeeds asks for the needed fields and returns who for people', async () => {
+  const raw = { key: 'ACME-1', id: '1', fields: { summary: 'S', created: iso(1), description: { type: 'doc' },
+    creator: { accountId: 'c1', displayName: 'Ben Carter', accountType: 'atlassian', avatarUrls: { '48x48': 'u' } }, assignee: null } };
+  const { api, calls } = mk([raw]);
+  const i = await api.issueForNeeds('ACME-1');
+  assert.deepStrictEqual(calls[0].q, { fields: 'summary,created,description,creator,assignee' });
+  assert.strictEqual(i.key, 'ACME-1'); assert.strictEqual(i.assignee, null); assert.strictEqual(i.creator.avatar, 'u'); assert.deepStrictEqual(i.description, { type: 'doc' });
+  const err = Object.assign(new Error('no'), { status: 403 });
+  await assert.rejects(mk([() => { throw err; }]).api.issueForNeeds('ACME-1'), (x) => x === err);
+});
+
+test('changelog never reads an entry twice when the last page is short', async () => {
+  const all = Array.from({ length: 250 }, (_, i) => ({ id: String(i), author: null, created: iso(i + 10), items: [] }));
+  const pageOf = (_p, q) => ({ values: all.slice(q.startAt, q.startAt + q.maxResults), total: 250 });
+  const { api } = mk([pageOf, pageOf, pageOf, pageOf]);
+  const got = await api.changelog('ACME-1', iso(0));
+  assert.deepStrictEqual(got.map((e) => e.id), all.map((e) => e.id));
+});
+test('changelog and commentsSince compare times, not strings, across offsets', async () => {
+  const since = '2026-12-01T10:00:00.000+0000';
+  const early = '2026-12-01T10:30:00.000+0100';   // 09:30Z: older than since, though greater as a string
+  const late = '2026-12-01T10:30:00.000-0100';    // 11:30Z: newer
+  const ch = mk([{ values: [], total: 2 }, { values: [{ id: '1', created: early, items: [] }, { id: '2', created: late, items: [] }], total: 2 }]);
+  assert.deepStrictEqual((await ch.api.changelog('ACME-1', since)).map((e) => e.id), ['2']);
+  const cm = mk([{ comments: [{ id: '2', created: late }, { id: '1', created: early }], total: 5 }]);
+  assert.deepStrictEqual((await cm.api.commentsSince('ACME-1', since)).map((e) => e.id), ['2']);
+  assert.strictEqual(cm.calls.length, 1, 'stops at the page that reaches back past since');
+});

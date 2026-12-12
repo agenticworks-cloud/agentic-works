@@ -4,6 +4,9 @@ const FIELDS = 'summary,status,assignee,reporter,issuetype,parent,labels,priorit
 const R = '/rest/api/3';
 
 const person = (u) => (u ? { accountId: u.accountId, displayName: u.displayName } : null);
+// person plus what Needs you reads: whether it is an app, and the 48px avatar
+const before = (at, since) => Date.parse(at) < Date.parse(since);
+const who = (u) => (u ? { accountId: u.accountId, displayName: u.displayName, accountType: u.accountType, avatar: (u.avatarUrls && u.avatarUrls['48x48']) || null } : null);
 
 // description is left undefined when the search didn't ask for it, so callers can tell "not fetched" from "empty"
 function issueOf(raw, withDescription = true) {
@@ -66,6 +69,39 @@ function createApi(http, auth) {
       const r = await http.get(`${issuePath(key)}/comment`, { orderBy: '-created', maxResults: newest });
       return { comments: (r.comments || []).map(commentOf).reverse(), total: r.total };
     },
+    // every comment created at or after sinceIso, oldest first: newest-first pages until one reaches back past it
+    async commentsSince(key, sinceIso) {
+      const out = [];
+      for (let at = 0; ;) {
+        const r = (await http.get(`${issuePath(key)}/comment`, { orderBy: '-created', maxResults: 100, startAt: at })) || {};
+        const page = r.comments || [];
+        out.push(...page.filter((c) => !before(c.created, sinceIso)));
+        at += page.length;
+        const oldest = page.length ? page[page.length - 1].created : null;
+        if (!page.length || (oldest && before(oldest, sinceIso)) || (Number.isFinite(r.total) && at >= r.total)) break;
+      }
+      return out.map((c) => ({ id: c.id, author: who(c.author), created: c.created, updated: c.updated, body: c.body })).reverse();
+    },
+    // changelog entries created at or after sinceIso, oldest first: Jira lists them oldest first, so read from the last page back
+    async changelog(key, sinceIso) {
+      const path = `${issuePath(key)}/changelog`;
+      const total = ((await http.get(path, { startAt: 0, maxResults: 1 })) || {}).total || 0;
+      const out = [];
+      for (let end = total; end > 0;) {
+        const startAt = Math.max(0, end - 100);
+        const page = ((await http.get(path, { startAt, maxResults: end - startAt })) || {}).values || [];
+        out.unshift(...page.filter((e) => !before(e.created, sinceIso)));
+        if (!page.length || startAt === 0 || page.some((e) => before(e.created, sinceIso))) break;
+        end = startAt;
+      }
+      return out.map((e) => ({ id: e.id, author: who(e.author), created: e.created,
+        items: (e.items || []).map((i) => ({ field: i.field, from: i.from, to: i.to })) }));
+    },
+    async issueForNeeds(key) {
+      const raw = await http.get(issuePath(key), { fields: 'summary,created,description,creator,assignee' });
+      const f = raw.fields || {};
+      return { ...issueOf(raw), creator: who(f.creator), assignee: who(f.assignee) };
+    },
     async comment(key, id) { return commentOf(await http.get(`${issuePath(key)}/comment/${encodeURIComponent(id)}`)); },
     async transitions(key) {
       const r = await http.get(`${issuePath(key)}/transitions`, { expand: 'transitions.fields' });
@@ -109,4 +145,4 @@ function createApi(http, auth) {
   };
 }
 
-module.exports = { FIELDS, createApi };
+module.exports = { FIELDS, createApi, person, who };

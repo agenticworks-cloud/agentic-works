@@ -106,7 +106,9 @@ case "$*" in
   *) [ -z "${PY_SETTINGS_OUT:-}" ] || printf '%s\n' "$PY_SETTINGS_OUT"; exit "${PY_SETTINGS_RC:-0}" ;;
 esac
 """
-CLAUDE_SETTLED = r"""case "$*" in
+# claude plugin ... sleeps $CLAUDE_PLUGIN_SLEEP seconds first when it is set: a skill pack step that hangs.
+CLAUDE_SETTLED = r"""case "$1" in plugin) [ -z "${CLAUDE_PLUGIN_SLEEP:-}" ] || exec sleep "$CLAUDE_PLUGIN_SLEEP" ;; esac
+case "$*" in
   "plugin list --json") printf '[{"id": "pstack@open-pstack", "enabled": false}, {"id": "superpowers@claude-plugins-official", "enabled": false}, {"id": "trivialpowers@trivialpowers-dev", "enabled": true}]\n' ;;
   "plugin marketplace list") printf 'trivialpowers-dev\nclaude-plugins-official\nopen-pstack\n' ;;
 esac
@@ -2699,6 +2701,19 @@ class TestApplePython(_Installer):
                 self.assertEqual([line for line in self.stub_log() if not line.startswith(("xcode-select -p", "code "))],
                                  [], "a dry run changes nothing")
 
+    def test_the_ai_icon_waits_for_the_python3_this_run_brings(self) -> None:
+        """The AI icon's step comes right after Agentic Works', before the git step brings Apple's tools (and with them
+        python3): it is tried again after the look's steps, so the company's mark still goes in, once."""
+        company = self.home / ".config" / "agentic-works" / "company.json"
+        company.parent.mkdir(parents=True)
+        company.write_text('{"name": "Acme Works"}')
+        rc, out = self.run_pipe(self.mac(self.MAC + ("gh",), PY_AI_ICON_OUT="the company's mark, mark.svg"))
+        self.assertEqual(rc, 0, out)
+        self.assertLess(_index(self.stub_log(), "xcode-select --install"), self.first_python3(), self.NEVER_RAN)
+        self.assertEqual(self.python3_calls(), [f"python3 {HELPER} {sub}" for sub in ("vscode-settings", "vscode-layout",
+                                                                                    "ai-icon")], out)
+        self.assertIn("  ✓ AI icon (the company's mark, mark.svg)\n", out)
+
     def test_a_python3_that_isnt_apples_placeholder_brings_nothing(self) -> None:
         # none at all (not on a Mac as Apple ships it, nor on Linux): as before, the step says to install one
         # (macOS only: --profile is gone on Linux, note 107)
@@ -2765,8 +2780,9 @@ class TestLook(_Installer):
         self.assertEqual(lines[at + 1], "      the company file's activity bar: repos, ai", out)
 
     def test_the_company_mark_on_the_ai_bar(self) -> None:
-        """A company file: the helper's ai-icon after the layout, into Agentic Works' own folders (note 101); a line
-        only when the helper says something. No company file, or --skip icons: not asked."""
+        """A company file: the helper's ai-icon right after Agentic Works is installed, into Agentic Works' own folders
+        (note 101), so that a run stopped later still leaves the mark in; a line only when the helper says something.
+        No company file, or --skip icons: not asked."""
         company = self.home / ".config" / "agentic-works" / "company.json"
         settings, layout, ai_icon = (f"python3 {HELPER} {sub}" for sub in ("vscode-settings", "vscode-layout", "ai-icon"))
         rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, PY_AI_ICON_OUT="the company's mark, mark.svg"))
@@ -2789,7 +2805,7 @@ class TestLook(_Installer):
                 self.log.write_text("")
                 rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, **extra))
                 self.assertEqual(rc, want_rc, out)
-                self.assertEqual(self.python3_calls(), [settings, layout, ai_icon])
+                self.assertEqual(self.python3_calls(), [ai_icon, settings, layout])
                 log = self.stub_log()
                 after = log[log.index(ai_icon) + 1:log.index(ai_icon) + 4]
                 self.assertTrue(any(re.fullmatch(r"extensions-dir \S+/extensions", entry) for entry in after), after)
@@ -2799,14 +2815,14 @@ class TestLook(_Installer):
                 else:
                     self.assertIn(line, out)
                     lines = out.splitlines()
-                    self.assertLess(_index(lines, "✓ Icons"), _index(lines, " AI icon"), out)
+                    self.assertEqual(_index(lines, " AI icon"), _index(lines, " Agentic Works (") + 1, out)
 
         # where the company file says, as Agentic Works reads it (AGENTIC_WORKS_COMPANY_FILE)
         elsewhere = self.tmp / "elsewhere.json"
         company.rename(elsewhere)
         self.log.write_text("")
         rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, AGENTIC_WORKS_COMPANY_FILE=str(elsewhere)))
-        self.assertEqual((rc, self.python3_calls()), (0, [settings, layout, ai_icon]), out)
+        self.assertEqual((rc, self.python3_calls()), (0, [ai_icon, settings, layout]), out)
         elsewhere.rename(company)
 
         # --dry-run: the command, not run; --skip icons: not asked either
@@ -2820,6 +2836,30 @@ class TestLook(_Installer):
                                 "--skip", "icons")
         self.assertEqual((rc, self.python3_calls()), (0, [settings]), out)
         self.assertNotIn("AI icon", out)
+
+    def test_a_run_stopped_later_leaves_the_mark_in(self) -> None:
+        """Ctrl-C at a later step (here the skill packs, hanging) still leaves the company's mark in, for the VS Code
+        started after it (Sean, 2026-12-12: the bird came back after a run stopped there)."""
+        company = self.home / ".config" / "agentic-works" / "company.json"
+        company.parent.mkdir(parents=True)
+        company.write_text('{"name": "Acme Works"}')
+        env = self.env("ubuntu", ALL_PRESENT, PY_AI_ICON_OUT="the company's mark, mark.svg", CLAUDE_PLUGIN_SLEEP="30")
+        proc = subprocess.Popen([shutil.which("bash"), str(self.script)], env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            for _ in range(200):
+                if self.logged("claude plugin"):
+                    break
+                time.sleep(0.05)
+            self.assertTrue(self.logged("claude plugin"), self.stub_log())
+            os.killpg(proc.pid, signal.SIGINT)
+            self.assertEqual(proc.wait(timeout=10), 130)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        # the mark is in; the settings and the icon layout, whose steps come after the skill packs', are not
+        self.assertEqual(self.python3_calls(), [f"python3 {HELPER} ai-icon"], self.stub_log())
 
     def test_codebase_search_flag(self) -> None:
         """Off unless --codebase-search (Agentic Works' walkthrough offers it); never asked; --no-codebase-search still accepted."""

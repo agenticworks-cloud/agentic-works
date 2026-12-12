@@ -611,6 +611,10 @@ Bold and pulse carry up the tree, so a collapsed epic shows that
 something inside it is new. The Activity Bar badge counts mentions
 plus new comments; new epics don't add to it.
 
+*2026-12-12:* the badge now counts Needs you instead
+([Agentic Works' note 122](../../../../docs/notes/122-jira-needs-you.md)). The pulse and the bold
+are unchanged; they no longer add to it.
+
 "Seen" is kept by jay as the time Sean last looked at each ticket,
 because Jira has no read state. It is stored in `~/.jay/seen.json`
 *(builder's call)*.

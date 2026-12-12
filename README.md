@@ -374,3 +374,8 @@ published on 2026-12-11.
 [docs/notes/121-teams-needs-you.md](docs/notes/121-teams-needs-you.md): Teams' Needs you: a section at the top of the
 Teams sidebar for the chats and channels waiting on you, which the Teams icon's badge counts, kept in a folder every
 window shares, with a mentions-only switch in the view's menu. Built on works7 and included in 1.1.39.
+
+[docs/notes/122-jira-needs-you.md](docs/notes/122-jira-needs-you.md): Jira and Confluence's Needs you: a section above
+the Jira part's Jira | Confluence switch for the mentions of you anywhere on the site, the tickets newly assigned to
+you, and others' comments on your tickets and pages, which the Jira icon's badge counts, kept in a folder every window
+shares. Built on works7 and included in 1.1.41.

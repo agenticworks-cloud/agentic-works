@@ -264,6 +264,9 @@ wording is the builder's call)*:
   across windows, as in 101. Opening a page by any route, or bringing
   its tab to the front, also marks that page's mentions seen
   *(ruling during the build)*.
+- *2026-12-12:* the badge now counts Needs you instead
+  ([Agentic Works' note 122](../../../../docs/notes/122-jira-needs-you.md)),
+  not these mentions. The pulse is unchanged.
 
 ## Signing in
 

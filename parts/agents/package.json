@@ -183,6 +183,11 @@
         "icon": "$(add)"
       },
       {
+        "command": "perch.newInSidebar",
+        "title": "New Tab",
+        "icon": "$(add)"
+      },
+      {
         "command": "perch.moveToEditor",
         "title": "Agents: Move Tab to the Editor Area",
         "icon": "$(open-preview)"
@@ -283,6 +288,10 @@
         {
           "command": "perch.connections",
           "when": "false"
+        },
+        {
+          "command": "perch.newInSidebar",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -355,6 +364,11 @@
           "command": "perch.moveAllToEditor",
           "when": "view == perch.main",
           "group": "2_models@3"
+        },
+        {
+          "command": "perch.newInSidebar",
+          "when": "view == perch.main",
+          "group": "navigation@97"
         },
         {
           "command": "perch.connections",

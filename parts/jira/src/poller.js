@@ -10,6 +10,7 @@ const realTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTi
 
 function createPoller({ run, everyMs, isFocused, onThrottle = () => {}, onError = () => {}, timers = realTimers }) {
   let timer = null, running = false, stopped = true, backoff = 0, throttled = false;
+  let again = false;   // kickAfter() came during a run: run once more as soon as it ends
 
   function schedule(ms) { if (!stopped) timer = timers.set(tick, ms); }
 
@@ -31,14 +32,19 @@ function createPoller({ run, everyMs, isFocused, onThrottle = () => {}, onError 
         if (throttle && !throttled) { throttled = true; onThrottle(THROTTLE_NOTE); }
       } else onError(e);
     } finally { running = false; }
+    if (again && !stopped && !backoff) { again = false; tick(); return; }
+    again = false;
     schedule(wait);
   }
 
   return {
     start() { if (!stopped) return; stopped = false; tick(); },
-    stop() { stopped = true; if (timer !== null) { timers.clear(timer); timer = null; } },
+    stop() { stopped = true; again = false; if (timer !== null) { timers.clear(timer); timer = null; } },
     /** Run now, unless a run is in flight. */
     kick() { if (stopped || running) return; if (timer !== null) { timers.clear(timer); timer = null; } tick(); },
+    /** As kick(), but one asked for during a run isn't dropped: the poll runs once more as soon as that run ends
+     *  (unless it ended backing off, which waits as usual). */
+    kickAfter() { if (stopped) return; if (running) { again = true; return; } this.kick(); },
   };
 }
 

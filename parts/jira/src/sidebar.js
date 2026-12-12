@@ -25,7 +25,7 @@ class Sidebar {
     const js = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'sidebar.js'));
     const csp = view.webview.cspSource;
     view.webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; script-src 'nonce-${nonce}'; img-src https:;">
 <link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${js}"></script></body></html>`;
     view.webview.onDidReceiveMessage((m) => {
       if (!m || typeof m !== 'object') return;

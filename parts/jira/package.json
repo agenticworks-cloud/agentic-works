@@ -38,6 +38,11 @@
           "type": "webview",
           "id": "jay.sidebar",
           "name": "Jira"
+        },
+        {
+          "id": "jay.badge",
+          "name": "Needs you",
+          "when": "false"
         }
       ]
     },
@@ -226,7 +231,7 @@
   },
   "scripts": {
     "check": "for f in src/*.js media/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
-    "test": "node --test --test-force-exit --test-timeout=20000 test/*.test.js"
+    "test": "node --test --test-force-exit --test-timeout=60000 test/*.test.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

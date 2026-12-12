@@ -2,7 +2,7 @@
 // The workflows, read as text (no YAML parser: the tests run without node_modules). A check that something forbidden
 // is absent reads a workflow as written, comments and all, so nothing forbidden can hide in a comment; a check that
 // something required is there reads it with its comments taken out, so a comment can't stand in for it. Each check is
-// a function of a workflow's text, and the last test feeds the checks changed copies of security-review.yml.
+// a function of a workflow's text, and the last tests feed the checks changed copies of the workflows.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -14,6 +14,7 @@ const all = fs.readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f)).map((name) => 
 const REVIEW = read('security-review.yml');
 const SCAN = read('secret-scan.yml');
 const PUBLISH = read('publish.yml');
+const AUDIT = read('dependency-audit.yml');
 
 const indentOf = (line) => /^ */.exec(line)[0].length;
 /** The index past `lines[at]` and every line after it indented deeper than `indent`, blank lines included. */
@@ -302,6 +303,63 @@ function checkPublish(text) {
   publishTriggers(text); publishGrants(text); publishReadsNoRun(text); publishToken(text);
 }
 
+/** dependency-audit.yml: on a PR into main and nothing else, no run by hand; a queue for each PR, a newer run first. */
+function auditTriggers(text) {
+  const plain = strip(text);
+  assert.ok(plain.includes(['on:', '  pull_request:', '    branches: [main]', '    types: [opened, synchronize, reopened]',
+    'permissions:'].join('\n')), 'the triggers');
+  assert.doesNotMatch(plain, /workflow_dispatch|pull_request_target|workflow_run|^ {2}push:|schedule:/m);
+  assert.ok(plain.includes(['concurrency:', '  group: dependency-audit-${{ github.event.pull_request.number }}',
+    '  cancel-in-progress: true'].join('\n')), 'the concurrency block');
+}
+
+/** dependency-audit.yml reads the repo and nothing more: contents: read at its top alone, no secret, no credentials. */
+function auditGrants(text) {
+  const plain = strip(text);
+  assert.deepStrictEqual(plain.match(/^permissions:.*$/gm), ['permissions:'], 'the top-level permissions');
+  assert.ok(plain.includes('\npermissions:\n  contents: read\nconcurrency:\n'), 'contents: read alone');
+  const audit = job(plain, 'npm-audit');
+  assert.strictEqual(permissionsOf(audit), null, "the job's own permissions");
+  assert.doesNotMatch(text, /secrets\.|vars\.|id-token|environment:/);
+  noWrite(text);
+  assert.match(audit, /^ {10}persist-credentials: false$/m);
+}
+
+const AUDIT_ACTIONS = ['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+  'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'];
+/** dependency-audit.yml: the merge commit and its two parents, Node 24, ten minutes, and audit.js, the one thing run. */
+function auditJob(text) {
+  const plain = strip(text);
+  const audit = job(plain, 'npm-audit');
+  assert.match(audit, /^ {4}name: npm audit$/m);
+  assert.match(audit, /^ {4}timeout-minutes: 10$/m);
+  assert.match(audit, /^ {10}fetch-depth: 2$/m);
+  assert.match(audit, /^ {10}node-version: 24$/m);
+  assert.deepStrictEqual([...plain.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map((m) => m[1]), AUDIT_ACTIONS);
+  assert.deepStrictEqual(runs(text).map((r) => r.value.trim()), ['node .github/dependency-audit/audit.js']);
+  assert.strictEqual(step(audit, 'Audit each package-lock.json at the base and the head'), [
+    '      - name: Audit each package-lock.json at the base and the head',
+    '        run: node .github/dependency-audit/audit.js'].join('\n'));
+}
+
+/** Every check of dependency-audit.yml. */
+function checkAudit(text) {
+  const name = 'dependency-audit.yml';
+  pinned(text, name); noExpressionInRun(text, name); noPrText(text, name); mergesNothing(text, name);
+  auditTriggers(text); auditGrants(text); auditJob(text);
+}
+
+/** Whether `check` fails on `text`; an error other than a failed assertion is thrown. */
+function caught(check, text) {
+  try {
+    check(text);
+    return false;
+  } catch (err) {
+    if (!(err instanceof assert.AssertionError)) throw err;
+    return true;
+  }
+}
+
 test('every action is pinned to a commit', () => {
   let seen = 0;
   for (const { name, text } of all) seen += pinned(text, name);
@@ -351,6 +409,9 @@ test('publish.yml reads nothing from the run that started it', () => publishRead
 
 test("publish.yml: the App's token, for the public repo alone, only in its own step", () => publishToken(PUBLISH));
 
+test('dependency-audit.yml: on a PR into main alone, a queue for each PR, reading and nothing more, running audit.js',
+  () => checkAudit(AUDIT));
+
 
 test('comments are taken out only where they are comments', () => {
   const text = ['# a comment', 'permissions: {} # trailing', "name: 'a # b' # c", "name: it's # c", 'jobs:',
@@ -391,15 +452,6 @@ test("the checks catch the changes to security-review.yml and publish.yml, and p
         '          PR: ${{ github.event.pull_request.number }}\n  # x\n'
         + '          LIMIT: ${{ vars.SIZE_LIMIT_TOKENS }}\n'))],
   ];
-  const caught = (check, text) => {
-    try {
-      check(text);
-      return false;
-    } catch (err) {
-      if (!(err instanceof assert.AssertionError)) throw err;
-      return true;
-    }
-  };
   const missed = changed.filter(([what, check, text]) => {
     assert.notStrictEqual(text, REVIEW, `${what}: the change applies`);
     return !caught(check, text) || !caught(checkReview, text);
@@ -431,5 +483,37 @@ test("the checks catch the changes to security-review.yml and publish.yml, and p
   for (const [what, text] of publishChanged) {
     assert.notStrictEqual(text, PUBLISH, `${what}: the change applies`);
     assert.ok(caught(checkPublish, text), `publish.yml with ${what} is caught`);
+  }
+});
+
+test('the checks catch the changes to dependency-audit.yml, and pass the real file', () => {
+  checkAudit(AUDIT);
+  const types = '    types: [opened, synchronize, reopened]\n';
+  const timeout = '    timeout-minutes: 10\n';
+  const run = '        run: node .github/dependency-audit/audit.js\n';
+  const changed = [
+    ['a run by hand', AUDIT.replace(types, `${types}  workflow_dispatch:\n`)],
+    ['a push to main', AUDIT.replace(types, `${types}  push:\n    branches: [main]\n`)],
+    ['pull_request_target', AUDIT.replace('  pull_request:\n', '  pull_request_target:\n')],
+    ['pull-requests: write', AUDIT.replace('  contents: read\n', '  contents: read\n  pull-requests: write\n')],
+    ["the job's own permissions", AUDIT.replace(timeout, `${timeout}    permissions:\n      contents: read\n`)],
+    ['the top-level permissions only in a comment', AUDIT.replace('permissions:\n  contents: read\n',
+      '# permissions:\n#   contents: read\n')],
+    ['persisted credentials', AUDIT.replace('persist-credentials: false', 'persist-credentials: true')],
+    ['a checkout without the parents', AUDIT.replace('fetch-depth: 2', 'fetch-depth: 1')],
+    ['no timeout', AUDIT.replace(timeout, '')],
+    ['a newer run not cancelling the older', AUDIT.replace('cancel-in-progress: true', 'cancel-in-progress: false')],
+    ['another command', AUDIT.replace(run, '        run: npm audit --audit-level=high\n')],
+    ['an install first', AUDIT.replace('      - name: Audit', '      - run: npm ci\n      - name: Audit')],
+    ['an action added', AUDIT.replace('      - name: Audit',
+      '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - name: Audit')],
+    ['setup-node by its tag', AUDIT.replace(/actions\/setup-node@[0-9a-f]{40}/, 'actions/setup-node@v7')],
+    ['a secret in its env', AUDIT.replace(run, `        env:\n          TOKEN: \${{ secrets.TOKEN }}\n${run}`)],
+    ['the base named from the event in its env', AUDIT.replace(run,
+      `        env:\n          AUDIT_BASE: \${{ github.event.pull_request.head_ref }}\n${run}`)],
+  ];
+  for (const [what, text] of changed) {
+    assert.notStrictEqual(text, AUDIT, `${what}: the change applies`);
+    assert.ok(caught(checkAudit, text), `dependency-audit.yml with ${what} is caught`);
   }
 });

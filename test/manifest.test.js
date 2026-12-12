@@ -494,7 +494,8 @@ test('the agents sidebar links to the Connections page while Agentic Works is th
   ]);
   assert.deepStrictEqual(pkg.contributes.menus.commandPalette.filter((e) => e.command === 'perch.connections'), [{ command: 'perch.connections', when: `${on} && (false)` }], 'hidden: Agentic Works: Connections is in the palette');
   const bar = pkg.contributes.menus['view/title'].filter((e) => /view == perch\.main/.test(e.when) && /^navigation/.test(e.group || ''));
-  assert.deepStrictEqual(bar.map((e) => e.command), ['perch.connections', 'agenticWorks.openSettings'], 'Connections, then Settings');
+  // the + first, just left of Connections (Sean, 2026-12-12: "why can't we just have a + icon next to the connection icon on the title?")
+  assert.deepStrictEqual(bar.map((e) => e.command), ['perch.newInSidebar', 'perch.connections', 'agenticWorks.openSettings'], 'New tab, then Connections, then Settings');
 });
 
 let failed = 0;

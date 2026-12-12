@@ -1,0 +1,453 @@
+'use strict';
+const test = require('node:test'); const assert = require('node:assert');
+const ny = require('../src/needsYou');
+const { ticketFacts, merge, reasonOf, rowsOf, badgeOf, clearPartial, isPerson } = ny;
+
+const ME = 'acc-me';
+const T0 = Date.parse('2026-11-10T10:00:00Z');
+const MIN = 60 * 1000;
+const iso = (ms) => new Date(ms).toISOString();
+const at = (m) => iso(T0 + m * MIN); // m minutes after T0
+const SINCE = iso(T0 - ny.LOOK_BACK_MS);
+const doc = (...content) => ({ type: 'doc', version: 1, content });
+const para = (...c) => ({ type: 'paragraph', content: c });
+const text = (t) => ({ type: 'text', text: t });
+const mention = (id) => ({ type: 'mention', attrs: { id, text: '@x' } });
+
+const person = (accountId, displayName, accountType = 'atlassian') => ({ accountId, displayName, accountType, avatar: null });
+const me = person(ME, 'Sean Me');
+const ana = Object.assign(person('acc-ana', 'Ana Lima'), { avatar: 'https://example.com/ana.png' });
+const ben = person('acc-ben', 'Ben Carter');
+const bot = person('acc-bot', 'Automation for Jira', 'app');
+
+const issue = (o = {}) => Object.assign({ key: 'ACME-1', summary: 'Rotate the deploy keys', created: iso(T0 - 30 * 24 * 60 * MIN), description: null, creator: ben, assignee: null }, o);
+const comment = (id, author, m, body = doc(para(text('plain words')))) => ({ id, author, created: at(m), updated: at(m), body });
+const entry = (id, author, m, ...items) => ({ id, author, created: at(m), items });
+const assign = (from, to) => ({ field: 'assignee', from, to });
+const status = { field: 'status', from: '1', to: '3' };
+const desc = { field: 'description', from: null, to: null };
+
+// the record after a read: ticketFacts merged into nothing stored
+const read = (o) => merge(null, ticketFacts(Object.assign({ issue: issue(), comments: [], changelog: [], meId: ME, since: SINCE }, o)));
+const why = (r) => { const w = reasonOf(r); return w && w.why; };
+
+test('isPerson: an app is not a person; a missing accountType is', () => {
+  assert.strictEqual(isPerson(bot), false);
+  assert.strictEqual(isPerson(ben), true);
+  assert.strictEqual(isPerson({ accountId: 'acc-x', displayName: 'X' }), true);
+  assert.strictEqual(isPerson(null), false);
+});
+
+test('mention in a comment by another person is a row until his later comment', () => {
+  const r = read({ comments: [comment('c1', ben, 1, doc(para(text('can you   check '), mention(ME))))] });
+  const rows = rowsOf([r], { confluenceOn: true });
+  assert.strictEqual(rows.length, 1);
+  assert.deepStrictEqual(rows[0], {
+    key: 'jira:ACME-1', kind: 'jira', id: 'ACME-1', title: 'Rotate the deploy keys', url: null,
+    why: 'mention', by: 'Ben Carter', avatar: null, text: 'can you check @x', where: 'comment', time: at(1),
+  });
+  const r2 = merge(r, { key: r.key, myComment: at(2) });
+  assert.deepStrictEqual(rowsOf([r2], { confluenceOn: true }), []);
+});
+
+test('a status change does not answer a mention', () => {
+  const r = read({
+    comments: [comment('c1', ben, 1, doc(para(mention(ME))))],
+    changelog: [entry('h1', me, 2, status)],
+  });
+  assert.strictEqual(r.myMove, at(2));
+  assert.strictEqual(why(r), 'mention');
+});
+
+test('assignment by another person is answered by any move of his', () => {
+  const r = read({ issue: issue({ assignee: me }), changelog: [entry('h1', ana, 1, assign('acc-ben', ME))] });
+  const w = reasonOf(r);
+  assert.strictEqual(w.why, 'assigned');
+  assert.strictEqual(w.fact.by, 'Ana Lima');
+  assert.strictEqual(w.fact.avatar, 'https://example.com/ana.png');
+  assert.strictEqual(r.mineAt, at(1));
+  assert.strictEqual(reasonOf(merge(r, { key: r.key, myMove: at(2) })), null);
+  // his comment is a move too
+  assert.strictEqual(reasonOf(merge(r, { key: r.key, myComment: at(2) })), null);
+  // and so is a change of his in the history read
+  const r3 = read({ issue: issue({ assignee: me }), changelog: [entry('h1', ana, 1, assign('acc-ben', ME)), entry('h2', me, 2, status)] });
+  assert.strictEqual(reasonOf(r3), null);
+});
+
+test('an assignment from before the look-back is not a row, but the ticket is still his', () => {
+  const old = -21 * 24 * 60; // 21 days before T0
+  const r = read({ issue: issue({ assignee: me }), changelog: [entry('h0', ana, old, assign(null, ME))], comments: [comment('c1', ben, 1)] });
+  assert.strictEqual(r.assigned, null);
+  assert.strictEqual(r.mineAt, at(old));
+  assert.strictEqual(why(r), 'comment');
+});
+
+test('self-assignment never counts', () => {
+  const r = read({ issue: issue({ assignee: me }), changelog: [entry('h1', me, 1, assign(null, ME))] });
+  assert.strictEqual(r.assigned, null);
+  assert.strictEqual(r.mineAt, at(1));
+  assert.strictEqual(reasonOf(r), null);
+});
+
+test('the assigner\'s comment within 5 minutes is the row\'s text', () => {
+  const changelog = [entry('h1', ana, 1, assign(null, ME))];
+  const r = read({ issue: issue({ assignee: me }), changelog, comments: [comment('c1', ana, 4, doc(para(text('take this one, please'))))] });
+  // her comment is also a comment fact, but it is the assignment's text, not a row of its own
+  assert.strictEqual(r.comment.id, 'c1');
+  assert.deepStrictEqual([reasonOf(r).why, reasonOf(r).fact.text], ['assigned', 'take this one, please']);
+  const late = read({ issue: issue({ assignee: me }), changelog, comments: [comment('c1', ana, 7, doc(para(text('later words'))))] });
+  const a = late.assigned;
+  assert.strictEqual(a.text, '');
+  assert.strictEqual(a.by, 'Ana Lima');
+});
+
+test('created already assigned to him by another person counts at creation', () => {
+  const created = at(-10);
+  const r = read({ issue: issue({ created, creator: ana, assignee: me }) });
+  assert.strictEqual(why(r), 'assigned');
+  assert.strictEqual(r.assigned.time, created);
+  assert.strictEqual(r.mineAt, created);
+  // assigned to him at creation, then to Ben: the creation still counted, and the move away takes it out
+  const away = read({ issue: issue({ created, creator: ana, assignee: ben }), changelog: [entry('h1', ana, 1, assign(ME, 'acc-ben'))] });
+  assert.strictEqual(away.assigned.time, created);
+  assert.strictEqual(reasonOf(away), null);
+  // created by himself: never
+  assert.strictEqual(read({ issue: issue({ created, creator: me, assignee: me }) }).assigned, null);
+  // created before the look-back: not a fact
+  assert.strictEqual(read({ issue: issue({ creator: ana, assignee: me }) }).assigned, null);
+});
+
+test('assigned away by someone else takes assignment and comment rows out; a new assignment brings them back', () => {
+  const comments = [comment('c1', ben, 2)];
+  const mine = read({ issue: issue({ assignee: me }), changelog: [entry('h1', ana, 1, assign(null, ME))], comments });
+  assert.strictEqual(why(mine), 'comment');
+  const gone = merge(mine, ticketFacts({ issue: issue({ assignee: ben }), comments, changelog: [entry('h1', ana, 1, assign(null, ME)), entry('h2', ana, 3, assign(ME, 'acc-ben'))], meId: ME, since: SINCE }));
+  assert.strictEqual(gone.awayAt, at(3));
+  assert.strictEqual(reasonOf(gone), null);
+  const back = merge(gone, { key: gone.key, mineAt: at(4), assigned: { id: 'h3', time: at(4), by: 'Ana Lima', byId: 'acc-ana', avatar: null, text: '', where: 'comment' } });
+  assert.strictEqual(why(back), 'assigned');
+  // answered the assignment, the comment from before is back too
+  assert.strictEqual(why(merge(back, { key: back.key, myMove: at(5) })), 'comment');
+});
+
+test('a comment by another person counts only while the ticket is his', () => {
+  const comments = [comment('c1', ben, 2, doc(para(text('the  sign-off\nline is missing'))))];
+  const not = read({ comments });
+  assert.strictEqual(not.comment.id, 'c1');
+  assert.strictEqual(reasonOf(not), null);
+  // his throughout the window (no assignee change read)
+  const his = read({ issue: issue({ assignee: me }), comments });
+  assert.strictEqual(his.mineAt, SINCE);
+  assert.deepStrictEqual(reasonOf(his), { why: 'comment', fact: his.comment });
+  assert.strictEqual(his.comment.text, 'the sign-off line is missing');
+  // his own comment answers it
+  assert.strictEqual(reasonOf(merge(his, { key: his.key, myComment: at(3) })), null);
+  // a comment from before the look-back is not a fact
+  assert.strictEqual(read({ issue: issue({ assignee: me }), comments: [comment('c0', ben, -8 * 24 * 60)] }).comment, null);
+});
+
+test('an app\'s comment or change never counts', () => {
+  const r = read({
+    issue: issue({ assignee: me, created: at(-10), creator: bot, description: doc(para(mention(ME))) }),
+    comments: [comment('c1', bot, 2, doc(para(mention(ME))))],
+    changelog: [entry('h1', bot, 1, assign(null, ME), desc)],
+  });
+  assert.strictEqual(r.mention, null);
+  assert.strictEqual(r.comment, null);
+  assert.strictEqual(r.assigned, null);
+  assert.strictEqual(reasonOf(r), null);
+});
+
+test('description mention is judged by the newest description change\'s author; his own does not count', () => {
+  const description = doc(para(text('owner: '), mention(ME)));
+  const r = read({ issue: issue({ description }), changelog: [entry('h1', me, 1, desc), entry('h2', ben, 2, desc)] });
+  assert.strictEqual(why(r), 'mention');
+  assert.deepStrictEqual([r.mention.where, r.mention.by, r.mention.time, r.mention.text], ['description', 'Ben Carter', at(2), '']);
+  const own = read({ issue: issue({ description }), changelog: [entry('h1', ben, 1, desc), entry('h2', me, 2, desc)] });
+  assert.strictEqual(own.mention, null);
+  // no description change read: the creator at creation, within the look-back
+  const fresh = read({ issue: issue({ description, created: at(-10), creator: ana }) });
+  assert.strictEqual(fresh.mention.time, at(-10));
+  assert.strictEqual(fresh.mention.by, 'Ana Lima');
+  assert.strictEqual(read({ issue: issue({ description, creator: ana }) }).mention, null);
+  // no mention of him in the description: nothing
+  assert.strictEqual(read({ issue: issue({ description: doc(para(text('no one'))) }), changelog: [entry('h2', ben, 2, desc)] }).mention, null);
+});
+
+test('changelog null sets only comment-derived facts', () => {
+  const p = ticketFacts({
+    issue: issue({ assignee: me, created: at(-10), creator: ana, description: doc(para(mention(ME))) }),
+    comments: [comment('c1', ben, 1, doc(para(mention(ME)))), comment('c2', me, 2)],
+    changelog: null, meId: ME, since: SINCE,
+  });
+  assert.strictEqual(p.mention.id, 'c1');
+  assert.strictEqual(p.comment.id, 'c1');
+  assert.strictEqual(p.myComment, at(2));
+  assert.strictEqual(p.myMove, at(2));
+  assert.strictEqual(p.mineAt, SINCE);
+  for (const k of ['assigned', 'awayAt']) assert.strictEqual(p[k], undefined, k);
+  // and no description mention: only c1's
+  const q = ticketFacts({ issue: issue({ created: at(-10), creator: ana, description: doc(para(mention(ME))) }), comments: [], changelog: null, meId: ME, since: SINCE });
+  assert.strictEqual(q.mention, undefined);
+  assert.strictEqual(q.mineAt, undefined);
+});
+
+test('dropped ids are never facts again', () => {
+  const older = { id: 'c1', time: at(1), by: 'Ben Carter', byId: 'acc-ben', avatar: null, text: 'a', where: 'comment' };
+  const c9 = Object.assign({}, older, { id: 'c9', time: at(9) });
+  const stored = merge(null, { key: 'jira:ACME-1', kind: 'jira', id: 'ACME-1', mention: c9 });
+  const r = merge(stored, { key: stored.key, dropped: ['mention:c9', 'comment:c9'], mention: older });
+  assert.strictEqual(r.mention.id, 'c1');
+  // a later read that yields c9 again doesn't bring it back
+  assert.strictEqual(merge(r, { key: r.key, mention: c9 }).mention.id, 'c1');
+  const p = ticketFacts({
+    issue: issue(), meId: ME, since: SINCE, changelog: [], dropped: ['mention:c9', 'comment:c9'],
+    comments: [comment('c1', ben, 1, doc(para(mention(ME)))), comment('c9', ben, 9, doc(para(mention(ME))))],
+  });
+  assert.strictEqual(p.mention.id, 'c1');
+  assert.strictEqual(p.comment.id, 'c1');
+});
+
+test('dropped ids are kind-qualified: a mention edited out drops only the mention, not the comment', () => {
+  const c9 = { id: 'c9', time: at(9), by: 'Ben Carter', byId: 'acc-ben', avatar: null, text: 'a', where: 'comment' };
+  const stored = merge(null, { key: 'jira:ACME-1', kind: 'jira', id: 'ACME-1', mention: c9, comment: c9 });
+  const r = merge(stored, { key: stored.key, dropped: ['mention:c9'] });
+  assert.strictEqual(r.mention, null);
+  assert.strictEqual(r.comment.id, 'c9');
+  const p = ticketFacts({ issue: issue(), meId: ME, since: SINCE, changelog: [], dropped: ['mention:c9'],
+    comments: [comment('c9', ben, 9, doc(para(mention(ME))))] });
+  assert.strictEqual(p.mention, undefined);
+  assert.strictEqual(p.comment.id, 'c9');
+  const q = ticketFacts({ issue: issue(), meId: ME, since: SINCE, changelog: [entry('h1', ana, 1, assign(null, ME))], dropped: ['assigned:h1'] });
+  assert.strictEqual(q.assigned, undefined);
+});
+
+test('merge keeps bodySeen once set, and drops it only with its mention id', () => {
+  const seen = { id: 'body:9@x', time: at(1), by: 'Ana Lima', byId: 'acc-ana', avatar: null };
+  const r = merge(null, { key: 'conf:9', kind: 'conf', id: '9', bodySeen: seen });
+  assert.deepStrictEqual(r.bodySeen, seen);
+  const later = Object.assign({}, seen, { id: 'body:9@y', time: at(5) });
+  assert.deepStrictEqual(merge(r, { key: 'conf:9', bodySeen: later }).bodySeen, seen, 'a partial only fills an empty one');
+  assert.strictEqual(merge(r, { key: 'conf:9' }).bodySeen.id, seen.id);
+  const gone = merge(r, { key: 'conf:9', dropped: ['mention:' + seen.id] });
+  assert.strictEqual(gone.bodySeen, null);
+  assert.deepStrictEqual(merge(gone, { key: 'conf:9', bodySeen: later }).bodySeen, later, 'a new sighting after a drop');
+});
+
+test('merge keeps the newer of each fact and unknown keys', () => {
+  const f = (id, m) => ({ id, time: at(m), by: 'Ben Carter', byId: 'acc-ben', avatar: null, text: id, where: 'comment' });
+  const stored = { x: 1, key: 'jira:ACME-1', kind: 'jira', id: 'ACME-1', title: 'T', url: 'https://example.atlassian.net/browse/ACME-1', mention: f('c5', 5), myComment: at(6), dropped: Array.from({ length: 50 }, (_, i) => 'd' + i) };
+  const r = merge(stored, { key: 'jira:ACME-1', title: 'T2', url: null, mention: f('c2', 2), myComment: at(3), dropped: ['d3', 'new'] });
+  assert.strictEqual(r.x, 1);
+  assert.strictEqual(r.mention.id, 'c5');
+  assert.strictEqual(r.myComment, at(6));
+  assert.strictEqual(r.myMove, at(6), 'myMove is at least myComment');
+  assert.strictEqual(r.title, 'T2');
+  assert.strictEqual(r.url, stored.url, 'a null url keeps the stored one');
+  assert.strictEqual(r.dropped.length, 50);
+  assert.strictEqual(r.dropped[49], 'new');
+  assert.strictEqual(r.dropped[0], 'd1');
+  // a newer fact replaces; a tie takes the incoming one (an edit's new text)
+  assert.strictEqual(merge(r, { key: r.key, mention: f('c7', 7) }).mention.id, 'c7');
+  assert.strictEqual(merge(r, { key: r.key, mention: Object.assign(f('c5', 5), { text: 'edited' }) }).mention.text, 'edited');
+  // merging changes nothing when nothing is new
+  assert.deepStrictEqual(merge(r, { key: r.key }), r);
+});
+
+test('clear covers the newest event and a newer one brings the row back', () => {
+  const r = read({ comments: [comment('c1', ben, 1, doc(para(mention(ME)))), comment('c2', ana, 3, doc(para(mention(ME))))] });
+  assert.deepStrictEqual(clearPartial(r), { key: r.key, clearedAt: at(3) });
+  const cleared = merge(r, clearPartial(r));
+  assert.strictEqual(reasonOf(cleared), null);
+  const again = merge(cleared, ticketFacts({ issue: issue(), changelog: [], meId: ME, since: SINCE, comments: [comment('c3', ben, 4, doc(para(mention(ME))))] }));
+  assert.strictEqual(reasonOf(again).fact.id, 'c3');
+});
+
+test('lostAt after every reason takes the row out', () => {
+  const r = read({ comments: [comment('c1', ben, 1, doc(para(mention(ME))))] });
+  assert.strictEqual(reasonOf(merge(r, { key: r.key, lostAt: at(2) })), null);
+  assert.strictEqual(why(merge(r, { key: r.key, lostAt: at(0) })), 'mention');
+});
+
+test('several reasons: the row shows the newest', () => {
+  const r = read({
+    issue: issue({ assignee: me }),
+    changelog: [entry('h1', ana, 3, assign(null, ME))],
+    comments: [comment('c0', ben, 0), comment('c1', ben, 1, doc(para(mention(ME))))],
+  });
+  assert.strictEqual(why(r), 'assigned');
+  // his move answers the assignment, not the mention
+  assert.strictEqual(why(merge(r, { key: r.key, myMove: at(4) })), 'mention');
+});
+
+test('conf rows need confluenceOn; conf comment counts only when own', () => {
+  const f = (id, m) => ({ id, time: at(m), by: 'Ben Carter', byId: 'acc-ben', avatar: null, text: 'hi', where: 'comment' });
+  const page = merge(null, { key: 'conf:12345', kind: 'conf', id: '12345', title: 'Release checklist v8', url: null, mention: f('m1', 1) });
+  assert.strictEqual(rowsOf([page], { confluenceOn: true }).length, 1);
+  assert.deepStrictEqual(rowsOf([page], { confluenceOn: false }), []);
+  const other = merge(null, { key: 'conf:2', kind: 'conf', id: '2', title: 'Theirs', comment: f('k1', 1) });
+  assert.strictEqual(reasonOf(other), null);
+  const own = merge(other, { key: 'conf:2', own: true });
+  assert.strictEqual(why(own), 'comment');
+  assert.strictEqual(reasonOf(merge(own, { key: 'conf:2', myComment: at(2) })), null);
+});
+
+test("a page row in a comment carries the comment's id, to open the page at it; a body mention and a ticket row don't", () => {
+  const f = (id, m, where) => ({ id, time: at(m), by: 'Ben Carter', byId: 'acc-ben', avatar: null, text: 'hi', where });
+  const inComment = merge(null, { key: 'conf:1', kind: 'conf', id: '1', title: 'A', mention: f('5001', 1, 'comment') });
+  const inBody = merge(null, { key: 'conf:2', kind: 'conf', id: '2', title: 'B', mention: f('body:2@x', 2, 'body') });
+  const ticket = read({ comments: [comment('c1', ben, 3, doc(para(mention(ME))))] });
+  const rows = rowsOf([inComment, inBody, ticket], { confluenceOn: true });
+  assert.deepStrictEqual(rows.map((r) => [r.key, r.commentId]), [['jira:ACME-1', undefined], ['conf:2', undefined], ['conf:1', '5001']]);
+  assert.ok(!('commentId' in rows[0]) && !('commentId' in rows[1]));
+});
+
+test('rowsOf orders newest first and badgeOf words the tooltip', () => {
+  const r1 = read({ comments: [comment('c1', ben, 1, doc(para(mention(ME))))] });
+  const r2 = read({ issue: issue({ key: 'ACME-2' }), comments: [comment('c2', ben, 3, doc(para(mention(ME))))] });
+  const pg = merge(null, { key: 'conf:9', kind: 'conf', id: '9', title: 'Page', mention: { id: 'm', time: at(0), by: 'Ana Lima', byId: 'acc-ana', avatar: null, text: '', where: 'body' } });
+  const rows = rowsOf([r1, pg, r2], { confluenceOn: true });
+  assert.deepStrictEqual(rows.map((r) => r.id), ['ACME-2', 'ACME-1', '9']);
+  assert.deepStrictEqual(badgeOf(rows), { value: 3, tooltip: '3 need you: ACME-2; ACME-1; Page' });
+  assert.deepStrictEqual(badgeOf(rows.slice(1, 2)), { value: 1, tooltip: '1 needs you: ACME-1' });
+  assert.deepStrictEqual(badgeOf([]), { value: 0, tooltip: '' });
+  const five = [1, 2, 3, 4, 5].map((n) => read({ issue: issue({ key: 'ACME-' + n }), comments: [comment('c' + n, ben, n, doc(para(mention(ME))))] }));
+  const b = badgeOf(rowsOf(five, { confluenceOn: true }));
+  assert.strictEqual(b.value, 5);
+  assert.strictEqual(b.tooltip, '5 need you: ACME-5; ACME-4; ACME-3; and 2 more');
+});
+
+// pageFacts: what one read of a Confluence page says (rules 4 and 5)
+const pc = (id, author, m, adf = doc(para(text('plain words')))) => ({ id, authorId: author.accountId, createdAt: at(m), adf });
+const people = new Map([me, ana, ben, bot].map((u) => [u.accountId, u]));
+const pageHit = (by, o = {}) => Object.assign({ id: '12345', type: 'page', title: 'Release checklist v8', pageId: '12345', by: { accountId: by.accountId, displayName: by.displayName }, webUrl: 'https://example.atlassian.net/wiki/x' }, o);
+const pf = (o) => ny.pageFacts(Object.assign({ pageId: '12345', title: 'Release checklist v8', url: null, own: false, hits: [], bodyRead: false, comments: [], users: people, meId: ME, since: SINCE, stored: null, now: at(30) }, o));
+
+test('pageFacts: a comment mention is that comment\'s, by its author at its creation; apps and his own never count', () => {
+  const p = pf({ comments: [pc('k1', ben, 1, doc(para(text('see '), mention(ME)))), pc('k2', bot, 5, doc(para(mention(ME)))), pc('k3', me, 3, doc(para(mention(ME))))] });
+  assert.deepStrictEqual(p.mention, { id: 'k1', time: at(1), by: 'Ben Carter', byId: 'acc-ben', avatar: null, text: 'see @x', where: 'comment' });
+  assert.strictEqual(p.key, 'conf:12345');
+  assert.strictEqual(p.kind, 'conf');
+  assert.strictEqual(p.myComment, at(3));
+  assert.strictEqual(p.myMove, at(3));
+  assert.strictEqual(p.comment, undefined, 'not his page: no comment fact');
+  assert.strictEqual(p.own, undefined);
+});
+
+test('pageFacts: a page-body mention is dated now by the last editor, skipped when that is him, and keeps its first time', () => {
+  const p = pf({ hits: [pageHit(ana)] });
+  assert.strictEqual(p.mention.time, at(30));
+  assert.strictEqual(p.mention.by, 'Ana Lima');
+  assert.strictEqual(p.mention.avatar, 'https://example.com/ana.png');
+  assert.strictEqual(p.mention.where, 'body');
+  assert.strictEqual(pf({ hits: [pageHit(me)] }).mention, undefined);
+  assert.strictEqual(pf({ hits: [pageHit(bot)] }).mention, undefined);
+  // a later poll, the page since edited by him: the stored mention's time and person stay
+  const stored = merge(null, p);
+  const later = pf({ hits: [pageHit(me)], stored, now: at(50) });
+  assert.deepStrictEqual(later.mention, stored.mention);
+  assert.deepStrictEqual(stored.bodySeen, { id: p.mention.id, time: at(30), by: 'Ana Lima', byId: 'acc-ana', avatar: 'https://example.com/ana.png' });
+});
+
+test('pageFacts: a page edit after an answered newer comment mention brings no row back', () => {
+  // Ana's body mention at T1, Ben's comment mention at T2, his answer at T3, the page edited at T4
+  let r = merge(null, pf({ hits: [pageHit(ana)], now: at(1) }));
+  const ks = [pc('k2', ben, 2, doc(para(mention(ME))))];
+  r = merge(r, pf({ stored: r, comments: ks, now: at(2) }));
+  assert.strictEqual(r.mention.id, 'k2');
+  r = merge(r, pf({ stored: r, comments: ks.concat(pc('k3', me, 3)), now: at(3) }));
+  assert.strictEqual(reasonOf(r), null);
+  r = merge(r, pf({ stored: r, hits: [pageHit(ben)], comments: ks.concat(pc('k3', me, 3)), now: at(4) }));
+  assert.strictEqual(reasonOf(r), null);
+});
+
+test('pageFacts: a comment by someone else on his page is a comment fact', () => {
+  const p = pf({ own: true, comments: [pc('k1', ben, 1), pc('k2', ana, 2), pc('k3', bot, 4)] });
+  assert.strictEqual(p.own, true);
+  assert.strictEqual(p.comment.id, 'k2');
+  assert.strictEqual(p.comment.text, 'plain words');
+  assert.strictEqual(pf({ own: true, comments: [pc('k0', ben, -20000)] }).comment, undefined, 'older than since');
+});
+
+test('pageFacts: a stored mention or comment the read no longer yields is dropped', () => {
+  const stored = merge(null, pf({ own: true, comments: [pc('k1', ben, 1, doc(para(mention(ME)))), pc('k2', ana, 2)] }));
+  assert.deepStrictEqual([stored.mention.id, stored.comment.id], ['k1', 'k2']);
+  // k1 edited, the mention gone; k2 deleted
+  const p = pf({ own: true, stored, comments: [pc('k1', ben, 1)] });
+  assert.deepStrictEqual(p.dropped.sort(), ['comment:k2', 'mention:k1', 'mention:k2']);
+  const kept = merge(stored, p);
+  assert.strictEqual(kept.mention, null);
+  // a body mention goes only when the body was checked and the page no longer mentions him
+  const body = merge(null, pf({ hits: [pageHit(ana)] }));
+  assert.strictEqual(pf({ stored: body }).dropped, undefined);
+  assert.deepStrictEqual(pf({ stored: body, bodyRead: true }).dropped, ['mention:' + body.mention.id]);
+  assert.strictEqual(merge(body, pf({ stored: body, bodyRead: true })).bodySeen, null);
+  assert.strictEqual(pf({ stored: body, bodyRead: true, hits: [pageHit(ana)] }).dropped, undefined);
+  // dropped ids stay gone
+  const gone = merge(stored, p);
+  assert.strictEqual(pf({ own: true, stored: gone, comments: [pc('k1', ben, 1, doc(para(mention(ME))))] }).mention, undefined);
+});
+
+test("the assigner's comment made with the assignment is no row of its own, even once a move answered the assignment", () => {
+  const r = read({
+    issue: issue({ assignee: me }),
+    changelog: [entry('h1', ana, 2, assign(null, ME)), entry('h2', me, 20, status)],
+    comments: [comment('c1', ana, 3, doc(para(text('take this one'))))],
+  });
+  assert.strictEqual(r.comment.id, 'c1');
+  assert.strictEqual(reasonOf(r), null);
+  // a later comment of hers is a row of its own
+  const more = merge(r, ticketFacts({ issue: issue({ assignee: me }), changelog: [], meId: ME, since: SINCE,
+    comments: [comment('c1', ana, 3), comment('c2', ana, 30, doc(para(text('any news?'))))] }));
+  assert.deepStrictEqual([why(more), reasonOf(more).fact.id], ['comment', 'c2']);
+});
+
+test('a comment made before the ticket became his is no row once it is his (becameAt)', () => {
+  const carl = 'acc-carl';
+  const days = (d) => d * 24 * 60;
+  // Ben comments while it is Carl's; four days later Ana assigns it to him; he moves it
+  const r = read({
+    issue: issue({ assignee: me }),
+    changelog: [entry('h1', ana, 0, assign(carl, ME)), entry('h2', me, 10, status)],
+    comments: [comment('c1', ben, -days(4))],
+  });
+  assert.strictEqual(r.becameAt, at(0));
+  assert.strictEqual(r.comment.id, 'c1');
+  assert.strictEqual(reasonOf(r), null);
+  // a read of comments alone (no history) can't bring it back either
+  const again = merge(r, ticketFacts({ issue: issue({ assignee: me }), changelog: null, meId: ME, since: SINCE, comments: [comment('c1', ben, -days(4))] }));
+  assert.strictEqual(reasonOf(again), null);
+  // a comment after it became his is a row
+  const after = merge(again, ticketFacts({ issue: issue({ assignee: me }), changelog: null, meId: ME, since: SINCE, comments: [comment('c2', ben, 30)] }));
+  assert.deepStrictEqual([why(after), reasonOf(after).fact.id], ['comment', 'c2']);
+  // only a real changelog moves it: a history read with no assignee change leaves it, a later reassignment to him moves it
+  assert.strictEqual(merge(r, ticketFacts({ issue: issue({ assignee: me }), changelog: [], meId: ME, since: at(40) })).becameAt, at(0));
+  const back = merge(r, ticketFacts({ issue: issue({ assignee: me }), changelog: [entry('h3', ana, 50, assign(carl, ME))], meId: ME, since: at(40) }));
+  assert.strictEqual(back.becameAt, at(50));
+  // created already his counts from its creation
+  assert.strictEqual(read({ issue: issue({ created: at(-10), creator: ana, assignee: me }) }).becameAt, at(-10));
+});
+
+test('a history read that finds the ticket no longer his sets awayAt to at least its since', () => {
+  const carl = person('acc-carl', 'Carl Doe');
+  const r = read({ issue: issue({ assignee: me }), changelog: [entry('h1', ana, 0, assign(null, ME))] });
+  assert.strictEqual(why(r), 'assigned');
+  // the read's span starts after the reassignment away: the history says nothing, the assignee does
+  const p = ticketFacts({ issue: issue({ assignee: carl }), comments: [], changelog: [], meId: ME, since: at(27) });
+  assert.strictEqual(p.awayAt, at(27));
+  assert.strictEqual(reasonOf(merge(r, p)), null);
+  // still his: no awayAt
+  assert.strictEqual(ticketFacts({ issue: issue({ assignee: me }), comments: [], changelog: [], meId: ME, since: at(27) }).awayAt, undefined);
+  // history not read: nothing said
+  assert.strictEqual(ticketFacts({ issue: issue({ assignee: carl }), comments: [], changelog: null, meId: ME, since: at(27) }).awayAt, undefined);
+});
+
+test('a page row with no title is named "Confluence page" in the badge', () => {
+  const pg = merge(null, { key: 'conf:9', kind: 'conf', id: '9', title: null, mention: { id: 'm', time: at(0), by: 'Ana Lima', byId: 'acc-ana', avatar: null, text: '', where: 'body' } });
+  assert.deepStrictEqual(badgeOf(rowsOf([pg], { confluenceOn: true })), { value: 1, tooltip: '1 needs you: Confluence page' });
+});
+
+test('constants', () => {
+  assert.strictEqual(ny.LOOK_BACK_MS, 7 * 24 * 3600 * 1000);
+  assert.strictEqual(ny.ASSIGN_COMMENT_MS, 5 * 60 * 1000);
+});

@@ -1225,6 +1225,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       the launcher can't differ; run at every launcher call, not only one that starts VS Code (about 30 ms, and
       nothing to run without a company file); python3 from the PATH as it starts; like the installer's step, it
       puts no bird back when the company file names none (the Agents part's start does).
+  - *An installer run stopped before its end:* the installer's step ran near its end, after the skill packs, so a run
+    stopped earlier (Ctrl-C at a step that hung) left the new version's bird in, and the window a company's setup
+    opened after it, with `code` rather than the launcher, read the bird; the Agents part's start put the mark in for
+    the next start and offered the reload. So the installer's step now runs right after its Agentic Works step (note
+    [102](102-agentic-works-installer.md), step 6). *(Sean, 2026-12-12: "in the activity bar, why is the sessions icon
+    go back to the old perch icon? we just restarted after installing from the local server", then yes to that; built
+    on `works2` from local `main` at `ca5fc66`, merged locally into main in `60b9a013` and included in 1.1.41)*
   - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
     the light one is copied.
 - **Teams and Jira in outline on the Activity Bar — Built (1.1.21)** *(Sean, 2026-11-29: "the
@@ -2117,6 +2124,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   works7)*. A Needs you section first in the Teams sidebar, which the Teams icon's badge counts: one-to-ones where the
   other person spoke last, and group chats' @mentions, until he answers or clears them; with mentions only switched off
   from the sidebar's … menu, a group chat's new messages too, until he reads them; and channel posts that @mention him.
+- **Jira and Confluence: what needs you — Built (1.1.41)** *(Sean, 2026-12-12: "both email and teams chat have
+  "Need you" folder in the sidebar, do we want the same for jira or confluence?", then "both" and "sit above";
+  [note 122](122-jira-needs-you.md), approved the same day; built on works7, merged locally into main in `e03b9547`
+  and included in 1.1.41)*. A Needs you section above the Jira part's Jira | Confluence switch, which the Jira icon's
+  badge counts: mentions of him anywhere on the site, tickets newly assigned to him by someone else, and comments from
+  others on his tickets and pages, until he answers or clears them, kept in a folder every window shares.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

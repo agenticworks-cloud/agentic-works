@@ -11,9 +11,9 @@ it or change it with a Jira MCP server.
 
 jay is not made by or affiliated with Atlassian.
 
-- **Sidebar:** jay's icon in the Activity Bar. A search box, a project
-  picker and a period picker, then the tree. The badge counts mentions
-  and new comments.
+- **Sidebar:** jay's icon in the Activity Bar. Needs you on top, then a
+  search box, a project picker and a period picker, then the tree. The
+  badge counts what needs you (see "Needs you").
 - **Ticket tabs:** the path, title, fields, description and comments,
   all editable in place. Nothing is sent to Jira until you act.
 
@@ -79,10 +79,11 @@ refreshes in the background.
 ## Confluence
 
 jay also shows Confluence, with the same sign-in. A `Jira | Confluence`
-switch at the top of the sidebar picks the side. The Confluence side has
-a search box, a space box, your mentions, your pages and the space's page
-tree. Clicking a page opens it as a tab, where you can read it, edit it
-and comment, for example on `https://example.atlassian.net/wiki/spaces/ENG/pages/12345`.
+switch at the top of the sidebar, under Needs you, picks the side. The
+Confluence side has a search box, a space box, your mentions, your pages
+and the space's page tree. Clicking a page opens it as a tab, where you
+can read it, edit it and comment, for example on
+`https://example.atlassian.net/wiki/spaces/ENG/pages/12345`.
 
 The page in front is written to `~/.jay/current.confluence`, with a
 `# Brought to the front:` line saying when; switching jay off in Agentic
@@ -180,6 +181,45 @@ results" and on "Open KEY".
 - **Failures:** jay never resends a write by itself. Your draft is
   kept, with Retry.
 
+## Needs you
+
+The first section of the sidebar, above the `Jira | Confluence` switch,
+lists what is waiting on you anywhere on the site, Jira and Confluence
+together, newest first, one row per ticket or page. The search box and
+the pickers don't narrow it. A row is:
+
+- **A mention of you** by someone else, in a ticket's description or
+  comments, or on a Confluence page or in its comments. It leaves when
+  you comment on that ticket or page after it.
+- **A ticket newly assigned to you** by someone else, with their comment
+  if they left one with it. It leaves at any move of yours on the
+  ticket after it (a comment, a status change, a reassignment, any other
+  change), or when someone else assigns it away.
+- **A new comment** by someone else on a ticket assigned to you, or on
+  a page you created. It leaves when you comment there after it, or the
+  ticket is no longer yours.
+
+Comments and changes by apps and automation don't count. Opening the
+ticket or page doesn't take a row out. Editing a comment doesn't answer
+a mention or a comment (on a ticket it is a move, which answers an
+assignment). **Clear** (the ✓ on a row, on hover) takes it out until
+something newer comes. A ticket or page you can no longer see goes too.
+The first start looks back 7 days. Confluence rows follow
+`jira.confluence.enabled`.
+
+The Activity Bar badge counts these rows, from the window's start, and
+its tooltip names the newest three. A Needs you poll runs every 2
+minutes, and every 15 minutes a sweep re-reads each row's ticket or
+page, so an answer made in the browser takes the row out within 15
+minutes.
+
+The rows are kept in `~/.config/agentic-works/jira/needs/` (mode 700,
+files 600), shared by every window and editor, so a Clear holds
+everywhere. Sign Out, or signing in here as another account, empties it.
+
+The design, and what it can miss:
+[note 122](../../docs/notes/122-jira-needs-you.md).
+
 ## Notifications
 
 A ticket lights up until you open it:
@@ -192,7 +232,8 @@ A ticket lights up until you open it:
 
 jay sees these only on the tickets it polls: the tree, your open tabs,
 and tickets assigned to you anywhere on the site. A mention on a ticket
-outside those isn't seen.
+outside those isn't seen. These don't add to the badge; Needs you's
+rows do, and they see the whole site.
 
 ## The agent hook
 
@@ -232,7 +273,8 @@ Everything is under `~/.jay`, with directories mode 700 and files mode
 
 Set `jira.agentFiles` to `false` to stop writing `issues/` and
 `current.jira`; they are deleted when you do. **Jira: Sign Out** deletes
-all of these. jay never writes a token file.
+all of these, and empties Needs you's folder,
+`~/.config/agentic-works/jira/needs/`. jay never writes a token file.
 
 ## Settings
 
@@ -264,7 +306,8 @@ make vendor      # rebuilds the committed ProseMirror bundle, media/prosemirror.
 ## Design
 
 What jay is for and the decisions behind it:
-[docs/notes/101-design.md](docs/notes/101-design.md).
+[docs/notes/101-design.md](docs/notes/101-design.md). Needs you and the
+badge: [note 122](../../docs/notes/122-jira-needs-you.md).
 
 ## License
 

@@ -19,6 +19,9 @@ function raw(key, o = {}) {
   } };
 }
 
+// the tickets the fake knows: the tree's, and world.issues (tickets outside the project, for Needs you)
+const allIssues = (world) => [...Object.values(world.epics).flat(), ...world.children, ...(world.issues || [])];
+
 /** A fake Jira Cloud: routes by path, reads `world`, records every request. */
 function jira(world) {
   const calls = [];
@@ -57,6 +60,8 @@ function jira(world) {
         return ok({ issues: pool.filter((i) => ks.includes(i.key)) });
       }
       if (world.search && /^text ~ /.test(jql)) return world.search(body, ok);
+      // Needs you's comment search: world.needsHits, the keys it finds (looked up as /issue/<key> is)
+      if (/^comment ~ currentUser\(\) AND updated >= "-\d+m"$/.test(jql)) return ok({ issues: (world.needsHits || []).map((k) => allIssues(world).find((x) => x.key === k)).filter(Boolean) });
       if (/^issuekey in issueHistory\(\) ORDER BY lastViewed DESC$/.test(jql)) return ok({ issues: (world.recent || []).slice(0, body.maxResults) });
       return ok({ issues: [] });
     }
@@ -64,8 +69,13 @@ function jira(world) {
     if (m) return ok(((world.remoteLinks || {})[m[1]] || []).map((l) => ({ object: l })));
     m = /^\/rest\/api\/3\/issue\/([^/]+)\/comment$/.exec(p);
     if (m) { const cs = (world.comments || {})[m[1]] || []; return ok({ comments: cs, total: cs.length }); }
+    m = /^\/rest\/api\/3\/issue\/([^/]+)\/changelog$/.exec(p);
+    if (m) {
+      const all = (world.changelog || {})[m[1]] || []; const from = Number(u.searchParams.get('startAt')) || 0; const max = Number(u.searchParams.get('maxResults')) || 100;
+      return ok({ values: all.slice(from, from + max), total: all.length });
+    }
     m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(p);
-    if (m) { const all = [...Object.values(world.epics).flat(), ...world.children]; const i = all.find((x) => x.key === m[1]); return i ? ok(i) : new Response('{}', { status: 404 }); }
+    if (m) { const i = allIssues(world).find((x) => x.key === m[1]); return i ? ok(i) : new Response('{}', { status: 404 }); }
     return new Response('{}', { status: 404 });
   };
   fetch.calls = calls;
@@ -153,15 +163,22 @@ function start(o = {}) {
   const clock = { t: o.t || Date.UTC(2027, 0, 15, 12) };
   const timers = fakeTimers();
   const context = { extensionUri: vscode.Uri.file(path.join(__dirname, '..')), globalState: gs, workspaceState: o.ws || memento(), secrets: sec, subscriptions: [] };
-  const api = ext.activate(context, { fetch, home, now: () => clock.t, run: o.run || (async () => ({ code: 1, timedOut: false, stderr: '' })), timers, restoreGraceMs: o.restoreGraceMs });
-  const view = ui.resolveSidebar();
-  const h = { api, fetch, home, world, secrets: sec, gs, clock, timers, view, jayDir: path.join(home, '.jay') };
+  // Needs you's folder: always a throwaway one, never ~/.config/agentic-works
+  const configDir = o.configDir || fs.mkdtempSync(path.join(os.tmpdir(), 'jay-config-'));
+  // the folder's watcher never keeps the test process alive: a test may leave an earlier window running
+  const watch = (dir, fn) => fs.watch(dir, { persistent: false }, fn);
+  const api = ext.activate(context, { fetch, home, configDir, watch, now: () => clock.t, run: o.run || (async () => ({ code: 1, timedOut: false, stderr: '' })), timers, restoreGraceMs: o.restoreGraceMs });
+  // o.noSidebar: the sidebar not opened yet
+  const view = o.noSidebar ? null : ui.resolveSidebar();
+  const h = { api, fetch, home, world, secrets: sec, gs, clock, timers, view, jayDir: path.join(home, '.jay'), configDir, needsDir: path.join(configDir, 'jira', 'needs') };
   running.push(h);
   return h;
 }
 test.afterEach(() => { for (const h of running.splice(0)) ext.deactivate(); for (const p of ui.panels) p.dispose(); });
 const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const lastState = (view) => view.webview.posted.filter((m) => m.type === 'state').at(-1);
+// Needs you's own searches (note 122) ask for the summary alone; the tree's, the tabs' and the mine poll's ask for more
+const needsSearch = (c) => !!c.fields && c.fields.length === 1 && c.fields[0] === 'summary';
 const keysOf = (st) => st.groups.flatMap((g) => g.nodes).map((n) => n.key);
 const JWT = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
 function tokenFile(home, token = JWT({ sub: 'x' })) {
@@ -390,7 +407,7 @@ test('SignInNeeded stops polling and a token file change resumes', async () => {
   assert.strictEqual(lastState(h.view).signedIn, true);
   assert.strictEqual(lastState(h.view).error, null);
   assert.ok(h.fetch.calls.length > n, 'polling resumed');
-  assert.strictEqual(h.timers.pending.size, 3);
+  assert.strictEqual(h.timers.pending.size, 5, 'the three pollers and Needs you\'s two');
 });
 
 const EXPIRED = () => JWT({ sub: 'x', exp: Math.floor(Date.UTC(2027, 0, 15, 12) / 1000) - 3600 });
@@ -415,7 +432,7 @@ test('expired token file, no refresh command: a renewed file is noticed by the 3
   rewrite(file, JWT({ sub: 'fresh' }));
   h.timers.fire(); await settle();
   assert.strictEqual(lastState(h.view).signedIn, true, 'signed in again');
-  assert.strictEqual(h.timers.pending.size, 3, 'only the pollers: no file check once running');
+  assert.strictEqual(h.timers.pending.size, 5, 'only the pollers (and Needs you\'s two): no file check once running');
 });
 
 test('a token file that appears later is noticed by the 30 s check', async () => {
@@ -445,7 +462,7 @@ test('the token file check stops on Sign Out, on a token file setting change, an
   assert.deepStrictEqual(h.timers.delays(), [30000]);
   ui.setConfig('jira.signIn.tokenFile', '');
   await settle();
-  assert.strictEqual(h.timers.pending.size, 3, 'the setting changed away from the token file: only the pollers (API token sign-in)');
+  assert.strictEqual(h.timers.pending.size, 5, 'the setting changed away from the token file: only the pollers, Needs you\'s two among them (API token sign-in)');
 
   h = start({ home, config: { 'jira.signIn.tokenFile': file } });
   await settle();
@@ -620,14 +637,14 @@ test('jay.signedIn is true once signed in, false after Sign Out, a lost sign-in 
 test('unfocused window polls four times slower', async () => {
   let h = start();
   await settle();
-  assert.deepStrictEqual(h.timers.delays(), [30000, 60000, 300000]);
+  assert.deepStrictEqual(h.timers.delays(), [30000, 60000, 120000, 300000, 900000]);
   ext.deactivate(); running.length = 0;
   h = start({ focused: false });
   await settle();
-  assert.deepStrictEqual(h.timers.delays(), [120000, 240000, 1200000]);
+  assert.deepStrictEqual(h.timers.delays(), [120000, 240000, 480000, 1200000, 3600000]);
 });
 
-test('a mention lights the epic and the badge; seen clears it', async () => {
+test('a mention lights the epic; seen clears it', async () => {
   const doc = (content) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content }] });
   const h = start();
   await settle();
@@ -641,7 +658,7 @@ test('a mention lights the epic and the badge; seen clears it', async () => {
   const st = lastState(h.view);
   assert.deepStrictEqual(st.events['DEMO-1'], { mention: true, bold: true, newEpic: false }, 'rolled up to the epic');
   assert.strictEqual(st.events['DEMO-2'].mention, true);
-  assert.deepStrictEqual(h.view.badge, { value: 1, tooltip: '1 new' });
+  assert.strictEqual(h.view.shownBadge, 0, 'the badge is Needs you\'s now (note 122), on the hidden view');
   assert.ok(h.fetch.calls.some((c) => c.url.includes('/issue/DEMO-2/comment')));
   assert.ok(!h.fetch.calls.some((c) => c.url.includes('/issue/DEMO-1/comment')), 'comments only for changed issues');
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
@@ -662,7 +679,7 @@ test('a description that newly mentions me lights the ticket', async () => {
   await ui.commands['jay.refresh']();
   await settle();
   assert.strictEqual(lastState(h.view).events['DEMO-2'].mention, true);
-  const updated = h.fetch.calls.filter((c) => c.jql && /AND updated >= /.test(c.jql));
+  const updated = h.fetch.calls.filter((c) => c.jql && !needsSearch(c) && /AND updated >= /.test(c.jql));
   assert.ok(updated.length && updated.every((c) => c.fields.includes('description')), 'the updated-since and mine searches ask for the description');
 });
 
@@ -670,7 +687,7 @@ test('an old description mention does not light on a later status-only change', 
   const mentioning = docOf([{ type: 'mention', attrs: { id: ME.accountId, text: '@Ann' } }]);
   const h = start({ world: { children: [raw('DEMO-2', { parent: 'DEMO-1', assignee: OTHER, description: mentioning })] } });
   await settle();
-  assert.ok(h.fetch.calls.filter((c) => c.jql).every((c) => c.fields.includes('description')), 'full loads read the description too');
+  assert.ok(h.fetch.calls.filter((c) => c.jql && !needsSearch(c)).every((c) => c.fields.includes('description')), 'full loads read the description too');
   h.clock.t += 120000;
   const moved = raw('DEMO-2', { parent: 'DEMO-1', assignee: OTHER, description: mentioning, updated: new Date(h.clock.t - 30000).toISOString() });
   moved.fields.status = { name: 'In Progress', statusCategory: { key: 'indeterminate' } };
@@ -720,13 +737,13 @@ test('a 429 on the visible tab makes the tab poller back off', async () => {
   await settle();
   h.world.fail = (p, init) => (p === '/rest/api/3/issue/DEMO-1' && init.method === 'GET' ? new Response('{}', { status: 429 }) : undefined);
   h.api.pollers[1].kick(); await settle();
-  assert.deepStrictEqual(h.timers.delays(), [5000, 60000, 300000]);
+  assert.deepStrictEqual(h.timers.delays(), [5000, 60000, 120000, 300000, 900000]);
 });
 
 test('the mine poll window covers the time since its last success', async () => {
   const h = start({ focused: false });
   await settle();
-  const mineJql = () => h.fetch.calls.filter((c) => c.jql && c.jql.startsWith('assignee = currentUser()')).map((c) => c.jql);
+  const mineJql = () => h.fetch.calls.filter((c) => c.jql && !needsSearch(c) && c.jql.startsWith('assignee = currentUser()')).map((c) => c.jql);
   assert.deepStrictEqual(mineJql(), ['assignee = currentUser() AND updated >= "-6m"']);
   h.clock.t += 20 * 60000;
   h.timers.fire(); await settle();
@@ -949,7 +966,7 @@ test('jira.period sprint: the picker lists sprints and the tree comes from the m
   ui.view.webview._receive({ type: 'setMode', mode: 'all' }); await settle();
   assert.deepStrictEqual(lastState(h.view).groups.map((g) => [g.id, g.title]), [['noepic', 'No epic']]);
   assert.deepStrictEqual(keysOf(lastState(h.view)), ['DEMO-8']);
-  assert.strictEqual(h.timers.pending.size, 3);
+  assert.strictEqual(h.timers.pending.size, 5);
 });
 
 test('the Agile API refused: a picker note and the quarter view, the setting untouched, sign-in and pollers kept', async () => {
@@ -962,7 +979,7 @@ test('the Agile API refused: a picker note and the quarter view, the setting unt
     assert.strictEqual(st.periodKind, 'quarter'); assert.strictEqual(st.quarter, 'any');
     assert.deepStrictEqual(keysOf(st), ['DEMO-1']);
     assert.strictEqual(ui.config['jira.period'], 'sprint', 'the setting is not changed');
-    assert.strictEqual(h.timers.pending.size, 3, 'all three pollers still scheduled');
+    assert.strictEqual(h.timers.pending.size, 5, 'all five pollers (Needs you\'s two among them) still scheduled');
     assert.strictEqual(h.api.state.running, true);
     assert.strictEqual(h.fetch.calls.filter((c) => c.url.includes('/rest/agile/')).length, 1, 'no refresh-and-retry on the refusal');
     ext.deactivate(); running.length = 0;
@@ -1832,7 +1849,7 @@ test('Confluence is on by default and probed once; then its tab and mentions pol
   assert.strictEqual(st.conf.account, 'Signed in as ann@example.com (API token)');
   assert.deepStrictEqual(st.conf.spaces, [{ key: 'DEMO', name: 'Demo Space', type: 'global' }]);
   assert.deepStrictEqual(st.conf.open, { mine: false, tree: true });
-  assert.deepStrictEqual(h.timers.delays(), [30000, 30000, 60000, 300000, 300000], "Jira's three, then confTab and confMentions; My pages is closed");
+  assert.deepStrictEqual(h.timers.delays(), [30000, 30000, 60000, 120000, 300000, 300000, 900000], "Jira's three and Needs you's two, then confTab and confMentions; My pages is closed");
   h.timers.fire(); await settle();
   assert.strictEqual(wikiCalls(h).filter(isProbe).length, 1, 'never probed again');
   assert.strictEqual(h.view.title, 'Jira');
@@ -1847,7 +1864,7 @@ test('Review Focus 4: Confluence refusing this sign-in (or a site with no Conflu
     assert.strictEqual(h.api.state.running, true);
     assert.strictEqual(st.signedIn, true); assert.strictEqual(st.error, null);
     assert.deepStrictEqual(keysOf(st), ['DEMO-1']);
-    assert.deepStrictEqual(h.timers.delays(), [30000, 60000, 300000], "only Jira's pollers");
+    assert.deepStrictEqual(h.timers.delays(), [30000, 60000, 120000, 300000, 900000], "only Jira's pollers (Needs you's among them)");
     const n = wikiCalls(h).length; const jql = h.fetch.calls.filter((c) => c.jql).length;
     h.timers.fire(); await settle();
     assert.strictEqual(wikiCalls(h).length, n, 'no more Confluence requests');
@@ -1878,7 +1895,7 @@ test('a token file with no Confluence scopes: "can\'t use Confluence yet", no /w
   assert.strictEqual(st.conf.note, "This sign-in can't use Confluence yet");
   assert.strictEqual(wikiCalls(h).length, 0);
   assert.deepStrictEqual(keysOf(st), ['DEMO-1']);
-  assert.strictEqual(h.timers.pending.size, 3);
+  assert.strictEqual(h.timers.pending.size, 5);
   assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), false);
 });
 
@@ -1906,7 +1923,7 @@ test('setSide stores the side and sets the view title; turning Confluence off go
   const st = lastState(h.view);
   assert.strictEqual(st.side, 'jira'); assert.strictEqual(st.confluenceEnabled, false);
   assert.strictEqual(h.view.title, 'Jira');
-  assert.deepStrictEqual(h.timers.delays(), [30000, 60000, 300000], 'the Confluence pollers stopped');
+  assert.deepStrictEqual(h.timers.delays(), [30000, 60000, 120000, 300000, 900000], 'the Confluence pollers stopped');
   assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), false);
   // the side is remembered across a reload
   const again = start({ confluence: true, gs: h.gs });
@@ -1914,7 +1931,7 @@ test('setSide stores the side and sets the view title; turning Confluence off go
   assert.strictEqual(again.view.title, 'Confluence');
 });
 
-test('mentions: the first poll is the baseline; a new mention by someone else adds 1 to the badge; opening it scrolls to the comment and clears it', async () => {
+test('mentions: the first poll is the baseline; a new mention by someone else lights; opening it scrolls to the comment and clears it', async () => {
   const h = start({ confluence: true, world: { mentionHits: [chit('1001')] } });
   await settle();
   const q = wikiCalls(h).find((c) => c.url.includes('/rest/api/search'));
@@ -1924,7 +1941,7 @@ test('mentions: the first poll is the baseline; a new mention by someone else ad
   assert.deepStrictEqual(lastState(h.view).conf.mentions, []);
   h.world.mentionHits = [chit('5001', { type: 'comment', title: 'Re: Demo Home', container: '1001' }), chit('1001'), chit('1002', { by: ME })];
   h.timers.fire(); await settle();
-  assert.strictEqual(h.view.badge.value, 1, 'mine (1002) and the known page (1001) do not count');
+  assert.strictEqual(h.view.shownBadge, 0, 'the badge is Needs you\'s now (note 122), on the hidden view');
   assert.deepStrictEqual(lastState(h.view).conf.mentions, [{ id: '5001', pageId: '1001', title: 'Re: Demo Home', byName: 'Bo Sample', at: '2027-01-15T11:00:00.000Z', lit: true }]);
   h.view.webview._receive({ type: 'openMention', id: '5001' }); await settle();
   const panel = ui.panels.at(-1);
@@ -2014,7 +2031,7 @@ test('My pages: opening the section polls the pages I created; More pages throug
   const mine = Array.from({ length: 30 }, (_, i) => chit(String(3000 + i), { by: ME }));
   const h = start({ confluence: true, world: { myPages: mine } });
   await settle();
-  const mineCalls = () => wikiCalls(h).filter((c) => c.url.includes('/rest/api/search') && /^creator/.test(cqlOf(c)));
+  const mineCalls = () => wikiCalls(h).filter((c) => c.url.includes('/rest/api/search') && /^creator.* order by created desc$/.test(cqlOf(c)));
   assert.strictEqual(mineCalls().length, 0, 'closed by default: not polled');
   h.view.webview._receive({ type: 'toggleSection', name: 'mine' }); await settle();
   assert.deepStrictEqual(h.gs.get('jay.confluence.open'), { mine: true, tree: true });
@@ -2023,12 +2040,12 @@ test('My pages: opening the section polls the pages I created; More pages throug
   let m = lastState(h.view).conf.mine;
   assert.strictEqual(m.items.length, 25); assert.strictEqual(m.hasMore, true);
   assert.deepStrictEqual(m.items[0], { id: '3000', title: 'Page 3000', spaceKey: 'DEMO' });
-  assert.ok(h.timers.delays().includes(900000), 'every 15 minutes while open');
+  assert.strictEqual(h.timers.delays().filter((d) => d === 900000).length, 2, 'every 15 minutes while open, beside Needs you\'s sweep');
   h.view.webview._receive({ type: 'moreMine' }); await settle();
   m = lastState(h.view).conf.mine;
   assert.strictEqual(m.items.length, 30); assert.strictEqual(m.hasMore, false);
   h.view.webview._receive({ type: 'toggleSection', name: 'mine' });
-  assert.ok(!h.timers.delays().includes(900000), 'closed: no longer polled');
+  assert.strictEqual(h.timers.delays().filter((d) => d === 900000).length, 1, 'closed: no longer polled (the sweep stays)');
   h.view.webview._receive({ type: 'toggleSection', name: 'nope' });
   assert.deepStrictEqual(h.gs.get('jay.confluence.open'), { mine: false, tree: true });
 });
@@ -2355,4 +2372,347 @@ test('recent pages: the recentlyViewedContent CQL, in the order returned; a fail
   h.world.wikiFail = (p) => (p === '/rest/api/search' ? new Response('{}', { status: 400 }) : null);
   h.view.webview._receive({ type: 'confRecent', id: 4 }); await settle();
   assert.deepStrictEqual(recentReplies(h, 'confRecentResults').at(-1), { type: 'confRecentResults', id: 4, items: [], fallback: true });
+});
+
+// ---- Needs you (note 122): the hidden badge view, its pollers, and what the tabs and the sidebar do to it
+const NEEDS_AT = '2027-01-15T11:30:00.000+0000';   // half an hour before the clock's start
+const NEEDS_KEY = 'ACME-412';
+const mentionsMe = docOf([{ type: 'text', text: 'can you check ' }, { type: 'mention', attrs: { id: ME.accountId, text: '@Ann' } }]);
+/** A ticket outside the tree whose comment by Bo mentions Ann: the comment search finds it. */
+const needsWorld = (o = {}) => Object.assign({
+  issues: [raw(NEEDS_KEY, { assignee: OTHER, summary: 'Rotate the deploy keys' })], needsHits: [NEEDS_KEY],
+  comments: { [NEEDS_KEY]: [{ id: '9001', author: OTHER, created: NEEDS_AT, updated: NEEDS_AT, body: mentionsMe }] },
+}, o);
+const needsBadge = () => ui.treeViews['jay.badge'].badge;
+const needsOf = (h) => lastState(h.view).needs;
+const needsFiles = (h) => { try { return fs.readdirSync(h.needsDir).filter((n) => n.endsWith('.json')).sort(); } catch (_) { return []; } };
+/** Stands in for the Jira writer: every write answers `result()`; the writes are recorded. */
+function stubWriter(h, result = () => ({ ok: true, value: null })) {
+  const calls = [];
+  const w = { pending: () => false };
+  for (const k of ['saveText', 'addComment', 'editComment', 'setField', 'transition']) w[k] = async (...a) => { calls.push([k, ...a]); return result(k); };
+  h.api.state.writer = w;
+  return calls;
+}
+/** Opens the ticket's tab from the sidebar and waits for it to load. */
+async function openTicketTab(h, key) {
+  h.view.webview._receive({ type: 'open', key });
+  const panel = ui.panels.filter((p) => p.title === key).at(-1);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  return panel;
+}
+// a page whose footer comment by Bo mentions Ann; Confluence's search finds the comment
+const pageComment = (id, authorId, body) => ({ id, version: { number: 1, authorId, createdAt: '2027-01-15T11:30:00.000Z' }, body: { atlas_doc_format: { value: JSON.stringify(body) } } });
+const confNeedsWorld = () => ({
+  mentionHits: [chit('5001', { type: 'comment', title: 'Re: Demo Home', container: '1001' })],
+  wikiPages: Object.assign({}, WIKI_PAGE.wikiPages, {
+    '/api/v2/pages/1001/footer-comments': { results: [pageComment('5001', OTHER.accountId, mentionsMe)], _links: {} },
+    '/api/v2/footer-comments/5001/children': { results: [], _links: {} },
+    '/api/v2/users-bulk': { results: [{ accountId: OTHER.accountId, displayName: OTHER.displayName, accountType: 'atlassian' }] },
+    '/api/v2/pages': { results: [{ id: '1001', title: 'Demo Home' }] },
+  }),
+});
+
+test('Needs you: the badge is the hidden view\'s and counts Needs you; the sidebar view carries none', async () => {
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  assert.deepStrictEqual(needsBadge(), { value: 1, tooltip: '1 needs you: ACME-412' });
+  assert.strictEqual(h.view.shownBadge, 0, 'the webview view: no badge');
+  const n = needsOf(h);
+  assert.strictEqual(n.count, 1); assert.strictEqual(n.checked, true); assert.strictEqual(n.signedIn, true);
+  assert.deepStrictEqual(n.rows.map((r) => [r.key, r.why, r.by, r.text]), [['jira:ACME-412', 'mention', 'Bo Sample', 'can you check @Ann']]);
+  assert.deepStrictEqual(keysOf(lastState(h.view)), ['DEMO-1'], 'the rest of the state stays');
+  // both pollers run, at 2 and 15 minutes
+  assert.ok(h.timers.delays().includes(120000) && h.timers.delays().includes(900000));
+  assert.ok(h.fetch.calls.some((c) => c.url.includes(`/issue/${NEEDS_KEY}/changelog`)), 'the ticket was judged');
+  assert.ok(needsFiles(h).length >= 3, 'the folder holds account.json, start.json and the record');
+});
+
+test('Needs you: the badge shows from the folder at start, before the sidebar opens, for the account last signed in', async () => {
+  const gs = memento();
+  const h = start({ gs, world: needsWorld() });
+  await settle(80);
+  assert.strictEqual(needsBadge().value, 1);
+  ext.deactivate(); running.length = 0;
+  ui.treeViews['jay.badge'] = null;
+  // myself never answers: only the folder and the remembered sign-in can show it
+  const never = new Promise(() => {});
+  start({ gs, home: h.home, configDir: h.configDir, noSidebar: true, world: needsWorld({ hold: { '/rest/api/3/myself': never } }) });
+  assert.deepStrictEqual(needsBadge(), { value: 1, tooltip: '1 needs you: ACME-412' }, 'at activation');
+  await settle();
+  assert.deepStrictEqual(needsBadge(), { value: 1, tooltip: '1 needs you: ACME-412' }, 'and once the sign-in is remembered');
+  ext.deactivate(); running.length = 0;
+  // the folder is another account's than the one last signed in: nothing shows
+  gs.update('jay.lastSession', { ...gs.get('jay.lastSession'), accountId: 'acc-someone-else' });
+  start({ gs, home: h.home, configDir: h.configDir, noSidebar: true, world: needsWorld({ hold: { '/rest/api/3/myself': never } }) });
+  assert.strictEqual(needsBadge().value, 0);
+});
+
+test("Needs you: the tree's mention no longer adds to the badge; the pulse still shows", async () => {
+  const h = start();
+  await settle();
+  h.clock.t += 120000;
+  const at = new Date(h.clock.t - 30000).toISOString();
+  h.world.updated = [raw('DEMO-2', { parent: 'DEMO-1', assignee: OTHER, updated: at })];
+  h.world.comments = { 'DEMO-2': [{ id: '1', author: OTHER, created: at, updated: at, body: mentionsMe }] };
+  await ui.commands['jay.refresh']();
+  await settle(80);
+  assert.strictEqual(lastState(h.view).events['DEMO-2'].mention, true, 'the pulse');
+  assert.strictEqual(h.view.shownBadge, 0, 'the webview view: no badge');
+  // the tree's read of DEMO-2 is judged by Needs you too
+  assert.deepStrictEqual(needsOf(h).rows.map((r) => r.key), ['jira:DEMO-2']);
+  assert.deepStrictEqual(needsBadge(), { value: 1, tooltip: '1 needs you: DEMO-2' });
+});
+
+test('Needs you: a comment from a ticket tab takes its row out at once; a failed one does not', async () => {
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  assert.strictEqual(needsOf(h).count, 1);
+  const panel = await openTicketTab(h, NEEDS_KEY);
+  let ok = false;
+  const calls = stubWriter(h, () => (ok ? { ok: true, value: null } : { ok: false, kind: 'failed', message: 'Offline' }));
+  panel.webview._receive({ type: 'comment', adf: docOf([{ type: 'text', text: 'on it' }]) }); await settle();
+  assert.deepStrictEqual(calls.map((c) => c.slice(0, 2)), [['addComment', NEEDS_KEY]]);
+  assert.strictEqual(needsOf(h).count, 1, 'a failed write answers nothing');
+  ok = true;
+  panel.webview._receive({ type: 'comment', adf: docOf([{ type: 'text', text: 'on it' }]) }); await settle();
+  assert.strictEqual(needsOf(h).count, 0);
+  assert.deepStrictEqual(needsBadge(), { value: 0, tooltip: '' });
+});
+
+test('Needs you: a transition from a ticket tab answers an assignment', async () => {
+  const KEY = 'ACME-413';
+  const h = start({ world: {
+    mine: [raw(KEY, { assignee: ME })], issues: [raw(KEY, { assignee: ME })],
+    changelog: { [KEY]: [{ id: 'h1', author: OTHER, created: NEEDS_AT, items: [{ field: 'assignee', from: null, to: ME.accountId }] }] },
+  } });
+  await settle(80);
+  assert.deepStrictEqual(needsOf(h).rows.map((r) => [r.key, r.why]), [['jira:ACME-413', 'assigned']]);
+  const panel = await openTicketTab(h, KEY);
+  const calls = stubWriter(h);
+  panel.webview._receive({ type: 'transition', id: '31' }); await settle();
+  assert.deepStrictEqual(calls.map((c) => c.slice(0, 2)), [['transition', KEY]]);
+  assert.strictEqual(needsOf(h).count, 0);
+});
+
+test('Needs you: needsOpen opens the ticket; needsClear clears', async () => {
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  h.view.webview._receive({ type: 'needsOpen', key: 'jira:ACME-412' }); await settle();
+  assert.ok(ui.panels.some((p) => p.viewType === 'jay.ticket' && p.title === NEEDS_KEY), 'its ticket tab');
+  assert.strictEqual(needsOf(h).count, 1, 'opening answers nothing');
+  h.view.webview._receive({ type: 'needsClear', key: 'jira:ACME-412' }); await settle();
+  assert.strictEqual(needsOf(h).count, 0);
+  assert.strictEqual(needsBadge().value, 0);
+});
+
+test("Needs you: a page row opens the page at its comment; a page tab's comment answers it", async () => {
+  const h = start({ confluence: true, world: confNeedsWorld() });
+  await settle(120);
+  assert.deepStrictEqual(needsOf(h).rows.map((r) => [r.key, r.why, r.commentId]), [['conf:1001', 'mention', '5001']]);
+  assert.deepStrictEqual(needsBadge(), { value: 1, tooltip: '1 needs you: Demo Home' });
+  h.view.webview._receive({ type: 'needsOpen', key: 'conf:1001' }); await settle();
+  const panel = ui.panels.filter((p) => p.viewType === 'jay.page').at(-1);
+  assert.ok(panel, 'its page tab');
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(panel.webview.posted.some((m) => m.type === 'scrollTo' && m.commentId === '5001'), 'at its comment');
+  assert.strictEqual(needsOf(h).count, 1);
+  h.api.state.conf.writer = { pending: () => false, addComment: async () => ({ ok: true, value: {} }) };
+  panel.webview._receive({ type: 'comment', adf: docOf([{ type: 'text', text: 'done' }]) }); await settle();
+  assert.strictEqual(needsOf(h).count, 0);
+  assert.strictEqual(needsBadge().value, 0);
+});
+
+test("Needs you: a page tab's reply answers a page's row", async () => {
+  const h = start({ confluence: true, world: confNeedsWorld() });
+  await settle(120);
+  assert.strictEqual(needsOf(h).count, 1);
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const panel = ui.panels.filter((p) => p.viewType === 'jay.page').at(-1);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  const calls = [];
+  h.api.state.conf.writer = { pending: () => false, reply: async (...a) => { calls.push(a); return { ok: true, value: {} }; } };
+  panel.webview._receive({ type: 'reply', parentId: '5001', kind: 'footer', adf: docOf([{ type: 'text', text: 'done' }]) }); await settle();
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(needsOf(h).count, 0);
+});
+
+test('Needs you: Sign Out empties the folder and clears the badge', async () => {
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  assert.ok(needsFiles(h).length > 0);
+  await ui.commands['jay.signOut']();
+  await settle();
+  assert.deepStrictEqual(needsFiles(h), []);
+  assert.strictEqual(needsBadge().value, 0);
+  assert.strictEqual(needsOf(h).signedIn, false);
+});
+
+test('Needs you: a lost sign-in keeps the folder and clears the badge', async () => {
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  const files = needsFiles(h);
+  h.world.reject = true;
+  await ui.commands['jay.refresh']();
+  await settle(80);
+  assert.strictEqual(h.api.state.running, false, 'signed out by the 401');
+  assert.strictEqual(needsBadge().value, 0);
+  assert.deepStrictEqual(needsOf(h).rows, []);
+  assert.deepStrictEqual(needsFiles(h), files, 'the records stay, for when the sign-in is back');
+});
+
+test('Needs you: jira.confluence.enabled false hides page rows at once', async () => {
+  const h = start({ confluence: true, world: confNeedsWorld() });
+  await settle(120);
+  assert.strictEqual(needsBadge().value, 1);
+  ui.setConfig('jira.confluence.enabled', false);
+  assert.strictEqual(needsBadge().value, 0, 'at once');
+  assert.deepStrictEqual(needsOf(h).rows, []);
+  ui.setConfig('jira.confluence.enabled', true);
+  assert.strictEqual(needsBadge().value, 1, 'back with the setting');
+});
+
+const needsKeys = (h) => needsFiles(h).map((n) => JSON.parse(fs.readFileSync(path.join(h.needsDir, n), 'utf8'))).filter((r) => r && typeof r.key === 'string').map((r) => r.key).sort();
+const needsAccount = (h) => { try { return JSON.parse(fs.readFileSync(path.join(h.needsDir, 'account.json'), 'utf8')).id; } catch (_) { return null; } };
+const polledWritten = (h) => fs.existsSync(path.join(h.needsDir, 'polled.json'));
+
+const polledOf = (h) => JSON.parse(fs.readFileSync(path.join(h.needsDir, 'polled.json'), 'utf8'));
+const probeFails = (p) => (p === '/api/v2/spaces' ? new Response('{}', { status: 500 }) : null);
+
+test("Needs you: a Confluence probe that keeps failing (500) still lets Jira land its rows; only Jira's since moves", async () => {
+  const h = start({ confluence: true, world: needsWorld({ wikiFail: probeFails }) });
+  await settle(120);
+  assert.strictEqual(h.api.state.conf.available, null, 'still probing');
+  assert.deepStrictEqual(needsOf(h).rows.map((r) => r.key), ['jira:ACME-412']);
+  assert.deepStrictEqual(needsBadge(), { value: 1, tooltip: '1 needs you: ACME-412' });
+  assert.ok(polledWritten(h));
+  assert.strictEqual(typeof polledOf(h).at, 'number', "Jira's since moves");
+  assert.strictEqual(polledOf(h).confAt, null, "Confluence's waits for a poll that read it");
+  // the probe answers: the poll runs again at once, with Confluence, and moves Confluence's
+  delete h.world.wikiFail;
+  h.timers.fire(); await settle(120);
+  assert.strictEqual(h.api.state.conf.available, true);
+  assert.strictEqual(typeof polledOf(h).confAt, 'number');
+});
+
+test('Needs you: a failing Confluence probe with nothing to show still ends "Checking…"', async () => {
+  const h = start({ confluence: true, world: needsWorld({ needsHits: [], wikiFail: probeFails }) });
+  await settle(120);
+  assert.strictEqual(h.api.state.conf.available, null, 'still probing');
+  assert.deepStrictEqual(needsFiles(h).filter((n) => n !== 'account.json' && n !== 'start.json' && n !== 'polled.json'), [], 'no record');
+  assert.strictEqual(needsOf(h).checked, true);
+});
+
+test('Needs you: editing a comment from a ticket tab is no answer to a mention', async () => {
+  const MINE = { id: '9000', author: ME, created: '2027-01-15T11:00:00.000+0000', updated: '2027-01-15T11:00:00.000+0000', body: docOf([{ type: 'text', text: 'earlier' }]) };
+  const h = start({ world: needsWorld({ comments: { [NEEDS_KEY]: [MINE, needsWorld().comments[NEEDS_KEY][0]] } }) });
+  await settle(80);
+  assert.deepStrictEqual(needsOf(h).rows.map((r) => [r.key, r.why]), [['jira:ACME-412', 'mention']]);
+  const panel = await openTicketTab(h, NEEDS_KEY);
+  const calls = stubWriter(h);
+  panel.webview._receive({ type: 'editComment', id: '9000', adf: docOf([{ type: 'text', text: 'earlier, edited' }]), base: null }); await settle();
+  assert.deepStrictEqual(calls.map((c) => c.slice(0, 2)), [['editComment', NEEDS_KEY]]);
+  assert.strictEqual(needsOf(h).count, 1, 'an edit is no answer to a mention');
+});
+
+test('Needs you: editing a comment from a ticket tab is a move: it answers an assignment', async () => {
+  // his comment from before the assignment, edited after it
+  const MINE = { id: '9000', author: ME, created: '2027-01-15T11:00:00.000+0000', updated: '2027-01-15T11:00:00.000+0000', body: docOf([{ type: 'text', text: 'earlier' }]) };
+  const KEY = 'ACME-413';
+  const g = start({ world: {
+    mine: [raw(KEY, { assignee: ME })], issues: [raw(KEY, { assignee: ME })], comments: { [KEY]: [MINE] },
+    changelog: { [KEY]: [{ id: 'h1', author: OTHER, created: NEEDS_AT, items: [{ field: 'assignee', from: null, to: ME.accountId }] }] },
+  } });
+  await settle(80);
+  assert.deepStrictEqual(needsOf(g).rows.map((r) => [r.key, r.why]), [['jira:ACME-413', 'assigned']]);
+  const tab = await openTicketTab(g, KEY);
+  const calls = stubWriter(g);
+  tab.webview._receive({ type: 'editComment', id: '9000', adf: docOf([{ type: 'text', text: 'x' }]), base: null }); await settle();
+  assert.deepStrictEqual(calls.map((c) => c.slice(0, 2)), [['editComment', KEY]]);
+  assert.strictEqual(needsOf(g).count, 0);
+});
+
+test("Needs you: editing a comment from a page tab doesn't answer the page's row", async () => {
+  const h = start({ confluence: true, world: confNeedsWorld() });
+  await settle(120);
+  assert.strictEqual(needsOf(h).count, 1);
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const panel = ui.panels.filter((p) => p.viewType === 'jay.page').at(-1);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  const calls = [];
+  h.api.state.conf.writer = { pending: () => false, editComment: async (...a) => { calls.push(a); return { ok: true, value: {} }; } };
+  panel.webview._receive({ type: 'editComment', id: '5001', kind: 'footer', adf: docOf([{ type: 'text', text: 'x' }]), base: 1, loaded: mentionsMe }); await settle();
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(needsOf(h).count, 1);
+});
+
+test("Needs you: the open tabs' poll feeds Needs you what it reads of a ticket's comments", async () => {
+  const h = start({ world: needsWorld({ needsHits: [], comments: {} }) });
+  await settle(80);
+  assert.strictEqual(needsOf(h).count, 0);
+  await openTicketTab(h, NEEDS_KEY);
+  // Bo mentions Ann on the open ticket; no Needs you search finds it, the tab's 30-second poll reads it
+  h.world.issues = [raw(NEEDS_KEY, { assignee: OTHER, summary: 'Rotate the deploy keys', updated: NEEDS_AT })];
+  h.world.comments = needsWorld().comments;
+  h.timers.fire(); await settle(80);
+  assert.deepStrictEqual(needsOf(h).rows.map((r) => [r.key, r.why]), [['jira:ACME-412', 'mention']]);
+});
+
+test('Needs you: a sign-in made in this window as another account empties the old account\'s records and shows the new one\'s', async () => {
+  const NEW = { accountId: 'acc-cy', displayName: 'Cy Other', emailAddress: 'cy@example.com' };
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  assert.deepStrictEqual(needsKeys(h), ['jira:ACME-412']);
+  assert.strictEqual(needsAccount(h), ME.accountId);
+  const theirs = docOf([{ type: 'mention', attrs: { id: NEW.accountId, text: '@Cy' } }]);
+  Object.assign(h.world, { me: NEW, issues: [...h.world.issues, raw('ACME-500', { assignee: OTHER })], needsHits: ['ACME-500'],
+    comments: { ...h.world.comments, 'ACME-500': [{ id: '9500', author: OTHER, created: NEEDS_AT, updated: NEEDS_AT, body: theirs }] } });
+  const r = await submitForm(h, SITE, 'cy@example.com', 'tok-cy');
+  assert.strictEqual(r.ok, true);
+  await settle(80);
+  assert.strictEqual(needsAccount(h), NEW.accountId, 'the folder is the new account\'s');
+  assert.deepStrictEqual(needsKeys(h), ['jira:ACME-500'], "the old account's records went");
+  assert.deepStrictEqual(needsOf(h).rows.map((x) => x.key), ['jira:ACME-500']);
+  assert.deepStrictEqual(needsBadge(), { value: 1, tooltip: '1 needs you: ACME-500' });
+});
+
+test('Needs you: a sign-in settings change (jira.site) owns the folder too', async () => {
+  const NEW = { accountId: 'acc-cy', displayName: 'Cy Other', emailAddress: 'cy@example.com' };
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  assert.strictEqual(needsAccount(h), ME.accountId);
+  h.world.me = NEW;
+  ui.setConfig('jira.site', 'https://other.atlassian.net');
+  await settle(80);
+  assert.strictEqual(needsAccount(h), NEW.accountId);
+  assert.deepStrictEqual(needsKeys(h), [], "the old account's records went; the new one has none");
+  assert.strictEqual(needsBadge().value, 0);
+});
+
+test('Needs you: a window restored at start as another account than the folder\'s shows nothing and wipes nothing', async () => {
+  const a = start({ world: needsWorld() });
+  await settle(80);
+  const before = needsFiles(a).map((n) => [n, fs.readFileSync(path.join(a.needsDir, n), 'utf8')]);
+  assert.ok(before.length >= 3);
+  ext.deactivate(); running.length = 0;
+  // another editor, signed in as someone else, starts with the same folder
+  const b = start({ configDir: a.configDir, world: needsWorld({ me: { accountId: 'acc-cy', displayName: 'Cy Other', emailAddress: 'cy@example.com' } }) });
+  await settle(80);
+  assert.strictEqual(b.api.state.me.accountId, 'acc-cy');
+  assert.strictEqual(needsBadge().value, 0);
+  assert.deepStrictEqual(needsOf(b).rows, []);
+  assert.deepStrictEqual(needsFiles(b).map((n) => [n, fs.readFileSync(path.join(b.needsDir, n), 'utf8')]), before, 'the folder as it was');
+});
+
+test('Needs you: Sign Out in another window empties the folder here too', async () => {
+  const h = start({ world: needsWorld() });
+  await settle(80);
+  assert.ok(needsFiles(h).length > 0);
+  // what the other window's Sign Out does: the shared flag, then the shared secrets
+  await h.gs.update('jay.signedOut', true);
+  await h.secrets.delete('jay.apiToken');
+  await settle();
+  assert.strictEqual(h.api.state.running, false);
+  assert.deepStrictEqual(needsFiles(h), []);
+  assert.strictEqual(needsBadge().value, 0);
 });

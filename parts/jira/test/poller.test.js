@@ -46,6 +46,24 @@ test('no overlap', async () => {
   p.stop();
 });
 
+test('kickAfter during a run runs once more right after it; between runs it is a kick; stopped, nothing', async () => {
+  const timers = fakeTimers(); let runs = 0, release;
+  const p = createPoller({ run: () => { runs++; return new Promise((r) => { release = r; }); }, everyMs: 5000, isFocused: () => true, timers });
+  p.start(); await settle();
+  p.kickAfter(); p.kickAfter(); await settle();
+  assert.strictEqual(runs, 1, 'never two at once');
+  release(); await settle();
+  assert.strictEqual(runs, 2, 'once more, at once');
+  assert.deepStrictEqual(timers.delays, [], 'no wait scheduled in between');
+  release(); await settle();
+  assert.strictEqual(runs, 2, 'only once');
+  assert.deepStrictEqual(timers.delays, [5000]);
+  p.kickAfter(); await settle();
+  assert.strictEqual(runs, 3, 'between runs: now');
+  p.kickAfter(); p.stop(); release(); await settle();
+  assert.strictEqual(runs, 3, 'stopped: not again');
+});
+
 test('429 waits retry-after then resets', async () => {
   const timers = fakeTimers(); const notes = []; let n = 0;
   const p = createPoller({ run: async () => { if (n++ === 0) throw httpError(429, 7000); }, everyMs: 5000, isFocused: () => true, onThrottle: (x) => notes.push(x), timers });

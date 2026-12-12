@@ -1732,6 +1732,7 @@ HELPER_OUT=""
 PYTHON=""  # the python3 the helper runs with; python_ok finds it
 PYTHON_WHY=""  # why there is none, when python_ok is false
 PYTHON_PLACEHOLDER=0  # 1 when python_ok found only a Mac's own python3 with Apple's Command Line Tools missing
+AI_ICON_WAITING=0  # 1 when the AI icon's step found no python3 yet: main runs it again after the look's steps
 
 write_inlined_helper() {  # a released script carries the helper as a here-document (make release fills this in)
   # @INLINED_HELPER@
@@ -1907,13 +1908,18 @@ apply_icons() {  # the activity bar's icons, the vendor buttons on editor title 
 }
 
 apply_ai_icon() {  # the company's own mark on the AI activity bar (note 101): its company file's icons.ai, copied over
-  # each installed Agentic Works' own icon before VS Code starts. A line only when the helper says something, so none
-  # without a company file or with one naming no mark; --skip icons leaves it out too.
+  # each installed Agentic Works' own icon before VS Code starts. Run right after Agentic Works' step, so that a run
+  # stopped later (Ctrl-C, a step that hangs) still has the mark in. A line only when the helper says something, so
+  # none without a company file or with one naming no mark; --skip icons leaves it out too.
   local company=${AGENTIC_WORKS_COMPANY_FILE:-$HOME/.config/agentic-works/company.json} rc
+  AI_ICON_WAITING=0
   skip_named icons && return 0
-  [ -z "$CLASH" ] || return 0  # Agentic Works was not installed: the Icons line said so
+  [ -z "$CLASH" ] || return 0  # Agentic Works was not installed: its line said so
   [ -f "$company" ] || return 0
-  python_ok || return 0  # the Icons line said why; Agentic Works puts the mark in as it starts, shown from the start after
+  # No python3 yet: the Settings and Icons lines say why. A Mac's can come later in this run, with Apple's tools (the
+  # git step's, or Homebrew's for gh), and main runs this step again after the look's; else Agentic Works puts the mark
+  # in as it starts, shown from the start after.
+  python_ok || { AI_ICON_WAITING=1; return 0; }
   if [ "$DRY_RUN" = 1 ]; then
     step_begin "AI icon"
     run_helper ai-icon
@@ -2192,6 +2198,9 @@ main() {  # the steps, in order
   ensure_profile
   check_standalone
   ensure_agentic_works
+  # right after Agentic Works: a run stopped later still has the company's mark in, for the VS Code started after it
+  # (Sean, 2026-12-12: stopped at the skill packs, the bird came back)
+  apply_ai_icon
   ensure_launcher
   ensure_companions
   ensure_claude
@@ -2201,7 +2210,7 @@ main() {  # the steps, in order
   ensure_homebrew_path
   apply_settings
   apply_icons
-  apply_ai_icon
+  [ "$AI_ICON_WAITING" = 0 ] || apply_ai_icon  # its python3 came with a step since (a Mac's, with Apple's tools)
   finish
   open_vscode
   [ "$N_FAIL" = 0 ]

@@ -242,8 +242,8 @@ and each resumes its session.
 ## Tabs
 
 Press **+** to open the list of profiles, headed *New tab on*: in the editor
-title bar, or in the sidebar view's tab bar, or click the sidebar's
-**＋ New tab ▾** link. Every profile of both vendors is a row, with its mark
+title bar, in the Sessions view's title bar (beside Connections), or in the
+sidebar view's tab bar. Every profile of both vendors is a row, with its mark
 and its way in grey. Click one to open a tab on it, or **›** to pick one of
 its models, and that model's **›** to pick an effort. In the sidebar, with no
 room beside the list, **›** opens the next list in its place, with **‹** at

@@ -98,3 +98,8 @@ test('focusSignIn: shows the view and posts focusSignIn once the page is ready, 
   v2.webview._receive({ type: 'ready' });
   assert.strictEqual(v2.webview.posted.at(-1).type, 'focusSignIn');
 });
+
+test('the CSP allows https images', () => {
+  const { view } = boot();
+  assert.match(view.webview.html, /img-src https:/);
+});

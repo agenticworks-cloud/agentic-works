@@ -35,6 +35,7 @@ const SIDES = new Set(['jira', 'confluence']);
 const SECTIONS = new Set(['mine', 'tree']);
 const ID_RE = /^\d+$/;
 const WRITES = ['savePage', 'addComment', 'reply', 'editComment'];
+const COMMENT_WRITES = new Set(['addComment', 'reply']);   // an edit of a comment answers nothing (note 122)
 const NOT_SIGNED_IN = { ok: false, kind: 'failed', message: 'Not signed in' };
 // Thrown by the proxies while Confluence isn't ready (not signed in, still probing, refused): tabs wait; never a Jira sign-out.
 const WAIT = 'confluenceWait';
@@ -45,6 +46,8 @@ const isUnavailable = (e) => !!e && e.name === 'ConfluenceUnavailable';
  * @param o.s, o.me          extension.js's state and its `me` object
  * @param o.needSignIn(reason), o.signedOutElsewhere(), o.ensureSession()   extension.js's
  * @param o.searchUsers(q)   the Jira api's users(q), for @-mentions in page comments
+ * @param o.onWrote(pageId)  optional: a comment or reply was saved on the page (Needs you's answer)
+ * @param o.onReady()        optional: the probe said whether Confluence is there for this sign-in
  * @param o.workspaceState, o.restoreGraceMs   where the open page tabs are kept (savedTabs.js), and the wait
  */
 function createConfluenceSide(o) {
@@ -57,7 +60,16 @@ function createConfluenceSide(o) {
   // The long-lived modules reach the current sign-in through these, as the ticket tabs do through apiRef and writerRef.
   const confRef = new Proxy({}, { get: (_, k) => (...a) => { if (!ready()) throw new SignInNeeded(WAIT); return s.conf.api[k](...a); } });
   const writerRef = { pending: (id) => !!(s.conf && s.conf.writer && s.conf.writer.pending(id)) };
-  for (const k of WRITES) writerRef[k] = (...a) => (s.conf && s.conf.writer ? s.conf.writer[k](...a) : Promise.resolve(NOT_SIGNED_IN));
+  // every write takes the page id first; a comment or reply that went through answers the page's Needs you row
+  for (const k of WRITES) {
+    writerRef[k] = (...a) => {
+      if (!(s.conf && s.conf.writer)) return Promise.resolve(NOT_SIGNED_IN);
+      return Promise.resolve(s.conf.writer[k](...a)).then((r) => {
+        if (r && r.ok === true && COMMENT_WRITES.has(k) && o.onWrote) { try { o.onWrote(String(a[0])); } catch (e) { log(e); } }
+        return r;
+      });
+    };
+  }
   const pageLog = (e) => { if (!(e instanceof SignInNeeded && e.reason === WAIT)) log(e); };
 
   const pageMirror = createPageMirror({ dir: o.jayDir, enabled: () => cfg('agentFiles', true) !== false });
@@ -113,6 +125,7 @@ function createConfluenceSide(o) {
     loadSpaces(c); loadTree(c);
     pages.resumeWaiting();
     o.render();
+    if (o.onReady) o.onReady();
   }, PROBE_MS);
   const tabPoller = addPoller('confTab', async (c, g) => {
     await o.ensureSession();
@@ -145,6 +158,7 @@ function createConfluenceSide(o) {
     stop();
     pages.unavailable(UNAVAILABLE);
     o.render();
+    if (o.onReady) o.onReady();
   }
   /** An error outside a poll (a space or tree load, a sidebar action): sorted the same way, else logged. */
   function handle(c, e) {
@@ -378,7 +392,6 @@ function createConfluenceSide(o) {
 
   return {
     build, start, stop, state, note, message, title, pages, onSession, confluence: confRef,
-    badge: () => (s.conf && s.events && s.me ? s.conf.mentions.badge() : 0),
     /** Another account than before: what is held in memory was theirs. */
     forget() {
       const c = s.conf;

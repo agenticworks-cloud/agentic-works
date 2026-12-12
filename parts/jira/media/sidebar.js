@@ -516,6 +516,75 @@
   confSearchBox.addEventListener('input', () => { confSearch.input(); paint(); });
   confSearchBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { confSearchBox.value = ''; confSearch.input(); paint(); } });
 
+  // ---- Needs you: the whole site's, above the switch on both sides; the search box and the pickers don't narrow it
+  const needsHead = el('div', 'section needs-head'); needsHead.setAttribute('role', 'button'); needsHead.tabIndex = 0; needsHead.hidden = true;
+  const needsTwisty = el('span', 'twisty'), needsCount = el('span', 'needs-line');
+  needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsCount);
+  const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
+  const initialsOf = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => (w[0] || '').toUpperCase()).join('') || '?';
+  const firstLines = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' ');
+  function needsWhy(r) {
+    const by = r.by || 'Someone', text = firstLines(r.text);
+    if (r.why === 'assigned') return 'Assigned to you by ' + by + (text ? ': ' + text : '');
+    if (r.why === 'comment') return by + ' commented' + (text ? ': ' + text : '');
+    if (r.where === 'description') return by + ' mentioned you in the description';
+    return by + ' mentioned you' + (text ? ': ' + text : '');
+  }
+  function needsRow(r) {
+    const row = el('div', 'row needs-row'); row.setAttribute('role', 'option'); row.tabIndex = 0;
+    row.dataset.needs = r.key;
+    const t = r.time ? new Date(r.time) : null;
+    row.title = [r.by, firstLines(r.text), t && !isNaN(t) ? t.toLocaleString() : ''].filter(Boolean).join('\n');
+    const face = el('span', 'avatar'); const ini = el('span', 'initials', initialsOf(r.by)); face.append(ini);
+    if (typeof r.avatar === 'string' && /^https:/i.test(r.avatar)) {
+      const img = el('img', 'photo'); img.setAttribute('alt', ''); img.setAttribute('src', r.avatar);
+      ini.hidden = true;
+      img.addEventListener('error', () => { img.remove(); ini.hidden = false; });
+      face.append(img);
+    }
+    const body = el('div', 'body'); const line = el('div', 'line');
+    if (r.kind === 'conf') line.append(el('span', 'name', r.title || ''));
+    else { line.append(el('span', 'needs-id', r.id || ''), el('span', 'name', r.title || '')); }
+    if (r.kind === 'conf') { const pg = el('span', 'page-mark', '\u{1F4C4}'); pg.setAttribute('aria-label', 'Confluence page'); pg.title = 'Confluence page'; line.append(pg); }
+    const clear = el('button', 'clear', '\u2713'); clear.type = 'button'; clear.title = 'Clear: done, or not for me'; clear.setAttribute('aria-label', 'Clear');
+    line.append(clear);
+    body.append(line, el('div', 'why', needsWhy(r)));
+    row.append(face, body);
+    return row;
+  }
+  function renderNeeds() {
+    const n = state.needs;
+    const show = !!n && n.signedIn !== false && state.signedIn !== false;
+    needsHead.hidden = !show;
+    const closed = !!saved.needsClosed;
+    needsList.hidden = !show || closed;
+    needsHead.setAttribute('aria-expanded', String(!closed));
+    needsTwisty.textContent = closed ? '\u203A' : '\u2304';
+    if (!show) { needsList.replaceChildren(); needsCount.textContent = ''; return; }
+    const rowsOf = n.rows || [];
+    needsCount.textContent = n.count > 0 ? String(n.count) : '';
+    if (closed) { needsList.replaceChildren(); return; }
+    const kids = rowsOf.map(needsRow);
+    if (!kids.length) kids.push(el('div', 'empty', !n.checked ? 'Checking\u2026' : 'Nothing needs you.'));
+    needsList.replaceChildren(...kids);
+  }
+  function toggleNeeds() { saved.needsClosed = !saved.needsClosed; vscode.setState(saved); renderNeeds(); }
+  needsHead.addEventListener('click', toggleNeeds);
+  needsHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } });
+  needsList.addEventListener('click', (e) => {
+    const row = e.target.closest && e.target.closest('.needs-row');
+    if (!row) return;
+    if (e.target.closest('button.clear')) post({ type: 'needsClear', key: row.dataset.needs });
+    else post({ type: 'needsOpen', key: row.dataset.needs });
+  });
+  needsList.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target.closest && e.target.closest('.needs-row');
+    if (!row) return;
+    e.preventDefault();
+    post({ type: e.target.classList && e.target.classList.contains('clear') ? 'needsClear' : 'needsOpen', key: row.dataset.needs });
+  });
+
   // Confluence off: always Jira, no switch, and the Confluence parts are not in the page at all
   function paint() {
     const on = !!state.confluenceEnabled;
@@ -526,6 +595,16 @@
     } else sideSwitch.remove();
     if (shownSide === 'confluence') { if (confTree.parentNode !== d.body) d.body.append(confControls, confTree); renderConfluence(); }
     else { confControls.remove(); confTree.remove(); render(); }
+    const at = d.activeElement, keep = at && needsList.contains(at) ? at : null;
+    const keepKey = keep && keep.closest('.needs-row') ? keep.closest('.needs-row').dataset.needs : null, keepClear = !!(keep && keep.classList.contains('clear'));
+    const headHad = at === needsHead;
+    renderNeeds();
+    if (d.body.firstElementChild !== needsHead || needsHead.nextElementSibling !== needsList) d.body.prepend(needsHead, needsList);   // first, above the switch, whichever side
+    if (keepKey !== null) {   // the rows were rebuilt: focus goes to the same row (or its Clear), else the heading
+      const row = [...needsList.querySelectorAll('.needs-row')].find((r) => r.dataset.needs === keepKey);
+      const target = row ? (keepClear ? row.querySelector('.clear') : row) : needsHead;
+      if (!target.hidden) target.focus();
+    } else if (headHad && d.activeElement !== needsHead) needsHead.focus();
   }
 
   // ---- Recent: focusing an empty search box drops down what Sean viewed last (Jira's tickets, Confluence's pages), anywhere.

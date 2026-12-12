@@ -63,10 +63,6 @@ ${glyphCss}
   #add:hover { color: var(--vscode-foreground); }
   /* where the list of profiles opens for the editor title bar's "+", which has no tab strip: the page's top right (note 208) */
   #nt-anchor { position: fixed; top: 0; right: 0; width: 0; height: 0; pointer-events: none; }
-  /* the empty sidebar's New tab: a link, not a button's box (Sean, 2026-12-10: "we don't need a box, just make it look like
-     a link") */
-  #e-new { white-space: nowrap; padding: 2px 4px; border: none; background: none; color: var(--vscode-textLink-foreground); cursor: pointer; }
-  #e-new:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
   @keyframes pulse { 50% { opacity: .3; } }
 
   body.single #tabs { display: none; }
@@ -274,10 +270,10 @@ ${glyphCss}
   .ask.done .q { margin: 2px 0; } .ask.done .t { display: inline; font-weight: 500; margin: 0 6px 0 0; }
   .ask.done .a { color: var(--accent, var(--vscode-textLink-foreground)); font-weight: 600; }
   .ask.done .a.none { color: var(--vscode-descriptionForeground); font-weight: 400; }
-  .empty { padding: 32px 16px; text-align: center; color: var(--vscode-descriptionForeground); }
-  .empty .btns { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  /* compact: little space above New tab and between it and the sessions (Sean, 2026-12-12) */
+  .empty { padding: 6px 16px; text-align: center; color: var(--vscode-descriptionForeground); }
   .empty button { font-size: 12px; padding: 4px 12px; display: inline-flex; gap: 6px; align-items: center; }
-  #past { margin-top: 20px; text-align: left; }
+  #past { margin-top: 0; text-align: left; }
   #past .hd { display: flex; align-items: center; gap: 6px; margin: 0 2px 6px; }
   #past .h { flex: 1; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
   #past .refresh { font-size: 11px; padding: 0 6px; }
@@ -518,14 +514,13 @@ ${glyphCss}
   body.bare #tabs, body.bare #composer { display: none; }
   /* its buttons first, a hair under the view's title */
   body.bare .empty { padding: 4px 12px 0; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
-  body.bare .empty .btns { margin-top: 0; }
-  body.bare #past { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 14px; }
+  body.bare #past { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 0; }
   body.bare #past .rows { flex: 1; min-height: 0; overflow-y: auto; }
 </style></head>
 <body>
   <div id="nt-anchor" aria-hidden="true"></div>
   <div id="tabs"><div id="add" title="New tab" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false">+</div></div>
-  <div id="panes"><div class="empty" id="empty"><div class="btns"><button id="e-new" aria-haspopup="menu" aria-expanded="false">＋ New tab ▾</button></div><div id="past" hidden></div></div></div>
+  <div id="panes"><div class="empty" id="empty"><div id="past" hidden></div></div></div>
   <div id="secret" role="alert" hidden><div class="say"></div><div class="found"></div><div class="why" hidden></div><div class="acts"><button type="button" class="primary" data-act="send">Send anyway</button><button type="button" data-act="allow">Not a secret</button><button type="button" data-act="folderOff" title="Turn the secret check off for this tab's folder, in its .vscode/settings.json, and send">Off for this repo</button><button type="button" data-act="edit">Edit</button><button type="button" data-act="why">Why?</button></div></div>
   <div id="composer" class="off">
     <div id="shots" hidden></div>
@@ -2065,17 +2060,17 @@ ${glyphCss}
   }
   $tSlash.addEventListener('click', (e) => { e.stopPropagation(); openSlash('', false); });
 
-  // the "+" and the empty pane's button open the list of profiles (newTabMenu), under themselves
+  // the tab strip's "+" opens the list of profiles (newTabMenu) under itself; with no tab, the + in the view's title bar
+  // opens it at the top right, the host asking (openNewTab) as for the editor tab's + (Sean, 2026-12-12)
   $add.addEventListener('click', (e) => { e.stopPropagation(); newTabMenu($add); });
   document.addEventListener('click', closeMenu);
   document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (submenu2) closeSubmenu2(true); else if (submenu) closeSubmenu(true); else if (menu) closeMenu(true); else if (dictating() && e.target !== $input) vscode.postMessage({ type: 'voiceCancel' }); });
   window.addEventListener('resize', () => closeSubmenu());
-  $('e-new').addEventListener('click', (e) => { e.stopPropagation(); newTabMenu($('e-new')); });
-  // from the keyboard, Enter or Space on either: the list, its first row focused
-  for (const b of [$add, $('e-new')]) b.addEventListener('keydown', (e) => {
+  // from the keyboard, Enter or Space: the list, its first row focused
+  $add.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault(); e.stopPropagation();
-    const m = newTabMenu(b), first = m && m.querySelector('.it'); if (first) first.focus();
+    const m = newTabMenu($add), first = m && m.querySelector('.it'); if (first) first.focus();
   });
 
   // ---- the line under an answer: ⑂ forks the tab up to it, ⧉ copies the answer (note 208)

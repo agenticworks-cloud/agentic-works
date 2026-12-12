@@ -33,6 +33,7 @@ rules name, and a PR merges by itself only when both checks pass.
 | [Setting it up](#setup) | The Console, GitHub, the first PR |
 | [Which file does what](#files) | |
 | [The flows](#flows) | Three diagrams |
+| [The dependency audit](#dependency-audit) | npm audit at a PR's base and head; it fails only on what the PR adds |
 | [My calls](#calls) | Every decision here that is not Sean's |
 | [Decided for the build](#builder) | What the build settled |
 | [Known limits](#limits) | |
@@ -419,7 +420,7 @@ here.
 - `package.json` and `package-lock.json`: the Anthropic SDK pinned (1.17.0) and the seven packages under it,
   installed with `npm ci --ignore-scripts`.
 - `test/`: one `<name>.test.js` for each script above (`prompt.js` is tested in `parts.test.js`), and
-  `workflows.test.js`, which checks both workflows: pinned actions; no `${{ }}` in a `run:` value and no PR text,
+  `workflows.test.js`, which checks the workflows: pinned actions; no `${{ }}` in a `run:` value and no PR text,
   comments included; each job's permissions and when it runs; that only `security-review.yml` merges. `fakes.js`
   (a fake GitHub and a fake model) and `gitRepo.js` (temporary git repositories) are their helpers. They run in
   `make test`, offline, without the SDK installed.
@@ -430,6 +431,15 @@ here.
   [note 119](119-going-public.md#checking-main), "Checking main".
 - The README's Check-main section (the same workflow, run by hand): what the job reads and how to start it; see
   [note 119](119-going-public.md#checking-main), "Checking main".
+- `.github/workflows/dependency-audit.yml`: the workflow "Dependency audit", its one job "npm audit": `contents: read`;
+  the PR's merge commit with its two parents, no credentials kept; Node 24; runs `audit.js`
+  ([The dependency audit](#dependency-audit)).
+- `.github/dependency-audit/audit.js`: the job's script: finds the base, audits each lockfile at the head and the
+  base, logs, writes the job's summary, and fails or passes.
+- `.github/dependency-audit/compare.js`: npm's report read into findings, the head compared with the base, the summary
+  and the log written.
+- `.github/dependency-audit/test/`: `compare.test.js`, over npm's outputs saved in `audits/`, and `audit.test.js`,
+  over scratch repos with a fake npm; both in `make test`, offline.
 - At the end of the build the README's list of notes and note 101's Follow-ups got their lines.
 
 <a id="flows"></a>
@@ -507,6 +517,49 @@ Sean               GitHub                      Review job                    Cla
   | [merge by hand after looking, or re-run the review later]                     |
 ```
 
+<a id="dependency-audit"></a>
+
+## The dependency audit
+
+A check of its own beside the review, added on `works4` (2026-12-12), merged locally into main in `3e4b0cd2` and
+included in 1.1.41. It reads the PR's lockfiles, not its text, and the Merge job doesn't wait for it.
+
+- **Asked.** "dependabot founds a lot of issues, is it possible to add that as part of the github actions run on a PR
+  to awp?"; for awp, not the public repo, and "just the PR check" *(Sean)*. `works4` first added GitHub's Dependency
+  Review, and awp can't run it: awp is private with code security off, so the API the action calls,
+  `repos/agenticworks-cloud/awp/dependency-graph/compare/<base>...<head>`, answers 403 (200 on the public repo), and
+  the action stops outside a PR's event, so it can't run by hand either. Sean chose npm audit in its place *(Sean)*.
+- **When it runs.** `.github/workflows/dependency-audit.yml`, "Dependency audit", its one job "npm audit": on every PR
+  into main, opened, a new push or reopened, at no cost on a private repo; no run by hand *(Sean)*. A new push cancels
+  the PR's run still going; ten minutes; Node 24; actions pinned by commit, as in `secret-scan.yml` *(my call)*.
+- **What it compares.** Each `package-lock.json` in the repo, nine today, audited at the PR's head and at its base
+  *(Sean)*. The head is the merge commit GitHub makes for the PR, and the base that commit's first parent: main as the
+  PR merges into it, so a fix main got after the branch was cut doesn't count against the PR. The checkout fetches the
+  merge commit with its two parents, and keeps no credentials *(my call)*. By hand, from a checkout, `AUDIT_BASE` names
+  the base: `AUDIT_BASE=main node .github/dependency-audit/audit.js`.
+- **How it audits.** `npm audit --package-lock-only --json`, so nothing is installed and no install script runs
+  *(Sean's suggestion)*. Each lockfile and the `package.json` beside it are read from git and written to a folder of
+  their own outside the repo; that folder is npm's prefix, and the registry (`https://registry.npmjs.org/`) and the
+  dependency types (dev, optional and peer included) are on npm's command line, so no `.npmrc` a PR adds steers it
+  *(my call)*. A lockfile the PR leaves alone, `package.json` and all, is audited once. npm exits 1 both when it finds
+  advisories and when it fails, so its JSON decides: an error, or anything but a report, is an audit that couldn't
+  run.
+- **What fails it.** A high or critical advisory the PR adds, and nothing else, so main's backlog doesn't turn every PR
+  red *(Sean)*. A finding is an advisory on a package in a lockfile, at the advisory's own severity; one the base has
+  in the same lockfile was already there *(my call)*. A lockfile new in the PR adds all of its advisories; one it
+  removes isn't audited. An audit that can't run fails the check too, and says to run the job again *(my call)*.
+- **What it shows.** The job's summary: what fails it, then what the PR adds below high, then what main already has,
+  folded; the log says the same in short *(Sean's suggestion)*. No comment on the PR, so it only reads:
+  `contents: read` *(Sean)*. A lockfile's path is the PR's text: the summary escapes it, and it starts no line of the
+  log, where the runner would take it for a command *(my call)*.
+- **The backlog.** On 2026-12-12 main had 26: the root's lockfile 3 (1 critical, 2 high) and `parts/agents`'s 23 (1
+  critical, 7 high, 12 moderate, 3 low); the other seven none.
+- **main's ruleset.** It still requires TruffleHog alone; adding "npm audit" is Sean's call *(Sean)*. Until then a PR
+  the review passes merges by itself even when the audit fails. Once it is required, a failing audit makes GitHub
+  refuse the Merge job's merge, and the note in the comment says only that the merge failed.
+- **Its files** are in [Which file does what](#files); its tests run offline in `make test`, over npm's real outputs
+  saved for small lockfiles, and over scratch repos with a fake npm.
+
 <a id="calls"></a>
 
 ## My calls
@@ -546,6 +599,9 @@ Marked *(my call)* where they are made above:
     the SDK pinned in a package of its own; offline tests in `make test`.
 18. Sean sets up the Console; the GitHub settings are Sean's, or mine on his word.
 19. The build's own decisions, in [Decided for the build](#builder).
+20. The dependency audit's, in [The dependency audit](#dependency-audit): the base as the merge commit's first parent;
+    each lockfile audited alone, outside the repo, with npm's settings on its command line; a finding as an advisory
+    on a package in a lockfile; an audit that can't run failing the check; the PR's text escaped.
 
 <a id="builder"></a>
 
@@ -720,3 +776,13 @@ Settled with the build, all *(my calls)*:
 - A fragment of `PRIVATE_RULES` shorter than 20 characters can still appear in a credential's note: names that must
   never appear belong in `PRIVATE_WORDS`.
 - A model can miss things. It sits beside TruffleHog, not in its place.
+- The dependency audit runs the PR's own copy of its workflow and of `audit.js` (`pull_request`), as the secret scan
+  does: a PR can change the check it gets. Such a PR changes `.github/`, so it never merges by itself.
+- The dependency audit reads npm's lockfiles only: the Python requirements (`parts/agents/codeindex/requirements.txt`,
+  `parts/agents/voice/requirements.txt`) aren't audited.
+- A lockfile the PR moves or renames counts as new, so every advisory in it counts as added: a PR that moves
+  `parts/agents` fails on main's own backlog, and is merged by hand.
+- An advisory already in a lockfile counts once for its package: a PR that adds another copy of a package main
+  already has with it passes.
+- The advisories are the registry's when the job runs: a new one on a package a PR adds can fail a run again of a PR
+  that passed.

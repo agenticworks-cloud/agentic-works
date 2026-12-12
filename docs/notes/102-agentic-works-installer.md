@@ -135,7 +135,8 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    Code window to use the new version." A newer one (an old installer run again): leave it and say so. *(my call)*
    Otherwise download the release's `.vsix` (on Ubuntu/Debian, installing curl first if a minimal system has none),
    check its SHA-256, `code --install-extension`. A download that fails (network, proxy, a missing release) or does
-   not match is `✗`, the file deleted, nothing installed. Then install the
+   not match is `✗`, the file deleted, nothing installed. Right after this step, the company's mark goes on the AI
+   activity bar (step 6, *the company's mark*). Then install the
    companions by id from the Marketplace if missing: `anthropic.claude-code`, `openai.chatgpt` (Perch runs their
    `claude` and `codex`) and `agenticworks.agentic-works-audio` (Agentic Works Audio, the microphone). *(my call:
    explicitly, rather than trusting a `.vsix`'s extension pack to pull them; in practice the `.vsix`'s extension pack
@@ -271,16 +272,23 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    "VS Code is running" means the VS Code of this user data directory: its `code.lock` names a live process. A scan
    for any `code` process skipped the step whenever another VS Code was open, as in every test run beside one's own
    (2026-11-24).
-   Then, on every run and any VS Code, **the company's mark on the AI activity bar** (note 101): when a company file
+   And on every run and any VS Code, **the company's mark on the AI activity bar** (note 101): when a company file
    (`~/.config/agentic-works/company.json`, or `AGENTIC_WORKS_COMPANY_FILE`) names one in `icons.ai`, the helper's
    `ai-icon` copies its light file over each installed Agentic Works' `parts/agents/media/ai.svg` (on Linux, in
    Agentic Works' own extensions folder), so VS Code's first start shows it. Agentic Works does the same as it starts.
    Its line is `✓ AI icon (the company's mark, <file>)`, `(already)`, `– AI icon: <why>` (a bad entry, no Agentic
    Works, or one too old for it) or `✗` with the log. There is no line without a company file, or with one that names
-   no mark. `--skip icons` leaves it out too. Without python3 it is left to Agentic Works, whose second start shows
-   the mark. A company's own installer writes its company file before it runs this one. *(2026-11-29)* On Linux the
-   launcher runs this step too, each time before it starts VS Code (*Linux: a VS Code of its own*, Launcher).
-   *(2026-12-06)*
+   no mark. `--skip icons` leaves it out too. A company's own installer writes its company file before it runs this
+   one. *(2026-11-29)* On Linux the launcher runs this step too, each time before it starts VS Code (*Linux: a VS Code
+   of its own*, Launcher). *(2026-12-06)*
+   It runs right after the Agentic Works step (step 4), its line just under that one, not after the icons: a run
+   stopped later, by Ctrl-C or at a step that hangs, still has the mark in, for the VS Code started after it. Without
+   python3 then, it runs again after the Icons step, for a Mac whose python3 comes during the run (Apple's tools, with
+   the git step or Homebrew); without python3 then either, it is left to Agentic Works, whose second start shows the
+   mark. *(Sean, 2026-12-12: "in the activity bar, why is the sessions icon go back to the old perch icon? we just
+   restarted after installing from the local server". A run stopped at the skill packs had not reached this step, then
+   near the end, and the window a company's setup opened after it read the bird. Then yes to running it right after
+   Agentic Works.)* Merged locally into main in `60b9a013` (2026-12-12) and included in 1.1.41.
 7. **Open VS Code** (not when run as root, not with `--dry-run`). Agentic Works' first start opens the PRs tab and its
    Get started walkthrough (note 101, *First start*). With `--profile`, it opens in that profile (`code --profile
    <name>`), and not at all when the Profile step already opened a window (step 2a).

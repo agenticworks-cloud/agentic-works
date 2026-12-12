@@ -23,6 +23,7 @@ test: export AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = 1
 test:
 	@for t in $(filter-out test/package.test.js,$(wildcard test/*.test.js)); do node $$t || exit 1; done
 	@for t in $(wildcard .github/security-review/test/*.test.js); do node $$t || exit 1; done
+	@for t in $(wildcard .github/dependency-audit/test/*.test.js); do node $$t || exit 1; done
 	@for t in $(wildcard .github/publish/test/*.test.js); do node $$t || exit 1; done
 	$(MAKE) -C parts/agents test-offline
 	$(MAKE) -C parts/teams test

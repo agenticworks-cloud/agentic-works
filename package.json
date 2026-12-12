@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.40",
+  "version": "1.1.41",
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
     "vscode": "^1.94.0"
@@ -98,6 +98,11 @@
           "id": "jay.sidebar",
           "name": "Jira",
           "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+        },
+        {
+          "id": "jay.badge",
+          "name": "Needs you",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
         }
       ],
       "kestrel": [
@@ -260,6 +265,11 @@
       {
         "command": "perch.new",
         "title": "Agents: New Tab…",
+        "icon": "$(add)"
+      },
+      {
+        "command": "perch.newInSidebar",
+        "title": "New Tab",
         "icon": "$(add)"
       },
       {
@@ -728,6 +738,10 @@
         },
         {
           "command": "perch.connections",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.newInSidebar",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
         },
         {
@@ -1233,6 +1247,11 @@
           "command": "perch.moveAllToEditor",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
           "group": "2_models@3"
+        },
+        {
+          "command": "perch.newInSidebar",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "group": "navigation@97"
         },
         {
           "command": "perch.connections",

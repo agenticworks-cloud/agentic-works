@@ -55,6 +55,17 @@ function createConfluence(http, auth) {
     return top;
   }
 
+  // every footer and inline comment of the page with all their replies, flat: { id, authorId, createdAt, adf }
+  async function pageComments(pageId) {
+    const out = []; const q = { 'body-format': FORMAT };
+    for (const kind of ['footer', 'inline']) {
+      for (const c of await allPages(`/api/v2/pages/${encodeURIComponent(pageId)}/${kind}-comments`, q)) {
+        out.push(c, ...(await allPages(`/api/v2/${kind}-comments/${c.id}/children`, q)));
+      }
+    }
+    return out.map((c) => { const x = commentOf('footer')(c); return { id: x.id, authorId: x.authorId, createdAt: x.createdAt, adf: x.adf }; });
+  }
+
   const spaces = new Map(); const people = new Map();
   return {
     async spaces({ cursor } = {}) {
@@ -95,6 +106,7 @@ function createConfluence(http, auth) {
       return pageOf(await http.send('PUT', `/api/v2/pages/${encodeURIComponent(id)}`, { id, status: 'current', title, body: bodyOf(adf), version: { number: version, message: '' } }));
     },
 
+    pageComments,
     footerComments: (pageId) => comments(pageId, 'footer'),
     inlineComments: (pageId) => comments(pageId, 'inline'),
     async addFooterComment(pageId, adf) { return commentOf('footer')(await http.send('POST', '/api/v2/footer-comments', { pageId, body: bodyOf(adf) })); },
@@ -108,18 +120,18 @@ function createConfluence(http, auth) {
       const need = [...new Set(accountIds)].filter((a) => !people.has(a));
       for (let i = 0; i < need.length; i += 100) {
         const r = await http.send('POST', '/api/v2/users-bulk', { accountIds: need.slice(i, i + 100) }, { read: true });
-        for (const u of (r && r.results) || []) people.set(u.accountId, { accountId: u.accountId, displayName: u.displayName });
+        for (const u of (r && r.results) || []) people.set(u.accountId, { accountId: u.accountId, displayName: u.displayName, accountType: u.accountType, avatar: u.profilePicture && u.profilePicture.path ? auth.siteUrl() + u.profilePicture.path : null });
       }
       return new Map(accountIds.filter((a) => people.has(a)).map((a) => [a, people.get(a)]));
     },
 
     async search(cql, { limit = 25, start = 0 } = {}) {
-      const r = await http.get('/rest/api/search', { cql, limit, start, expand: 'content.version,content.space,content.container' });
+      const r = await http.get('/rest/api/search', { cql, limit, start, expand: 'content.version,content.space,content.container,content.history' });
       const items = (r.results || []).map((h) => {
         const c = h.content || {};
         return { id: c.id || null, type: c.type || h.entityType || null, title: c.title || h.title, spaceKey: c.space ? c.space.key : null,
           pageId: c.type === 'comment' ? (c.container ? c.container.id : null) : c.id || null, lastModified: h.lastModified || null,
-          by: person(c.version && c.version.by), webUrl: wiki((c._links && c._links.webui) || h.url) };
+          by: person(c.version && c.version.by), creatorId: (c.history && c.history.createdBy && c.history.createdBy.accountId) || null, webUrl: wiki((c._links && c._links.webui) || h.url) };
       });
       return { items, total: r.totalSize !== undefined ? r.totalSize : items.length };
     },

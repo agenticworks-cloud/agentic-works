@@ -235,6 +235,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert.strictEqual(v2.lastTabs().tabs.length, 5, 'handoff can open a new tab');
 
   // close: agent disposed, neighbour activated
+  // the + in the Sessions view's title bar, beside Connections: the list of profiles opens in the sidebar (Sean,
+  // 2026-12-12: "why can't we just have a + icon next to the connection icon on the title?")
+  v2.got.length = 0; await commands['perch.newInSidebar']();
+  assert.deepStrictEqual(v2.got, [{ type: 'openNewTab' }], 'the sidebar\'s list, and nothing opens by itself');
+  {
+    const pkg = require('../package.json'), vt = pkg.contributes.menus['view/title'];
+    const title = vt.find((e) => e.command === 'perch.newInSidebar'), conn = vt.find((e) => e.command === 'perch.connections');
+    assert.deepStrictEqual([title && title.when, title && title.group, (pkg.contributes.commands.find((c) => c.command === 'perch.newInSidebar') || {}).icon], ['view == perch.main', 'navigation@97', '$(add)'], 'a + in the title bar');
+    assert.strictEqual(conn.group, 'navigation@98', 'just left of Connections');
+    assert.ok(pkg.contributes.menus.commandPalette.some((e) => e.command === 'perch.newInSidebar' && e.when === 'false'), 'not in the command palette: Agents: New Tab… is');
+  }
+
   v2.fire({ type: 'close', sid: c2 });
   assert.strictEqual(created[1].disposed, true, 'closed tab disposes its agent');
   assert(!v2.lastTabs().tabs.some((x) => x.id === c2));

@@ -19,7 +19,11 @@ const { Sidebar } = require('./sidebar');
 const { createPoller } = require('./poller');
 const { createConfluenceSide } = require('./confluenceSide');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
+const { createNeedsStore } = require('./needsStore');
+const { createNeedsCheck } = require('./needsCheck');
 
+const NEEDS_MS = 2 * 60 * 1000;    // Needs you's poll (note 122)
+const SWEEP_MS = 15 * 60 * 1000;   // and its sweep, which re-reads every row's ticket or page
 const TREE_MS = 60000;
 const TAB_MS = 30000;
 const MINE_MS = 300000;
@@ -40,6 +44,7 @@ const LAST_SESSION = 'jay.lastSession';
 const LEGACY_PROJECTS = 'jay.lastProjects';   // the list as an older jay kept it, beside the session: ignored, deleted at Sign Out
 const PATTERNS = require('../package.json').contributes.configuration.properties['jira.quarter.patterns'].default;
 const WRITES = ['saveText', 'addComment', 'editComment', 'setField', 'transition'];
+const COMMENT_WRITES = new Set(['addComment']);   // the rest, a comment's edit too, are moves (note 122, rule 2)
 const SEARCH_MAX = 20;
 const RECENT_MAX = 10;   // the drop-down under the search boxes
 const COLUMN_NAMES = ['key', 'summary', 'assignee', 'status', 'type', 'priority', 'due', 'labels', 'estimate'];
@@ -69,13 +74,15 @@ let current = null;
 
 /**
  * @param deps for tests: fetch, home (for ~/.jay and ~ in the token-file path), now, run (the refresh command), timers,
- *             restoreGraceMs (the wait for VS Code to restore the tabs, savedTabs.js)
+ *             restoreGraceMs (the wait for VS Code to restore the tabs, savedTabs.js), configDir (Needs you's folder is
+ *             its jira/needs; else ~/.config/agentic-works), watch (the folder's watcher)
  * @returns the running extension: dispose() and its state, for tests
  */
 function activate(context, deps = {}) {
   const out = vscode.window.createOutputChannel('jay');
   const home = deps.home || os.homedir();
   const jayDir = path.join(home, '.jay');
+  const configDir = deps.configDir || path.join(os.homedir(), '.config', 'agentic-works');   // shared with Agentic Works' other parts
   const now = deps.now || Date.now;
   const fetchFn = deps.fetch || ((...a) => globalThis.fetch(...a));
   const run = deps.run || runCommand;
@@ -107,7 +114,8 @@ function activate(context, deps = {}) {
     projectsLoad: null, projectsLoaded: false, fingerprint: null, trusted: null, remembered: false,
     formOpen: false,   // Jira: Sign In while signed in: the form shows above the tree until a sign-in or Cancel
     running: false, starting: false, error: null, notes: {}, view: null, fresh: false, mineKeys: new Set(), mineOkAt: null, events: null, cleared: false,
-    conf: null };   // conf: this sign-in's Confluence (confluenceSide.js), or null
+    conf: null,   // conf: this sign-in's Confluence (confluenceSide.js), or null
+    userSignIn: false };   // this sign-in was made in this window (restart's signIn): it owns Needs you's folder
   const note = () => { for (const k of NOTE_POLLS) { const n = s.notes[k]; if (n && (n.offline || n.throttle)) return n.offline || n.throttle; } return null; };
   const setNote = (poll, kind, text) => { const n = s.notes[poll] || (s.notes[poll] = {}); if (n[kind] === text) return; n[kind] = text; render(); };
   // jay.signedIn: true while jay runs with a sign-in, for Agentic Works' walkthrough step; sent only when it changes
@@ -170,10 +178,37 @@ function activate(context, deps = {}) {
   // The tabs, loader and mirror live as long as the extension; they reach the current sign-in through these.
   const apiRef = new Proxy({}, { get: (_, k) => (...a) => { if (!s.api) throw new SignInNeeded('none'); return s.api[k](...a); } });
   const writerRef = { pending: (k) => !!s.writer && s.writer.pending(k) };
-  for (const k of WRITES) writerRef[k] = (...a) => (s.writer ? s.writer[k](...a) : Promise.resolve(NOT_SIGNED_IN));
+  // every write takes the ticket key first; one that went through answers the ticket's Needs you row at once
+  for (const k of WRITES) {
+    writerRef[k] = (...a) => {
+      if (!s.writer) return Promise.resolve(NOT_SIGNED_IN);
+      return Promise.resolve(s.writer[k](...a)).then((r) => {
+        if (r && r.ok === true) needs.answered('jira', String(a[0]), { comment: COMMENT_WRITES.has(k) });
+        return r;
+      });
+    };
+  }
   const eventsRef = { seen: (k) => { if (s.events) s.events.seen(k); }, save: () => { if (s.events) { s.events.save(); render(); } } };
 
   const sidebar = new Sidebar(context.extensionUri);
+  sidebar.setBadge(0);   // the webview view carries no badge: Needs you's is the hidden view's (note 122)
+  // Needs you (note 122): what waits on him, in a folder of records every window shares. Its badge is a hidden, always
+  // empty tree view's, so it shows from the window's start, before the sidebar is ever opened; VS Code adds up the
+  // badges of a container's views, so the sidebar's own view carries none.
+  const badgeView = vscode.window.createTreeView('jay.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
+  context.subscriptions.push(badgeView);
+  const needsStore = createNeedsStore({ dir: path.join(configDir, 'jira', 'needs'), watch: deps.watch });
+  let needsView = { rows: [], count: 0, checked: false };
+  // signedIn: the window shows an account (the sidebar shows the section only then)
+  const needsState = () => ({ ...needsView, signedIn: !!(s.running || s.starting) });
+  const needs = createNeedsCheck({
+    store: needsStore, now, log, confluenceOn: () => cfg('confluence.enabled', true) !== false,
+    onView: (v) => {
+      needsView = { rows: v.rows, count: v.count, checked: v.checked };
+      badgeView.badge = v.badge;
+      sidebar.update({ needs: needsState() });
+    },
+  });
   const loader = createLoader({ api: apiRef, cacheDir: path.join(jayDir, 'cache'), now, fields: WITH_DESCRIPTION });
   const mirror = createMirror({ dir: jayDir, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k) });
   const periods = createPeriods({ api: apiRef, store, cfg, now });
@@ -181,6 +216,8 @@ function activate(context, deps = {}) {
   const frontChanged = createFrontSignal(vscode);
   const tickets = createTickets({ frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
     getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, keepFile: (k) => atlassian.keeps(k),
+    // a tab's read (its open, the tabs' 30-second poll) feeds Needs you as observe() does
+    onComments: (issue, comments) => { if (me.accountId) needs.fromComments(issue, comments, me.accountId); },
     // Confluence is created below; these reach it lazily (design 102, "In Jira tickets")
     confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u) });
   // jira.ticketView: the one way a click in the sidebar opens a ticket (design 101, "Which view opens a ticket")
@@ -189,7 +226,9 @@ function activate(context, deps = {}) {
   // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
   const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused, frontChanged,
     timers: deps.timers, log, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
-    ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q) });
+    ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q),
+    // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
+    onWrote: (pageId) => needs.answered('conf', pageId, { comment: true }), onReady: () => needsPoller.kickAfter() });
 
   /** The 5 most recently picked project keys, newest first (globalState jay.recentProjects). */
   const recentProjects = () => { const r = store.get('jay.recentProjects'); return Array.isArray(r) ? r.filter((k) => typeof k === 'string').slice(0, 5) : []; };
@@ -236,8 +275,8 @@ function activate(context, deps = {}) {
       // the sign-in form: with no token file; shown while signed out, or above the tree once Jira: Sign In asked for it
       signInForm: !userCfg('signIn.tokenFile', ''), formOpen: !!s.formOpen, site: userCfg('site', ''),
       connections: hasConnectionsPage,
+      needs: needsState(),
     });
-    sidebar.setBadge((s.events && s.me ? s.events.badge() : 0) + conf.badge());
     signalConnection();
   }
 
@@ -293,6 +332,9 @@ function activate(context, deps = {}) {
         s.me = who; Object.assign(me, who); s.trusted = who.accountId;
         s.writer = createWriter({ api, meId: who.accountId, now });
         conf.onSession(who);
+        // Needs you: a sign-in made here owns the folder (another account's records go); a restored one claims only a
+        // folder that names no account. His rows show while it is his.
+        if (s.userSignIn) needs.signedIn(who.accountId); else { needs.claim(who.accountId); needs.show(who.accountId); }
         const projects = s.projectsLoaded ? s.projects : s.remembered ? lastProjects() : [];
         store.update(LAST_SESSION, { fingerprint: s.fingerprint, accountId: who.accountId, displayName: who.displayName || null, emailAddress: who.emailAddress || null,
           projects: projects.map((x) => ({ key: x.key, name: x.name })) });
@@ -325,16 +367,21 @@ function activate(context, deps = {}) {
     });
   }
 
-  function stopAll() { s.gen++; for (const p of pollers) p.stop(); conf.stop(); stopFileCheck(); }
+  function stopAll() { s.gen++; for (const p of [...pollers, ...needsPollers]) p.stop(); conf.stop(); stopFileCheck(); }
 
-  /** Builds the sign-in from the settings and secrets, and polls if there is one. */
-  async function restart() {
+  /**
+   * Builds the sign-in from the settings and secrets, and polls if there is one. { signIn: true }: a sign-in made in this
+   * window (Sign In, the form, a sign-in setting changed, the root's Sign In), whose account owns Needs you's folder once
+   * myself() says who it is; a sign-in restored at the window's start, or a token file renewed, only claims a folder
+   * that names no account, so two editors on two accounts don't empty each other's.
+   */
+  async function restart({ signIn = false } = {}) {
     stopAll();
     periods.markStale();   // another sign-in may see other sprints, or be allowed what this one was refused
     const g0 = s.gen;
     // nothing of the last sign-in shows until this one says who it is
     Object.assign(s, { running: false, starting: true, auth: null, api: null, writer: null, me: null, session: null, error: null, notes: {}, view: null, fresh: false,
-      projects: [], trusted: null, remembered: false, conf: null });
+      projects: [], trusted: null, remembered: false, conf: null, userSignIn: signIn });
     setSignedIn(false);
     Object.assign(me, { accountId: null, displayName: null });
     render();
@@ -343,7 +390,7 @@ function activate(context, deps = {}) {
     const fingerprint = auth ? await fingerprintOf() : null;
     if (g0 !== s.gen) return;
     s.starting = false;
-    if (!auth) { s.error = userOut() ? null : signInText('none'); render(); startFileCheck(); return; }
+    if (!auth) { s.error = userOut() ? null : signInText('none'); needs.hide(); render(); startFileCheck(); return; }
     s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn }), auth); s.cleared = false;
     conf.build(auth);
     Object.assign(s, { fingerprint, projectsLoad: null, projectsLoaded: false, projectsStale: false });
@@ -359,8 +406,10 @@ function activate(context, deps = {}) {
     }
     s.running = true;
     setSignedIn(true);
+    // Needs you: the remembered account's rows at once; another sign-in's only once myself() says who it is
+    if (s.remembered) { needs.claim(me.accountId); needs.show(me.accountId); } else needs.hide();
     render();
-    for (const p of pollers) p.start();
+    for (const p of [...pollers, ...needsPollers]) p.start();
     conf.start();
   }
 
@@ -369,6 +418,7 @@ function activate(context, deps = {}) {
     s.starting = false;
     stopAll();
     s.running = false; s.error = signInText(reason, s.auth && s.auth.kind, userCfg('signIn.tokenFile', ''));
+    needs.hide();   // a lost sign-in keeps the records, for when it is back; Sign Out empties them (signOutHere)
     setSignedIn(false);
     render();
     startFileCheck();
@@ -429,7 +479,7 @@ function activate(context, deps = {}) {
   async function signInTokenFile() {
     const why = await check(await buildAuth());
     if (why) { vscode.window.showErrorMessage(`jay couldn't sign in: ${why}`); return; }
-    await restart();
+    await restart({ signIn: true });
   }
 
   let pendingSite = null;   // the jira.site value Sign In is writing: its settings change needn't restart again
@@ -450,7 +500,7 @@ function activate(context, deps = {}) {
     await secrets.store('jay.apiToken', tok);
     if (userCfg('site', '') !== url) { pendingSite = url; await vscode.workspace.getConfiguration('jira').update('site', url, true); }
     s.formOpen = false;
-    await restart();
+    await restart({ signIn: true });
     return null;
   }
 
@@ -484,6 +534,9 @@ function activate(context, deps = {}) {
   function signOutHere() {
     // stop everything that could write under ~/.jay first, so nothing re-creates a file once it is cleared
     stopAll();
+    // Needs you: Sign Out, here or in another window, empties the shared folder (a lost sign-in keeps it: needSignIn)
+    try { needsStore.wipe(); } catch (e) { log(e); }
+    needs.hide();
     tickets.disposeAll(); atlassian.clear(); conf.signOut();
     Object.assign(s, { running: false, starting: false, auth: null, api: null, writer: null, me: null, session: null, events: null, view: null, fresh: false,
       projects: [], trusted: null, remembered: false, mineKeys: new Set(), mineOkAt: null, error: null, notes: {}, cleared: true });
@@ -518,6 +571,7 @@ function activate(context, deps = {}) {
       const { comments } = await s.api.comments(i.key);
       if (!live(g0)) return false;
       s.events.observe(i, comments, { meId: me.accountId, mineKeys });
+      needs.fromComments(i, comments, me.accountId);   // Needs you judges what this read already has
     }
     return true;
   }
@@ -602,6 +656,26 @@ function activate(context, deps = {}) {
   const treePoller = addPoller('tree', pollTree, TREE_MS);
   const pollers = [treePoller, addPoller('tab', pollTabs, TAB_MS), addPoller('mine', pollMine, MINE_MS)];
 
+  // Needs you's poll and sweep (note 122): started, stopped and refreshed with the three above. Each read checks that
+  // this sign-in is still the one it began under. Confluence is read once the probe says it is there; while it is still
+  // probing (or off, or not there), the poll reads Jira alone, which moves only Jira's "since"; Confluence's waits for
+  // a poll that reads it, which the probe's answer runs at once (onReady).
+  const needsArgs = (g0) => ({ api: s.api, conf: s.conf && s.conf.available === true ? s.conf.api : null, meId: me.accountId, alive: () => g0 === s.gen });
+  async function pollNeeds() {
+    const g0 = s.gen;
+    await ensureSession();
+    if (!live(g0)) return;
+    await needs.poll(needsArgs(g0));
+  }
+  async function sweepNeeds() {
+    const g0 = s.gen;
+    await ensureSession();
+    if (!live(g0)) return;
+    await needs.sweep(needsArgs(g0));
+  }
+  const needsPoller = addPoller('needs', pollNeeds, NEEDS_MS);
+  const needsPollers = [needsPoller, addPoller('sweep', sweepNeeds, SWEEP_MS)];
+
   // ---- the page
   /** The sidebar's search of all of Jira. Any failure is only an error reply: sign-in, pollers and the note stay as they are. */
   async function searchJira(m) {
@@ -648,7 +722,23 @@ function activate(context, deps = {}) {
   const knownProject = (key) => typeof key === 'string' && (s.projects.some((p) => p.key === key)
     || (!s.projectsLoaded && ((s.remembered && lastProjects().some((p) => p.key === key)) || key === store.get('jay.project'))));
 
+  /** A Needs you row clicked: the ticket, or the page (at its comment when the row is one). Opening answers nothing. */
+  function openNeeds(key) {
+    if (typeof key !== 'string' || !s.running) return;
+    if (key.startsWith('jira:')) {
+      const k = key.slice(5).trim().toUpperCase();
+      if (KEY_RE.test(k)) atlassian.open(k).catch(log);
+    } else if (key.startsWith('conf:')) {
+      const id = key.slice(5);
+      if (!/^\d+$/.test(id)) return;
+      const row = needsView.rows.find((r) => r.key === key);
+      conf.pages.open(id, row && row.commentId ? { commentId: row.commentId } : {}).catch(log);
+    }
+  }
+
   sidebar.onMessage((m) => {
+    if (m.type === 'needsOpen') { openNeeds(m.key); return; }
+    if (m.type === 'needsClear') { if (typeof m.key === 'string' && /^(jira|conf):/.test(m.key)) needs.clear(m.key); return; }
     if (conf.message(m)) return;
     if (m.type === 'connections') { Promise.resolve(vscode.commands.executeCommand('agenticWorks.connections', { row: 'jira' })).catch(log); return; }
     if (m.type === 'signIn') { (userCfg('signIn.tokenFile', '') ? signInTokenFile() : signIn()).catch(log); return; }
@@ -670,20 +760,21 @@ function activate(context, deps = {}) {
   function onSettings(e) {
     const own = pendingSite !== null && userCfg('site', '') === pendingSite;   // Sign In wrote it and restarts by itself
     if (own) pendingSite = null;
-    if (e.affectsConfiguration('jira.signIn') || (e.affectsConfiguration('jira.site') && !own)) restart().catch(log);
+    if (e.affectsConfiguration('jira.signIn') || (e.affectsConfiguration('jira.site') && !own)) restart({ signIn: true }).catch(log);
     if (e.affectsConfiguration('jira.quarter') || e.affectsConfiguration('jira.period')) { s.fresh = false; switchView(); }
     if (e.affectsConfiguration('jira.placeholderAssignees') || e.affectsConfiguration('jira.columns')) render();
     if (e.affectsConfiguration('jira.agentFiles') && cfg('agentFiles', true) === false) mirror.clearFiles();
     conf.settings(e);
+    if (e.affectsConfiguration('jira.confluence')) needs.render();   // page rows follow the switch at once, with no poll
   }
 
   /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with
    *  a tools row that keeps the token file) first clears a Sign Out made in the view, so the restart reads the file. */
   async function refresh(opts) {
     if (opts && opts.signIn === true) await clearSignOut();
-    if (!s.running) { if (!userOut()) await restart(); return; }
+    if (!s.running) { if (!userOut()) await restart({ signIn: !!(opts && opts.signIn === true) }); return; }
     s.projectsStale = true; periods.markStale();
-    for (const p of pollers) p.kick();
+    for (const p of [...pollers, ...needsPollers]) p.kick();
     conf.kick(true);
   }
 
@@ -724,11 +815,13 @@ function activate(context, deps = {}) {
     // Switched off with the window open (Agentic Works): they close, and are kept to open again when jay is switched on.
     if (switchingOff) { tickets.switchOff(); conf.switchOff(); mirror.dropCurrent(); } else { tickets.windowClosing(); conf.windowClosing(); }
     tickets.dispose(); atlassian.dispose(); conf.dispose();
+    needs.dispose(); needsStore.dispose();
   }
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('jay.sidebar', sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
-    vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conf.kick(false); } }),
+    // focus kicks the Needs you poll too, but not its sweep, which re-reads every row
+    vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); needsPoller.kick(); conf.kick(false); } }),
     vscode.workspace.onDidChangeConfiguration(onSettings),
     // Sign Out in another window deletes the shared secrets after setting the flag
     secrets.onDidChange((e) => { if (e && (e.key === 'jay.email' || e.key === 'jay.apiToken')) signedOutElsewhere(); }),
@@ -761,6 +854,9 @@ function activate(context, deps = {}) {
   );
 
   conf.title();
+  // Needs you from the folder at once, for the account jay trusted last, so the badge shows before any request
+  const last = lastSession();
+  if (last && typeof last.accountId === 'string' && !userOut()) needs.show(last.accountId); else needs.render();
   render();
   showConnectionsLink().catch(log);
   restart().catch(log);

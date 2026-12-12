@@ -4,7 +4,9 @@ A survey, 2026-12-02, of the instructions Claude and Codex read on Sean's deskto
 company's build of Agentic Works installed. For each one: where it is, who put it there, and where it should come
 from: Agentic Works, the company layer on top of it, or the user. The survey changed no code. The
 [recommendation](#recommendation) is my call; its first item is [designed](#design) with Sean, approved by him, and
-[built](#built) on branch works2, then merged and released in 1.1.33.
+[built](#built) on branch works2, then merged and released in 1.1.33. Its rule was agreed by Sean on 2026-12-12, with
+[where a new skill goes](#new-skill), added on `works3` (2026-12-12), merged locally into main in `f918aec5` and
+included in 1.1.41.
 
 | | |
 | --- | --- |
@@ -16,6 +18,7 @@ from: Agentic Works, the company layer on top of it, or the user. The survey cha
 | [Gaps](#gaps) | |
 | [Recommendation](#recommendation) | Who ships what, and in what order |
 | [What a new user gets](#new-user) | Before and after the recommendation |
+| [Where a new skill goes](#new-skill) | By what it's about: Agentic Works', the company's or one person's; and what isn't a skill |
 | [Design](#design) | Recommendation 1, with PRs and commits too: approved |
 | [Built](#built) | What was built on works2 and where, the build's calls, what is still open |
 
@@ -47,6 +50,17 @@ Sean, 2026-12-02, in order:
 12. To the design handed over with the builder's calls, and the point that call 10 (uninstalling leaves the skill and
     the copies) sits awkwardly beside 11, now that main has an uninstall hook: "do as you recommend". The design is
     approved, with call 10 changed: uninstalling removes them.
+
+Sean, 2026-12-12, in a chat in the works folder:
+
+13. Told why another chat's card had asked him ("Dangerous rm operation on working directory or its ancestor": that
+    chat's shell was inside the folder it deleted), and offered a line for the works folder's `CLAUDE.md`: "can i do
+    it as a skill in works?" Told a skill fits it worst, since its body is read only when a request matches its
+    description, and a setting best.
+14. "i mentioned of skill as we have no skill around works or [his company's build], and in the future we may want
+    to add more skill? what's your opinion?"
+15. "so what do you suggest?" Suggested: the setting, no skills folder in the works folder, the
+    [rule](#recommendation) marked agreed, and [Where a new skill goes](#new-skill) written down: "ok".
 
 <a id="method"></a>
 
@@ -135,7 +149,8 @@ this repo or in the company's repo read none of it: their memory folders are emp
 
 ## Recommendation
 
-*(My call, 2026-12-02; not yet agreed.)* The rule: **whoever writes what an instruction points at ships the
+*(My call, 2026-12-02. The rule agreed by Sean on 2026-12-12, [Asked](#asked) 15; for skills, see
+[Where a new skill goes](#new-skill).)* The rule: **whoever writes what an instruction points at ships the
 instruction.** Agentic Works ships the instructions about its own files and features. The company layer ships those
 about its servers, its installer's folder and its repos. The user's own files keep only the user's own preferences.
 
@@ -210,6 +225,38 @@ What still isn't automatic after them:
 - **Sign-ins** (the gateway key, GitHub, Jira, Teams) are still the user's to do, in Get started: steps, not prompts.
 - **Agentic Works alone, with no company file,** gets the skill from 1 (the pass runs without a company file, as 1
   needs), but no company skills or MCP servers.
+
+<a id="new-skill"></a>
+
+## Where a new skill goes *(Sean, 2026-12-12, taking my suggestion)*
+
+The [rule](#recommendation), for skills: whoever owns what a skill is about ships it. The homes are there already, and
+Agentic Works' skills passes keep the first two current, in Claude Code's skills folder and in Codex's.
+
+| A skill about | Goes in | Who gets it |
+| --- | --- | --- |
+| Agentic Works' own parts, files and features | this repo's `skills/`, as `agentic-works-items` and `agentic-works-topic` are; the pass for Agentic Works' own skills copies it ([Built](#built)) | every user, with each release. No company names: the repo is public |
+| The company's servers and repos, and the works folder its installer makes | the company file's `skills`, from the company's repo, as its Teams skill is ([row 5](#now)) | the company build's users; each skill has its switch in the Agents part's Skills tab |
+| One person's own way of working | their own skills folders, or a plugin of theirs ([row 11](#now)) | that person |
+
+Not a skills folder of the works folder's own (`~/works/.claude/skills`): it reaches only Claude sessions started in
+that folder, on one machine, and it is in no repo, so it has no history and no review, and no one else gets it. A
+skill about the works folder is the company's (the second row).
+
+Before a skill is written, check that it should be one:
+
+- **A rule that must always hold** is a line in an instructions file (`CLAUDE.md`, `AGENTS.md`), read in every
+  session. A skill's body is read only when a request matches its description ([The layers](#layers)).
+- **A mechanical rule** is a setting or a hook, not words. The case that raised this: a chat in the works folder made
+  a throwaway copy under `/tmp` and ran a command inside it. Claude Code keeps a chat's shell in the folder a command
+  leaves it in, when that is inside the chat's working folders, and `/tmp` was one. A later command deleted the copy,
+  and Claude Code's safety check ("Dangerous rm operation on working directory or its ancestor") asked Sean, as a
+  safety check does in every mode ([note 108](108-permissions.md#safety)). A shell that goes back to the folder after
+  each command is never left there: `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, in the `env` of the works folder's
+  `.claude/settings.local.json`, set on Sean's desktop that day. It's his file, and nothing ships the setting; whether
+  the company's installer should write it for every user is open.
+- **A procedure needed now and then** is a skill. It's written test-first: an agent doing the task without it gets it
+  wrong, and with it gets it right.
 
 <a id="design"></a>
 

@@ -6756,6 +6756,15 @@ class PerchView {
     return list;
   }
 
+  /**
+   * The + in the Sessions view's title bar, beside Connections (Sean, 2026-12-12): the list of profiles, in the sidebar
+   * at its top right, as the editor tab's + opens it in its tab; the sidebar not drawn yet, the question pickNew asks.
+   */
+  pickNewInSidebar() {
+    if (this.sidebar.ready && this.sidebar.view) { this.sidebar.view.webview.postMessage({ type: 'openNewTab' }); return null; }
+    return this.pickNew();
+  }
+
   async pickNew() {
     // a Perch tab in front: its page opens the "+" list (note 208)
     const front = [...this.panels.values()].find((e) => e.ready && e.panel.active);
@@ -7308,6 +7317,7 @@ function activate(context) {
     vscode.window.registerWebviewViewProvider('perch.main', perch, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewPanelSerializer(PANEL_TYPE, perch),
     vscode.commands.registerCommand('perch.new', () => perch.pickNew()),
+    vscode.commands.registerCommand('perch.newInSidebar', () => perch.pickNewInSidebar()),
     vscode.commands.registerCommand('perch.open', () => perch.open()),
     vscode.commands.registerCommand('perch.newClaude', (spec) => perch.addSession('claude', tabFill(spec))),
     vscode.commands.registerCommand('perch.newClaudeGateway', () => perch.addSession('claude', { gateway: true })),

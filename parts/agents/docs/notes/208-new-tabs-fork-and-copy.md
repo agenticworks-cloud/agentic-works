@@ -111,7 +111,13 @@ and [New tabs](205-profiles.md#new-tabs).
 - **The sidebar tab strip's "+"** opens it under the "+".
 - **The sidebar's New tab link:** one link, **＋ New tab ▾**, in place of New Claude tab and New Codex tab. It opens
   the list under it. It has no button's box *(Sean, 2026-12-10: "we don't need a box, just make it look like a
-  link", merged locally into main in `b86370b` and included in 1.1.38)*.
+  link", merged locally into main in `b86370b` and included in 1.1.38)*. Replaced on 2026-12-12 by the next item
+  *(Sean, on the space above and below the link: "can we compact?", then "why can't we just have a + icon next to the
+  connection icon on the title?")*.
+- **The Sessions view's title bar "+"**, just left of Connections, opens the list in the sidebar at its top right, as
+  the chat tab's "+" does in its tab (`perch.newInSidebar`, kept out of the Command Palette, where Agents: New Tab… is).
+  With no tab in the sidebar, nothing sits above its lists: they start a few pixels under the view's tabs.
+  *(Sean, 2026-12-12; built on works6, merged locally into main in `09a283a9` and included in 1.1.41)*
 - **Agents: New Tab… from the Command Palette** opens the list in the Perch tab in front, as its "+" does. With none
   in front, it stays today's quick pick of Claude and Codex *(my call)*.
 

@@ -20,7 +20,7 @@ function fakeWebview() {
 }
 
 function install() {
-  const ui = { providers: {}, serializers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, workspaceConfig: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputOptions: [], editors: {}, tab: null, closedTabs: [], infoItems: [], infoAnswer: null, extraCommands: [] };
+  const ui = { providers: {}, serializers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, workspaceConfig: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputOptions: [], editors: {}, tab: null, closedTabs: [], infoItems: [], infoAnswer: null, extraCommands: [], treeViews: {} };
   const configChange = new Emitter();
   const extensionsChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
@@ -60,6 +60,8 @@ function install() {
       get state() { return { focused: ui.focused }; },
       onDidChangeWindowState: windowState.event,
       registerWebviewViewProvider: (id, provider) => { ui.providers[id] = provider; return { dispose() {} }; },
+      // a tree view: kept in ui.treeViews by id, its badge as last set
+      createTreeView: (id, options) => { const v = { id, options, badge: undefined, disposed: false, dispose() { this.disposed = true; } }; ui.treeViews[id] = v; return v; },
       registerWebviewPanelSerializer: (id, s) => { ui.serializers[id] = s; ui.serializer = s; return { dispose() {} }; },
       createWebviewPanel,
       tabGroups,

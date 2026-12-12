@@ -1111,3 +1111,121 @@ test('recent pages: the Confluence box shows pages only; picking opens the page 
   assert.deepStrictEqual(r.p.posted.at(-1), { type: 'openPage', id: '56' });
   assert.ok(!r.list() || r.list().hidden);
 });
+
+// ---- Needs you (note 122)
+const nrow = (o) => Object.assign({ key: 'jira:ACME-412', kind: 'jira', id: 'ACME-412', title: 'Rotate the deploy keys', url: 'https://example.invalid/browse/ACME-412',
+  why: 'mention', by: 'Ben Carter', avatar: '', text: 'can you check the staging', where: 'comment', time: Date.UTC(2026, 11, 12, 9, 30) }, o);
+const needs = (rs, o) => ({ rows: rs, count: rs.length, checked: true, signedIn: true, ...o });
+const whys = (p) => [...p.d.querySelectorAll('.needs-row .why')].map((e) => e.textContent);
+
+test('Needs you is first, above the switch, on both sides', () => {
+  for (const [conf, side] of [[true, 'confluence'], [true, 'jira'], [false, 'jira']]) {
+    const p = page(); p.send(state({ confluenceEnabled: conf, side, needs: needs([nrow()]) }));
+    assert.ok(p.d.body.firstElementChild.classList.contains('needs-head'), `${conf} ${side}`);
+    const kids = [...p.d.body.children];
+    assert.strictEqual(kids[1], p.d.querySelector('.needs'), `${conf} ${side}`);
+    if (conf) assert.strictEqual(kids[2], p.d.querySelector('.side-switch'), `${conf} ${side}`);
+    else assert.strictEqual(p.d.querySelector('.side-switch'), null);
+  }
+});
+
+test('hidden while signed out', () => {
+  const p = page(); p.send(state({ needs: needs([nrow()], { signedIn: false }) }));
+  assert.ok(p.d.querySelector('.needs-head').hidden);
+});
+
+test('rows show the key and title, and the reason line', () => {
+  const p = page(); p.send(state({ needs: needs([
+    nrow(), nrow({ key: 'a', where: 'description', text: '' }),
+    nrow({ key: 'b', why: 'assigned', by: 'Ana Lima', text: '' }), nrow({ key: 'c', why: 'assigned', by: 'Ana Lima', text: 'take this one' }),
+    nrow({ key: 'd', why: 'comment', text: 'sign-off is missing' }),
+    nrow({ key: 'e', kind: 'conf', id: '9', where: 'body', text: '' }), nrow({ key: 'f', kind: 'conf', id: '9', where: 'body', text: 'hi' })]) }));
+  assert.deepStrictEqual(whys(p), ['Ben Carter mentioned you: can you check the staging', 'Ben Carter mentioned you in the description',
+    'Assigned to you by Ana Lima', 'Assigned to you by Ana Lima: take this one', 'Ben Carter commented: sign-off is missing',
+    'Ben Carter mentioned you', 'Ben Carter mentioned you: hi']);
+  const first = p.d.querySelector('.needs-row .line');
+  assert.strictEqual(first.querySelector('.needs-id').textContent, 'ACME-412');
+  assert.strictEqual(first.querySelector('.name').textContent, 'Rotate the deploy keys');
+});
+
+test('a page row is marked as a page', () => {
+  const p = page(); p.send(state({ needs: needs([nrow({ kind: 'conf', title: 'Release checklist v8' }), nrow({ key: 'x' })]) }));
+  const [a, b] = p.d.querySelectorAll('.needs-row');
+  assert.strictEqual(a.querySelector('.page-mark').getAttribute('aria-label'), 'Confluence page');
+  assert.strictEqual(a.querySelector('.name').textContent, 'Release checklist v8');
+  assert.strictEqual(b.querySelector('.page-mark'), null);
+});
+
+test('count on the heading; Nothing needs you.; Checking… before the first poll', () => {
+  const p = page(); p.send(state({ needs: needs([nrow(), nrow({ key: 'y' })]) }));
+  assert.match(p.d.querySelector('.needs-head').textContent, /^.?Needs you2$/);
+  p.send(state({ needs: needs([]) }));
+  assert.strictEqual(p.d.querySelector('.needs .empty').textContent, 'Nothing needs you.');
+  assert.strictEqual(p.d.querySelector('.needs-line').textContent, '');
+  p.send(state({ needs: needs([], { checked: false }) }));
+  assert.strictEqual(p.d.querySelector('.needs .empty').textContent, 'Checking…');
+});
+
+test('the heading folds with a click, Enter and Space, and stays folded across updates', () => {
+  const p = page(); p.send(state({ needs: needs([nrow()]) }));
+  const h = p.d.querySelector('.needs-head'), list = p.d.querySelector('.needs');
+  h.click(); assert.ok(list.hidden); assert.strictEqual(h.getAttribute('aria-expanded'), 'false');
+  p.send(state({ needs: needs([nrow(), nrow({ key: 'z' })]) })); assert.ok(p.d.querySelector('.needs').hidden);
+  h.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); assert.ok(!list.hidden);
+  h.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: ' ', bubbles: true })); assert.ok(list.hidden);
+});
+
+test('clicking a row posts needsOpen; Clear posts needsClear and does not open; Enter on Clear clears', () => {
+  const p = page(); p.send(state({ needs: needs([nrow()]) })); p.posted.length = 0;
+  p.d.querySelector('.needs-row .name').click();
+  assert.deepStrictEqual(p.posted, [{ type: 'needsOpen', key: 'jira:ACME-412' }]); p.posted.length = 0;
+  const c = p.d.querySelector('.needs-row .clear');
+  assert.strictEqual(c.title, 'Clear: done, or not for me');
+  c.click(); assert.deepStrictEqual(p.posted, [{ type: 'needsClear', key: 'jira:ACME-412' }]); p.posted.length = 0;
+  c.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.deepStrictEqual(p.posted, [{ type: 'needsClear', key: 'jira:ACME-412' }]);
+});
+
+test('the photo is the avatar when there is one, else the initials; an error shows the initials', () => {
+  const p = page(); p.send(state({ needs: needs([nrow({ avatar: 'https://example.invalid/bc.png' }), nrow({ key: 'n', by: 'Ana Lima' })]) }));
+  const [a, b] = p.d.querySelectorAll('.needs-row');
+  assert.strictEqual(a.querySelector('img').getAttribute('src'), 'https://example.invalid/bc.png');
+  assert.ok(a.querySelector('.initials').hidden);
+  assert.strictEqual(b.querySelector('img'), null);
+  assert.strictEqual(b.querySelector('.initials').textContent, 'AL'); assert.ok(!b.querySelector('.initials').hidden);
+  a.querySelector('img').dispatchEvent(new p.w.Event('error'));
+  assert.strictEqual(a.querySelector('img'), null); assert.ok(!a.querySelector('.initials').hidden);
+});
+
+test("search, project, period and space don't narrow it", () => {
+  const ns = needs([nrow(), nrow({ key: 'jira:ACME-9', id: 'ACME-9', title: 'Other' })]);
+  const text = (p) => [...p.d.querySelectorAll('.needs-row')].map((r) => r.dataset.needs + '|' + r.textContent);
+  const p = page(); p.send(state({ needs: ns })); const before = text(p);
+  search(p, 'zzz-nothing');
+  p.send(state({ needs: ns, project: 'OTH', quarter: 'any' }));
+  assert.deepStrictEqual(text(p), before);
+  const c = page(); c.send(cstate({}, { needs: ns })); const cb = text(c);
+  const box = c.d.querySelector('input.conf-search'); box.value = 'zzz-nothing'; box.dispatchEvent(new c.w.Event('input', { bubbles: true }));
+  c.send(cstate({ space: { key: 'OPS', name: 'Operations' }, roots: [], items: {} }, { needs: ns }));
+  assert.deepStrictEqual(text(c), cb); assert.strictEqual(cb.length, 2);
+});
+
+test('a state update keeps focus on the same Needs you row, its Clear button, or the heading', () => {
+  const p = page(); const ns = () => needs([nrow(), nrow({ key: 'jira:ACME-9', id: 'ACME-9' })]);
+  p.send(state({ needs: ns() }));
+  const row = () => p.d.querySelector('.needs-row[data-needs="jira:ACME-9"]');
+  row().focus(); p.send(state({ needs: ns() }));
+  assert.strictEqual(p.d.activeElement, row());
+  row().querySelector('.clear').focus(); p.send(state({ needs: ns() }));
+  assert.strictEqual(p.d.activeElement, row().querySelector('.clear'));
+  p.d.querySelector('.needs-head').focus(); p.send(state({ needs: ns() }));
+  assert.strictEqual(p.d.activeElement, p.d.querySelector('.needs-head'));
+  row().focus(); p.send(state({ needs: needs([nrow()]) }));   // its row went: the heading
+  assert.strictEqual(p.d.activeElement, p.d.querySelector('.needs-head'));
+});
+
+test("hovering a row shows the person, the words' first lines, and the date and time", () => {
+  const p = page(); p.send(state({ needs: needs([nrow({ text: 'line one\nline two\nline three' })]) }));
+  const t = p.d.querySelector('.needs-row').title;
+  assert.ok(t.includes('Ben Carter') && t.includes('line one line two') && !t.includes('line three') && t.includes('2026'));
+});

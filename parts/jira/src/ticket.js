@@ -209,6 +209,7 @@ class TicketTab {
  * @param o.keepFile(key) optional: true when another view still shows key, so closing jay's tab keeps its file
  * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
  * @param o.frontChanged()  optional: tells Perch to ask jay.activeIssueFile again (front.js)
+ * @param o.onComments(issue, comments)  optional: told each read of a ticket and its newest comments (Needs you judges them)
  */
 function createTickets(o) {
   const { vscode, extensionUri } = o;
@@ -251,8 +252,9 @@ function createTickets(o) {
     async fetchTicket(key) {
       const issue = await o.api.issue(key);
       const { comments, total } = await o.api.comments(key);
-      const chain = await owner.chainFor(issue);
       const cs = comments || [];
+      if (o.onComments) { try { o.onComments(issue, cs); } catch (e) { owner.log(e); } }
+      const chain = await owner.chainFor(issue);
       const pages = await owner.pagesFor(issue, cs);
       return { issue, comments: cs, total: total == null ? cs.length : total, chain, pages };
     },

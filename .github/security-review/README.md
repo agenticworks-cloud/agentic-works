@@ -22,6 +22,11 @@ itself only when that review and the secret scan both pass. The design, and why 
   `CHECK_SIZE_LIMIT_TOKENS` (6,000,000 tokens in when unset). The code is `check.js`.
 - `.github/workflows/secret-scan.yml`, "Secret scan", on `pull_request`: TruffleHog, the one check main's ruleset
   requires. It no longer merges.
+- `.github/workflows/dependency-audit.yml`, "Dependency audit", on `pull_request`: the job **npm audit** audits each
+  `package-lock.json` at the PR's head and at its base (`.github/dependency-audit/audit.js`), and fails only on a high
+  or critical advisory the PR adds, or when an audit can't run. What the PR adds below high, and what main already has,
+  are listed in the job's summary. It only reads, and the Merge job doesn't wait for it
+  ([note 118](../../docs/notes/118-security-review.md#dependency-audit), "The dependency audit").
 
 ## The files
 
@@ -33,7 +38,14 @@ Offline, with no `node_modules`: each file by itself, or all of them with the re
 
 ```
 node .github/security-review/test/<name>.test.js
+node .github/dependency-audit/test/<name>.test.js
 env -u AGENTIC_WORKS_TOPIC_RULE make test
+```
+
+The dependency audit, by hand from a checkout, against main (it calls the npm registry):
+
+```
+AUDIT_BASE=main node .github/dependency-audit/audit.js
 ```
 
 ## Setup
