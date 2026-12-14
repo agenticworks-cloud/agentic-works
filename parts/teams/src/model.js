@@ -107,4 +107,18 @@ function chatRow(chat, meId, { mention = false, unreadCount: count = null, hide 
   return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId, hide), tooltip: tooltipText(chat, meId, hide), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId), faces: facesOf(chat, meId), meeting: isMeeting(chat) };
 }
 
-module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, facesOf, isMeeting, first, PREVIEW_CHARS };
+/** The chat's last message is a system event (a chat made, people added, a call): it may be one nobody wrote in (note 101). */
+function lastIsEvent(chat) {
+  const p = chat.lastMessagePreview;
+  if (!p) return false;
+  if (p.messageType) return p.messageType !== 'message';
+  return !p.from && /^\s*<systemEventMessage\/>\s*$/.test(String((p.body && p.body.content) || ''));
+}
+
+/** Its newest messages hold none anybody wrote (a person or an app, deleted since or not) and no call: Teams doesn't list it. */
+function unwritten(messages) {
+  return !messages.some((m) => (m.messageType || 'message') === 'message'
+    || /call/i.test(String((m.eventDetail && m.eventDetail['@odata.type']) || '')));
+}
+
+module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, facesOf, isMeeting, first, lastIsEvent, unwritten, PREVIEW_CHARS };

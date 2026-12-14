@@ -134,3 +134,22 @@ test('the preview and the tooltip show the hidden form', () => {
   assert.ok(r.tooltip.includes('[secret ' + 'hidden: AWS access key]'));
   assert.ok(M.chatRow(chat, ME, {}).tooltip.includes(K), 'with no hide, as it was');
 });
+
+test('lastIsEvent: a chat whose last message is a system event (note 101, "Chats nobody wrote in")', () => {
+  assert.strictEqual(M.lastIsEvent({ lastMessagePreview: { id: '1', messageType: 'systemEventMessage', from: null } }), true);
+  assert.strictEqual(M.lastIsEvent({ lastMessagePreview: { id: '1', from: null, body: { content: '<systemEventMessage/>' } } }), true, 'no messageType: the body says so');
+  assert.strictEqual(M.lastIsEvent({ lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z') }), false);
+  assert.strictEqual(M.lastIsEvent({ lastMessagePreview: null }), false, 'no preview: left as it was');
+});
+
+test('unwritten: nobody wrote and nobody called', () => {
+  const ev = (type) => ({ id: 'e', messageType: 'systemEventMessage', from: null, eventDetail: type ? { '@odata.type': type } : null });
+  assert.strictEqual(M.unwritten([ev()]), true, 'only the chat being made');
+  assert.strictEqual(M.unwritten([ev('#microsoft.graph.membersAddedEventMessageDetail')]), true);
+  assert.strictEqual(M.unwritten([]), true);
+  assert.strictEqual(M.unwritten([ev('#microsoft.graph.membersAddedEventMessageDetail'), Object.assign(msg('1', 'b', '2026-11-17T11:00:00Z'), { messageType: 'message' })]), false, 'a person wrote');
+  assert.strictEqual(M.unwritten([{ id: 'a', messageType: 'message', from: { application: { id: 'w' } } }]), false, 'an app wrote');
+  assert.strictEqual(M.unwritten([{ id: 'd', messageType: 'message', from: null, deletedDateTime: '2026-11-17T11:00:00Z' }]), false, 'a message since deleted: Teams still shows the chat');
+  assert.strictEqual(M.unwritten([ev('#microsoft.graph.callEndedEventMessageDetail')]), false, 'a call');
+  assert.strictEqual(M.unwritten([ev('#microsoft.graph.callStartedEventMessageDetail')]), false);
+});

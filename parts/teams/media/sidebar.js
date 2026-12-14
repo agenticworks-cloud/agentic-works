@@ -7,7 +7,10 @@
   let state = { chats: [], teams: [], status: null, meName: '', connections: false };
   // the highlighted row, by what it is (a chat, a channel, a team, a person), not by its position: the list reorders
   let selectedKey = null;
-  const keyOf = (r) => (r.dataset.needs ? 'needs:' + r.dataset.needs : '') || r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : '');
+  const keyOf = (r) => (r.dataset.needs ? 'needs:' + r.dataset.needs : '') || r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : r.dataset.more ? 'more' : '');
+  // More chats… asked for: the number of chats then, until the list grows or has no more (a photo's repaint is no answer);
+  // meanwhile it says Loading and isn't asked again
+  let moreAsked = null;
   const refKey = (ref) => JSON.stringify(ref.kind === 'channel' ? { kind: 'channel', teamId: ref.teamId, id: ref.id } : { kind: 'chat', id: ref.id });
   const selectedIndex = () => allRows().findIndex((r) => keyOf(r) === selectedKey);
 
@@ -232,6 +235,13 @@
     // never just blank: loading on a first run (nothing cached yet), then a plain empty state
     const filtering = !!filter.value.trim();
     if (!chats.children.length) chats.append(el('div', 'empty', filtering ? 'No matches' : state.chatsLoaded === false ? 'Loading chats…' : 'No chats yet'));
+    // the next 50, while Graph has more: also while filtering, as the filter searches only the chats loaded
+    if (state.moreChats) {
+      const more = el('div', 'row more');
+      more.dataset.more = '1';
+      more.append(el('span', 'name', moreAsked !== null ? 'Loading more chats…' : 'More chats…'));
+      chats.append(more);
+    }
     // no chat matches the filter: people from the directory, to start (or reopen) a 1:1 with
     const pe = state.people;
     if (filtering && pe && pe.query === filter.value.trim() && !state.chats.some((r) => matches(r.name))) {
@@ -285,6 +295,7 @@
   function activate(row) {
     if (!row) return;
     if (row.dataset.person) { const x = JSON.parse(row.dataset.person); vscode.postMessage({ type: 'startChat', userId: x.userId, name: x.name }); return; }
+    if (row.dataset.more) { if (moreAsked === null) { moreAsked = state.chats.length; vscode.postMessage({ type: 'moreChats' }); render(); } return; }
     if (row.dataset.team) { const id = row.dataset.team; saved.expanded[id] = !saved.expanded[id]; vscode.setState(saved); render(); return; }
     vscode.postMessage({ type: 'open', ref: JSON.parse(row.dataset.ref) });
   }
@@ -327,7 +338,7 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'state') { state = m; render(); }
+    if (m.type === 'state') { state = m; if (!state.moreChats || (moreAsked !== null && state.chats.length !== moreAsked)) moreAsked = null; render(); }
     else if (m.type === 'focusFilter') filter.focus();
     else if (m.type === 'openAppForm') openForm();
     else if (m.type === 'appFormResult') formResult(m);

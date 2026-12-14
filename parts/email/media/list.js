@@ -75,7 +75,10 @@
     if (searching) searchBar.append(el('span', 'search-name', 'Search: ' + s.pick.name), btn('✕', 'close-search', () => post({ type: 'closeSearch' })));
     searchBar.querySelector('.close-search')?.setAttribute('aria-label', 'Close search');
 
-    note.replaceChildren(); note.hidden = !s.note;
+    // a place whose first read hasn't come back: its line pulses, and the list is busy (Sean, 2026-12-14)
+    const loading = !!s.note && !!s.note.loading;
+    note.replaceChildren(); note.hidden = !s.note; note.classList.toggle('loading', loading);
+    if (loading) list.setAttribute('aria-busy', 'true'); else list.removeAttribute('aria-busy');
     if (s.note) {
       note.append(el('span', null, s.note.text));
       if (s.note.retry) note.append(btn('Retry', 'link', () => post({ type: 'cmd', id: 'pigeon.refresh' })));

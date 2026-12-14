@@ -67,6 +67,27 @@ test('filter narrows chats', () => {
   assert.strictEqual(p.d.querySelectorAll('.chats .row').length, 2);
 });
 
+test('More chats… at the foot of Chats while Graph has more: a click asks for them, and says so until they come', () => {
+  const p = page();
+  p.send(state({ chats: [row({ id: 'a', name: 'Ted Tran' })], moreChats: true }));
+  const more = () => p.d.querySelector('.chats .more');
+  assert.strictEqual(more().textContent, 'More chats…');
+  assert.strictEqual(p.d.querySelectorAll('.chats .row').length, 2, 'a row, so the arrow keys reach it');
+  more().click();
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'moreChats' });
+  assert.strictEqual(more().textContent, 'Loading more chats…');
+  more().click();
+  assert.strictEqual(p.posted.filter((m) => m.type === 'moreChats').length, 1, 'asked once while loading');
+  p.send(state({ chats: [row({ id: 'a', name: 'Ted Tran' }), row({ id: 'b', name: 'Ana Ruiz' })], moreChats: true }));
+  assert.strictEqual(more().textContent, 'More chats…', 'the next page in: ready for another');
+  p.send(state({ chats: [row({ id: 'a', name: 'Ted Tran' })], moreChats: false }));
+  assert.strictEqual(more(), null, 'none left: no row');
+  const f = p.d.querySelector('input.filter');
+  p.send(state({ chats: [row({ id: 'a', name: 'Ted Tran' })], moreChats: true }));
+  f.value = 'ted'; f.dispatchEvent(new p.w.Event('input'));
+  assert.ok(more(), 'filtering: still there, as the filter searches only the chats loaded');
+});
+
 test('arrow keys and Enter post open', () => {
   const p = page();
   p.send(state({ chats: [row({ id: 'a' }), row({ id: 'b' })] }));

@@ -15,6 +15,7 @@ class Sidebar {
     this.state = { chats: [], teams: [], status: null, connections: false };
     this.openers = [];
     this.clearers = [];
+    this.morers = [];
     this.companyAppHandlers = [];
     this.ready = false; this.formPending = false;
   }
@@ -45,6 +46,8 @@ class Sidebar {
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
       // Clear on a Needs you row: its record's key
       else if (m && m.type === 'clear' && m.key) for (const fn of this.clearers) fn(String(m.key));
+      // More chats… at the foot of Chats
+      else if (m && m.type === 'moreChats') for (const fn of this.morers) fn();
       else if (m && m.type === 'findPeople') vscode.commands.executeCommand('chirp.findPeople', String(m.query || ''));
       else if (m && m.type === 'startChat') vscode.commands.executeCommand('chirp.startChat', String(m.userId || ''), String(m.name || ''));
       else if (m && Object.prototype.hasOwnProperty.call(ACTIONS, m.type)) vscode.commands.executeCommand(ACTIONS[m.type]);
@@ -94,6 +97,8 @@ class Sidebar {
   /** Clear on a Needs you row: fn(key). */
   onClear(fn) { this.clearers.push(fn); }
   onUseCompanyApp(fn) { this.companyAppHandlers.push(fn); }
+  /** More chats…: fn(), for one more page of the chat list. */
+  onMore(fn) { this.morers.push(fn); }
 
   /** Opens the company-app form, prefilled, and focuses it; a page not loaded yet gets it once it is. */
   openAppForm() {

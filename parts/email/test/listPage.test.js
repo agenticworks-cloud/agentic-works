@@ -7,8 +7,9 @@ const { JSDOM } = require('jsdom');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.css'), 'utf8');
 
-function page() {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+/** The page; `css`: with its stylesheet, for what the page looks like (getComputedStyle, the sheet's rules). */
+function page({ css = false } = {}) {
+  const dom = new JSDOM(`<!doctype html><head>${css ? `<style>${CSS}</style>` : ''}</head><body></body>`, { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   w.eval(SCRIPT);
@@ -130,6 +131,24 @@ test('note renders with Retry when retry:true', () => {
   assert.ok(p.d.querySelector('.note').textContent.includes("Couldn't read"));
   click(p.w, p.d.querySelector('.note button'));
   assert.deepStrictEqual(p.posted.at(-1), { type: 'cmd', id: 'pigeon.refresh' });
+});
+
+test('a loading note pulses till what replaces it, and is still with reduced motion; the list is busy meanwhile', () => {
+  const p = page({ css: true });
+  p.send(state({ note: { text: 'Loading emails…', retry: false, loading: true } }));
+  const note = p.d.querySelector('.note'); const list = p.d.querySelector('.list');
+  assert.deepStrictEqual([note.hidden, note.textContent, note.querySelector('button')], [false, 'Loading emails…', null]);
+  const rules = [...p.d.styleSheets[0].cssRules];
+  const keyframes = rules.filter((r) => r.type === 7).map((r) => r.name);   // 7: CSSRule.KEYFRAMES_RULE
+  const pulse = p.w.getComputedStyle(note).animation.split(/\s+/);
+  assert.ok(pulse.some((t) => keyframes.includes(t)) && pulse.includes('infinite'), 'it pulses, till it is replaced');
+  const reduced = rules.filter((r) => r.type === 4 && /prefers-reduced-motion:\s*reduce/.test(r.media.mediaText))   // 4: MEDIA_RULE
+    .flatMap((m) => [...m.cssRules]).filter((r) => note.matches(r.selectorText));
+  assert.ok(reduced.some((r) => r.style.animation === 'none'), 'with reduced motion it is still');
+  assert.strictEqual(list.getAttribute('aria-busy'), 'true');
+  p.send(state({ note: { text: 'Nothing here.', retry: false } }));
+  assert.deepStrictEqual([note.textContent, p.w.getComputedStyle(note).animation, list.getAttribute('aria-busy')],
+    ['Nothing here.', '', null], 'the note that replaces it is still, and the list no longer busy');
 });
 
 test('XSS: message data is text, not markup', () => {

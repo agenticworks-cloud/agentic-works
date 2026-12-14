@@ -80,8 +80,10 @@ function activate(context, deps = {}) {
   const isFocused = () => vscode.window.state.focused;
 
   // channels: 'enabled' | 'off' | 'failed' | 'forbidden'; signIn: null | { stage, userCode?, verificationUri? }
+  // chatPages: the pages of 50 the list reads (More chats… adds one; a reload starts again at one), moreChats: Graph has
+  // more after them; unwritten: a chat whose last message is a system event, by id, as its read found it: { last, empty }
   const s = { me: null, teams: [], chats: [], lastPreview: new Map(), counts: new Map(), status: null, throttle: null,
-    signedOut: false, signIn: null, channels: 'off' };
+    signedOut: false, signIn: null, channels: 'off', chatPages: 1, moreChats: false, unwritten: new Map() };
   // The sign-in other parts use (note 117), offered below once `auth` exists; its hooks look at auth when asked.
   // `changed` tells them when a login starts or stops working, and when the account's data must be forgotten.
   const { service: signInService, changed: signInChanged, wantsMail } = createSignInService({
@@ -213,6 +215,8 @@ function activate(context, deps = {}) {
     onView: (v) => { badgeView.badge = v.badge; sidebar.update({ needs: { rows: v.rows, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } }); },
   });
   sidebar.onClear((key) => needs.clear(key));
+  // More chats…: one more page of 50, read by the next poll, now if none is running
+  sidebar.onMore(() => { if (!s.moreChats || s.signedOut) return; s.chatPages++; chatPoller.kick(); });
   // every Sign Out, settings change or account change starts a new generation; poll results from an older one are dropped
   let gen = 0;
   function accountRow() { const a = auth.account(); return a ? { username: a.username || a.name || '', method: methodNow() } : null; }
@@ -244,8 +248,18 @@ function activate(context, deps = {}) {
 
   function chatRows() {
     const meId = s.me ? s.me.id : null;
-    return s.chats.map((c) => model.chatRow(c, meId, { mention: mentions.isFlagged(chatKey(c.id)), unreadCount: s.counts.get(c.id) ?? null, hide: hideShort }));
+    return s.chats.filter((c) => !isUnwritten(c)).map((c) => model.chatRow(c, meId, { mention: mentions.isFlagged(chatKey(c.id)), unreadCount: s.counts.get(c.id) ?? null, hide: hideShort }));
   }
+  /**
+   * Nobody wrote in it, as its read found for the last message it still has (note 101, "Chats nobody wrote in"): a 1:1
+   * made from Start a chat and never written in, which Teams doesn't list. Not read yet, it shows.
+   */
+  function isUnwritten(c) {
+    const u = s.unwritten.get(c.id), last = c.lastMessagePreview;
+    return !!(u && u.empty && last && u.last === last.id);
+  }
+  /** A chat whose last message is a system event, not read since that message came: its read decides whether it shows. */
+  const toJudgeWritten = (c) => model.lastIsEvent(c) && (s.unwritten.get(c.id) || {}).last !== c.lastMessagePreview.id;
 
   /**
    * The chat as the cache keeps it: what the rows, names and read state need, nothing more. The last message is kept
@@ -253,9 +267,10 @@ function activate(context, deps = {}) {
    */
   const slim = (c) => ({ id: c.id, topic: c.topic && hideShort(c.topic), chatType: c.chatType, viewpoint: c.viewpoint,
     members: (c.members || []).map((m) => ({ userId: m.userId, displayName: m.displayName })),
-    lastMessagePreview: c.lastMessagePreview && { id: c.lastMessagePreview.id, createdDateTime: c.lastMessagePreview.createdDateTime, from: c.lastMessagePreview.from,
+    lastMessagePreview: c.lastMessagePreview && { id: c.lastMessagePreview.id, createdDateTime: c.lastMessagePreview.createdDateTime, from: c.lastMessagePreview.from, messageType: c.lastMessagePreview.messageType,
       body: c.lastMessagePreview.body && Object.assign({}, c.lastMessagePreview.body, { contentType: 'html', content: textToHtml(hideShort(htmlToText(String(c.lastMessagePreview.body.content || '')))) }) } });
-  function saveLists() { context.globalState.update(LISTS_KEY, { hidden: 1, me: s.me, chats: s.chats.map(slim), teams: s.teams }); }
+  // the chats nobody wrote in go with the list, so a start draws Chats without them
+  function saveLists() { context.globalState.update(LISTS_KEY, { hidden: 1, me: s.me, chats: s.chats.map(slim), teams: s.teams, unwritten: [...s.unwritten].filter(([id]) => s.chats.some((c) => c.id === id)) }); }
 
   /** An unread chat whose last message changed, and its newest messages: does it mention Sean, and how many are unread? */
   function checkChat(c, me, messages) {
@@ -271,8 +286,9 @@ function activate(context, deps = {}) {
   async function pollChats() {
     const g0 = gen;
     const me = await ensureMe();
-    const chats = await api.listChats(g);
+    const { chats, more } = await api.listChats(g, s.chatPages);
     if (g0 !== gen) return;
+    s.moreChats = more;
     const todo = [];
     for (const c of chats) {
       const last = c.lastMessagePreview;
@@ -282,8 +298,9 @@ function activate(context, deps = {}) {
     // the list shows at once; the reads follow, a few at a time, and update the rows when done
     s.chats = chats;
     if (s.status && s.status.kind !== 'note') s.status = null;
-    sidebar.update({ chats: chatRows(), status: s.status || s.throttle, chatsLoaded: true });
+    sidebar.update({ chats: chatRows(), moreChats: s.moreChats, status: s.status || s.throttle, chatsLoaded: true });
     saveLists();
+    const events = chats.filter(toJudgeWritten);
     // Needs you writes only while this poll is the window's, and the folder still this account's: another window may
     // sign out, or in as someone else, meanwhile
     const alive = () => g0 === gen && needsStore.accountId() === me.id;
@@ -302,7 +319,8 @@ function activate(context, deps = {}) {
         return;
       }
       if (todo.includes(c)) checkChat(c, me, messages);
-      if (claimed) needs.judge(c, messages, me.id, alive);
+      if (events.includes(c)) s.unwritten.set(c.id, { last: c.lastMessagePreview.id, empty: model.unwritten(messages) });
+      if (claimed && (todo.includes(c) || judged.has(c.id))) needs.judge(c, messages, me.id, alive);
     }
     // a few at a time, until one stops the reads (and the reads after it), or the poll is no longer the window's
     async function readAll(list) {
@@ -311,9 +329,11 @@ function activate(context, deps = {}) {
     }
     // Chats' reads first, and its rows update when they end; then the reads only Needs you needs, up to 50 on a fresh
     // folder, so Chats' counts and red @ never wait for them, nor for a 429 among them
-    await readAll(todo);
-    if (todo.length && g0 === gen) sidebar.update({ chats: chatRows() });
-    await readAll(chats.filter((c) => judged.has(c.id) && !todo.includes(c)));
+    // (with them, the chats whose last message is an event: whether anybody wrote in them decides their rows)
+    const first = todo.concat(events.filter((c) => !todo.includes(c)));
+    await readAll(first);
+    if (first.length && g0 === gen) { sidebar.update({ chats: chatRows() }); if (events.length) saveLists(); }
+    await readAll(chats.filter((c) => judged.has(c.id) && !first.includes(c)));
     // "Checking…" ends with the window's first chat poll, also when the folder is another account's (none shows).
     // Either way what the poll wrote shows now, not when the folder's watcher hears it
     if (!stop && g0 === gen) needs.polled(); else needs.render();
@@ -439,7 +459,7 @@ function activate(context, deps = {}) {
     context.globalState.update(LISTS_KEY, undefined);
     mentions.reset();
     if (faces) { faces.clear(); faces.setMe(null); }
-    s.me = null; meFetched = false; s.chats = []; s.teams = []; s.counts.clear(); s.lastPreview.clear();
+    s.me = null; meFetched = false; s.chats = []; s.teams = []; s.counts.clear(); s.lastPreview.clear(); s.unwritten.clear(); s.chatPages = 1; s.moreChats = false;
     mirror.clearAll();
     conversations.closeAll();
     sidebar.update({ chats: [], teams: [], chatsLoaded: false, teamsLoaded: false });
@@ -894,6 +914,7 @@ function activate(context, deps = {}) {
   if (cached && cached.hidden !== 1) { cached = undefined; context.globalState.update(LISTS_KEY, undefined); }
   if (cached) {
     s.me = cached.me || null; if (faces && s.me) faces.setMe(s.me.id); s.chats = cached.chats || []; s.teams = cached.teams || [];
+    s.unwritten = new Map(Array.isArray(cached.unwritten) ? cached.unwritten : []);
     sidebar.update({ chats: chatRows(), teams: teamRows() });
   }
   // Needs you and the badge from the folder at once, for the account this window last signed in with

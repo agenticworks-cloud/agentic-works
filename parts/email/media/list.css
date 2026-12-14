@@ -22,6 +22,10 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .searchbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; }
 .search-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .note { padding: 8px 12px; color: var(--vscode-descriptionForeground); }
+/* a place whose first read hasn't come back: its line pulses gently, as Jira's Loading… does (Sean, 2026-12-14) */
+.note.loading { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .33; } }
+@media (prefers-reduced-motion: reduce) { .note.loading { animation: none; } }
 .link { color: var(--vscode-textLink-foreground); margin-left: 6px; }
 .row { display: flex; gap: 8px; padding: 6px 12px; cursor: pointer; line-height: 1.35; }
 .row:focus-visible, .quicklink:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }

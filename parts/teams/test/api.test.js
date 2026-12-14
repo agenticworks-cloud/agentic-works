@@ -20,8 +20,20 @@ test('chatMessages encodes the chat id and returns next', async () => {
 
 test('listChats asks for previews and members, newest first', async () => {
   const g = fakeG(() => ({ value: [{ id: 'c' }] }));
-  assert.deepStrictEqual(await api.listChats(g), [{ id: 'c' }]);
+  assert.deepStrictEqual(await api.listChats(g), { chats: [{ id: 'c' }], more: false });
   assert.strictEqual(g.calls[0].path, '/me/chats?$expand=lastMessagePreview,members&$orderby=lastMessagePreview/createdDateTime desc&$top=50');
+});
+
+test('listChats follows Graph\'s next link for more pages, and says whether there are more still', async () => {
+  const pages = { first: { value: [{ id: 'a' }], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/n2' }, 'https://graph.microsoft.com/v1.0/n2': { value: [{ id: 'b' }], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/n3' } };
+  const g = fakeG((m, p) => pages[p.startsWith('/me/chats') ? 'first' : p]);
+  assert.deepStrictEqual(await api.listChats(g, 2), { chats: [{ id: 'a' }, { id: 'b' }], more: true });
+  assert.deepStrictEqual(g.calls.map((c) => c.path).slice(1), ['https://graph.microsoft.com/v1.0/n2']);
+  const g1 = fakeG((m, p) => pages[p.startsWith('/me/chats') ? 'first' : p]);
+  assert.deepStrictEqual(await api.listChats(g1), { chats: [{ id: 'a' }], more: true }, 'one page: more said, not read');
+  // a chat Graph lists on two pages (the list moved between them) counts once
+  const g2 = fakeG((m, p) => (p.startsWith('/me/chats') ? { value: [{ id: 'a' }], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/n2' } : { value: [{ id: 'a' }, { id: 'c' }] }));
+  assert.deepStrictEqual(await api.listChats(g2, 2), { chats: [{ id: 'a' }, { id: 'c' }], more: false });
 });
 
 test('markChatRead body', async () => {

@@ -6,9 +6,17 @@ const chan = (teamId, channelId) => `/teams/${e(teamId)}/channels/${e(channelId)
 
 async function me(g) { const m = await g.get('/me'); return { id: m.id, displayName: m.displayName }; }
 
-async function listChats(g) {
-  const r = await g.get('/me/chats?$expand=lastMessagePreview,members&$orderby=lastMessagePreview/createdDateTime desc&$top=50');
-  return (r && r.value) || [];
+/** The chats, newest first, `pages` pages of 50 through Graph's next links; `more`: Graph has more after them. */
+async function listChats(g, pages = 1) {
+  const chats = [], seen = new Set();
+  let next = '/me/chats?$expand=lastMessagePreview,members&$orderby=lastMessagePreview/createdDateTime desc&$top=50';
+  for (let i = 0; i < pages && next; i++) {
+    const r = await g.get(next);
+    // a chat that moved up between two pages' reads is listed on both: it counts once
+    for (const c of (r && r.value) || []) if (!seen.has(c.id)) { seen.add(c.id); chats.push(c); }
+    next = (r && r['@odata.nextLink']) || null;
+  }
+  return { chats, more: !!next };
 }
 
 /** Newest first. `next` is the nextLink of the previous page, for older messages. */

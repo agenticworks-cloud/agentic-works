@@ -56,6 +56,7 @@ button { font-family: inherit; font-size: 12px; padding: 3px 10px; border: none;
 button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .list .empty { padding: 3px 12px 3px 20px; font-size: 12px; font-style: italic; color: var(--vscode-descriptionForeground); }
 .people-head { padding: 6px 12px 2px 20px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.row.more .name { font-size: 12px; color: var(--vscode-textLink-foreground); }
 .signin-main { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .company { align-self: stretch; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .company-line { overflow: hidden; text-overflow: ellipsis; }

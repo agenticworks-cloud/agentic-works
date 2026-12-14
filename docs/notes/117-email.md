@@ -1449,7 +1449,9 @@ The builder's items above, and a few more that the plan needed *(my calls)*:
 - **A draft's row** names who it goes to, as one of his own does, and says "To: (no recipients)" when there is no
   one yet.
 - **VS Code's progress line** shows while a folder he opens is first read, and for More…, Try again and a search. A
-  round's reads, in the background, don't show it, so the view doesn't flicker every two minutes.
+  round's reads, in the background, don't show it, so the view doesn't flicker every two minutes. *(2026-12-14: the
+  third version's page shows it for More…, Try again and a search only, and a place's first read shows a line in the
+  list instead: A line while a place loads, below.)*
 - **Needs you's line** shows the count before the first check too, "2 · Checking…", when the folder already holds
   rows (another window's check). "Nothing needs you." shows once a check has worked.
 - **A folder he had open comes back open** when the checks run again; after a reload, VS Code opens again the ones it
@@ -1816,3 +1818,36 @@ included in 1.1.39.
 
 **Still to check, live:** the fade on a real clear, the greyed link, and the Inbox at a first open with nothing
 needing him.
+
+### A line while a place loads (2026-12-14)
+
+Sean, 2026-12-14, with a picture of the Email sidebar: "can we have an indicator on the list of emails before they
+show up in the sidebar?" The moment was right after VS Code started, before the Inbox filled in ("yes"); of a line in
+the list and grey placeholder rows, he took the line ("looks good"). Built on works3, from local main at `b5714e84`;
+merged locally into main in `2b373824` and included in 1.1.43.
+
+Until then the list stayed blank till a place's first read came back. The second version's tree showed VS Code's
+progress line meanwhile (*Settled while planning (2026-12-08)*); the page of the third version showed nothing, since a
+pick's first read shows no progress line.
+
+- **"Loading emails…" where the emails will be** *(Sean)*: grey, in the spot of "Nothing here.", pulsing gently; still
+  under reduced motion. It shows whenever a place has nothing yet because its first read hasn't come back: the Inbox
+  right after VS Code starts, and Other, Sent Items or a folder the first time it is picked, or a pick made before the
+  folder list is read.
+- **A search says "Searching…"** *(Sean)*, with VS Code's progress line as before.
+- **Needs you before its first check after a sign-in says "Checking…"** *(Sean)*, as its line does; it was blank. After
+  a reload Needs you knows its last check from the folder, so it shows its rows or "Nothing needs you." at once.
+- **What takes its place**: the emails, or "Nothing here.", "No emails found." or "Nothing needs you."; if the read
+  fails, the note it fails with today, with Retry ("Couldn't read this folder.").
+- **Nothing flickers** *(Sean)*: the reads after, at each check while the emails show or when a place is picked again,
+  keep its emails, with no line. More… keeps VS Code's progress line.
+- *(my calls)* The words; the look, as Teams' "Loading chats…" and Jira's pulsing "Loading…" (Jira's pulse: 1.2 s, down
+  to a third and back); a line rather than placeholder rows; and the list marked busy (`aria-busy`) for a screen reader
+  while the line shows.
+- **A first check that keeps failing** (offline) leaves Needs you saying "Checking…" until one works, as its line does.
+
+How: `placeOf` (`src/extension.js`) marks the note `loading`; the page (`media/list.js`) gives it the class `loading`,
+which `media/list.css` pulses, and stills under `prefers-reduced-motion`.
+
+**Still to check, live:** the line at a real start (Reload Window with Email showing), the pulse in his theme, and the
+line still with the system's reduced motion on.

@@ -128,7 +128,8 @@ under **Start a chat with:**.
 Picking someone calls `POST /chats` with a `oneOnOne` chat of the two of
 you. Graph hands back the existing 1:1 if there is one, history and all;
 otherwise it creates an empty one. The chat opens as a tab. It joins the
-sidebar list once it has a message among the 50 most recent.
+sidebar list once somebody writes in it (see "Chats nobody wrote in", under
+Polling).
 
 - **Permissions:** `User.ReadBasic.All` and `Chat.Create`, both in chirp's
   chat step (201). A login without them gets "chirp can't search people
@@ -468,6 +469,23 @@ the reason shown.
 | Open channel tab | 5 s | `/teams/{t}/channels/{c}/messages?$expand=replies` |
 
 The chat list is the **50 most recently active chats**, by Sean's choice (2026-11-18). A full list was tried: every chat, merged and refreshed every 30 minutes, with chats nobody wrote in left out. It brought in hundreds of old and meeting chats he didn't recognize, and he preferred the short list. That version is on the local branch `all-chats`. An older chat comes back to the top as soon as someone writes in it.
+
+**More chats…** *(Sean, 2026-12-14)*: while Graph has more chats after those loaded, a **More chats…** row closes the
+Chats section. A click loads the next 50 (through Graph's `@odata.nextLink`), and the row reads **Loading more chats…**
+until they come. Every poll then reads every page loaded, one call each, so older chats stay current; a chat Graph
+lists on two pages counts once. The filter searches only the chats loaded, so the row stays while filtering. A window
+reload or a sign-out goes back to 50 *(my call)*.
+
+**Chats nobody wrote in** *(Sean, 2026-12-14)*: Teams doesn't list a chat until somebody writes in it, and Chats
+doesn't either. Picking someone under **Start a chat with:** makes the 1:1 (`POST /chats`), and Graph lists it with a
+system event as its last message (seen live: a 1:1 opened by mistake, never written in, showed in Chats and not in
+Teams). So each chat whose last message is a system event (`messageType` not `message`, or a body of
+`<systemEventMessage/>` from nobody) is read once, its 20 newest messages, with the poll's other reads, and again only
+when its last message changes. The chat is hidden when none of those messages was written by anybody (a person or an
+app, deleted since or not) and none is a call (`eventDetail` of a call type: Teams lists a chat that only had a call).
+A group chat whose last event (people added) came after talk stays. Until its read, it shows; the finding is kept with
+the cached list, so a start draws Chats without it. *(my call: 20 messages, as Needs you reads)* More chats… and
+this were built on `works6` and merged locally into main in `df59e9a2` (2026-12-14) and included in 1.1.43.
 
 - With the window not focused, every interval is about four times longer.
 - Sean's user id comes from `/me`, fetched once at start.

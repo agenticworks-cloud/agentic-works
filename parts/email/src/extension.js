@@ -233,24 +233,28 @@ function activate(context, deps = {}) {
     return vscode.commands.executeCommand(id === 'pigeon.refresh' && shown === 'mailRefused' ? 'pigeon.allowMail' : id);
   }
 
-  /** The page's rows, note and More… for the place `sel` shows. */
+  /** The page's rows, note and More… for the place `sel` shows. A place with nothing yet because its first read
+   *  hasn't come back says so where its emails will be: a note marked `loading`, which the page pulses (Sean,
+   *  2026-12-14). The reads after, once its emails show, say nothing. */
   function placeOf(ready, records, lastChecked) {
     const none = { rows: [], more: false, note: null };
+    const loading = (text) => ({ ...none, note: { text, retry: false, loading: true } });
     if (!ready) return none;
     if (sel.key === NEEDS.key) {
-      return { rows: records.map((r) => recordRow(r, now())), more: false, note: lastChecked != null && !records.length ? { text: 'Nothing needs you.', retry: false } : null };
+      if (records.length) return { rows: records.map((r) => recordRow(r, now())), more: false, note: null };
+      return lastChecked != null ? { ...none, note: { text: 'Nothing needs you.', retry: false } } : loading('Checking…');
     }
     const node = nodeFor(sel);
     if (!node) {
-      // a folder found gone (a 404) is out of the list: it says so; the search, not made yet, or a list not yet read, nothing
-      if (sel.key === 'search') return none;
+      // a folder found gone (a 404) is out of the list: it says so; the search not made yet, or a list not yet read, is coming
+      if (sel.key === 'search') return loading('Searching…');
       if (folders.list.state === 'failed' || (sel.key === 'sent' && !sentId && folders.list.state === 'ready')) return { ...none, note: { text: NOTE_LIST, retry: true } };
-      return folders.list.state === 'ready' ? { ...none, note: { text: NOTE_READ, retry: false } } : none;
+      return folders.list.state === 'ready' ? { ...none, note: { text: NOTE_READ, retry: false } } : loading('Loading emails…');
     }
     const kind = node.kind === 'search' ? 'search' : 'folder';
     if (node.error === 'read') return { ...none, note: { text: kind === 'search' ? "Couldn't search." : NOTE_READ, retry: true } };
     if (node.error === 'words') return { ...none, note: { text: "Microsoft couldn't search for those words.", retry: false } };
-    if (node.rows == null) return none;
+    if (node.rows == null) return loading(kind === 'search' ? 'Searching…' : 'Loading emails…');
     const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now(), hide: hideShort }));
     if (!rows.length && node.done) return { ...none, note: { text: kind === 'search' ? 'No emails found.' : 'Nothing here.', retry: false } };
     return { rows, more: !node.done, note: node.error === 'more' ? { text: "Couldn't read more.", retry: true } : null };

@@ -27,14 +27,16 @@ function tmpConfig() { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-h
 test.after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
 
 /** The Graph paths mail.js calls, answered from what the test sets; `fail` makes every call fail the same way. `tag`
- *  goes into each delta link, to tell one account's from another's; `holdSent` holds the next read of Sent Items, and
- *  `holdThread` the next read of a thread. `folders` is the top level of his folders, `folderMessages[id]` a folder's
- *  emails, newest first (a read with Outlook's sorting as a filter has only those sorted so, one with no
- *  `inferenceClassification` being Focused), and `found` what a search finds; Outlook's six answer by their names,
- *  with the ids `folder-<name>`, and no folder has folders in it. */
+ *  goes into each delta link, to tell one account's from another's; `holdSent` holds the next read of Sent Items,
+ *  `holdThread` the next read of a thread, and `holdPage` the next read of a page of a folder of his (by its id) or of
+ *  the search. `folders` is the top level of his folders, `folderMessages[id]` a folder's emails, newest first (a read
+ *  with Outlook's sorting as a filter has only those sorted so, one with no `inferenceClassification` being Focused),
+ *  and `found` what a search finds; Outlook's six answer by their names, with the ids `folder-<name>`, and no folder
+ *  has folders in it. */
 function fakeGraph() {
   const g = { messages: [], sent: [], fail: null, urls: [], thread: [], threadCalls: 0, tag: '', holdSent: null,
-    holdThread: null, folders: [], folderMessages: {}, found: [], otherGone: false, listFail: false, sentitems: null, sentAsks: 0 };
+    holdThread: null, holdPage: null, folders: [], folderMessages: {}, found: [], otherGone: false, listFail: false,
+    sentitems: null, sentAsks: 0 };
   const reply = (status, body, headers = {}) => ({
     status, ok: status < 300, text: async () => JSON.stringify(body), headers: { get: (k) => headers[k.toLowerCase()] || null },
   });
@@ -57,6 +59,9 @@ function fakeGraph() {
     if (p.startsWith('/me/mailFolders?')) return g.listFail ? reply(503, { error: { code: 'busy' } }) : reply(200, { value: g.folders });
     if (/^\/me\/mailFolders\/[^/?]+\/childFolders\?/.test(p)) return reply(200, { value: [] });
     const folderId = decodeURIComponent((/^\/me\/mailFolders\/([^/?]+)\/messages\?/.exec(p) || [])[1] || '');
+    if (g.holdPage && (folderId.startsWith('folder-') || p.startsWith('/me/messages?$search='))) {
+      const held = g.holdPage; g.holdPage = null; await held;
+    }
     const sorting = (/inferenceClassification eq '(\w+)'/.exec(decodeURIComponent(p)) || [])[1];
     if (sorting === 'other' && g.otherGone) return reply(404, { error: { code: 'ErrorItemNotFound' } });
     const sorted = (all) => all.filter((m) => !sorting || (m.inferenceClassification || 'focused') === sorting);
@@ -426,16 +431,21 @@ test('an open thread tab is read again after each check, and his addresses are a
   w.stop();
 });
 
-test('until the first check ends the line says Checking…, and an empty Inbox says nothing needs him', async () => {
+test('until the first check ends the line and the list say Checking…, and then that nothing needs him', async () => {
   const graph = fakeGraph();
   const w = boot({ offered: true, graph });
   assert.strictEqual(w.line(), 'Checking…');
-  assert.deepStrictEqual(w.notes(), []);
+  assert.deepStrictEqual(w.page().note, { text: 'Checking…', retry: false, loading: true }, 'where the emails will be');
   await settle();
   assert.strictEqual(w.line(), 'Last checked ' + clock(T0));
-  assert.deepStrictEqual(w.notes(), ['Nothing needs you.']);
+  assert.deepStrictEqual(w.page().note, { text: 'Nothing needs you.', retry: false });
   assert.strictEqual(w.page().needs.count, 0);
   w.stop();
+  // signed out, with nothing checked yet: the screen says so, and no Checking… takes its words
+  const out = boot({ world: { signedIn: false }, offered: true });
+  await settle();
+  assert.deepStrictEqual([out.page().view, out.page().note], ['signedOut', null]);
+  out.stop();
 });
 
 test('outside the ready state the page has no rows and no count, and the view says which state', async () => {
@@ -1170,6 +1180,13 @@ const listReads = (graph) => graph.urls.filter((u) => u.startsWith(GRAPH + '/me/
 const folderReads = (graph, name) =>
   graph.urls.filter((u) => u.startsWith(`${GRAPH}/me/mailFolders/folder-${name}/messages?`)).length;
 const IN_VIEW = { location: { viewId: 'pigeon.list' } };   // VS Code's progress line, at the top of the view
+/** The line of a place whose first page is out, where its emails will be. */
+const LOADING = { text: 'Loading emails…', retry: false, loading: true };
+/** Holds the next read of a page of a folder or the search; the function it returns lets it go, then settles. */
+const holdPage = (graph) => {
+  let release; graph.holdPage = new Promise((r) => { release = r; });
+  return () => { release(); return settle(); };
+};
 
 test("after a check, the page lists his folders, Outlook's first, and has the three quick links", async () => {
   const graph = fakeGraph();
@@ -1534,7 +1551,7 @@ test("Sent Items' id that can't be had is asked a bounded number of times, and t
   }
 });
 
-test("a pick made before the folder list is read waits for it", async () => {
+test("a pick made before the folder list is read says Loading emails… and waits for it", async () => {
   const graph = fakeGraph();
   graph.folders = [mailFolder('inbox', 'Inbox')];
   graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')] };
@@ -1543,10 +1560,90 @@ test("a pick made before the folder list is read waits for it", async () => {
   await settle();
   assert.deepStrictEqual(w.names(), []);
   await show(w, 'inbox');
-  assert.deepStrictEqual([w.page().pick.key, w.rows(), w.page().note], ['inbox', [], null]);
+  assert.deepStrictEqual([w.page().pick.key, w.rows(), w.page().note], ['inbox', [], LOADING]);
   w.view._setVisible(true);
   await settle();
-  assert.deepStrictEqual(ids(w), ['conv-i1']);
+  assert.deepStrictEqual([ids(w), w.page().note], [['conv-i1'], null]);
+  w.stop();
+});
+
+// ---- a place with nothing yet, because its first read hasn't come back, says so where its emails will be, pulsing
+// (Sean, 2026-12-14): Loading emails…, Searching… or Checking…; the reads after, once its emails show, say nothing
+
+test('right after the start the Inbox says Loading emails… till its first page is read, and is never blank on the way', async () => {
+  const graph = fakeGraph();   // nothing needs him: once the check and the folder list are done, the Inbox shows
+  graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')] };
+  const release = holdPage(graph);
+  const w = boot({ offered: true, graph });
+  await settle();
+  assert.strictEqual(graph.holdPage, null, "the Inbox's first page is out");
+  assert.deepStrictEqual([w.page().pick.key, w.rows(), w.page().note], ['inbox', [], LOADING]);
+  await release();
+  assert.deepStrictEqual([ids(w), w.page().note], [['conv-i1'], null]);
+  const blank = w.posted().filter((m) => m.view === 'ready' && !m.rows.length && !m.note);
+  assert.deepStrictEqual(blank, [], 'each list the page was sent had emails or a line');
+  // the next check reads the Inbox again: its emails stay, with no line, so nothing flickers
+  const again = holdPage(graph);
+  w.clock.t += 2 * MIN; await w.timers.fire();
+  assert.strictEqual(graph.holdPage, null, 'read again');
+  assert.deepStrictEqual([ids(w), w.page().note], [['conv-i1'], null]);
+  await again();
+  w.stop();
+});
+
+test('Other, Sent Items and a folder say Loading emails… till their first page is read; read before, their emails show at once',
+  async () => {
+    const graph = fakeGraph();
+    graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+    graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('sentitems', 'Sent Items'), mailFolder('projects', 'Projects')];
+    graph.folderMessages = {
+      'folder-inbox': [inFolder('inbox', 'i1'), inFolder('inbox', 'o1', { inferenceClassification: 'other' })],
+      'folder-sentitems': [inFolder('sentitems', 's1')], 'folder-projects': [inFolder('projects', 'p1')],
+    };
+    const w = boot({ offered: true, graph });
+    await settle();
+    await show(w, 'inbox');
+    assert.deepStrictEqual(ids(w), ['conv-i1']);
+    for (const [place, go, want] of [
+      ['Other', () => w.send({ type: 'tab', tab: 'other' }), 'conv-o1'],
+      ['Sent Items', () => show(w, 'sent'), 'conv-s1'],
+      ['Projects', () => show(w, 'folder-projects'), 'conv-p1'],
+    ]) {
+      const release = holdPage(graph);
+      await go();
+      assert.strictEqual(graph.holdPage, null, place + ': its first page is out');
+      assert.deepStrictEqual([w.rows(), w.page().note], [[], LOADING], place);
+      await release();
+      assert.deepStrictEqual([ids(w), w.page().note], [[want], null], place);
+    }
+    await show(w, 'inbox');
+    const again = holdPage(graph);
+    await w.send({ type: 'tab', tab: 'other' });   // Other again: read again, its emails shown meanwhile
+    assert.strictEqual(graph.holdPage, null, 'Other is read again');
+    assert.deepStrictEqual([ids(w), w.page().note], [['conv-o1'], null]);
+    await again();
+    w.stop();
+  });
+
+test("a search says Searching… till its first page is read, with VS Code's progress line as before", async () => {
+  const graph = fakeGraph();
+  graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')] };
+  graph.found = [inFolder('inbox', 's1')];
+  const w = boot({ offered: true, graph });
+  await settle();
+  const sent = w.posted().length;
+  const release = holdPage(graph);
+  const searching = search(w, 'budget');   // it ends when its read does
+  await settle();
+  assert.strictEqual(graph.holdPage, null, 'its first page is out');
+  assert.deepStrictEqual([w.page().pick.kind, w.rows(), w.page().note],
+    ['search', [], { text: 'Searching…', retry: false, loading: true }]);
+  assert.deepStrictEqual(ui.progress, [IN_VIEW]);
+  await release(); await searching;
+  assert.deepStrictEqual([ids(w), w.page().note], [['conv-s1'], null]);
+  assert.deepStrictEqual(w.posted().slice(sent).filter((m) => !m.rows.length && !m.note), [], 'never blank on the way');
   w.stop();
 });
 

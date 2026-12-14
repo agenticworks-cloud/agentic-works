@@ -25,6 +25,31 @@ merged locally into main in `bd6e117e` and included in 1.1.42:
   lines longer fails those tests.
 - An answer from the ask other than `true` is tested as a Deny.
 
+**End to end** (on `secrets-e2e`, merged locally into main in `8e6eea7f` and included in 1.1.43).
+`test/secretsEndToEnd.test.js` runs the chain with no Claude in it: a message sending a key pair, the Teams part's
+mirror writing its copy, a real window (`startSecretValues`), the agent's command in a real bash under a stand-in Claude
+Code (`test/fixtures/claude-code/cli.js`) with aw-secret asking the window, a stand-in `aws` recording what it got, and
+the tab's check on what the agent is given back, on and off.
+- Neither the copy nor aw-secret reads the check's switch, so with it off they work as tested; the test runs them with
+  it on. With it off, a value a command prints, and the two shapes a copy keeps as written (a secret alone in its
+  message, or under its label), reach the agent.
+- The same message read through the Microsoft 365 MCP server is withheld with the check on, in a tab, and in a
+  terminal from Claude Code 2.1.321; the secret alone in an answer too, while the chat's tab is open. With the check
+  off, or in a terminal on an older Claude Code, the agent gets it; in the terminal the user is told it may have.
+- What reaches the agent with the check off is a known gap, and the test says so: those legs assert the value kept
+  from the agent, and are marked `todo`. node:test runs them and reports them failing, without failing `make test`;
+  when one passes, its gap is closed: take its `todo` off. A terminal on a Claude Code before 2.1.321 is not one of
+  them: that Claude Code can't take a replacement, and its leg asserts the user is told.
+- AWS's published example secret, with EXAMPLEKEY in it, is not random-looking to the rule, so a copy keeps it beside
+  its id; the test uses a made-up secret in its shape, as a real one is.
+- The stand-in runs nothing unless `agentCommand.js` knows it as Claude Code: otherwise aw-secret would go on up to the
+  agent running the tests and stop that agent's command.
+- The helper's path in a copy's notice is read by the check like any other text: a run of 32 characters or more in it,
+  random-looking (a temp folder's made-up name), is hidden with the check on, and the agent then can't use the handles.
+  The usual places for an extension's data are words, and the tests' folders under /tmp are too short; the works
+  session found it under a TMPDIR of 17 characters. No guard for it *(Sean)* (on `secrets-e2e-fixes`, merged locally
+  into main in `4ae85b2d` and included in 1.1.43).
+
 Agentic Works' parts write copies of what the user opens, for agents to read: Teams chats and channels, email
 threads, Jira tickets, Confluence pages, PR and commit pages
 ([note 108, Agentic Works' copies](108-permissions.md#copies)). Before this was built, a copy held the text as it was

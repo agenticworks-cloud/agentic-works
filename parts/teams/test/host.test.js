@@ -75,7 +75,8 @@ function graph(world) {
       return new Response(null, { status: 302, headers: { location: dl } });
     }
     if (p === '/me') return ok(ME);
-    if (p.startsWith('/me/chats')) return ok({ value: world.chats });
+    // the chat list, in pages of world.chatPage (Graph's 50 when unset) with its next link
+    if (p.startsWith('/me/chats')) { const sk = /&\$skip=(\d+)$/.exec(p); return ok(page(world.chats, p.replace(/&\$skip=\d+$/, ''), world.chatPage || 50, sk ? Number(sk[1]) : 0)); }
     let m = /^\/chats\/([^/]+)\/messages\?\$top=(\d+)(?:&\$skip=(\d+))?/.exec(p);
     if (m) return ok(page(world.messages[m[1]] || [], `/chats/${encodeURIComponent(m[1])}/messages?$top=${m[2]}`, Number(m[2]), Number(m[3] || 0)));
     if (/\/(set|unset)Reaction$/.test(p) && init.method === 'POST') return new Response(null, { status: 204 });
@@ -185,6 +186,40 @@ const sys = (id, time) => ({ id, messageType: 'systemEventMessage', createdDateT
 const app = (id, time) => ({ id, messageType: 'message', createdDateTime: time, from: { application: { id: 'w', displayName: 'Workflows' } }, body: { content: 'Build passed' } });
 const reads = (h, id) => h.fetch.calls.filter((c) => c.path.startsWith(`/chats/${id}/messages?`)).length;
 const keys = (view) => needsOf(view).rows.map((r) => r.key);
+
+test('a chat nobody wrote in stays out of Chats, as in Teams: read once per last message, back when someone writes (note 101)', async () => {
+  ui.focused = true;
+  const added = (id, time) => Object.assign(sys(id, time), { eventDetail: { '@odata.type': '#microsoft.graph.membersAddedEventMessageDetail' } });
+  const called = (id, time) => Object.assign(sys(id, time), { eventDetail: { '@odata.type': '#microsoft.graph.callEndedEventMessageDetail' } });
+  const world = {
+    chats: [one('s', sys('e1', at('11:50'))), chat('g', { lastMessagePreview: added('e2', at('11:40')) }), one('k', called('e3', at('11:30'))), chat('a', { lastMessagePreview: msg('pa', 'b', at('11:00')) })],
+    messages: { s: [sys('e1', at('11:50'))], g: [added('e2', at('11:40')), msg('g1', 'b', at('10:00'))], k: [called('e3', at('11:30'))], a: [msg('pa', 'b', at('11:00'))] } };
+  const h = start(world, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), ['g', 'k', 'a'], 'the 1:1 only made, not written in: hidden; a group with talk before its last event, and a call: shown');
+  await h.api.refresh(); await settle();
+  assert.strictEqual(reads(h, 's'), 1, 'its last message unchanged: not read again');
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), ['g', 'k', 'a']);
+  // Ben writes: the chat comes back
+  const hi = msg('s1', 'b', at('11:55'), 'hi Sean');
+  world.chats[0] = one('s', hi); world.messages.s.unshift(hi);
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), ['s', 'g', 'k', 'a']);
+});
+
+test('More chats: the next 50 a click, kept fresh by every poll, and no row once Graph has none left (note 101)', async () => {
+  ui.focused = true;
+  const world = { chatPage: 2, chats: ['a', 'b', 'c', 'd', 'e'].map((id, i) => chat(id, { lastMessagePreview: msg('p' + id, 'b', at('11:0' + (5 - i))) })) };
+  const h = start(world, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([lastState(view).chats.map((r) => r.id), lastState(view).moreChats], [['a', 'b'], true]);
+  view.webview._receive({ type: 'moreChats' }); await settle();
+  assert.deepStrictEqual([lastState(view).chats.map((r) => r.id), lastState(view).moreChats], [['a', 'b', 'c', 'd'], true]);
+  view.webview._receive({ type: 'moreChats' }); await settle();
+  assert.deepStrictEqual([lastState(view).chats.map((r) => r.id), lastState(view).moreChats], [['a', 'b', 'c', 'd', 'e'], false]);
+  const before = h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length;
+  await h.api.refresh(); await settle();
+  assert.strictEqual(h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length - before, 3, 'a poll reads every page loaded, through the next links');
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), ['a', 'b', 'c', 'd', 'e']);
+});
 
 test('mentions only: an unread group mention counts, plain unread messages do not; each changed chat is read once', async () => {
   ui.focused = true;
