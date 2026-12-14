@@ -75,7 +75,7 @@ function reviewersOf(states) {
   return [...latest].map(([login, state]) => ({ login, state }));
 }
 
-function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = null, now = Date.now }) {
+function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = null, now = Date.now, hide = (t) => t }) {
   // 'owner/name#n' in lower case -> the address GitHub gave when the PR was last read: Perch finds a chat by the
   // address as GitHub writes it, which a repo's own spelling of its name may not match.
   const urls = new Map();
@@ -207,7 +207,7 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
       const origin = row ? row.pr.origin || (origins && origins.get(url)) || null : null;
       const title = row ? row.pr.title : titles.get(keyOf(spec.repo, spec.number));
       const r = await handoff.openItemChat(prChatSpec({
-        repo: spec.repo, number: spec.number, title: title || '', url, origin, dir: typeof spec.dir === 'string' ? spec.dir : undefined,
+        repo: spec.repo, number: spec.number, title: title || '', url, origin, hide, dir: typeof spec.dir === 'string' ? spec.dir : undefined,
       }));
       return r && typeof r.result === 'string' ? r : { result: 'none' };
     } catch (_) { return { result: 'none' }; }

@@ -43,6 +43,16 @@ When the words could mean more than one kind ("his ask" could be someone in a ch
 author or an email's sender), read the copies and take the one with the latest `# Brought to the front:` line. A copy
 with no such line counts as the oldest.
 
+## Values kept out of a copy
+
+A value shown as `[secret hidden: <rule>, handle <h>]` was kept out of the copy on purpose. Do not read the item
+again through another tool to see it. To use it, fetch it into a variable with `aw-secret` in the command itself, as
+the copy's header shows (`v="$('<aw-secret's full path>' <h>)" || exit 1`), and pass `"$v"` to whatever needs it, a
+script included; a script cannot fetch it on its own. The user is asked first. If they say no, say so and stop.
+
+An item's copy is deleted when its last tab closes. If the copy you were sent to is gone, say so, and offer to read
+the item through a connected MCP server with the ids you were given, or ask the user to open it again.
+
 ## How to answer
 
 - Say in a few words which item you read, so a wrong pick shows at once: "Your chat with Mia and Ben: ...".

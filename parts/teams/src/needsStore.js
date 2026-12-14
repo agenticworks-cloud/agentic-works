@@ -79,6 +79,17 @@ function createNeedsStore({ dir, watch = fs.watch }) {
     for (const n of listed().filter((x) => x.endsWith('.json') || TEMP.test(x))) fs.rmSync(path.join(dir, n), { force: true });
   }
 
+  /** Every record rewritten as `fn` gives it (a record it leaves as it was is not written); account.json and start.json stay. */
+  function rewriteAll(fn) {
+    for (const n of names()) {
+      const file = path.join(dir, n);
+      const r = readJson(file);
+      if (!r || typeof r !== 'object' || typeof r.key !== 'string') continue;
+      const next = fn(r);
+      if (JSON.stringify(next) !== JSON.stringify(r)) writeJson(file, next);
+    }
+  }
+
   /** The account the records are of, as account.json names it now (any window may change it); null when none does. */
   function accountId() {
     const a = readJson(accountFile);
@@ -142,7 +153,7 @@ function createNeedsStore({ dir, watch = fs.watch }) {
   }
   function dispose() { listeners.clear(); stopWatching(); }
 
-  return { account, accountId, since, start, records, get, put, wipe, onDidChange, dispose };
+  return { account, accountId, since, start, records, get, put, rewriteAll, wipe, onDidChange, dispose };
 }
 
 module.exports = { createNeedsStore };

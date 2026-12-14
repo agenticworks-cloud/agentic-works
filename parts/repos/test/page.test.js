@@ -108,9 +108,9 @@ assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
   assert.strictEqual((closed.match(/<span class="chev">/g) || []).length, 2, 'an arrow on each live one, closed');
   assert.ok(closed.includes('aria-expanded="false"'));
   assert.ok(!closed.includes('class="row'), 'no rows until opened');
-  assert.strictEqual((closed.match(/data-act="delete"/g) || []).length, 1, 'the bin: not on the home folder, not on a missing one');
-  // it deletes all that is in it (Sean, 2026-12-02: "the tooltip for trash icon, say Delete recursively...")
-  assert.ok(closed.includes(`<button class="act hov" data-act="delete" title="Delete Recursively…">${P.ICONS.trash}</button>`), 'on hover');
+  // a workspace's own Delete is in its tab, not on its line (Sean, 2026-12-13: "ppl will rarely delete a folder
+  // recursively right there. can we move the trash icon function into the permissions panel?")
+  assert.ok(!closed.includes('data-act="delete"') && !closed.includes(P.ICONS.trash), 'no bin on a workspace\'s line');
   assert.ok(closed.indexOf('data-act="remove"') < closed.indexOf('class="chev"'), 'Remove still leads; the arrow after it');
   const id = P.WS + '/h/isec';
   const coming = P.workspacesHtml(items, null, {}, { open: new Set([id]), kids: new Map(), loading: new Set() });
@@ -300,24 +300,30 @@ console.log('PAGE OK');
   for (const old of ['M14.5 2H7.71', 'M14.5 3H7.71']) assert.ok(!P.ICONS['new-folder'].includes(old) && !P.ICONS.folder.includes(old), 'not the older codicons');
 }
 
-// the shield: a workspace's Permissions tab (note 108), only while the Agents part is on, and not for a missing folder
+// the gear: a workspace's tab (note 108), with its Permissions, its Codebase search and its Delete (Sean, 2026-12-13:
+// "then, the shield icons can change to configuration or something"). With the Agents part off the tab holds only
+// Delete, so then home, which can't be deleted, has none; never on a missing folder
 {
-  const items = [{ path: '/git', label: '/git', missing: false }, { path: '/old', label: '~/old', missing: true }];
-  const btn = '<button class="act" data-act="permissions" title="Permissions">';
+  const items = [{ path: '/git', label: '/git', missing: false, deletable: true }, { path: '/h', label: '~', missing: false, deletable: false },
+    { path: '/old', label: '~/old', missing: true, deletable: false }];
+  const gear = `<button class="act" data-act="settings" title="Settings">${P.ICONS.gear}</button>`;
+  const lineOf = (h, p) => h.split('<div class="ws').find((s) => s.includes(`data-path="${p}"`));
   const on = P.workspacesHtml(items, null, { agents: true });
-  assert.strictEqual(on.split(btn).length - 1, 1, 'one, for the folder that is there');
-  // Remove leads the row (its own slot, shown on hover); the shield is beside New Folder, in the buttons always shown
-  assert.ok(/<span class="keep"><button class="act" data-act="newFolder"[^>]*>.*?<\/button><button class="act" data-act="permissions" title="Permissions">/.test(on), 'right after New Folder, in the always-shown buttons');
+  assert.deepStrictEqual(['/git', '/h', '/old'].map((p) => lineOf(on, p).split(gear).length - 1), [1, 1, 0], 'one on each folder that is there');
+  // Remove leads the row (its own slot, shown on hover); the gear is beside New Folder, in the buttons always shown
+  assert.ok(/<span class="keep"><button class="act" data-act="newFolder"[^>]*>.*?<\/button><button class="act" data-act="settings" title="Settings">/.test(on), 'right after New Folder, in the always-shown buttons');
   assert.ok(on.indexOf('data-act="remove"') < on.indexOf('<span class="keep">'), 'not after Remove: Remove leads the row');
-  assert.ok(P.ICONS.shield.includes('fill="currentColor"'));
-  assert.ok(!P.workspacesHtml(items, null, { agents: false }).includes('data-act="permissions"'));
-  assert.ok(!P.workspacesHtml(items).includes('data-act="permissions"'), 'off until the host says so');
+  assert.ok(P.ICONS.gear.includes('fill="currentColor"'));
+  for (const off of [P.workspacesHtml(items, null, { agents: false }), P.workspacesHtml(items)]) {   // off, or before the host says
+    assert.deepStrictEqual(['/git', '/h', '/old'].map((p) => lineOf(off, p).split(gear).length - 1), [1, 0, 0], 'the Agents part off: where Delete is');
+  }
+  assert.ok(!on.includes('data-act="permissions"') && !on.includes(P.ICONS.shield), 'no shield on the lines any more');
 }
 
 // A workspace line's icons are drawn at the size of the panel's other icons, not at VS Code's 16 px, and each sits in
-// the middle of its box, so New Folder is level with the shield beside it (Sean, 2026-11-29: "the icons look big on
-// the workspace lines, and the create new.../permission icons do not look aligned properly"). The shield is VS Code
-// 1.148's, as New Folder is, so the two are drawn alike
+// the middle of its box, so New Folder is level with the gear beside it (Sean, 2026-11-29: "the icons look big on
+// the workspace lines, and the create new.../permission icons do not look aligned properly"). The gear is VS Code
+// 1.148's, as New Folder and the shield (on a copy's row) are, so they are drawn alike
 {
   // where a glyph is drawn in its 16 px box: the points of its path (absolute commands; these glyphs' curves stay
   // inside their control points) seen through the svg's viewBox
@@ -336,7 +342,8 @@ console.log('PAGE OK');
     return { w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
   };
   assert.ok(P.ICONS.shield.includes('M9.23 7.25Q9.23 7.63') && !P.ICONS.shield.includes('M8.246 14.713'), "VS Code 1.148's shield, not the older codicon");
-  for (const name of ['folder', 'new-folder', 'shield']) {
+  assert.ok(P.ICONS.gear.includes('M8 5.97Q7.15 5.97 6.56 6.56'), "VS Code 1.148's gear");
+  for (const name of ['folder', 'new-folder', 'shield', 'gear']) {
     const b = drawn(P.ICONS[name]);
     // the panel's widest icon, the organization's two people, is 13.5 px across
     assert.ok(Math.max(b.w, b.h) <= 13.5, `${name} at most 13.5 px: ${b.w.toFixed(2)} x ${b.h.toFixed(2)}`);
@@ -456,7 +463,7 @@ console.log('PAGE OK');
   const evil = box({ title: 'Delete ~/<i>?', atStake: [{ dir: '/"x', name: '<i>', what: '1 changed' }], name: '<i>' }, { typed: '"><i>' });
   assert.ok(!evil.includes('<i>') && evil.includes('&lt;i&gt;') && evil.includes('title="/&quot;x"') && evil.includes('value="&quot;&gt;&lt;i&gt;"'));
 
-  // under the line it is about: a workspace's line, before its rows; a row of its tree, before what is in it
+  // under the row it is about, before what is in it; a workspace's own box is in the workspace's tab, never under its line
   const items = [{ path: '/h/isec', label: '~/isec', missing: false, deletable: true }, { path: '/w', label: '~/w', missing: false, deletable: true }];
   const id = P.WS + '/h/isec';
   const kids = new Map([[id, [
@@ -465,19 +472,15 @@ console.log('PAGE OK');
   ]], [id + '/d:research', [{ id: id + '/d:research/d:x', label: 'x', hasChildren: false, contextValue: 'ws-file' }]]]);
   const tree = { open: new Set([id, id + '/d:research']), kids, loading: new Set() };
   const at = (where) => P.workspacesHtml(items, null, {}, tree, { box: { ...base, at: where }, typed: '', more: {} });
-  const onWs = at(id), i = onWs.indexOf('class="delbox"');
-  assert.ok(onWs.indexOf('data-path="/h/isec"') < i && i < onWs.indexOf('d:research'), 'under the workspace\'s line, before its rows');
-  assert.ok(onWs.includes('class="delbox" data-token="7" tabindex="-1" style="margin-left: 38px"'), 'under its folder');
+  assert.ok(!at(id).includes('delbox') && !at(P.WS + '/w').includes('delbox'), "a workspace's own: in its tab");
   const onRow = at(id + '/d:research'), j = onRow.indexOf('class="delbox"');
+  assert.ok(onRow.includes('class="delbox" data-token="7" tabindex="-1" style="margin-left: 46px"'));
   assert.ok(onRow.indexOf('d:research') < j && j < onRow.indexOf('d:research/d:x'), 'under its row, before what is in it');
-  assert.ok(onRow.includes('style="margin-left: 46px"'));
   const deep = at(id + '/d:research/d:x'), k = deep.indexOf('class="delbox"');
   assert.ok(deep.indexOf('d:research/d:x') < k && k < deep.indexOf('d:a.txt') && deep.includes('style="margin-left: 54px"'));
-  const other = at(P.WS + '/w');
-  assert.ok(other.indexOf('data-path="/w"') < other.indexOf('class="delbox"') && other.indexOf('class="delbox"') < other.indexOf('Add Workspace…'));
-  assert.ok(!at('w:/nowhere').includes('delbox'), 'its line not shown: not drawn');
+  assert.ok(!at('w:/nowhere/d:x').includes('delbox'), 'its row not shown: not drawn');
   assert.ok(!P.workspacesHtml(items, null, {}, tree).includes('delbox'), 'none open');
-  assert.strictEqual((at(id).match(/class="delbox"/g) || []).length, 1, 'one box');
+  assert.strictEqual((at(id + '/d:research').match(/class="delbox"/g) || []).length, 1, 'one box');
   console.log('DELETE BOX PAGE OK');
 }
 
@@ -562,8 +565,12 @@ console.log('PAGE OK');
     { open: new Set(['w:/ws']), kids: new Map([['w:/ws', [{ id: 'w:/ws/d:k', label: 'k', contextValue: 'ws-file' }, { id: 'w:/ws/d:m', label: 'm', contextValue: 'ws-file' }]]]), loading: new Set(), selected: new Set(['w:/ws/d:k']), many: true });
   assert.strictEqual((wsSel.match(/aria-selected="true"/g) || []).length, 1, 'only the selected row of a workspace tree');
   assert.ok(wsSel.includes('gannetMany'));
-  const html = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'P', selectUri: 'S', nonce: 'n' });
+  const html = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'P', selectUri: 'S', boxUri: 'B', boxCssUri: 'C', nonce: 'n' });
   assert.ok(html.indexOf('src="S"') > 0 && html.indexOf('src="S"') < html.indexOf('src="P"'));
+  // the Delete… box's drawing and look, which a workspace's tab shares: before the page that draws it
+  assert.ok(html.includes('<script nonce="n" src="B">') && html.indexOf('src="B"') < html.indexOf('src="P"'));
+  assert.ok(html.includes('<link rel="stylesheet" href="C">') && html.indexOf('href="C"') < html.indexOf('<style>'), 'the page\'s own rules after it');
+  assert.ok(!html.includes('.delbox {') && !html.includes('.dbtn {'), 'not twice');
   assert.ok(html.includes('<script nonce="n" src="S">') && html.includes('<script nonce="n" src="P">'));
   assert.ok(html.includes('aria-multiselectable="true"'));
   // Rename… (note 101)
@@ -649,7 +656,7 @@ console.log('SELECTED ROWS PAGE OK');
   assert.deepStrictEqual(px('.ws.pick', 'padding-left'), [nameAt], 'what is picked under the name box starts where the name does');
   assert.strictEqual(px('.ws.more', 'padding-left')[0] + px('.desc', 'margin-left')[0], nameAt, 'and how many more there are');
   assert.strictEqual(px('.hint', 'margin')[3], iconAt + 2, 'a hint under the name box, its edge under the folder');
-  assert.strictEqual(px('.delbox', 'margin')[3], iconAt + 2, 'the Delete… box under a workspace\'s folder');
+  // (a workspace's own Delete… box is in its tab now; a row's sets its edge under the row's icon, DELETE BOX PAGE)
   console.log('COMPACT ROWS OK');
 }
 
@@ -775,4 +782,75 @@ console.log('SELECTED ROWS PAGE OK');
   d.ask(); d.ask(); c.timeout();
   assert.strictEqual(draws, 1);
   console.log('GIT COLOURS ONCE A FRAME OK');
+}
+
+// a finger can't hover (Sean, 2026-12-13, on a tablet: "the unpin icon on the workspaces repo in the repos sidebar cannot
+// work on a tablet as they show up only when the mouse is hovered over"): on a screen that can't hover, whatever a hover
+// shows is always there; the selected row shows its buttons, as VS Code's own trees do; and the right-click menu (a long
+// press, where the browser makes it one) has what the buttons do: Remove from List on a workspace's line, a row's pin on
+// its row (Repos note 101)
+{
+  const css = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'x', nonce: 'n' })
+    .match(/<style[^>]*>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  // the rules in order, an @media's with its rules in it
+  const parse = (text) => {
+    const out = [];
+    for (let i = 0; ;) {
+      const open = text.indexOf('{', i);
+      if (open < 0) return out;
+      let depth = 1, j = open + 1;
+      for (; depth && j < text.length; j++) depth += text[j] === '{' ? 1 : text[j] === '}' ? -1 : 0;
+      const head = text.slice(i, open).trim(), body = text.slice(open + 1, j - 1);
+      out.push(head.startsWith('@') ? { at: head, rules: head.startsWith('@media') ? parse(body) : [] } : { sels: head.split(',').map((s) => s.trim()), body });
+      i = j;
+    }
+  };
+  const decls = (body) => Object.fromEntries(body.split(';').map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]).filter(([k, v]) => k && v));
+  const all = parse(css);
+  const top = all.filter((r) => r.sels);
+  const touch = all.findIndex((r) => r.at && /^@media\s*\(hover:\s*none\)$/.test(r.at));
+  assert.ok(touch >= 0, 'an @media (hover: none)');
+  // a hover's colours are only a hover's; anything else it does (shows a button, makes room for one) is what a finger misses
+  const LOOKS = new Set(['background', 'color', 'text-decoration', 'outline', 'border-color', 'cursor']);
+  const shows = top.filter((r) => r.sels.some((s) => s.includes(':hover')) && Object.keys(decls(r.body)).some((p) => !LOOKS.has(p)));
+  assert.deepStrictEqual(shows.flatMap((r) => r.sels.filter((s) => s.includes(':hover'))).sort(),
+    ['.row:hover .acts', '.row:hover .acts ~ .gbadge', '.ws:hover .acts', '.ws:hover .lead .act'], 'what a hover shows');
+  for (const r of shows) {
+    assert.ok(all.indexOf(r) < touch, 'after what it overrides');
+    for (const s of r.sels.filter((x) => x.includes(':hover'))) {
+      const twin = s.replace(/:hover/g, ''), got = all[touch].rules.filter((t) => t.sels.includes(twin)).map((t) => decls(t.body));
+      for (const [p, v] of Object.entries(decls(r.body))) if (!LOOKS.has(p)) assert.ok(got.some((d) => d[p] === v), `${twin} { ${p}: ${v} } where nothing hovers`);
+    }
+  }
+  // the selected row's buttons, and the room its letter or dot makes for them
+  const on = (sel) => top.filter((r) => r.sels.includes(sel)).map((r) => decls(r.body));
+  assert.ok(on('.row.selected .acts').some((d) => d.display === 'inline-flex'), 'the selected row shows its buttons');
+  assert.ok(on('.row.selected .acts ~ .gbadge').some((d) => d['margin-left'] === '0'), 'its letter after them');
+  // a pinned parent (sticky scroll) still shows none, and so its letter or dot stays at the row's end, selected, hovered
+  // or touched: its rule outweighs the ones that make room for the buttons
+  assert.ok(on('#sticky .acts').some((d) => d.display === 'none !important'));
+  assert.ok(on('#sticky .acts ~ .gbadge').some((d) => d['margin-left'] === 'auto'), 'a pinned row\'s letter at its end');
+
+  // a long press: a row with a pin says which, so its menu has that pin; a row with none says nothing
+  const ctxOf = (html) => JSON.parse(unattr(html.match(/data-vscode-context='([^']*)'/)[1]));
+  const row = (id, contextValue) => ctxOf(P.rowHtml({ id, label: 'perch', hasChildren: true, contextValue }, 1, {}));
+  assert.strictEqual(row('o:seanahn/all/r:seanahn/perch', 'repo-remote').gannetPin, 'add', 'in All repos: Add to Recent');
+  assert.strictEqual(row('o:seanahn/r:seanahn/perch', 'repo-local').gannetPin, 'remove', 'in Recent: Remove from Recent');
+  assert.strictEqual(row('o:seanahn/r:seanahn/perch/c:0', 'checkout-local').gannetPin, 'remove', 'a copy row: its repo row\'s place');
+  assert.strictEqual(row('o:seanahn/all/r:seanahn/perch/c:0', 'checkout-local-foreign').gannetPin, 'add');
+  for (const [id, cv] of [['o:seanahn/r:seanahn/perch', 'repo-multi'], ['o:seanahn', 'owner'], ['o:seanahn/all', 'group-all'], ['w:/git/d:src', 'ws-dir']]) {
+    assert.ok(!('gannetPin' in row(id, cv)), cv);
+  }
+  // each row's pin button and its menu agree
+  for (const [id, cv] of [['o:seanahn/all/r:seanahn/perch', 'repo-local'], ['o:seanahn/r:seanahn/perch', 'repo-remote'], ['o:seanahn/r:seanahn/perch/c:0', 'checkout-local']]) {
+    const h = P.rowHtml({ id, label: 'perch', hasChildren: true, contextValue: cv }, 1, {});
+    assert.strictEqual(ctxOf(h).gannetPin, h.includes('data-act="addRecent"') ? 'add' : h.includes('data-act="removeRecent"') ? 'remove' : undefined, id);
+  }
+  // a workspace's line, missing or not, names its directory; Add Workspace… has no menu
+  const lines = P.workspacesHtml([{ path: "/git/it's", label: '/git', missing: false, deletable: true }, { path: '/old', label: '~/old', missing: true }]).split('<div class="ws').slice(1);
+  assert.deepStrictEqual(lines.filter((l) => l.includes('data-path=')).map(ctxOf), [
+    { webviewSection: 'workspace', path: "/git/it's", preventDefaultContextMenuItems: true },
+    { webviewSection: 'workspace', path: '/old', preventDefaultContextMenuItems: true }]);
+  assert.ok(!lines.find((l) => l.startsWith(' add')).includes('data-vscode-context'));
+  console.log('TOUCH BUTTONS OK');
 }

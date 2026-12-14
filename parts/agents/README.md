@@ -186,8 +186,8 @@ With no tab of its own, the Perch view lists the past sessions of the
 workspace folder, Claude's and Codex's together, newest first, under the
 two buttons that start a new tab. Type to search: switching to the view
 puts the focus in the search box. Click a session to open it, or to go
-to the tab already open on it. On hover, the ✎ on a row
-renames the session, open or not. The ⑂ on a Claude row forks it: a
+to the tab already open on it. On hover (always, on a touch screen),
+the ✎ on a row renames the session, open or not. The ⑂ on a Claude row forks it: a
 copy of the whole conversation opens in a new tab,
 named "… (fork)", with the settings of the tab open on the original, and
 the original is left as it is. Codex rows have none: Codex forks only in
@@ -212,7 +212,8 @@ puts the focus in it:
   below), the one that wins first: the tab's own, the company's, then
   Agentic Works' own. Hover for the rule and its word limit. Click to open
   the tab's rule file, to edit, the company file at its `topic` entry, or
-  Agentic Works' question, read-only.
+  Agentic Works' question, read-only. With topics switched off (below), one
+  row says so instead, and opens the setting.
 - **MCP**: the MCP servers of this folder's `.mcp.json`, of your
   `~/.claude.json` (for this folder and everywhere), of enabled plugins,
   and of Codex's `config.toml`, each with what it runs or where it is,
@@ -304,6 +305,11 @@ one wins. A limit is 2 to 12 words; with none, the topic is 2 to 4 words.
 Neither rule can change the answer's form: the same topic, or a new one.
 A rule applies from the next message the topic is asked about, and closing
 the tab removes its rule.
+Topics can be switched off, for someone who names each tab for its subject:
+set `agents.topic.enabled` to false. Then no tab asks for a topic or shows
+one, `Agents: Topic…` isn't offered, and a click has no topic to change. It
+takes effect at once, in open tabs too. Switched on again, each tab shows
+the topic it had, and the next message names one as before.
 A dot on a tab means it is working; a red dot means it is waiting on a
 permission prompt. Middle-click or × closes a tab and stops its agent.
 
@@ -757,7 +763,7 @@ The default mode for new tabs is a setting
 
 Each workspace of the Repos sidebar has five switches for what a Claude tab may do without asking in its folders
 (read, edit, delete, git commit, git push), and each local copy of a repo can override them for itself. They are set
-from the shield on a workspace line in the Repos sidebar, and a copy's in its repo's tab (its Permissions page, opened
+from the gear on a workspace line in the Repos sidebar, and a copy's in its repo's tab (its Permissions page, opened
 from the copy's row or the repo's). Five more are not about a folder and are set
 once for every tab: run shell commands, fetch from the web, read from Jira, Confluence, Teams, …, send, post or change
 there, and start sub-agents. They live in the central **Permissions** tab, opened from the **Permissions** entry in the
@@ -910,7 +916,10 @@ call the hidden command `perch.openItemChat`: it opens the item's one Claude cha
 TL;DR in its box, not sent. A sentence naming the item goes ahead of the new chat's first message, unseen in its
 bubble. A chat open in another window is only named ([note 111](../../docs/notes/111-open-chat.md)). A Teams
 message's own **Ask** passes `fill`, a line naming the message: it goes in the chat's box, on a line of its own after
-a draft, in place of TL;DR in a chat not yet sent, and `filled` in the result says it went in.
+a draft, in place of TL;DR in a chat not yet sent, and `filled` in the result says it went in. A new Claude tab whose
+first turn read an item's copy (a Teams chat's, a ticket's, a page's, a PR's or a commit's) takes the item's name when
+that turn ends, and becomes its chat if the item has none (`itemFromReads`; the parts' `itemChatOfFile` commands say
+what a file is; note 111, *A tab that read an item*).
 
 **Earlier messages.** The arrow keys walk the tab's earlier messages,
 as a shell does: Up from the first line of the box goes back, Down from
@@ -968,8 +977,44 @@ command's output, and output in a session that keeps no session file,
 reach the agent, and you get a warning instead; on Windows nothing is
 installed, so only the tabs are checked. Uninstalling the extension
 removes the hooks. `agents.secretCheck.commands` adds commands to ask
-about. The design and what was built are in
+about.
+
+It looks at what goes out too. Before an MCP tool sends, posts or changes
+something (a Teams message, a Jira comment, an email), it asks you when
+the tool's input looks like it holds a secret, or when the agent has
+read someone else's text earlier in the session: an MCP tool's answer
+(a ticket, a page, a chat, an email), a web page or search, or Agentic
+Works' copies of them under `~/.chirp`, `~/.jay` and
+`~/.cache/agentic-works`. Text like that can tell the agent what to do,
+so the card says where it came from and to allow the send only if you
+asked for it. The switches never answer this card, and an allow rule in
+Claude Code's settings doesn't skip it. Codex tabs don't ask. A run with
+nobody to answer the ask, `claude -p` with no `--permission-prompt-tool`
+or an SDK program with no `canUseTool`, is refused the send. For an
+automation that reads, then comments, turn the check off in that
+folder's settings, or run it with
+`--settings '{"disableAllHooks":true}'`; either turns off the output
+check too. The design and what was built are in
 [note 112](../../docs/notes/112-secret-check-tool-output.md).
+
+Agentic Works' copies hide what the rules find. A copy of an item you
+open (a Teams chat or channel, an email thread, a Jira ticket, a
+Confluence page, a PR's or a commit's page) shows each value as
+`[secret hidden: <rule>, handle <h>]`, the records the sidebars keep
+show `[secret hidden: <rule>]`, and the item's tab shows the real text.
+A copy is deleted when the last tab showing its item closes, in any
+window. To use a hidden value, the agent fetches it in its own command,
+`v="$('<aw-secret>' <h>)" || exit 1`, with the full path the copy's
+header gives for `<aw-secret>`. The window that holds the value asks
+you in a modal that shows the whole command: only **Allow** gives the
+value to that command, and anything else stops the command. While the
+check is on, a value a copy hid is looked for, as it is, in later tool
+output, and an output that holds one is withheld; a short or plain
+value is not looked for. Each window serves its values on a socket in
+`~/.local/share/perch/secret-windows/` that only you can open. On
+Windows a copy shows `[secret hidden: <rule>]`, with no handle: there is
+no `aw-secret` there. The design and what was built are in
+[note 123](../../docs/notes/123-secrets-in-copies.md).
 
 Not included: Codex's microphone. A webview cannot open the microphone;
 Codex does it with a companion extension that records natively. perch could
@@ -1139,6 +1184,18 @@ note: a search pack.
   codebase -- python3 <it>` gives the CLIs the same tool outside Perch.
   There the server starts the search service itself, which indexes the
   folders as they are searched and stops 10 minutes after the last search.
+- **The file list with each message.** With search on, a message of four
+  words or more is searched by meaning as it is sent, and up to five files
+  with line ranges go after it, in a `<codebase_files>` block after the IDE
+  context: the best of the tab's repository. It waits 300 ms at most, and
+  goes without a list when nothing answers by then, when the repository is
+  searched by keywords only, when the tab's folder is in no repository
+  (ranking every repository takes far too long), or for one of Claude
+  Code's own commands. The message's tag says
+  how many files went, and its tooltip names them; Perch's output has a
+  line for each, with the top score or why there was none.
+  `agents.codebaseIndex.fileList` (default on) turns it off
+  ([note 206](docs/notes/206-codebase-search-across-repos.md), step 4).
 - `agents.codebaseIndex.python` names the Python to run it on, if not
   `python3`.
 - `agents.codebaseIndex.threads`, 1 to 8 (default 1), gives the service

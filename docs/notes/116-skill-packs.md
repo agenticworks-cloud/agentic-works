@@ -8,7 +8,10 @@ what was the builder's. [pstack's model sheet](#models) was added afterwards, on
 fifth pack, was designed and built afterwards too, on `works7` (2026-12-07), merged locally into main in `4ccbf3d` and
 included in 1.1.38; the last commit with its plan is `7143ef33`
 (`git show 7143ef33:docs/superpowers/plans/2026-12-07-tstack.md`). A chat's pack [kept by its session](#kept), past
-its tab, was added on `works3` (2026-12-11), merged locally into main in `cb36577d` and included in 1.1.40.
+its tab, was added on `works3` (2026-12-11), merged locally into main in `cb36577d` and included in 1.1.40. The
+installer's read of Codex's plugin list one marketplace at a time, and the log a warning names kept ([What was
+tried](#tried), 12), were added on `skill-packs-hang` (2026-12-12) from local `main` at `ca5fc66`, merged locally into
+main in `58eeb0e0` and included in 1.1.42.
 
 A user picks which **skill pack** a chat works with: tstack, pstack, Superpowers, Trivialpowers, or none (five
 choices, four packs and None). The first default is picked in the walkthrough; each chat keeps its own; a new chat
@@ -190,8 +193,10 @@ As it was before the build:
   then has Trivialpowers alone; Trivialpowers and Superpowers on together would both start `using-superpowers`.
   *(Built: the installer's `skillpacks` step, after Claude Code's; note 102. Claude Code: marketplace added if missing,
   plugin installed if missing, `plugin disable` for the two, `plugin enable` for Trivialpowers if it is listed off.
-  Codex, from the PATH or the ChatGPT extension's own: Trivialpowers' and pstack's plugins; Superpowers is skipped with
-  a line until it has a Codex id. A failure is a warning and the install goes on.)*
+  Codex, from the PATH or the ChatGPT extension's own: Trivialpowers' and pstack's plugins, what is installed read from
+  each one's marketplace alone, never from Codex's whole list, which can download for a minute and more before it
+  answers ([What was tried](#tried), 12); Superpowers is skipped with a line until it has a Codex id. A failure is a
+  warning, the log it names is kept, and the install goes on.)*
   A re-run of the installer turns Superpowers and pstack off again in their own settings, even if the user turned them
   on *(my call)*.
 - **Inside Agentic Works every chat is handed its pack**, always, whatever the agent's own settings say *(Sean)*:
@@ -1025,6 +1030,26 @@ its app server.
     - **Not tried**: a turn with the override; Codex's own hooks. 0.159.0 has SessionStart, SubagentStart and others,
       behind a `hooks` feature.
 
+**Codex's whole list** (2026-12-12: Sean's upgrade to 1.1.40 sat at the step's Codex line until he pressed Ctrl-C):
+
+12. **`codex plugin list --json` downloads Codex's remote plugin catalog before it answers**, for a user signed in to
+    ChatGPT, wherever Codex's copy of it (`$CODEX_HOME/cache/remote_plugin_catalog/<hash>.json`) is missing or over 3
+    hours old. On Sean's machine, with his `~/.codex` (list commands only; his copy moved aside for a run and put back):
+    165 MB, in 87 s with the ChatGPT extension's 0.171.0-alpha.13.2 and 92 s with 0.177.3, the one in Agentic Works'
+    own VS Code. Signed out, it took 1 s.
+    - **`--marketplace <name>`** (`-m`) answers at once from what is on disk, with no download: the same
+      `{"installed": [...], "available": []}`, for that marketplace only; a name not added gives both empty, exit 0.
+      0.159.0, 0.159.3, 0.171.0-alpha.13, 0.171.0-alpha.13.2 and 0.177.3 all have it.
+    - **Codex's source agrees** (rust-v0.177.3): `codex-rs/cli/src/plugin_cmd.rs` fetches the remote catalog for the
+      whole list and for the marketplace `openai-curated-remote`, for no other; `plugin add` from another marketplace
+      reads only what is on disk. The 3 hours are `REMOTE_PLUGIN_CATALOG_DISK_CACHE_TTL`
+      (`core-plugins/src/remote/catalog_cache.rs`).
+    - **What Ctrl-C does there**: the installer's `INT` trap exits 130, so the steps after Skill packs are not run. In
+      Sean's run the log its warning named was deleted too, as it was kept only when a step failed, and the company
+      installer that ran it went on.
+    - **So the installer reads each pack's marketplace alone** ([Installing](#install)), and keeps a log that a line
+      names. Agentic Works' own read of the list is still whole ([Still open](#open)).
+
 <a id="parts"></a>
 
 ## Which part does what
@@ -1326,6 +1351,7 @@ Settled while planning the build (2026-12-07), from the check in [What was tried
 | Two windows and the give-way | A second window can say the line again, in the moment before VS Code passes the cleared pick to it. |
 | An Install's trace from tstack's row | The output's trace says "skill pack tstack" while it installs pstack's plugin. |
 | The rules without pstack | Where the plugin list is not known and pstack's plugin is in fact missing, a tstack chat's process has the rules but no pstack. The line for what loaded then names a stronger setting ([The line for what loaded](#open), above). |
+| Agentic Works' own read of Codex's list | `readInstalled` still reads Codex's whole list, within its 10 s: where Codex's copy of its remote catalog is missing or over 3 hours old, the read is stopped mid-download and fails, so the card's rows lack "not installed" ([tried](#tried), 12). Reading the packs' marketplaces alone, as the installer does, would answer at once, but any marketplace counts ([The packs](#packs)): a pack's plugin from another (Superpowers' own, from OpenAI's) would no longer be seen, so it would not be turned off for a chat on another pack. Not changed. |
 
 <a id="checked"></a>
 

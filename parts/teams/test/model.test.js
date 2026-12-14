@@ -49,7 +49,7 @@ test('mentionsUser', () => {
 
 test('chatRow', () => {
   const chat = Object.assign({ id: 'c1', lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z', 'hey') }, group);
-  assert.deepStrictEqual(M.chatRow(chat, ME, { mention: true, unreadCount: 3 }), { kind: 'chat', id: 'c1', name: 'Ana, Ben, Dana, +2', preview: 'Ben: hey', tooltip: 'Ben Carter: hey', unread: true, unreadCount: 3, mention: true, time: '2026-11-17T11:00:00Z', face: null });
+  assert.deepStrictEqual(M.chatRow(chat, ME, { mention: true, unreadCount: 3 }), { kind: 'chat', id: 'c1', name: 'Ana, Ben, Dana, +2', preview: 'Ben: hey', tooltip: 'Ben Carter: hey', unread: true, unreadCount: 3, mention: true, time: '2026-11-17T11:00:00Z', face: null, faces: [{ id: 'e', name: 'Ana Ruiz' }, { id: 'b', name: 'Ben Carter' }], meeting: false });
 });
 
 test('a chat with no topic keeps one name whatever order Teams lists its members in', () => {
@@ -89,9 +89,48 @@ test('chatTabName: first name for a 1:1, first name and count for a group, the s
   assert.strictEqual(M.chatTabName({ chatType: 'group', members: [me] }, ME), '(you)');
 });
 
-test('chatRow carries the other member as the face of a 1:1, and none for a group', () => {
+test('chatRow carries the other member as the face of a 1:1, and no single face for a group', () => {
   const one = { id: 'c9', chatType: 'oneOnOne', members: [{ userId: ME, displayName: 'Sean Ahn' }, { userId: 'u-ben', displayName: 'Ben Carter' }] };
   assert.strictEqual(M.chatRow(one, ME, {}).face, 'u-ben');
+  assert.strictEqual(M.chatRow(one, ME, {}).faces, null);
   assert.strictEqual(M.chatRow(Object.assign({ id: 'c8' }, group), ME, {}).face, null);
   assert.strictEqual(M.chatRow({ id: 'c7', chatType: 'oneOnOne', members: [{ userId: ME, displayName: 'Sean Ahn' }] }, ME, {}).face, null, 'a chat with yourself');
+});
+
+test('a group chat shows two of the others, in the order its name lists them', () => {
+  const r = M.chatRow(Object.assign({ id: 'c8' }, group), ME, {});
+  assert.deepStrictEqual(r.faces, [{ id: 'e', name: 'Ana Ruiz' }, { id: 'b', name: 'Ben Carter' }]);
+  assert.strictEqual(r.meeting, false);
+  const named = M.chatRow({ id: 'c6', chatType: 'group', topic: 'Acme Team Chat', members: [mem(ME, 'Sean Ahn'), mem('t', 'Kim Lee'), mem('a', 'Ana Silva')] }, ME, {});
+  assert.deepStrictEqual(named.faces, [{ id: 'a', name: 'Ana Silva' }, { id: 't', name: 'Kim Lee' }], 'a topic does not change who is shown');
+});
+
+test('a group chat with one other member shows that one photo, as a 1:1 does', () => {
+  const r = M.chatRow({ id: 'c5', chatType: 'group', members: [mem(ME, 'Sean Ahn'), mem('k', 'Kai Mori')] }, ME, {});
+  assert.strictEqual(r.face, 'k');
+  assert.strictEqual(r.faces, null);
+});
+
+test('a meeting chat shows the calendar, not its members', () => {
+  const r = M.chatRow({ id: 'c4', chatType: 'meeting', topic: 'Acme Stand Up', members: group.members }, ME, {});
+  assert.strictEqual(r.meeting, true);
+  assert.strictEqual(r.face, null);
+  assert.strictEqual(r.faces, null);
+});
+
+test('members without a user id are never shown', () => {
+  const r = M.chatRow({ id: 'c10', chatType: 'group', members: [mem(ME, 'Sean Ahn'), mem(null, 'Abe Guest'), mem('b', 'Ben Carter'), mem('d', 'Dana White')] }, ME, {});
+  assert.deepStrictEqual(r.faces, [{ id: 'b', name: 'Ben Carter' }, { id: 'd', name: 'Dana White' }]);
+});
+
+test('the preview and the tooltip show the hidden form', () => {
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const { hideText } = require('../src/secretHide');
+  const hide = (t) => hideText(t, { exceptions: { ignore: [], allowed: [] } });
+  const body = 'z'.repeat(70) + ' ' + K + ' tail';
+  const chat = Object.assign({ id: 'c1', lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z', body) }, group);
+  const r = M.chatRow(chat, ME, { hide });
+  assert.ok(!r.preview.includes('AKIA') && !r.tooltip.includes('AKIA'));
+  assert.ok(r.tooltip.includes('[secret ' + 'hidden: AWS access key]'));
+  assert.ok(M.chatRow(chat, ME, {}).tooltip.includes(K), 'with no hide, as it was');
 });

@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.41",
+  "version": "1.1.42",
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
     "vscode": "^1.94.0"
@@ -709,6 +709,10 @@
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
         },
         {
+          "command": "perch.setTopic",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (config.agents.topic.enabled)"
+        },
+        {
           "command": "perch.notePrMerged",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
         },
@@ -802,10 +806,6 @@
         },
         {
           "command": "perch.renameTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
-        },
-        {
-          "command": "perch.setTopic",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
         },
         {
@@ -1205,7 +1205,7 @@
         },
         {
           "command": "perch.setTopic",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && config.agents.topic.enabled)",
           "group": "1_new@4"
         },
         {
@@ -1367,7 +1367,7 @@
         },
         {
           "command": "perch.setTopic",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && config.agents.topic.enabled)",
           "group": "1_new@3"
         },
         {
@@ -1446,6 +1446,21 @@
           "command": "gannet.pushAs",
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /-local-foreign$/)",
           "group": "1_checkout@5"
+        },
+        {
+          "command": "gannet.addToRecent",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'add')",
+          "group": "1_recent@1"
+        },
+        {
+          "command": "gannet.removeFromRecent",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'remove')",
+          "group": "1_recent@1"
+        },
+        {
+          "command": "gannet.removeWorkspace",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'workspace')",
+          "group": "1_list@1"
         },
         {
           "command": "gannet.openOnGitHub",
@@ -1770,6 +1785,11 @@
             "default": true,
             "description": "New tabs attach the active file and, if there is one, the selection to each message, as the vendors' own panels do. Each tab can turn it on or off; the choice is kept with the tab."
           },
+          "agents.topic.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Name each tab's topic, the few words on its working line, with a small model in the background. Off, no tab names or shows one, and Topic… isn't offered; on again, each tab shows the topic it had."
+          },
           "agents.secretCheck.enabled": {
             "type": "boolean",
             "default": true,
@@ -1799,6 +1819,11 @@
             "default": false,
             "markdownDescription": "Codebase search for Claude and Codex tabs on this machine: every repository in the Repos sidebar's workspaces, and the window's folders. Only the value in your user settings counts; a workspace or a copy is turned off from the Repos part's tabs or a tab's footer.",
             "scope": "resource"
+          },
+          "agents.codebaseIndex.fileList": {
+            "type": "boolean",
+            "default": true,
+            "description": "With each message of four words or more, add up to five files that codebase search finds for it by meaning, as paths with line ranges after the message. Only while codebase search is on."
           },
           "agents.codebaseIndex.python": {
             "type": "string",

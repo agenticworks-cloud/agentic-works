@@ -87,7 +87,7 @@ class FakeAgent {
     const n = images.length ? { images: images.length } : {};
     if (shown) { this.shownAs = this.shownAs || []; this.shownAs.push(shown); t = Object.assign(new String(t), { shown }); }
     if (this.running) { const qid = 'fq-' + (++fakeQueued); this.emit(Object.assign({ kind: 'user', text: t, queued: true, qid }, n)); this.waiting.push(t); this.waitingIds.push(qid); return; }   // only Claude is ever sent a message mid-turn
-    this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: false }, n, t.shown && t.shown.tag ? { tag: t.shown.tag } : {}));
+    this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: false }, n, t.shown && t.shown.tag ? { tag: t.shown.tag } : {}, t.shown && t.shown.files ? { files: t.shown.files } : {}));
     this.begin(String(t));
   }
   begin(t) {
@@ -195,6 +195,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     removeScope(id) { ibox.scopes.push([id, null]); }
     isInstalled() { return !!ibox.installed; }
     mcpServer(here) { return { command: ibox.installed ? '/home/u/.local/share/perch/codeindex/venv/bin/python' : this.python, args: ['/ext/fennets.perch/codeindex/server.py'], env: Object.assign({ CODEINDEX_MODELS: '/home/u/.local/share/perch/codeindex/models' }, typeof here === 'string' ? { CODEINDEX_HERE: here } : {}) }; }
+    async files(here, query) { const f = ibox.files; return typeof f === 'function' ? f(here, query) : f === undefined ? null : f; }
     async check(roots) { (ibox.checks = ibox.checks || []).push(roots); return ibox.checkAnswer === undefined ? null : ibox.checkAnswer; }
     progress() { return ibox.progress || null; }
     paused() { return !!ibox.userPaused; }

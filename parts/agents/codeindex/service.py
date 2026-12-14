@@ -471,11 +471,21 @@ class Service:
             self._why = self._why or 'asked'
             self._stopping = True       # serve() stops; this answer is sent first, as _stop() waits for it
             return {'ok': True}
-        if op not in ('search', 'status', 'check'):
+        if op not in ('search', 'status', 'check', 'files'):
             return {'error': 'no such op: %r' % (op,)}
-        here = req.get('here') if op in ('search', 'status') else None
+        here = req.get('here') if op in ('search', 'status', 'files') else None
         if here is not None and not (isinstance(here, str) and os.path.isabs(here)):
             return {'error': 'here: an absolute folder'}
+        if op == 'files':               # the file list with a message (note 206, step 4): no roots, no check
+            if here is None:
+                return {'error': 'here: an absolute folder'}
+            if self.world is None:
+                return {'files': [], 'why': 'no world'}
+            try:
+                return self.files_across(here, str(req.get('query') or ''), req.get('k'))
+            except Exception as e:
+                _log('a files', e)
+                return {'files': [], 'why': 'failed'}
         roots = req.get('roots')
         if here is not None and roots is None and self.world is not None:
             roots = [here]              # a request with `here` answers from the world, and needs no roots
@@ -564,6 +574,11 @@ class Service:
         return across.search_across(here, query, k, repo, self.world, self._index, self._ready,
                                     'by keywords; search by meaning is still being built' if self.embedder.available()
                                     else 'by keywords; search by meaning is not installed')
+
+    def files_across(self, here, query, k=None):
+        """The file list with a message for a tab in `here` (across.files_across), from the last World a poll made."""
+        import across
+        return across.files_across(here, query, k, self.world, self._index)
 
     def status_across(self, here):
         """codebase_status's answer for a tab in `here`: its own line, then every repository's state

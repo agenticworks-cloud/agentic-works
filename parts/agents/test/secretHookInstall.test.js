@@ -24,8 +24,9 @@ assert.ok(paths({}).dir.startsWith(os.homedir()), 'home is os.homedir() without 
 assert.strictEqual(entryCommand('/opt/vs code/node', '/h/.local/share/perch/secret-check'),
   "[ -x '/opt/vs code/node' ] && [ -f '/h/.local/share/perch/secret-check/secretHook.js' ] || exit 0; exec env ELECTRON_RUN_AS_NODE=1 '/opt/vs code/node' '/h/.local/share/perch/secret-check/secretHook.js'");
 const hook = (node) => ({ type: 'command', command: entryCommand(node, dir), timeout: 10 });
+const ASKS = '^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$';   // the tools that may ask (Sends: the MCP tools too)
 assert.deepStrictEqual(entries('/n1', dir), {
-  PreToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [hook('/n1')] }],
+  PreToolUse: [{ matcher: ASKS, hooks: [hook('/n1')] }],
   PostToolUse: [{ matcher: '*', hooks: [hook('/n1')] }],
   PostToolUseFailure: [{ matcher: '*', hooks: [hook('/n1')] }],
 });
@@ -35,10 +36,16 @@ fs.writeFileSync(file, JSON.stringify({ model: 'opus', hooks: { PreToolUse: [{ m
 assert.deepStrictEqual(installEntries({ file, node: '/n1', dir }), { ok: true, changed: true });
 let s = read();
 assert.strictEqual(s.model, 'opus'); assert.strictEqual(s.hooks.PreToolUse[0].hooks[0].command, 'mine.sh', 'the user\'s, first and untouched');
-assert.deepStrictEqual(s.hooks.PreToolUse[1], { matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [hook('/n1')] });
+assert.deepStrictEqual(s.hooks.PreToolUse[1], { matcher: ASKS, hooks: [hook('/n1')] });
 assert.deepStrictEqual(s.hooks.PostToolUse, [{ matcher: '*', hooks: [hook('/n1')] }]);
 assert.deepStrictEqual(s.hooks.PostToolUseFailure, [{ matcher: '*', hooks: [hook('/n1')] }]);
 assert.deepStrictEqual(installEntries({ file, node: '/n1', dir }), { ok: true, changed: false }, 'twice: nothing to do');
+// an entry an earlier build wrote, before the MCP tools asked (Sends): rewritten at the next start, in its place among ours
+{
+  const before = read(); before.hooks.PreToolUse[1].matcher = 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit'; fs.writeFileSync(file, JSON.stringify(before));
+  assert.deepStrictEqual(installEntries({ file, node: '/n1', dir }), { ok: true, changed: true });
+  assert.deepStrictEqual(read().hooks.PreToolUse.map((g) => g.matcher), ['Bash', ASKS], 'the user\'s, then ours, once');
+}
 installEntries({ file, node: '/n2', dir }); s = read();
 assert.strictEqual(s.hooks.PreToolUse.length, 2, 'a moved node: still one set'); assert.deepStrictEqual(s.hooks.PreToolUse[1].hooks, [hook('/n2')]);
 const refused = (r) => [r.ok, r.reason, typeof r.error];
@@ -153,13 +160,14 @@ assert.ok(!fs.existsSync(dir), 'the folder goes even then');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// installProgram: the three files, the program last, so a copy cut short never has a new program without the files it
+// installProgram: the four files, the program last, so a copy cut short never has a new program without the files it
 // needs; a file that is the same already is not written again. The copy answers a harmless PreToolUse with nothing.
 const srcDir = path.join(__dirname, '..', 'src');
 const renamed = [], rename0 = fs.renameSync;
 const install = () => { renamed.length = 0; fs.renameSync = (from, to) => { renamed.push(path.basename(to)); return rename0(from, to); }; try { installProgram({ dir, srcDir }); } finally { fs.renameSync = rename0; } };
 install();
-assert.deepStrictEqual(renamed, ['secretCheck.js', 'toolSecrets.js', 'secretHook.js'], 'the program last');
+assert.deepStrictEqual(renamed, ['secretCheck.js', 'toolSecrets.js', 'secretWindows.js', 'secretHook.js'], 'the program last');
+assert.ok(FILES.includes('secretWindows.js') && fs.existsSync(path.join(dir, 'secretWindows.js')), 'secretWindows.js beside secretHook.js');
 assert.deepStrictEqual(FILES.filter((f) => fs.existsSync(path.join(dir, f))), FILES);
 assert.deepStrictEqual(fs.readdirSync(dir).sort(), [...FILES].sort(), 'no temp files left');
 install();

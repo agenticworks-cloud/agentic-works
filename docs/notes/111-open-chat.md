@@ -212,6 +212,33 @@ Shortened: at most 24 characters, cut at a word and ended with `…` *(my call)*
 longer name (`Ana, Kenji, Tessa`); the short form is for the chat tab only. The name is not how the chat is found
 again (the record is), so a later rename of the tab by hand is kept.
 
+<a id="a-tab-that-read-an-item"></a>
+
+## A tab that read an item
+
+Sean opened a new Claude tab, asked "is there any ask to me?" about a Teams chat, and the tab took Claude Code's own
+title for the session, "Requests directed at me in Teams": "shouldn't the name of the tab be decided based on the team
+chat rule?" Asked "suggest?", he said "yes" to this (2026-12-13):
+
+- It is decided by what the **first turn read**: the files the main conversation reads with Read (a sub-agent's reads
+  are not counted), when they are an item's copy: a `.teams` file under `~/.chirp`, a `.jira` or `.confluence` file
+  under `~/.jay`, a repo page's `.md` under `~/.cache/agentic-works/repo-pages` (a PR's or a commit's). The IDE
+  context alone decides nothing: the item is what the chat read, not what was in front *(my call)*.
+- If it read several, the file in IDE context wins if it was one of them; else the first one read.
+- Only the first turn counts, and only a Claude tab's, a new one: a tab already named (by Open chat, by Sean, or
+  restored with a session) is never renamed. A turn that failed counts for nothing, and the next does not try again
+  *(my calls)*.
+- When that turn ends, the tab takes the item's name from the table above, unless Sean named the tab while it ran.
+- If the item has no chat yet, the tab **becomes its chat**: its record is written, and Ask on the item opens this tab
+  from then on. If it has one (a record, or for a PR the chat that made it, or another window making one now), the tab
+  takes the name only, and Ask still opens the older chat.
+- Email has no Open chat, so an email's copy names nothing.
+
+How the Agents part knows what a file is *(my call)*: each part answers for its own files, through a command hidden
+from the palette (`chirp.itemChatOfFile`, `jay.itemChatOfFile`, `gannet.itemChatOfFile`), which reads the head of the
+copy and returns the same spec its Ask would send `perch.openItemChat`, or nothing for a file that is not its own. The
+Agents part asks all three of each file, in the order above, and takes the first answer.
+
 <a id="the-prompt"></a>
 
 ## The sentence naming the item
@@ -465,6 +492,18 @@ words the line with the mirror's `stamp` and `sender`, and `openChat.ask` runs t
 `askMessage` finds the message in the tab's copy (`locate`) and, with no `filled`, writes the clipboard and posts a
 `notice`. The page's `reactBar` draws the button, `showChat` shows and hides it with the footer, and `note` shows the
 notice.
+
+### A tab that read an item (2026-12-13)
+
+Built on works7, from local main at `05cb3952`; merged locally into main in `5d588f2f` (2026-12-13) and included
+in 1.1.42. In the Agents part, `send` starts a new Claude tab's `itemScan` (the reads, and `ideContext`'s new `file`,
+the file in front); `post` adds each main-conversation Read to it; the turn's `result` ends it (`false`, for good) and,
+if the turn went well, runs `itemFromReads`, which asks the parts, names the tab (`setTitle`) and, for an item with no
+chat, takes a claim, writes the record and lets the claim go. The parts' readers: `specOfFile` in
+`parts/teams/src/openChat.js` (the mirror's head: `# Teams chat:` with `# chat id:` and `# members:`, or
+`# Teams channel:` with `# team id:` and `# channel id:`) and in `parts/jira/src/openChat.js`
+(`# Jira <type> KEY: summary`, or `# Confluence page ID: title` and its `Space:` line), and `specOfPageFile` in
+`parts/repos/src/pageFiles.js` (`# Commit` with its `- Hash:`, or `# PR #n in owner/repo: title`).
 
 ### Known limits
 

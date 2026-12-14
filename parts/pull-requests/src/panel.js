@@ -6,12 +6,13 @@ const { originLines } = require('./origin');
 const { prChatSpec } = require('./handoff');
 
 class PanelProvider {
-  constructor({ vscode, extensionUri, tracker, handoff, merger, origins = null }) {
+  constructor({ vscode, extensionUri, tracker, handoff, merger, origins = null, hide = (t) => t }) {
     this.vscode = vscode;
     this.extensionUri = extensionUri;
     this.tracker = tracker;
     this.handoff = handoff;
     this.merger = merger;
+    this.hide = hide;   // the PR's title as the chat's first sentence has it (note 123)
     this.origins = origins;   // this machine's chat per PR, looked up in the background (design 101, "Where a PR was made")
     this.view = null;
     this.connections = false;   // the root has the Connections page, so the note may link to it
@@ -124,7 +125,7 @@ class PanelProvider {
   async openChat(pr) {
     const origin = pr.origin || (this.origins && this.origins.get(pr.url)) || null;
     const r = this.handoff.openItemChat
-      ? await this.handoff.openItemChat(prChatSpec({ repo: pr.repo, number: pr.number, title: pr.title, url: pr.url, origin }))
+      ? await this.handoff.openItemChat(prChatSpec({ repo: pr.repo, number: pr.number, title: pr.title, url: pr.url, origin, hide: this.hide }))
       : { result: 'none' };
     if (!r || r.result === 'none') { this.open(pr.url); return; }
     // as the footers in the other parts word it

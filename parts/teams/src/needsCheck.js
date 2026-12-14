@@ -11,9 +11,10 @@ const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, cle
  * @param o.channelsOn   () → whether channels are on, asked at each render
  * @param o.channelName  (teamId, channelId) → "Team › Channel" from the teams list, or null
  * @param o.onView       told { rows, count, mentionsOnly, checked, badge } at each render
+ * @param o.hideSecrets (text) → the text with its secrets hidden: every text and name a record keeps goes through it
  * @param o.log          told what a write to the folder, or any other step of Needs you, threw
  */
-function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log }) {
+function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log, hideSecrets = (t) => t }) {
   let shown = null;        // the account whose rows show; null while none do (signed out, or not known yet)
   let pollOver = false;    // this window's first chat poll is over
 
@@ -74,7 +75,7 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
       safely(() => {
         const stored = store.get('chat:' + chat.id);
         const p = chat.lastMessagePreview;
-        if ((stored || (p && Date.parse(p.createdDateTime) >= since)) && alive()) write(() => store.put(listFacts(chat, meId, since)));
+        if ((stored || (p && Date.parse(p.createdDateTime) >= since)) && alive()) write(() => store.put(listFacts(chat, meId, since, hideSecrets)));
         if (needsRead(chat, stored, since)) toRead.push(chat);
       });
     }
@@ -86,14 +87,14 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
     safely(() => {
       const since = store.since();
       if (since === null) return;   // a folder whose look-back hasn't started: nothing would limit what counts
-      const facts = listFacts(chat, meId, since);
+      const facts = listFacts(chat, meId, since, hideSecrets);
       if (facts.hidden || !alive()) return;
       // a deleted last message is gone also when the messages read leave it out, so the row takes the next older
       // message that counts, or goes
       const p = chat.lastMessagePreview;
       if (p && isDeleted(p)) facts.gone = [p.id];
       // fact by fact, as the folder merges them, so a fact the list has and the messages lack is kept
-      write(() => store.put(merge(facts, messageFacts(messages, meId, since))));
+      write(() => store.put(merge(facts, messageFacts(messages, meId, since, hideSecrets))));
     });
   }
 
@@ -112,9 +113,9 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
       const since = store.since();
       if (since === null || !fromPerson(message) || message.from.user.id === meId) return;
       if (!(Date.parse(message.createdDateTime) >= since) || !alive()) return;
-      const record = { key: channelKey(teamId, channelId), kind: 'channel', id: channelId, teamId, mention: factOf(message, { postId: replyToId || message.id }) };
+      const record = { key: channelKey(teamId, channelId), kind: 'channel', id: channelId, teamId, mention: factOf(message, { postId: replyToId || message.id }, hideSecrets) };
       const name = channelName(teamId, channelId);
-      if (name) record.name = name;
+      if (name) record.name = hideSecrets(name);
       write(() => store.put(record));
     });
   }

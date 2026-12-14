@@ -35,9 +35,10 @@ body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family
 .reply .reply-status.error { color: var(--vscode-errorForeground); }
 
 .reply [hidden], .reply .no-reply[hidden], .reply .reply-form[hidden] { display: none; }
-/* Ask: a message's at its top right, on hover or focus; the footer's under the reply box */
+/* Ask: a message's at its top right, on hover or focus, or once a finger has tapped the message (.tapped, note 101);
+   the footer's under the reply box */
 .msg > button.ask { position: absolute; top: 4px; right: 6px; display: none; font: inherit; font-size: 11px; padding: 0 6px; border: 1px solid var(--vscode-widget-border, transparent); border-radius: 3px; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); color: var(--vscode-textLink-foreground); cursor: pointer; }
-.msg:hover > button.ask, .msg:focus-within > button.ask { display: block; }
+.msg:hover > button.ask, .msg:focus-within > button.ask, .msg.tapped > button.ask { display: block; }
 .msg > button.ask:hover, .msg > button.ask:focus-visible { background: var(--vscode-toolbar-hoverBackground); outline: none; }
 .msg > button.ask[hidden] { display: none; }
 .msg .notice { font-size: 11px; color: var(--vscode-descriptionForeground); margin-top: 4px; }

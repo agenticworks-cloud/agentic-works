@@ -79,12 +79,12 @@ async function restored(s, id = '1001') {
 const told = () => ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
 const bump = (s, o = {}) => s.map.set('1001', pg({ version: { number: 13, authorId: 'acc-bo', createdAt: '2026-11-03T10:00:00.000Z' }, ...o }));
 
-test('open creates one panel titled with the page, renders it and writes the agent file', async () => {
+test('open creates one panel labelled Confluence, renders it and writes the agent file', async () => {
   const s = setup();
   const panel = await opened(s);
   assert.strictEqual(panel.viewType, VIEW_TYPE);
   assert.strictEqual(VIEW_TYPE, 'jay.page');
-  assert.strictEqual(panel.title, 'Demo Home');
+  assert.strictEqual(panel.title, 'Confluence', 'one page tab, so its label names the kind; the page shows its title');
   assert.strictEqual(panel.options.retainContextWhenHidden, true);
   assert.match(panel.webview.html, /script-src 'nonce-/);
   assert.match(panel.webview.html, /page\.js/);
@@ -151,7 +151,7 @@ test('the 30 s refresh: unchanged posts nothing, new while editing posts stale, 
   await s.pages.refreshVisible();
   assert.strictEqual(posted(panel, 'render').length, 2);
   assert.strictEqual(posted(panel, 'render')[1].page.title, 'Renamed');
-  assert.strictEqual(panel.title, 'Renamed');
+  assert.strictEqual(panel.title, 'Confluence', 'a renamed page keeps the kind label');
   assert.match(fs.readFileSync(s.file, 'utf8'), /Renamed/);
 });
 
@@ -348,8 +348,10 @@ test('a tab waiting for sign-in loads on resumeWaiting; the serializer restores 
   assert.ok(panel.disposed);
   const restored = vscode.window.createWebviewPanel('jay.page', 'Demo Home', 1, {});
   await ui.serializer.deserializeWebviewPanel(restored, { pageId: '1001' });
+  assert.strictEqual(restored.title, 'Confluence', 'a tab kept from before, labelled with its title, takes the kind label');
   restored.webview._receive({ type: 'ready' }); await settle();
   assert.strictEqual(posted(restored, 'render').length, 1);
+  assert.strictEqual(restored.title, 'Confluence', 'and keeps it once the page loads');
   const bad = vscode.window.createWebviewPanel('jay.page', 'x', 1, {});
   await ui.serializer.deserializeWebviewPanel(bad, { pageId: 'x/../1' });
   assert.ok(bad.disposed);

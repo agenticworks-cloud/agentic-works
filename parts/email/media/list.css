@@ -34,6 +34,9 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .row .preview { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
 .row .clear { flex: none; visibility: hidden; padding: 0 4px; color: var(--vscode-descriptionForeground); }
 .row:hover .clear, .row:focus-within .clear { visibility: visible; }
+/* a finger can't hover (Sean, 2026-12-13, on a tablet), and the tap that focuses a row opens its thread, which takes the
+   focus: on a screen that can't hover, Clear is always there */
+@media (hover: none) { .row .clear { visibility: visible; } }
 .foot { padding: 6px 12px; }
 .more { color: var(--vscode-textLink-foreground); }
 /* the move off an emptied Needs you: the Inbox list fades in once so he notices the switch (Sean, 2026-12-11) */

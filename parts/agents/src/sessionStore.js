@@ -73,9 +73,11 @@ async function claudeWhere(api, id, dir) {
 }
 
 /** What a tab sent, without the blocks it adds after the message: the files added to it (note 114), the IDE context, the skill pack told (note 116). */
-const withoutIde = (v) => String(v === undefined || v === null ? '' : v).split(/<ide_context>|<attached_files>|<skill_pack>/)[0].trim();
+const withoutIde = (v) => String(v === undefined || v === null ? '' : v).split(/<ide_context>|<attached_files>|<codebase_files>|<skill_pack>/)[0].trim();
 /** A message without the skill pack telling a tab adds after everything else it sends (note 116): never the user's words. */
 const withoutPack = (v) => String(v).replace(/\s*<skill_pack>[\s\S]*?<\/skill_pack>\s*$/, '');
+// the file list a tab adds after a message (note 206, step 4): a past message is shown without it
+const withoutList = (v) => String(v).replace(/\n\n<codebase_files>\n[\s\S]*?\n<\/codebase_files>/g, '');
 /**
  * A Claude session's title from what the Agent SDK says of it (`summary`: the name, else the title Claude Code gives a
  * session itself, else the first prompt), and whether it is a name the user gave. A name holding the context block a tab
@@ -168,7 +170,7 @@ function parseRolloutHead(text) {
     } else if (o.type === 'response_item' && p.type === 'message' && p.role === 'user' && Array.isArray(p.content)) {
       const said = p.content.filter((c) => c && c.type === 'input_text' && typeof c.text === 'string').map((c) => c.text).join(' ').trim();
       if (!said || said.startsWith('<')) continue;
-      first = said.split(/\n<ide_context>|\n<attached_files>|\n<skill_pack>/)[0].trim();     // what Perch attaches is not part of the message
+      first = said.split(/\n<ide_context>|\n<attached_files>|\n<codebase_files>|\n<skill_pack>/)[0].trim();     // what Perch attaches is not part of the message
       break;
     }
   }
@@ -222,7 +224,7 @@ function claudeSaid(text) {
  */
 function splitIde(raw) {
   // the files added to the message (note 114) come first, in a block of their own: their names lead the tag
-  const { text: said, names } = splitAttached(withoutPack(raw || '')), files = filesTag(names, 0);
+  const { text: said, names } = splitAttached(withoutList(withoutPack(raw || ''))), files = filesTag(names, 0);
   const at = said.indexOf('\n<ide_context>');
   if (at < 0) return Object.assign({ text: said.trim() }, files ? { tag: files } : {});
   const block = said.slice(at);

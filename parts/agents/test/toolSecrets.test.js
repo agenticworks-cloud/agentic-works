@@ -8,6 +8,7 @@ const { sha256Hex } = require('../src/secretCheck');
 const j = (...p) => p.join('');
 
 const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
+const PHH = (n, h) => '[secret ' + 'hidden: ' + n + ', handle ' + h + ']';
 const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), A2 = j('ASIA', 'Y34FZKBOKMUTVV7A'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
 const on = { enabled: true, ignore: [], commands: [], allowed: [] }, w = (o) => Object.assign({}, on, o);
 const ask = (cmd, cfg = on) => T.askFor('Bash', { command: cmd }, cfg);
@@ -42,6 +43,11 @@ assert.strictEqual(T.askFor('MultiEdit', { file_path: 'x', edits: [{ old_string:
 assert.strictEqual(T.askFor('NotebookEdit', { notebook_path: 'n', new_source: PH('GitHub token') }, on).decision, 'deny');
 assert.strictEqual(T.askFor('Bash', { command: "cat > f <<'EOF'\n" + PH('GitHub token') + '\nEOF' }, on).decision, 'deny');
 assert.strictEqual(T.askFor('Write', { file_path: 'x', content: 'docs: ' + PH('…') }, on), null);
+// the handle form is refused as the short one is
+assert.deepStrictEqual(T.askFor('Write', { file_path: 'x', content: 'k = ' + PHH('AWS access key', 'k7q2xm') }, on), { decision: 'deny', reason: deny });
+assert.strictEqual(T.askFor('Bash', { command: "cat > f <<'EOF'\n" + PHH('GitHub token', 'abcdef') + '\nEOF' }, on).decision, 'deny');
+assert.ok(T.PLACEHOLDER_RE.test(PHH('AWS access key', 'k7q2xm')));
+assert.ok(!T.PLACEHOLDER_RE.test(PHH('AWS access key', 'K7Q2XM')), 'a handle is lower case');
 assert.strictEqual(ask('gcloud secrets versions access latest --secret X', w({ enabled: false })), null, 'off: nothing');
 
 const bash = (out, err = '') => ({ stdout: out, stderr: err, interrupted: false, isImage: false });
@@ -254,5 +260,144 @@ assert.deepStrictEqual(['abce', 'abcx', `key ${AKIA}.`, AKIA.slice(1), ''].map(h
 assert.deepStrictEqual([T.holdsAnyOf([])('abc'), T.holdsAnyOf([''])('abc')], [false, false]);
 // a key with a character no media subtype has (a file name with _) is checked, not taken for a binary type
 assert.strictEqual(T.checkOutput('mcp__acme__files', { 'model/my_settings.py': "DB_PASSWORD = '" + "acme-pw-2026'" }, on).kind, 'withhold');
+
+// ---- sends (note 112, Sends): an MCP tool that changes something asks when its input holds a secret, or when the
+// session has read someone else's text
+// note 108's split of MCP tools by the words of their names, which permissions.js takes from here
+for (const [tool, kind] of [
+  ['mcp__jira__jira_get_issue', 'read'], ['mcp__jira__confluence_get_page', 'read'], ['mcp__ms365__list-chat-messages', 'read'],
+  ['mcp__ms365__read-email', 'read'], ['mcp__ms365__read-email-attachment', 'read'], ['mcp__claude_ai_Gmail__search_threads', 'read'],
+  ['mcp__ms365__send-chat-message', 'change'], ['mcp__jira__jira_add_comment', 'change'], ['mcp__ms365__respond-email', 'change'],
+  ['mcp__claude_ai_Gmail__send_message', 'change'], ['mcp__x__get_or_create_user', 'change'], ['mcp__x__query', 'change'],
+  ['mcp__ms365__download-drive-file', 'change'], ['mcp__codebase__codebase_search', null], ['Bash', null], ['WebFetch', null], ['mcp__', null],
+  // a camelCase name's words are its humps: getDiagnostics reads, get_createUser changes; a server's name is dropped first
+  ['mcp__ide__getDiagnostics', 'read'], ['mcp__ide__executeCode', 'change'], ['mcp__x__listIssues', 'read'], ['mcp__x__getURL', 'read'],
+  ['mcp__x__getOrCreateUser', 'change'], ['mcp__x__findAndReplace', 'change'], ['mcp__x__get_createUser', 'change'],
+  ['mcp__myServer__myServer_get_x', 'read'], ['mcp__x__XMLGetter', 'change'],
+  // an acronym ends before the hump of the word after it: XMLUpdate is xml and update
+  ['mcp__x__getXMLUpdate', 'change'], ['mcp__x__getPRMerge', 'change'], ['mcp__x__fetchAPIDelete', 'change'], ['mcp__x__getHTTPResponse', 'read']])
+  assert.strictEqual(T.mcpKind(tool), kind, tool);
+
+// where someone else's text came in: any MCP answer but the codebase search's, the web, a Read or Grep of the copies
+const at = { home: '/home/u', cwd: '/home/u/work' };
+assert.strictEqual(T.outsideSource('mcp__jira__jira_get_issue', { issue_key: 'P-1' }, at), 'jira: jira_get_issue');
+assert.strictEqual(T.outsideSource('mcp__jira__jira_update_issue', { issue_key: 'P-1' }, at), 'jira: jira_update_issue', 'a change\'s answer too');
+assert.strictEqual(T.outsideSource('mcp__codebase__codebase_search', { query: 'q' }, at), null, 'the repositories, as Read of them');
+assert.strictEqual(T.outsideSource('mcp__ide__getDiagnostics', {}, at), null, 'the editor\'s own diagnostics');
+assert.strictEqual(T.outsideSource('mcp__ide__executeCode', { code: 'x' }, at), null, 'nor its kernel\'s output, as a command\'s');
+// an MCP server's resource, by the server: not the codebase search's or the editor's
+assert.strictEqual(T.outsideSource('ReadMcpResourceTool', { server: 'docs', uri: 'docs://a' }, at), 'ReadMcpResourceTool docs');
+assert.strictEqual(T.outsideSource('ReadMcpResourceTool', { uri: 'docs://a' }, at), 'ReadMcpResourceTool');
+assert.strictEqual(T.outsideSource('ReadMcpResourceTool', { server: 'codebase', uri: 'c://a' }, at), null);
+assert.strictEqual(T.outsideSource('ReadMcpResourceTool', { server: 'ide', uri: 'i://a' }, at), null);
+assert.strictEqual(T.outsideSource('ListMcpResourcesTool', { server: 'docs' }, at), null, 'names only');
+assert.strictEqual(T.outsideSource('WebFetch', { url: 'https://docs.example.com/a?b=c', prompt: 'p' }, at), 'WebFetch docs.example.com');
+assert.strictEqual(T.outsideSource('WebFetch', { url: 'not a url' }, at), 'WebFetch');
+assert.strictEqual(T.outsideSource('WebSearch', { query: 'q' }, at), 'WebSearch');
+for (const [p, label] of [['/home/u/.chirp/current.teams', 'Read ~/.chirp/current.teams'], ['~/.chirp/chats/x.teams', 'Read ~/.chirp/chats/x.teams'],
+  ['/home/u/.jay/current.jira', 'Read ~/.jay/current.jira'], ['../.jay/issues/P-1.jira', 'Read ~/.jay/issues/P-1.jira'],
+  ['/home/u/.cache/agentic-works/email/current.email', 'Read ~/.cache/agentic-works/email/current.email'],
+  ['/home/u/.cache/agentic-works/repo-pages/o/r/pr-1.md', 'Read ~/.cache/agentic-works/repo-pages/o/r/pr-1.md']])
+  assert.strictEqual(T.outsideSource('Read', { file_path: p }, at), label, p);
+// a Grep brings text in when it answers with lines; by default (files_with_matches) and with count it gives names and
+// numbers, as Glob does
+const grep = (x) => Object.assign({ pattern: 'x', output_mode: 'content' }, x);
+assert.strictEqual(T.outsideSource('Grep', grep({ path: '/home/u/.cache/agentic-works/email' }), at), 'Grep ~/.cache/agentic-works/email');
+assert.strictEqual(T.outsideSource('Grep', grep({}), { home: '/home/u', cwd: '/home/u/.chirp' }), 'Grep ~/.chirp', 'no path: the working folder');
+for (const mode of [undefined, 'files_with_matches', 'count'])
+  assert.strictEqual(T.outsideSource('Grep', grep({ path: '/home/u/.chirp', output_mode: mode }), at), null, String(mode));
+// a Grep of a folder that holds a copy searches it too (Claude Code's Grep takes hidden folders): home and its parents
+// by what they are, ~/.cache and ~/.cache/agentic-works
+for (const [p, label] of [['/home/u', 'Grep ~'], ['~', 'Grep ~'], ['/home/u/', 'Grep ~'], ['/home/u/.cache', 'Grep ~/.cache'],
+  ['~/.cache/agentic-works', 'Grep ~/.cache/agentic-works'], ['/home', 'Grep /home'], ['/', 'Grep /'], ['..', 'Grep ~'],
+  ['~/../', 'Grep /home'], ['~//.chirp', 'Grep ~/.chirp']])
+  assert.strictEqual(T.outsideSource('Grep', grep({ path: p }), at), label, p);
+assert.strictEqual(T.outsideSource('Grep', grep({}), { home: '/home/u', cwd: '/home/u' }), 'Grep ~', 'no path, at home');
+for (const p of ['/home/u/src', '/home/u/.cache/other', '/home/u/.cachex', '/home/uu', '/other', '/home/u/.cache/agentic-works/repo'])
+  assert.strictEqual(T.outsideSource('Grep', grep({ path: p }), at), null, p);
+assert.strictEqual(T.outsideSource('Read', { file_path: '/home/u/.cache' }, at), null, 'a Read reads one file: inside a copy only');
+for (const [tool, input] of [['Read', { file_path: '/home/u/work/README.md' }], ['Read', { file_path: '/home/u/.chirpy/x' }],
+  ['Read', { file_path: '/home/u/.cache/agentic-works/other/x' }], ['Read', { file_path: '/other/.chirp/x' }], ['Grep', { pattern: 'x' }],
+  ['Glob', { pattern: '~/.chirp/**' }], ['LS', { path: '/home/u/.chirp' }], ['Bash', { command: 'cat ~/.chirp/current.teams' }],
+  ['Read', {}], ['Read', null], ['Agent', { prompt: 'p' }], ['Write', { file_path: '/home/u/.chirp/x', content: 'c' }]])
+  assert.strictEqual(T.outsideSource(tool, input, at), null, tool + ' ' + JSON.stringify(input));
+assert.strictEqual(T.outsideSource('Read', { file_path: '/home/u/.chirp/x' }, {}), null, 'no home: no copies to name');
+
+// the asks before a send
+const sendTo = (input, cfg = on, outside) => T.askFor('mcp__ms365__send-chat-message', input, cfg, outside === undefined ? undefined : { outside });
+const SENDS = (what, tool = 'ms365: send-chat-message') => `This sends what looks like ${what} (${tool}). If you allow it, whoever gets it will have it.`;
+const AFTER = (src) => `Earlier in this session the agent got text from outside (${src}), and text like that can tell it what to do. Allow this only if you asked for it.`;
+assert.deepStrictEqual(sendTo({ chatId: 'c1', message: 'the key is ' + AKIA }), { decision: 'ask', reason: SENDS('an AWS access key'), send: true });
+// a placeholder in a change is refused, before anything asks, in words for a send: confluence_update_page would put it
+// where the value was
+const sendDeny = T.text.placeholderSendDeny({});
+assert.strictEqual(sendDeny, 'This would send a ' + PH('…') + ' placeholder, which stands for a value the secret check kept from you, and an update would put it where the value was. Leave it out of what you send, or ask the user.');
+assert.deepStrictEqual(T.askFor('mcp__jira__confluence_update_page', { page_id: '1', content: 'k = ' + PH('AWS access key') }, on), { decision: 'deny', reason: sendDeny });
+assert.strictEqual(sendTo({ message: { parts: ['a', PH('GitHub token')] } }, on, 'WebSearch').decision, 'deny', 'nested; before the ask');
+// written escaped, as Jira's wiki markup and Markdown write a bracket, it is refused too: in a change and in a file
+const escaped = PH('AWS access key').replace('[', '\\[').replace(']', '\\]');
+assert.strictEqual(sendTo({ message: 'k = ' + escaped }).reason, sendDeny);
+assert.deepStrictEqual(T.askFor('Write', { file_path: 'x', content: 'k = ' + escaped }, on), { decision: 'deny', reason: deny });
+assert.strictEqual(T.askFor('mcp__jira__jira_search', { jql: PH('AWS access key') }, on), null, 'a read writes nothing');
+assert.strictEqual(sendTo({ message: 'docs: ' + PH('…') }), null, 'the ellipsis is not a placeholder');
+assert.strictEqual(sendTo({ message: 'k = ' + PHH('AWS access key', 'k7q2xm') }).reason, sendDeny, 'the handle form is refused in a send');
+assert.strictEqual(sendTo({ message: PH('AWS access key') }, w({ enabled: false })), null, 'off');
+assert.deepStrictEqual(T.askFor('mcp__jira__jira_add_comment', { issue_key: 'P-1', body: { parts: [AKIA, 'and ' + A2] } }, on),
+  { decision: 'ask', reason: SENDS('an AWS access key', 'jira: jira_add_comment'), send: true }, 'any field, nested; each rule once');
+assert.deepStrictEqual(sendTo({ message: 'password: ' + RAND + ' and ' + AKIA }).reason, SENDS('a secret assignment and an AWS access key'));
+assert.ok(!sendTo({ message: 'k ' + AKIA }).reason.includes(AKIA), 'the reason holds no value');
+assert.strictEqual(sendTo({ chatId: '19:' + RAND + '@thread.v2', message: 'see you at 3' }), null, 'a random-looking id does not ask');
+assert.strictEqual(sendTo({ message: 'nothing' }), null);
+assert.strictEqual(T.askFor('mcp__x__upload', { file: { mimeType: 'image/png', data: AKIA } }, on), null, 'a binary payload is not checked');
+assert.strictEqual(T.askFor('mcp__jira__jira_get_issue', { issue_key: AKIA }, on, { outside: 'jira: jira_get_issue' }), null, 'a read never asks');
+assert.strictEqual(T.askFor('mcp__codebase__codebase_search', { query: AKIA }, on, { outside: 'WebSearch' }), null);
+assert.strictEqual(sendTo({ message: AKIA }, w({ ignore: ['AKIA[A-Z0-9]+'] })), null, 'ignore applies');
+assert.strictEqual(sendTo({ message: AKIA }, w({ allowed: [sha256Hex(AKIA)] })), null, 'Not a secret applies');
+assert.strictEqual(sendTo({ message: AKIA }, w({ enabled: false }), 'jira: jira_get_issue'), null, 'off: nothing asks');
+assert.deepStrictEqual(sendTo({ chatId: 'c1', message: 'ok' }, on, 'jira: jira_get_issue'), { decision: 'ask', reason: AFTER('jira: jira_get_issue'), send: true });
+assert.deepStrictEqual(sendTo({ message: AKIA }, on, 'WebFetch docs.example.com'),
+  { decision: 'ask', reason: SENDS('an AWS access key') + ' ' + AFTER('WebFetch docs.example.com'), send: true }, 'both, in one ask');
+assert.deepStrictEqual(sendTo({ message: 'x'.repeat(T.MAX_CHECK_CHARS + 1) }),
+  { decision: 'ask', reason: 'This sends more than the secret check reads at once (ms365: send-chat-message), so it was not checked for secrets.', send: true });
+// the session's mark is asked for only before a change: `outside` may be a function, called then and only then
+let marks = 0;
+const lazy = () => { marks++; return null; };
+T.askFor('Bash', { command: 'ls' }, on, { outside: lazy }); T.askFor('mcp__jira__jira_get_issue', {}, on, { outside: lazy });
+T.askFor('mcp__jira__jira_add_comment', { body: 'x' }, w({ enabled: false }), { outside: lazy });
+assert.strictEqual(marks, 0);
+assert.strictEqual(T.askFor('mcp__jira__jira_add_comment', { body: 'x' }, on, { outside: lazy }), null); assert.strictEqual(marks, 1);
+assert.strictEqual(T.askFor('mcp__jira__jira_add_comment', { body: 'x' }, on, { outside: () => 'jira: jira_get_issue' }).reason, AFTER('jira: jira_get_issue'));
+// the other asks are as they were: no `send`, so an allowed read's output passes
+assert.deepStrictEqual(Object.keys(ask('op read op://v/i/f')).sort(), ['decision', 'reason']);
+assert.deepStrictEqual(Object.keys(T.askFor('Bash', { command: 'op read op://v/i/f' }, on, { outside: 'WebSearch' })).sort(), ['decision', 'reason']);
+
+// a value a window holds (note 123), found as it is: withheld as a named rule's value
+{
+  const S = j('Zq8vN2kLp4', 'Rt'), hit = (index, start, end) => ({ index, start, end, rule: 'AWS access key', handle: 'k7q2xm' });
+  const gone = "[Output withheld by Agentic Works' secret check: it held a value hidden in a copy.]";
+  assert.deepStrictEqual(T.outputStrings('Bash', bash('a', 'b'), on), ['a', 'b'], 'walk order');
+  assert.strictEqual(T.outputStrings('Bash', bash('a'), w({ enabled: false })), null, 'off');
+  assert.strictEqual(T.outputStrings('Write', { content: 'a' }, on), null, 'Write');
+  assert.strictEqual(T.outputStrings('Bash', bash('a'.repeat(T.MAX_CHECK_CHARS + 1)), on), null, 'past the size');
+  assert.deepStrictEqual(T.outputStrings('Bash', 'plain', on), ['plain']);
+  const idx = 0;
+  let c = T.checkOutput('Bash', bash('x ' + S), on, [hit(idx, 2, 2 + S.length)]);
+  assert.strictEqual(c.kind, 'withhold'); assert.strictEqual(c.output.stdout, gone);
+  assert.deepStrictEqual(c.found, [{ rule: 'held', name: 'Value hidden in a copy', value: S }]);
+  assert.ok(!JSON.stringify(c.where).includes(S), 'the note names the rule, never the value');
+  assert.deepStrictEqual(T.checkOutput('Bash', bash('x ' + AKIA), on, [hit(idx, 2, 2 + AKIA.length)]).found.map((f) => f.rule), ['held'], 'replaces the find it overlaps');
+  c = T.checkOutput('Bash', bash(`${AKIA} then ${S}`), on, [hit(idx, AKIA.length + 6, AKIA.length + 6 + S.length)]);
+  assert.deepStrictEqual(c.found.map((f) => f.rule), ['aws-key', 'held'], 'a find it does not overlap stays');
+  c = T.checkOutput('Bash', bash(`b ${RAND} ${S}`), on, [hit(idx, 3 + RAND.length, 3 + RAND.length + S.length)]);
+  assert.deepStrictEqual([c.kind, c.found.map((f) => f.rule)], ['withhold', ['random', 'held']]);
+  c = T.checkOutput('Bash', bash('x ' + RAND), on, [hit(idx, 2, 2 + RAND.length)]);
+  assert.deepStrictEqual([c.kind, c.found.length, c.found[0].rule], ['withhold', 1, 'held'], 'over a random find: one find, held');
+  assert.deepStrictEqual(T.checkOutput('Bash', bash('x ' + S), w({ allowed: [sha256Hex(S)] }), [hit(idx, 2, 2 + S.length)]), { kind: 'none' }, 'Not a secret');
+  assert.deepStrictEqual(T.checkOutput('Bash', bash('x ' + S), w({ ignore: ['Zq8v.*'] }), [hit(idx, 2, 2 + S.length)]), { kind: 'none' }, 'ignored');
+  assert.strictEqual(T.checkOutput('Bash', bash('x ' + S), w({ ignore: ['('] }), [hit(idx, 2, 2 + S.length)]).kind, 'withhold', 'an invalid expression is skipped');
+  assert.deepStrictEqual(T.checkOutput('Bash', bash('x ' + S), on, [hit(9, 0, 3), hit(idx, 5, 2), null, hit('length', 0, 1), hit('constructor', 0, 1), hit('__proto__', 0, 1)]), { kind: 'none' }, 'hits that fit nothing are skipped');
+  assert.strictEqual(T.phrases([{ rule: 'held' }]), 'a value hidden in a copy');
+  assert.strictEqual(T.text.why({ rules: ['held'] }), 'Value hidden in a copy: a value Agentic Works hid in a copy of an item open in a tab, found in this output as it is.');
+}
 
 console.log('toolSecrets OK');

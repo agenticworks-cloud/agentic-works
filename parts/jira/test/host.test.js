@@ -176,6 +176,8 @@ function start(o = {}) {
 }
 test.afterEach(() => { for (const h of running.splice(0)) ext.deactivate(); for (const p of ui.panels) p.dispose(); });
 const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+// which ticket a jay tab holds: its label is the kind ("Jira"), so the key is read from the document's title
+const keyOf = (p) => { const m = /<title>([^<]*)<\/title>/.exec(p.webview.html); return m ? m[1] : null; };
 const lastState = (view) => view.webview.posted.filter((m) => m.type === 'state').at(-1);
 // Needs you's own searches (note 122) ask for the summary alone; the tree's, the tabs' and the mine poll's ask for more
 const needsSearch = (c) => !!c.fields && c.fields.length === 1 && c.fields[0] === 'summary';
@@ -532,7 +534,28 @@ test('page messages are validated', async () => {
   assert.strictEqual(lastState(h.view).mode, 'all');
   assert.deepStrictEqual(lastState(h.view).groups.map((g) => g.id), ['claimed']);
   r({ type: 'open', key: 'demo-2' });
-  assert.strictEqual(ui.panels.at(-1).title, 'DEMO-2');
+  assert.strictEqual(keyOf(ui.panels.at(-1)), 'DEMO-2');
+});
+
+test('jay.itemChatOfFile: a ticket\'s copy (its file or current.jira) gives its Ask\'s spec; a file outside ~/.jay, none', async () => {
+  const h = start();
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  ui.panels.at(-1).webview._receive({ type: 'ready' });
+  await settle();
+  const file = path.join(h.jayDir, 'issues', 'DEMO-1.jira');
+  const spec = await ui.commands['jay.itemChatOfFile'](file);
+  assert.deepStrictEqual([spec.key, spec.name], ['jira:DEMO-1', 'DEMO-1']);
+  assert.match(spec.about, /^This chat is about DEMO-1 /);
+  assert.strictEqual((await ui.commands['jay.itemChatOfFile'](path.join(h.jayDir, 'current.jira'))).key, 'jira:DEMO-1');
+  const outside = path.join(h.home, 'forged.jira'); fs.copyFileSync(file, outside);
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](outside), null);
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](path.join(h.jayDir, 'seen.json')), null);
+  // only a .jira or .confluence file: one under ~/.jay with a ticket's head but another name is no ticket's copy
+  const renamed = path.join(h.jayDir, 'issues', 'DEMO-1.txt'); fs.copyFileSync(file, renamed);
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](renamed), null);
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](path.join(h.jayDir, 'issues', 'GONE-1.jira')), null);
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](null), null);
 });
 
 test('activeIssueFile returns the front tab\'s file; null with agentFiles false', async () => {
@@ -1327,7 +1350,7 @@ test('deactivate leaves the ticket tabs and their files for the editor to restor
 });
 
 // Agentic Works switches jay off (confirmStop, then deactivate) and on again (activate) in the same window
-const openTabs = () => ui.panels.filter((p) => !p.disposed).map((p) => [p.viewType, p.viewType === 'jay.ticket' ? p.title : 'page']);
+const openTabs = () => ui.panels.filter((p) => !p.disposed).map((p) => [p.viewType, p.viewType === 'jay.ticket' ? keyOf(p) : 'page']);
 
 test('tabs come back after off/on', async () => {
   const ws = memento();
@@ -1411,9 +1434,9 @@ test('off at startup: a tab Agentic Works closed comes back when jay starts; one
   const ws = memento();
   const h = start({ ws, restoreGraceMs: 20 }); await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
-  ui.panels.find((p) => p.title === 'DEMO-1').webview._receive({ type: 'editing', on: true }); // kept: one tab per kind sweeps only clean tabs
+  ui.panels.find((p) => keyOf(p) === 'DEMO-1').webview._receive({ type: 'editing', on: true }); // kept: one tab per kind sweeps only clean tabs
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
-  ui.panels.find((p) => p.title === 'DEMO-2').dispose();      // closed by the user
+  ui.panels.find((p) => keyOf(p) === 'DEMO-2').dispose();      // closed by the user
   ext.deactivate(); running.length = 0;                       // the window closes, and its tabs with it
   for (const p of ui.panels) p.dispose();
   // the next window: jay is off, and Agentic Works' serializer closes the tab VS Code restores
@@ -1446,7 +1469,7 @@ test('a reload with a tab not yet shown: no second tab; closed unshown, it is go
   for (const p of ui.panels) p.dispose();              // the window closes
 
   start({ ws, restoreGraceMs: 20, home: h.home });     // (start clears the tab groups)
-  const waiting = ui.openTab({ label: 'DEMO-1', viewType: 'mainThreadWebview-jay.ticket' });
+  const waiting = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });   // kept with its kind label
   await settle(80);
   assert.deepStrictEqual(openTabs(), [], 'its tab is there, waiting to be shown');
 
@@ -1519,7 +1542,7 @@ test('ticketView: no Atlassian extension opens jay\'s tab, with one info message
   const h = start({ config: { 'jira.ticketView': 'atlassian' } });
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
-  assert.strictEqual(ui.panels.at(-1).title, 'DEMO-1', "jay's tab, at once");
+  assert.strictEqual(keyOf(ui.panels.at(-1)), 'DEMO-1', "jay's tab, at once");
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
   await settle();
   assert.strictEqual(ui.panels.length, 2);
@@ -1538,7 +1561,7 @@ test('ticketView: the Atlassian command failing opens jay\'s tab, message once',
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
   await settle();
   assert.strictEqual(atlCalls().length, 2);
-  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['DEMO-1', 'DEMO-2']);
+  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['Jira', 'Jira']);
   assert.deepStrictEqual(ui.infos, ["Opened in jay's view: no such issue page"]);
   assert.strictEqual(ui.out.filter((l) => l.includes('no such issue page')).length, 2);
 });
@@ -1549,7 +1572,7 @@ test('ticketView default is "jay": jay\'s tab, no Atlassian call', async () => {
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
   await settle();
-  assert.strictEqual(ui.panels.at(-1).title, 'DEMO-1');
+  assert.strictEqual(keyOf(ui.panels.at(-1)), 'DEMO-1');
   assert.strictEqual(atlCalls().length, 0);
   assert.strictEqual(ui.infos.length, 0);
 });
@@ -1714,7 +1737,7 @@ test('ticketView: Atlassian stuck on "Jira Issue" while jay loads the ticket: it
   assert.strictEqual(ui.panels.length, 0, 'nothing decided before the watch ends');
   fireWatch(h); await settle();
   assert.deepStrictEqual(ui.closedTabs, [tabs['DEMO-1']], 'the broken Atlassian tab is closed');
-  assert.strictEqual(ui.panels.at(-1).title, 'DEMO-1', "jay's view opened");
+  assert.strictEqual(ui.panels.at(-1).title, 'Jira', "jay's view opened");
   assert.deepStrictEqual(ui.infos, [LOST('DEMO-1')]);
   assert.deepStrictEqual(ui.infoItems[0], ['Restart extensions', 'Not now']);
   assert.deepStrictEqual(ui.executed.filter((c) => c[0] === RESTART), [[RESTART]], 'only because the user pressed it');
@@ -1729,7 +1752,7 @@ test('ticketView: after a detected failure, later clicks go straight to jay\'s v
   fireWatch(h); await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
   assert.strictEqual(atlCalls().length, 1, 'the second click never asks Atlassian');
-  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['DEMO-1', 'DEMO-2']);
+  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['Jira', 'Jira']);
   assert.strictEqual(ui.infos.length, 1, 'the notice once per window session');
   assert.deepStrictEqual(ui.executed.filter((c) => c[0] === RESTART), [], 'never restarted by itself');
   // signed in again in Atlassian: the user says so
@@ -1748,7 +1771,7 @@ test('ticketView: a second detected failure in the session (after jay.useAtlassi
   await ui.commands['jay.useAtlassianView']();
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle(); fireWatch(h); await settle();
   assert.strictEqual(ui.closedTabs.length, 2);
-  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['DEMO-1', 'DEMO-2']);
+  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['Jira', 'Jira']);
   assert.strictEqual(ui.infos.length, 1);
 });
 
@@ -1778,7 +1801,7 @@ test('jay.openTicket routes like a click: Atlassian by default, jay tab with tic
   await settle();
   assert.strictEqual(await ui.commands['jay.openTicket']('DEMO-2'), true);
   await settle();
-  assert.strictEqual(ui.panels.at(-1).title, 'DEMO-2');
+  assert.strictEqual(keyOf(ui.panels.at(-1)), 'DEMO-2');
 });
 
 test('jay.openTicket: invalid or missing key, or signed out, returns false and opens nothing', async () => {
@@ -2397,7 +2420,7 @@ function stubWriter(h, result = () => ({ ok: true, value: null })) {
 /** Opens the ticket's tab from the sidebar and waits for it to load. */
 async function openTicketTab(h, key) {
   h.view.webview._receive({ type: 'open', key });
-  const panel = ui.panels.filter((p) => p.title === key).at(-1);
+  const panel = ui.panels.filter((p) => keyOf(p) === key).at(-1);
   panel.webview._receive({ type: 'ready' }); await settle();
   return panel;
 }
@@ -2499,7 +2522,7 @@ test('Needs you: needsOpen opens the ticket; needsClear clears', async () => {
   const h = start({ world: needsWorld() });
   await settle(80);
   h.view.webview._receive({ type: 'needsOpen', key: 'jira:ACME-412' }); await settle();
-  assert.ok(ui.panels.some((p) => p.viewType === 'jay.ticket' && p.title === NEEDS_KEY), 'its ticket tab');
+  assert.ok(ui.panels.some((p) => p.viewType === 'jay.ticket' && keyOf(p) === NEEDS_KEY), 'its ticket tab');
   assert.strictEqual(needsOf(h).count, 1, 'opening answers nothing');
   h.view.webview._receive({ type: 'needsClear', key: 'jira:ACME-412' }); await settle();
   assert.strictEqual(needsOf(h).count, 0);

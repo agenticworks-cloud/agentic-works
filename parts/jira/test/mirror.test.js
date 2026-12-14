@@ -210,3 +210,72 @@ test('dropCurrent deletes current.jira, never throws, and a write does not bring
   m.setCurrent(p);
   assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });
+
+// ---- secrets hidden in the copies (note 123)
+const j = (...p) => p.join('');
+const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
+const PHH = (rule, h) => '[secret ' + 'hidden: ' + rule + (h ? ', handle ' + h : '') + ']';
+function fakeHolder() {
+  const calls = [];
+  return { calls,
+    hiding: () => ({ exceptions: { ignore: [], allowed: [] }, handleOf: () => 'k7q2xm', shim: '/s/aw-secret' }),
+    hold: (key, item, held) => calls.push(['hold', key, item, held]),
+    release(key) { calls.push(['release', key]); },
+    releaseAll() { calls.push(['releaseAll']); } };
+}
+function fakeOpen(closedAnswer) {
+  const calls = [];
+  return { calls, opened: (f) => calls.push(['opened', f]), closed: (f) => { calls.push(['closed', f]); return closedAnswer; }, sweep: () => [], dispose: () => calls.push(['dispose']) };
+}
+
+test('a ticket copy hides a key in a comment and in the description, holds it, and has the notice', () => {
+  const dir = fresh(); const holder = fakeHolder(); const open = fakeOpen(true);
+  const m = createMirror({ dir, browseUrl, holder, open });
+  const issue = ticket(); issue.description = doc('Use ' + K + ' here.'); issue.summary = 'Rotate ' + K;
+  const f = m.write(issue, [comment('1', sam, local(2026, 11, 17, 14, 19), 'the key ' + K)], 1, chain());
+  const text = fs.readFileSync(f, 'utf8');
+  assert.ok(!text.includes(K));
+  assert.ok(text.includes('Use ' + PHH('AWS access key', 'k7q2xm') + ' here.'));
+  assert.ok(text.includes('# Values shown as ' + PHH('<rule>', '<h>')));
+  assert.ok(text.split('\n').slice(0, 3).join('\n').includes('Jira Task DEMO-12: Rotate ' + PHH('AWS access key', 'k7q2xm')));
+  assert.strictEqual(text.split('\n')[3], '# Values shown as [secret ' + 'hidden: <rule>, handle <h>] were kept out of this copy; the user sees them in the tab.');
+  const hold = holder.calls.find((c) => c[0] === 'hold');
+  assert.strictEqual(hold[1], 'jira:DEMO-12');
+  assert.strictEqual(hold[2], 'DEMO-12: Rotate ' + PHH('AWS access key', 'k7q2xm'));
+  assert.deepStrictEqual(hold[3].map((x) => [x.handle, x.value, x.rule]), [['k7q2xm', K, 'AWS access key']]);
+  assert.deepStrictEqual(open.calls[0], ['opened', f]);
+});
+
+test('closing a ticket releases it and deletes the copy only when no other window shows it', () => {
+  const dir = fresh(); const holder = fakeHolder(); let answer = true;
+  const open = { opened() {}, closed: () => answer, sweep: () => [], dispose() {} };
+  const m = createMirror({ dir, browseUrl, holder, open });
+  const f = m.write(ticket(), [], 0, chain());
+  answer = false; m.closed('DEMO-12');
+  assert.ok(fs.existsSync(f), 'another window shows it: kept');
+  assert.deepStrictEqual(holder.calls.filter((c) => c[0] === 'release'), [['release', 'jira:DEMO-12']]);
+  answer = true; m.closed('DEMO-12');
+  assert.strictEqual(fs.existsSync(f), false);
+});
+
+test('a mirror with no open list takes its window to be the only one', () => {
+  const dir = fresh(); const m = createMirror({ dir, browseUrl });
+  const f = m.write(ticket(), [], 0, chain());
+  m.closed('DEMO-12');
+  assert.strictEqual(fs.existsSync(f), false);
+});
+
+test('a copy written with no service has the short placeholder and the two-line notice', () => {
+  const dir = fresh(); const m = createMirror({ dir, browseUrl });
+  const issue = ticket(); issue.description = doc('Use ' + K);
+  const text = fs.readFileSync(m.write(issue, [], 0, chain()), 'utf8');
+  assert.ok(text.includes(PHH('AWS access key')) && !text.includes(K) && !text.includes('handle'));
+});
+
+test('clearAll releases every hold and disposes the open list', () => {
+  const dir = fresh(); const holder = fakeHolder(); const open = fakeOpen(true);
+  const m = createMirror({ dir, browseUrl, holder, open });
+  m.write(ticket(), [], 0, chain()); m.clearAll();
+  assert.ok(holder.calls.some((c) => c[0] === 'releaseAll'));
+  assert.ok(open.calls.some((c) => c[0] === 'dispose'));
+});

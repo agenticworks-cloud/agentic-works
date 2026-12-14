@@ -81,7 +81,7 @@ test('open fetches, renders, writes the file, records seen and sets current when
   const s = setup({ issues: [iss('DEMO-1', { parentKey: 'DEMO-5', summary: 'Fix the <b>thing</b>' }), epic, iss('DEMO-2', { parentKey: 'DEMO-5' })] });
   const panel = await opened(s);
   assert.strictEqual(panel.viewType, 'jay.ticket');
-  assert.strictEqual(panel.title, 'DEMO-1');
+  assert.strictEqual(panel.title, 'Jira', 'one ticket tab, so its label names the kind; the page shows the key');
   assert.match(panel.webview.html, /Content-Security-Policy/);
   assert.match(panel.webview.html, /script-src 'nonce-/);
   assert.match(panel.webview.html, /prosemirror\.js/);
@@ -295,6 +295,7 @@ test('serializer restores a tab from its saved state', async () => {
   const s = setup();
   const panel = vscode.window.createWebviewPanel('jay.ticket', 'DEMO-1', 1, {});
   await ui.serializer.deserializeWebviewPanel(panel, { key: 'DEMO-1' });
+  assert.strictEqual(panel.title, 'Jira', 'a tab kept from before, labelled with its key, takes the kind label');
   panel.webview._receive({ type: 'ready' }); await settle();
   assert.strictEqual(posted(panel, 'render').length, 1);
   s.tickets.disposeAll();

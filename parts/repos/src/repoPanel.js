@@ -18,6 +18,7 @@ const { branchOf } = require('./localRepos');
 const { wordsOf, encodePath } = require('./github');
 const { readCommits, readCommit, isSha } = require('./repoCommits');
 const { CURRENT, pageName, commitText, pullText } = require('./pageFiles');
+const { hideCopy, hideText, holderFor } = require('./secretHide');
 const { timeLine, timeLineOf, withTime } = require('./frontTime');
 const { pickColumn } = require('./column');   // where a repo's tab opens, and the Agents part's Permissions tab
 const repoBranch = require('./repoBranch');
@@ -98,12 +99,17 @@ function errorOf(e) {
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  * @param o.settleMs        how soon a PR whose merge state GitHub has not yet worked out is read again
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, switches = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, switches = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
   const tabs = new Map();   // repo in lower case → its tab
   let stopped = false;
+  // what the secret rules find is hidden in a page and in the commit Ask's first sentence (note 123); a window with no
+  // list of the copies it shows (a test of its own) is the only one
+  const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
+  const trace = (fn) => { try { return fn(); } catch (e) { log(e); return undefined; } };
+  const lastToClose = (file) => (copiesOpen ? trace(() => copiesOpen.closed(file)) === true : true);
   let front = null;   // the tab last in front (note 109, call 25), until it closes
   let told = null;    // the path the Agents part was last told of, or null for none
   let off = false;    // switched off: no copy is made again
@@ -263,10 +269,18 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     let file = null;
     if (name) {
       try {
-        const text = commit
-          ? commitText({ repo: tab.repo, branch: body.branch, commit: body.commit, pr: body.pr }) : pullText({ repo: tab.repo, page: body.page });
+        const hiding = holder.hiding();
+        const { text, held } = hideCopy((hide) => (commit
+          ? commitText({ repo: tab.repo, branch: body.branch, commit: body.commit, pr: body.pr, hide })
+          : pullText({ repo: tab.repo, page: body.page, hide })), { ...hiding, markdown: true });
         file = pages.write(name, text);
-        if (typeof file === 'string') keepTime(label, text);
+        if (typeof file === 'string') {
+          const key = 'repos:' + name.replace(/\.md$/, '');
+          const subject = commit ? body.commit && body.commit.headline : body.page && body.page.title;
+          holder.hold(key, hideText(String(subject == null ? '' : subject).replace(/[\r\n\u2028\u2029]+/g, ' '), hiding), held);
+          if (!tab.shown.has(file)) { tab.shown.set(file, { key, name }); if (copiesOpen) trace(() => copiesOpen.opened(file)); }
+          keepTime(label, text);
+        }
       } catch (_) { /* no file */ }
     }
     tab.pageFile = typeof file === 'string' ? { path: file, label, name } : null;
@@ -633,8 +647,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
           // the key lower-cases the repo (the tab's spelling can differ from GitHub's); the words keep it as given
           await chatNote(tab, await run('perch.openItemChat', {
             key: 'commit:' + tab.repo.toLowerCase() + '@' + sha, name: sha.slice(0, 7),
-            tooltip: name + (title ? ' ' + title : ''),
-            about: `This chat is about the commit ${sha} in ${tab.repo}${title ? ': ' + title : ''}.`,
+            tooltip: name + (title ? ' ' + hideShort(title) : ''),
+            about: `This chat is about the commit ${sha} in ${tab.repo}${title ? ': ' + hideShort(title) : ''}.`,
             dir: copiesOf(tab.repo)[0],
           }));
           return;
@@ -702,6 +716,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       copyPath: null, switchesOf: null,
       // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
       branch: null, choices: [], missing: false, branchError: null, settled: false,
+      shown: new Map(),   // the page files this tab wrote: file → { key, name }, held until it closes
       pageFile: null,   // the page drawn, as a file for the chat: { path, label, name }
       // the page the user picked (a pull or commit message, a command, the tab made active before it was there): copied
       // once, focus or not
@@ -730,6 +745,12 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       clearTimeout(tab.settleTimer);
       if (tabs.get(tab.key) === tab) tabs.delete(tab.key);
       if (front === tab) front = null;
+      // its pages are no longer held; a page goes unless another window's tab shows it (current-*.md stay)
+      for (const [file, e] of tab.shown) {
+        trace(() => holder.release(e.key));
+        if (lastToClose(file)) trace(() => pages.remove(e.name));
+      }
+      tab.shown.clear();
       tell();
       if (!stopped) { forget(tab.key); retitle(); }   // closed by hand; a tab that goes with the window comes back after a reload
     });

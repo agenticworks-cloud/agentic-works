@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { tildePath } = require('./gateway');
+const { mcpKind, COPY_DIRS } = require('./toolSecrets');
 
 const ROWS = [
   { id: 'read', label: 'Read files and search them' },
@@ -40,8 +41,9 @@ const COPIES = [
   ['.cache/agentic-works/repo-pages', /^current-(pr|commit)\.md$/], ['.cache/agentic-works/repo-pages/*/*', /^(pr-\d+|commit-[0-9a-f]+)\.md$/],
   ['.cache/agentic-works/email', /^current\.email$/], ['.cache/agentic-works/email/threads', /\.email$/],
 ].map(([dir, name]) => ({ dir: dir.split('/'), name }));
-// the folders they are listed in, and everything inside them: a listing shows names only
-const COPY_FOLDERS = ['.chirp', '.jay', '.cache/agentic-works/repo-pages', '.cache/agentic-works/email'].map(d => d.split('/'));
+// the folders they are listed in, and everything inside them: a listing shows names only. The secret check names the
+// same folders when a Read of them brings someone else's text into a session (note 112, Sends)
+const COPY_FOLDERS = COPY_DIRS.map(d => d.split('/'));
 
 /**
  * Real path of p; a path not there yet is its nearest existing ancestor's real path plus the rest. Null when p, or a
@@ -387,20 +389,11 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const SEARCH_TOOLS = new Set(['Grep', 'Glob', 'LS']);
 // the field each names its path in: the one it acts on, whatever else its input holds
 const PATH_FIELD = { Read: 'file_path', Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path', NotebookRead: 'notebook_path', Grep: 'path', Glob: 'path', LS: 'path' };
-// not query (SQL changes too) nor download (it writes a file): what cannot be taken back keeps its card
-const READ_WORDS = new Set(['get', 'list', 'search', 'read', 'find', 'fetch', 'view', 'show']);
-// a reading name holding one of these later is a change: get_or_create_user, find_and_replace, fetch_and_delete
-const CHANGE_WORDS = new Set(['create', 'update', 'delete', 'remove', 'replace', 'set', 'add', 'post', 'send', 'write', 'edit', 'move',
-  'rename', 'upload', 'download', 'put', 'patch', 'insert', 'modify', 'merge', 'close', 'assign', 'transition', 'archive', 'publish',
-  'submit', 'approve', 'reply', 'forward', 'mark', 'apply', 'run', 'execute', 'start', 'stop', 'cancel', 'restart', 'trigger', 'import',
-  'export', 'share', 'invite', 'accept', 'decline', 'respond']);
-
+// An MCP tool reads or changes by the words of its name (toolSecrets' mcpKind, which the secret check asks by too); the
+// codebase search is allowed already, and no switch answers it
 function mcpRow(tool) {
-  const m = /^mcp__(.+?)__(.+)$/.exec(tool);
-  if (!m || m[1] === 'codebase') return null;
-  const w = m[2].toLowerCase().split(/[_-]+/).filter(Boolean);
-  if (w.length > 1 && [m[1].toLowerCase(), 'jira', 'confluence'].includes(w[0])) w.shift();
-  return READ_WORDS.has(w[0]) && !w.slice(1).some(x => CHANGE_WORDS.has(x)) ? 'mcpRead' : 'mcpChange';
+  const kind = mcpKind(tool);
+  return kind === 'read' ? 'mcpRead' : kind === 'change' ? 'mcpChange' : null;
 }
 
 /**

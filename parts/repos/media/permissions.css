@@ -1,3 +1,10 @@
-/* A workspace's Permissions tab (note 108): a table of switches, in the theme's colours. */
+/* A workspace's tab (note 108): its name, then its Permissions, its Codebase search and its Delete, in the theme's
+   colours. */
 body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
   color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+h1 { font-size: 1.3em; font-weight: 600; margin: 16px 0 8px; overflow-wrap: anywhere; }
+/* Delete, last: a line on what it does, Delete Recursively…, and the box under it */
+.del h2 { font-size: 1.1em; font-weight: 600; margin: 22px 0 8px; }
+.del p { margin: 4px 0; overflow-wrap: anywhere; }
+.del p .dbtn { margin-top: 4px; }
+.del .delbox { margin: 8px 0 0; max-width: 44em; }

@@ -21,7 +21,9 @@ const { createRepoCache } = require('./repoCache.js');
 const { createNewFolders, checkName, listFolders } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
 const { createBranchStore } = require('./branchStore.js');
-const { createPageFiles } = require('./pageFiles.js');
+const { createPageFiles, specOfPageFile } = require('./pageFiles.js');
+const { holderFor } = require('./secretHide.js');
+const { createCopiesOpen, clearOnce } = require('./copiesOpen.js');
 const { createPermissionsPanels } = require('./permissionsPanel.js');
 const { createSwitches } = require('./switches.js');
 const D = require('./deleting.js');
@@ -42,7 +44,7 @@ const NO_ACCOUNT = 'No GitHub account in gh or VS Code.';
 // the worst state first, as the page's marks go: ✗ signedOut, refused, unreachable; ! throttled; ✓ connected
 const WORST = ['signedOut', 'refused', 'unreachable', 'throttled', 'connected'];
 
-async function activateWith(context, { run = runProcess, fetch = globalThis.fetch, home = os.homedir(), startServer = startTokenServer, extraDirectories = W.platformDirectories(process.platform), now = Date.now } = {}) {
+async function activateWith(context, { run = runProcess, fetch = globalThis.fetch, home = os.homedir(), startServer = startTokenServer, extraDirectories = W.platformDirectories(process.platform), now = Date.now, copiesOpenDir } = {}) {
   const store = context.globalStorageUri.fsPath;
   // Gannet's settings became repos.*: each one set is copied over once (the old ones stay)
   carryOverSettings(vscode, context.globalState, { from: 'gannet', to: 'repos', keys: settingKeys(require('../package.json'), 'repos'), log: () => {} }).catch(() => {});
@@ -71,22 +73,59 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     run: (...a) => vscode.commands.executeCommand(...a), listed, copies, tilde: (p) => W.tilde(p, home),
     label: (p) => W.labelOf(p, workspaces.list(), home), home,
   });
+  const out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Repos') : null;
+  const log = (e) => { try { if (out) out.appendLine(`${(e && e.message) || e}`); } catch (_) { /* the channel is gone */ } };
+  const secretUse = context.services ? context.services.use('secretValues') : undefined;
+  if (secretUse) context.subscriptions.push(secretUse);
+  const holder = holderFor(secretUse);
+  // one list of the pages this window shows (each instance writes the whole file)
+  const copiesOpen = createCopiesOpen({ part: 'repos', dir: copiesOpenDir || path.join(home, '.local', 'share', 'perch', 'copies-open') });
+  const pagesDir = path.join(home, '.cache', 'agentic-works', 'repo-pages');
+  context.subscriptions.push({ dispose: () => { holder.releaseAll(); holder.dispose(); copiesOpen.dispose(); } });
   // a repo's tab (note 106): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
   // branch is read with this part's GitHub client and kept per repo under home, and the page it shows is written there
   // for the chat (note 109)
   const panels = createRepoPanels({
     vscode, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), workspaceState: context.workspaceState, local,
     clientFor, branches: createBranchStore({ file: path.join(home, '.config', 'agentic-works', 'repo-branches.json') }),
-    pages: createPageFiles({ dir: path.join(home, '.cache', 'agentic-works', 'repo-pages') }), switches,
+    pages: createPageFiles({ dir: pagesDir }), switches, holder, copiesOpen, log,
   });
   context.subscriptions.push(panels);
-  // a workspace's Permissions tab (note 108); a copy's path opens its repo's tab instead
+  // Pages written before they were hidden go, once (the page files and current-*.md); then the pages no window shows
+  // any more (a window that died with tabs open), before any tab loads
+  const pageFilesIn = (d, want) => { try { return fs.readdirSync(d).filter(want).map((n) => path.join(d, n)); } catch (_) { return []; } };
+  const isPage = (n) => /^(?:pr-\d+|commit-[0-9a-f]+)\.md$/.test(n);
+  const pageFolders = () => {
+    const folders = [];
+    for (const owner of pageFilesIn(pagesDir, (n) => !n.startsWith('.') && !n.endsWith('.md'))) {
+      for (const repo of pageFilesIn(owner, (n) => !n.startsWith('.'))) folders.push(repo);
+    }
+    return folders;
+  };
+  const allPages = () => pageFolders().flatMap((d) => pageFilesIn(d, isPage));
+  clearOnce(pagesDir, () => {
+    try {
+      for (const f of [...allPages(), ...pageFilesIn(pagesDir, (n) => /^current-.*\.md$/.test(n))]) fs.rmSync(f, { force: true });
+    } catch (e) { log(e); throw e; }
+  });
+  try { copiesOpen.sweep(allPages()); } catch (e) { log(e); }
+  // a workspace's tab, which its line's gear opens (note 108); a copy's path opens its repo's tab instead
   const permissions = createPermissionsPanels({
     vscode, media: vscode.Uri.joinPath(context.extensionUri || vscode.Uri.file(context.extensionPath), 'media'), switches,
     openCopy: (c) => {
       // the account the sidebar lists the repo under, as a row's click would give, and GitHub's spelling of its name
       const listed = c && typeof c.repo === 'string' && tree ? tree.listedBy(c.repo) : null;
       return panels.openCopy(listed ? { path: c.path, repo: listed.fullName, login: listed.login } : c);
+    },
+    // its Delete, last in the tab, whose box is drawn there (Sean, 2026-12-13: "can we move the trash icon function
+    // into the permissions panel?"): none for home or a folder holding it, which Delete refuses whatever is asked
+    deleting: {
+      can: (p) => !(home && D.within(path.resolve(home), path.resolve(p))),
+      open: (p) => deleteBox.open({ path: p, at: 'w:' + p }),
+      go: (token, name) => deleteBox.go(token, name),
+      cancel: (token) => deleteBox.cancel(token),
+      closed: (p) => { if (boxIn && boxIn.tab === p) deleteBox.cancel(boxIn.token); },   // its box goes with it
+      resend: () => deleteBox.resend(),
     },
   });
   context.subscriptions.push(permissions);
@@ -129,8 +168,6 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const newFolders = createNewFolders({ memento: machine });
   // The connection's answer for the Connections page (note 110): the accounts as last read, and the errors the tree met
   // with them. gannet.connection is a number raised whenever the answer's JSON differs from the last raised.
-  const out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Repos') : null;
-  const log = (e) => { try { if (out) out.appendLine(`${(e && e.message) || e}`); } catch (_) { /* the channel is gone */ } };
   const conn = { accounts: null, asOf: null, state: 'unchecked', since: now(), raisedFor: '', number: 0, queued: false };
   let tree = null, sidebar = null;
   function connectionRow() {
@@ -210,6 +247,16 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       } catch { return false; }
     } });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
+  // Delete…'s box is drawn under its line: a row's in the Repos view, a workspace's own (w:<path>, no rows) in that
+  // workspace's tab (note 108). One box at a time: the place it was drawn in hears when it moves or closes.
+  let boxIn = null;   // where the box is drawn: { token, tab }, tab the workspace's path, or null for the Repos view
+  const drawBox = (tab, box) => (tab === null ? sidebar.post({ type: 'deleteBox', box }) : permissions.postBox(tab, box));
+  const postBox = (box) => {
+    const now = box ? { token: box.token, tab: !box.rows && typeof box.at === 'string' && box.at.startsWith('w:') ? box.at.slice(2) : null } : null;
+    if (boxIn && (!now || now.tab !== boxIn.tab)) drawBox(boxIn.tab, null);
+    if (now) drawBox(now.tab, box);
+    boxIn = now;
+  };
   const deleteBox = createDeleteBox({
     run, home, keep: [__dirname, process.execPath], remove: removeOne, tidy: tidyAfter,
     workspaces: () => workspaces.list(),
@@ -217,8 +264,11 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     roots: deleteRoots,
     remote: () => (vscode.env.remoteName ? os.hostname() : null),
     unsaved: () => (vscode.workspace.textDocuments || []).filter((d) => d.isDirty && d.uri.scheme === 'file').map((d) => d.uri.fsPath),
-    gone: (token, ids) => sidebar.post({ type: 'deleted', token, ids }),
-    post: (box) => sidebar.post({ type: 'deleteBox', box }),
+    gone: (token, ids) => {
+      sidebar.post({ type: 'deleted', token, ids });
+      if (ids.length && boxIn && boxIn.token === token && boxIn.tab !== null) permissions.close(boxIn.tab);   // the workspace's folder went: its tab closes
+    },
+    post: postBox,
   });
   sidebar.deleteBox = deleteBox;
   if (out) context.subscriptions.push(out);
@@ -403,27 +453,21 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     tree.redraw();
   }
 
-  // Delete… on a workspace's tree, or on a workspace directory itself (Sean, 2026-12-01: "on each node, we can add
-  // delete that deletes the folder/file"). It asks in a box in the Repos view, right under the line it is about (Sean,
-  // 2026-12-02; deleteBox.js), which says whether it goes to the Trash or for good (a remote window has no trash) and
-  // names the repos inside with work on no remote as git answers. `arg`: a row's context, { nodeId } (its bin, or a
-  // right-click's), or { path } (a workspace's line, w:<path> as the page names it). Refused outside the listed
-  // directories, on the home folder or one holding it, and on one holding this VS Code: the box says so.
-  // `arg`: { path } (a workspace's line), { nodeId } (a row's menu or bin: the rows selected with it), or { ids, at }
-  // (the page's own: the rows, and the row the box goes under). Rows name paths on this side only.
+  // Delete… on a workspace's tree (Sean, 2026-12-01: "on each node, we can add delete that deletes the folder/file").
+  // It asks in a box in the Repos view, right under the row it is about (Sean, 2026-12-02; deleteBox.js), which says
+  // whether it goes to the Trash or for good (a remote window has no trash) and names the repos inside with work on no
+  // remote as git answers. Refused outside the listed directories, on the home folder or one holding it, and on one
+  // holding this VS Code: the box says so. A workspace's own Delete is in its tab (note 108), not here.
+  // `arg`: { nodeId } (a row's menu or bin: the rows selected with it), or { ids, at } (the page's own: the rows, and
+  // the row the box goes under). Rows name paths on this side only.
   function deletePath(arg) {
     const named = arg && (Array.isArray(arg.ids) ? { ids: arg.ids, at: arg.at } : typeof arg.nodeId === 'string' ? { ids: sidebar.selectionWith(arg.nodeId), at: arg.nodeId } : null);
-    if (named) {
-      if (typeof named.at !== 'string') return;
-      const rows = sidebar.rowsFor(named.ids);
-      if (!rows) return;   // not in the tree drawn: it is being drawn again
-      if (rows.refused) deleteBox.open({ at: named.at, refused: rows.refused });
-      else deleteBox.open({ paths: rows.items.map((r) => r.path), ids: rows.items.map((r) => r.id), stays: rows.items.filter((r) => r.stays).map((r) => r.id), at: named.at });
-      return;
-    }
-    const p = arg && typeof arg.path === 'string' ? arg.path : null;
-    if (!p) { vscode.window.showErrorMessage("Repos: can't delete: not a path."); return; }   // no line to put a box under
-    deleteBox.open({ path: p, at: 'w:' + p });
+    if (!named) { vscode.window.showErrorMessage("Repos: can't delete: no row named."); return; }   // no line to put a box under
+    if (typeof named.at !== 'string') return;
+    const rows = sidebar.rowsFor(named.ids);
+    if (!rows) return;   // not in the tree drawn: it is being drawn again
+    if (rows.refused) deleteBox.open({ at: named.at, refused: rows.refused });
+    else deleteBox.open({ paths: rows.items.map((r) => r.path), ids: rows.items.map((r) => r.id), stays: rows.items.filter((r) => r.stays).map((r) => r.id), at: named.at });
   }
 
   // Add to Chat on a workspace's folder or file (2026-12-03; note 114): its path to the Agents part's chat tab
@@ -580,7 +624,18 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     'gannet.openRepoPanel': (spec) => panels.open(spec),
     // for the Agents part: the file of the repo tab's page in front, { path, label }, or null
     'gannet.activeRepoPageFile': () => panels.activePageFile(),
-    // the listed workspaces that exist, for the Agents part; and the shield's tab: { path }, checked by the panels
+    // for the Agents part (note 111, *A tab that read an item*): the Open chat spec of the commit or PR a page's file
+    // under repo-pages holds, as its Ask would send it; null for any other file. Only its head is read
+    'gannet.itemChatOfFile': (file) => {
+      if (typeof file !== 'string' || !file) return null;
+      const abs = path.resolve(file), rel = path.relative(pagesDir, abs);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !abs.endsWith('.md')) return null;
+      try {
+        const fd = fs.openSync(abs, 'r');
+        try { const b = Buffer.alloc(4096); return specOfPageFile(b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0))); } finally { fs.closeSync(fd); }
+      } catch (_) { return null; }
+    },
+    // the listed workspaces that exist, for the Agents part; and the gear's tab: { path }, checked by the panels
     'gannet.workspaces': () => listed(),
     'gannet.openPermissions': (spec) => permissions.open(spec),
     // every copy Repos remembers, { path, repo }; and the title bar's shield: the central tab, the Agents part's

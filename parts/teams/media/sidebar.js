@@ -151,6 +151,19 @@
     return p;
   }
 
+  /** A row's picture beside its lines: one photo (a person's, or a meeting's calendar), or a group chat's two, overlapping
+   * in the same space (note 120, *Group chats*). */
+  function face(row, r) {
+    const img = (src, cls) => { const i = el('img', cls); i.setAttribute('alt', ''); i.setAttribute('src', src); return i; };
+    if (r.faceSrc) row.append(img(r.faceSrc, 'avatar'));
+    else if (r.faceSrcs && r.faceSrcs.length) {
+      const pair = el('span', 'avatar pair');
+      for (const src of r.faceSrcs.slice(0, 2)) pair.append(img(src));
+      row.append(pair);
+    } else return;
+    row.classList.add('face');
+  }
+
   function chatRow(r) {
     const row = el('div', 'row chat'); row.setAttribute('role', 'option');
     if (r.unread) row.classList.add('unread');
@@ -165,7 +178,7 @@
     body.append(line);
     // no last-message preview in the chat list: just the pic and the name (Sean, 2026-12-11).
     // the whole last message is still on r.title for hover, and the Needs-you rows keep theirs.
-    if (r.faceSrc) { const img = el('img', 'avatar'); img.setAttribute('alt', ''); img.setAttribute('src', r.faceSrc); row.append(img); row.classList.add('face'); }
+    face(row, r);
     row.append(body);
     return row;
   }
@@ -185,7 +198,7 @@
     body.append(line);
     if (r.preview) body.append(preview(r.preview));
     // the face beside both lines, as on a chat's row
-    if (r.faceSrc) { const img = el('img', 'avatar'); img.setAttribute('alt', ''); img.setAttribute('src', r.faceSrc); row.append(img); row.classList.add('face'); }
+    face(row, r);
     row.append(body);
     return row;
   }

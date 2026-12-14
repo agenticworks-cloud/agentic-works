@@ -980,7 +980,7 @@ async function until(what, ok) {
     fs.rmSync(BRANCHES, { force: true });
     reset(); calls.length = 0; ghCalls.length = 0;
     answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages, now: o.now, isFocused: o.isFocused });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages, now: o.now, isFocused: o.isFocused, holder: o.holder, copiesOpen: o.open });
     await inst.open({ repo: 'acme/widgets', account: 'lee' });
     const p = rec.panels.at(-1);
     await until('develop\'s list', () => body(p).kind === 'list' && body(p).branch === 'develop');
@@ -1335,6 +1335,79 @@ async function until(what, ok) {
     assert.strictEqual(text, pullText({ repo: 'acme/widgets', page: body(p).page }));
     assert.deepStrictEqual(calls.map(([name]) => name), ['pullPage']);
     inst.dispose(); p.dispose();
+  }
+
+  // what the secret rules find is hidden in a page, held while its tab is open, and the page goes with its last panel
+  // (note 123); the commit Ask's first sentence hides it too, in the short form
+  {
+    const { holderFor } = require('../src/secretHide.js');
+    const j = (...a) => a.join('');
+    const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
+    const long = '[secret ' + 'hidden: AWS access key, handle abcdef]';
+    const short = '[secret ' + 'hidden: AWS access key]';
+    const holds = [];
+    const service = {
+      exceptions: () => ({ ignore: [], allowed: [] }), handleOf: () => 'abcdef', shim: '/aw/aw-secret',
+      hold: (key, held) => holds.push(['hold', key, held]), release: (key) => holds.push(['release', key]),
+    };
+    const holder = holderFor({ value: service });
+    const opened = []; const closedAsk = []; let last = false;
+    const open = { opened: (f) => opened.push(f), closed: (f) => { closedAsk.push(f); return last; } };
+    const { inst, p } = await onDevelop({ pages, holder, open });
+    gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha, headline: `Use ${K}`, rest: `and ${K} again` });
+    await send(p, { type: 'commit', sha: SHA });
+    const file = path.join(PAGES, 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(!text.includes(K), text);
+    const lines = text.split('\n');
+    assert.ok(lines[0].startsWith('# Commit 4e2f9a1 in acme/widgets: Use ' + long), lines[0]);
+    assert.ok(lines[1] === '' && lines.slice(2, 6).every((l) => l.startsWith('> ')), text);
+    assert.deepStrictEqual(opened, [file]);
+    const h = holds.filter((x) => x[0] === 'hold').at(-1);
+    assert.strictEqual(h[1], 'repos:acme/widgets/commit-4e2f9a1b2c3d');
+    assert.strictEqual(h[2][0].value, K);
+    assert.strictEqual(h[2][0].where.item, 'Use ' + long);
+    // current-commit.md is a copy of the hidden page
+    const cur = path.join(PAGES, 'current-commit.md');
+    if (fs.existsSync(cur)) assert.ok(!fs.readFileSync(cur, 'utf8').includes(K));
+    // the Ask's first sentence: the short form
+    const specs = [];
+    vs.commands.registerCommand('perch.openItemChat', (spec) => { specs.push(spec); return { result: 'opened' }; });
+    await send(p, { type: 'commit', sha: SHA });
+    await send(p, { type: 'commitChat' });
+    assert.strictEqual(specs.length, 1);
+    assert.ok(!JSON.stringify(specs[0]).includes(K) && specs[0].about.includes('Use ' + short) && specs[0].tooltip.includes(short), JSON.stringify(specs[0]));
+    rec.commands.delete('perch.openItemChat');
+    // closed while another window shows the page: the file stays, the value is released; the last one removes it
+    p.dispose();
+    await tick();
+    assert.deepStrictEqual(closedAsk, [file]);
+    assert.ok(holds.some((x) => x[0] === 'release' && x[1] === 'repos:acme/widgets/commit-4e2f9a1b2c3d'));
+    assert.ok(fs.existsSync(file), 'another window shows it');
+    assert.ok(fs.existsSync(cur), 'current-commit.md stays');
+    inst.dispose();
+    last = true;
+    const second = await onDevelop({ pages, holder, open });
+    gh.getCommit = async (o, r, sha) => ({ ...COMMIT, sha, headline: `Use ${K}`, rest: `and ${K} again` });
+    await send(second.p, { type: 'commit', sha: SHA });
+    second.p.dispose(); await tick();
+    assert.ok(!fs.existsSync(file), 'the last one removes it');
+    assert.ok(fs.existsSync(cur), 'current-commit.md stays');
+    second.inst.dispose();
+    // a PR's page: the title held, hidden in the heading
+    last = true;
+    const pr = await onDevelop({ pages, holder, open });
+    const was = answers.pullPage;
+    answers.pullPage = async (spec) => { const r = await was(spec); return r.ok ? { ...r, page: { ...r.page, title: `Rotate ${K}` } } : r; };
+    await send(pr.p, { type: 'pull', number: 45 });
+    answers.pullPage = was;
+    const prFile = path.join(PAGES, 'acme', 'widgets', 'pr-45.md');
+    const ptext = fs.readFileSync(prFile, 'utf8');
+    assert.ok(ptext.startsWith('# PR #45 in acme/widgets: Rotate ' + long + '\n\n> '), ptext);
+    assert.ok(holds.some((x) => x[0] === 'hold' && x[1] === 'repos:acme/widgets/pr-45'));
+    pr.p.dispose(); await tick();
+    assert.ok(!fs.existsSync(prFile));
+    pr.inst.dispose();
   }
 
   // lists are not told: the PR list and Commits name no page, at once when the tab goes back to one drawn from memory;

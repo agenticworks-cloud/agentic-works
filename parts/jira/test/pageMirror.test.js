@@ -188,3 +188,38 @@ test('dropCurrent deletes current.confluence, never throws, and a write does not
   m.setCurrent(f);
   assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });
+
+// ---- secrets hidden in the copies (note 123)
+const jn = (...a) => a.join('');
+const KEY = jn('AKIA', 'IOSFODNN7', 'EXAMPLE');
+const holderOf = () => {
+  const calls = [];
+  return { calls, hiding: () => ({ exceptions: { ignore: [], allowed: [] }, handleOf: () => 'k7q2xm', shim: '/s/aw-secret' }),
+    hold: (key, item, held) => calls.push(['hold', key, item, held]), release: (key) => calls.push(['release', key]), releaseAll: () => calls.push(['releaseAll']) };
+};
+
+test('a page copy hides a key in its body and holds it under confluence:<SPACE>-<id>', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')); const holder = holderOf();
+  const m = createPageMirror({ dir, holder });
+  const v = view(); v.page.title = 'Plan ' + KEY; v.page.adf = doc(p('Use ' + KEY + ' now.'));
+  v.footer[0].adf = doc(p('and ' + KEY));
+  const text = fs.readFileSync(m.write(v), 'utf8');
+  assert.ok(!text.includes(KEY));
+  assert.ok(text.includes('Use [secret ' + 'hidden: AWS access key, handle k7q2xm] now.'));
+  assert.ok(text.split('\n')[3].startsWith('# Values shown as'));
+  const hold = holder.calls.find((c) => c[0] === 'hold');
+  assert.strictEqual(hold[1], 'confluence:DEMO-1001');
+  assert.strictEqual(hold[2], 'Plan [secret ' + 'hidden: AWS access key, handle k7q2xm]');
+  assert.strictEqual(hold[3].length, 1);
+});
+
+test('closing a page releases it and deletes the copy only when no other window shows it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')); const holder = holderOf(); let answer = false;
+  const m = createPageMirror({ dir, holder, open: { opened() {}, closed: () => answer, sweep: () => [], dispose() {} } });
+  const f = m.write(view());
+  m.closed('DEMO', '1001');
+  assert.ok(fs.existsSync(f));
+  assert.deepStrictEqual(holder.calls.filter((c) => c[0] === 'release'), [['release', 'confluence:DEMO-1001']]);
+  answer = true; m.closed('DEMO', '1001');
+  assert.strictEqual(fs.existsSync(f), false);
+});

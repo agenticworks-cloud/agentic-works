@@ -301,6 +301,8 @@ is the kind, **Email**, not this thread *(Sean, 2026-12-12: "the tab title as, f
 name]" — the same call for Teams' conversation tab, labelled **Teams**)*. The subject, without the `RE:`, `FW:` or
 `Fwd:` in front, in any case and however many there are *(my call)*, shows in the thread's own header, where the tab's
 label used to carry it. Built on `tab-titles-by-kind`, merged locally into main in `df060c3c` and included in 1.1.40.
+Jira's ticket tab and Confluence's page tab followed on 2026-12-13, labelled **Jira** and **Confluence** (the Jira
+part's notes 101 and 102), built on works7 and merged locally into main in `b4e58fa0` and included in 1.1.42.
 
 - **The messages** *(Sean)*, each with its sender, time, To and CC, and body. Oldest at the top and newest at the
   bottom, scrolled to the bottom, as the Teams tab is *(my call)*. They come from every folder but Drafts, so his own
@@ -434,8 +436,9 @@ As in the Teams tab ([note 111](111-open-chat.md)) *(Sean)*.
   - **about**, as the Teams part's: "This chat is about the email thread Nightly job failed (conversation id AAQkAD…,
     newest message id AAMkAD…)." The ids let Claude read the thread with the ms365 tools. The sentence is not shown
     in the message's bubble, so long ids cost nothing there.
-- **A message's Ask** sits on the message's hover, at its top right *(Sean; the place, my call)*. It opens the same
-  chat and puts a line naming the message in its box *(my call on the wording)*:
+- **A message's Ask** sits on the message's hover, at its top right *(Sean; the place, my call)*, and since 2026-12-14
+  also shows once a finger has tapped the message, until a tap elsewhere (note 101, *Buttons a finger can reach*). It
+  opens the same chat and puts a line naming the message in its box *(my call on the wording)*:
   - "About Ben Carter's email at 14:01: ", today's without its date, else "of Dec 5, 14:01";
   - "About my email at 14:01: " for his own.
 
@@ -1658,7 +1661,9 @@ EMAIL                                                        🔍 ⟳
   row is never bold or dotted for unread, even though Outlook's does. This is the one place the look departs from the
   Outlook list on purpose; called out here for Sean to keep or drop.
 - **Clear** stays on **Needs you's rows only** *(the second version's call)*, a button on a row's hover: "Clear: done,
-  or not for me". No other folder's rows have it.
+  or not for me". No other folder's rows have it. *(2026-12-13: and always on a screen that can't hover, a tablet's,
+  where the tap on a row opens its thread and the list no longer has the focus that showed it: note 101, Buttons a
+  finger can reach)*
 - **Clicking a row** opens the thread's tab, as before (*The thread tab*). A draft's row opens the draft in Outlook
   *(my call, kept)*.
 - **Needs you's count and last check** *(Sean)* ride on its quick link, muted and smaller — "2 · Last checked 05:40" —

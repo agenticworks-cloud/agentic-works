@@ -12,8 +12,8 @@ keep checkouts in, on top, and **GitHub**, your repos grouped by owner, below.
 ```
 REPOS                                [+ account] [⟳]
  WORKSPACES
-  (unpin) ▸ (folder) /git               [🗑] [📁+]  (the unpin and 🗑 show on hover)
-  (unpin) ▾ (folder) ~/isec             [🗑] [📁+]
+  (unpin) ▸ (folder) /git               [📁+] [⚙]  (the unpin shows on hover; always, on a touch screen)
+  (unpin) ▾ (folder) ~/isec             [📁+] [⚙]
             ▸ (cat) research      acme/research · 5 changed
               (file) notes.txt          [🗑]
           + Add Workspace…
@@ -78,8 +78,10 @@ REPOS                                [+ account] [⟳]
   the Explorer; **Edit** in its tab row, or Ctrl+Shift+V (Cmd+Shift+V on a Mac), shows its text, and **Preview**
   turns it back. Files over 10 MB offer **Open on GitHub** instead.
 - **Using it.** Clicking a row opens or toggles it; what is expanded is remembered across reloads. Right-click a
-  row for its menu (Check Out, Check Out to…, Reveal, Add to Window, Push as This Account, Open on GitHub, Hide
-  Account, Hide Owner). With the list focused, Up/Down move, Right/Left expand and collapse, Enter or Space clicks.
+  row for its menu (Check Out, Check Out to…, Reveal, Add to Window, Push as This Account, Add to Recent or Remove
+  from Recent, Open on GitHub, Hide Account, Hide Owner), or a workspace's line for Remove from List. A row's
+  buttons show on hover and on the selected row; on a touch screen, which can't hover, they are always there. With
+  the list focused, Up/Down move, Right/Left expand and collapse, Enter or Space clicks.
   While you scroll, the rows a row sits under (its owner, repo and folders, five at most) stay pinned at the top, as
   in VS Code's Explorer; clicking a pinned row scrolls to it.
 - **Git colours.** A checkout's files and folders look as they do in VS Code's Explorer: a changed file has its name
@@ -116,9 +118,11 @@ Linux, then the folders one level under your home folder (`~/code`, `~/Developer
 and your home folder itself when none do or it holds a repo directly. The design, with the reasons behind each rule:
 [docs/notes/101-gannet.md](docs/notes/101-gannet.md).
 
-Each workspace line also has a shield button (shown while the Agents part is on). It opens the workspace's
-**Permissions** tab, where you switch what Claude tabs may do in that workspace's folders without asking; see
-[note 108](../../docs/notes/108-permissions.md).
+Each workspace line also has a gear, **Settings**, which opens the workspace's tab. Under the workspace's name come
+**Permissions**, where you switch what Claude tabs may do in that workspace's folders without asking, and **Codebase
+search**, both while the Agents part is on ([note 108](../../docs/notes/108-permissions.md)); then, last, **Delete**
+(below). Your home folder can't be deleted, so its tab has no Delete, and with the Agents part off its line has no
+gear.
 
 A shield is on each copy's row, the rows a repo with several copies has under it (shown while the Agents part is on);
 a repo with one copy has its switches behind the repo row's one button. The shield opens its repo's tab on
@@ -135,28 +139,35 @@ the changed counts come a moment later, git being asked four repos at a time, so
 does not wait for all of them. **Add to Chat** (right-click a folder or file) adds it to the Agents chat tab used
 last, as a chip with the next message, and brings that tab to the front; with no tab open, it opens a Claude tab in
 the file's repo, or its workspace ([note 114](../../docs/notes/114-adding-files-to-chat.md)). **Delete…** (the bin
-on hover, or right-click) deletes
-a folder or file in it, or the workspace directory itself, which also takes it off the list; on a folder or a
-workspace the bin says **Delete Recursively…**, as all that is in it goes too. It always asks first, in a box that
-opens right under the line:
+on hover, or right-click) deletes a folder or file in it; on a folder the bin says **Delete Recursively…**, as all
+that is in it goes too. The workspace directory itself is deleted from its tab: **Delete Recursively…**, last there,
+which also takes it off the list and closes the tab. It always asks first, in a box that opens right under the row,
+or in the tab under the button:
 
 ```
-  (unpin) ▾ (folder) /git               [🗑] [📁+]
-      ┌───────────────────────────────────────────┐
-      │ Delete /git?                              │
-      │ Goes to the Trash and leaves the          │
-      │ Workspaces list.                          │
-      │ 121 repos · over 27 GB                    │
-      │ ⚠ 52 repos have work on no remote         │
-      │   agentic-works    3 unpushed · 2 changed │
-      │   …                                       │
-      │   47 more                                 │
-      │ ? 11 git couldn't read                    │
-      │ ◌ Checking 120 of 121…                    │
-      │ Type git to delete it:                    │
-      │ [git                                    ] │
-      │                         [Delete] [Cancel] │
-      └───────────────────────────────────────────┘
+  /git
+
+  Permissions   …
+  Codebase search   …
+
+  Delete
+  Moves /git and everything in it to the Trash, and takes it off the Workspaces list.
+  [Delete Recursively…]
+  ┌───────────────────────────────────────────┐
+  │ Delete /git?                              │
+  │ Goes to the Trash and leaves the          │
+  │ Workspaces list.                          │
+  │ 121 repos · over 27 GB                    │
+  │ ⚠ 52 repos have work on no remote         │
+  │   agentic-works    3 unpushed · 2 changed │
+  │   …                                       │
+  │   47 more                                 │
+  │ ? 11 git couldn't read                    │
+  │ ◌ Checking 120 of 121…                    │
+  │ Type git to delete it:                    │
+  │ [git                                    ] │
+  │                         [Delete] [Cancel] │
+  └───────────────────────────────────────────┘
 ```
 
 - At once, where it goes: to the Trash on your own machine, or **for good** in a remote window, which has no trash;
@@ -172,8 +183,9 @@ opens right under the line:
 - **Delete** is there once every repo has answered or had its 10 seconds, and at once for a file, a link or a folder
   with no repos. For a whole workspace, or a folder holding work on no remote or a repo that couldn't be checked,
   type its name first (`git` for `/git`); then **Delete**, or Enter.
-- Escape or **Cancel** closes the box and stops the check. After Delete, the box says it is moving it to the Trash;
-  the line goes when it is done, or the box says what went wrong.
+- Escape or **Cancel** closes the box and stops the check, as closing a workspace's tab does. After Delete, the box
+  says it is moving it to the Trash; the row goes when it is done (a workspace leaves the list and its tab closes),
+  or the box says what went wrong.
 
 Several rows at once: click one, then Shift+click another for the rows between, or Ctrl+click (Cmd on a Mac) to add
 or take out one; on the GitHub side, Shift+↑/↓ too, and Escape goes back to one row. A selection stays in one

@@ -174,7 +174,8 @@ results" and on "Open KEY".
   your own comments.
 - **Content jay can't edit,** such as tables, panels and images, is
   kept exactly as it is. You can move or delete it, but not edit
-  inside it.
+  inside it. A table is shown as a table, and the plain-text copy has
+  it as a Markdown table; the rest shows as a label.
 - **Conflicts:** before saving, jay re-reads the field. If it changed
   in Jira since you opened it, jay doesn't save; it keeps your draft and
   offers Reload.
@@ -202,7 +203,8 @@ the pickers don't narrow it. A row is:
 Comments and changes by apps and automation don't count. Opening the
 ticket or page doesn't take a row out. Editing a comment doesn't answer
 a mention or a comment (on a ticket it is a move, which answers an
-assignment). **Clear** (the ✓ on a row, on hover) takes it out until
+assignment). **Clear** (the ✓ on a row, on hover; always, on a touch
+screen) takes it out until
 something newer comes. A ticket or page you can no longer see goes too.
 The first start looks back 7 days. Confluence rows follow
 `jira.confluence.enabled`.
@@ -237,13 +239,18 @@ rows do, and they see the whole site.
 
 ## The agent hook
 
-Each open ticket is written as plain text to `~/.jay/issues/<KEY>.jira`,
+Each open ticket is written as text to `~/.jay/issues/<KEY>.jira`,
 and `~/.jay/current.jira` is the one most recently in front, with a
 `# Brought to the front:` line saying when; switching jay off in Agentic
-Works deletes it. Agentic Works installs a skill that tells its agents to
-read it; for Cursor's own agent, add this line to its rules (or, for
-Claude Code without Agentic Works, to `~/.claude/CLAUDE.md`). jay never
-writes those files:
+Works deletes it. What the secret check's rules find in a ticket or a
+Confluence page (a key, a token, a password) is hidden in its file and in
+Needs you's records, while the tab shows the real text; an agent can use
+a hidden value only through `aw-secret`, once you allow its command
+([note 123](../../docs/notes/123-secrets-in-copies.md)). Agentic Works
+installs a skill that tells its agents to read `current.jira`; for
+Cursor's own agent, add this line to its rules (or, for Claude Code
+without Agentic Works, to `~/.claude/CLAUDE.md`). jay never writes those
+files:
 
 ```
 - Jira: when I say "this ticket", "this issue" or "the epic" without a key, read ~/.jay/current.jira (written by jay); change Jira only when I say so, with the Jira MCP server and the keys in it.
@@ -267,7 +274,8 @@ Everything is under `~/.jay`, with directories mode 700 and files mode
 - `cache/`: the cached trees. Each file belongs to the account that
   wrote it and is never shown to another.
 - `issues/*.jira`: one file per open ticket tab (jay's, or an
-  Atlassian page jay opened), removed when the tab closes.
+  Atlassian page jay opened), removed when the last tab showing it
+  closes, in any window.
 - `current.jira`: the ticket most recently in front, with the time it was brought to the front.
 - `seen.json`: when you last looked at each ticket.
 

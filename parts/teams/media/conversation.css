@@ -44,7 +44,8 @@ body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family
 .msg .reaction.mine { border-color: var(--vscode-focusBorder); }
 .msg .reaction:hover { background: var(--vscode-toolbar-hoverBackground); }
 .react-bar { position: absolute; top: -12px; right: 8px; display: none; gap: 1px; padding: 1px 3px; border-radius: 12px; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent)); box-shadow: 0 1px 4px var(--vscode-widget-shadow, rgba(0,0,0,.3)); z-index: 2; }
-.msg:hover > .react-bar, .msg:focus-within > .react-bar { display: flex; }
+/* the hover bar: on hover or focus, or once a finger has tapped the message (.tapped, Agentic Works' note 101) */
+.msg:hover > .react-bar, .msg:focus-within > .react-bar, .msg.tapped > .react-bar { display: flex; }
 .react-bar button { font: inherit; font-size: 14px; line-height: 20px; width: 24px; padding: 0; border: none; border-radius: 10px; background: none; color: var(--vscode-foreground); cursor: pointer; }
 .react-bar button:hover, .react-bar button:focus-visible { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); outline: none; }
 .react-bar button.ask { width: auto; padding: 0 6px; font-size: 12px; }

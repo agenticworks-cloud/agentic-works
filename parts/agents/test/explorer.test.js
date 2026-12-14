@@ -89,6 +89,10 @@ try {
   const plain = write(path.join(tmp, 'company', 'plain.json'), '{ "name": "Acme Works" }');
   for (const o of [{ tab: { id: 'tab-z', title: 'Z' } }, { companyFile: plain }, { companyFile: path.join(tmp, 'nowhere.json') }, { companyFile: write(path.join(tmp, 'company', 'bad.json'), '{') }, {}])
     assert.deepStrictEqual(listRules(Object.assign({ home: ruleHome }, o)), [AW], JSON.stringify(o));
+  // topics switched off (agents.topic.enabled false): one row says so, whatever rules there are, and opens the setting
+  assert.deepStrictEqual(listRules({ off: true, tab: { id: 'tab-a', title: 'works4' }, companyFile, home: ruleHome }), [
+    { name: 'topic', source: 'your settings', description: 'Off: no tab names or shows a topic (agents.topic.enabled)', file: 'setting:agents.topic.enabled' },
+  ]);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
 // the company's skills (its company file's skills, and the user's choices, src/skillChoices.js): one row each, from its

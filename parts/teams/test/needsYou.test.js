@@ -46,6 +46,20 @@ test('listFacts: a one-to-one from its preview; a group its read time; each its 
   assert.deepStrictEqual([g.kind, g.read, g.hidden, g.theirs], ['group', at('10:00'), true, undefined]);
 });
 
+test('listFacts: a group chat records two of its others\' photos, and a meeting chat its calendar', () => {
+  const mem = (userId, displayName) => ({ userId, displayName });
+  const g = N.listFacts(grp(m('q', 'a', at('11:00')), { members: [mem(ME, 'Sean Ahn'), mem('b', 'Ben Carter'), mem('a', 'Ana Lima'), mem('d', 'Dana White')] }), ME, SINCE);
+  assert.deepStrictEqual([g.face, g.faces, g.meeting], [null, [{ id: 'a', name: 'Ana Lima' }, { id: 'b', name: 'Ben Carter' }], false]);
+  const mt = N.listFacts(grp(m('q', 'a', at('11:00')), { chatType: 'meeting', members: [mem(ME, 'Sean Ahn'), mem('b', 'Ben Carter'), mem('a', 'Ana Lima')] }), ME, SINCE);
+  assert.deepStrictEqual([mt.face, mt.faces, mt.meeting], [null, null, true]);
+  const kept = N.merge(N.merge(null, g), { key: g.key });
+  assert.deepStrictEqual([kept.faces, kept.meeting], [g.faces, false], 'a later fact without them keeps them');
+  const row = N.pageRow(N.rowsOf([N.merge(null, Object.assign({}, g, { mention: fact('m', at('11:00')) }))], ON)[0]);
+  assert.deepStrictEqual([row.faces, row.meeting], [g.faces, false]);
+  const mrow = N.pageRow(N.rowsOf([N.merge(null, Object.assign({}, mt, { mention: fact('m', at('11:00')) }))], ON)[0]);
+  assert.strictEqual(mrow.meeting, true);
+});
+
 test('needsRead: a changed group chat, read or not; a one-to-one only when its last message is not a person\'s', () => {
   assert.strictEqual(N.needsRead(grp(m('q', 'a', at('11:00'))), null, SINCE), true, 'first sight, within the look-back');
   assert.strictEqual(N.needsRead(grp(m('q', 'a', '2026-11-09T09:00:00Z')), null, SINCE), false, 'older than the look-back');
@@ -137,4 +151,33 @@ test('rowsOf, pageRow and badgeOf: newest first, one row per chat, three names t
 test('clearedAt covers the newest message the record knows of', () => {
   assert.strictEqual(N.clearedAt(rec({ theirs: fact('t', at('11:30')), mention: fact('m', at('11:00')) })), at('11:30'));
   assert.strictEqual(N.clearedAt(rec({})), null);
+});
+
+test('a record is hidden before it is cut', () => {
+  const { hideText } = require('../src/secretHide');
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (t) => hideText(t, { exceptions: { ignore: [], allowed: [] } });
+  const body = 'a'.repeat(70) + ' ' + K + ' and more';   // K straddles the 80-character cut
+  const f = N.factOf(m('1', 'b', at('11:00'), body), undefined, hide);
+  for (const piece of [K, 'AKIAIOS', 'IOSFODNN7', 'EXAMPLE']) assert.ok(!f.text.includes(piece) && !f.tip.includes(piece), piece);
+  assert.ok(f.tip.includes('[secret ' + 'hidden: AWS access key]'));
+  const l = N.listFacts(one(m('1', 'b', at('11:00'), body), { chatType: 'group', topic: 'Keys ' + K }), ME, SINCE, hide);
+  assert.ok(!l.name.includes('AKIA') && l.name.includes('hidden'));
+  const o = N.listFacts(one(m('1', 'b', at('11:00'), body)), ME, SINCE, hide);
+  assert.ok(!JSON.stringify(o).includes('AKIA'));
+  assert.ok(!JSON.stringify(N.messageFacts([m('1', 'b', at('11:00'), body, MENTION)], ME, SINCE, hide)).includes('AKIA'));
+  assert.ok(N.factOf(m('1', 'b', at('11:00'), body)).tip.includes(K), 'no hide: as it was');
+});
+
+test('an old record is rebuilt from its hidden tip: a key its 80-character text cut in two is hidden', () => {
+  const { hideText } = require('../src/secretHide');
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (t) => hideText(t, { exceptions: { ignore: [], allowed: [] } });
+  const whole = 'b'.repeat(70) + ' ' + K + ' and more';
+  const old = { key: 'chat:d', name: 'Keys ' + K, theirs: fact('1', at('11:00'), { text: whole.slice(0, 80), tip: whole }), mention: fact('2', at('11:00'), { text: 'plain  words', tip: undefined }) };
+  assert.ok(old.theirs.text.endsWith('AKIAIOS'.slice(0, 7)) || old.theirs.text.includes('AKIA'), 'the old text holds the first part of the key');
+  const r = N.hideRecord(old, hide);
+  for (const piece of [K, 'AKIA', 'IOSFODNN7', 'EXAMPLE']) assert.ok(!r.theirs.text.includes(piece) && !r.theirs.tip.includes(piece) && !r.name.includes(piece), piece);
+  assert.strictEqual(r.theirs.text, N.factOf(m('1', 'b', at('11:00'), whole), undefined, hide).text);
+  assert.strictEqual(r.mention.text, 'plain  words', 'a fact with no tip keeps its hidden text');
 });

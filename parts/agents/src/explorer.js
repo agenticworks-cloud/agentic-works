@@ -226,11 +226,13 @@ function listCommands({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(o
 /**
  * The rules a tab's topic is asked with (src/topic.js), the one that wins first: the tab in front's own (the file its agent
  * writes), the company's (topic in the company file, at its entry), then Agentic Works' own, shown read-only. Each says its
- * rule and the most words it lets a topic have.
- * @param {{ tab?: { id: string, title: string }, companyFile?: string, home?: string }} o
+ * rule and the most words it lets a topic have. With topics switched off (`off`, Topic.SETTING false), one row says so
+ * instead, and opens the setting: no rule is used.
+ * @param {{ off?: boolean, tab?: { id: string, title: string }, companyFile?: string, home?: string }} o
  */
-function listRules({ tab, companyFile, home = os.homedir() } = {}) {
+function listRules({ off, tab, companyFile, home = os.homedir() } = {}) {
   const Topic = require('./topic');
+  if (off) return [{ name: 'topic', source: 'your settings', description: `Off: no tab names or shows a topic (${Topic.SETTING})`, file: Topic.SETTING_TARGET }];
   const say = (r) => (r.rule ? r.rule + (r.words ? ` · up to ${r.words} words` : '') : `Topics of up to ${r.words} words`);
   const text = (f) => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch (_) { return ''; } };
   const out = [];

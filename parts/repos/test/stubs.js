@@ -185,10 +185,12 @@ function fakeVscode(opts = {}) {
         }
         return true;
       },
-      // the Trash: what was sent there, gone from disk (opts.trashFails: the Trash refuses it)
+      // the Trash: what was sent there, gone from disk (opts.trashFails: the Trash refuses it; opts.trashHold, a
+      // promise: it answers once that settles)
       fs: {
         delete: async (uri, o = {}) => {
           (rec.trashed = rec.trashed || []).push({ path: uri.fsPath, opts: o });
+          if (opts.trashHold) await opts.trashHold;
           if (opts.trashFails) throw new Error('no trash here');
           require('fs').rmSync(uri.fsPath, { recursive: !!o.recursive, force: false });
         },

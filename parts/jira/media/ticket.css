@@ -58,6 +58,17 @@ h2 { font-size: 1.1em; margin: 18px 0 6px; }
 .jay-atom { display: inline-block; border: 1px dashed var(--vscode-panel-border); border-radius: 3px; padding: 0 6px; opacity: 0.85; user-select: none; }
 .jay-atom-block { display: block; margin: 6px 0; padding: 6px 8px; }
 .jay-atom .open-jira { margin-left: 4px; padding: 0 6px; }
+/* A table, drawn read-only (2026-12-14): no label's box, and its text can be selected; a wide one scrolls inside
+   itself. In the editor, a dashed box, moved or deleted as a whole. Borders and header shade come from the text's own
+   colour. */
+.jay-atom-table { border: none; padding: 0; opacity: 1; overflow-x: auto; }
+.jay-doc .jay-atom-table { user-select: text; }
+.ProseMirror .jay-atom-table { border: 1px dashed var(--vscode-panel-border); padding: 6px; }
+.jay-table { border-collapse: collapse; }
+.jay-table th, .jay-table td { border: 1px solid color-mix(in srgb, var(--vscode-foreground) 25%, transparent); padding: 4px 8px; text-align: left; vertical-align: top; }
+.jay-table th { font-weight: 600; background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); }
+.jay-table th > *, .jay-table td > * { margin: 0; }
+.jay-table th > * + *, .jay-table td > * + * { margin-top: 4px; }
 
 .jay-editor { position: relative; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); background: var(--vscode-input-background); padding: 4px 8px; min-height: 3em; }
 .jay-editor:focus-within { border-color: var(--vscode-focusBorder); }

@@ -77,3 +77,13 @@ test("the tooltip has a person who is only in a message's To", () => {
   const thread = { conversationId: 'c', subject: 'S', messages: [m('1', { from: ANA, toRecipients: [KIM], ccRecipients: [] })] };
   assert.strictEqual(threadSpec(thread, { mine: new Set(['ben.carter@example.com']) }).tooltip, 'S\nAna Silva, Kim Lee');
 });
+
+test("an Ask chat's first sentence hides a key in the subject", () => {
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (x) => x.split(K).join('[secret ' + 'hidden: AWS access key]');
+  const s = threadSpec({ conversationId: 'c', subject: 'Key ' + K, messages: [] }, { hide });
+  const out = JSON.stringify(s);
+  assert.ok(!out.includes(K));
+  assert.ok(s.name.startsWith('Key [secret ') && !s.name.includes(K));
+  assert.ok(s.about.startsWith('This chat is about the email thread Key [secret ' + 'hidden: AWS access key] ('));
+});

@@ -356,6 +356,21 @@
           "group": "1_checkout@5"
         },
         {
+          "command": "gannet.addToRecent",
+          "when": "webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'add'",
+          "group": "1_recent@1"
+        },
+        {
+          "command": "gannet.removeFromRecent",
+          "when": "webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'remove'",
+          "group": "1_recent@1"
+        },
+        {
+          "command": "gannet.removeWorkspace",
+          "when": "webviewId == 'gannet.main' && webviewSection == 'workspace'",
+          "group": "1_list@1"
+        },
+        {
           "command": "gannet.openOnGitHub",
           "when": "webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/",
           "group": "2_github@1"

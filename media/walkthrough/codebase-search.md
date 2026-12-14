@@ -10,7 +10,7 @@ It is **off** unless you turn it on.
   repositories you use most first, on one core at the lowest priority, and not while on battery. The status bar shows
   how far it has got; click it to pause indexing, and again to resume. It needs Python 3.8 or newer; you're told if
   none is found.
-- **A workspace or a copy** can be left out from the Repos part's tabs: a workspace's under the shield on its line, a
+- **A workspace or a copy** can be left out from the Repos part's tabs: a workspace's under the gear on its line, a
   copy's under Search in its repo's tab. Nothing is written into the repository.
 - **Search by meaning** needs a one-time download of about 300 MB: run **Agents: Install Codebase Search by Meaning**
   once codebase search is on. Until then it searches by keywords.

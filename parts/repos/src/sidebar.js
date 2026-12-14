@@ -102,8 +102,8 @@ class GannetSidebar {
       this.post({ type: 'reset' });
     });
     // the PRs part's switch sets the title of the button on every repo's line that opens its tab, PRs and Commits or
-    // Commits (note 109); the Agents part's, whether a workspace's line has the shield that opens its Permissions tab
-    // (note 108); VS Code's, how the git colours show (note 101): turned on, the checkouts listed are asked for them,
+    // Commits (note 109); the Agents part's, what a workspace's tab holds, so whether home's line has the gear that
+    // opens it (note 108); VS Code's, how the git colours show (note 101): turned on, the checkouts listed are asked for them,
     // and the open rows' checkouts as a change, however recent their answers: one made meanwhile went unseen
     const ws = vscode.workspace;
     this.configSub = ws && typeof ws.onDidChangeConfiguration === 'function'
@@ -119,8 +119,8 @@ class GannetSidebar {
   }
 
   /** What the page draws beyond the tree's own rows: whether the PRs part is on (the repo line's button names PRs and
-   *  Commits, or only Commits), whether the Agents part is on (the workspace line's shield), and how the git colours
-   *  show. */
+   *  Commits, or only Commits), whether the Agents part is on (a workspace's tab holds its switches then, so home's
+   *  line has the gear), and how the git colours show. */
   features() {
     const get = (k) => this.vscode.workspace.getConfiguration('agenticWorks').get(k, true) !== false;
     // connections: the GitHub section's link to the Connections page, while an account is in error or there is none
@@ -176,6 +176,8 @@ class GannetSidebar {
       cspSource: view.webview.cspSource,
       scriptUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'page.js'))),
       selectUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'select.js'))),
+      boxUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'deletebox.js'))),
+      boxCssUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'deletebox.css'))),
       nonce: crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, ''),
     });
     view.webview.onDidReceiveMessage((m) => { if (this.view === view) return this._handle(m); });
@@ -685,14 +687,14 @@ class GannetSidebar {
         return;
       case 'ws':
         if (m.act === 'add') await cmd('gannet.addWorkspace');
-        else if (m.act === 'permissions' && m.path) await cmd('gannet.openPermissions', { path: m.path });
+        // the gear: the workspace's tab, with its switches, its search and its Delete (note 108)
+        else if (m.act === 'settings' && m.path && this.listedDir(m.path)) await cmd('gannet.openPermissions', { path: m.path });
         else if (m.act === 'remove' && m.path) await cmd('gannet.removeWorkspace', { path: m.path });
         else if (m.act === 'create' && m.path && typeof m.name === 'string') {
           const to = typeof m.owner === 'string' && typeof m.account === 'string' ? { owner: m.owner, account: m.account } : {};
           await cmd('gannet.newFolder', { path: m.path, name: m.name, ...to });
         }
         // a folder already there, picked from the list: one folder name in a listed directory, nothing else
-        else if (m.act === 'delete' && m.path && this.listedDir(m.path)) await cmd('gannet.delete', { path: m.path });   // the directory itself
         else if (m.act === 'pin' && m.path && oneName(m.name) && this.listedDir(m.path)) await cmd('gannet.pinFolder', { path: path.join(m.path, m.name) });
         return;
       case 'listFolders': {   // the folders already in the directory, listed under the name box

@@ -11,6 +11,7 @@ const { createLoader, viewKeyOf } = require('./loader');
 const { buildTree, firstName, columnsOf, tipOf } = require('./tree');
 const { createEvents } = require('./events');
 const { createMirror } = require('./mirror');
+const openChat = require('./openChat');
 const { createWriter } = require('./writes');
 const { createTickets, KEY_RE } = require('./ticket');
 const { createAtlassianView } = require('./atlassian');
@@ -21,6 +22,9 @@ const { createConfluenceSide } = require('./confluenceSide');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
+const { hideText, holderFor } = require('./secretHide');
+const { createCopiesOpen, clearOnce } = require('./copiesOpen');
+const { hideRecord } = require('./needsYou');
 
 const NEEDS_MS = 2 * 60 * 1000;    // Needs you's poll (note 122)
 const SWEEP_MS = 15 * 60 * 1000;   // and its sweep, which re-reads every row's ticket or page
@@ -197,12 +201,22 @@ function activate(context, deps = {}) {
   // badges of a container's views, so the sidebar's own view carries none.
   const badgeView = vscode.window.createTreeView('jay.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
   context.subscriptions.push(badgeView);
+  // What the secret rules find is hidden in the copies agents read and in what the sidebar keeps (note 123). The service
+  // is the Agents part's; a context without services (a test of its own) hides with the short placeholder.
+  const secretUse = context.services ? context.services.use('secretValues') : undefined;
+  if (secretUse) context.subscriptions.push(secretUse);
+  const holder = holderFor(secretUse);
+  const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
   const needsStore = createNeedsStore({ dir: path.join(configDir, 'jira', 'needs'), watch: deps.watch });
+  // the records written before their texts were hidden are rewritten, once, before any row is drawn from them
+  clearOnce(path.join(configDir, 'jira', 'needs'), () => {
+    try { needsStore.rewriteAll((r) => hideRecord(r, hideShort)); } catch (e) { log(e); throw e; }
+  });
   let needsView = { rows: [], count: 0, checked: false };
   // signedIn: the window shows an account (the sidebar shows the section only then)
   const needsState = () => ({ ...needsView, signedIn: !!(s.running || s.starting) });
   const needs = createNeedsCheck({
-    store: needsStore, now, log, confluenceOn: () => cfg('confluence.enabled', true) !== false,
+    store: needsStore, now, log, confluenceOn: () => cfg('confluence.enabled', true) !== false, hideSecrets: hideShort,
     onView: (v) => {
       needsView = { rows: v.rows, count: v.count, checked: v.checked };
       badgeView.badge = v.badge;
@@ -210,12 +224,14 @@ function activate(context, deps = {}) {
     },
   });
   const loader = createLoader({ api: apiRef, cacheDir: path.join(jayDir, 'cache'), now, fields: WITH_DESCRIPTION });
-  const mirror = createMirror({ dir: jayDir, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k) });
+  // one list of the copies this window shows, for the tickets' and the pages' mirrors: each instance writes the whole file
+  const copiesOpen = createCopiesOpen({ part: 'jira', dir: deps.copiesOpenDir || (deps.home ? path.join(deps.home, 'copies-open') : undefined) });
+  const mirror = createMirror({ dir: jayDir, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k), holder, open: copiesOpen, log });
   const periods = createPeriods({ api: apiRef, store, cfg, now });
   // one perch.frontChanged for what the ticket tabs, the Atlassian view and the page tabs change in one tick
   const frontChanged = createFrontSignal(vscode);
   const tickets = createTickets({ frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
-    getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, keepFile: (k) => atlassian.keeps(k),
+    getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, hide: hideShort, keepFile: (k) => atlassian.keeps(k),
     // a tab's read (its open, the tabs' 30-second poll) feeds Needs you as observe() does
     onComments: (issue, comments) => { if (me.accountId) needs.fromComments(issue, comments, me.accountId); },
     // Confluence is created below; these reach it lazily (design 102, "In Jira tickets")
@@ -225,10 +241,22 @@ function activate(context, deps = {}) {
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
   // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
   const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused, frontChanged,
-    timers: deps.timers, log, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
+    timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
     onWrote: (pageId) => needs.answered('conf', pageId, { comment: true }), onReady: () => needsPoller.kickAfter() });
+
+  // Copies written before they were hidden go, once (the copy files only: seen.json and the cache stay); then the copies
+  // no window shows any more (a window that died with tabs open), before any tab loads
+  clearOnce(jayDir, () => { try { mirror.clearFiles(); conf.wipe(); } catch (e) { log(e); throw e; } });
+  try {
+    const copies = [];
+    for (const [sub, ext] of [['issues', '.jira'], ['pages', '.confluence']]) {
+      let names = []; try { names = fs.readdirSync(path.join(jayDir, sub)); } catch (_) { /* none */ }
+      for (const n of names) if (n.endsWith(ext)) copies.push(path.join(jayDir, sub, n));
+    }
+    copiesOpen.sweep(copies);
+  } catch (e) { log(e); }
 
   /** The 5 most recently picked project keys, newest first (globalState jay.recentProjects). */
   const recentProjects = () => { const r = store.get('jay.recentProjects'); return Array.isArray(r) ? r.filter((k) => typeof k === 'string').slice(0, 5) : []; };
@@ -850,6 +878,17 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('jay.openPage', (url) => conf.openPage(url)),
     vscode.commands.registerCommand('jay.siteUrl', () => conf.siteUrl()),
     vscode.commands.registerCommand('jay.activePageFile', () => conf.activePageFile()),
+    // for perch (note 111, *A tab that read an item*): the Open chat spec of the ticket or page a copy of jay's holds, a
+    // .jira or .confluence file under ~/.jay, as its Ask would send it; null for any other file. Only its head is read
+    vscode.commands.registerCommand('jay.itemChatOfFile', (file) => {
+      if (typeof file !== 'string' || !file) return null;
+      const abs = path.resolve(file), rel = path.relative(jayDir, abs);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !/\.(jira|confluence)$/.test(abs)) return null;
+      try {
+        const fd = fs.openSync(abs, 'r');
+        try { const b = Buffer.alloc(4096); return openChat.specOfFile(b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0))); } finally { fs.closeSync(fd); }
+      } catch (_) { return null; }
+    }),
     out,
   );
 

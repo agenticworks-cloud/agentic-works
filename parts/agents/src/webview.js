@@ -3,7 +3,7 @@
 // The host owns all state; this page renders what it is sent and can be rebuilt from a replay at any time.
 
 const { renderMarkdown, linkTicketKeys } = require('./markdown');
-const { RULES: SECRET_RULES, findSecrets, entropy, sha256Hex } = require('./secretCheck');
+const { RULES: SECRET_RULES, findSecrets, ignoreTest, entropy, sha256Hex } = require('./secretCheck');
 const { WAY_LABELS } = require('./profiles');
 const { typed: typedTopic, TYPED } = require('./topic');
 
@@ -507,6 +507,13 @@ ${glyphCss}
   #meter .mu.stale { font-style: italic; opacity: 0.7; }
   #meter .seg.warn { color: var(--vscode-charts-yellow); }
   #meter .seg.error { color: var(--vscode-charts-red); font-weight: 600; }
+  /* a finger can't hover (Sean, 2026-12-13, on a tablet): on a screen that can't, what only a hover shows is always
+     there; after the rules it overrides */
+  @media (hover: none) {
+    .code .cp, .tool .cp { opacity: 1; }
+    #past .row .fork, #past .row .rename { visibility: visible; }
+    .pop.profiles .it .ren { visibility: visible; }
+  }
 
   /* last on purpose: an author display rule (.pane is flex) would otherwise override the hidden attribute */
   [hidden] { display: none !important; }
@@ -635,6 +642,7 @@ ${glyphCss}
   }, true);
   document.addEventListener('click', (e) => { if (throughJay.has(e)) e.stopPropagation(); });
   const ticketed = (node) => linkTicketKeys(node, ticketProjects, document, openTicket);
+  ${ignoreTest.toString()}
   ${findSecrets.toString()}
   ${entropy.toString()}
   ${sha256Hex.toString()}
@@ -2121,7 +2129,12 @@ ${glyphCss}
           x.addEventListener('click', (e) => { e.stopPropagation(); x.disabled = true; vscode.postMessage({ type: 'unqueue', sid, qid: m.qid }); });
           d.append(x); p.queued[m.qid] = d;
         }
-        if (tags.length) d.append(el('span', 'tag', tags.join(' · ')));
+        if (tags.length) {
+          const t = el('span', 'tag', tags.join(' · '));
+          // the file list sent with it (note 206, step 4): the tag says how many, its tooltip names them
+          if (Array.isArray(m.files) && m.files.length) t.title = 'Files found by searching this message by meaning, sent with it:\\n' + m.files.join('\\n');
+          d.append(t);
+        }
         if (thumbs.length) { const row = el('div', 'pics'); for (const t of thumbs) { const i = document.createElement('img'); i.src = t; i.alt = 'pasted image'; i.title = 'Click to see it larger'; i.addEventListener('click', () => { i.classList.toggle('big'); i.title = i.classList.contains('big') ? 'Click to shrink it' : 'Click to see it larger'; }); row.append(i); } d.append(row); }
         d.promptText = m.text || ''; d.append(linkified(m.text)); ticketed(d); break; }
       case 'delta': if (!p.live) p.live = add(p, 'assistant md live', ''); news(p); p.liveText += m.text; p.live.textContent = ''; p.live.append(drawn(p.liveText)); copyable(p.live); ticketed(p.live); break;

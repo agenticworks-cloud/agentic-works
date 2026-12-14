@@ -23,9 +23,10 @@ const safeId = (id) => (/^[A-Za-z0-9]+$/.test(String(id)) ? String(id) : null);
  * @param o.now          the clock, in ms
  * @param o.log          told what a write to the folder, or any other step of Needs you, threw
  * @param o.onView       told { rows, count, checked, badge } at each render
+ * @param o.hideSecrets (text) → the text with its secrets hidden: every title and text a record keeps goes through it
  * @param o.confluenceOn () → whether Confluence is on, asked at each render and each poll
  */
-function createNeedsCheck({ store, now, log, onView, confluenceOn }) {
+function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets = (t) => t }) {
   let shown = null;            // the account whose rows show; null while none do
   let pollOver = false;        // this window's first poll that wasn't stopped has ended
   let descriptionOff = false;  // the site refused `description ~ currentUser()`: skipped for the session
@@ -104,7 +105,7 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn }) {
       const issue = await s.wait(s.api.issueForNeeds(key));
       const comments = await s.wait(s.api.commentsSince(key, since));
       const changelog = await s.wait(s.api.changelog(key, since));
-      const p = ticketFacts({ issue, comments, changelog, meId: s.meId, since, dropped: stored && stored.dropped });
+      const p = ticketFacts({ issue, comments, changelog, meId: s.meId, since, dropped: stored && stored.dropped, hide: hideSecrets });
       // kind-qualified: a mention edited out of a comment still there drops the mention; a deleted comment drops both
       const dropped = new Set();
       const had = new Set((stored && stored.dropped) || []);
@@ -163,7 +164,7 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn }) {
       const byComment = hits.find((h) => h.type === 'comment' && h.webUrl);
       const url = (hit && hit.webUrl) || (mine && mine.url) || (byComment && byComment.webUrl) || null;
       const p = pageFacts({ pageId, title, url, own: !!mine, hits, bodyRead, comments, users, meId: s.meId, since,
-        stored, now: iso(now()) });
+        stored, now: iso(now()), hide: hideSecrets });
       if (worth(stored, p)) s.put(p);
     } catch (e) { s.failed(e, key); }
   }
@@ -275,7 +276,7 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn }) {
       if (since === null) return;
       const stored = store.get('jira:' + issue.key);
       const dropped = stored && stored.dropped;
-      const p = ticketFacts({ issue, comments, changelog: null, meId, since: iso(since), dropped });
+      const p = ticketFacts({ issue, comments, changelog: null, meId, since: iso(since), dropped, hide: hideSecrets });
       if (worth(stored, p)) write(() => store.put(p));
     });
   }

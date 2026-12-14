@@ -1,7 +1,31 @@
 'use strict';
 // Open chat's wording for Teams: tab names, tooltips, the sentence naming the conversation and the notes under the footer.
 const test = require('node:test'); const assert = require('node:assert');
-const { shortName, conversationSpec, canOpen, open, messageLine, ask } = require('../src/openChat');
+const { shortName, conversationSpec, canOpen, open, messageLine, ask, specOfFile } = require('../src/openChat');
+const { formatChat, formatChannel } = require('../src/mirror');
+
+test('specOfFile: a chat\'s copy gives the spec its Ask would, named from the chat list when it has the chat', () => {
+  const chat = { id: '19:abc@thread.v2', chatType: 'group', topic: null, members: [mem(ME, 'Sean Ahn'), mem('t', 'Tessa Roy'), mem('a', 'Ana Park'), mem('k', 'Kenji Oda')] };
+  const conv = { kind: 'chat', id: chat.id, name: 'Ana, Kenji, Tessa', members: ['Sean Ahn', 'Tessa Roy', 'Ana Park', 'Kenji Oda'] };
+  const text = formatChat(conv, []);
+  const want = conversationSpec({ kind: 'chat', id: chat.id }, conv, chat, ME);
+  assert.deepStrictEqual(specOfFile(text, { getChat: (id) => (id === chat.id ? chat : undefined), meId: ME }), want);
+  // not in the list (an old chat): its name from the copy, shortened, as a tab opened before the list loads
+  const bare = specOfFile(text, { getChat: () => undefined, meId: ME });
+  assert.deepStrictEqual([bare.key, bare.name, bare.about], [want.key, 'Ana, Kenji, Tessa', want.about]);
+});
+
+test('specOfFile: a channel\'s copy, with both ids; anything else is no item', () => {
+  const conv = { kind: 'channel', id: '19:Ch@thread.tacv2', teamId: 'Team-ID', team: 'Platform', name: 'General' };
+  assert.deepStrictEqual(specOfFile(formatChannel(conv, []), { getChat: () => undefined, meId: ME }),
+    conversationSpec({ kind: 'channel', teamId: 'Team-ID', id: conv.id }, conv, undefined, ME));
+  assert.strictEqual(specOfFile('# Teams chat: X\n# no id here\n', { getChat: () => undefined, meId: ME }), null);
+  // a channel's copy needs both ids: without its team's, or without its own, it is no item
+  assert.strictEqual(specOfFile('# Teams channel: Platform › General\n# channel id: 19:Ch@thread.tacv2\n', { getChat: () => undefined, meId: ME }), null);
+  assert.strictEqual(specOfFile('# Teams channel: Platform › General\n# team id: Team-ID\n', { getChat: () => undefined, meId: ME }), null);
+  assert.strictEqual(specOfFile('hello', { getChat: () => undefined, meId: ME }), null);
+  assert.strictEqual(specOfFile('', { getChat: () => undefined, meId: ME }), null);
+});
 
 const ME = 'me';
 const mem = (userId, displayName) => ({ userId, displayName });
@@ -97,4 +121,50 @@ test('ask: filled when the chat took the line; else the note for where the chat 
   assert.deepStrictEqual(await asked({ result: 'pending' }), { filled: false, note: 'Its chat is being opened in another window.' });
   assert.deepStrictEqual(await asked({ result: 'none' }), { filled: false, note: none });
   assert.deepStrictEqual(await ask(stub(async () => { throw new Error('boom'); }), {}), { filled: false, note: none });
+});
+
+test("an Ask chat's first sentence hides a key in the chat's name", () => {
+  const { hideText } = require('../src/secretHide');
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (t) => hideText(t, { exceptions: { ignore: [], allowed: [] } });
+  const ph = '[secret ' + 'hidden: AWS access key]';
+  const chat = { id: '19:abc@thread.v2', chatType: 'group', topic: 'Keys ' + K, members: [mem(ME, 'Sean Ahn'), mem('t', 'Tessa Roy')] };
+  const conv = { kind: 'chat', id: chat.id, name: 'Keys ' + K, members: ['Sean Ahn', 'Tessa Roy'] };
+  const spec = conversationSpec({ kind: 'chat', id: chat.id }, conv, chat, ME, { hide });
+  assert.ok(!JSON.stringify(spec).includes(K));
+  assert.strictEqual(spec.about, `This chat is about the Teams chat Keys ${ph} (chat id 19:abc@thread.v2).`);
+  assert.ok(spec.tooltip.startsWith('Keys ' + ph + ': '));
+  assert.ok(spec.name.includes(ph) || !spec.name.includes('AKIA'));
+  const ch = conversationSpec({ kind: 'channel', teamId: 'T', id: 'C' }, { kind: 'channel', id: 'C', teamId: 'T', team: 'P', name: K }, undefined, ME, { hide });
+  assert.ok(!JSON.stringify(ch).includes(K));
+});
+
+// A copy hides what the rules find and puts its notice after the header (note 123); specOfFile reads the copy's first 8
+// lines for the spec a tab is named by (note 111). The notice here is its longest, four lines (with a shim). The header
+// lines come before it, so its length moves none of them; this fails if the notice ever comes first.
+test("specOfFile: a hidden copy's head still gives the spec, a key pair in a message or a key in the name", () => {
+  const { hideCopy } = require('../src/secretHide');
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join(''), S = ['wJalrXUtnFEMI', '/K7MDENG/', 'bPxRfiCYEXAMPLEKEY'].join('');
+  const pair = `aws_access_key_id = ${K}\naws_secret_access_key = ${S}`;
+  const opts = { handleOf: () => 'k7q2xm', shim: '/opt/aw/aw-secret' };
+  const msg = (text) => ({ id: 'm1', messageType: 'message', createdDateTime: '2026-12-14T10:00:00Z', from: { user: { displayName: 'Ben Carter' } },
+    body: { contentType: 'html', content: text.replace(/\n/g, '<br>') } });
+  const spec = (text) => specOfFile(text, { getChat: () => undefined, meId: ME });
+  const kinds = [
+    ['chat', formatChat, (name) => ({ kind: 'chat', id: '19:abc@thread.v2', name, members: ['Ben Carter', 'Ana Silva'] }), 'Ben, Ana'],
+    ['channel', formatChannel, (name) => ({ kind: 'channel', id: '19:chan@thread.tacv2', teamId: 'team-1', team: 'Example', name }), 'General'],
+  ];
+  for (const [kind, format, conv, name] of kinds) {
+    // the pair in a message: the spec the plain copy gives
+    let r = hideCopy((hide) => format(conv(name), [msg(pair)], hide), opts);
+    assert.ok(!r.text.includes(K) && !r.text.includes(S) && r.text.includes('Values shown as [secret ' + 'hidden'), kind);
+    const want = spec(format(conv(name), [msg(pair)]));
+    assert.ok(want, kind);
+    assert.deepStrictEqual(spec(r.text), want, kind);
+    // the key in the name: the same key, with the placeholder in what it says, never the value
+    r = hideCopy((hide) => format(conv('deploy key ' + K), [msg('hello')], hide), opts);
+    const plain = spec(format(conv('deploy key ' + K), [msg('hello')])), hidden = spec(r.text);
+    assert.ok(plain && hidden && hidden.key === plain.key, kind);
+    assert.ok(!JSON.stringify(hidden).includes(K) && hidden.about.includes('[secret ' + 'hidden: '), kind);
+  }
 });

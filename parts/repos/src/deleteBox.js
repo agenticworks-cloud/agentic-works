@@ -1,9 +1,10 @@
 'use strict';
 // Delete… asks in a box in the Repos view, right under the line it is about, not in VS Code's dialog (Sean, 2026-12-02:
-// "it takes forever to generate the list on what's not pushed, then it shows this giant ugly confirmation dialog").
-// One box at a time. It says at once what Delete would do, then fills in as git answers about each repo, a few at a
-// time (deleting.js); Delete is there once every repo has answered or had its time, and wants the folder's name typed
-// when something in it is at stake. This side decides; the page draws what it is sent (media/page.js, deleteBoxHtml).
+// "it takes forever to generate the list on what's not pushed, then it shows this giant ugly confirmation dialog"); a
+// workspace's own box is in its tab, under Delete Recursively… (note 108). One box at a time. It says at once what
+// Delete would do, then fills in as git answers about each repo, a few at a time (deleting.js); Delete is there once
+// every repo has answered or had its time, and wants the folder's name typed when something in it is at stake. This
+// side decides; the page draws what it is sent (media/deletebox.js, deleteBoxHtml).
 const fs = require('fs');
 const path = require('path');
 const D = require('./deleting.js');
@@ -12,7 +13,7 @@ const { tilde } = require('./workspaces.js');
 /**
  * `post(box)`: the box for the page, or null when it closes. `remove(p, { forGood })`: deletes `p`, throwing what went
  * wrong. `tidy(paths, { workspace })`: runs once after the box's last word, when something went. `gone(token, ids)`:
- * names the rows that went (`[]` for none, or a workspace's line) just before the last word. `workspaces()`: the listed
+ * names the rows that went (`[]` for none, or a workspace's own id) just before the last word. `workspaces()`: the listed
  * directories; `roots()`: where Delete may act; `remote()`: the host's name in a remote window, where there is no
  * trash; `unsaved()`: the paths of files with unsaved changes in an editor; `keep`: what may not go (the extension,
  * the VS Code it runs in).
@@ -37,8 +38,9 @@ function createDeleteBox({ run, post, remove, tidy = async () => {}, gone = () =
   const drop = () => { if (box && box.stop) box.stop.abort(); box = null; };
 
   /**
-   * Opens the box under the line `at` (a row's id, or w:<path> for a workspace's line): for `path`, or for `paths`,
-   * `paths[i]` being `ids[i]`'s (`stays`: those ids whose rows are still there when the path goes); or a refused one, saying `refused`.
+   * Opens the box under the line `at` (a row's id, or w:<path> for a workspace itself, whose box is in its tab): for
+   * `path`, or for `paths`, `paths[i]` being `ids[i]`'s (`stays`: those ids whose rows are still there when the path
+   * goes); or a refused one, saying `refused`.
    */
   function open({ path: raw, paths: rawPaths, ids, stays = [], at, refused: why }) {
     const rows = Array.isArray(rawPaths) || typeof why === 'string';

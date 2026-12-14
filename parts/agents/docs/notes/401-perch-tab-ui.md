@@ -292,6 +292,15 @@ panel, but it should not duplicate that table. The `index` panel remains unrelat
   from one vendor remains visible under the other.
 - A vendor switch updates the destination icons, backend, usage panel, composer, and tab mark as
   one state change. An open usage panel changes to the new vendor rather than showing old data.
+- On a screen that can't hover (a tablet's: CSS `@media (hover: none)`), what only a hover shows is
+  always there: a past chat's ✎ and ⑂, **Copy** on a code block or a command, and a profile's ✎ in
+  the footer's list. A tab's × and an empty phase, dimmed until hovered, are there to tap already.
+  *(2026-12-13: Sean, in VS Code for the web on his tablet, found the Repos sidebar's hover-only
+  buttons out of reach, and said yes to the same rule wherever a sidebar has them; Agentic Works'
+  [note 101](../../../../docs/notes/101-agentic-works.md), *Buttons a finger can reach*)* The page
+  test lists the page's top-level rules that show or brighten something on hover, so a new one is
+  put in one group or the other; Agentic Works' `test/touchButtons.test.js` checks the same for
+  every part. Neither sees a button a script shows on hover.
 
 ## State ownership
 

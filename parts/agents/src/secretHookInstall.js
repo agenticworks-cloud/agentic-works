@@ -1,14 +1,15 @@
 'use strict';
 // Installs the tool-output secret check's program and its Claude Code entries, and removes them (note 112).
-// The program is three files copied to ~/.local/share/perch/secret-check/; the entries are command hooks in Claude
+// The program is four files copied to ~/.local/share/perch/secret-check/; the entries are command hooks in Claude
 // Code's settings.json; check.json and folders/ hold the settings the program reads on every tool call.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { readSettings, writeJson, shq } = require('./terminalClaude');
+const { ASK_MATCHER } = require('./toolSecrets');
 
-const FILES = ['secretCheck.js', 'toolSecrets.js', 'secretHook.js'];   // copied in this order: each after what it needs
+const FILES = ['secretCheck.js', 'toolSecrets.js', 'secretWindows.js', 'secretHook.js'];   // copied in this order: each after what it needs
 const EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'];
 const OWN = '/perch/secret-check/secretHook.js';
 
@@ -27,11 +28,11 @@ function entryCommand(node, dir) {
   return `[ -x ${shq(node)} ] && [ -f ${shq(prog)} ] || exit 0; exec env ELECTRON_RUN_AS_NODE=1 ${shq(node)} ${shq(prog)}`;
 }
 
-/** The three matcher groups appended to the user's hooks. */
+/** The three matcher groups appended to the user's hooks. PreToolUse's is the tab's own (ASK_MATCHER): the tools that may ask. */
 function entries(node, dir) {
   const hook = () => ({ type: 'command', command: entryCommand(node, dir), timeout: 10 });
   return {
-    PreToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [hook()] }],
+    PreToolUse: [{ matcher: ASK_MATCHER, hooks: [hook()] }],
     PostToolUse: [{ matcher: '*', hooks: [hook()] }],
     PostToolUseFailure: [{ matcher: '*', hooks: [hook()] }],
   };

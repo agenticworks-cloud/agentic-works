@@ -822,6 +822,325 @@ test('a later start with one step left opens Get started and the Perch view', as
   await env.extension.deactivate();
 });
 
+// Once every step has been done or Not Now'd, this machine records the walkthrough finished, in a file beside the
+// request's, and no start opens Get started by itself again, in any app, profile or window here, whatever a step's
+// mark (a refused key erases Connect Claude's): a connection lost later is the Connections page's to show (Sean,
+// 2026-12-13: "after installation is done with first walk though, the walkthrough page should not show up ever,
+// right? if a connection is broken, it should be connections page")
+const STEPS = ['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+const doneBut = (...left) => Object.fromEntries(STEPS.filter((id) => !left.includes(id)).map((id) => [id, true]));
+function finishedFileForTest() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  return file;
+}
+// a later start of the same record: the window closed, a fresh Perch view command, the order cleared
+async function startAgain(env) {
+  await env.extension.deactivate();
+  env.base.subscriptions.splice(0).forEach((d) => d.dispose());
+  env.order = [];
+  env.ui.commands['workbench.view.extension.perch'] = () => { env.order.push('perch'); };
+  await activateFirst(env);
+}
+
+test('the walkthrough finished: recorded on this machine, and no later start opens Get started, a mark erased or not', async () => {
+  const file = finishedFileForTest();
+  try {
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    assert.strictEqual(fs.existsSync(file), false, 'a first start finishes nothing');
+    env.store.set('agenticWorks.getStarted.done', doneBut());
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, []);
+    assert.ok(!Number.isNaN(Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).finished)), 'recorded, with when');
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'teams', 'parts'));   // a refused key's, and others
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, [], 'steps left, the walkthrough finished: nothing opens');
+    await env.ui.vscode.commands.executeCommand('agenticWorks.getStarted');
+    assert.deepStrictEqual(env.order, ['page'], 'Agentic Works: Get Started still opens it');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('a finished record that can\'t be written is logged once a window, and tried again at the next start', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const notAFolder = path.join(dir, 'a-file');
+  fs.writeFileSync(notAFolder, '');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = path.join(notAFolder, 'get-started-finished');   // can't be made
+  try {
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut());
+    const said = () => env.ui.out.filter((l) => l.includes('could not record the walkthrough finished')).length;
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, [], 'nothing left: nothing opens');
+    await env.ui.vscode.commands.executeCommand('agenticWorks.getStarted');
+    await env.ui.panels.find((p) => p.viewType === 'agenticWorks.getStarted').receive({ type: 'ready' });
+    await tick();
+    assert.strictEqual(said(), 1, 'once in the window, the page drawn after it');
+    await startAgain(env);
+    assert.strictEqual(said(), 2, 'tried again at the next start');
+    assert.deepStrictEqual(fs.readdirSync(dir), ['a-file'], 'nothing left behind');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('a finished record that couldn\'t be written at a start isn\'t tried again in that window when Done is pressed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const notAFolder = path.join(dir, 'a-file');
+  fs.writeFileSync(notAFolder, '');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = path.join(notAFolder, 'get-started-finished');   // can't be made
+  try {
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut());
+    const said = () => env.ui.out.filter((l) => l.includes('could not record the walkthrough finished')).length;
+    await startAgain(env);
+    assert.strictEqual(said(), 1, 'tried at the start');
+    await env.ui.vscode.commands.executeCommand('agenticWorks.getStarted');
+    const page = env.pages().pop();
+    await page.receive({ type: 'ready' });
+    await tick();
+    await page.receive({ type: 'partsDone' });
+    await tick();
+    assert.strictEqual(said(), 1, 'Done in the same window: not tried again');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('a part that failed to start hides its steps, not done: the walkthrough isn\'t recorded finished while one has', async () => {
+  const file = finishedFileForTest();
+  try {
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents', 'skillPack', 'secrets', 'codebase'));
+    fake.parts.agents = { activate: () => { throw new Error('boom'); } };
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, [], 'its steps hidden, none left to show');
+    assert.strictEqual(fs.existsSync(file), false, 'and none recorded');
+    fake.parts.agents = {};
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, ['page', 'perch'], 'started: its steps are left');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('a first start where the walkthrough is finished (another app or profile here): the PRs tab, a terminal and the Perch view, not Get started', async () => {
+  const file = finishedFileForTest();
+  try {
+    fs.writeFileSync(file, JSON.stringify({ finished: '2026-12-13T09:00:00.000Z' }));
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    assert.deepStrictEqual(env.order, ['prs', 'terminal', 'perch']);
+    assert.strictEqual(env.store.get('agenticWorks.firstStart.done'), true);
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('an installer\'s request still opens Get started where the walkthrough is finished', async () => {
+  const file = finishedFileForTest();
+  const request = path.join(path.dirname(file), 'open-get-started');
+  process.env.AGENTIC_WORKS_GET_STARTED_REQUEST = request;
+  try {
+    fs.writeFileSync(file, JSON.stringify({ finished: '2026-12-13T09:00:00.000Z' }));
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    fs.writeFileSync(request, '');
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, ['terminal', 'page', 'perch']);
+    assert.strictEqual(fs.existsSync(request), false, 'the request is used up');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+    delete process.env.AGENTIC_WORKS_GET_STARTED_REQUEST;
+  }
+});
+
+// A record kept before this build, at its first start on it: every step done but Connect Claude and Talk, the two marks
+// a refused gateway key erased (Talk's until 1.1.40), is a walkthrough finished (Sean's VS Code of its own, 2026-12-13:
+// Get started at every reload, Talk's mark gone)
+test('an earlier build\'s record, every step done but Connect Claude and Talk: finished at its first start on this build', async () => {
+  const file = finishedFileForTest();
+  try {
+    const env = firstStartSetup({});
+    env.store.set('agenticWorks.firstStart.done', true);
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    await activateFirst(env);
+    assert.deepStrictEqual(env.order, []);
+    assert.strictEqual(fs.existsSync(file), true);
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+// The look waits for an answer: a company file not valid, or a write refused, at that start leaves it to the next
+// (review, 2026-12-13: spent then, the record got Get started at every start, the bug itself)
+test('an earlier build\'s record that counts but can\'t be recorded yet (a company file not valid, the file refused) is looked at again at the next start', async () => {
+  const file = finishedFileForTest();
+  try {
+    const env = firstStartSetup({});
+    const company = path.join(env.root, 'company.json');
+    fs.writeFileSync(company, JSON.stringify({ name: '' }));   // there, and not valid: the company's steps unknown
+    process.env.AGENTIC_WORKS_COMPANY_FILE = company;
+    env.store.set('agenticWorks.firstStart.done', true);
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    await activateFirst(env);
+    assert.strictEqual(fs.existsSync(file), false, 'the company\'s steps unknown: not recorded');
+    fs.writeFileSync(company, JSON.stringify({ ...COMPANY, mcpServers: [] }));
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, [], 'looked at again: finished');
+    assert.strictEqual(fs.existsSync(file), true);
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const folder = path.join(dir, 'config');
+  fs.writeFileSync(folder, '');   // a file where its folder goes: the record can't be written
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = path.join(folder, 'get-started-finished');
+  try {
+    const env = firstStartSetup({});
+    env.store.set('agenticWorks.firstStart.done', true);
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    await activateFirst(env);
+    assert.deepStrictEqual(env.order, ['page', 'perch'], 'not recorded: the steps left open the page');
+    fs.rmSync(folder);
+    fs.mkdirSync(folder);
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, [], 'looked at again: finished');
+    assert.strictEqual(fs.existsSync(path.join(folder, 'get-started-finished')), true);
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+// The finish is judged by the user's own part switches, not this window's: a part this workspace's settings switch off
+// still has its steps counted, done or not, and one only this workspace switches on has none (review, 2026-12-13)
+const teamsHere = (env, user, here) => {
+  env.ui.config['agenticWorks.teams.enabled'] = here;
+  env.ui.inspect['agenticWorks.teams.enabled'] = { defaultValue: true, globalValue: user, workspaceValue: here };
+};
+test('a part off only in this workspace: its step left, the walkthrough isn\'t finished; its step done, it is', async () => {
+  const file = finishedFileForTest();
+  try {
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut('teams'));
+    teamsHere(env, undefined, false);
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, [], 'off here: its step hidden, none left to show');
+    assert.strictEqual(fs.existsSync(file), false, 'on for the user, its step left: not recorded');
+    delete env.ui.config['agenticWorks.teams.enabled'];
+    delete env.ui.inspect['agenticWorks.teams.enabled'];
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, ['page', 'perch'], 'a window without it: its step left');
+    env.store.set('agenticWorks.getStarted.done', doneBut());
+    teamsHere(env, undefined, false);
+    await startAgain(env);
+    assert.strictEqual(fs.existsSync(file), true, 'its step done: finished, off here or not');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('a part on only in this workspace isn\'t the user\'s: its step left, the walkthrough is finished, an earlier build\'s record too', async () => {
+  let file = finishedFileForTest();
+  try {
+    let env = firstStartSetup({});
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut('teams'));
+    teamsHere(env, false, true);
+    await startAgain(env);
+    assert.strictEqual(fs.existsSync(file), true, 'off for the user: finished');
+    await env.extension.deactivate();
+    file = finishedFileForTest();
+    env = firstStartSetup({});
+    env.store.set('agenticWorks.firstStart.done', true);
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents', 'teams'));
+    teamsHere(env, false, true);
+    await activateFirst(env);
+    assert.strictEqual(fs.existsSync(file), true, 'the look isn\'t spent on a part only this workspace has');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+// A company file there but not valid hides the company's steps: the record waits. A file that isn't there is no company.
+test('a company file that isn\'t valid doesn\'t finish the walkthrough', async () => {
+  const file = finishedFileForTest();
+  try {
+    const env = firstStartSetup({});
+    const company = path.join(env.root, 'company.json');
+    fs.writeFileSync(company, JSON.stringify({ name: '' }));
+    process.env.AGENTIC_WORKS_COMPANY_FILE = company;
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut('email', 'tools'));
+    await startAgain(env);
+    assert.strictEqual(fs.existsSync(file), false, 'the company\'s steps unknown: not recorded');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('a part that failed to start, its own steps done: the walkthrough is finished', async () => {
+  const file = finishedFileForTest();
+  try {
+    const env = firstStartSetup({});
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut());
+    fake.parts.agents = { activate: () => { throw new Error('boom'); } };
+    await startAgain(env);
+    assert.strictEqual(fs.existsSync(file), true, 'nothing of it left: a failed start holds nothing back');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test('an earlier build\'s record is looked at once; another step left, or a record this build started, is not finished by it', async () => {
+  const file = finishedFileForTest();
+  try {
+    let env = firstStartSetup({});
+    env.store.set('agenticWorks.firstStart.done', true);
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents', 'parts'));
+    await activateFirst(env);
+    assert.deepStrictEqual(env.order, ['page', 'perch'], 'Choose your parts left as well: the page, as before');
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, ['page', 'perch'], 'once, at its first start on this build');
+    await env.extension.deactivate();
+    env = firstStartSetup({});
+    await activateFirst(env);
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    await startAgain(env);
+    assert.deepStrictEqual(env.order, ['page', 'perch'], 'a record this build started is finished only by finishing');
+    assert.strictEqual(fs.existsSync(file), false);
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
 test('first start: PRs off opens nothing and still records', async () => {
   const env = firstStartSetup({ 'agenticWorks.pullRequests.enabled': false });
   await activateFirst(env);

@@ -708,6 +708,41 @@ try:
         assert how('keywords', 'meaning') == how('meaning', 'keywords')
         assert how('meaning', 'meaning') == 'Files by relevance, by meaning'
         assert how('keywords', 'keywords') == 'Files by relevance, KW'
+        # ---- the file list with a message (note 206, step 4): by meaning only, paths absolute, no check. The offline
+        # suite has no model, so the service answers by keywords: no list. The meaning path goes through stub indexes
+        files = lambda here, **kw: svc.answer(dict({'op': 'files', 'here': here, 'query': 'retry backoff', 'k': 5}, **kw))
+        assert files(r1) == {'files': [], 'why': 'not by meaning'}, files(r1)
+        import across as acr
+
+        class Hits(Stub):
+            def search(self, q, k):
+                return self.mode, [{'path': 'p%d.py' % i, 'start': i, 'end': i + 9, 'name': 'x', 'score': self.top - i / 10}
+                                   for i in range(8)] + [{'path': 'late.py', 'start': 1, 'end': 2, 'name': 'x', 'score': 0.0,
+                                                          'unvectored': True}]
+        def hits(mode, tops=None):
+            def make(p):
+                h = Hits(mode)
+                h.top = (tops or {}).get(p, 0.9)
+                return h
+            return make
+        got = acr.files_across(r1, 'retry', 5, svc.world, hits('meaning'))
+        assert got['why'] is None and [f['path'] for f in got['files']] == [os.path.join(R(r1), 'p%d.py' % i) for i in range(5)], got
+        assert got['files'][0] == {'path': os.path.join(R(r1), 'p0.py'), 'start': 0, 'end': 9, 'score': 0.9}
+        assert len(acr.files_across(r1, 'retry', 2, svc.world, hits('meaning'))['files']) == 2
+        assert acr.files_across(r1, 'retry', 5, svc.world, hits('keywords')) == {'files': [], 'why': 'not by meaning'}
+        assert acr.files_across(r1, 'retry', 5, svc.world, lambda p: None) == {'files': [], 'why': 'not indexed'}
+        # outside a repository: none. Ranking every repository's vectors took 77 s to 155 s on a machine of 158 copies
+        # (2026-12-13), work the service would go on with long after the message went without it
+        out = acr.files_across(os.path.join(AC, 'elsewhere'), 'retry', 5, svc.world, hits('meaning'))
+        assert out == {'files': [], 'why': 'outside a repository'}, out
+        asked = []
+        acr.files_across(os.path.join(AC, 'elsewhere'), 'retry', 5, svc.world, lambda p: asked.append(p))
+        assert asked == [], 'no index is opened for it'
+        assert svc.answer({'op': 'files', 'here': 'rel', 'query': 'x'}) == {'error': 'here: an absolute folder'}
+        put_switches({'copies': {R(r1): False}})
+        assert wait_for(lambda: files(r1) == {'files': [], 'why': 'off'}, 15), files(r1)
+        put_switches({})
+        assert wait_for(lambda: indexer.indexed(r1) and indexer.indexed(wt1) and quiet(), 60)
         # a repository whose only copy is off: said so
         put_switches({'copies': {R(r2): False}})
         assert wait_for(lambda: ask(r1, repo='r2') == 'No copy of r2 can be searched: each is off or not indexed yet. '

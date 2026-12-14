@@ -71,6 +71,18 @@ function sha256Hex(s) {
 }
 
 /**
+ * A test of whether the user's `ignore` expressions cover a value: one of them matches it in full. An invalid one is
+ * skipped, and a value over 512 characters is not tried.
+ * @param {string[]} [ignore]
+ * @returns {(value: string) => boolean}
+ */
+function ignoreTest(ignore) {
+  const ignores = [];
+  for (const src of Array.isArray(ignore) ? ignore : []) { if (typeof src !== 'string' || !src) continue; try { ignores.push(new RegExp('^(?:' + src + ')$')); } catch (_) { /* invalid: skipped */ } }
+  return (value) => value.length <= 512 && ignores.some((re) => re.test(value));
+}
+
+/**
  * The values in `text` that look like passwords or keys, in order of where they start, none overlapping.
  * @param {string} text
  * @param {{ ignore?: string[] }} [opts]  regular expressions; a value one of them matches in full is not reported. An
@@ -79,8 +91,7 @@ function sha256Hex(s) {
  */
 function findSecrets(text, { ignore = [] } = {}) {
   text = String(text || '');
-  const ignores = [];
-  for (const src of Array.isArray(ignore) ? ignore : []) { if (typeof src !== 'string' || !src) continue; try { ignores.push(new RegExp('^(?:' + src + ')$')); } catch (_) { /* invalid: skipped */ } }
+  const ignored = ignoreTest(ignore);
   const name = (id) => { for (const r of RULES) if (r.id === id) return r.name; return id; };
   const found = [], taken = new Uint8Array(text.length);   // taken: one mark per character a rule matched, ignored ones too, so no later rule flags it again
   const overlaps = (a, b) => { for (let i = a; i < b; i++) if (taken[i]) return true; return false; };
@@ -88,9 +99,14 @@ function findSecrets(text, { ignore = [] } = {}) {
     const end = start + value.length;
     if (!value || overlaps(start, end)) return;
     taken.fill(1, start, end);
-    if (value.length <= 512 && ignores.some((re) => re.test(value))) return;
+    if (ignored(value)) return;
     found.push({ rule, name: name(rule), start, end, value });
   };
+  // a placeholder a copy holds (note 123), `[secret hidden: <rule name>]` or with `, handle <h>`, the `]` perhaps written \]:
+  // its span is marked taken first, so no rule reports the words in it. Built here, from RULES' names, as the function
+  // stands alone in the page.
+  const placeholder = new RegExp('\\[secret hidden: (?:' + RULES.map((r) => r.name.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('|') + ')(?:, handle [a-z2-7]{6})?\\\\?\\]', 'g');
+  for (let m; (m = placeholder.exec(text)); ) taken.fill(1, m.index, m.index + m[0].length);
   // what an assignment's value is when it is code, not a secret: a type, a variable, an environment read, a path, a
   // placeholder or a template
   const TYPE = /^(?:string|number|boolean|bool|str|int|integer|float|double|bigint|any|object|unknown|void|undefined|null|none|nil|bytes|char|true|false)(?:[[<|?,;)]|$)/i;   // the type itself, or the start of a type expression
@@ -226,4 +242,4 @@ function findSecrets(text, { ignore = [] } = {}) {
   return found.sort((a, b) => a.start - b.start);
 }
 
-module.exports = { RULES, findSecrets, entropy, sha256Hex };
+module.exports = { RULES, findSecrets, ignoreTest, entropy, sha256Hex };

@@ -434,6 +434,24 @@ GITHUB                               [+ account] [⟳]
   "there's bigger spaces between the collapse/expand icons and the node icon and the node name, compact them";
   builder's call on the sizes, the 4 px a file already had: before, 4 px after the arrow's column and 6 px after an
   icon)*
+- **Buttons a finger can reach** *(2026-12-13)*: on a screen that can't hover (a tablet's: CSS `@media (hover:
+  none)`), whatever a hover shows is always there: a workspace line's **Remove from List**, and each
+  row's buttons (its pin, its tab, Check Out, Hide Owner, its bin). The selected row shows its buttons too, with a
+  mouse as well, as VS Code's own trees do; a pinned row (sticky scroll) still has none, and its letter or dot stays at
+  its end. The right-click menu has what it lacked: **Remove from List** on a workspace's line, missing or not, and
+  **Add to Recent** or **Remove from Recent** on a row with a pin. The row's context says which (`gannetPin`), so the
+  menu offers the one its button shows. A long press opens that menu only where the touch browser makes it a
+  right-click, which is untried on a device; a repo row can be dragged, and a long press on it may start a drag.
+  *(Sean, in VS Code for the web on his tablet: "the unpin icon on the workspaces repo in the repos sidebar cannot
+  work on a tablet as they show up only when the mouse is hovered over", then "yes" to always showing them on a touch
+  screen and on the selected row, with the long-press menu; builder's calls: the media query, not a script that looks
+  for touch; the menu entries after the check-out ones)* A laptop with a touch screen and a trackpad can hover, so
+  there a finger still reaches a row's buttons by selecting it (a tap), and a workspace line's Remove from List by the
+  menu. The page test checks each top-level rule here that shows something only on hover has its twin in the `(hover:
+  none)` block, and Agentic Works' `test/touchButtons.test.js` does the same for every part's pages (note
+  [101](../../../../docs/notes/101-agentic-works.md), *Buttons a finger can reach*); neither sees a button a script
+  shows on hover. Built on `touch-buttons`, from local main at `df640d08`; merged locally into main in `61d32b07`
+  (2026-12-13) and included in 1.1.42.
 - **A repo's tooltip does not repeat its name** (the row shows it). A repo only on GitHub says **Only on GitHub**; a
   checked-out one has a line per checkout: its path, its branch (`detached at <sha>` when no branch is checked
   out), and `pushes as <login>` when it pushes as an account, e.g. `/home/jovyan/atlas · main · pushes as
@@ -477,7 +495,8 @@ GITHUB                               [+ account] [⟳]
 - **Right-click** shows VS Code's own context menu with the same entries, on the same kinds of row, as 0.3.0's
   tree: Check out, Check out to…, Reveal, Add to window, Push as, Open on GitHub, Hide account. VS Code's default
   Cut/Copy/Paste entries are left out. *(builder's call: native menus, so commands and their conditions are
-  unchanged)*
+  unchanged)* *(2026-12-13: and Remove from List on a workspace's line, Add to Recent or Remove from Recent on a row
+  with a pin: "Buttons a finger can reach", above)*
 - **Keyboard:** the list takes focus; Up/Down move, Right expands or goes to the first child, Left collapses or goes
   to the parent, Enter or Space does what a click does. The context-menu key is not supported (a webview cannot
   open VS Code's menu itself). *(builder's call)*
@@ -680,7 +699,8 @@ the folder is on instead, and lets that be changed in place.
   name, each cut with an ellipsis (Sean, 2026-12-06, of a repo whose hover buttons were missing: "the branch it's on
   is very long"). So on hover a long branch may shrink to nothing; it is back when the pointer leaves. A workspace's
   line, whose buttons always show, is the same: a long name is cut and its buttons stay. *(CSS: the buttons
-  `flex: none`; the branch's shrink factor a thousand times the name's)*
+  `flex: none`; the branch's shrink factor a thousand times the name's)* *(2026-12-13: on a touch screen, and on the
+  selected row, the buttons are always there, so there a long branch stays cut: "Buttons a finger can reach", above)*
 - **The drop-down.** Clicking the label opens a box under the row, as the Delete… box does: a filter, focused; then
   **Local**, the current branch first with ✓, the rest the one committed to last first (`for-each-ref
   --sort=-committerdate`), narrowed as you type. With text, **On GitHub**: up to 20 of the checkout's own
@@ -742,12 +762,14 @@ refreshing a stale index that `--no-optional-locks` keeps it from saving).
   2026-12-02); a click on the line opens its tree, closed at first. The rows are the GitHub tree's disk rows (folders
   first, any case, hidden ones too), indented under the workspace's arrow. A folder with `.git` shows the cat, its
   origin's repo and `N changed` (from `git status`). Add Workspace…'s plus sits under the lines' arrows.
-- **Delete…**: a bin on hover on each row of the tree and on the workspace line (not on the home folder, nor a
-  missing one), and on a row's right-click menu. The bin's tooltip on a folder and on a workspace line is **Delete
-  Recursively…**; on a file, **Delete…**. Remove stays **Remove from List**, which deletes nothing.
-- It always asks, in a box that opens right under its line in the Repos view, not in VS Code's dialog; only one box
-  is open at a time. At once it says what Delete does: "Goes to the Trash" (and, for a workspace, "and leaves the
-  Workspaces list"); "Deleted for good" in a remote window, which has no trash; for a link, that only the link goes.
+- **Delete…**: a bin on hover on each row of the tree, and on a row's right-click menu. The bin's tooltip on a folder
+  is **Delete Recursively…**; on a file, **Delete…**. Until 2026-12-13 the workspace line had a bin too (not the home
+  folder's, nor a missing one's), titled Delete Recursively…; a workspace's own Delete… is now in its tab ([Its
+  Delete in its tab](#ws-delete-tab)). Remove stays **Remove from List**, which deletes nothing.
+- It always asks, in a box that opens right under its row in the Repos view (a workspace's own, in its tab), not in
+  VS Code's dialog; only one box is open at a time. At once it says what Delete does: "Goes to the Trash" (and, for
+  a workspace, "and leaves the Workspaces list"); "Deleted for good" in a remote window, which has no trash; for a
+  link, that only the link goes.
   Then the repo count, and the size once counted ("121 repos · over 27 GB"; "A file · 5 bytes"; "A folder · 12 KB").
 - The check fills it in as git answers, eight repos at a time: "⚠ 52 repos have work on no remote", one line per repo
   (uncommitted files, commits no remote branch has), most unpushed commits first, then most changed files; the first
@@ -765,10 +787,10 @@ refreshing a stale index that `--no-optional-locks` keeps it from saving).
   workspace, or a folder holding a repo with work on no remote, one git couldn't read, or one not checked. Delete
   stays off until the name matches; then Enter deletes too.
 - Escape or **Cancel** closes the box and stops the check (its git processes are stopped). After Delete the box says
-  "Moving to the Trash…" ("Deleting…" for good); the line goes when it is done, or the box says what went wrong, with
+  "Moving to the Trash…" ("Deleting…" for good); the row goes when it is done, or the box says what went wrong, with
   **Close**. A refusal is said in the box too.
-- After it: a workspace leaves the list; New Folder records inside it are forgotten; checkouts gone from disk are
-  dropped; window folders inside it are taken out of the window; the sidebar redraws.
+- After it: a workspace leaves the list, and its tab closes; New Folder records inside it are forgotten; checkouts
+  gone from disk are dropped; window folders inside it are taken out of the window; the sidebar redraws.
 
 ### Rules
 
@@ -791,7 +813,8 @@ Calls made while building it *(builder's calls)*:
 
 - The workspace tree's ids are `w:<path>/…`; the sidebar makes the root node when the page first asks for it, for a
   listed directory only.
-- A workspace line's bin sits left of New Folder and shows on hover only, so the line looks as it did.
+- *(Until 2026-12-13.)* A workspace line's bin sits left of New Folder and shows on hover only, so the line looks as
+  it did.
 - "Unpushed" counts commits on any local branch that no remote-tracking branch has, so a branch never pushed counts.
 - 2026-12-02, who counts a repo's branches (`whoCounts`): a checkout whose `.git` is a folder. A worktree (its `.git`
   a file) names its repo through its folder's `commondir`, compared by real path. A repo going with the folder that
@@ -805,9 +828,56 @@ Calls made while building it *(builder's calls)*:
   elsewhere does not close it, unlike New Folder's name box, as the check may take a while; opening New Folder closes
   it, and opening a box ends New Folder's name.
 - The same bin again while its box checks keeps that box; another bin replaces it. A page drawn again (the view hidden
-  and shown) gets the box again. A Delete… with no path at all has no line to open under: VS Code's error message.
+  and shown) gets the box again. A Delete… that names no row has no line to open under: VS Code's error message
+  (since 2026-12-13 a bare path too, which only a workspace's line sent).
 - A repo whose `status` failed but whose unpushed commits are known is listed as at stake, not as unread.
 - Deleting for good on a remote host no longer holds the extension: it is `fs.promises.rm`, as `rm -r` would.
+
+<a id="ws-delete-tab"></a>
+
+### Its Delete in its tab (2026-12-13)
+
+Sean, 2026-12-13, at the sidebar's Workspaces: "i realize the folders for workspaces, ppl will rarely delete a folder
+recursively right there. can we move the trash icon function into the permissions panel? then, the shield icons can
+change to configuration or something, right?" Then "yes" to doing it on the workspace lines only, and "looks good" to a
+mockup of the line and the tab. Built on `works3`, from local main at `df640d08`; merged locally into main in `6a0090c1`
+(2026-12-13) and included in 1.1.42.
+
+```
+ WORKSPACES
+  (unpin) ▾ (folder) /git                     [📁+] [⚙]
+            ▸ (cat) agentic-works   …               [🗑]
+```
+
+- **The line** (`/git`, `~/code`, `~`) keeps Remove from List (on hover, at its start) and New Folder. Its bin goes,
+  and its shield is a gear, **Settings**, which opens the workspace's tab (note 108's [Where they are
+  set](../../../../docs/notes/108-permissions.md#ui)) *(the gear and its name are my call)*. The gear stays with the
+  Agents part off, when the tab holds only Delete, so home's line, whose tab has no Delete, has none then *(my
+  call)*. A Missing workspace's line has no buttons.
+- **The tab**, one per workspace and named for it, is headed with its name (`/git`), where it said `Permissions —
+  /git`. Permissions and Codebase search come first, as before, while the Agents part is on, then **Delete**, last
+  *(my call)*: "Moves /git and everything in it to the Trash, and takes it off the Workspaces list." ("Deletes /git
+  and everything in it for good, …" in a remote window *(my call)*), and **Delete Recursively…**, which opens the box
+  under it. It is the sidebar's box, with the same check and the same name to type, and the check starts on the
+  click. Home's tab, and that of a folder holding home, has no Delete.
+- **After it**, the workspace leaves the list and its tab closes *(my call)*.
+- **What stays**: the bins in a workspace's tree, and the shields on the GitHub side's copy rows and in the title bar.
+
+Calls made while building it *(builder's calls)*:
+
+- Still one box at a time. The extension's box is drawn where it was opened: in the sidebar for a row, in the
+  workspace's tab for a workspace (`w:<path>`); the place it leaves is told it closed. A row's Delete… with the tab's
+  box open moves the box to the sidebar, and the tab's Delete Recursively… moves it back. The sidebar's New Folder
+  and rename boxes and the tab's box, being in different places, leave each other open.
+- Closing the tab closes its box and stops its check; a delete under way goes on, and a failure is shown when the
+  tab is opened again.
+- The tab is told whether its workspace can be deleted and whether a delete is for good; the extension checks again,
+  by the box's own rules (above). The tab's Delete and Cancel carry the box's token, as the sidebar's do.
+- The box's drawing moved into `media/deletebox.js` and `media/deletebox.css`, which the sidebar and the tab both
+  load; the tab's page allows no inline style, so the box's place there comes from its CSS. The sidebar draws as
+  before.
+- `gannet.delete` with a bare path, which only a workspace's line sent, is VS Code's error message now.
+- A workspace whose folder went while its tab was open is no longer listed, so its tab does nothing, Delete included.
 
 ## Several rows, Delete… on the GitHub side, and Rename… (0.5.x)
 
@@ -974,7 +1044,8 @@ later)*
 - The keys in the Workspaces trees (see Selecting).
 - Add to Chat on the GitHub side's rows. With several rows selected, Add to Chat is off. *(My call.)* Adding them
   all is a follow-up.
-- A workspace's own line stays as it is: its bin, no right-click menu, and no part in a selection.
+- A workspace's own line stays as it is: its bin, no right-click menu, and no part in a selection. *(Its bin went
+  into its tab on 2026-12-13: [Its Delete in its tab](#ws-delete-tab).)*
 
 ### Rules
 
@@ -1016,8 +1087,8 @@ Made while planning the build, 2026-12-05 *(my calls)*:
     focus; the focused row's outline shows only then. The Workspaces trees never take the keyboard, so their
     selection is drawn in the inactive colours.
 - One box at a time: the Delete… box, the rename box and New Folder's name box each close the others when they
-  open. A row's Delete… box closes when the selection changes, unless it is deleting. A workspace line's box belongs
-  to no selection, and a click elsewhere leaves it open, as before.
+  open. A row's Delete… box closes when the selection changes, unless it is deleting. A workspace's own box (in its
+  tab since 2026-12-13) belongs to no selection, and a click elsewhere leaves it open, as before.
 - The Delete… box:
   - A request naming a row the extension doesn't know (the tree is being drawn again) does nothing.
   - When it opens, every path is checked; the first that fails (gone meanwhile, or outside the rules) refuses the

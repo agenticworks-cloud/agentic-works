@@ -142,7 +142,8 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    explicitly, rather than trusting a `.vsix`'s extension pack to pull them; in practice the `.vsix`'s extension pack
    has already installed them, so the line is usually `✓ Companions (already)`)* With Agentic Works Audio in and the
    old `seanahn.perch-audio` installed too, the step uninstalls the old one without asking (it never fails the step; the
-   line says it was removed, or that it is still installed and Agentic Works Audio removes it when it starts; a dry run
+   line says it was removed, or that it is still installed, naming the log, which is then kept, and that Agentic Works
+   Audio removes it when it starts; a dry run
    shows the removal without making it). A companion that cannot be installed (the Marketplace blocked, say) is `✗`
    with its name; Agentic Works still works, but Perch's tabs need Claude Code or ChatGPT to run an agent, which the line says. With
    the Marketplace blocked, Agentic Works' own install fails too (VS Code fetches its extension pack, the companions, as it
@@ -167,7 +168,10 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    lacks the marketplace, `claude plugin install <id>` where `claude plugin list --json` lacks the plugin, then `claude
    plugin disable` for `superpowers@claude-plugins-official` and `pstack@open-pstack` unless the list says they are
    off, and `claude plugin enable trivialpowers@trivialpowers-dev` if it is listed off. Codex 0.159.0: `codex plugin
-   marketplace add <repo>` and `codex plugin add <id>` for Trivialpowers' (`superpowers@superpowers-dev`) and pstack;
+   marketplace add <repo>` and `codex plugin add <id>` for Trivialpowers' (`superpowers@superpowers-dev`) and pstack,
+   where `codex plugin list --json --marketplace <its marketplace>` lacks it (each marketplace read alone: Codex's whole
+   list, signed in to ChatGPT, can first download its remote plugin catalog for a minute and more; note 116, What was
+   tried, 12);
    it has no disable command, so `enabled = false` is set in `[plugins."pstack@open-pstack"]` of
    `$CODEX_HOME/config.toml` (`~/.codex`), that key only (an existing key keeps its indent and trailing comment), in bash (no `sed`, `awk` or python3
    needed); a symlinked file is followed, 40 links at most (a loop is a warning, "couldn't write"), its mode and line
@@ -177,10 +181,14 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    a line says it is left out for Codex. The `codex` used is one on the PATH, else the ChatGPT extension's own
    (`openai.chatgpt-*/bin/*/codex` in Agentic Works' extensions folder on Linux, `~/.vscode/extensions` otherwise);
    with neither `claude` nor `codex` the step is `–`. **Every failure is a warning**: a line under the step
-   (`warning: claude plugin install … failed`), the step still `✓` with "N warning(s)", exit status unchanged; an
+   (`warning: claude plugin install … failed`), the step still `✓` with "N warning(s)", exit status unchanged, and the
+   log it names kept when the run ends; an
    unreadable plugin list leaves that program's packs as they are. The ids and repos are shell constants
    (`SKILLPACKS_*`) that a test compares with `parts/agents/src/skillPacks.js`. `--skip skillpacks` leaves it out; a
-   dry run prints the commands. Skipped, with no line, when the standalone-four question was answered Stop.
+   dry run prints the commands. Skipped, with no line, when the standalone-four question was answered Stop. *(Codex's
+   list read one marketplace at a time, and a log that a line names kept: Sean's upgrade to 1.1.40 sat at the step's
+   Codex line, 2026-12-12; built on `skill-packs-hang` from local `main` at `ca5fc66`, merged locally into main in
+   `58eeb0e0` and included in 1.1.42)*
 4a. **git, for real** *(Sean, 2026-11-24; built in 0.4.0)*. Claude Code, Codex and the PRs part expect a working `git`, and
    today it only arrives as a side effect (Apple's Command Line Tools through Homebrew's installer; a dependency of
    the `gh` package on RHEL/Fedora, and probably on Debian/Ubuntu). The installer checks that `git --version`

@@ -1,6 +1,6 @@
 // The switches of a workspace or a copy (note 108, "A workspace's tab", "In the repo's tab"): a table of what Agentic
-// Works' Claude tabs may do in the workspace's folders without asking. Drawn in a workspace's own Permissions tab and
-// in the repo's tab. The page says which switch was clicked and what it should become; everything drawn from a view
+// Works' Claude tabs may do in the workspace's folders without asking. Drawn in a workspace's own tab and in the
+// repo's tab. The page says which switch was clicked and what it should become; everything drawn from a view
 // (labels, title, path) is escaped. Under Node (tests) it exports its pure parts; in a page, `window.gannetSwitches`.
 (function () {
   'use strict';
@@ -13,11 +13,12 @@
   /** A switch: a button the keyboard can reach; `state` is true, false or 'mixed' (the rows differ). */
   const switchHtml = (row, state, label) => `<button type="button" class="sw ${state === 'mixed' ? 'mixed' : state ? 'on' : 'off'}" role="switch" data-row="${esc(row)}" aria-checked="${state === 'mixed' ? 'mixed' : state ? 'true' : 'false'}" aria-label="${esc(label)}"><span class="knob"></span></button>`;
 
-  /** A workspace's head (`inTab`: in the repo's tab, which has its own title) and a copy's one line.
+  /** A workspace's head (`inTab`: in the repo's tab, which has its own title; else the workspace's own tab, whose
+   *  heading is the workspace's name, so this is its Permissions section) and a copy's one line.
    *  home: the workspace is home, or holds it, so its dot folders are among those it holds, and they are not covered. */
   function headHtml(label, home, kind, inTab) {
     if (kind === 'copy') return "<p>What Agentic Works' Claude tabs may do in this copy without asking first.</p>";
-    return (inTab ? '' : `<h1>Permissions — ${esc(label)}</h1>`)
+    return (inTab ? '' : '<h2>Permissions</h2>')
       + `<p>What Agentic Works' Claude tabs may do in ${esc(label)}'s folders without asking first.</p>`
       + `<p class="dim">Covers every folder in ${esc(label)} and everything inside them, dot folders included, such as a repository's .git, .vscode and .claude.`
       + (home ? ' Home\'s own dot folders, such as ~/.ssh and ~/.config, and ~/Library are never covered.' : '') + '</p>';

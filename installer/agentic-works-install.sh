@@ -116,6 +116,7 @@ if [ -t 1 ] && [ -z "${NO_COLOR+set}" ]; then
   C_OK=$'\033[32m' C_SKIP=$'\033[90m' C_FAIL=$'\033[31m' C_END=$'\033[0m'
 fi
 LOG=/dev/null  # every command's output; made in main, kept when a step fails
+LOG_NAMED=0  # 1 once a step that doesn't fail has named the log on the screen (a warning, a note): it is kept then too
 
 step_begin() {  # $1 = label: "  … <label>", overwritten by step_end on a terminal, where a spinner turns meanwhile
   STEP_LABEL=$1
@@ -1047,7 +1048,7 @@ ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and co
     if code_cli --uninstall-extension "$OLD_AUDIO"; then
       note="removed $OLD_AUDIO, which Agentic Works Audio replaces"
     else
-      note="$OLD_AUDIO is still installed (see $LOG): Agentic Works Audio removes it when it starts"
+      note="$OLD_AUDIO is still installed (see $LOG): Agentic Works Audio removes it when it starts" LOG_NAMED=1
     fi
   fi
   if [ -z "$missing" ] && [ -z "$old" ]; then
@@ -1298,8 +1299,8 @@ SP_WARNINGS=0  # this step's warnings: each is a line under it, and none fails t
 SP_IN="" SP_OFFED="" SP_ONED=""  # what the step did, for its line: installed, turned off, turned on
 SP_CODEX=""    # the codex to use, found once
 
-sp_warn() {  # $1 = text
-  SP_WARNINGS=$((SP_WARNINGS + 1))
+sp_warn() {  # $1 = text; the step's line then names the log
+  SP_WARNINGS=$((SP_WARNINGS + 1)) LOG_NAMED=1
   step_say "warning: $1"
 }
 
@@ -1329,6 +1330,20 @@ sp_cmd() {  # $1 = the program, then its arguments: run and logged; a failure wa
   shown=$*
   sp_warn "$shown failed (see $LOG)"
   return 1
+}
+
+sp_codex_list() {  # $1 = codex: the plugins installed from the packs' marketplaces, each marketplace's list flattened, one
+  # after another; false when one is not a list. Never the whole list: signed in to ChatGPT, that first downloads Codex's
+  # remote plugin catalog wherever its copy is over 3 hours old (165 MB, about 90 s; note 116)
+  local entry market seen=" " one all=""
+  for entry in $SKILLPACKS_CODEX; do
+    market=${entry%%|*} market=${market#*@}
+    case $seen in *" $market "*) continue ;; esac
+    seen="$seen$market "
+    one=$("$1" plugin list --json --marketplace "$market" 2>> "$LOG" < /dev/null | sp_flat)
+    case $one in *'"installed":['*) all="$all$one" ;; *) return 1 ;; esac
+  done
+  printf '%s' "$all"
 }
 
 sp_codex_path() {  # the codex to use: one on the PATH, else the ChatGPT extension's own; empty when there is none
@@ -1482,11 +1497,10 @@ sp_codex() {  # Codex: the same, but it has no disable command: `enabled = false
   codex=$SP_CODEX
   if [ -z "$codex" ]; then step_say "Codex: not found (not on the PATH, nor in the ChatGPT extension), so its packs are left out"; return 0; fi
   step_say "Codex: Superpowers has no Codex plugin yet, so it is left out"
-  list=$("$codex" plugin list --json 2>> "$LOG" < /dev/null | sp_flat)
-  case $list in
-    *'"installed":['*) ;;
-    *) sp_warn "couldn't read codex's plugin list, so Codex's packs are left as they are (see $LOG)"; return 0 ;;
-  esac
+  list=$(sp_codex_list "$codex") || {
+    sp_warn "couldn't read codex's plugin list, so Codex's packs are left as they are (see $LOG)"
+    return 0
+  }
   markets=$("$codex" plugin marketplace list 2>> "$LOG" < /dev/null)
   for entry in $SKILLPACKS_CODEX; do
     id=${entry%%|*} repo=${entry#*|} market=${id#*@}
@@ -2154,13 +2168,16 @@ parse_args() {
   fi
 }
 
-cleanup() {  # on exit: the log is kept, and named, only when a step failed and something was logged
+cleanup() {  # on exit: the log is kept, and named, when a step failed and something was logged; kept, as it was named
+             # already, when a step that didn't fail named it (LOG_NAMED)
   spinner_stop
   sudo_keepalive_stop
   [ -z "$VSIX_DIR" ] || rm -rf "$VSIX_DIR"
   [ -z "$INLINED_HELPER" ] || rm -f "$INLINED_HELPER"
   if [ "$N_FAIL" != 0 ] && [ -s "$LOG" ]; then
     printf 'Details of what failed: %s\n' "$LOG"
+  elif [ "$LOG_NAMED" = 1 ] && [ -s "$LOG" ]; then
+    :
   elif [ "$LOG" != /dev/null ]; then
     rm -f "$LOG"
   fi

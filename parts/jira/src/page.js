@@ -10,6 +10,7 @@ const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
 
 const VIEW_TYPE = 'jay.page';
+const TAB_LABEL = 'Confluence';   // one page tab at a time, so its label names the kind; the page shows its own title
 const ID_RE = /^\d+$/;
 const NO_EDIT = "This sign-in can't edit Confluence";
 const READ_ONLY = 'This page is read-only in jay: Edit in Confluence';
@@ -33,7 +34,7 @@ function readOnlyReason(page, access) {
 const allComments = (list) => list.flatMap((c) => [c, ...(c.replies || [])]);
 
 class PageTab {
-  /** @param shell { webview, onDidDispose, onDidChangeViewState, reveal, setTitle(t), isActive(), isVisible(), dispose() } */
+  /** @param shell { webview, onDidDispose, onDidChangeViewState, reveal, title(), isActive(), isVisible(), dispose() } */
   constructor(owner, pageId, shell) {
     this.owner = owner; this.pageId = pageId; this.shell = shell;
     this.page = null; this.spaceKey = null; this.footer = []; this.inline = []; this.loaded = false;
@@ -82,7 +83,6 @@ class PageTab {
     const { page, space, path, names } = got;
     this.page = page; this.spaceKey = space.key; this.spaceName = space.name; this.footer = got.footer; this.inline = got.inline;
     this.loaded = true; this.reread = false;
-    this.shell.setTitle(page.title || page.id);
     const reason = this.reason();
     // the links in what the page shows that openPage opens in jay: the page keeps a click on one of these from VS Code,
     // which opens every other link itself (media/page.js, 2026-12-05)
@@ -151,7 +151,7 @@ class PageTab {
     switch (m.type) {
       case 'ready': case 'reload': return this.show();
       case 'editing': this.editing = !!m.on; return;
-      case 'openChat': if (this.page) await this.openChat(openChat.pageSpec(this.page, { name: this.spaceName })); return;
+      case 'openChat': if (this.page) await this.openChat(openChat.pageSpec(this.page, { name: this.spaceName }, { hide: this.owner.hide })); return;
       case 'open': if (KEY_RE.test(String(m.key))) await owner.vscode.commands.executeCommand('jay.openTicket', String(m.key)); return;
       case 'openExternal':
         if (m.url !== undefined) return this.openUrl(m.url);
@@ -221,6 +221,7 @@ function createPages(o) {
     access: () => o.access(), siteUrl: () => o.siteUrl(), searchUsers: (q) => o.searchUsers(q),
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
+    hide: o.hide || ((t) => t),
     chatEveryMs: o.chatEveryMs || 5000,
     onShown: (id) => { if (o.onShown) o.onShown(id); },
     open,
@@ -282,10 +283,11 @@ function createPages(o) {
   }
 
   function attach(panel, pageId) {
+    panel.title = TAB_LABEL;   // a tab VS Code restores comes back with its old label (the page's title, from before this): reset it
     panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] };
     const tab = new PageTab(owner, pageId, {
       webview: panel.webview, onDidDispose: panel.onDidDispose, onDidChangeViewState: panel.onDidChangeViewState,
-      reveal: () => panel.reveal(), setTitle: (t) => { panel.title = t; saved.retitled(pageId, t); }, title: () => panel.title,
+      reveal: () => panel.reveal(), title: () => panel.title,
       isActive: () => !!panel.active, isVisible: () => !!panel.visible, dispose: () => panel.dispose(),
     });
     tabs.set(pageId, tab);

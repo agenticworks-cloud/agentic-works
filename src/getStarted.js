@@ -25,6 +25,14 @@
 // section's gitOrgs, each save also has git commit as the address in those organizations' repos (src/gitIdentity.js),
 // and the page shows a line saying what git does with it; an address saved before that gets git set once, at a start
 // (applySavedGitAddress).
+// Once every step the user's choices call for has been done or Not Now'd (a part's steps while the user's own switch
+// for it is on, whatever this workspace says and whether it started; the others while shown), the walkthrough is
+// finished on this machine (finishedFile), for every app, profile and window here; from then on Agentic Works opens
+// the page only when asked (Agentic Works: Get Started, an installer's request file), whatever a step's mark says
+// later (Sean, 2026-12-13).
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { getStartedHtml } = require('./getStartedPage');
 const { stepDetails } = require('./stepDetails');
@@ -39,6 +47,19 @@ const DONE_KEY = 'agenticWorks.getStarted.done';
 const AUTO_TAB_KEY = 'agenticWorks.getStarted.autoTabOpened';
 // a failed open is tried again after these waits, while the page stays open
 const AUTO_TAB_RETRIES_MS = [1000, 3000, 10000];
+// The walkthrough finished on this machine: every step the user's choices call for (leftForUser) done or Not Now'd
+// once, in any app or profile here (a VS Code of its own, the user's own VS Code, VS Code for the web, whose
+// extensions run here too), which globalState, kept per app and profile and in the browser for the web, can't say.
+// The file being there is the record; nothing removes it. A connection lost later, a refused key among them, is the
+// Connections page's to show (Sean, 2026-12-13: "after installation is done with first walk though, the walkthrough
+// page should not show up ever, right? if a connection is broken, it should be connections page"). Beside the
+// installer's request file; under the tests, none unless a test names one.
+function finishedFile(env = process.env, home = os.homedir()) {
+  if (env.AGENTIC_WORKS_GET_STARTED_FINISHED) return env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  return env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? null : path.join(home, '.config', 'agentic-works', 'get-started-finished');
+}
+// an earlier build's record of the steps was looked at for a walkthrough finished (carryOver), once per app and profile
+const CARRIED_KEY = 'agenticWorks.getStarted.carriedOver';
 // what git was last set for from the saved address (src/gitIdentity.js): the address and the company's organizations,
 // in lower case and sorted, as one string; at a start, git is set again only when they aren't these
 const GIT_APPLIED_KEY = 'agenticWorks.email.gitApplied';
@@ -91,6 +112,12 @@ class GetStarted {
     this.gitAddress = gitAddress;
     this.log = log;
     this.panel = null;
+    // the walkthrough's finished record (finishedFile): where; seen there, or written, in this window; a write tried
+    this.finishedAt = finishedFile();
+    this.finishedSeen = false;
+    this.finishedTried = false;
+    // part switches on the page whose setting is still being written (partsChosen)
+    this.switching = 0;
     // the talk step's tab (gateway.openTabOnTalk): an open out, a retry's timer, how many tried, done for this window
     this.autoTab = { inFlight: false, timer: null, tries: 0, settled: false, firstRun: false };
     this.autoTabRetriesMs = AUTO_TAB_RETRIES_MS;   // a test makes them short
@@ -143,6 +170,13 @@ class GetStarted {
 
   // a part is "on" while its switch is on and it has not failed
   on(id) { return this.agenticWorks.parts.has(id) && this.agenticWorks.isEnabled(id) && !this.agenticWorks.entry(id).failed; }
+  // switched on in the user's settings, whatever this workspace's say, and failed to start or not: the walkthrough's
+  // finish is the user's parts', not this window's
+  onForUser(id) {
+    if (!this.agenticWorks.parts.has(id)) return false;
+    const at = this.vscode.workspace.getConfiguration('agenticWorks').inspect(`${id}.enabled`) || {};
+    return (at.globalValue ?? at.defaultValue ?? true) !== false;
+  }
 
   // a part has started (its commands are registered): a key or token is sent to its command only then, so it never
   // leaves the extension host for a command that isn't there yet
@@ -175,13 +209,18 @@ class GetStarted {
 
   done() { return { ...(this.store.get(DONE_KEY) || {}) }; }
 
-  markDone(...ids) {
+  markDone(...ids) { return this.mark(ids, true); }
+
+  // `finish`: a step newly done or Not Now'd looks for the walkthrough's finish (noteFinished); not the page's part
+  // switch, whose part is about to show or hide its steps, or to be put back by a refused stop
+  mark(ids, finish) {
     const done = this.done();
     const fresh = ids.filter((id) => !done[id]);
     if (!fresh.length) return done;
     for (const id of fresh) done[id] = true;
     Promise.resolve(this.store.update(DONE_KEY, done)).catch((err) => this.log(`Get started: could not record a step: ${errorMessage(err)}`));
     if (this.panel && this.watching) this.showViewFor(fresh, done);
+    if (finish) this.noteFinished(done);
     return done;
   }
 
@@ -228,6 +267,77 @@ class GetStarted {
     return this.markDone(...Object.keys(s).filter((id) => s[id]));
   }
 
+  // the walkthrough finished on this machine, by this window or any other (finishedFile)
+  finished() {
+    if (!this.finishedSeen && this.finishedAt) this.finishedSeen = fs.existsSync(this.finishedAt);
+    return this.finishedSeen;
+  }
+
+  // The walkthrough's finish, looked for when a step is newly done or Not Now'd (mark), when Choose your parts is
+  // finished (partsChosen) and at a start (finishedAtStart); not when a refresh only hid steps, a part switched off for
+  // a moment or for good (one left off finishes it at Done or the next start)
+  noteFinished(done) { if (!this.leftForUser(done).length) this.recordFinished(); }
+
+  // the steps left in `done` for the record: as shown, but with each part as the user switched it (onForUser), so that
+  // a part that failed to start, or that this workspace switches off, still has its steps counted, and one only this
+  // workspace switches on has none
+  leftForUser(done) {
+    return (this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS)
+      .filter((id) => !done[id] && (PART_OF[id] ? this.onForUser(PART_OF[id]) : this.shown(id)));
+  }
+
+  // Done or All settings: Choose your parts is done, and the finish looked for even when a switch did the step, as the
+  // user has chosen; not while a switch's setting is still being written (`switching`), its part about to show or hide
+  // its steps
+  partsChosen() {
+    const done = this.mark(['parts'], false);
+    if (!this.switching) this.noteFinished(done);
+  }
+
+  // At a start (Agentic Works' firstStart): an earlier build's record looked at (carryOver), then the finish looked
+  // for; whether the walkthrough is finished on this machine
+  finishedAtStart() {
+    this.carryOver();
+    this.noteFinished(this.noteDone());
+    return this.finished();
+  }
+
+  // No step left: the walkthrough's finished record is written, once. Not while the company file is there but not
+  // valid, its steps unknown (a file that isn't there is no company). A write that fails is logged, and tried again at
+  // the next start.
+  recordFinished() {
+    if (!this.finishedAt || this.finishedTried || this.finished()) return;
+    const c = this.agenticWorks.company;
+    if (c && !c.ok && !c.missing) return;
+    this.finishedTried = true;
+    const tmp = `${this.finishedAt}.${process.pid}.${randomBytes(4).toString('hex')}`;
+    try {
+      fs.mkdirSync(path.dirname(this.finishedAt), { recursive: true });
+      fs.writeFileSync(tmp, `${JSON.stringify({ finished: new Date().toISOString() })}\n`);
+      fs.renameSync(tmp, this.finishedAt);
+      this.finishedSeen = true;
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* a folder that can't be read: nothing was left in it */ }
+      this.log(`Get started: could not record the walkthrough finished: ${errorMessage(err)}`);
+    }
+  }
+
+  // An earlier build's record, at its first start on this build (CARRIED_KEY): every step the user's parts call for
+  // (leftForUser) done or Not Now'd but Connect Claude and Talk, the two marks a refused gateway key erased (Talk's
+  // until 1.1.40), is a walkthrough finished (Sean's VS Code of its own, 2026-12-13: Get started at every reload, its
+  // Talk mark gone). Looked at once, so a record this build started is finished only by finishing: at its own first
+  // start, Choose your parts is never done (only the page marks it). Once means once it has an answer, finished or a
+  // record that doesn't count: one that counts but couldn't be recorded (a company file not valid, the file refused)
+  // is looked at again at the next start.
+  carryOver() {
+    if (this.store.get(CARRIED_KEY)) return;
+    const counts = !this.leftForUser({ ...this.noteDone(), claude: true, agents: true }).length;
+    if (counts) this.recordFinished();
+    if (counts && !this.finished()) return;
+    Promise.resolve(this.store.update(CARRIED_KEY, true))
+      .catch((err) => this.log(`Get started: could not record that its earlier steps were looked at: ${errorMessage(err)}`));
+  }
+
   // the Agents part's secret check (on by default): on in this window, and whether this workspace's settings turned it off
   secretCheck() {
     const cfg = this.vscode.workspace.getConfiguration('agents');
@@ -272,11 +382,12 @@ class GetStarted {
     return this.on(PART_OF[id]);
   }
 
-  // a step shown and neither done nor Not Now'd: Agentic Works reopens the page at each start until there is none
-  unfinished() {
-    const done = this.noteDone();
-    return (this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS).some((id) => this.shown(id) && !done[id]);
-  }
+  // the steps shown and neither done nor Not Now'd in `done`
+  left(done) { return (this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS).filter((id) => this.shown(id) && !done[id]); }
+
+  // a step left: Agentic Works reopens the page at each start until there is none, while the walkthrough isn't finished
+  // on this machine (finished(), which its first start looks at before this)
+  unfinished() { return this.left(this.noteDone()).length > 0; }
 
   state() {
     const c = this.company();
@@ -399,18 +510,24 @@ class GetStarted {
           this.refresh();
           await run('agenticWorks.codebaseSearchOn');
           break;
-        case 'partsDone': this.markDone('parts'); this.refresh(); break;
+        case 'partsDone': this.partsChosen(); this.refresh(); break;
         case 'openSettings':
-          this.markDone('parts');
+          this.partsChosen();
           this.refresh();
           await run('agenticWorks.openSettings');
           break;
         case 'part': {
           if (!this.agenticWorks.parts.has(m.id) || typeof m.on !== 'boolean') break;
-          this.markDone('parts');
+          this.mark(['parts'], false);   // not the finish: the part is about to show or hide its steps
           const T = this.vscode.ConfigurationTarget;
           // the configuration change starts or stops the part (and refreshes the page); a refused stop puts it back
-          await this.vscode.workspace.getConfiguration('agenticWorks').update(`${m.id}.enabled`, m.on, T.Global);
+          this.switching += 1;
+          try {
+            await this.vscode.workspace.getConfiguration('agenticWorks').update(`${m.id}.enabled`, m.on, T.Global);
+            await this.agenticWorks.entry(m.id).queue;   // the start or stop it set off, a refused stop's putting back too
+          } finally {
+            this.switching -= 1;
+          }
           break;
         }
         case 'tool':
@@ -517,4 +634,4 @@ class GetStarted {
   }
 }
 
-module.exports = { GetStarted, VIEW_TYPE, STEP_IDS };
+module.exports = { GetStarted, VIEW_TYPE, STEP_IDS, finishedFile };

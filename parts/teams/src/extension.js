@@ -12,10 +12,14 @@ const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
-const { fromPerson } = require('./needsYou');
+const { fromPerson, hideRecord } = require('./needsYou');
 const { Sidebar } = require('./sidebar');
 const { createFaces } = require('./faces');
 const { createMirror } = require('./mirror');
+const openChat = require('./openChat');
+const { hideText, holderFor } = require('./secretHide');
+const { htmlToText, textToHtml } = require('./html');
+const { createCopiesOpen, clearOnce } = require('./copiesOpen');
 const { Conversations, VIEW_TYPE } = require('./conversation');
 const { createSavedTabs } = require('./savedTabs');
 const { createSignInService } = require('./signInService');
@@ -66,6 +70,13 @@ function activate(context, deps = {}) {
   const cfg = (k) => vscode.workspace.getConfiguration('teams').get(k);
   const setMentionsOnly = (value) => vscode.workspace.getConfiguration('teams').update('needsYou.mentionsOnly', value, vscode.ConfigurationTarget.Global);
   const mentions = createMentionState(context.globalState);
+  // What the secret rules find is hidden in the copies agents read and in what the sidebar keeps (note 123). The service
+  // is the Agents part's; a context without services (a test of its own) hides with the short placeholder.
+  const secretUse = context.services ? context.services.use('secretValues') : undefined;
+  if (secretUse) context.subscriptions.push(secretUse);
+  const holder = holderFor(secretUse);
+  const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
+  const chirpDir = deps.chirpDir || path.join(os.homedir(), '.chirp');
   const isFocused = () => vscode.window.state.focused;
 
   // channels: 'enabled' | 'off' | 'failed' | 'forbidden'; signIn: null | { stage, userCode?, verificationUri? }
@@ -185,8 +196,14 @@ function activate(context, deps = {}) {
   const badgeView = vscode.window.createTreeView('chirp.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
   context.subscriptions.push(badgeView);
   const needsStore = createNeedsStore({ dir: path.join(configDir, 'teams', 'needs'), watch: deps.watch });
+  // the records written before their texts were hidden are rewritten, once, before any row is drawn from them
+  clearOnce(path.join(configDir, 'teams', 'needs'), () => {
+    try {
+      needsStore.rewriteAll((r) => hideRecord(r, hideShort));
+    } catch (e) { log(e); throw e; }
+  });
   const needs = createNeedsCheck({
-    store: needsStore, now, log, channelsOn,
+    store: needsStore, now, log, channelsOn, hideSecrets: hideShort,
     mentionsOnly: () => cfg('needsYou.mentionsOnly') !== false,
     // "Team › Channel" from the teams list: getChannel's lookup, as getChannel is made further down
     channelName: (teamId, id) => {
@@ -227,14 +244,18 @@ function activate(context, deps = {}) {
 
   function chatRows() {
     const meId = s.me ? s.me.id : null;
-    return s.chats.map((c) => model.chatRow(c, meId, { mention: mentions.isFlagged(chatKey(c.id)), unreadCount: s.counts.get(c.id) ?? null }));
+    return s.chats.map((c) => model.chatRow(c, meId, { mention: mentions.isFlagged(chatKey(c.id)), unreadCount: s.counts.get(c.id) ?? null, hide: hideShort }));
   }
 
-  /** The chat as the cache keeps it: what the rows, names and read state need, nothing more. */
-  const slim = (c) => ({ id: c.id, topic: c.topic, chatType: c.chatType, viewpoint: c.viewpoint,
+  /**
+   * The chat as the cache keeps it: what the rows, names and read state need, nothing more. The last message is kept
+   * as its row reads it, hidden over its text (a value in a code span too), and written back as HTML.
+   */
+  const slim = (c) => ({ id: c.id, topic: c.topic && hideShort(c.topic), chatType: c.chatType, viewpoint: c.viewpoint,
     members: (c.members || []).map((m) => ({ userId: m.userId, displayName: m.displayName })),
-    lastMessagePreview: c.lastMessagePreview && { id: c.lastMessagePreview.id, createdDateTime: c.lastMessagePreview.createdDateTime, from: c.lastMessagePreview.from, body: c.lastMessagePreview.body } });
-  function saveLists() { context.globalState.update(LISTS_KEY, { me: s.me, chats: s.chats.map(slim), teams: s.teams }); }
+    lastMessagePreview: c.lastMessagePreview && { id: c.lastMessagePreview.id, createdDateTime: c.lastMessagePreview.createdDateTime, from: c.lastMessagePreview.from,
+      body: c.lastMessagePreview.body && Object.assign({}, c.lastMessagePreview.body, { contentType: 'html', content: textToHtml(hideShort(htmlToText(String(c.lastMessagePreview.body.content || '')))) }) } });
+  function saveLists() { context.globalState.update(LISTS_KEY, { hidden: 1, me: s.me, chats: s.chats.map(slim), teams: s.teams }); }
 
   /** An unread chat whose last message changed, and its newest messages: does it mention Sean, and how many are unread? */
   function checkChat(c, me, messages) {
@@ -631,12 +652,38 @@ function activate(context, deps = {}) {
     return c ? { team: t.name, name: c.name } : undefined;
   };
 
-  const mirror = createMirror({ dir: deps.chirpDir || path.join(os.homedir(), '.chirp'), enabled: () => cfg('agentFiles') !== false });
+  const copiesOpen = createCopiesOpen({ part: 'teams', dir: deps.copiesOpenDir || (deps.chirpDir ? path.join(deps.chirpDir, 'copies-open') : undefined) });
+  const mirror = createMirror({ dir: chirpDir, enabled: () => cfg('agentFiles') !== false, holder, open: copiesOpen, log });
+  // Copies written before they were hidden go, once; then the copies no window shows any more (a window that died with
+  // tabs open), before any tab loads
+  clearOnce(chirpDir, () => { try { mirror.clearAll(); } catch (e) { log(e); throw e; } });
+  try {
+    const copies = [];
+    for (const sub of ['chats', 'channels']) {
+      let names = []; try { names = fs.readdirSync(path.join(chirpDir, sub)); } catch (_) { /* none */ }
+      for (const n of names) if (n.endsWith('.teams')) copies.push(path.join(chirpDir, sub, n));
+    }
+    copiesOpen.sweep(copies);
+  } catch (e) { log(e); }
+  /**
+   * For the Agents part (note 111, *A tab that read an item*): the Open chat spec of the conversation a copy of chirp's
+   * holds, a file under ~/.chirp, as its Ask would send it; null for any other file. Only the copy's head is read.
+   */
+  const itemChatOfFile = async (file) => {
+    if (typeof file !== 'string' || !file) return null;
+    const abs = path.resolve(file), rel = path.relative(chirpDir, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !abs.endsWith('.teams')) return null;
+    let text = '';
+    try { const fd = fs.openSync(abs, 'r'); try { const b = Buffer.alloc(4096); text = b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); } } catch (_) { return null; }
+    let meId = s.me ? s.me.id : null;
+    if (!meId) { try { const me = await ensureMe(); meId = me && me.id; } catch (_) { /* offline: the name may count me */ } }
+    return openChat.specOfFile(text, { getChat: (id) => s.chats.find((c) => c.id === id), meId });
+  };
   // the open tabs, for a host that switches chirp off and on again in one window (Agentic Works)
   const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
   let switchingOff = false;   // confirmStop said yes: dispose closes the tabs, which a window closing leaves to VS Code
   const conversations = new Conversations({
-    saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, log, isFocused, extensionUri: context.extensionUri,
+    saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri,
     me: ensureMe, meId: () => (s.me ? s.me.id : null), tenantId: () => auth.tenantId(),
     getChat: (id) => s.chats.find((c) => c.id === id), getChannel,
     addPoller: (run, everyMs) => addPoller(run, everyMs),
@@ -701,6 +748,7 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('chirp.countEveryMessage', () => setMentionsOnly(false)),
     vscode.commands.registerCommand('chirp.countMentionsOnly', () => setMentionsOnly(true)),
     vscode.commands.registerCommand('chirp.activeConversationFile', () => conversations.activeConversationFile()),
+    vscode.commands.registerCommand('chirp.itemChatOfFile', (file) => itemChatOfFile(file).catch(() => null)),
     // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, below)
     vscode.commands.registerCommand('chirp.refresh', (opts) => refresh(opts)),
     // for Agentic Works' Connections page; not in package.json, so not in the palette
@@ -832,7 +880,7 @@ function activate(context, deps = {}) {
   }
   function dispose() {
     if (switchingOff) { saved.switchOff(() => conversations.closeAll()); mirror.dropCurrent(); } else saved.windowClosing();
-    saved.dispose(); conversations.dispose();
+    saved.dispose(); conversations.dispose(); holder.dispose();
     if (offFaces) (offFaces.dispose || offFaces)();
     sidebar.dispose();
     for (const p of pollers) p.stop(); stopWatching();
@@ -841,7 +889,9 @@ function activate(context, deps = {}) {
   }
 
   // the lists from the last run show at once; the first polls replace them
-  const cached = context.globalState.get(LISTS_KEY);
+  // a list saved before the texts in it were hidden is not shown, and goes from the state, once
+  let cached = context.globalState.get(LISTS_KEY);
+  if (cached && cached.hidden !== 1) { cached = undefined; context.globalState.update(LISTS_KEY, undefined); }
   if (cached) {
     s.me = cached.me || null; if (faces && s.me) faces.setMe(s.me.id); s.chats = cached.chats || []; s.teams = cached.teams || [];
     sidebar.update({ chats: chatRows(), teams: teamRows() });

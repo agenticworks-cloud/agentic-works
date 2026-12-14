@@ -38,6 +38,25 @@
     for (const b of d.querySelectorAll('.react-bar button.ask')) b.hidden = !on;
   };
   const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
+  // A finger can't hover (Agentic Works' note 101, Buttons a finger can reach): a tap on a message shows its hover bar as
+  // a hover does, until a tap elsewhere, and a redrawn message keeps it (messageEl). A finger's or a pen's tap, not a
+  // mouse's click: its hover shows the bar. A scroll ends in a pointercancel, with no pointerup, so it changes nothing;
+  // a finger dragged where nothing scrolls ends in a pointerup, but one more than TAP_SLOP_PX from where it went down is
+  // no tap.
+  const TAP_SLOP_PX = 10;
+  // the message tapped, as tapKey names it (a reply's post and its own id), and where the last pointer went down
+  let tapped = null, down = null;
+  const tapKey = (box) => `${box.dataset.replyTo || ''}/${box.dataset.id}`;
+  d.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; }, true);
+  d.addEventListener('pointerup', (e) => {
+    const from = down; down = null;
+    if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > TAP_SLOP_PX) return;
+    const box = e.target && e.target.closest ? e.target.closest('.messages .msg') : null;
+    const key = box && (e.pointerType === 'touch' || e.pointerType === 'pen' || tapKey(box) === tapped) ? tapKey(box) : null;
+    if (key === tapped) return;
+    tapped = key;
+    for (const x of list.querySelectorAll('.msg')) x.classList.toggle('tapped', tapKey(x) === tapped);
+  }, true);
   d.body.append(header, list, composer, chatFooter);
 
   /** Teams HTML parsed into a document of its own, where nothing in it runs or loads. */
@@ -143,6 +162,7 @@
     const box = el('div', 'msg' + (m.mine ? ' mine' : '') + (m.deleted ? ' deleted' : '') + (m.pending ? ' pending' : ''));
     box.dataset.id = m.id;
     if (replyTo) box.dataset.replyTo = replyTo;
+    if (tapKey(box) === tapped) box.classList.add('tapped');
     const meta = el('div', 'meta');
     if (m.faceSrc && !m.mine) meta.append(avatar(m.faceSrc));
     meta.append(el('span', 'sender', m.from || ''), el('span', 'time', when(m.time)));

@@ -360,7 +360,7 @@ class Conversations {
   /** Opens the conversation's chat, and says under the footer where it is when it is not here. */
   async openChat(tab) {
     const me = await this.me();
-    const spec = openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id);
+    const spec = openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide });
     const note = await openChat.open(vscode, spec);
     if (note && this.tabs.has(tab.key)) tab.panel.webview.postMessage({ type: 'chatNote', text: note });
   }
@@ -379,7 +379,7 @@ class Conversations {
     if (!at || at.target.deletedDateTime) return;
     const me = await this.me();
     const fill = openChat.messageLine(tab.ref.kind, at.target, { meId: me.id, post: at.target === at.post ? undefined : at.post });
-    const spec = Object.assign(openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id), { fill });
+    const spec = Object.assign(openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide }), { fill });
     const r = await openChat.ask(vscode, spec);
     if (r.filled) return;
     await vscode.env.clipboard.writeText(fill);

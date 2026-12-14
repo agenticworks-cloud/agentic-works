@@ -43,7 +43,7 @@ test('toText of adf-rich', () => {
     '    const a = 1;\n    return a;',
     '> Quoted wisdom',
     '---',
-    '[table]',
+    '| Name | Role |\n| --- | --- |\n| Alex Kim | Owner |',
     '[panel: Heads up]',
     '[expand: More details]',
     '[image]',
@@ -54,6 +54,42 @@ test('toText of adf-rich', () => {
   assert.strictEqual(toText(rich), expected);
   assert.strictEqual(toText(null), '');
 });
+// Sean, 2026-12-14, at a page whose tables showed as [table]: "confluence page, atm, we do not show table?" A table is
+// a Markdown table in the copy: its first row as the header line, a merged cell's text in its first cell
+test('toText writes a table as a Markdown table', () => {
+  const cell = (type, attrs, ...content) => ({ type, ...(attrs ? { attrs } : {}), content });
+  const th = (text, attrs) => cell('tableHeader', attrs, para(text));
+  const td = (...content) => cell('tableCell', {}, ...content);
+  const row = (...cells) => ({ type: 'tableRow', content: cells });
+  const table = (...rows) => ({ type: 'table', attrs: { isNumberColumnEnabled: false, layout: 'default' }, content: rows });
+  const linked = { type: 'text', text: 'docs', marks: [{ type: 'link', attrs: { href: 'https://example.com/d' } }] };
+  const ann = { type: 'mention', attrs: { id: 'acc-ann', text: '@Ann Example' } };
+  // merged cells: a colspan's text in its first cell, a rowspan's in its first row, the cells they cover empty
+  assert.strictEqual(toText(doc(table(
+    row(th('Both', { colspan: 2 }), th('C')),
+    row(cell('tableCell', { rowspan: 2 }, para('tall')), td(para('b1')), td(para('c1'))),
+    row(td(para('b2')), td(para('c2'))),
+  ))), '| Both |  | C |\n| --- | --- | --- |\n| tall | b1 | c1 |\n|  | b2 | c2 |');
+  // a cell's lines: paragraphs, a list and a line break each its own line, joined by <br>; | escaped; links and
+  // mentions as in the rest of the copy; an empty cell; a short row filled out; what the copy can't show in a cell, its
+  // label
+  assert.strictEqual(toText(doc(para('Before'), table(
+    row(cell('tableHeader', {}, { type: 'paragraph' }), th('Quick'), th('Deep')),
+    row(td(para('Found')), td(para('8 / 8'), para('all')), td({ type: 'bulletList', content: [{ type: 'listItem', content: [para('a')] }, { type: 'listItem', content: [para('b')] }] })),
+    row(td(para('a|b')), td({ type: 'paragraph', content: [linked, { type: 'hardBreak' }, ann] })),
+    row(td({ type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c' } }] }), td(), td(para('  padded  '))),
+  ), para('After'))), [
+    'Before',
+    '|  | Quick | Deep |\n| --- | --- | --- |\n| Found | 8 / 8<br>all | - a<br>- b |\n| a\\|b | docs (https://example.com/d)<br>@Ann Example |  |\n| [image] |  | padded |',
+    'After',
+  ].join('\n\n'));
+  // a rowspan past the last row adds none; a table with no rows, or rows with no cells, is still [table]
+  assert.strictEqual(toText(doc(table(row(th('A')), row(cell('tableCell', { rowspan: 9 }, para('x')))))), '| A |\n| --- |\n| x |');
+  assert.strictEqual(toText(doc(table())), '[table]');
+  assert.strictEqual(toText(doc(table(row(), row()))), '[table]');
+  assert.strictEqual(toText(doc({ type: 'table' })), '[table]');
+});
+
 test('fromText splits paragraphs on blank lines', () => {
   assert.deepStrictEqual(fromText('one\ntwo\n\n\nthree'), doc(
     { type: 'paragraph', content: [{ type: 'text', text: 'one' }, { type: 'hardBreak' }, { type: 'text', text: 'two' }] },

@@ -4,10 +4,13 @@
 // `askFor` says whether it asks first (it reads a secret store or a credential file, or matches one of the user's own
 // expressions) or is refused (it would write back a placeholder). After it runs, `checkOutput` runs the composer's check
 // (note 110) over every string in its output: a named find withholds all of it, in the tool's own shape, and
-// random-looking strings alone are hidden where they are. The texts each side is told are here too, and name rules,
-// never values. Pure functions, no I/O. It requires only ./secretCheck: the program is copied with the two alone.
+// random-looking strings alone are hidden where they are. Before an MCP tool that changes something, it asks when the
+// input holds a secret or the session has read someone else's text (`outsideSource` says where; Sends, note 112). The
+// texts each side is told are here too, and name rules, never values. Pure functions, no I/O. It requires only
+// ./secretCheck and node's path: the program is copied with the two alone.
 
-const { RULES, findSecrets, sha256Hex } = require('./secretCheck');
+const path = require('path');
+const { RULES, findSecrets, ignoreTest, sha256Hex } = require('./secretCheck');
 
 /** @typedef {{ enabled: boolean, ignore: string[], commands: string[], allowed: string[] }} CheckConfig */
 /** @typedef {{ rule: string, name: string, value: string }} Found  a value the check found, and the rule that found it */
@@ -25,9 +28,12 @@ const SKIP_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'TodoW
 const KEEP_KEYS = new Set(['type', 'mode', 'kind', 'status', 'filePath', 'file_path', 'path', 'url', 'uri', 'query', 'tool_use_id',
   'agentId', 'agentType', 'mimeType', 'mediaType', 'media_type', 'codeText', 'resolvedModel', 'staleReadFileStateHint']);
 const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const HIDDEN = '[secret hidden: ';   // a hidden value's placeholder: this, then its rule's name, then ]
-/** A hidden value's placeholder. It names a rule: the same words with … in place of the name, as a document may show, are not one. */
-const PLACEHOLDER_RE = new RegExp(escapeRe(HIDDEN) + '(?:' + RULES.map((r) => escapeRe(r.name)).join('|') + ')\\]');
+const HIDDEN = '[secret hidden: ';   // a hidden value's placeholder: this, then its rule's name, then a handle (optional), then ]
+/**
+ * A hidden value's placeholder. It names a rule: the same words with … in place of the name, as a document may show, are
+ * not one. Its closing bracket may be escaped, as Jira's wiki markup and Markdown write one (\]).
+ */
+const PLACEHOLDER_RE = new RegExp(escapeRe(HIDDEN) + '(?:' + RULES.map((r) => escapeRe(r.name)).join('|') + ')(?:, handle [a-z2-7]{6})?\\\\?\\]');
 
 // ---- before a tool runs
 
@@ -58,7 +64,116 @@ const reasons = {
   store: (label) => `This reads a secret store (${label}). If you allow it, the agent will see the secret.`,
   file: (file) => `This reads a credential file (${file}). If you allow it, the agent will see what it holds.`,
   command: (expr) => `This matches agents.secretCheck.commands (${expr}). If you allow it, the agent will see what it prints.`,
+  // before a send (Sends): what it carries, or where the session got someone else's text; both in one ask
+  sends: (found, tool) => `This sends what looks like ${phrases(found)} (${tool}). If you allow it, whoever gets it will have it.`,
+  sendUnchecked: (tool) => `This sends more than the secret check reads at once (${tool}), so it was not checked for secrets.`,
+  outside: (source) => `Earlier in this session the agent got text from outside (${source}), and text like that can tell it what to do. Allow this only if you asked for it.`,
 };
+
+// ---- MCP tools, and where someone else's text came in (Sends)
+
+// note 108's split, which permissions.js takes from here. Not query (SQL changes too) nor download (it writes a file):
+// what cannot be taken back keeps its card
+const MCP_READ_WORDS = new Set(['get', 'list', 'search', 'read', 'find', 'fetch', 'view', 'show']);
+// a reading name holding one of these later is a change: get_or_create_user, find_and_replace, fetch_and_delete
+const MCP_CHANGE_WORDS = new Set(['create', 'update', 'delete', 'remove', 'replace', 'set', 'add', 'post', 'send', 'write', 'edit',
+  'move', 'rename', 'upload', 'download', 'put', 'patch', 'insert', 'modify', 'merge', 'close', 'assign', 'transition', 'archive',
+  'publish', 'submit', 'approve', 'reply', 'forward', 'mark', 'apply', 'run', 'execute', 'start', 'stop', 'cancel', 'restart',
+  'trigger', 'import', 'export', 'share', 'invite', 'accept', 'decline', 'respond']);
+const MCP_NAME = /^mcp__(.+?)__(.+)$/;
+
+/**
+ * 'read' or 'change' for an MCP tool (`mcp__<server>__<tool>`): it reads when its name, after its server's (a first word
+ * naming the server, jira or confluence dropped), starts with a word that only reads and holds no word that changes.
+ * Words are split at _ and -, then at a camelCase hump: getDiagnostics is get and diagnostics, and an acronym ends
+ * before the word after it, getXMLUpdate's xml before update. Null for any other tool, and for the codebase search,
+ * which reads the repositories as Read does.
+ * @param {string} tool
+ * @returns {'read'|'change'|null}
+ */
+function mcpKind(tool) {
+  const m = typeof tool === 'string' ? MCP_NAME.exec(tool) : null;
+  if (!m || m[1] === 'codebase') return null;
+  const parts = m[2].split(/[_-]+/).filter(Boolean);
+  if (parts.length > 1 && [m[1].toLowerCase(), 'jira', 'confluence'].includes(parts[0].toLowerCase())) parts.shift();
+  const w = parts.flatMap((p) => p.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' '));
+  return MCP_READ_WORDS.has(w[0]) && !w.slice(1).some((x) => MCP_CHANGE_WORDS.has(x)) ? 'read' : 'change';
+}
+
+/** An MCP tool as an ask names it, its server then its own name: "ms365: send-chat-message". */
+const mcpLabel = (tool) => { const m = MCP_NAME.exec(tool); return m ? `${m[1]}: ${m[2]}` : tool; };
+
+/** Agentic Works' copies of chats, tickets, pages, emails and PR pages, under home (permissions.js's COPY_FOLDERS). */
+const COPY_DIRS = ['.chirp', '.jay', '.cache/agentic-works/repo-pages', '.cache/agentic-works/email'];
+const COPY_SEGS = COPY_DIRS.map((d) => d.split('/'));
+// MCP servers whose answers come from the user's own machine: the codebase search reads the repositories, as Read does,
+// and the editor's (ide) gives its diagnostics and its kernel's output, as a command's
+const OWN_SERVERS = new Set(['codebase', 'ide']);
+// a relative path that stays inside the folder it is relative to ('' is the folder itself)
+const within = (rel) => rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+
+/**
+ * Where a tool that ran brought someone else's text into the session, in a few words for the ask, or null: any MCP tool's
+ * answer but those of OWN_SERVERS (a change's too: it often answers with the whole item), a resource read from one of the
+ * others (ReadMcpResourceTool), a WebFetch (by its host) or a WebSearch, and a Read of Agentic Works' copies (COPY_DIRS
+ * under home) or a Grep of them that answers with lines (output_mode content; by default it gives file names, as Glob
+ * does). A Grep searches hidden folders, so one of a folder holding a copy counts too: home, a parent of home, ~/.cache,
+ * ~/.cache/agentic-works; one naming no path searches the working folder. A path is compared as written, after `~` and
+ * the working folder; with no home, no copy is named.
+ * @param {string} tool
+ * @param {object} input  the tool's input
+ * @param {{ home?: string, cwd?: string }} [at]
+ * @returns {string|null}
+ */
+function outsideSource(tool, input, at) {
+  if (typeof tool !== 'string') return null;
+  if (tool.startsWith('mcp__')) { const m = MCP_NAME.exec(tool); return m && !OWN_SERVERS.has(m[1]) ? mcpLabel(tool) : null; }
+  if (tool === 'ReadMcpResourceTool') {
+    const server = input && typeof input.server === 'string' ? input.server : '';
+    return OWN_SERVERS.has(server) ? null : server ? `ReadMcpResourceTool ${server}` : 'ReadMcpResourceTool';
+  }
+  if (tool === 'WebSearch') return 'WebSearch';
+  if (tool === 'WebFetch') {
+    let host = '';
+    try { host = new URL(input && input.url).hostname; } catch (_) { /* not an address */ }
+    return host ? `WebFetch ${host}` : 'WebFetch';
+  }
+  if ((tool !== 'Read' && tool !== 'Grep') || !input || typeof input !== 'object') return null;
+  if (tool === 'Grep' && input.output_mode !== 'content') return null;
+  const home = at && typeof at.home === 'string' && at.home ? path.resolve(at.home) : null;
+  const cwd = at && typeof at.cwd === 'string' && path.isAbsolute(at.cwd) ? at.cwd : null;
+  const named = tool === 'Read' ? input.file_path : (input.path || cwd);
+  if (!home || typeof named !== 'string' || !named.trim()) return null;
+  const s = named.trim();
+  const p = s === '~' ? home : s.startsWith('~/') ? path.resolve(path.join(home, s.slice(2))) : path.resolve(cwd || home, s);
+  const rel = path.relative(home, p);
+  if (!within(rel)) return tool === 'Grep' && path.relative(p, home) && within(path.relative(p, home)) ? `Grep ${p}` : null;
+  const segs = rel ? rel.split(path.sep) : [];
+  const inside = COPY_SEGS.some((ds) => ds.length <= segs.length && ds.every((x, i) => x === segs[i]));
+  const holds = tool === 'Grep' && COPY_SEGS.some((ds) => segs.length < ds.length && segs.every((x, i) => x === ds[i]));
+  return inside || holds ? `${tool} ${segs.length ? '~/' + segs.join('/') : '~'}` : null;
+}
+
+/**
+ * The ask before an MCP tool that changes something (Sends), or null: when a named rule finds a value in its input
+ * (keys and binary payloads excepted, as in an output; `ignore` and Not a secret applied; an input past MAX_CHECK_CHARS
+ * is said not checked), and when the session has read someone else's text (`ctx.outside`: where, or a function that
+ * says where, called only here). Its output is checked as any other's (`send`).
+ */
+function sendAsk(tool, input, cfg, ctx) {
+  const label = mcpLabel(tool), why = [], strings = [];
+  let size = 0;
+  walk(input, (s) => { strings.push(s); size += s.length; return s; });
+  if (size > MAX_CHECK_CHARS) why.push(reasons.sendUnchecked(label));
+  else {
+    const check = checker(cfg);
+    const found = distinct(strings.flatMap((s) => check(s))).filter((f) => f.rule !== 'random');
+    if (found.length) why.push(reasons.sends(found, label));
+  }
+  const o = ctx && ctx.outside, outside = typeof o === 'function' ? o() : o;
+  if (typeof outside === 'string' && outside) why.push(reasons.outside(outside));
+  return why.length ? { decision: 'ask', reason: why.join(' '), send: true } : null;
+}
 
 /**
  * Whether a path names a credential file: one ending in .netrc, .aws/credentials or .docker/config.json; a .pem named
@@ -103,7 +218,10 @@ function commandReason(command, commands) {
   return null;
 }
 
-/** The text a tool would write: Write's content, Edit's and MultiEdit's new strings, NotebookEdit's source, a Bash command. */
+/**
+ * The text a tool would write: Write's content, Edit's and MultiEdit's new strings, NotebookEdit's source, a Bash command,
+ * and each string an MCP change is given, binary payloads aside (confluence_update_page puts its body where the page was).
+ */
 function written(tool, input) {
   switch (tool) {
     case 'Write': return [input.content];
@@ -111,21 +229,37 @@ function written(tool, input) {
     case 'MultiEdit': return Array.isArray(input.edits) ? input.edits.map((e) => e && e.new_string) : [];
     case 'NotebookEdit': return [input.new_source];
     case 'Bash': return [input.command];
-    default: return [];
+    default: {
+      const out = [];
+      if (mcpKind(tool) === 'change') walk(input, (s) => { out.push(s); return s; });
+      return out;
+    }
   }
 }
 
 /**
+ * The tools askFor may ask about or refuse, as the hook matcher both hooks use (the tab's and the program's entries).
+ * Claude Code tests a matcher with more than letters, digits, _ and | in it as an unanchored expression (2.1.321), so it
+ * is anchored: Write must not match TodoWrite, nor Bash BashOutput.
+ */
+const ASK_MATCHER = '^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$';
+
+/**
  * Whether a tool about to run asks the user first, or is refused: a write that holds a placeholder is refused (the agent
- * would overwrite the value it stands for), before anything asks.
+ * would overwrite the value it stands for), before anything asks. An MCP tool that changes something asks as `sendAsk`
+ * says, with `send` set: its output is checked as any other's, where an allowed read's passes.
  * @param {string} tool
  * @param {object} input  the tool's input
  * @param {CheckConfig} cfg
- * @returns {null | { decision: 'ask'|'deny', reason: string }}
+ * @param {{ outside?: string|null|(() => string|null) }} [ctx]  where the session read someone else's text, if it did
+ * @returns {null | { decision: 'ask'|'deny', reason: string, send?: true }}
  */
-function askFor(tool, input, cfg) {
+function askFor(tool, input, cfg, ctx) {
   if (!cfg || !cfg.enabled || !input || typeof input !== 'object') return null;
-  if (written(tool, input).some((s) => typeof s === 'string' && PLACEHOLDER_RE.test(s))) return { decision: 'deny', reason: text.placeholderDeny({}) };
+  if (written(tool, input).some((s) => typeof s === 'string' && PLACEHOLDER_RE.test(s))) {
+    return { decision: 'deny', reason: mcpKind(tool) === 'change' ? text.placeholderSendDeny({}) : text.placeholderDeny({}) };
+  }
+  if (mcpKind(tool) === 'change') return sendAsk(tool, input, cfg, ctx);
   let reason = null;
   if (tool === 'Bash' && typeof input.command === 'string') reason = commandReason(input.command, cfg.commands);
   else if (tool === 'Read' && typeof input.file_path === 'string' && credentialFile(input.file_path)) reason = reasons.file(input.file_path);
@@ -179,10 +313,8 @@ function walk(value, visit, key, parent) {
 
 /** findSecrets with the `ignore` expressions, less the values whose SHA-256 is `allowed` (each value hashed once). */
 function checker(cfg) {
-  const ignore = cfg && cfg.ignore, allowed = cfg && Array.isArray(cfg.allowed) && cfg.allowed.length ? new Set(cfg.allowed) : null;
-  const hashes = new Map();
-  const hash = (v) => { let h = hashes.get(v); if (h === undefined) hashes.set(v, (h = sha256Hex(v))); return h; };
-  return (s) => { const found = findSecrets(s, { ignore }); return allowed ? found.filter((f) => !allowed.has(hash(f.value))) : found; };
+  const ignore = cfg && cfg.ignore, allowed = allowedTest(cfg);
+  return (s) => { const found = findSecrets(s, { ignore }); return allowed ? found.filter((f) => !allowed(f.value)) : found; };
 }
 
 /**
@@ -318,6 +450,34 @@ function holdsAnyOf(values) {
   return (s) => { for (let i = 0, n = 0; i < s.length; i++) if (ends[n = step(n, s.charCodeAt(i))]) return true; return false; };
 }
 
+const HELD_NAME = 'Value hidden in a copy';
+
+/** A test of whether the user's Not a secret hashes cover a value (each value hashed once); null with none. */
+function allowedTest(cfg) {
+  const allowed = cfg && Array.isArray(cfg.allowed) && cfg.allowed.length ? new Set(cfg.allowed) : null;
+  if (!allowed) return null;
+  const hashes = new Map();
+  return (v) => { let h = hashes.get(v); if (h === undefined) hashes.set(v, (h = sha256Hex(v))); return allowed.has(h); };
+}
+
+/** A test of whether the user's exceptions cover a value: its SHA-256 is in `allowed`, or an `ignore` expression matches it in full. */
+function heldExcused(cfg) {
+  const allowed = allowedTest(cfg), ignored = ignoreTest(cfg && cfg.ignore);
+  return (v) => (allowed ? allowed(v) : false) || ignored(v);
+}
+
+/**
+ * The strings `checkOutput` checks, in walk order; null when the check is off, for a tool it skips, or past MAX_CHECK_CHARS.
+ * @returns {string[] | null}
+ */
+function outputStrings(tool, response, cfg) {
+  if (!cfg || !cfg.enabled || SKIP_TOOLS.has(tool)) return null;
+  const strings = [];
+  let size = 0;
+  walk(response, (s) => { strings.push(s); size += s.length; return s; });
+  return size > MAX_CHECK_CHARS ? null : strings;
+}
+
 /**
  * What the agent may have of a tool's output. `none`: all of it. `withhold` (a named rule matched): none of it; the first
  * string that held a value says so, every other string is emptied but for the fields that name the output and hold no
@@ -328,10 +488,11 @@ function holdsAnyOf(values) {
  * @param {string} tool
  * @param {any} response  the tool's output, as Claude Code gives it to a hook
  * @param {CheckConfig} cfg
+ * @param {Array<{ index: number, start: number, end: number }>} [held]  values a window holds, found as they are, by the string's index in `outputStrings`
  * @returns {{ kind: 'none' } | { kind: 'unchecked', why: 'size' } | { kind: 'withhold'|'hide', found: Found[], where: string[], output: any }}
  *   `found`: each value once, in the order found; `where`: the lines for the user's note; `output`: the replacement
  */
-function checkOutput(tool, response, cfg) {
+function checkOutput(tool, response, cfg, held = []) {
   if (!cfg || !cfg.enabled || SKIP_TOOLS.has(tool)) return { kind: 'none' };
   const strings = [];   // each string checked, in walk order: { s, key, spans }
   let size = 0;
@@ -339,7 +500,19 @@ function checkOutput(tool, response, cfg) {
   if (size > MAX_CHECK_CHARS) return { kind: 'unchecked', why: 'size' };
   const check = checker(cfg);
   let count = 0;
-  for (const x of strings) { x.spans = check(x.s); count += x.spans.length; }
+  for (const x of strings) x.spans = check(x.s);
+  // a value a window holds, found as it is: it replaces any find it overlaps, and the user's exceptions drop it
+  const excused = heldExcused(cfg);
+  for (const h of Array.isArray(held) ? held : []) {
+    const x = h && Number.isInteger(h.index) ? strings[h.index] : undefined;
+    if (!x || !Number.isInteger(h.start) || !Number.isInteger(h.end) || h.start < 0 || h.end <= h.start || h.end > x.s.length) continue;
+    const value = x.s.slice(h.start, h.end);
+    if (excused(value)) continue;
+    x.spans = x.spans.filter((f) => f.end <= h.start || f.start >= h.end);
+    x.spans.push({ rule: 'held', name: HELD_NAME, start: h.start, end: h.end, value });
+    x.spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  }
+  for (const x of strings) count += x.spans.length;
   if (!count) return { kind: 'none' };
   const found = distinct(strings.flatMap((x) => x.spans));
   const where = [];
@@ -423,7 +596,7 @@ function canHide(version) {
 const PHRASES = new Map([
   ['vendor-key', 'an Anthropic or OpenAI key'], ['github-token', 'a GitHub token'], ['aws-key', 'an AWS access key'],
   ['slack-token', 'a Slack token'], ['google-key', 'a Google API key'], ['jwt', 'a JSON Web Token'], ['private-key', 'a private key'],
-  ['url-password', 'a password in an address'], ['assignment', 'a secret assignment'], ['random', 'a random-looking string'],
+  ['url-password', 'a password in an address'], ['assignment', 'a secret assignment'], ['random', 'a random-looking string'], ['held', 'a value hidden in a copy'],
 ]);
 const WHY = new Map([
   ['size', `it is over ${String(MAX_CHECK_CHARS).replace(/\B(?=(\d{3})+$)/g, ',')} characters`],
@@ -460,9 +633,13 @@ const text = {
   withheldLine: ({ found } = {}) => `[Output withheld by Agentic Works' secret check: it held ${phrases(found)}.]`,
   record: ({ found, tool } = {}) => `For the record: the secret check stopped your last ${tool} call because its output held ${phrases(found)}; you were not given that output. Do not print secrets; if you need one, ask the user.`,
   placeholderDeny: () => `This would write a ${HIDDEN}…] placeholder, which stands for a value the secret check kept from you. Write around it: change only the lines you need, or ask the user.`,
+  placeholderSendDeny: () => `This would send a ${HIDDEN}…] placeholder, which stands for a value the secret check kept from you, and an update would put it where the value was. Leave it out of what you send, or ask the user.`,
+  // a tab's note (note 123): its look for the values the copies hid did not load (claudeAgent.js), and why
+  lookMissing: ({ why } = {}) => `The secret check could not load its look for the values hidden in copies (${why || 'no reason given'}), so this tab's tool outputs are checked by its rules alone.`,
   // a tab's note (2026-12-03). Why?, opened under the note: each rule's name and description
   why: ({ rules } = {}) => {
-    const lines = (Array.isArray(rules) ? rules : []).map((id) => RULES.find((r) => r.id === id)).filter(Boolean).map((r) => `${r.name}: ${r.description}`);
+    const HELD_WHY = `${HELD_NAME}: a value Agentic Works hid in a copy of an item open in a tab, found in this output as it is.`;
+    const lines = (Array.isArray(rules) ? rules : []).map((id) => (id === 'held' ? HELD_WHY : (() => { const r = RULES.find((x) => x.id === id); return r && `${r.name}: ${r.description}`; })())).filter(Boolean);
     return lines.length ? lines.join('\n') : 'No rule is named for this note: the secret check could not look at that output.';
   },
   // Not a secret, on the note; `told`: the agent did not get the value, and the user's next message says so
@@ -478,6 +655,7 @@ const text = {
 };
 
 module.exports = {
-  askFor, checkOutput, checkText, named, allowMarks, foundValues, maskText, whereOf, phrases, canHide, text, holdsAnyOf,
+  askFor, checkOutput, outputStrings, checkText, named, allowMarks, foundValues, maskText, whereOf, phrases, canHide, text, holdsAnyOf,
+  mcpKind, outsideSource, COPY_DIRS, ASK_MATCHER,
   MIN_HIDE_VERSION, MAX_CHECK_CHARS, MAX_WHERE, MAX_ALLOW, MAX_SHOW, SKIP_TOOLS, KEEP_KEYS, PLACEHOLDER_RE,
 };

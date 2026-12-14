@@ -98,6 +98,55 @@ test('atoms show as labeled chips; media offers Open in Jira', () => {
   assert.strictEqual(x.of('openExternal').length, 1);
 });
 
+// Sean, 2026-12-14, at a page whose tables showed as [table]: "confluence page, atm, we do not show table?" A table is
+// drawn, read-only, wherever Jira or Confluence text is: header cells, merged cells and what the tab draws in a cell
+const cell = (type, attrs, ...content) => ({ type, attrs, content });
+const TABLE = {
+  type: 'table', attrs: { isNumberColumnEnabled: false, layout: 'default', localId: 't1' }, content: [
+    { type: 'tableRow', content: [cell('tableHeader', {}, p(t('Endpoint'))), cell('tableHeader', { colwidth: [240] }, p(t('Vulnerability')))] },
+    { type: 'tableRow', content: [cell('tableCell', {}, p({ type: 'text', text: 'GET /search?q=', marks: [{ type: 'code' }] })), cell('tableCell', { rowspan: 2 }, p(t('SQL injection')), p(t('(CWE-89)')))] },
+    { type: 'tableRow', content: [cell('tableCell', {}, p({ type: 'mention', attrs: { id: 'acc-sean', text: '@Sean Example' } }))] },
+    { type: 'tableRow', content: [cell('tableCell', { colspan: 2 }, { type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c' } }] })] },
+  ],
+};
+const gridOf = (table) => [...table.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => [c.tagName.toLowerCase(), c.textContent, c.colSpan, c.rowSpan]));
+const GRID = [
+  [['th', 'Endpoint', 1, 1], ['th', 'Vulnerability', 1, 1]],
+  [['td', 'GET /search?q=', 1, 1], ['td', 'SQL injection(CWE-89)', 1, 2]],
+  [['td', '@Sean Example', 1, 1]],
+  [['td', '[image] Open in Jira', 2, 1]],
+];
+test('a table shows as a grid, and comes back from an edit as it was', () => {
+  const x = page();
+  x.send(render({ issue: { description: doc(p(t('Planted:')), TABLE) }, comments: [comment('10', ALEX, doc(TABLE))] }));
+  const grid = x.d.querySelector('.description .body table');
+  assert.ok(grid, 'a table, not a label');
+  assert.ok(!x.d.querySelector('.description .body').textContent.includes('[table]'));
+  assert.deepStrictEqual(gridOf(grid), GRID);
+  assert.ok(grid.querySelector('td code'), 'inline code as code');
+  assert.ok(grid.querySelector('.jay-mention.me'), 'a mention of me, as in the text around it');
+  assert.deepStrictEqual(gridOf(x.d.querySelector('.comment .body table')), GRID, 'in a comment too');
+  x.click(grid.querySelector('.open-jira'));
+  assert.strictEqual(x.of('openExternal').length, 1, "a cell's image opens in Jira");
+  // editing: the same grid in the editor, which can't be typed in; Save gives the table back as it was
+  x.click(x.d.querySelector('.description .edit'));
+  const inEditor = x.d.querySelector('.description .ProseMirror table');
+  assert.ok(inEditor, 'drawn in the editor too');
+  assert.deepStrictEqual(gridOf(inEditor), GRID);
+  assert.strictEqual(inEditor.closest('.jay-atom').getAttribute('contenteditable'), 'false', 'its cells are not editable');
+  const view = viewIn(x.d.querySelector('.description'));
+  view.dispatch(view.state.tr.insertText('Now ', 1));
+  x.click(x.d.querySelector('.description .save'));
+  assert.deepStrictEqual(x.of('save')[0].value, doc(p(t('Now Planted:')), TABLE));
+});
+
+test('a table can have its text selected outside the editor; in it, it is moved or deleted as a whole', () => {
+  const css = read('ticket.css');
+  assert.match(css, /\.jay-doc \.jay-atom-table\s*\{[^}]*user-select: text/);
+  assert.match(css, /\.ProseMirror \.jay-atom-table\s*\{[^}]*border: 1px dashed/);
+  assert.match(css, /\.jay-atom-table\s*\{[^}]*overflow-x: auto/, 'a wide table scrolls inside itself');
+});
+
 // 2026-12-05, after the same in a Teams tab: the page had the host open a link in Jira text, with openExternal, which
 // asks first for a domain VS Code doesn't trust, while VS Code opened it too
 test('a link in Jira text opens once, by VS Code; one in an editor not at all', () => {

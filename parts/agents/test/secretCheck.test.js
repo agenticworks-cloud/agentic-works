@@ -292,4 +292,15 @@ const t0 = Date.now(), many = findSecrets('password: '.repeat(200000));
 assert.ok(many.length > 90000 && Date.now() - t0 < 2000, `${many.length} matches in ${Date.now() - t0} ms`);
 }
 
+// ---- a placeholder a copy holds (note 123) is not a secret: the rules pass over it, in both forms
+{
+  const PH = (n) => '[secret ' + 'hidden: ' + n + ']', PHH = (n, h) => '[secret ' + 'hidden: ' + n + ', handle ' + h + ']';
+  assert.deepStrictEqual(findSecrets('password: ' + PH('Secret assignment')), []);
+  assert.deepStrictEqual(findSecrets('db_password=' + PHH('AWS access key', 'k7q2xm')), []);
+  assert.deepStrictEqual(findSecrets('secret: ' + PHH('Random-looking string', 'abcdef').replace(']', '\\]')), []);
+  assert.deepStrictEqual(findSecrets(PH('AWS access key') + ' ' + j('AKIA', 'IOSFODNN7', 'EXAMPLE')).map((f) => f.rule), ['aws-key'], 'a key beside a placeholder is still found');
+  assert.deepStrictEqual(findSecrets('password: [secret ' + 'hidden: whatever]').map((f) => f.value), ['[secret'], 'a name no rule has is not a placeholder');
+  assert.deepStrictEqual(findSecrets('password: ' + PHH('AWS access key', 'K7Q2XM')).map((f) => f.value), ['[secret'], 'a handle is lower case and 6 long');
+}
+
 console.log('SECRET CHECK OK');

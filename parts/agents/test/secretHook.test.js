@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { respond, configFor, versionOf } = require('../src/secretHook');
+const { respond, heldFor, configFor, versionOf, markOutside } = require('../src/secretHook');
 const { MAX_CHECK_CHARS } = require('../src/toolSecrets');
 const { writeCheck, folderFile } = require('../src/secretHookInstall');
 const j = (...p) => p.join('');
@@ -157,8 +157,96 @@ try {
   fs.writeFileSync(big, '{"version":"2.1.5"}\n' + 'x'.repeat(300 * 1024) + '\n');
   assert.strictEqual(versionOf(big), '2.1.5', 'the first 64 KB when the last 256 KB hold none');
 
+  // Sends (note 112): an MCP tool's answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the session
+  // (read/<session>.txt, mode 600, where the text first came from); an MCP change after it asks, and so does one that
+  // carries a named rule's value. Neither ask is remembered: the call's output is checked whatever the user said
+  const H = { dir, env: { HOME: '/h' } };
+  const mcpPost = (tool, out, x) => post('', Object.assign({ tool_name: tool, tool_input: { issue_key: 'A-1' }, tool_response: [{ type: 'text', text: out }] }, x));
+  const send = (x) => pre('', Object.assign({ tool_name: 'mcp__ms365__send-chat-message', tool_input: { chatId: '19:abc', message: 'hello' } }, x));
+  const markOf = (s) => path.join(dir, 'read', s + '.txt');
+  const AFTER = (src) => `Earlier in this session the agent got text from outside (${src}), and text like that can tell it what to do. Allow this only if you asked for it.`;
+  const SENDS = 'This sends what looks like an AWS access key (ms365: send-chat-message). If you allow it, whoever gets it will have it.';
+  assert.strictEqual(respond(send({ session_id: 'r1' }), H), null, 'nothing read yet: a send goes ahead');
+  assert.strictEqual(respond(mcpPost('mcp__jira__jira_get_issue', 'a ticket', { session_id: 'r1' }), H), null, 'a clean answer: nothing said');
+  assert.strictEqual(fs.readFileSync(markOf('r1'), 'utf8'), 'jira: jira_get_issue\n');
+  assert.strictEqual(fs.statSync(markOf('r1')).mode & 0o777, 0o600);
+  r = respond(send({ session_id: 'r1', tool_use_id: 's-1' }), H);
+  assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: AFTER('jira: jira_get_issue') });
+  assert.strictEqual(respond(send({ session_id: 'r2' }), H), null, 'another session read nothing');
+  assert.strictEqual(respond(pre('', { session_id: 'r1', tool_name: 'mcp__jira__jira_search', tool_input: { jql: 'x' } }), H), null, 'a read never asks');
+  assert.strictEqual(respond(mcpPost('mcp__ms365__send-chat-message', `x ${AKIA}`, { session_id: 'r1', tool_use_id: 's-1' }), H).continue, false, 'a send\'s answer is checked');
+  assert.ok(!fs.existsSync(path.join(dir, 'asked', 'r1.txt')), 'a send\'s ask is not remembered');
+  // the first source is kept; a later one renews the file's time
+  const sixDays = new Date(Date.now() - 6 * 24 * 3600 * 1000);
+  fs.utimesSync(markOf('r1'), sixDays, sixDays);
+  respond(post('', { session_id: 'r1', tool_name: 'WebSearch', tool_input: { query: 'q' }, tool_response: { results: [] } }), H);
+  assert.strictEqual(fs.readFileSync(markOf('r1'), 'utf8'), 'jira: jira_get_issue\n');
+  assert.ok(Date.now() - fs.statSync(markOf('r1')).mtimeMs < 60000, 'renewed');
+  // what marks: any MCP answer but the codebase search's, a change's too; WebFetch by its host; WebSearch; a Read of the
+  // copies under home, or a Grep of them that answers with lines (a Grep naming no path searches its working folder)
+  for (const [input, label] of [
+    [mcpPost('mcp__ms365__send-chat-message', 'sent', { session_id: 'r3' }), 'ms365: send-chat-message'],
+    [post('', { session_id: 'r4', tool_name: 'WebFetch', tool_input: { url: 'https://example.com/a', prompt: 'p' }, tool_response: { result: 'page' } }), 'WebFetch example.com'],
+    [post('', { session_id: 'r5', tool_name: 'Read', tool_input: { file_path: '/h/.chirp/current.teams' }, tool_response: { type: 'text', file: { content: 'chat' } } }), 'Read ~/.chirp/current.teams'],
+    [post('', { session_id: 'r6', cwd: '/h/.cache/agentic-works/email', tool_name: 'Grep', tool_input: { pattern: 'x', output_mode: 'content' }, tool_response: { mode: 'content', content: 'x' } }), 'Grep ~/.cache/agentic-works/email'],
+  ]) {
+    respond(input, H);
+    assert.strictEqual(fs.readFileSync(markOf(input.session_id), 'utf8'), label + '\n', label);
+  }
+  // what doesn't: the codebase search, a repository's file, a command's output, a Grep's file names, a failed call
+  for (const input of [
+    mcpPost('mcp__codebase__codebase_search', 'code', { session_id: 'r7' }),
+    post('', { session_id: 'r7', cwd: '/h/.chirp', tool_name: 'Grep', tool_input: { pattern: 'x' }, tool_response: { mode: 'files_with_matches', filenames: ['/h/.chirp/a.teams'] } }),
+    post('', { session_id: 'r7', tool_name: 'Read', tool_input: { file_path: '/w/a/README.md' }, tool_response: { type: 'text', file: { content: 'x' } } }),
+    post('a ticket', { session_id: 'r7', tool_input: { command: 'gh issue view 1' } }),
+    fail('Exit code 1', { session_id: 'r7', tool_name: 'mcp__jira__jira_get_issue', tool_input: { issue_key: 'A-1' } }),
+  ]) respond(input, H);
+  assert.ok(!fs.existsSync(markOf('r7')), 'none of these marks');
+  // two calls that both find no mark, a race made certain here: the exclusive create keeps the first source
+  const realUtimes = fs.utimesSync;
+  fs.utimesSync = () => { const e = new Error('no such file'); e.code = 'ENOENT'; throw e; };
+  try { markOutside(dir, 'race', 'first: get_a'); markOutside(dir, 'race', 'second: get_b'); } finally { fs.utimesSync = realUtimes; }
+  assert.strictEqual(fs.readFileSync(markOf('race'), 'utf8'), 'first: get_a\n');
+  fs.unlinkSync(markOf('race'));
+  // a session with no id is never marked; an id is reduced to [A-Za-z0-9-], as asked/'s is
+  for (const s of [undefined, '', '///']) respond(mcpPost('mcp__jira__jira_get_issue', 't', { session_id: s }), H);
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'read')).sort(), ['r1.txt', 'r3.txt', 'r4.txt', 'r5.txt', 'r6.txt']);
+  respond(mcpPost('mcp__jira__jira_get_issue', 't', { session_id: '../e/r-8' }), H);
+  assert.ok(fs.existsSync(path.join(dir, 'read', 'er-8.txt')));
+  // marks not renewed for 30 days are removed when a new one is written (asked/'s go after 7)
+  const daysAgo = (n) => new Date(Date.now() - n * 24 * 3600 * 1000);
+  const staleMark = markOf('stale'), weekOld = markOf('week');
+  fs.writeFileSync(staleMark, 'x\n'); fs.utimesSync(staleMark, daysAgo(31), daysAgo(31));
+  fs.writeFileSync(weekOld, 'jira: jira_get_issue\n'); fs.utimesSync(weekOld, daysAgo(8), daysAgo(8));
+  respond(mcpPost('mcp__jira__jira_get_issue', 't', { session_id: 'r9' }), H);
+  assert.ok(!fs.existsSync(staleMark));
+  assert.ok(fs.existsSync(weekOld), 'a week-old mark is kept');
+  // a change renews the mark it finds: a session that only sends keeps it
+  fs.utimesSync(weekOld, daysAgo(20), daysAgo(20));
+  assert.strictEqual(respond(send({ session_id: 'week' }), H).hookSpecificOutput.permissionDecisionReason, AFTER('jira: jira_get_issue'));
+  assert.ok(Date.now() - fs.statSync(weekOld).mtimeMs < 60000, 'renewed by the send');
+  // a mark with no source in it still asks
+  fs.writeFileSync(markOf('r11'), '');
+  assert.strictEqual(respond(send({ session_id: 'r11' }), H).hookSpecificOutput.permissionDecisionReason, AFTER('source not recorded'));
+  // a change that carries a named rule's value asks, before anything was read; both reasons in one ask when both hold
+  const keySend = (x) => send(Object.assign({ tool_input: { chatId: '19:abc', message: `key ${AKIA}` } }, x));
+  assert.strictEqual(respond(keySend({ session_id: 'r2' }), H).hookSpecificOutput.permissionDecisionReason, SENDS);
+  assert.strictEqual(respond(keySend({ session_id: 'r1' }), H).hookSpecificOutput.permissionDecisionReason, SENDS + ' ' + AFTER('jira: jira_get_issue'));
+  // a read/ that can't be written loses nothing: the output is still checked, and nothing is marked
+  const noMarks = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
+  fs.writeFileSync(path.join(noMarks, 'read'), 'a file, not a folder');
+  assert.strictEqual(respond(mcpPost('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 'b1' }), { dir: noMarks, env: H.env }).continue, false);
+  assert.strictEqual(respond(send({ session_id: 'b1' }), { dir: noMarks, env: H.env }), null);
+  fs.rmSync(noMarks, { recursive: true, force: true });
+  // off: nothing marked, nothing asked
+  putCheck({ enabled: false });
+  respond(mcpPost('mcp__jira__jira_get_issue', 't', { session_id: 'r10' }), H);
+  assert.ok(!fs.existsSync(markOf('r10')));
+  assert.strictEqual(respond(keySend({ session_id: 'r1' }), H), null);
+  fs.unlinkSync(path.join(dir, 'check.json'));
+
   // through the real program (PERCH_SECRET_CHECK_DIR=dir): the ask's JSON on stdout, exit 0; garbage in: nothing out, exit 0
-  const env = Object.assign({}, process.env, { PERCH_SECRET_CHECK_DIR: dir }); delete env.PERCH_SECRET_CHECK_HOST;
+  const env = Object.assign({}, process.env, { PERCH_SECRET_CHECK_DIR: dir, AW_SECRET_SOCKET_DIR: path.join(dir, 'no-windows') }); delete env.PERCH_SECRET_CHECK_HOST;
   const run = (input) => spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], { input, env, encoding: 'utf8' });
   let p = run(JSON.stringify(pre('vault read secret/x', { session_id: 's6' })));
   assert.strictEqual(p.status, 0);
@@ -168,7 +256,83 @@ try {
   assert.strictEqual(p.status, 0); assert.strictEqual(p.stdout, '');
   p = run('not json {'); assert.strictEqual(p.status, 0); assert.strictEqual(p.stdout, '');
   p = run(''); assert.strictEqual(p.status, 0); assert.strictEqual(p.stdout, '');
+  // Sends: an MCP answer marks the session, and a send after it asks
+  p = run(JSON.stringify(mcpPost('mcp__jira__jira_get_issue', 'a ticket', { session_id: 'p1' })));
+  assert.strictEqual(p.status, 0); assert.strictEqual(p.stdout, '');
+  p = run(JSON.stringify(send({ session_id: 'p1' })));
+  assert.strictEqual(p.status, 0);
+  assert.strictEqual(JSON.parse(p.stdout).hookSpecificOutput.permissionDecisionReason, AFTER('jira: jira_get_issue'));
+  // eight copies marking one session at once (parallel tool calls): one mark, one source, mode 600; each exits 0, silent
+  const together = `const { spawn } = require('child_process'); const [prog, ...inputs] = process.argv.slice(1); const out = [];
+    for (const input of inputs) { const c = spawn(process.execPath, [prog]); let o = '', e = '';
+      c.stdout.on('data', (d) => { o += d; }); c.stderr.on('data', (d) => { e += d; });
+      c.on('close', (code) => { out.push({ code, o, e }); if (out.length === inputs.length) console.log(JSON.stringify(out)); }); c.stdin.end(input); }`;
+  const labels = Array.from({ length: 8 }, (_, i) => `s${i}: get_item`);
+  const inputs = labels.map((_, i) => JSON.stringify(mcpPost(`mcp__s${i}__get_item`, 'an item', { session_id: 'c1' })));
+  p = spawnSync(process.execPath, ['-e', together, path.join(__dirname, '..', 'src', 'secretHook.js'), ...inputs], { env, encoding: 'utf8' });
+  assert.strictEqual(p.status, 0, p.stderr);
+  assert.deepStrictEqual(JSON.parse(p.stdout), labels.map(() => ({ code: 0, o: '', e: '' })));
+  const together1 = fs.readFileSync(markOf('c1'), 'utf8');
+  assert.ok(labels.some((l) => together1 === l + '\n'), JSON.stringify(together1));
+  assert.strictEqual(fs.statSync(markOf('c1')).mode & 0o777, 0o600);
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 console.log('secretHook OK');
+
+// a value a window holds (note 123): respond takes the hits given; heldFor asks the windows, and only when the output is looked at
+(async () => {
+  const net = require('net');
+  const S = j('Zq8vN2kLp4', 'Rt');
+  // the windows' folder short, as a socket's path must be, whatever TMPDIR is (shortTmp.js)
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-held-')), socks = require('./shortTmp').shortTmp('secrethook-win-');
+  const got = [], tr = path.join(d, 'new.jsonl');
+  fs.writeFileSync(tr, '{"type":"assistant","version":"2.1.333"}\n');
+  const hit = { index: 0, start: 2, end: 2 + S.length, rule: 'AWS access key', handle: 'k7q2xm' };
+  const server = net.createServer((c) => {
+    let buf = '';
+    c.on('error', () => {});
+    c.on('data', (x) => {
+      buf += x; const nl = buf.indexOf('\n'); if (nl < 0) return;
+      const msg = JSON.parse(buf.slice(0, nl)); buf = ''; got.push(msg.op);
+      c.end(JSON.stringify(msg.op === 'any' ? { any: true } : { hits: [hit] }) + '\n');
+    });
+  });
+  try {
+    await new Promise((res) => server.listen(path.join(socks, 'window-1.sock'), res));
+    const env = { AW_SECRET_SOCKET_DIR: socks }, oo = { dir: d, env };
+    const withheld = "[Output withheld by Agentic Works' secret check: it held a value hidden in a copy.]";
+    let r = respond(post('x ' + S, { transcript_path: tr }), Object.assign({ held: [hit] }, oo));
+    assert.strictEqual(r.hookSpecificOutput.updatedToolOutput.stdout, withheld);
+    assert.strictEqual(respond(post('x ' + S), oo), null, 'no hits given: as before');
+    assert.deepStrictEqual(await heldFor(post('x ' + S), oo), [hit], 'a look at the windows');
+    assert.deepStrictEqual(got, ['any', 'look']);
+    assert.deepStrictEqual(await heldFor(fail('Exit code 1 ' + S), oo), [hit], 'an error is looked at too');
+    r = respond(post('x ' + S), Object.assign({ held: [hit] }, oo, { env: { AW_SECRET_SOCKET_DIR: socks, PERCH_SECRET_CHECK_HOST: '4242' }, parentOf: () => 4242 }));
+    assert.strictEqual(r, null, 'a tab\'s own call: stepped aside');
+    got.length = 0;
+    assert.deepStrictEqual(await heldFor(post('x ' + S), { dir: d, env: { AW_SECRET_SOCKET_DIR: socks, PERCH_SECRET_CHECK_HOST: '4242' }, parentOf: () => 4242 }), [], 'stepping aside');
+    assert.deepStrictEqual(await heldFor(pre('ls'), oo), [], 'not an output');
+    assert.deepStrictEqual(await heldFor(post('x', { tool_name: 'Write' }), oo), [], 'a write');
+    assert.deepStrictEqual(await heldFor(post('x'.repeat(MAX_CHECK_CHARS + 1)), oo), [], 'too long');
+    fs.mkdirSync(path.join(d, 'asked'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'asked', 's1.txt'), 'asked1\n');
+    assert.deepStrictEqual(await heldFor(post('x ' + S, { tool_use_id: 'asked1' }), oo), [], 'a call that was asked');
+    assert.deepStrictEqual(got, [], 'nothing was sent to a window');
+    assert.deepStrictEqual(await heldFor(post('x ' + S), { dir: d, env: { AW_SECRET_SOCKET_DIR: path.join(socks, 'none') } }), [], 'no window');
+    // as a program: the windows' answer reaches Claude Code
+    // (spawned, not spawnSync: this process is the window and must answer)
+    const out = await new Promise((res) => {
+      const c = require('child_process').spawn(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], { env: Object.assign({}, process.env, env, { PERCH_SECRET_CHECK_DIR: d }) });
+      let o = '', e = '';
+      c.stdout.on('data', (x) => { o += x; }); c.stderr.on('data', (x) => { e += x; });
+      c.on('close', (code) => res({ code, o, e }));
+      c.stdin.end(JSON.stringify(post('x ' + S, { transcript_path: tr })));
+    });
+    assert.deepStrictEqual([out.code, out.e], [0, '']);
+    assert.strictEqual(JSON.parse(out.o).hookSpecificOutput.updatedToolOutput.stdout, withheld);
+  } finally {
+    server.close(); fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(socks, { recursive: true, force: true });
+  }
+  console.log('secretHook held OK');
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -419,6 +419,59 @@ test('a step done on the page shows its part in the side bar, the page keeping t
   await s.extension.deactivate();
 });
 
+// The walkthrough finished on the page is recorded on this machine then, and not a step before: no later start opens
+// it by itself (Sean, 2026-12-13: "after installation is done with first walk though, the walkthrough page should not
+// show up ever")
+test('the last step done on the page records the walkthrough finished on this machine, not a step before', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  try {
+    const s = await pageSetup(null);
+    for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => {};
+    for (const key of ['kestrel.signedIn', 'jay.signedIn', 'chirp.signedIn', 'perch.claudeConnected', 'perch.messageSent']) {
+      await s.run('setContext', key, true); await s.stateOf();
+    }
+    await s.page.receive({ type: 'notNow', step: 'skillPack' });
+    s.ui.config['agents.codebaseIndex.enabled'] = true;
+    s.ui.changeConfig(['agents.codebaseIndex.enabled']);
+    await s.page.receive({ type: 'notNow', step: 'secrets' }); await s.stateOf();
+    assert.strictEqual(fs.existsSync(file), false, 'Choose your parts left: not yet');
+    await s.page.receive({ type: 'partsDone' }); await s.stateOf();
+    assert.ok(!Number.isNaN(Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).finished)), 'recorded, with when');
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+// the other way round: Choose your parts done first, the last step is another, and it records the finish then
+test('the last step, done after Choose your parts, records the walkthrough finished then, not at the next start', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  try {
+    const s = await pageSetup(null);
+    for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => {};
+    for (const key of ['kestrel.signedIn', 'jay.signedIn', 'chirp.signedIn', 'perch.claudeConnected', 'perch.messageSent']) {
+      await s.run('setContext', key, true); await s.stateOf();
+    }
+    await s.page.receive({ type: 'partsDone' }); await s.stateOf();
+    await s.page.receive({ type: 'notNow', step: 'skillPack' });
+    s.ui.config['agents.codebaseIndex.enabled'] = true;
+    s.ui.changeConfig(['agents.codebaseIndex.enabled']);
+    await s.stateOf();
+    assert.strictEqual(fs.existsSync(file), false, 'the secret check left: not yet');
+    await s.page.receive({ type: 'notNow', step: 'secrets' }); await s.stateOf();
+    assert.ok(!Number.isNaN(Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).finished)), 'the last step, Not Now on the secret check: recorded, with when');
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
 test('the codebase step is done by the machine (user-level) switch: a folder-level true alone is not it', async () => {
   const s = await pageSetup(null);
   s.ui.config['agents.codebaseIndex.enabled'] = true;
@@ -736,6 +789,16 @@ test('the skills and request guards read AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: w
   assert.strictEqual(getStartedRequestFile({}, home), path.join(home, '.config', 'agentic-works', 'open-get-started'));
   assert.strictEqual(getStartedRequestFile({ AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: '1' }, home), null);
   assert.strictEqual(getStartedRequestFile({ AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: '1', AGENTIC_WORKS_GET_STARTED_REQUEST: '/r' }, home), '/r');
+});
+
+test('the walkthrough\'s finished record is the home\'s, beside the request; a named file instead; none under the tests unless named', () => {
+  setup();
+  const { finishedFile } = require('../src/getStarted');
+  const home = path.join(os.tmpdir(), 'someone');
+  assert.strictEqual(finishedFile({}, home), path.join(home, '.config', 'agentic-works', 'get-started-finished'));
+  assert.strictEqual(finishedFile({ AGENTIC_WORKS_GET_STARTED_FINISHED: '/f' }, home), '/f');
+  assert.strictEqual(finishedFile({ AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: '1' }, home), null);
+  assert.strictEqual(finishedFile({ AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: '1', AGENTIC_WORKS_GET_STARTED_FINISHED: '/f' }, home), '/f');
 });
 
 test('a reply after the page closed is dropped quietly', async () => {
@@ -1278,6 +1341,94 @@ test('the skill pack step names the pack new chats get: the company file\'s, els
   await n.stateOf();
   assert.strictEqual(n.store.get('perch.skillPack.default'), undefined, 'Not Now stores no pick');
   await n.extension.deactivate();
+});
+
+// The page's part switch does Choose your parts but doesn't finish the walkthrough: its part is about to show or hide
+// its steps, and a refused stop puts it back. A part left off finishes it at the next start (review, 2026-12-13: a
+// moment with steps hidden had written the record for good)
+test('a part switched on the page doesn\'t finish the walkthrough (off and put back, or on); one left off does at the next start', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  const all = ['github', 'claude', 'agents', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
+  const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
+  try {
+    let s = await pageSetup(null, {}, doneBut('claude', 'agents', 'parts'));
+    fake.parts.agents = { confirmStop: async () => false };
+    await s.page.receive({ type: 'part', id: 'agents', on: false }); await settle();
+    assert.strictEqual(s.agenticWorks.state('agents'), 'on', 'put back');
+    assert.strictEqual(fs.existsSync(file), false, 'off, refused and put back: not recorded');
+    await s.extension.deactivate();
+    s = await pageSetup(null, { 'agenticWorks.teams.enabled': false }, doneBut('teams', 'parts'));
+    await s.page.receive({ type: 'part', id: 'teams', on: true }); await settle();
+    assert.strictEqual((await s.step('teams')).done, false, 'its step shows, not done');
+    assert.strictEqual(fs.existsSync(file), false, 'on: not recorded');
+    await s.extension.deactivate();
+    s = await pageSetup(null, {}, doneBut('teams', 'parts'));
+    await s.page.receive({ type: 'part', id: 'teams', on: false }); await settle();
+    assert.strictEqual(fs.existsSync(file), false, 'off: not yet');
+    await s.extension.deactivate();
+    s.base.subscriptions.splice(0).forEach((d) => d.dispose());
+    await (await s.extension.start(s.base, { ghLogins: async () => [] })).firstStarted;
+    assert.strictEqual(fs.existsSync(file), true, 'left off, the next start: finished');
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+// Done, or All settings, after a switch did Choose your parts: the user has chosen, and the finish is looked for then;
+// not while a switch's setting is still being written, its part about to show or hide its steps (review, 2026-12-13)
+test('Done after a part switch records the walkthrough finished; Done while a switch is under way doesn\'t', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  const all = ['github', 'claude', 'agents', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
+  const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
+  try {
+    let s = await pageSetup(null, {}, doneBut('teams', 'parts'));
+    await s.page.receive({ type: 'part', id: 'teams', on: false }); await settle();
+    assert.strictEqual(fs.existsSync(file), false, 'the switch: not yet');
+    await s.page.receive({ type: 'partsDone' }); await tick();
+    assert.strictEqual(fs.existsSync(file), true, 'Done, Teams left off: finished');
+    await s.extension.deactivate();
+    fs.rmSync(file);
+    s = await pageSetup(null, { 'agenticWorks.teams.enabled': false }, doneBut('teams', 'parts'));
+    const settings = s.ui.vscode.workspace.getConfiguration;
+    let written;
+    s.ui.vscode.workspace.getConfiguration = (section) => {
+      const c = settings(section);
+      if (section !== 'agenticWorks') return c;
+      return { ...c, update: async (...a) => { await new Promise((r) => { written = r; }); return c.update(...a); } };
+    };
+    const switching = s.page.receive({ type: 'part', id: 'teams', on: true });
+    await tick();
+    await s.page.receive({ type: 'partsDone' }); await tick();
+    assert.strictEqual(fs.existsSync(file), false, 'Done while Teams is being switched on: not recorded');
+    written(); await switching; await settle();
+    s.ui.vscode.workspace.getConfiguration = settings;
+    assert.strictEqual((await s.step('teams')).done, false, 'its step shows, not done');
+    assert.strictEqual(fs.existsSync(file), false);
+    await s.extension.deactivate();
+    // a switch is under way until its part has started or stopped: a stop that asks, then is refused
+    s = await pageSetup(null, {}, doneBut('claude', 'agents', 'parts'));
+    let answer;
+    fake.parts.agents = { confirmStop: () => new Promise((r) => { answer = r; }) };
+    const stopping = s.page.receive({ type: 'part', id: 'agents', on: false });
+    await settle();
+    await s.page.receive({ type: 'partsDone' }); await tick();
+    assert.strictEqual(fs.existsSync(file), false, 'Done while its stop asks: not recorded');
+    answer(false); await stopping; await settle();
+    assert.strictEqual(s.agenticWorks.state('agents'), 'on', 'refused: put back');
+    assert.strictEqual(fs.existsSync(file), false, 'its steps left');
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
 });
 
 test('part {id, on} writes agenticWorks.<id>.enabled for the user; a stop that is refused puts it back and the page follows', async () => {

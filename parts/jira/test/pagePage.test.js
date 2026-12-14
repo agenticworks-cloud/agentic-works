@@ -92,6 +92,33 @@ test('macros and layouts show as labeled blocks; a link to a page and media go t
   assert.deepStrictEqual(x.of('openExternal'), [{ type: 'openExternal' }]);
 });
 
+// Sean, 2026-12-14, at this page's tables showing as [table]: "confluence page, atm, we do not show table?"
+test('a table in a page or a comment shows as a grid, and an edit saves it back as it was', () => {
+  const x = page();
+  const cell = (type, attrs, ...content) => ({ type, attrs, content });
+  const bold = () => p({ type: 'text', text: '8 / 8', marks: [{ type: 'strong' }] });
+  const table = {
+    type: 'table', attrs: { isNumberColumnEnabled: false, layout: 'default', localId: 'a1b2' }, content: [
+      { type: 'tableRow', content: [cell('tableHeader', {}, p()), cell('tableHeader', {}, p(t('Quick'))), cell('tableHeader', {}, p(t('Deep (default)')))] },
+      { type: 'tableRow', content: [cell('tableCell', {}, p(t('Planted weaknesses found'))), cell('tableCell', {}, bold()), cell('tableCell', {}, bold())] },
+      { type: 'tableRow', content: [cell('tableCell', { colspan: 3 }, { type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c' } }] })] },
+    ],
+  };
+  x.send(render({ page: { adf: doc(p(t('Results:')), table) }, footer: [{ id: 'c1', authorId: 'acc-bo', createdAt: '2026-11-02T10:00:00.000Z', version: 1, adf: doc(table), replies: [] }] }));
+  const rows = (el) => [...el.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => c.tagName.toLowerCase() + ':' + c.textContent));
+  const want = [['th:', 'th:Quick', 'th:Deep (default)'], ['td:Planted weaknesses found', 'td:8 / 8', 'td:8 / 8'], ['td:[image] Open in Confluence']];
+  assert.deepStrictEqual(rows(x.q('.body table')), want);
+  assert.ok(!x.q('.body').textContent.includes('[table]'));
+  assert.ok(x.q('.body table td strong'), 'bold as bold');
+  assert.deepStrictEqual(rows(x.q('.comment-body table')), want, 'in a comment too');
+  x.click(x.q('.page-edit'));
+  assert.deepStrictEqual(rows(x.q('.page-body .ProseMirror table')), want, 'drawn in the editor too');
+  const view = viewIn(x.q('.page-body'));
+  view.dispatch(view.state.tr.insertText('Our ', 1));
+  x.click(x.q('.page-body .save'));
+  assert.deepStrictEqual(x.of('save')[0].adf, doc(p(t('Our Results:')), table));
+});
+
 // 2026-12-05, after the same in a Teams tab: the page had the host open every link in Confluence text, a page in a tab
 // and the rest with openExternal, which asks first for a domain VS Code doesn't trust, while VS Code opened each too
 test('a link in Confluence text opens once, by VS Code, unless the render names it a page for jay; one in an editor not at all', () => {

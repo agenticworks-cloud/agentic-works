@@ -15,6 +15,12 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 /* a chat's row has one line, the name, since its message went (Sean, 2026-12-11): the name centered on the face */
 .row.chat.face { align-items: center; }
 .row.chat .avatar { margin-top: 0; }
+/* a group chat's two photos in one photo's space, as Teams draws them (note 120): the first at the top left, the second
+   over it at the bottom right, ringed in the sidebar's color */
+.row .avatar.pair { position: relative; border-radius: 0; }
+.row .avatar.pair img { position: absolute; width: 20px; height: 20px; border-radius: 50%; }
+.row .avatar.pair img:first-child { top: 0; left: 0; }
+.row .avatar.pair img + img { right: 0; bottom: 0; box-shadow: 0 0 0 1.5px var(--vscode-sideBar-background, var(--vscode-editor-background)); }
 .row .body { flex: 1; min-width: 0; }
 .row .line { display: flex; align-items: baseline; gap: 4px; }
 .row .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-foreground); }

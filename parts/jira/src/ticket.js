@@ -11,6 +11,7 @@ const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
 
 const VIEW_TYPE = 'jay.ticket';
+const TAB_LABEL = 'Jira';   // one ticket tab at a time, so its label names the kind; the page's header shows the key
 // A Jira issue key: the one pattern jay uses (the host here and in extension.js; media/sidebar.js keeps a copy)
 const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
 const TEXT_FIELDS = new Set(['summary', 'description']);
@@ -141,7 +142,7 @@ class TicketTab {
     switch (m.type) {
       case 'ready': case 'reload': return this.show();
       case 'editing': this.editing = !!m.on; return;
-      case 'openChat': if (this.issue) await this.openChat(openChat.ticketSpec(this.issue)); return;
+      case 'openChat': if (this.issue) await this.openChat(openChat.ticketSpec(this.issue, { hide: this.owner.hide })); return;
       case 'open': if (KEY_RE.test(String(m.key))) this.owner.open(String(m.key)); return;
       case 'openExternal': {
         // the ticket in Jira, and nothing else: a link in its text is VS Code's to open (media/ticket.js, 2026-12-05)
@@ -220,6 +221,7 @@ function createTickets(o) {
     openPage: o.openPage,
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
+    hide: o.hide || ((t) => t),
     chatEveryMs: o.chatEveryMs || 5000,
     open,
     frontChanged: o.frontChanged || createFrontSignal(vscode),
@@ -320,19 +322,22 @@ function createTickets(o) {
     if (file) o.mirror.setCurrent(file);
   }
 
-  function html(webview) {
+  // the document's title is the ticket's key: the tab's label names only the kind, so this is where a tab says which
+  // ticket it holds (the tests find a tab by it; nothing on screen shows it)
+  function html(webview, key) {
     const nonce = crypto.randomBytes(16).toString('base64');
     const media = vscode.Uri.joinPath(extensionUri, 'media');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
     const csp = webview.cspSource;
     const scripts = ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
-    return `<!doctype html><html><head><meta charset="utf-8">
+    const title = String(key).replace(/[^A-Za-z0-9_-]/g, '');
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${src('ticket.css')}"></head><body>${scripts}</body></html>`;
   }
 
   function attach(panel, key) {
-    panel.title = key;
+    panel.title = TAB_LABEL;   // a tab VS Code restores comes back with its old label (the key, from before this): reset it
     // the Activity Bar's two chevrons, in each kind of theme's colour (a tab's icon isn't recoloured for the theme)
     panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, 'media', 'ticket-tab-light.svg'),
       dark: vscode.Uri.joinPath(extensionUri, 'media', 'ticket-tab-dark.svg') };
@@ -342,10 +347,10 @@ function createTickets(o) {
       reveal: () => panel.reveal(), isActive: () => !!panel.active, isVisible: () => !!panel.visible, dispose: () => panel.dispose(),
     });
     tabs.set(key, tab);
-    saved.opened(key, key, key);
+    saved.opened(key, key, TAB_LABEL);
     owner.front = tab;
     owner.frontChanged();
-    panel.webview.html = html(panel.webview);
+    panel.webview.html = html(panel.webview, key);
     return tab;
   }
 
@@ -418,7 +423,7 @@ function createTickets(o) {
     disposeAll() { for (const tab of [...tabs.values()]) tab.shell.dispose(); },
     /** At activate: the tabs kept from before that VS Code does not bring back (savedTabs.js). */
     restoreSaved() {
-      saved.restore({ isOpen: (key) => tabs.has(key), open: (e) => { if (KEY_RE.test(e.id)) open(e.id, { preserveFocus: true }); }, openTitles: () => [...tabs.keys()] });
+      saved.restore({ isOpen: (key) => tabs.has(key), open: (e) => { if (KEY_RE.test(e.id)) open(e.id, { preserveFocus: true }); }, openTitles: () => [...tabs.values()].map(() => TAB_LABEL) });
     },
     /** Switched off with the window open: the tabs close and are kept. */
     switchOff() { saved.switchOff(() => { for (const tab of [...tabs.values()]) tab.shell.dispose(); }); },

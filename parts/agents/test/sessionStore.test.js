@@ -410,6 +410,11 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
   // and so are the files added to a message (note 114), whichever vendor's form, ahead of the IDE context's tag
   const FILES = '\n\n<attached_files>\nThe user attached these files and folders to this message; read any whose contents are not included.\n@/a/b.txt\n@"/x y/z"\n</attached_files>';
   assert.deepStrictEqual(S.splitIde('see' + FILES), { text: 'see', tag: 'b.txt, z' });
+  // the file list (note 206, step 4): a past message is shown without it
+  const LIST = '\n\n<codebase_files>\nFiles that may be relevant, found by searching this message by meaning:\nsrc/a.js:10-40\n</codebase_files>';
+  assert.deepStrictEqual(S.splitIde('where do retries back off?' + LIST), { text: 'where do retries back off?' });
+  assert.deepStrictEqual(S.splitIde('why?\n\n<ide_context>\nActive file: src/a.js (javascript)\nCursor: line 2\n</ide_context>' + LIST), { text: 'why?', tag: 'a.js' });
+  assert.deepStrictEqual(S.splitIde('see' + FILES + LIST), { text: 'see', tag: 'b.txt, z' });
   assert.deepStrictEqual(S.splitIde('see' + FILES + '\n\n<ide_context>\nActive file: src/a.js (javascript)\nCursor: line 2\n</ide_context>'), { text: 'see', tag: 'b.txt, z · a.js' });
   assert.deepStrictEqual(S.splitIde('\n\n<attached_files>\nThe user attached these files and folders to this message, one absolute path per line: read them.\n/q r/s.pdf\n</attached_files>'), { text: '', tag: 's.pdf' }, 'a message of files alone, Codex\'s form');
   assert.deepStrictEqual(S.claudeEvents([{ type: 'user', message: { role: 'user', content: FILES } }]), [{ kind: 'user', text: '', queued: false, tag: 'b.txt, z' }], 'a Claude message of files alone is still a message');

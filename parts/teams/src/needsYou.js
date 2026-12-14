@@ -2,7 +2,7 @@
 // "Needs you" (design note 121): which chats are waiting on Sean. Pure functions only: the poller gathers the facts,
 // the store keeps the records, and these decide what is a fact, how records merge and which of them are rows.
 const { htmlToText } = require('./html');
-const { faceOf, first, chatName, mentionsUser, PREVIEW_CHARS } = require('./model');
+const { faceOf, facesOf, isMeeting, first, chatName, mentionsUser, PREVIEW_CHARS } = require('./model');
 
 const LOOK_BACK_MS = 7 * 24 * 3600 * 1000;
 const TIP_CHARS = 1000;
@@ -25,25 +25,47 @@ function fromPerson(m) {
 }
 
 /** What the rows and the tooltip need of one message. `extra` adds keys such as `postId`. */
-function factOf(m, extra) {
-  const text = htmlToText(m.body && m.body.content);
+function factOf(m, extra, hide = (t) => t) {
+  // hidden before either cut, so no piece of a secret is left at a cut's edge (note 123)
+  const text = hide(htmlToText(m.body && m.body.content));
   return Object.assign({
     id: m.id,
     time: m.createdDateTime,
     from: (m.from && m.from.user && m.from.user.displayName) || '',
-    text: text.replace(/\s+/g, ' ').trim().slice(0, PREVIEW_CHARS),
-    tip: text.slice(0, TIP_CHARS),
-  }, extra);
+  }, cuts(text), extra);
+}
+
+/** A message's hidden full text as a fact keeps it: the row's short text, and the tooltip's longer one. */
+function cuts(text) {
+  return { text: text.replace(/\s+/g, ' ').trim().slice(0, PREVIEW_CHARS), tip: text.slice(0, TIP_CHARS) };
+}
+
+/**
+ * A record stored before its texts were hidden, hidden now: the name, and each fact rebuilt from its hidden tip (which
+ * usually holds the whole message, so a key the old 80-character text cut in two is found there); a fact with no tip
+ * keeps its hidden text. A key cut at the tip's own edge stays cut.
+ */
+function hideRecord(r, hide) {
+  const out = Object.assign({}, r);
+  if (typeof r.name === 'string') out.name = hide(r.name);
+  for (const k of ['theirs', 'mention']) {
+    const f = r[k];
+    if (!f || typeof f !== 'object') continue;
+    out[k] = typeof f.tip === 'string' && f.tip ? Object.assign({}, f, cuts(hide(f.tip))) : Object.assign({}, f, { text: hide(String(f.text || '')) });
+  }
+  return out;
 }
 
 /** What the chat list alone says about a chat (no message fetch). Keys with nothing to say are left out. */
-function listFacts(chat, meId, since) {
+function listFacts(chat, meId, since, hide = (t) => t) {
   const out = {
     key: 'chat:' + chat.id,
     kind: chat.chatType === 'oneOnOne' ? 'oneOnOne' : 'group', // meeting chats are groups
     id: chat.id,
-    name: chatName(chat, meId),
+    name: hide(chatName(chat, meId)),
     face: faceOf(chat, meId),
+    faces: facesOf(chat, meId),
+    meeting: isMeeting(chat),
     hidden: !!(chat.viewpoint && chat.viewpoint.isHidden),
   };
   const read = chat.viewpoint && chat.viewpoint.lastMessageReadDateTime;
@@ -52,13 +74,13 @@ function listFacts(chat, meId, since) {
   if (out.kind === 'oneOnOne' && fromPerson(p)) {
     // the preview alone says who spoke last in a one-to-one, so no message fetch is needed
     if (p.from.user.id === meId) out.mine = p.createdDateTime;
-    else if (ms(p.createdDateTime) >= since) out.theirs = factOf(p);
+    else if (ms(p.createdDateTime) >= since) out.theirs = factOf(p, undefined, hide);
   }
   return out;
 }
 
 /** The facts in a fetched batch of messages, in any order. */
-function messageFacts(messages, meId, since) {
+function messageFacts(messages, meId, since, hide = (t) => t) {
   const people = messages.filter(fromPerson);
   const time = (m) => m.createdDateTime;
   const theirs = people.filter((m) => m.from.user.id !== meId && ms(m.createdDateTime) >= since);
@@ -67,8 +89,8 @@ function messageFacts(messages, meId, since) {
   const mine = newest(people.filter((m) => m.from.user.id === meId), time);
   const judged = newest(messages.filter((m) => m && m.createdDateTime), time);
   return {
-    theirs: t && factOf(t),
-    mention: mn && factOf(mn),
+    theirs: t && factOf(t, undefined, hide),
+    mention: mn && factOf(mn, undefined, hide),
     mine: mine ? mine.createdDateTime : null,
     judged: judged ? judged.createdDateTime : null,
     gone: messages.filter(isDeleted).map((m) => m.id),
@@ -103,7 +125,7 @@ function merge(stored, incoming) {
   };
   const keep = (k) => (defined(incoming[k]) ? incoming[k] : defined(s[k]) ? s[k] : null);
   return Object.assign({}, s, {
-    key: keep('key'), kind: keep('kind'), id: keep('id'), teamId: keep('teamId'), name: keep('name'), face: keep('face'), hidden: keep('hidden'),
+    key: keep('key'), kind: keep('kind'), id: keep('id'), teamId: keep('teamId'), name: keep('name'), face: keep('face'), faces: keep('faces'), meeting: keep('meeting'), hidden: keep('hidden'),
     theirs: pick('theirs'), mention: pick('mention'),
     mine: later(s.mine, incoming.mine), read: later(s.read, incoming.read), judged: later(s.judged, incoming.judged), cleared: later(s.cleared, incoming.cleared),
     gone,
@@ -135,6 +157,8 @@ function rowsOf(records, { mentionsOnly, channelsOn, channelName }) {
       ref: channel ? { kind: 'channel', teamId: r.teamId, id: r.id } : { kind: 'chat', id: r.id },
       name: channel ? (channelName && channelName(r.teamId, r.id)) || r.name || 'Channel' : r.name,
       face: r.face,
+      faces: r.faces,
+      meeting: r.meeting,
       reason: why.reason,
       message: why.message,
     });
@@ -150,6 +174,8 @@ function pageRow(row) {
     ref: row.ref,
     name: row.name,
     face: row.face,
+    faces: row.faces || null,
+    meeting: !!row.meeting,
     mention: row.reason === 'mention',
     preview: row.kind === 'oneOnOne' ? m.text : `${first(m.from)}: ${m.text}`,
     tooltip: `${m.from}: ${m.tip}\n${new Date(m.time).toLocaleString()}`,
@@ -170,4 +196,4 @@ function clearedAt(r) {
   return later(r.theirs && r.theirs.time, r.mention && r.mention.time);
 }
 
-module.exports = { LOOK_BACK_MS, isDeleted, fromPerson, factOf, listFacts, messageFacts, needsRead, merge, reasonOf, rowsOf, pageRow, badgeOf, clearedAt };
+module.exports = { LOOK_BACK_MS, isDeleted, fromPerson, factOf, hideRecord, listFacts, messageFacts, needsRead, merge, reasonOf, rowsOf, pageRow, badgeOf, clearedAt };

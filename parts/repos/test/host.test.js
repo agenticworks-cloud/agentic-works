@@ -124,6 +124,91 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual(rec.executed[n + 1].id, 'perch.permissions.open', 'runs the Agents part\'s command');
     }
 
+    // a workspace's Delete is in its tab, which its line's gear opens (Sean, 2026-12-13: "can we move the trash icon
+    // function into the permissions panel?"): its box is drawn there, a row's in the Repos view, one box at a time; the
+    // folder gone, the workspace leaves the list and its tab closes; a tab closed with its box open closes the box
+    {
+      const st = ext._state();
+      const view = vscode._resolveView('gannet.main');
+      await view._send({ type: 'ready' });
+      const wd = path.join(tmp, 'wsdel'), keep = path.join(tmp, 'wskeep');
+      for (const d of [wd, keep]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'a.txt'), 'x'); }
+      await st.workspaces.add(wd);
+      await st.workspaces.add(keep);
+      const until = async (what, ok, ms = 10000) => {
+        const end = Date.now() + ms;
+        while (!ok()) { if (Date.now() > end) throw new Error('timed out: ' + what); await new Promise((r) => setTimeout(r, 10)); }
+      };
+      const boxes = (posted) => posted.filter((m) => m.type === 'deleteBox').map((m) => m.box);
+      const last = (posted) => boxes(posted).at(-1);
+      const tabOf = async (p) => {
+        assert.strictEqual(await vscode.commands.executeCommand('gannet.openPermissions', { path: p }), 'shown');
+        const tab = rec.panels.at(-1);
+        assert.strictEqual(tab.viewType, 'gannet.permissions');
+        await tab.webview._send({ type: 'ready' });
+        return tab;
+      };
+      const t = await tabOf(wd);
+      assert.ok(t.webview.posted[0].type === 'workspace' && t.webview.posted[0].deletable === true, 'the tab has a Delete');
+      const inView = boxes(view._posted).length;
+      await t.webview._send({ type: 'delete' });
+      await until('the box in the tab', () => last(t.webview.posted) && last(t.webview.posted).ready);
+      assert.deepStrictEqual([last(t.webview.posted).at, last(t.webview.posted).path, last(t.webview.posted).state], ['w:' + wd, wd, 'checking']);
+      assert.strictEqual(boxes(view._posted).length, inView, 'not in the Repos view');
+      // a row's Delete… in the Repos view: the box moves there, and the tab's closes; the tab's again: back to the tab
+      await view._send({ type: 'expand', id: 'w:' + keep });
+      const rowsOf = () => view._posted.filter((m) => m.type === 'rows' && m.parent === 'w:' + keep).at(-1);
+      await until('its rows', () => rowsOf());
+      const row = rowsOf().rows.find((r) => r.label === 'a.txt');
+      await view._send({ type: 'delete', ids: [row.id], at: row.id });
+      await until('the box in the view', () => boxes(view._posted).length > inView);
+      assert.strictEqual(last(view._posted).at, row.id);
+      assert.strictEqual(last(t.webview.posted), null, "the tab's closed");
+      await t.webview._send({ type: 'delete' });
+      await until('the box back in the tab', () => last(t.webview.posted) && last(t.webview.posted).ready);
+      assert.strictEqual(last(view._posted), null, "the view's closed");
+      // Delete: to the Trash; the view drops the workspace's rows, the list loses it, and its tab closes
+      const b = last(t.webview.posted);
+      const t0 = (rec.trashed || []).length;
+      await t.webview._send({ type: 'deleteGo', token: b.token, name: b.name || '' });
+      await until('its tab closed', () => t.disposed);
+      assert.deepStrictEqual(rec.trashed.slice(t0).map((x) => x.path), [wd]);
+      assert.deepStrictEqual(view._posted.filter((m) => m.type === 'deleted').at(-1), { type: 'deleted', token: b.token, ids: ['w:' + wd] });
+      await until('off the list', () => !st.workspaces.list().includes(wd));
+      // a tab closed with its box open: the box closes, so its Delete does nothing
+      const k = await tabOf(keep);
+      await k.webview._send({ type: 'delete' });
+      await until('its box', () => last(k.webview.posted) && last(k.webview.posted).ready);
+      const kb = last(k.webview.posted);
+      k.dispose();
+      await view._send({ type: 'deleteGo', token: kb.token, name: kb.name || '' });
+      await new Promise((r) => setTimeout(r, 50));
+      assert.ok(fs.existsSync(path.join(keep, 'a.txt')) && st.workspaces.list().includes(keep), 'still there');
+      // a tab closed while its delete is under way: the delete goes on, and what went wrong shows when it opens again
+      let free;
+      opts.trashHold = new Promise((r) => { free = r; });
+      opts.trashFails = true;
+      const k2 = await tabOf(keep);
+      await k2.webview._send({ type: 'delete' });
+      await until('its box again', () => last(k2.webview.posted) && last(k2.webview.posted).ready);
+      const kb2 = last(k2.webview.posted);
+      const going = k2.webview._send({ type: 'deleteGo', token: kb2.token, name: kb2.name || '' });   // held at the Trash
+      await until('deleting', () => last(k2.webview.posted).state === 'deleting');
+      k2.dispose();
+      free();
+      opts.trashHold = null;
+      await going;
+      const k3 = await tabOf(keep);
+      await until('what went wrong, in the tab opened again', () => last(k3.webview.posted) && last(k3.webview.posted).state === 'failed');
+      assert.strictEqual(last(k3.webview.posted).token, kb2.token);
+      assert.ok(fs.existsSync(path.join(keep, 'a.txt')) && st.workspaces.list().includes(keep), 'still there');
+      opts.trashFails = false;
+      await k3.webview._send({ type: 'deleteCancel', token: kb2.token });
+      assert.strictEqual(last(k3.webview.posted), null, 'closed with Close');
+      k3.dispose();
+      await st.workspaces.remove(keep);
+    }
+
     // Hide account writes the user setting
     await vscode.commands.executeCommand('gannet.hideAccount', { kind: 'account', account });
     assert.deepStrictEqual(rec.configWrites.at(-1), { key: 'repos.hiddenAccounts', v: ['seanahn'], target: vscode.ConfigurationTarget.Global });
@@ -180,6 +265,11 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     await vscode.commands.executeCommand('gannet.addToRecent', { kind: 'owner', account, owner: 'x' });
     assert.deepStrictEqual([copiesOut(), reposOut()], [{}, []], 'not from the other place, not an owner');
     for (const id of ['gannet.addToRecent', 'gannet.removeFromRecent']) assert.strictEqual(manifest.contributes.menus.commandPalette.find((m) => m.command === id).when, 'false', id);
+    // a long press (Sean, 2026-12-13, on a tablet): a row's pin is on its menu too, the one its button is (the row says which)
+    for (const [id, pin] of [['gannet.addToRecent', 'add'], ['gannet.removeFromRecent', 'remove']]) {
+      const m = manifest.contributes.menus['webview/context'].find((x) => x.command === id) || {};
+      assert.deepStrictEqual([m.when, m.group], [`webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == '${pin}'`, '1_recent@1'], id);
+    }
     // a second copy, checked out while the repo is out as a whole: the first stays out, the new one is pinned
     await context.globalState.update('gannet.recentOut', { seanahn: ['seanahn/perch'] });
     const another = path.join(tmp, 'another');
@@ -440,6 +530,12 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       await vscode.commands.executeCommand('gannet.removeWorkspace', { kind: 'workspace', path: extra });
       assert.ok(!st.workspaces.list().includes(extra));
       assert.ok(fs.existsSync(extra), 'nothing deleted');
+      // a long press on a workspace's line (Sean, 2026-12-13, on a tablet): its menu's Remove from List, given the line's context
+      await st.workspaces.add(far);
+      await vscode.commands.executeCommand('gannet.removeWorkspace', { webview: 'gannet.main', webviewSection: 'workspace', path: far, preventDefaultContextMenuItems: true });
+      assert.ok(!st.workspaces.list().includes(far) && fs.existsSync(far));
+      const wsMenu = manifest.contributes.menus['webview/context'].find((m) => m.command === 'gannet.removeWorkspace') || {};
+      assert.deepStrictEqual([wsMenu.when, wsMenu.group], ["webviewId == 'gannet.main' && webviewSection == 'workspace'", '1_list@1']);
       opts.openDialog = [path.join(tmp, 'picked')];
 
       // Reveal and Push as act on one checkout: on a repo with two, they are on each checkout node
@@ -456,6 +552,20 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual(sh('git config --local credential.https://github.com.username', path.join(ghB, 'seanahn-perch')).trim(), 'seanahn');
       await vscode.commands.executeCommand('gannet.revealLocal', { kind: 'repo', account, repo: R('perch') });
       assert.notStrictEqual(rec.executed.at(-1).args[0] && rec.executed.at(-1).args[0].fsPath, path.join(ghB, 'perch'), 'a repo with two checkouts reveals neither');
+      // a long press on a copy row in Recent (2026-12-13): its menu's Remove from Recent, given the context the page drew
+      // on the row, takes that copy out. The page asks for the rows again first, as it does after the refresh Push as made
+      await sv._send({ type: 'ready' });
+      await sv._send({ type: 'expand', id: ownerRow.id });
+      await sv._send({ type: 'expand', id: perchRow.id });
+      const copyNow = rowsOf(perchRow.id).find((r) => r.id === second.id);
+      assert.ok(copyNow && st.sidebar.resolve({ nodeId: copyNow.id }), 'the same row, by the same id');
+      const menuArg = JSON.parse(require('../media/page.js').rowHtml(copyNow, 2, {}).match(/data-vscode-context='([^']*)'/)[1]
+        .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
+      assert.strictEqual(menuArg.gannetPin, 'remove');
+      await vscode.commands.executeCommand('gannet.removeFromRecent', { webview: 'gannet.main', ...menuArg });
+      assert.deepStrictEqual(((machine(c)['gannet.copiesOut'] || {}).seanahn || {})['seanahn/perch'], [path.join(ghB, 'seanahn-perch')], 'that copy out of Recent');
+      await vscode.commands.executeCommand('gannet.addToRecent', { kind: 'checkout', place: 'all', account, repo: R('perch'), checkout: { path: path.join(ghB, 'seanahn-perch') } });
+      assert.deepStrictEqual(((machine(c)['gannet.copiesOut'] || {}).seanahn || {})['seanahn/perch'], undefined, 'and back');
       await ext.deactivate();
     }
 
@@ -864,18 +974,37 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         const answered = junkAnswers();
         await vscode.commands.executeCommand('gannet.refresh');
         await until('junk asked again after ⟳', async () => { await rowOf('junk'); return junkAnswers() > answered; });
-        // refused, said in the box: the home folder, a folder outside every workspace, one not there; with no path, there
-        // is no line to put a box under: a message
-        for (const p of [hN, tmp, path.join(wsN, 'nope')]) {
-          const b = await open({ path: p });
-          assert.deepStrictEqual([b.at, b.state], ['w:' + p, 'refused']);
-          assert.match(b.error, /^Can't delete: /);
-        }
-        assert.match(box().error, /nope is not there\.$/);
+        // a workspace's own Delete is in its tab (note 108), never under its line: home's tab has none; the tab of a
+        // workspace whose folder went asks nothing more, so opens no box; a call that names no row gets a message, as
+        // there is no line to put a box under (the box's own refusals: deleteBox.test.js)
+        const tabOf = async (p) => {
+          assert.strictEqual(await vscode.commands.executeCommand('gannet.openPermissions', { path: p }), 'shown');
+          const tab = rec.panels.at(-1);
+          await tab.webview._send({ type: 'ready' });
+          return tab;
+        };
+        const tabBox = (tab) => { const m = tab.webview.posted.filter((x) => x.type === 'deleteBox').at(-1); return m ? m.box : undefined; };
+        await st.workspaces.add(hN);
+        const homeTab = await tabOf(hN);
+        assert.strictEqual(homeTab.webview.posted[0].deletable, false, "home's tab has no Delete");
+        await homeTab.webview._send({ type: 'delete' });
+        assert.strictEqual(tabBox(homeTab), undefined);
+        homeTab.dispose();
+        await st.workspaces.remove(hN);
+        const went = path.join(wsN, 'went');
+        fs.mkdirSync(went);
+        await st.workspaces.add(went);
+        const wentTab = await tabOf(went);
+        assert.strictEqual(wentTab.webview.posted[0].deletable, true);
+        fs.rmSync(went, { recursive: true });
+        await wentTab.webview._send({ type: 'delete' });
+        assert.strictEqual(tabBox(wentTab), undefined);
+        wentTab.dispose();
+        await st.workspaces.remove(went);
         let e0 = errsNow();
-        await vscode.commands.executeCommand('gannet.delete', {});
-        assert.strictEqual(errsNow(), e0 + 1);
-        assert.ok(fs.existsSync(hN) && fs.existsSync(tmp));
+        for (const arg of [{}, { path: wsN }]) await vscode.commands.executeCommand('gannet.delete', arg);
+        assert.strictEqual(errsNow(), e0 + 2, 'no row named: a message');
+        assert.ok(fs.existsSync(hN) && fs.existsSync(wsN));
         // a folder's bin: its box under its row, what Delete does at once, then what git says; never VS Code's dialog
         const jrow = await rowOf('junk');
         let b = await ready({ nodeId: jrow.id });
@@ -921,17 +1050,21 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         assert.ok(!fs.existsSync(path.join(wsN, 'scratch.txt')));
         assert.strictEqual(rec.trashed.length, t0 + 1, 'not through the Trash');
         opts.remoteName = undefined;
-        // a workspace itself: its name typed, then deleted, and off the list
+        // a workspace itself, from its tab: its name typed, then deleted, off the list, and its tab closed
         const isec = path.join(hN, 'isec');
         fs.mkdirSync(path.join(isec, 'old'), { recursive: true });
         await st.workspaces.add(isec);
-        b = await ready({ path: isec });
+        const isecTab = await tabOf(isec);
+        await isecTab.webview._send({ type: 'delete' });
+        await until('every repo answered', () => tabBox(isecTab) && tabBox(isecTab).ready);
+        b = tabBox(isecTab);
         assert.deepStrictEqual([b.at, b.lines, b.name], ['w:' + isec, ['Goes to the Trash and leaves the Workspaces list.'], 'isec']);
-        await go('');
+        await isecTab.webview._send({ type: 'deleteGo', token: b.token, name: '' });
         assert.ok(fs.existsSync(isec), 'not without its name');
-        await go('isec');
+        await isecTab.webview._send({ type: 'deleteGo', token: b.token, name: 'isec' });
         assert.ok(!fs.existsSync(isec));
         assert.ok(!st.workspaces.list().includes(isec), 'off the list');
+        assert.ok(isecTab.disposed, 'its tab closed');
         assert.ok(st.workspaces.list().includes(wsN));
         assert.strictEqual(rec.messages.filter((m) => m.level === 'warning').length, warned, 'no dialog, ever');
         // 2026-12-03: Add to Chat on a workspace's folder or file (note 114): the path goes to the Agents part's chat tab
@@ -1015,7 +1148,11 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     assert.deepStrictEqual(manifest.contributes.views.gannet, [{ type: 'webview', id: 'gannet.main', name: '' }]);
     assert.ok(!('view/item/context' in manifest.contributes.menus));
     assert.ok(manifest.contributes.menus['webview/context'].length > 0);
-    for (const m of manifest.contributes.menus['webview/context']) assert.ok(m.when.startsWith("webviewId == 'gannet.main' && webviewSection == 'row'"), m.when);
+    // on a row, or (2026-12-13) a workspace's line: its Remove from List
+    for (const m of manifest.contributes.menus['webview/context']) {
+      assert.ok(m.when.startsWith("webviewId == 'gannet.main' && webviewSection == 'row'")
+        || (m.command === 'gannet.removeWorkspace' && m.when === "webviewId == 'gannet.main' && webviewSection == 'workspace'"), m.when);
+    }
     for (const m of manifest.contributes.menus['view/title']) assert.strictEqual(m.when, m.command === 'gannet.openCentralPermissions' ? 'view == gannet.main && config.agenticWorks.agents.enabled' : 'view == gannet.main');
     // 0.5.0: the new-folder commands, hidden from the palette, on the newfolder row
     for (const id of ['gannet.newFolder', 'gannet.moveNewFolder', 'gannet.forgetNewFolder']) {
@@ -1072,6 +1209,14 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const file = path.join(hR, '.cache', 'agentic-works', 'repo-pages', 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
       assert.deepStrictEqual(await vscode.commands.executeCommand('gannet.activeRepoPageFile'), { path: file, label: 'commit' });
       assert.ok(fs.readFileSync(file, 'utf8').startsWith('# Commit 4e2f9a1 in acme/widgets: Cache the token per account\n'));
+      // and which commit a page's file holds, as its Ask names it (note 111): only a file under repo-pages
+      assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.itemChatOfFile'), 'not in the manifest');
+      const spec = await vscode.commands.executeCommand('gannet.itemChatOfFile', file);
+      assert.deepStrictEqual([spec.key, spec.name], ['commit:acme/widgets@' + SHA, '4e2f9a1']);
+      const forged = path.join(hR, 'forged.md'); fs.copyFileSync(file, forged);
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', forged), null, 'outside repo-pages');
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', path.join(path.dirname(file), 'pr-1.md')), null, 'no such file');
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', 7), null);
       for (const d of c.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
     }
@@ -1207,6 +1352,28 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual(raised().length, n + 1, 'the same answer: not raised again');
       vscode._sessionsChanged.listeners.push(...others);
       for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+    }
+    // note 123: pages written before they were hidden go once, current-*.md with them; then the pages no window shows go
+    {
+      const hP = path.join(t, 'hPages');
+      const dirP = path.join(hP, '.cache', 'agentic-works', 'repo-pages');
+      const put = (rel) => { const f = path.join(dirP, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'old'); return f; };
+      const old = ['acme/widgets/pr-4.md', 'acme/widgets/commit-4e2f9a1b2c3d.md', 'current-pr.md', 'current-commit.md'].map(put);
+      const c = ctx('storeP');
+      await ext.activateWith(c, { run, fetch, home: hP, startServer: async () => { throw new Error('no sockets here'); } });
+      assert.deepStrictEqual(old.map((f) => fs.existsSync(f)), [false, false, false, false], 'the first start clears them');
+      assert.ok(fs.existsSync(path.join(dirP, '.hidden-1')), 'once: the marker');
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+      // later starts: a page no window shows goes (the sweep), the marker is not cleared again
+      const stray = put('acme/widgets/pr-9.md');
+      const current = put('current-pr.md');
+      const c2 = ctx('storeP2');
+      await ext.activateWith(c2, { run, fetch, home: hP, startServer: async () => { throw new Error('no sockets here'); } });
+      assert.strictEqual(fs.existsSync(stray), false, 'swept');
+      assert.strictEqual(fs.existsSync(current), true, 'current-pr.md stays after the once-clear');
+      for (const d of c2.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
     }
     console.log('HOST OK');

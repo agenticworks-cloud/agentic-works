@@ -79,7 +79,8 @@ const CSS = `
   /* a row's hover buttons always fit: they keep their width, and on a row too short for all of it the branch gives
      way first (its shrink factor dwarfs the name's), then the name */
   .acts { margin-left: auto; display: none; padding-left: 4px; flex: none; }
-  .ws:hover .acts, .row:hover .acts { display: inline-flex; }
+  /* shown on hover, and on the selected row, as VS Code's own trees show theirs */
+  .ws:hover .acts, .row:hover .acts, .row.selected .acts { display: inline-flex; }
   /* a checkout's rows coloured as Explorer's, one line per git colour key */
   .git-modified { --g: var(--vscode-gitDecoration-modifiedResourceForeground); }
   .git-stageModified { --g: var(--vscode-gitDecoration-stageModifiedResourceForeground); }
@@ -93,7 +94,7 @@ const CSS = `
   .gbadge { margin-left: auto; padding: 0 8px 0 5px; color: var(--g); opacity: 0.75; font-size: 90%; font-weight: 600; flex: none; display: inline-flex; align-items: center; }
   .gbadge.dot { opacity: 0.4; }
   .gbadge.dot svg { width: 14px; height: 14px; }
-  .row:hover .acts ~ .gbadge { margin-left: 0; }
+  .row:hover .acts ~ .gbadge, .row.selected .acts ~ .gbadge { margin-left: 0; }
   .ws .keep { margin-left: auto; display: inline-flex; padding-left: 4px; }
   /* a workspace's Remove leads its row, in a slot as wide as a GitHub row's arrow that is there when the button is
      hidden, so the folder and its name sit indented; Add Workspace… and the name box have the slot empty */
@@ -112,43 +113,19 @@ const CSS = `
   .ws .lic.dim { color: var(--vscode-descriptionForeground); opacity: 0.8; }
   .ws.pick.sel .lic.dim { color: inherit; }
   .ws.more { padding-left: 50px; cursor: default; }
-  .ws .keep .hov { display: none; }   /* Delete… on a workspace's line: on hover only */
-  .ws:hover .keep .hov { display: inline-flex; }
   .ws.more:hover { background: none; }
+  /* a finger can't hover (Sean, 2026-12-13, on a tablet): on a screen that can't, whatever a hover shows is always there;
+     after the rules it overrides */
+  @media (hover: none) {
+    .ws .acts, .row .acts { display: inline-flex; }
+    .row .acts ~ .gbadge { margin-left: 0; }
+    .ws .lead .act { visibility: visible; }
+  }
   input.name::placeholder { color: var(--vscode-input-placeholderForeground); }
   .hint { margin: 0 4px 2px 38px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }
   .hint.error { background: var(--vscode-inputValidation-errorBackground); border-color: var(--vscode-inputValidation-errorBorder); }
   .hint.info { background: var(--vscode-inputValidation-infoBackground); border-color: var(--vscode-inputValidation-infoBorder); }
-  /* the Delete… box, right under the line it is about (Sean, 2026-12-02); its left edge under that line's icon */
-  .delbox { margin: 2px 4px 6px 38px; padding: 6px 8px 8px; border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35)));
-    border-radius: 4px; background: var(--vscode-editorWidget-background, transparent); color: var(--vscode-editorWidget-foreground, inherit);
-    line-height: 1.45; white-space: normal; overflow-wrap: anywhere; cursor: default; user-select: text; outline: none; }
-  .delbox:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-  .dtitle { font-weight: 600; }
-  .dfacts, .dprog, .busy { color: var(--vscode-descriptionForeground); }
-  .dhead { margin-top: 6px; font-weight: 600; }
-  .dhead.warn { color: var(--vscode-editorWarning-foreground, inherit); }
-  .drepo { display: flex; gap: 8px; padding-left: 14px; white-space: nowrap; }
-  .drepo .dname { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .drepo .dwhat { margin-left: auto; flex: none; color: var(--vscode-descriptionForeground); font-size: 0.92em; }
-  .dmore { padding-left: 14px; color: var(--vscode-textLink-foreground); cursor: pointer; width: fit-content; }
-  .dmore:hover { text-decoration: underline; }
-  .dmore:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
-  .dprog, .busy { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
-  .dask { margin-top: 8px; }
-  .dkey { font-family: var(--vscode-editor-font-family, monospace); font-weight: 600; }
-  input.delname { display: block; width: 100%; height: 22px; box-sizing: border-box; margin-top: 4px; padding: 0 4px; font: inherit; user-select: text;
-    color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); outline: none; }
-  input.delname:focus { border-color: var(--vscode-focusBorder); }
-  .dbtns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
-  .dbtn { font: inherit; padding: 2px 12px; border-radius: 2px; cursor: pointer; border: 1px solid var(--vscode-button-border, transparent);
-    color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
-  .dbtn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
-  .dbtn.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
-  .dbtn.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
-  .dbtn:disabled { opacity: 0.5; cursor: default; }
-  .dbtn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-  .delbox .hint { margin: 6px 0 0; }
+  /* the Delete… box: media/deletebox.css, which a workspace's tab shares */
   /* a repo's branch, after its description: a label that opens the branch drop-down under the row */
   .branch { margin-left: 6px; flex: 0 1000 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: 0.92em;
     color: var(--vscode-descriptionForeground); border-radius: 3px; padding: 0 3px; cursor: pointer; }
@@ -175,6 +152,7 @@ const CSS = `
   #sticky .rows { background: var(--vscode-sideBar-background, var(--vscode-editor-background));
     box-shadow: 0 6px 6px -6px var(--vscode-scrollbar-shadow, rgba(0, 0, 0, 0.4)); }
   #sticky .acts { display: none !important; }
+  #sticky .acts ~ .gbadge { margin-left: auto; }   /* so its letter or dot stays at the end, selected, hovered or touched */
   #sticky .branch { pointer-events: none; }   /* a pinned row only scrolls to its row */
   .row.selected { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
   #tree:focus .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
@@ -184,11 +162,14 @@ const CSS = `
   #tree:focus .row.focused { outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder)); outline-offset: -1px; }
 `;
 
-function pageHtml({ cspSource, scriptUri, selectUri, nonce }) {
+/** The page: `boxUri` and `boxCssUri` are the Delete… box's drawing and look (media/deletebox.js and .css), which a
+ *  workspace's tab shares. */
+function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, nonce }) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${boxCssUri}">
 <style>${CSS}</style></head>
 <body><div id="file-search" role="search" aria-label="Search Repos">
   <div class="search-bar">
@@ -210,7 +191,7 @@ function pageHtml({ cspSource, scriptUri, selectUri, nonce }) {
 </div>
 <div id="file-search-results" role="region" aria-label="File search results" hidden><div id="file-search-status" role="status"></div><div id="file-search-files"></div></div>
 <div id="browser"><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub</div><div id="conn"></div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" aria-multiselectable="true" tabindex="0"></div></div>
-<script nonce="${nonce}" src="${selectUri}"></script><script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
+<script nonce="${nonce}" src="${selectUri}"></script><script nonce="${nonce}" src="${boxUri}"></script><script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
 }
 
 module.exports = { pageHtml };

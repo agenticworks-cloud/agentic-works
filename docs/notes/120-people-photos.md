@@ -229,3 +229,25 @@ email's (28px) 8px and 6.3px (measured in Chrome under VS Code 1.148's webview s
 items (`align-items: center`), within 0.2px. A photo that stands in a line of text as a letter does, in a Teams quote
 or an email's To and CC, sits about 1px low, the usual middle; those are unchanged. Built on works3, merged locally
 into main in `9f6d5b4c` and included in 1.1.39.
+
+<a id="group-chats"></a>**Group chats** (2026-12-12). Sean, of the Teams sidebar: "there are chats with no pics, can
+we show for all of them?" He chose the members' photos *(Sean)*. This replaces the ruling above that a group chat row
+shows no face.
+
+- **A group chat's row shows two of the other members**, overlapping in the space one photo takes: two 20px discs in
+  the 28px square, the first at the top left, the second over it at the bottom right, ringed in the sidebar's color.
+  They are the first two others in the order the chat's name lists them (by display name), so the picture doesn't
+  change as people talk *(my call)*. Members without a user id (guests) are skipped; a member without a photo shows
+  initials, as everywhere.
+- **A group with only one other member shows that one photo**, as a one-to-one does.
+- **A meeting chat** (`chatType` `meeting`) **shows a calendar disc** (`parts/teams/media/meeting.svg`), as Teams
+  does *(my call)*. It never changes, so it carries no `?v=`.
+- **Needs you rows get the same picture** *(my call)*: the record keeps `faces` and `meeting` beside `face`.
+- **Teams and Channels rows stay without a picture** *(my call)*.
+- **No new requests**: the members already come with the chat list (`$expand=members`), and each photo comes through
+  the faces cache, once per person.
+
+In the code: `model.facesOf` and `model.isMeeting` (with `faceOf` now also giving a group's only other member);
+`needsYou` carries `faces` and `meeting`; the sidebar host turns them into `faceSrcs` or the calendar's `faceSrc`;
+the page's `face()` draws either. Built on works7, merged locally into main in `6a183842` (2026-12-13) and
+included in 1.1.42.

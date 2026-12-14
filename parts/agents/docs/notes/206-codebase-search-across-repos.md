@@ -17,7 +17,7 @@ owner asked for search to be turned on and off per workspace and per repository,
 step 3, replaces the skip list and note [106](../../../../docs/notes/106-repo-panel.md)'s stage 2. The same day the
 owner chose to build step 3 before step 2, on the search the machine already has; it is built in two stages
 ([Building it](#building-it)), both now built on `works4` from `main` at `cb5c9773`, merged locally into main in
-`cdf0183` and included in 1.1.38.
+`cdf0183` and included in 1.1.38. Step 4 (the file list) merged locally into main in `3616dc60` and included in 1.1.42.
 
 ## Why
 
@@ -528,9 +528,10 @@ rest)* The machine's switch turns search on or off for everything ([Turning it o
 switch per workspace and one per copy decide what is indexed, the way Permissions' switches decide what a tab may do
 (note [108](../../../../docs/notes/108-permissions.md)): a workspace's value, which a copy can override.
 
-- **A workspace** gets a **Search** switch on its tab, the one the shield on its line in the Repos sidebar opens. It is
-  on by default, so turning search on still starts everything by itself. Off, no copy in it is indexed but one turned
-  on itself.
+- **A workspace** gets a **Search** switch on its tab, the one the shield on its line in the Repos sidebar opens (a
+  gear, **Settings**, since 2026-12-13: note [108](../../../../docs/notes/108-permissions.md#ui)). It is on by
+  default, so turning search on still starts everything by itself. Off, no copy in it is indexed but one turned on
+  itself.
 - **A copy** gets a fourth link in its repo's tab, **Search**, after PRs, Commits and Permissions (note
   [106](../../../../docs/notes/106-repo-panel.md)), for the copy the tab's chooser shows:
 
@@ -983,6 +984,47 @@ Built only if step 1 says so, and it does ([Step 1](#step-1-the-test)); on by de
 - Counted on the machine, never sent anywhere: lists added, files from a list that the agent then opened (Perch sees its
   Read calls), and `codebase_search` calls, per repository. A command shows the last 30 days. That count is how the
   owner goes on judging whether search is worth running. *(my call)*
+
+**As built** *(2026-12-13, on `works6`; Sean: "do as you suggest", after "attach 5 matching files to each message
+automatically instead of relying on Claude to call the search tool")*:
+
+- **Which files:** inside a repository, its own copy's five best by meaning, and no other repository's, as step 1's
+  lists were inside. *(my call)*
+- **None outside a repository** (a loose folder such as `~/works`, or none), where step 1's lists ranked every
+  repository together. Measured here on 2026-12-13, with 158 copies indexed: ranking them all took 155 s the first
+  time and 77 s after, against 30 ms inside a repository once the model is loaded (1.9 s for the first). The message
+  would long have gone without the list, and the service would go on working for nothing. *(my call, from that
+  measurement)*
+- **No threshold yet:** the top five, uncut, as step 1's B. Each message that asked for a list writes one line to
+  Perch's output, `file list: 5 files, top score 0.62` or `file list: none (why)`, so a threshold can be set from real
+  messages. *(my call)*
+- **By meaning only:** a copy searched by keywords gives none ("not by meaning"). Hits from sections still without
+  vectors are left out.
+- **A new worktree** gives none ("not indexed") until its own index is built: unlike a search, the list does not borrow
+  a sibling copy's index. *(known limit)*
+- **Nothing is checked:** the service's `files` op (`across.files_across`) answers from what the indexes hold, without
+  the up-to-2-second check a search makes, and does not count as a search of the copy. *(my call)*
+- **A short reply** is one of fewer than four words ("yes", "merged", "yes, build it"). *(my call)*
+- **The block,** after the IDE context and before the skill pack's line:
+
+  ```
+  <codebase_files>
+  Files that may be relevant, found by searching this message by meaning:
+  src/a.js:10-40
+  src/b.py:1-9
+  </codebase_files>
+  ```
+
+  A path inside the tab's folder is relative to it, any other absolute (a tab in a folder inside the repository).
+- **The tab:** the message's tag gains "5 files", and the tag's tooltip names them, in place of a chip that opens to
+  the list. *(my call: the tag line has no chip that opens; the tooltip shows the same paths)*
+- **Order:** the list is asked for as the message is sent and waited on for 300 ms at most; a message sent meanwhile
+  goes after it, so messages reach the agent in the order they were sent. A tab closed during the wait drops its
+  message, and no agent starts for it.
+- **The setting:** `agents.codebaseIndex.fileList`, on by default, read at each message; it has effect only while
+  search is on and can run.
+- **Not built yet:** the counts (lists added, listed files opened, `codebase_search` calls). They come with the Search
+  tab's numbers, the next step *(Sean, 2026-12-13)*.
 
 ## Turning it on
 

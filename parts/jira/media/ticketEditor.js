@@ -1,7 +1,8 @@
 'use strict';
 // The ticket page's ProseMirror side: read-only rendering of ADF, and the editor used for the description and comments
-// (history, keymap, lists, input rules, @-mentions; atoms as labeled chips). Loaded after prosemirror.js and adfPm.js,
-// before ticket.js or page.js (the Confluence page), as window.jayEditor. Jira text reaches the DOM only through ProseMirror's serializer and textContent.
+// (history, keymap, lists, input rules, @-mentions; atoms as labeled chips, but a table drawn, read-only). Loaded after
+// prosemirror.js and adfPm.js, before ticket.js or page.js (the Confluence page), as window.jayEditor. Jira text
+// reaches the DOM only through ProseMirror's serializer and textContent.
 (function () {
   const PM = window.PM;
   const { schema, fromAdf, toAdf } = window.makeAdfPm(PM.model);
@@ -40,13 +41,45 @@
     return '';
   }
   const MACROS = new Set(['extension', 'bodiedExtension', 'inlineExtension']);
-  /** A chip (inline) or box (block) labeling an atom; media gets an "Open in Jira" button (openLabel: another product). */
-  function atomDom(adf, inline, onOpenJira, openLabel) {
+  const spanOf = (v) => Math.min(1000, Math.max(1, Math.floor(Number(v)) || 1));
+  /** A table, drawn and read-only (Sean, 2026-12-14: "confluence page, atm, we do not show table?"): header cells
+   *  as th, merged cells merged, and each cell's content through renderAdf, so what the tab can't draw in it stays a
+   *  label. Its ADF is still the atom's, saved back as it was. Null for a table with no row that has a cell: it stays
+   *  [table]. */
+  function tableDom(adf, opts) {
+    const rows = (Array.isArray(adf.content) ? adf.content : []).filter((r) => typeOf(r) === 'tableRow' && Array.isArray(r.content) && r.content.length);
+    if (!rows.length) return null;
+    const table = el('table', 'jay-table');
+    const body = el('tbody');
+    for (const r of rows) {
+      const tr = el('tr');
+      for (const c of r.content) {
+        const cell = el(typeOf(c) === 'tableHeader' ? 'th' : 'td');
+        const a = isObj(c) && isObj(c.attrs) ? c.attrs : {};
+        if (a.colspan != null) cell.colSpan = spanOf(a.colspan);
+        if (a.rowspan != null) cell.rowSpan = spanOf(a.rowspan);
+        const inner = renderAdf({ type: 'doc', version: 1, content: isObj(c) && Array.isArray(c.content) ? c.content : [] }, opts);
+        cell.append(...inner.childNodes);
+        tr.appendChild(cell);
+      }
+      body.appendChild(tr);
+    }
+    table.appendChild(body);
+    return table;
+  }
+  /** A chip (inline) or box (block) labeling an atom; media gets an "Open in Jira" button (openLabel: another product).
+   *  A table is drawn instead (tableDom). `opts`: renderAdf's, for what is drawn in a table's cells. */
+  function atomDom(adf, inline, opts = {}) {
+    const { onOpenJira, openLabel } = opts;
     const type = typeOf(adf);
     const dom = el(inline ? 'span' : 'div', 'jay-atom ' + (inline ? 'jay-atom-inline' : 'jay-atom-block'));
     dom.setAttribute('data-type', type);
     dom.setAttribute('contenteditable', 'false');
-    if (MEDIA.has(type)) {
+    const grid = type === 'table' && !inline ? tableDom(adf, opts) : null;
+    if (grid) {
+      dom.classList.add('jay-atom-table');
+      dom.appendChild(grid);
+    } else if (MEDIA.has(type)) {
       dom.appendChild(document.createTextNode('[image] '));
       const b = el('button', 'open-jira', openLabel || 'Open in Jira');
       b.type = 'button';
@@ -73,8 +106,8 @@
     try { doc = fromAdf(adf); } catch (_) { return el('div', 'jay-unreadable', `[content jay cannot show: ${openLabel || 'Open in Jira'}]`); }
     const base = DOMSerializer.fromSchema(schema);
     const nodes = Object.assign({}, base.nodes, {
-      atomBlock: (n) => atomDom(n.attrs.adf, false, onOpenJira, openLabel),
-      atomInline: (n) => atomDom(n.attrs.adf, true, onOpenJira, openLabel),
+      atomBlock: (n) => atomDom(n.attrs.adf, false, { meId, onOpenJira, openLabel }),
+      atomInline: (n) => atomDom(n.attrs.adf, true, { meId, onOpenJira, openLabel }),
       mention: (n) => mentionDom(n, meId),
     });
     const ser = new DOMSerializer(nodes, base.marks);
@@ -206,7 +239,7 @@
       ],
     });
     const atomView = (inline) => (node) => {
-      const dom = atomDom(node.attrs.adf, inline, o.onOpenJira, o.openLabel);
+      const dom = atomDom(node.attrs.adf, inline, { onOpenJira: o.onOpenJira, openLabel: o.openLabel });
       return { dom, ignoreMutation: () => true, stopEvent: (e) => !!(e.target && e.target.closest && e.target.closest('.open-jira')) };
     };
     const view = new EditorView(wrap, {

@@ -12,18 +12,20 @@ const COMMAND = 'perch.openItemChat';
  * @param ref   the tab's { kind, id, teamId? }
  * @param conv  what Conversations.conv gives: { kind, id, name, members } or { kind, id, teamId, team, name }
  * @param chat  a chat's Graph record, if the chat list has it yet
+ * @param o.hide  (text) → the text with its secrets hidden (note 123): the names in the spec go through it
  */
-function conversationSpec(ref, conv, chat, meId) {
+function conversationSpec(ref, conv, chat, meId, { hide = (t) => t } = {}) {
   const isChannel = ref.kind === 'channel';
   // the full name is the chat's own; before the list has the chat, the tab's name stands in
-  const full = isChannel ? conv.name : (chat ? chatName(chat, meId) : conv.name) || '';
+  const full = hide(isChannel ? conv.name : (chat ? chatName(chat, meId) : conv.name) || '');
   const members = (conv.members || []).join(', ');
+  const channelPath = hide([conv.team, conv.name].filter(Boolean).join(' › '));
   return {
     key: isChannel ? `teams:channel:${ref.teamId}/${ref.id}` : `teams:chat:${ref.id}`,
-    name: isChannel ? shortName(conv.name) : chat ? chatTabName(chat, meId) : shortName(conv.name),
-    tooltip: isChannel ? [conv.team, conv.name].filter(Boolean).join(' › ') : [full, members].filter(Boolean).join(': '),
+    name: hide(isChannel ? shortName(conv.name) : chat ? chatTabName(chat, meId) : shortName(conv.name)),
+    tooltip: isChannel ? channelPath : [full, members].filter(Boolean).join(': '),
     about: isChannel
-      ? `This chat is about the Teams channel ${[conv.team, conv.name].filter(Boolean).join(' › ')} (team id ${ref.teamId}, channel id ${ref.id}).`
+      ? `This chat is about the Teams channel ${channelPath} (team id ${ref.teamId}, channel id ${ref.id}).`
       : `This chat is about the Teams chat ${full} (chat id ${ref.id}).`,
   };
 }
@@ -85,4 +87,30 @@ async function ask(vscode, spec) {
   return r.filled === true ? { filled: true, note: null } : { filled: false, note: noteOf(r) };
 }
 
-module.exports = { shortName, conversationSpec, messageLine, canOpen, open, ask, COMMAND };
+/**
+ * The spec for the conversation a copy of chirp's holds (mirror.js's head: its name and ids), as its Ask would send it;
+ * null for any other text. For a tab whose first turn read the copy (note 111, *A tab that read an item*).
+ * @param text  the file's text, or its start
+ * @param o     { getChat(id), meId }
+ */
+function specOfFile(text, { getChat, meId } = {}) {
+  const head = String(text || '').split('\n', 8);
+  const field = (name) => { const l = head.find((x) => x.startsWith(`# ${name}: `)); return l ? l.slice(name.length + 4).trim() : ''; };
+  if (head[0] && head[0].startsWith('# Teams chat: ')) {
+    const id = field('chat id');
+    if (!id) return null;
+    const members = field('members');
+    const conv = { kind: 'chat', id, name: field('Teams chat'), members: members ? members.split(', ') : [] };
+    return conversationSpec({ kind: 'chat', id }, conv, getChat ? getChat(id) : undefined, meId);
+  }
+  if (head[0] && head[0].startsWith('# Teams channel: ')) {
+    const teamId = field('team id'), id = field('channel id');
+    if (!teamId || !id) return null;
+    const [team, ...rest] = field('Teams channel').split(' › ');
+    const conv = { kind: 'channel', id, teamId, team, name: rest.join(' › ') };
+    return conversationSpec({ kind: 'channel', teamId, id }, conv, undefined, meId);
+  }
+  return null;
+}
+
+module.exports = { shortName, conversationSpec, messageLine, canOpen, open, ask, specOfFile, COMMAND };

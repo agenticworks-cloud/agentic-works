@@ -605,6 +605,65 @@ test('Ask shows only once a thread is drawn: not on a tab still loading, nor one
   assert.strictEqual(q.d.querySelector('.ask-footer').hidden, false, 'the thread first, then the command');
 });
 
+// A finger can't hover (note 101, Buttons a finger can reach): a tap on a message shows its Ask as a hover does, until a
+// tap elsewhere. jsdom has no PointerEvent: a pointerup with its pointerType set on it stands in for one.
+function pointer(p, node, type, pointerType, x = 20, y = 20) {
+  const e = new p.w.MouseEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y });
+  Object.defineProperty(e, 'pointerType', { value: pointerType });
+  node.dispatchEvent(e);
+}
+function tap(p, node, pointerType = 'touch') {
+  pointer(p, node, 'pointerdown', pointerType);
+  pointer(p, node, 'pointerup', pointerType);
+}
+const tappedOnes = (p) => [...p.d.querySelectorAll('.messages .msg')].map((x) => x.classList.contains('tapped'));
+
+test("a tap on a message shows its Ask until a tap elsewhere, and a redraw keeps it", () => {
+  const p = page();
+  p.send(thread([m('1'), m('2'), m('3')]));
+  p.send({ type: 'chat', chat: true });
+  const [a, b] = p.d.querySelectorAll('.messages .msg');
+  tap(p, b.querySelector('.body'));
+  assert.deepStrictEqual(tappedOnes(p), [false, true, false], 'the message tapped, anywhere in it');
+  tap(p, a.querySelector('.meta .sender'));
+  assert.deepStrictEqual(tappedOnes(p), [true, false, false], 'another: that one only');
+  p.send(thread([m('1'), m('2'), m('3'), m('4')]));
+  assert.deepStrictEqual(tappedOnes(p), [true, false, false, false], 'the thread drawn again: still that one');
+  tap(p, p.d.querySelector('.reply-text'));
+  assert.deepStrictEqual(tappedOnes(p), [false, false, false, false], 'a tap elsewhere: none');
+  tap(p, p.d.querySelectorAll('.messages .msg')[2], 'pen');
+  assert.deepStrictEqual(tappedOnes(p), [false, false, true, false], "a pen's tap too");
+  askOf(p.d.querySelectorAll('.messages .msg')[2]).click();
+  assert.deepStrictEqual(p.posted.filter((x) => x.type === 'askMessage'), [{ type: 'askMessage', id: '3' }], 'its Ask, tapped then');
+  assert.ok(/\.msg\.tapped > button\.ask[^{]*\{[^}]*display:\s*block/.test(CSS), 'shown as on hover');
+});
+
+test("a mouse's click marks no message, its hover shows the Ask; a click off the tapped one unmarks it", () => {
+  const p = page();
+  p.send(thread([m('1'), m('2')]));
+  const [a, b] = p.d.querySelectorAll('.messages .msg');
+  tap(p, a, 'mouse');
+  assert.deepStrictEqual(tappedOnes(p), [false, false], 'a click: nothing marked');
+  tap(p, a);
+  tap(p, a.querySelector('.body'), 'mouse');
+  assert.deepStrictEqual(tappedOnes(p), [true, false], 'a click on the tapped message: it stays');
+  tap(p, b, 'mouse');
+  assert.deepStrictEqual(tappedOnes(p), [false, false], 'a click off it: unmarked, and nothing else marked');
+});
+
+test('a finger dragged across a message, when nothing scrolls, is no tap: it marks nothing and unmarks nothing', () => {
+  const p = page();
+  p.send(thread([m('1'), m('2')]));
+  const [a, b] = p.d.querySelectorAll('.messages .msg');
+  pointer(p, b, 'pointerdown', 'touch', 20, 200); pointer(p, b, 'pointerup', 'touch', 20, 40);
+  assert.deepStrictEqual(tappedOnes(p), [false, false], 'dragged on a message: not marked');
+  tap(p, a);
+  pointer(p, b, 'pointerdown', 'touch', 20, 200); pointer(p, b, 'pointerup', 'touch', 24, 195);
+  assert.deepStrictEqual(tappedOnes(p), [false, true], 'a tap that moved a few pixels is still a tap');
+  pointer(p, p.d.querySelector('.reply-text'), 'pointerdown', 'touch', 20, 400); pointer(p, p.d.querySelector('.reply-text'), 'pointerup', 'touch', 20, 300);
+  assert.deepStrictEqual(tappedOnes(p), [false, true], 'dragged elsewhere: still marked');
+});
+
 test('a deleted or a junk email shows its mark beside its time', () => {
   const p = page();
   p.send(thread([m('1', { mark: 'Deleted' }), m('2')]));

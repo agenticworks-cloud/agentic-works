@@ -106,3 +106,16 @@ test("another store's write is heard once per burst; temp files are not heard", 
   assert.strictEqual(heard, 1);
   a.dispose(); b.dispose();
 });
+
+test('rewriteAll rewrites every record', () => {
+  const dir = tmp(); const s = createNeedsStore({ dir });
+  s.put(rec()); s.put(rec({ key: 'chat:e', id: 'e', name: 'Eve' }));
+  fs.writeFileSync(path.join(dir, 'account.json'), JSON.stringify({ id: 'me' }));
+  s.rewriteAll((r) => Object.assign({}, r, { name: r.name.toUpperCase() }));
+  assert.deepStrictEqual([s.get('chat:d').name, s.get('chat:e').name], ['BEN CARTER', 'EVE']);
+  assert.strictEqual(s.accountId(), 'me', 'account.json is not a record');
+  assert.deepStrictEqual(fs.readdirSync(dir).filter((n) => !n.endsWith('.json')), [], 'no temp file left');
+  const before = fs.statSync(path.join(dir, jsons(dir).find((n) => n !== 'account.json'))).mtimeMs;
+  s.rewriteAll((r) => r);
+  assert.strictEqual(fs.statSync(path.join(dir, jsons(dir).find((n) => n !== 'account.json'))).mtimeMs, before, 'an unchanged record is not written');
+});

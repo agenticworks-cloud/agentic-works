@@ -275,7 +275,9 @@ one in front (`~/.chirp`); the Jira part each ticket and Confluence page, and th
 part each PR's and commit's page, and the one in front (`~/.cache/agentic-works/repo-pages`, note
 [109](109-repo-branch-and-commits.md#chat)); the Email part each email thread opened, and the one in front
 (`~/.cache/agentic-works/email`, note [117](117-email.md#what-agents-read)). A chat opened by an item's **Ask** link
-(note [111](111-open-chat.md)) reads its copy first. They are in home's own dot folders, which no workspace covers, so
+(note [111](111-open-chat.md)) reads its copy first. A copy hides what the secret check's rules find, and is deleted
+when the last tab showing its item closes, in any window; the one in front stays until another of its kind comes to
+the front (note [123](123-secrets-in-copies.md)). They are in home's own dot folders, which no workspace covers, so
 every read asked ([Asked](#asked)).
 
 - **Reading them is reading from Jira, Confluence, Teams, …** *(builder's call; Sean agreed)*: that switch of the
@@ -386,24 +388,51 @@ every read asked ([Asked](#asked)).
   creating, updating, transitioning, assigning, deleting, uploading, answering an invite. A new server's tools start
   on the safe side: with Send, post or change off, what others see at once, and what cannot be taken back, keeps its
   card *(Sean agreed to the split, 2026-11-29)*. That switch starts on in a fresh install since 2026-12-03, so there
-  they go ahead until it is turned off *(Sean)*.
+  they go ahead until it is turned off *(Sean)*. Since 2026-12-12 the secret check asks before such a change when its
+  input looks like it holds a secret, or the session has read someone else's text, and no switch answers that card
+  ([note 112, Sends](112-secret-check-tool-output.md#sends)). The split is `mcpKind` (toolSecrets.js), which both
+  use. Since 2026-12-12 it splits a camelCase name at its humps too: `getDiagnostics` reads, `get_createUser` changes.
 - **A tool not in the table** asks as today. `AskUserQuestion` is a question for the user, never a permission.
 
 <a id="ui"></a>
 
 ## Where they are set
 
-**A workspace's tab.** Each workspace line in the Repos sidebar gets a shield button, **Permissions**, beside its
-others *(Sean)*. It opens a tab in the main window, where a file would open and never in a group of chats, as the
-repo's tab does *(note 106)*. One tab per workspace; the tab is named for the workspace, `/git` or `~`.
+**A workspace's tab.** Each workspace line in the Repos sidebar gets a button for it beside its others *(Sean)*: a
+shield, **Permissions**, until 2026-12-13, and since then a gear, **Settings** *(Sean: "the shield icons can change
+to configuration or something, right?"; the gear and its name are my call)*. It opens a tab in the main window, where
+a file would open and never in a group of chats, as the repo's tab does *(note 106)*. One tab per workspace; the tab
+is named for the workspace, `/git` or `~`.
 
 ```
- Permissions — /git
+ /git
+
+ Permissions
  What Agentic Works' Claude and Codex tabs may do in /git's folders without asking first.
  Covers every folder in /git and everything inside them, dot folders included, such as a repository's .git, .vscode
  and .claude.
  [ the switches ]
+
+ Codebase search
+ [ its switch ]
+
+ Delete
+ Moves /git and everything in it to the Trash, and takes it off the Workspaces list.
+ [Delete Recursively…]
 ```
+
+Since 2026-12-13 the tab is headed with the workspace's name alone, where it said `Permissions — /git`, and its
+sections are **Permissions** and **Codebase search**, as they were, then **Delete**, last *(Sean: "can we move the
+trash icon function into the permissions panel?"; Delete last is my call)*. Delete is the workspace's own Delete…,
+which was the bin on its line: **Delete Recursively…** opens the Delete… box under it, and the check starts on the
+click (Repos note [101](../../parts/repos/docs/notes/101-gannet.md), *A workspace's tree and Delete…*). In a remote
+window, which has no trash, its line says "Deletes /git and everything in it for good, …" *(my call)*. Once the
+folder is gone, the workspace leaves the list and its tab closes *(my call)*.
+
+- **Home's tab, or a tab of a folder holding home,** has no Delete: neither can be deleted.
+- **With the Agents part off,** the tab holds only Delete, and the gear stays on every line whose tab has it, so
+  home's line has none *(my call)*. Switched back on, an open tab is drawn again with its switches.
+- **A Missing workspace's line** has no buttons, as before.
 
 The tab of a workspace that is home, or holds it, adds a sentence *(builder's call)*: "Home's own dot folders, such
 as ~/.ssh and ~/.config, and ~/Library are never covered." The Repos part tells the page which, comparing the paths
@@ -1087,7 +1116,7 @@ at the next turn after a change.
 
 | What | Part |
 | --- | --- |
-| The shield button on a workspace line; the workspace's tab; the Permissions section of a checkout's Settings; the list of workspaces and of checkouts | Repos |
+| The gear on a workspace line (a shield until 2026-12-13); the workspace's tab, with its Delete; the Permissions section of a checkout's Settings; the list of workspaces and of checkouts | Repos |
 | Keeping the switches; deciding, for a tool and a path, whether a switch allows it; answering Claude's questions; starting Codex with them | Agents |
 
 The parts' READMEs say how it reads for a user: [the Agents README](../../parts/agents/README.md#permissions) and
@@ -1190,7 +1219,10 @@ background; a question never waits for it.
      writes a new value.
    - The codebase search tool (`mcp__codebase__*`) is left to Claude Code, which allows it already. `BashOutput` and
      `KillShell` are shell commands. An MCP tool's reading words are matched on the part of its name after the
-     server's, split on `_` and `-`, the server's own prefix (`jira_`, `confluence_`) skipped.
+     server's, split on `_` and `-`, the server's own prefix (`jira_`, `confluence_`) skipped, then at a camelCase hump
+     (`getDiagnostics` is `get` and `diagnostics`; an acronym ends before the word after it, `getXMLUpdate`'s `xml`
+     before `update`) *(build ruling, 2026-12-12, with note 112's Sends: the rule's words, in a name written in
+     camelCase; before it, such a name was one word, and a change)*.
    - A failure in deciding counts as no: the card shows.
    - The shield is drawn only while the Agents part's switch (`agenticWorks.agents.enabled`) is on.
    - A yes from a switch is the note `<tool> <file or command> — allowed (<workspace>)`, home as `~`, the command
@@ -1289,6 +1321,10 @@ The Agents README's [Permissions](../../parts/agents/README.md#permissions) and 
 switches move into its repo's tab, and a repo row's shield into its panel button ([In the repo's tab](#repotab)).
 Repos only.
 
+**A workspace's gear**, beside the stages: built 2026-12-13 on `works3`, from local main at `df640d08`; merged locally
+into main in `6a0090c1` (2026-12-13) and included in 1.1.42. A workspace line's shield becomes a gear, **Settings**,
+and its bin's Delete… moves into the workspace's tab, as its last section ([Where they are set](#ui)). Repos only.
+
 **/tmp's folders**, beside the stages: built 2026-11-29, after stage 1, and released in 1.1.21 ([/tmp's
 folders](#tmp)).
 
@@ -1375,10 +1411,12 @@ Every *(builder's call)* above, gathered, for Sean to check:
     folder (call 45), so `Grep ~` asks; a search over a folder that is or holds a listed workspace asks (call 39).
 28. The note for a yes names a web fetch by its address and a web search by its words.
 29. A question for the user is never answered by a switch, and the page sees only its note.
-30. The shield is always shown on a workspace line that is not Missing, after New Folder, and follows the Agents
-    part's switch without a reload.
+30. *(Changed by [Where they are set](#ui), 2026-12-13: a gear, **Settings**, in its place, which stays with the
+    Agents part off on a line whose tab has Delete.)* The shield is always shown on a workspace line that is not
+    Missing, after New Folder, and follows the Agents part's switch without a reload.
 31. When the Agents part does not answer, the tab says so, with **Retry**.
-32. A workspace's tab is named for it and headed `Permissions — /git`; it comes back after a reload only for a
+32. *(Changed by [Where they are set](#ui), 2026-12-13: headed `/git`, with Permissions a section under it.)* A
+    workspace's tab is named for it and headed `Permissions — /git`; it comes back after a reload only for a
     workspace still listed.
 33. No switch answers an ask Claude Code routes to a person (an ask rule, a hook, a safety check, a sandbox override,
     the classifier, one that needs the user or opens on No), nor one whose reason is not known to be answerable. From

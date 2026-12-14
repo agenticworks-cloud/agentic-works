@@ -29,8 +29,9 @@ chirp is not made by or affiliated with Microsoft.
 - **Channel tabs:** one card per post, with its last two replies and a
   reply box, and a box at the bottom for a new post.
 - **Reactions:** click a reaction under a message to add yours or take it
-  back. Hovering a message shows six quick reactions and **+**, which opens
-  every emoji with a search, your recent ones and a skin tone.
+  back. Hovering a message, or tapping it on a touch screen, shows six
+  quick reactions and **+**, which opens every emoji with a search, your
+  recent ones and a skin tone.
 - **More options:** ⋯ on a message offers Reply with quote, Copy link
   and, on your own messages, Delete, at once with Undo. Deleting in a
   channel needs a login that is allowed to: chirp's own app isn't (see
@@ -164,11 +165,17 @@ Email part:
 
 ## What chirp writes to disk
 
-Each open conversation is written as plain text to `~/.chirp/chats/` or
+Each open conversation is written as text to `~/.chirp/chats/` or
 `~/.chirp/channels/`, and `~/.chirp/current.teams` is the one most
 recently in front (with a `# Brought to the front:` line saying when;
 switching Teams off in Agentic Works deletes it). The files are readable only by you. This lets an
-agent beside chirp know which conversation you mean by "the chat". Set
+agent beside chirp know which conversation you mean by "the chat". What
+the secret check's rules find in a message (a key, a token, a password)
+is hidden in these files, in Needs you's records and in the chat list's
+previews, while the tab shows the real text; an agent can use a hidden
+value only through `aw-secret`, once you allow its command. A
+conversation's file is deleted when the last tab showing it closes, in
+any window ([note 123](../../docs/notes/123-secrets-in-copies.md)). Set
 `teams.agentFiles` to `false` to turn it off; the files are deleted
 when you do.
 

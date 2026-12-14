@@ -409,3 +409,12 @@ test('clear with a time clears only the emails received before it', () => {
   s.clear('conv-a');
   assert.deepStrictEqual(s.emails().map((r) => r.state), ['cleared', 'cleared']);
 });
+
+test('rewriteAll rewrites cleared and answered records too', () => {
+  const dir = tmp(); const store = createStore({ dir, now: clock().now, watch: () => ({ close() {} }) });
+  store.put(rec('a')); store.put(rec('b', { state: 'cleared' })); store.put(rec('c', { state: 'answered' }));
+  store.rewriteAll((r) => Object.assign({}, r, { subject: 'X ' + r.id }));
+  const got = Object.fromEntries(store.emails().map((r) => [r.id, [r.subject, r.state]]));
+  assert.deepStrictEqual(got, { a: ['X a', 'counting'], b: ['X b', 'cleared'], c: ['X c', 'answered'] });
+  store.dispose();
+});

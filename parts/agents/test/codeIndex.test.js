@@ -208,6 +208,27 @@ function make(o = {}) {
     assert.deepStrictEqual([await ix.check(['/r/a']), asked], [{ ok: true, copies: 1 }, { op: 'check', roots: ['/r/a'] }]);
     await new Promise((r) => srv.close(r));
 
+    // the file list with a message (note 206, step 4): the service's files op, 300 ms at most, null on anything odd
+    assert.strictEqual(await ix.files('/r/a', 'where retries back off'), null, 'files: no service, null');
+    const LIST = { files: [{ path: '/r/a/x.py', start: 1, end: 9, score: 0.62 }], why: null };
+    srv = await listen((c) => { c.on('data', (d) => { asked = JSON.parse(String(d)); c.end(JSON.stringify(LIST) + '\n'); }); });
+    assert.deepStrictEqual([await ix.files('/r/a', 'where retries back off'), asked], [LIST, { op: 'files', here: '/r/a', query: 'where retries back off', k: 5 }]);
+    await new Promise((r) => srv.close(r));
+    for (const odd of [{ files: 'x' }, { files: [{ path: 3, start: 1, end: 2 }] }, { files: [{ path: '/a', start: 'x', end: 2 }] }, { error: 'no such op' }]) {
+      srv = await listen((c) => { c.on('data', () => c.end(JSON.stringify(odd) + '\n')); });
+      assert.strictEqual(await ix.files('/r/a', 'q'), null, `an answer not of the shape: ${JSON.stringify(odd)}`);
+      await new Promise((r) => srv.close(r));
+    }
+    srv = await listen((c) => { c.on('data', () => c.end('{"files":[],"why":"not by meaning"}\n')); });
+    assert.deepStrictEqual(await ix.files('/r/a', 'q'), { files: [], why: 'not by meaning' });
+    await new Promise((r) => srv.close(r));
+    const slow = [];
+    srv = await listen((c) => { slow.push(c); });
+    const tf = Date.now();
+    assert.strictEqual(await ix.files('/r/a', 'q'), null, 'a service that does not answer in 300 ms');
+    assert(Date.now() - tf < 600, `took ${Date.now() - tf} ms`);
+    slow.forEach((c) => c.destroy()); await new Promise((r) => srv.close(r));
+
     let got = null;
     srv = await listen((c) => { c.on('data', (d) => { const m = JSON.parse(String(d)); if (m.op === 'stop') { got = m; c.write('{"ok":true}\n'); srv.close(); } else c.end('{"ok":true,"version":"1","pid":1}\n'); }); });
     assert.strictEqual(await ix.stopService(2000), true);

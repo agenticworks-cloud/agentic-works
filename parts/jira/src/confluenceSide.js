@@ -72,10 +72,10 @@ function createConfluenceSide(o) {
   }
   const pageLog = (e) => { if (!(e instanceof SignInNeeded && e.reason === WAIT)) log(e); };
 
-  const pageMirror = createPageMirror({ dir: o.jayDir, enabled: () => cfg('agentFiles', true) !== false });
+  const pageMirror = createPageMirror({ dir: o.jayDir, enabled: () => cfg('agentFiles', true) !== false, holder: o.holder, open: o.copiesOpen, log: o.log });
   const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.jayDir, 'cache'), now });
   const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
-    isFocused: o.isFocused, frontChanged: o.frontChanged, siteUrl, searchUsers: (q) => o.searchUsers(q),
+    isFocused: o.isFocused, frontChanged: o.frontChanged, hide: o.hide, siteUrl, searchUsers: (q) => o.searchUsers(q),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });
   const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId });

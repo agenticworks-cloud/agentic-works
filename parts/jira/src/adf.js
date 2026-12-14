@@ -80,6 +80,31 @@ function listText(n, marker) {
   }).join('\n');
 }
 
+// A table as a Markdown table (Sean, 2026-12-14: "confluence page, atm, we do not show table?"). Its first row is the
+// header line, as Markdown has to have one. A cell is one line: its lines joined by <br>, a | escaped. Markdown has no
+// merged cells, so a colspan's or rowspan's text goes in its first cell and the cells it covers stay empty. A table
+// with no row that has a cell stays [table].
+const cellText = (c) => kids(c).map(block).join('\n').trim().split('\n').map((l) => l.trimEnd()).join('<br>').replace(/\|/g, '\\|');
+const spanOf = (v, most) => Math.min(most, Math.max(1, Math.floor(Number(v)) || 1));
+function tableText(n) {
+  const rows = kids(n).filter((r) => r && r.type === 'tableRow');
+  const grid = rows.map(() => []);
+  rows.forEach((r, i) => {
+    let col = 0;
+    for (const c of kids(r)) {
+      while (grid[i][col] !== undefined) col++;   // a cell above reaches down into this row
+      const a = c.attrs || {};
+      const across = spanOf(a.colspan, 1000), down = spanOf(a.rowspan, rows.length - i);
+      for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) grid[i + y][col + x] = y || x ? '' : cellText(c);
+      col += across;
+    }
+  });
+  const width = Math.max(0, ...grid.map((line) => line.length));
+  if (!width) return '[table]';
+  const md = (line) => '| ' + Array.from({ length: width }, (_, k) => line[k] || '').join(' | ') + ' |';
+  return [md(grid[0]), md(Array(width).fill('---')), ...grid.slice(1).map(md)].join('\n');
+}
+
 function block(n) {
   const a = n.attrs || {};
   switch (n.type) {
@@ -92,7 +117,7 @@ function block(n) {
     case 'blockquote': return indent(kids(n).map(block).join('\n'), '> ');
     case 'rule': return '---';
     case 'extension': case 'bodiedExtension': return macro(a);
-    case 'table': return '[table]';
+    case 'table': return tableText(n);
     case 'panel': return `[panel: ${kids(n).map(block).join('\n').split('\n')[0]}]`;
     case 'expand': return `[expand: ${a.title || ''}]`;
     case 'mediaSingle': case 'mediaGroup': case 'media': return '[image]';

@@ -98,6 +98,9 @@ function readRule(text) {
 /** Agentic Works' own rule, as a document of the extension's own scheme: read-only, opened from the Rules tab. */
 const RULE_SCHEME = 'agentic-works';
 const DEFAULT_RULE = RULE_SCHEME + ':/topic-rule.md';
+/** The setting that switches topics off (Sean, 2026-12-12), and the Rules tab's row for it, which opens it there. */
+const SETTING = 'agents.topic.enabled';
+const SETTING_TARGET = 'setting:' + SETTING;
 /** What that document says: the questions as they are asked with no other rule, and how the others are added to them. */
 function defaultRule() {
   const indent = (q) => q.split('\n').map((l) => '    ' + l).join('\n');
@@ -185,4 +188,4 @@ function modelMissing(text) {
   return line ? line.trim().slice(0, MODEL_LINE) : '';
 }
 
-module.exports = { words, isReply, worthAsking, prompt, gist, parse, unlabel, typed, smallModel, modelMissing, limit, limitOf, readRule, ruleDir, ruleFile, ruleId, defaultRule, RULE_SCHEME, DEFAULT_RULE, MIN_WORDS, MAX_MESSAGE, MAX_RULE, TYPED };
+module.exports = { words, isReply, worthAsking, prompt, gist, parse, unlabel, typed, smallModel, modelMissing, limit, limitOf, readRule, ruleDir, ruleFile, ruleId, defaultRule, RULE_SCHEME, DEFAULT_RULE, SETTING, SETTING_TARGET, MIN_WORDS, MAX_MESSAGE, MAX_RULE, TYPED };

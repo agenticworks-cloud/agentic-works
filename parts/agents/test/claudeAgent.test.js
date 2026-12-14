@@ -382,10 +382,11 @@ const refusals = (async () => {
     const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), A2 = j('ASIA', 'Y34FZKBOKMUTVV7A'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
     const on = { enabled: true, ignore: [], commands: [], allowed: [] };
     const bash = (out, err = '') => ({ stdout: out, stderr: err, interrupted: false, isImage: false });
-    const seen = [], stops = [], signal = new AbortController().signal;
+    const seen = [], stops = [], looks = [], signal = new AbortController().signal;
+    let nextHeld = [];   // what the fake look finds
     let answer = { decision: 'allow' };   // the user's answer on a card
     // waiting and _taken: what _onMessage reads of every message, before its type
-    const a = { opts: { toolCheck: { config: () => on }, askPermission: async () => answer }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); }, ccVersion: '2.1.333',
+    const a = { opts: { toolCheck: { config: () => on, held: async (strings) => { looks.push(strings); return nextHeld; } }, askPermission: async () => answer }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); }, ccVersion: '2.1.333',
       pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
     const h = secretHooks(a);
     // the card Claude Code shows for the secret check's ask (canUseTool, from the hook's ask), with the call's id beside it
@@ -399,7 +400,11 @@ const refusals = (async () => {
     const pick = (ev) => ({ kind: ev.kind, outcome: ev.outcome, tool: ev.tool, names: ev.names });
     const agentKept = (what) => `Agentic Works' secret check kept back ${what} from this output. Do not try to read it another way; if you need it, ask the user.`;
 
-    assert.strictEqual(h.PreToolUse[0].matcher, 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', 'asks before commands, reads and writes');
+    // asks before commands, reads, writes and MCP tools (Sends). Claude Code tests a matcher with more than letters, digits,
+    // _ and | in it as an unanchored expression, so it is anchored: Write must not match TodoWrite
+    assert.strictEqual(h.PreToolUse[0].matcher, '^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$');
+    assert.deepStrictEqual(['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'mcp__ms365__send-chat-message', 'TodoWrite', 'BashOutput', 'ReadMcpResourceTool']
+      .map((t) => new RegExp(h.PreToolUse[0].matcher).test(t)), [true, true, true, true, true, true, true, false, false, false]);
     assert.deepStrictEqual([h.PostToolUse[0].matcher, h.PostToolUseFailure[0].matcher], [undefined, undefined], 'checks every tool\'s output');
     let r = await h.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'op read op://v/i/f' }, tool_use_id: 'u1' }, 'u1', { signal });
     assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'This reads a secret store (op read). If you allow it, the agent will see the secret.' });
@@ -470,6 +475,26 @@ const refusals = (async () => {
     let count = seen.length;
     assert.deepStrictEqual([await pre('Bash', { command: 'op read op://v/i/f' }, 'o1'), await post(bash(`x ${AKIA}`), 'o2'), await failed(`Exit code 1\n${AKIA}`, 'o3')], [{}, {}, {}]);
     assert.deepStrictEqual([seen.length, stops.length, a.pendingAsks.has('o1')], [count, 2, false], 'off');
+    // a value a window holds (note 123), found in an output as it is: withheld as a named rule's value; the look gets the
+    // strings checked, a failed look finds nothing, and an output not looked at (asked and allowed, too long) is never sent
+    const SECRET = j('Zq8vN2kLp4', 'Rt'), hold = (index, start, end) => ({ index, start, end, rule: 'AWS access key', handle: 'k7q2xm' });
+    const heldLine = "[Output withheld by Agentic Works' secret check: it held a value hidden in a copy.]";
+    const stopsBefore = stops.length;
+    a.opts.toolCheck.config = () => on; looks.length = 0; nextHeld = [hold(0, 2, 2 + SECRET.length)];
+    r = await post(bash(`x ${SECRET}`, 'fine'), 'h1');
+    assert.deepStrictEqual([looks, r.continue, r.hookSpecificOutput.updatedToolOutput.stdout, last(seen).outcome, last(seen).names], [[[`x ${SECRET}`, 'fine']], false, heldLine, 'withheld', ['Value hidden in a copy']]);
+    assert.ok(!JSON.stringify(last(seen).where).includes(SECRET), 'the note never holds the value');
+    looks.length = 0; r = await failed(`Exit code 1 ${SECRET}`, 'h2');
+    assert.deepStrictEqual([looks, r], [[[`Exit code 1 ${SECRET}`]], {}], 'a failed call: its error is what is looked at');
+    a.opts.toolCheck.held = async () => { throw new Error('no window'); };
+    assert.deepStrictEqual(await post(bash(`x ${SECRET}`), 'h3'), {}, 'a look that throws finds nothing');
+    a.opts.toolCheck.held = async (strings) => { looks.push(strings); return nextHeld; };
+    looks.length = 0; await pre('Bash', { command: 'op read op://v/i/f' }, 'h4'); await card('h4');
+    assert.deepStrictEqual([await post(bash(`x ${SECRET}`), 'h4'), looks.length], [{}, 0], 'asked and allowed: no look');
+    r = await post(bash('y'.repeat(MAX_CHECK_CHARS + 1)), 'h5');
+    assert.deepStrictEqual([looks.length, r], [0, {}], 'past the size: no look');
+    nextHeld = []; stops.length = stopsBefore;   // the failed call above stopped the turn; later counts are of their own
+
     // a hook never throws: a failure says the output could not be checked, and lets it through
     a.opts.toolCheck.config = () => { throw new Error('x'); }; assert.deepStrictEqual(await post(bash('y'), 'u7'), {}); assert.strictEqual(last(seen).outcome, 'unchecked');
     assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'unchecked', tool: 'Bash', rules: [], names: [], where: [], allow: [], why: 'error' });
@@ -619,6 +644,92 @@ const refusals = (async () => {
     const none = ['permission', undefined, false], says = (r) => ['permission', r, true];
     assert.deepStrictEqual(said.map((e) => [e.kind, e.reason, 'reason' in e]),
       [says(R), none, none, says(SAFETY), says(NESTED), none, none, none]);
+  }
+  // ---- Sends (note 112), in a tab: an MCP answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the
+  // session in the program's folder (`toolCheck.dir`), where the program keeps its marks; an MCP change after it asks,
+  // and so does one carrying a named rule's value. The ask is a person's (no switch answers it), and its yes lets no
+  // output through. A copy of a marked session (fork) is marked from its start.
+  {
+    const { ClaudeAgent, secretHooks } = require('../src/claudeAgent.js');
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const P = ClaudeAgent.prototype;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tab-sends-'));
+    const AKIA = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+    const on = { enabled: true, ignore: [], commands: [], allowed: [] };
+    let cfg = on;
+    const seen = [], signal = new AbortController().signal;
+    const a = { opts: { toolCheck: { config: () => cfg, dir, held: async () => [] }, askPermission: async () => ({ decision: 'allow' }), autoAllow: () => ({ from: 'a switch', rows: [] }) },
+      emit: (ev) => seen.push(ev), _stop: async () => {}, ccVersion: '2.1.333', sessionId: 't0',
+      pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
+    const h = secretHooks(a);
+    const call = (event, x) => h[event][0].hooks[0](Object.assign({ hook_event_name: event, session_id: 't1' }, x), x.tool_use_id, { signal });
+    const SEND = 'mcp__ms365__send-chat-message', msg = { chatId: '19:abc', message: 'hello' };
+    const send = (x) => call('PreToolUse', Object.assign({ tool_name: SEND, tool_input: msg }, x));
+    const answer = (tool, text, x) => call('PostToolUse', Object.assign({ tool_name: tool, tool_input: { issue_key: 'A-1' }, tool_response: [{ type: 'text', text }] }, x));
+    const markOf = (s) => path.join(dir, 'read', s + '.txt');
+    const AFTER = (src) => `Earlier in this session the agent got text from outside (${src}), and text like that can tell it what to do. Allow this only if you asked for it.`;
+    const keySend = (x) => send(Object.assign({ tool_input: { chatId: '19:abc', message: `key ${AKIA}` } }, x));
+    try {
+      assert.deepStrictEqual(await send({}), {}, 'nothing read yet: a send goes ahead');
+      assert.deepStrictEqual(await answer('mcp__jira__jira_get_issue', 'a ticket', {}), {});
+      assert.strictEqual(fs.readFileSync(markOf('t1'), 'utf8'), 'jira: jira_get_issue\n', 'marked in the program\'s folder');
+      let r = await send({ tool_use_id: 's1' });
+      assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: AFTER('jira: jira_get_issue') });
+      assert.ok(!a.pendingAsks.has('s1'), 'not an ask whose yes lets the output through');
+      // the card: a switch would allow the tool, but a hook's ask is a person's, and the card says why
+      await P._ask.call(a, SEND, msg, { decisionReasonType: 'hook', decisionReason: AFTER('jira: jira_get_issue'), toolUseID: 's1' });
+      assert.deepStrictEqual([seen.filter((e) => e.kind === 'permission').map((e) => e.reason), seen.some((e) => e.kind === 'allowed'), a.asked.has('s1')],
+        [[AFTER('jira: jira_get_issue')], false, false]);
+      assert.strictEqual((await answer(SEND, `x ${AKIA}`, { tool_use_id: 's1' })).continue, false, 'the send\'s answer is checked');
+      // a change carrying a named rule's value asks, in a session that read nothing
+      r = await keySend({ session_id: 't2' });
+      assert.strictEqual(r.hookSpecificOutput.permissionDecisionReason, 'This sends what looks like an AWS access key (ms365: send-chat-message). If you allow it, whoever gets it will have it.');
+      // a placeholder in a change is refused, as a write's is
+      r = await send({ session_id: 't2', tool_use_id: 'ph', tool_input: { chatId: '19:abc', message: 'k = [secret ' + 'hidden: AWS access key]' } });
+      assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.pendingAsks.has('ph')], ['deny', false]);
+      // a Read of the copies under home marks; a repository's file doesn't; an input with no session id, the tab's own
+      await call('PostToolUse', { session_id: 't3', tool_name: 'Read', tool_input: { file_path: path.join(os.homedir(), '.jay', 'current.jira') }, tool_response: { type: 'text', file: { content: 'x' } } });
+      assert.strictEqual(fs.readFileSync(markOf('t3'), 'utf8'), 'Read ~/.jay/current.jira\n');
+      await call('PostToolUse', { session_id: 't4', tool_name: 'Read', tool_input: { file_path: '/w/a/README.md' }, tool_response: { type: 'text', file: { content: 'x' } } });
+      assert.ok(!fs.existsSync(markOf('t4')));
+      await call('PostToolUse', { session_id: undefined, tool_name: 'WebFetch', tool_input: { url: 'https://example.com/p', prompt: 'p' }, tool_response: { result: 'page' } });
+      assert.strictEqual(fs.readFileSync(markOf('t0'), 'utf8'), 'WebFetch example.com\n');
+      // a failed call doesn't mark
+      await call('PostToolUseFailure', { session_id: 't5', tool_name: 'mcp__jira__jira_get_issue', tool_input: { issue_key: 'A-1' }, error: 'Not found' });
+      assert.ok(!fs.existsSync(markOf('t5')));
+      // off: nothing marked, nothing asked
+      cfg = Object.assign({}, on, { enabled: false });
+      await answer('mcp__jira__jira_get_issue', 't', { session_id: 't6' });
+      assert.ok(!fs.existsSync(markOf('t6')));
+      assert.deepStrictEqual(await send({}), {}, 'off');
+      cfg = on;
+      // a mark that can't be written, or no folder for the marks: the output is checked all the same, nothing marked, and
+      // a change carrying a secret still asks
+      for (const where of [markOf('t1'), undefined]) {
+        a.opts.toolCheck.dir = where;
+        r = await answer('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 't7', tool_use_id: 'm-' + where });
+        assert.strictEqual(r.continue, false, String(where));
+        assert.deepStrictEqual(await send({ session_id: 't7' }), {}, String(where));
+        assert.strictEqual((await keySend({ session_id: 't7' })).hookSpecificOutput.permissionDecision, 'ask', String(where));
+      }
+      a.opts.toolCheck.dir = dir;
+      assert.ok(!fs.existsSync(markOf('t7')));
+      // a copy of a marked session (fork) is marked from its start, with the original's source; a copy of an unmarked
+      // one, and a session resumed as itself, are not given another's mark
+      const fork = (resume, isFork) => ({ opts: { toolCheck: { config: () => cfg, dir }, resume, fork: isFork }, sessionId: isFork ? null : resume, emit: () => {}, waiting: [], _taken: P._taken });
+      P._onMessage.call(fork('t1', true), { type: 'system', subtype: 'init', session_id: 'f1' });
+      assert.strictEqual(fs.readFileSync(markOf('f1'), 'utf8'), 'jira: jira_get_issue\n');
+      P._onMessage.call(fork('t2', true), { type: 'system', subtype: 'init', session_id: 'f2' });
+      assert.ok(!fs.existsSync(markOf('f2')), 'the original read nothing');
+      P._onMessage.call(fork('t1', undefined), { type: 'system', subtype: 'init', session_id: 't1' });
+      cfg = Object.assign({}, on, { enabled: false });
+      P._onMessage.call(fork('t1', true), { type: 'system', subtype: 'init', session_id: 'f3' });
+      assert.ok(!fs.existsSync(markOf('f3')), 'off: not marked');
+      cfg = on;
+      assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'read')).sort(), ['f1.txt', 't0.txt', 't1.txt', 't3.txt']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
   {
     const Gateway = require('../src/gateway.js'), { launchSettings, headlessLaunch } = require('../src/claudeAgent.js');
@@ -830,6 +941,61 @@ const refusals = (async () => {
     };
     assert.deepStrictEqual(await run([status('compacting')]), [true, false], 'the process ended mid-way');
     assert.deepStrictEqual(await run([status('compacting'), status(null, { compact_result: 'success' })]), [true, false], 'ended once, not again as the process ends');
+  }
+
+  // ---- the tab's own look for the values the copies hid (note 123), as a window runs it: no look is given, so the tab
+  // asks the windows' sockets, here a real server's in a folder of the test's own (AW_SECRET_SOCKET_DIR). An output that
+  // holds a value a window keeps is withheld. A look that fails to load is said in the tab, once, and the rules still check
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const { startSecretServer, createHeldValues } = require('../src/secretServer');
+    const j = (...p) => p.join('');
+    const VALUE = j('Zq8vN2kLp4', 'Rt'), AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
+    const on = { enabled: true, ignore: [], commands: [], allowed: [] };
+    const signal = new AbortController().signal;
+    const bash = (out) => ({ stdout: out, stderr: '', interrupted: false, isImage: false });
+    const stub = (seen, hooks = secretHooks) => {
+      const a = { opts: { toolCheck: { config: () => on } }, emit: (ev) => seen.push(ev), _stop: async () => {}, ccVersion: '2.1.333',
+        pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [] };
+      const h = hooks(a);
+      return (out, id) => h.PostToolUse[0].hooks[0]({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: bash(out), tool_use_id: id }, id, { signal });
+    };
+    const heldLine = "[Output withheld by Agentic Works' secret check: it held a value hidden in a copy.]";
+    const dir = require('./shortTmp').shortTmp('aw-look-');   // short, as a socket's path must be, whatever TMPDIR is
+    const was = process.env.AW_SECRET_SOCKET_DIR;
+    process.env.AW_SECRET_SOCKET_DIR = dir;
+    const held = createHeldValues();
+    held.hold('teams:build', [{ handle: 'k7q2xm', value: VALUE, rule: 'Secret assignment', where: { item: 'Build chat' } }]);
+    const server = await startSecretServer({ dir, held, ask: async () => false, pid: 4343 });
+    try {
+      const seen = [], post = stub(seen);
+      let r = await post('x ' + VALUE, 'k1');
+      assert.deepStrictEqual([r.continue, r.hookSpecificOutput && r.hookSpecificOutput.updatedToolOutput.stdout], [false, heldLine], 'the real look, through a real server');
+      assert.deepStrictEqual(seen.map((e) => [e.kind, e.outcome, e.names]), [['secretFound', 'withheld', ['Value hidden in a copy']]], 'and no note of a missing look');
+      assert.ok(!JSON.stringify(seen).includes(VALUE));
+      assert.deepStrictEqual(await post('x ' + VALUE.slice(0, 11), 'k2'), {}, 'what no window holds passes');
+      // the windows' module missing, or with no look in it: each tab says so once, and its rules check on
+      const swPath = require.resolve('../src/secretWindows.js'), caPath = require.resolve('../src/claudeAgent.js');
+      const kept = { sw: require.cache[swPath], ca: require.cache[caPath] };
+      const loadWith = (exportsOf) => {   // claudeAgent.js loaded again, its require of secretWindows.js answered by exportsOf
+        delete require.cache[caPath];
+        require.cache[swPath] = { id: swPath, filename: swPath, loaded: true, get exports() { return exportsOf(); } };
+        try { return require('../src/claudeAgent.js').secretHooks; } finally { require.cache[swPath] = kept.sw; require.cache[caPath] = kept.ca; }
+      };
+      for (const [exportsOf, why] of [[() => { throw new Error("Cannot find module './secretWindows'\nRequire stack: x"); }, "Cannot find module './secretWindows'"],
+        [() => ({}), 'secretWindows.js has no lookForHeld']]) {
+        const told = [], hooks = loadWith(exportsOf), p = stub(told, hooks);
+        assert.deepStrictEqual(told, [{ kind: 'note', level: 'warn', text: `The secret check could not load its look for the values hidden in copies (${why}), so this tab's tool outputs are checked by its rules alone.` }], why);
+        assert.deepStrictEqual(await p('x ' + VALUE, 'm1'), {}, 'no look: the held value is not found');
+        r = await p('x ' + AKIA, 'm2');
+        assert.deepStrictEqual([r.continue, told.filter((e) => e.kind === 'note').length], [false, 1], 'the rules still withhold; said once');
+      }
+      assert.strictEqual(require('../src/claudeAgent.js').secretHooks, secretHooks, 'the module as it was');
+    } finally {
+      await server.close();
+      if (was === undefined) delete process.env.AW_SECRET_SOCKET_DIR; else process.env.AW_SECRET_SOCKET_DIR = was;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   console.log('CLAUDE AGENT OK');

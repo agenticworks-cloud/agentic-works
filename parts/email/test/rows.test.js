@@ -94,3 +94,11 @@ test("a folder's row: who sent it; his own and a draft name who they go to, with
 test('Needs you is the first place, keyed needs', () => {
   assert.deepStrictEqual(NEEDS_YOU, { kind: 'needsYou', key: 'needs' });
 });
+
+test('a row from Graph shows the hidden subject and preview', () => {
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (x) => x.split(K).join('[secret ' + 'hidden: AWS access key]');
+  const row = messageRow(msg('1', { subject: 'Key ' + K, bodyPreview: 'use ' + K }), { mine: new Set(), now: at('15:00'), hide });
+  assert.strictEqual(row.subject, 'Key [secret ' + 'hidden: AWS access key]');
+  assert.strictEqual(row.preview, 'use [secret ' + 'hidden: AWS access key]');
+});

@@ -72,10 +72,17 @@ class Sidebar {
     const reduceMotion = vscode.workspace.getConfiguration('workbench').get('reduceMotion') === 'on';
     const webview = this.view.webview;
     // a row's face as the page can load it: the faces' file, its query changing when a photo arrives (same path, new bytes)
+    const src = (key, name) => {
+      const uri = vscode.Uri.file(this.faces.uriFor(key, name));
+      return String(webview.asWebviewUri(this.faceV ? uri.with({ query: `v=${this.faceV}` }) : uri));
+    };
+    // a meeting chat shows the calendar, a group chat two of its others (note 120, *Group chats*)
     const withFace = (r) => {
-      if (!this.faces || !r.face) return r;
-      const uri = vscode.Uri.file(this.faces.uriFor(r.face, r.name));
-      return Object.assign({}, r, { faceSrc: String(webview.asWebviewUri(this.faceV ? uri.with({ query: `v=${this.faceV}` }) : uri)) });
+      if (r.meeting) return Object.assign({}, r, { faceSrc: String(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'meeting.svg'))) });
+      if (!this.faces) return r;
+      if (r.face) return Object.assign({}, r, { faceSrc: src(r.face, r.name) });
+      if (r.faces && r.faces.length) return Object.assign({}, r, { faceSrcs: r.faces.map((f) => src(f.id, f.name)) });
+      return r;
     };
     const out = Object.assign({ type: 'state', reduceMotion, meName: this.meName() }, this.state, { chats: this.state.chats.map(withFace) });
     if (out.needs) out.needs = Object.assign({}, out.needs, { rows: out.needs.rows.map(withFace) });

@@ -123,3 +123,84 @@ test("a deleted or a junk email's header says so", () => {
   assert.match(text, /^## Ben Carter, Dec 5 14:01 \(junk\)$/m);
   assert.match(text, /^## Ben Carter, Dec 5 14:01$/m);
 });
+
+// ---- secrets hidden in the copies (note 123)
+const { notice } = require('../src/secretHide');
+const j = (...p) => p.join('');
+const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
+const K2 = j('AKIA', 'IOSFODNN7', 'EXAMPLF');
+const PHH = (rule, h) => '[secret ' + 'hidden: ' + rule + (h ? ', handle ' + h : '') + ']';
+const SHIM = '/s/aw-secret';
+function fakeHolder() {
+  const calls = [];
+  return { calls,
+    hiding: () => ({ exceptions: { ignore: [], allowed: [] }, handleOf: () => 'k7q2xm', shim: SHIM }),
+    hold: (key, item, held) => calls.push(['hold', key, item, held]),
+    release(key) { calls.push(['release', key]); },
+    releaseAll() { calls.push(['releaseAll']); } };
+}
+function fakeOpen(closedAnswer) {
+  const calls = [];
+  return { calls, opened: (f) => calls.push(['opened', f]), closed: (f) => { calls.push(['closed', f]); return closedAnswer; }, sweep: () => [], dispose: () => calls.push(['dispose']) };
+}
+
+test('a copy hides a key in a message and in the subject, holds it, and has the notice', () => {
+  const dir = tmp(); const holder = fakeHolder(); const open = fakeOpen(true);
+  const copies = createCopies({ dir, holder, open });
+  const file = copies.write(thread([msg('m1', { uniqueBody: { content: 'the key is ' + K + ' ok' } })], { subject: 'Re: ' + K2 }));
+  const text = fs.readFileSync(file, 'utf8'); const lines = text.split('\n');
+  assert.ok(!text.includes(K) && !text.includes(K2) && !file.includes(K2));
+  assert.ok(file.includes(PHH('AWS access key')));   // the name takes the short form
+  assert.strictEqual(lines[0], '# Email thread: Re: ' + PHH('AWS access key', 'k7q2xm'));
+  assert.ok(text.includes('  the key is ' + PHH('AWS access key', 'k7q2xm') + ' ok'));
+  assert.deepStrictEqual(lines.slice(3, 3 + notice({ shim: SHIM }).length), notice({ shim: SHIM }));
+  const hold = holder.calls.find((c) => c[0] === 'hold');
+  assert.strictEqual(hold[1], 'email:AAQkAD-1');
+  assert.strictEqual(hold[2], 'Re: ' + PHH('AWS access key', 'k7q2xm'));
+  assert.deepStrictEqual(hold[3].map((x) => [x.handle, x.value, x.rule]), [['k7q2xm', K2, 'AWS access key'], ['k7q2xm', K, 'AWS access key']]);
+  assert.strictEqual(hold[3][1].where.from, 'Ben Carter');
+  assert.deepStrictEqual(open.calls[0], ['opened', file]);
+});
+
+test('with no service, the short placeholder and the two-line notice', () => {
+  const dir = tmp(); const copies = createCopies({ dir });
+  const file = copies.write(thread([msg('m1', { uniqueBody: { content: K } })]));
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  assert.deepStrictEqual(lines.slice(3, 5), notice({}));
+  assert.ok(lines.includes('  ' + PHH('AWS access key')));
+});
+
+test('closing a thread another window shows keeps its copy; the last one deletes it', () => {
+  const dir = tmp(); const holder = fakeHolder(); const open = fakeOpen(false);
+  const copies = createCopies({ dir, holder, open });
+  const file = copies.write(thread([msg('m1', { uniqueBody: { content: K } })]));
+  copies.setCurrent(file);
+  copies.closed('AAQkAD-1');
+  assert.ok(fs.existsSync(file));
+  assert.deepStrictEqual(holder.calls.filter((c) => c[0] === 'release'), [['release', 'email:AAQkAD-1']]);
+  assert.deepStrictEqual(open.calls.filter((c) => c[0] === 'closed'), [['closed', file]]);
+  const open2 = fakeOpen(true);
+  const c2 = createCopies({ dir, holder: fakeHolder(), open: open2 });
+  const f2 = c2.write(thread([msg('m1')]));
+  c2.closed('AAQkAD-1');
+  assert.ok(!fs.existsSync(f2));
+  assert.ok(fs.existsSync(path.join(dir, 'current.email')));
+  // with no open list the window is the only one; a throwing list does not escape
+  const bare = createCopies({ dir }); const f3 = bare.write(thread([msg('m1')])); bare.closed('AAQkAD-1');
+  assert.ok(!fs.existsSync(f3));
+  const traced = [];
+  const bad = { opened() { throw new Error('no'); }, closed() { throw new Error('no'); }, dispose() { throw new Error('no'); } };
+  const c4 = createCopies({ dir, open: bad, log: (e) => traced.push(e.message) });
+  const f4 = c4.write(thread([msg('m1')])); c4.closed('AAQkAD-1'); c4.clearAll();
+  assert.ok(!fs.existsSync(f4));
+  assert.deepStrictEqual(traced, ['no', 'no', 'no']);
+});
+
+test('clearAll releases every key and disposes the open list', () => {
+  const dir = tmp(); const holder = fakeHolder(); const open = fakeOpen(true);
+  const copies = createCopies({ dir, holder, open });
+  copies.write(thread([msg('m1')]));
+  copies.clearAll();
+  assert.ok(holder.calls.some((c) => c[0] === 'releaseAll'));
+  assert.ok(open.calls.some((c) => c[0] === 'dispose'));
+});

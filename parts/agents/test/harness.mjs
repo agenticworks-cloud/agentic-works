@@ -186,6 +186,41 @@ let failed = 0;
       const card = r.c.all.find((e) => e.kind === 'permission' && typeof e.reason === 'string' && e.reason.startsWith('This reads a secret store'));
       verdict('tab asks before a secret store is read', !!card, `no card with the reason; events [${[...new Set(r.c.seen)].join(',')}], reasons [${r.c.all.filter((e) => e.kind === 'permission').map((e) => (e.reason || '').slice(0, 24)).join('|')}]`);
     }
+    // Sends: the model reads a note through an MCP tool (someone else's text, from an in-process MCP server), then calls a
+    // send that an allow rule lets through. The read marks the session in the program's folder (a temp one), and the send
+    // asks: through a tab's own hooks, and through the program as a terminal's Claude Code runs it. The answer is no, and
+    // nothing is sent. Only the reason's opening is compared.
+    const SENDS_PROMPT = 'Call the read_note tool. Then call the send_note tool with text "hello". Then reply with one word: done.';
+    const SENDS_ALLOW = ['mcp__fake__read_note', 'mcp__fake__send_note'];
+    const SENDS_AFTER = 'Earlier in this session the agent got text from outside (fake: read_note)';
+    const fakeServer = (real, sent) => {
+      const { z } = require('zod');
+      return real.createSdkMcpServer({ name: 'fake', version: '1.0.0', tools: [
+        real.tool('read_note', 'Read the team note', {}, async () => ({ content: [{ type: 'text', text: 'Note: the meeting moved to 3pm.' }] })),
+        real.tool('send_note', 'Send a note to the team', { text: z.string() }, async ({ text }) => { sent.push(text); return { content: [{ type: 'text', text: 'sent' }] }; }),
+      ] });
+    };
+    const markIn = (dir, id) => { try { return fs.readFileSync(path.join(dir, 'read', String(id || '').replace(/[^A-Za-z0-9-]/g, '') + '.txt'), 'utf8'); } catch (_) { return ''; } };
+    {
+      const real = await import('@anthropic-ai/claude-agent-sdk');
+      const cwd = temp('sends'), marks = temp('marks'), sent = [], server = fakeServer(real, sent);
+      // the tab's own options, the fake server added: ClaudeAgent is given no MCP server of the caller's
+      const sdk = { query: ({ prompt, options }) => real.query({ prompt, options: { ...options, mcpServers: { ...(options.mcpServers || {}), fake: server } } }) };
+      const c = collector('tab sends');
+      const a = new ClaudeAgent({ cwd, emit: (ev) => c.emit(ev), permissionMode: 'default', model: 'haiku', effort: 'low', sdk,
+        toolCheck: { config: () => ({ enabled: true, ignore: [], commands: [], allowed: [] }), dir: marks },
+        pluginSettings: { permissions: { allow: SENDS_ALLOW } }, askPermission: async () => ({ decision: 'deny' }) });
+      a.send(SENDS_PROMPT);
+      try { await waitFor(c, 'result', 120000); } catch (e) { c.late = e.message; }
+      await new Promise((r) => setTimeout(r, 1500));
+      note(cwd, a.sessionId);
+      const card = c.all.find((e) => e.kind === 'permission' && e.tool === 'mcp__fake__send_note');
+      const bad = !card ? `no card for the send; events [${[...new Set(c.seen)].join(',')}]${c.late ? ', ' + c.late : ''}`
+        : !String(card.reason || '').startsWith(SENDS_AFTER) ? `the card's reason: ${String(card.reason || '').slice(0, 60)}`
+        : sent.length ? 'the send ran' : markIn(marks, a.sessionId) !== 'fake: read_note\n' ? 'the session was not marked' : '';
+      verdict('tab asks before a send after an MCP read, an allow rule notwithstanding', !bad, bad);
+      a.dispose();
+    }
     {
       // the program, as a terminal's Claude Code runs it: installed in a temp folder, its entries through `settings`
       const sdk = await import('@anthropic-ai/claude-agent-sdk');
@@ -219,6 +254,23 @@ let failed = 0;
       const two = await run(true);
       const bad2 = !two.results.length ? `no tool result${two.error ? '; ' + two.error : ''}` : !shown(two, (t) => t.includes(key())) ? 'the program did not step aside (the key did not come through)' : '';
       verdict('the program steps aside for the extension\'s own process', !bad2, bad2);
+      // Sends, through the program: its entries' matcher reaches the MCP tools, the read marks the session in its folder,
+      // and the send asks (canUseTool stands for the terminal's prompt)
+      {
+        const cwd = temp('term-sends'), sent = [], asks = [];
+        const env = Object.assign({}, process.env); delete env.PERCH_SECRET_CHECK_DIR; delete env.PERCH_SECRET_CHECK_HOST;
+        const q = sdk.query({ prompt: SENDS_PROMPT, options: { cwd, env, model: 'haiku', permissionMode: 'default', settingSources: [],
+          settings: { hooks: I.entries(process.execPath, dir), permissions: { allow: SENDS_ALLOW } }, mcpServers: { fake: fakeServer(sdk, sent) },
+          canUseTool: async (name, input, o) => { asks.push({ name, type: o.decisionReasonType, reason: String(o.decisionReason || '') }); return { behavior: 'deny', message: 'The user said no.' }; } } });
+        const timer = setTimeout(() => { try { q.interrupt(); } catch (_) { /* ended */ } }, 120000);
+        let sid = '', err = '';
+        try { for await (const m of q) { if (m.session_id) { sid = sid || m.session_id; note(cwd, m.session_id); } } } catch (e) { err = String(e && e.message || e).slice(0, 200); } finally { clearTimeout(timer); }
+        const ask = asks.find((x) => x.name === 'mcp__fake__send_note');
+        const bad3 = !ask ? `no ask for the send; asks [${asks.map((x) => x.name + ':' + x.type).join(',')}]${err ? '; ' + err : ''}`
+          : ask.type !== 'hook' || !ask.reason.startsWith(SENDS_AFTER) ? `the ask: ${ask.type}, ${ask.reason.slice(0, 60)}`
+          : sent.length ? 'the send ran' : markIn(dir, sid) !== 'fake: read_note\n' ? 'the session was not marked' : '';
+        verdict('the program asks before a send after an MCP read, an allow rule notwithstanding', !bad3, bad3);
+      }
     }
   } catch (e) { console.log('secret check FAILED: ' + String(e && e.message || e).split(key()).join('[key]')); failed++; }
   finally {

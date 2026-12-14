@@ -52,7 +52,7 @@ function recordRow(r, now) {
 }
 
 /** A folder's or the search's message as the page's row. His own and a draft name who they go to. */
-function messageRow(m, { mine, now }) {
+function messageRow(m, { mine, now, hide = (t) => t }) {
   const yours = !!m.isDraft || fromHim(m, mine);
   let name = person(m.from);
   if (yours) {
@@ -62,8 +62,8 @@ function messageRow(m, { mine, now }) {
   const who = (yours ? (m.toRecipients || [])[0] : m.from) || {};
   const ea = who.emailAddress || {};
   return {
-    id: m.conversationId || m.id, name, time: dayClock(m.receivedDateTime, now), subject: m.subject || '(no subject)',
-    preview: oneLine(m.bodyPreview), face: { key: ea.address || '', name: ea.name || '' }, clearable: false, draft: !!m.isDraft,
+    id: m.conversationId || m.id, name, time: dayClock(m.receivedDateTime, now), subject: hide(String(m.subject || '')) || '(no subject)',
+    preview: oneLine(hide(String(m.bodyPreview || ''))), face: { key: ea.address || '', name: ea.name || '' }, clearable: false, draft: !!m.isDraft,
   };
 }
 

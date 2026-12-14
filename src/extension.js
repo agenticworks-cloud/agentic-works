@@ -588,10 +588,19 @@ class AgenticWorks {
   // whatever happened: a part that is off or failed, or a command that fails, is not retried later.
   // Later starts, while the walkthrough has a step neither done nor Not Now'd, open the page and the Perch view again:
   // the page isn't restored when VS Code restarts, and an empty window starts with the side bar hidden (Sean, 0.5.8).
+  // Once the walkthrough is finished on this machine (src/getStarted.js, finishedFile), no start opens the page by
+  // itself, a first one in another app or profile included; an installer's request still does (Sean, 2026-12-13).
   async firstStart() {
     const first = !this.base.globalState.get(FIRST_START_KEY);
     const requested = claimGetStartedRequest();
+    let finished = false;
+    try {
+      finished = this.getStarted.finishedAtStart();
+    } catch (err) {
+      this.log(`Agentic Works could not read whether Get started is finished: ${errorText(err)}`);
+    }
     if (!first && !requested) {
+      if (finished) return;
       let left = false;
       try { left = this.getStarted.unfinished(); } catch (err) { this.log(`Agentic Works could not read the Get started steps: ${errorText(err)}`); }
       if (!left) return;
@@ -611,7 +620,7 @@ class AgenticWorks {
     // in the folder the installer ran in, when the request names one (Sean, 2026-11-27: "can it be the original directory?")
     if (requested && requested.terminalCwd) await open('a terminal', () => vscode.window.createTerminal({ cwd: requested.terminalCwd }).show());
     else if (first || requested) await open('a terminal', () => vscode.commands.executeCommand('workbench.action.terminal.focus'));
-    await open('its Get started page', () => this.getStarted.open());
+    if (requested || !finished) await open('its Get started page', () => this.getStarted.open());
     if (requested) this.getStarted.firstRun();   // a chat tab on the company gateway, once its key is known to work
     // last: opened first, the side bar ended on Explorer in a fresh window (installer run, 2026-11-24)
     if (on('agents')) await open('the Perch view', () => vscode.commands.executeCommand(AGENTS_VIEW_COMMAND));

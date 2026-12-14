@@ -5,6 +5,7 @@ const fs = require('fs'); const path = require('path'); const crypto = require('
 const { htmlToText } = require('./html');
 const { quoteOf } = require('./quotes');
 const { timeLine, timeLineOf, withTime } = require('./frontTime');
+const { hideCopy, hideText, holderFor } = require('./secretHide');
 
 const HISTORY_CAP = 300;
 const SHORT_ID_LEN = 6;
@@ -17,11 +18,14 @@ function shortId(id) {
 function safe(name) {
   return String(name || '').replace(/\p{Cf}/gu, '').replace(/[/\\\u0000-\u001f\u007f]/g, '_').replace(/^\.+/, '_').slice(0, NAME_MAX);
 }
-function fileName(conv) {
+/** The copy's file name; `hide` (default none) is passed the chat's name, so a secret in it stays out of the name. */
+function fileName(conv, hide = (t) => t) {
   return conv.kind === 'channel'
-    ? path.join('channels', `${safe(`${conv.team} › ${conv.name}`)} ${shortId(conv.id)}.teams`)
-    : path.join('chats', `${safe(conv.name)} ${shortId(conv.id)}.teams`);
+    ? path.join('channels', `${safe(hide(`${conv.team} › ${conv.name}`))} ${shortId(conv.id)}.teams`)
+    : path.join('chats', `${safe(hide(String(conv.name || '')))} ${shortId(conv.id)}.teams`);
 }
+/** The key a conversation is held under, as conversation.js keys its tabs. */
+const keyOf = (conv) => (conv.kind === 'channel' ? `channel:${conv.teamId}/${conv.id}` : `chat:${conv.id}`);
 
 const pad = (n) => String(n).padStart(2, '0');
 function stamp(iso) { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
@@ -30,37 +34,44 @@ const sender = (m) => (m.from && m.from.user && m.from.user.displayName) || (m.f
 /** Real messages only: no system events. The tab decides which deleted ones it holds. */
 const shown = (m) => m && (m.messageType || 'message') === 'message';
 
-function block(m, indent) {
+function block(m, indent, hide = (t) => t) {
   // the text is indented under its header line, so a message can't pass for a header or for another sender's message
-  const lines = [`[${stamp(m.createdDateTime)}] ${oneLine(sender(m))} (id ${m.id}):`];
+  const where = { from: oneLine(sender(m)), time: stamp(m.createdDateTime) };
+  const lines = [`[${where.time}] ${where.from} (id ${m.id}):`];
   if (m.deletedDateTime) return [...lines, '  [deleted]'].map((l) => indent + l).join('\n');
-  if (m.subject) lines.push(`  Subject: ${oneLine(m.subject)}`);
+  if (m.subject) lines.push(`  Subject: ${oneLine(hide(String(m.subject), where))}`);
   const q = quoteOf(m);
-  if (q) lines.push(`  > ${oneLine(q.from)} (id ${oneLine(q.id)}): ${oneLine(q.text)}`);
-  const text = htmlToText(m.body && m.body.content);
+  if (q) lines.push(`  > ${oneLine(q.from)} (id ${oneLine(q.id)}): ${oneLine(hide(String(q.text), where))}`);
+  const text = hide(htmlToText(m.body && m.body.content), where);
   if (text) lines.push(...text.split('\n').map((l) => '  ' + l));
   return lines.map((l) => indent + l).join('\n');
 }
 
-function formatChat(conv, messages) {
-  const head = [`# Teams chat: ${oneLine(conv.name)}`, `# chat id: ${conv.id}`, `# members: ${(conv.members || []).map(oneLine).join(', ')}`,
+function formatChat(conv, messages, hide = (t) => t) {
+  const head = [`# Teams chat: ${oneLine(hide(String(conv.name || '')))}`, `# chat id: ${conv.id}`, `# members: ${(conv.members || []).map(oneLine).join(', ')}`,
     '# Written by chirp; mirrors the latest messages. Older messages, and replies:',
     '# use a Microsoft Graph tool (for example a Microsoft 365 MCP server) with the chat id above.'];
-  const body = messages.filter(shown).slice(-HISTORY_CAP).map((m) => block(m, ''));
+  const body = messages.filter(shown).slice(-HISTORY_CAP).map((m) => block(m, '', hide));
   return head.join('\n') + '\n' + (body.length ? '\n' + body.join('\n\n') + '\n' : '');
 }
-function formatChannel(conv, posts) {
-  const head = [`# Teams channel: ${oneLine(conv.team)} › ${oneLine(conv.name)}`, `# team id: ${conv.teamId}`, `# channel id: ${conv.id}`,
+function formatChannel(conv, posts, hide = (t) => t) {
+  const head = [`# Teams channel: ${oneLine(hide(`${conv.team} › ${conv.name}`))}`, `# team id: ${conv.teamId}`, `# channel id: ${conv.id}`,
     '# Written by chirp; mirrors the latest posts, each with its id and its replies indented beneath it.',
     '# Older posts, and replies: use a Microsoft Graph tool (for example a Microsoft 365 MCP server) with the ids above.'];
-  const body = posts.filter(shown).slice(-HISTORY_CAP).map((p) => [block(p, ''), ...(p.replies || []).filter(shown).map((r) => block(r, '    '))].join('\n'));
+  const body = posts.filter(shown).slice(-HISTORY_CAP).map((p) => [block(p, '', hide), ...(p.replies || []).filter(shown).map((r) => block(r, '    ', hide))].join('\n'));
   return head.join('\n') + '\n' + (body.length ? '\n' + body.join('\n\n') + '\n' : '');
 }
 
 /** @param enabled() whether files are written at all (setting teams.agentFiles)
- *  @param now() the time for current.teams's time line (when its conversation was brought to the front) */
-function createMirror({ dir, enabled = () => true, now = Date.now }) {
-  const entries = new Map();   // conversation id -> { path, open }
+ *  @param now() the time for current.teams's time line (when its conversation was brought to the front)
+ *  @param holder secretHide's holderFor(): what is hidden, and what the copies hold (none: the short placeholder)
+ *  @param open copiesOpen's list of the copies this window shows (none: this window is the only one)
+ *  @param log told what the list could not do */
+function createMirror({ dir, enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {} }) {
+  const entries = new Map();   // conversation id -> { path, open, key }
+  const trace = (fn) => { try { return fn(); } catch (e) { log(e); return undefined; } };
+  // whether no other window shows the file any more; a list that can't be read or written counts as another window's
+  const lastToClose = (file) => (open ? trace(() => open.closed(file)) === true : true);
   let current = null;
 
   function ensureDir(d) { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); fs.chmodSync(d, 0o700); }
@@ -74,16 +85,22 @@ function createMirror({ dir, enabled = () => true, now = Date.now }) {
   /** Writes the conversation's file and returns its path. A renamed conversation keeps its file until closed(). */
   function write(conv, items) {
     if (!enabled()) return null;
-    const desired = path.join(dir, fileName(conv));
+    const hiding = holder.hiding();
+    const desired = path.join(dir, fileName(conv, (t) => hideText(t, { exceptions: hiding.exceptions })));
     let e = entries.get(conv.id);
     if (e && !e.open && e.path !== desired) {
-      if (fs.existsSync(e.path)) fs.renameSync(e.path, desired);
+      if (lastToClose(e.path)) { try { fs.unlinkSync(e.path); } catch (_) { /* gone */ } }
       if (current === e.path) current = desired;
       e = null;
     }
-    if (!e) { e = { path: desired, open: true }; entries.set(conv.id, e); }
+    const fresh = !e || !e.open;
+    if (!e) { e = { path: desired, open: true, key: 'teams:' + keyOf(conv) }; entries.set(conv.id, e); }
     e.open = true;
-    atomic(e.path, conv.kind === 'channel' ? formatChannel(conv, items) : formatChat(conv, items));
+    const header = conv.kind === 'channel' ? `${conv.team} › ${conv.name}` : String(conv.name || '');
+    const { text, held } = hideCopy((hide) => (conv.kind === 'channel' ? formatChannel(conv, items, hide) : formatChat(conv, items, hide)), hiding);
+    atomic(e.path, text);
+    holder.hold(e.key, hideText(oneLine(header), hiding), held);
+    if (fresh && open) trace(() => open.opened(e.path));
     if (current === e.path) {
       // current.teams is rewritten only while it still shows this conversation (another window may have taken it since),
       // and keeps the time line it has: the conversation was brought to the front then, not now
@@ -109,8 +126,15 @@ function createMirror({ dir, enabled = () => true, now = Date.now }) {
     write, setCurrent,
     /** Deletes current.teams (Teams switched off) and forgets which conversation was in front. Never throws. */
     dropCurrent() { current = null; try { fs.unlinkSync(path.join(dir, 'current.teams')); } catch (_) { /* none */ } },
-    closed(convId) { const e = entries.get(convId); if (e) e.open = false; },
-    pathFor(convId) { const e = enabled() && entries.get(convId); return e ? e.path : null; },
+    /** This tab is closed: its values are released, and the copy goes unless another window's tab shows it. */
+    closed(convId) {
+      const e = entries.get(convId);
+      if (!e) return;
+      e.open = false;
+      holder.release(e.key);
+      if (lastToClose(e.path)) { try { fs.unlinkSync(e.path); } catch (_) { /* gone */ } }
+    },
+    pathFor(convId) { const e = enabled() && entries.get(convId); return e && e.open ? e.path : null; },
     /** Deletes every file this mirror wrote, and current.teams (signing out). Other files in the directory stay. */
     clearAll() {
       for (const e of entries.values()) { try { fs.unlinkSync(e.path); } catch (_) { /* already gone */ } }
@@ -121,6 +145,8 @@ function createMirror({ dir, enabled = () => true, now = Date.now }) {
       }
       try { fs.unlinkSync(path.join(dir, 'current.teams')); } catch (_) { /* none */ }
       entries.clear(); current = null;
+      holder.releaseAll();
+      if (open) trace(() => open.dispose());
     },
   };
 }

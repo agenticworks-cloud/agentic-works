@@ -497,6 +497,26 @@ test("a Needs you row's photo stands beside both its lines, as a chat row's does
   assert.ok(!rows[1].classList.contains('face'));
 });
 
+test('a group chat\'s two photos overlap in the space one photo takes, in Chats and in Needs you', () => {
+  const p = page();
+  const two = ['vscode-resource://x/a.p.svg?v=1', 'vscode-resource://x/b.p.svg?v=1'];
+  p.send(state({ chats: [row({ id: 'g', name: 'Ana, Ben, Dana', faceSrcs: two }), row({ id: 'm', name: 'Standup', faceSrc: 'vscode-resource://ext/media/meeting.svg' })],
+    needs: needs([need({ key: 'chat:g', ref: { kind: 'chat', id: 'g' }, name: 'Ana, Ben, Dana', faceSrcs: two })]) }));
+  for (const r of [p.d.querySelector('.chats .row'), p.d.querySelector('.needs .row')]) {
+    const pair = r.querySelector(':scope > span.avatar.pair');
+    assert.ok(pair, 'the pair stands where one photo would');
+    assert.ok(r.classList.contains('face'));
+    assert.strictEqual(pair.nextElementSibling.className, 'body');
+    const imgs = [...pair.querySelectorAll('img')];
+    assert.deepStrictEqual(imgs.map((i) => i.getAttribute('src')), two);
+    assert.deepStrictEqual(imgs.map((i) => i.getAttribute('alt')), ['', '']);
+    assert.strictEqual(r.querySelector(':scope > img.avatar'), null);
+  }
+  assert.strictEqual(p.d.querySelectorAll('.chats .row')[1].querySelector(':scope > img.avatar').getAttribute('src'), 'vscode-resource://ext/media/meeting.svg');
+  assert.ok(/\.row \.avatar\.pair\s*\{[^}]*position:\s*relative/.test(CSS), 'the pair holds its two photos');
+  assert.ok(/\.row \.avatar\.pair img\s*\{[^}]*position:\s*absolute/.test(CSS), 'laid over each other');
+});
+
 test('Checking… before the first check, then Nothing needs you.', () => {
   const p = page();
   p.send(state({ needs: needs([], { checked: false }) }));

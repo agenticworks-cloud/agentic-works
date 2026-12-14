@@ -225,6 +225,34 @@ def search_across(here, query, k, repo, world, index, ready, keywords):
     return '\n'.join(first + [head] + [_line(e, h, world) for e, h in rows])
 
 
+# ---- the file list with a message (note 206, step 4)
+
+
+def files_across(here, query, k, world, index):
+    """Up to k files for a message sent from `here`, by meaning only: {'files': [{path, start, end, score}], 'why'}.
+    Inside a repository its own copy's best, as step 1's lists were; outside one, none. Paths are absolute. Nothing is
+    checked or marked searched: it answers from what the indexes hold, at once. `why` says why there are none: 'off',
+    'not indexed', 'not by meaning', 'nothing' or 'outside a repository'."""
+    k = max(1, min(20, int(k))) if k else 5
+    own = world.own(here)
+    row = lambda e, h: {'path': os.path.join(e.path, h['path']), 'start': int(h['start']), 'end': int(h['end']),
+                        'score': float(h['score'])}
+    if own is not None and own.kind != 'folder':
+        if _unavailable(own, world) is not None:
+            return {'files': [], 'why': 'off'}
+        ix = index(own.path)
+        if ix is None:
+            return {'files': [], 'why': 'not indexed'}
+        mode, hits = ix.search(query, k)
+        if mode != 'meaning':
+            return {'files': [], 'why': 'not by meaning'}
+        rows = [row(own, h) for h in hits if not h.get('unvectored')][:k]
+        return {'files': rows, 'why': None if rows else 'nothing'}
+    # outside a repository: none. Ranking every repository's vectors took 77 s to 155 s on a machine of 158 copies
+    # (2026-12-13): the message has long gone without it, and the service would go on working for nothing
+    return {'files': [], 'why': 'outside a repository'}
+
+
 # ---- codebase_status across the repositories
 
 

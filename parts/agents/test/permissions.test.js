@@ -91,6 +91,9 @@ for (const name of ['mcp__postgres__query', 'mcp__crm__get_or_create_user', 'mcp
   'mcp__mail__fetch_and_delete', 'mcp__jira__jira_download_attachments', 'mcp__ms365__download-drive-file']) assert.deepStrictEqual(P.rowsFor(name, {}).rows, ['mcpChange'], name);
 for (const name of ['mcp__jira__jira_search', 'mcp__jira__confluence_get_page', 'mcp__ms365__list-chat-messages', 'mcp__ms365__get-calendar-event',
   'mcp__jira__jira_get_transitions']) assert.deepStrictEqual(P.rowsFor(name, {}).rows, ['mcpRead'], name);
+// a camelCase name's words are its humps, as toolSecrets' mcpKind splits them
+assert.deepStrictEqual(P.rowsFor('mcp__ide__getDiagnostics', {}).rows, ['mcpRead']);
+assert.deepStrictEqual(P.rowsFor('mcp__x__get_createUser', {}).rows, ['mcpChange']);
 assert.deepStrictEqual(P.rowsFor('KillShell', {}), { rows: ['shell'], path: null });
 assert.deepStrictEqual(P.rowsFor('Task', {}), { rows: ['agents'], path: null });
 // this SDK's names: Agent, TaskStop, and Monitor, which runs its command as a shell command

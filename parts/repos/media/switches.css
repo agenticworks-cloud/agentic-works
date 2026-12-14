@@ -1,5 +1,6 @@
-/* The switches of a workspace or a copy (note 108): a table, in the theme's colours. */
-.switches h1 { font-size: 1.3em; font-weight: 600; margin: 16px 0 8px; overflow-wrap: anywhere; }
+/* The switches of a workspace or a copy (note 108): a table, in the theme's colours. In a workspace's own tab they
+   and its codebase search are sections under the workspace's name, each with its heading */
+.switches h2 { font-size: 1.1em; font-weight: 600; margin: 22px 0 8px; }
 .switches p { margin: 4px 0; overflow-wrap: anywhere; }
 .switches .dim { color: var(--vscode-descriptionForeground); }
 .switches .broken { margin: 12px 0; padding: 6px 8px; border-left: 3px solid var(--vscode-inputValidation-warningBorder, var(--vscode-editorWarning-foreground));
@@ -40,7 +41,6 @@
 .switches .back:focus-visible, .switches .central a:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 
 /* the codebase search section of a workspace's tab */
-.switches.search h2 { font-size: 1.1em; font-weight: 600; margin: 22px 0 8px; }
 .switches .searchrow { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
 /* a copy's index, the footer panel's columns (Sean, 2026-12-11) */
 .switches.search table { border-collapse: collapse; }

@@ -171,6 +171,10 @@ Opening a chat that already has a tab focuses that tab.
   with every emoji (Unicode's list up to 15.1, from
   `scripts/emoji-data.js`), a search by name, his recent ones and a skin
   tone; the recent ones and the tone are kept for every tab (globalState).
+  - **A tap** (2026-12-14; Agentic Works' note 101, *Buttons a finger can
+    reach*): a finger can't hover, so a tap on a message shows its bar, with
+    **Ask** and **⋯**, as a hover does, until a tap elsewhere; the message
+    drawn again keeps it. A mouse's click doesn't: its hover shows the bar.
   - The page shows the change at once; the host calls Graph's
     `setReaction` / `unsetReaction` on the chat message, post or reply, one
     at a time per message, then sends the message as it now is. A refusal

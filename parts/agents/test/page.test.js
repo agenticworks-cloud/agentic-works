@@ -22,6 +22,46 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
   try { new Function(js); } catch (e) { console.error('PAGE SCRIPT DOES NOT PARSE: ' + e.message + '. Look for an escape such as \\n written with one backslash too few in src/webview.js.'); process.exit(1); }
 }
 
+// a finger can't hover (Sean, 2026-12-13, on a tablet): on a screen that can't, what only a hover shows is always there: a
+// past chat's ✎ and ⑂, a code block's or a command's Copy, a profile's ✎ (note 401)
+{
+  const css = getHtml({ nonce: 'n', cspSource: 'x', icons: ICONS }).match(/<style[^>]*>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  // the rules in order, an @media's with its rules in it
+  const parse = (text) => {
+    const out = [];
+    for (let i = 0; ;) {
+      const open = text.indexOf('{', i);
+      if (open < 0) return out;
+      let depth = 1, j = open + 1;
+      for (; depth && j < text.length; j++) depth += text[j] === '{' ? 1 : text[j] === '}' ? -1 : 0;
+      const head = text.slice(i, open).trim(), body = text.slice(open + 1, j - 1);
+      out.push(head.startsWith('@') ? { at: head, rules: head.startsWith('@media') ? parse(body) : [] } : { sels: head.split(',').map((s) => s.trim()), body });
+      i = j;
+    }
+  };
+  const decls = (body) => Object.fromEntries(body.split(';').map((x) => [x.slice(0, x.indexOf(':')).trim(), x.slice(x.indexOf(':') + 1).trim()]).filter(([k, v]) => k && v));
+  const all = parse(css), top = all.filter((r) => r.sels);
+  const touch = all.findIndex((r) => r.at && /^@media\s*\(hover:\s*none\)$/.test(r.at));
+  assert.ok(touch >= 0, 'an @media (hover: none)');
+  // what a hover shows or brightens; a new one is a choice: shown where nothing hovers, or there to tap already
+  const SHOW = ['visibility', 'display', 'opacity'];
+  const shows = top.filter((r) => r.sels.some((s) => s.includes(':hover')) && SHOW.some((p) => p in decls(r.body)));
+  assert.deepStrictEqual(shows.flatMap((r) => r.sels.filter((s) => s.includes(':hover'))).sort(),
+    ['#meter .phase.none:hover', '#past .row:hover .fork', '#past .row:hover .rename', '.code:hover .cp', '.pop.profiles .it:hover .ren', '.tab .x:hover', '.tool:hover .cp'], 'what a hover shows');
+  // a tab's × and an empty phase only brighten: dimmed, they are there to tap
+  const opacityOf = (sel) => top.filter((r) => r.sels.includes(sel)).map((r) => decls(r.body).opacity).filter(Boolean).at(-1);
+  const THERE = { '.tab .x:hover': '.tab .x', '#meter .phase.none:hover': '#meter .phase.none' };
+  for (const sel of Object.values(THERE)) assert.ok(parseFloat(opacityOf(sel)) >= 0.5, sel + ': there without a hover');
+  for (const r of shows) {
+    for (const s of r.sels.filter((x) => x.includes(':hover') && !(x in THERE))) {
+      assert.ok(all.indexOf(r) < touch, s + ': the touch rules after it');
+      const twin = s.replace(/:hover/g, ''), got = all[touch].rules.filter((t) => t.sels.includes(twin)).map((t) => decls(t.body));
+      for (const [p, v] of Object.entries(decls(r.body))) if (SHOW.includes(p)) assert.ok(got.some((x) => x[p] === v), `${twin} { ${p}: ${v} } where nothing hovers`);
+    }
+  }
+  console.log('TOUCH BUTTONS OK');
+}
+
 const CUBE_MARK = { glyph: 'vscode-resource://host/ext/fennets.perch/media/cube-light.svg', tint: 'currentColor' };
 /** The marks the host gives for `icons`: Claude's and Codex's with their tints, and the cube. */
 const marksOf = (icons) => ({ ...(icons.claude ? { claude: { ...icons.claude, tint: '#D97757' } } : {}), ...(icons.codex ? { codex: { ...icons.codex, tint: 'currentColor' } } : {}), cube: CUBE_MARK });
@@ -356,6 +396,11 @@ assert.deepStrictEqual([...$('#m-usage').children].map((n) => n.textContent), ['
 ev('b', { kind: 'user', text: 'fix this', tag: 'IDE context · src/a.js:3-9' });
 ev('b', { kind: 'user', text: 'and this', queued: true, tag: 'IDE context · src/a.js' });
 assert.deepStrictEqual([...paneB.querySelectorAll('.user .tag')].map((n) => n.textContent), ['IDE context · src/a.js:3-9', 'queued · IDE context · src/a.js'], 'a message says what was attached to it');
+// the file list (note 206, step 4): the tag says how many, its tooltip names them
+ev('b', { kind: 'user', text: 'where do retries back off?', tag: 'a.js · 2 files', files: ['src/a.js:10-40', '/elsewhere/b.py:1-9'] });
+{ const t = [...paneB.querySelectorAll('.user .tag')].pop();
+  assert.deepStrictEqual([t.textContent, t.title], ['a.js · 2 files', 'Files found by searching this message by meaning, sent with it:\nsrc/a.js:10-40\n/elsewhere/b.py:1-9']); }
+assert.strictEqual([...paneB.querySelectorAll('.user .tag')][0].title, '', 'a tag with no list has no tooltip');
 host({ type: 'tabs', tabs: [A, B], active: 'b' });
 type('draft for b');
 host({ type: 'tabs', tabs: [A, B], active: 'a' });

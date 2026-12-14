@@ -534,7 +534,10 @@ Paths start at the repo's root.
   - The one exception is `perch.gatewayRefused`: it unticks Connect, and shows "<gateway> refused your saved
     key… Get a key to replace it." (getStarted.js:241-261; getStartedPage.js:379-381). The page then opens again at
     the next start (extension.js:482-489; when exactly is inferred). It unticked Talk too until 2026-12-12; Talk
-    stays ticked now, being there to help people on board (note 101, *Talk stays done*).
+    stays ticked now, being there to help people on board (note 101, *Talk stays done*). *Since 2026-12-13 the page
+    opens again only until the walkthrough has been finished once on the machine; after that a refused key shows
+    here, on the gateway's row, and on Get started only when it is opened (note 101, Get started, finished once,
+    finished for good).*
   - A gateway that can't be reached counts as ready (note 101, lines 1517-1518).
   - Tests in test/getStarted.test.js: "a step ticks from its part's context key, and stays ticked"; "a refused key:
     Connect and the tab record cleared…"; "a refused key before Talk was done…".

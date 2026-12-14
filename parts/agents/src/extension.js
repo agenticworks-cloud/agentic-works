@@ -56,6 +56,7 @@ const { listSessions, renameSession, deleteSession, forkSession, loadTranscript,
 const Handoff = require('./handoff');
 const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for the list that takes Not a secret back (note 110)
+const { startSecretValues, askText: secretAskText } = require('./secretServer');   // the values the copies hid, and their ask (note 123)
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
@@ -472,12 +473,12 @@ function contextEditor() {
 function ideContext(base = cwd()) {
   const path = require('path');
   if (front && frontFile) {
-    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile), what: `${frontLabel || front.label} ${frontFile}` };
+    return { block: ['', '', '<ide_context>', `Active file: ${frontFile} (${frontLabel || front.label})`, '</ide_context>'].join('\n'), tag: path.basename(frontFile), what: `${frontLabel || front.label} ${frontFile}`, file: frontFile };
   }
   const within = (abs) => { const r = path.relative(base, abs); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : abs; };
   if (shownFile) {
     const file = within(shownFile);
-    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file), what: `file ${file}` };
+    return { block: ['', '', '<ide_context>', `Active file: ${file}`, '</ide_context>'].join('\n'), tag: path.basename(file), what: `file ${file}`, file: shownFile };
   }
   const ed = contextEditor();
   if (!ed || !ed.document || ed.document.uri.scheme !== 'file') return null;
@@ -495,7 +496,7 @@ function ideContext(base = cwd()) {
     what += `, lines ${a}-${b} selected`;
   } else if (sel) lines.push(`Cursor: line ${sel.active.line + 1}`);
   lines.push('</ide_context>');
-  return { block: lines.join('\n'), tag, what };
+  return { block: lines.join('\n'), tag, what, file: ed.document.uri.fsPath };
 }
 /** Why ideContext() had nothing to attach, for the output's line: a webview tab in front whose extension named no file, or nothing. */
 function ideNothing() {
@@ -530,6 +531,11 @@ const HEADLESS_END_MS = 5000;     // Remove waits this long at most for the head
  * hooks at all, so the run sets nothing else going (command-line settings rank above the user's files).
  */
 function headlessSettingsArgs(settings) { return ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, settings || {}))]; }
+/**
+ * The secret check program's folder (note 112), where a tab keeps its session's mark (Sends) beside the program's own, so a
+ * session resumed in a terminal keeps it. Undefined when it can't be told (no home folder): the tab then marks nothing.
+ */
+function secretCheckDir() { try { return require('./secretHookInstall').paths().dir; } catch (_) { return undefined; } }
 const PR_NONE_TTL_MS = 10 * 60000;   // findPrSession: a PR no session was found for is looked for again after this long
 const AT_LIST_MS = 30000;   // the @ list: a folder's files are listed again after this long
 // the machine's codebase search service (note 206): a window's file is written again, and the service looked for, this
@@ -539,6 +545,11 @@ const SERVICE_WAIT_MS = 30000;
 const SERVICE_WAIT_MAX_MS = 1800000;
 
 function cfg(key) { return vscode.workspace.getConfiguration('agents').get(key); }
+/**
+ * Whether tabs have topics (agents.topic.enabled, on unless set to false; Sean, 2026-12-12: "not everyone will want it").
+ * Off: none is asked for, shown or typed, and a tab keeps the one it had, for when they're switched on again.
+ */
+function topicsOn() { return cfg('topic.enabled') !== false; }
 function defaultEffort(kind) { return String((kind === 'claude' ? cfg('claude.effort') : cfg('codex.reasoningEffort')) || ''); }
 function defaultModel(kind) { return String((kind === 'claude' ? cfg('claude.model') : cfg('codex.model')) || ''); }
 function defaultMode(kind) { return kind === 'claude' ? (cfg('claude.permissionMode') || 'default') : (cfg('codex.sandboxMode') || 'workspace-write'); }
@@ -1237,6 +1248,9 @@ class Session {
     if (this.kind === 'claude' && ev.kind === 'tool_result' && typeof ev.text === 'string') ev = Object.assign({}, ev, { text: maskText(ev.text, this.view.toolCheckConfig(this)) });
     if (this.kind === 'claude' && (ev.kind === 'tool_use' || ev.kind === 'tool_result')) this.watchSkill(ev);   // the workflow phase (note 203)
     if (this.kind === 'codex' && (ev.kind === 'tool_use' || ev.kind === 'tool_result')) this.watchCodexSkill(ev);
+    // the files the first turn's main conversation Reads (note 111, "A tab that read an item"); a sub-agent's are not its own
+    if (this.kind === 'claude' && this.itemScan && ev.kind === 'tool_use' && ev.name === 'Read' && !ev.sub && ev.input && typeof ev.input.file_path === 'string'
+      && !this.itemScan.reads.includes(ev.input.file_path)) this.itemScan.reads.push(ev.input.file_path);
     // Codex's own word that its ChatGPT login was refused (revoked, invalidated, ended), from a process on that login:
     // acted on once the error is shown
     const refusedLogin = ev.kind === 'error' && this.kind === 'codex' && this.backend === 'chatgpt' && codexAuth.refused(ev.text);
@@ -1392,6 +1406,11 @@ class Session {
         // the skill pack the turn told the agent of is what it was last told, once the turn has answered; a failed turn's
         // telling goes again with the next message
         if (this.packSending) { if (ev.ok && !this.ownerRefusal) { this.packTold = this.packSending; this.view.persist(); } this.packSending = null; }
+        // the first turn is over: the item it read, if one, names the tab and may make it the item's chat
+        if (this.itemScan) {
+          const scan = this.itemScan; this.itemScan = false;
+          if (ev.ok && scan.reads.length) this.view.itemFromReads(this, scan).catch((e) => this.view.trace(`item from reads: ${e && e.message || e}`));
+        }
         const via = Object.entries(this.via).map(([model, n]) => ({ model, short: shortModel(model), n }));
         if (via.length) ev.via = via;   // what answered this turn, for the line under the answer; kept with the transcript
         this.via = {};
@@ -1577,7 +1596,7 @@ class Session {
         ...launch,
         pluginSettings: claudeSettings(this.runPack, this.view.installedFor('claude', this.profile)),
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
-        toolCheck: { config: () => this.view.toolCheckConfig(this) },   // the secret check on this tab's tools (note 112)
+        toolCheck: { config: () => this.view.toolCheckConfig(this), dir: secretCheckDir() },   // the secret check on this tab's tools (note 112)
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
@@ -1719,6 +1738,45 @@ class Session {
   /** A message sent while the agent is working is queued. Claude Code queues it itself; for Codex, whose SDK takes one
    * turn at a time, the queue is kept here and drained as each turn ends. */
   send(text, offered, chipIds, retryChips) {
+    // the file list (note 206, step 4): the search service's best files for the message, asked now and waited on for
+    // 300 ms at most. A message sent while one waits on its list goes after it, so messages reach the agent in order
+    const said = String(text || ''), want = this.wantsFileList(said);
+    if (!want && !this.sendWait) return this.sendNow(text, offered, chipIds, retryChips, null);
+    const list = want ? this.view.codeIndex.files(this.workdir(), said, 300).catch(() => null) : null;
+    const go = () => (list ? list.then((l) => this.sendNow(text, offered, chipIds, retryChips, { answer: l })) : this.sendNow(text, offered, chipIds, retryChips, null));
+    const p = (this.sendWait || Promise.resolve()).then(go, go);
+    this.sendWait = p;
+    const done = () => { if (this.sendWait === p) this.sendWait = null; };
+    p.then(done, (e) => { done(); this.view.trace(`send of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`); });
+    return undefined;
+  }
+
+  /** Whether a message gets the file list: search on and usable here, the setting on, a message of four words or more,
+   * and not one of Claude Code's own commands, which take what follows their name as their argument. */
+  wantsFileList(text) {
+    if (cfg('codebaseIndex.fileList') === false || !this.view.searchOn() || !this.view.searchUsable) return false;
+    if (text.trim().split(/\s+/).filter(Boolean).length < 4) return false;
+    return !(this.kind === 'claude' && builtinCommand(skillOfSlash(text), this.view.commands.claude));
+  }
+
+  /** The file list's block, its tag and its paths as shown, from the service's answer; or why there is none. */
+  fileListOf(answer) {
+    if (!answer) return { none: 'no answer in 300 ms' };
+    if (!answer.files.length) return { none: answer.why || 'nothing' };
+    const path = require('path'), here = this.workdir();
+    const shown = answer.files.map((f) => {
+      const rel = path.relative(here, f.path);
+      return `${rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : f.path}:${f.start}-${f.end}`;
+    });
+    const top = Math.max(...answer.files.map((f) => Number(f.score) || 0));
+    return {
+      block: ['', '', '<codebase_files>', 'Files that may be relevant, found by searching this message by meaning:', ...shown, '</codebase_files>'].join('\n'),
+      tag: `${shown.length} file${shown.length > 1 ? 's' : ''}`, files: shown, top,
+    };
+  }
+
+  sendNow(text, offered, chipIds, retryChips, listed) {
+    if (this.disposed) return;   // the tab was closed while its message waited for the list: no agent for it
     text = String(text || '');
     messageSent();
     // the chips the page showed with the message, by id: a chip added since, or an id it made up, is not among them
@@ -1811,8 +1869,13 @@ class Session {
     // so. One of Claude Code's own commands would take them as its argument: they stay for the next message
     const files = own ? null : this.takeChips(picked);
     if (files) this.view.sendTabs();
-    const tags = [files ? files.tag : '', ctx ? ctx.tag : ''].filter(Boolean);
-    const body = lead + (files ? files.block : '') + (ctx ? ctx.block : ''), shown = { text, tag: tags.length ? tags.join(' · ') : undefined };
+    // the file list, after the IDE context (note 206, step 4); one line in the output for each message that asked for one
+    const fl = listed && !own ? this.fileListOf(listed.answer) : null;
+    if (fl) this.view.trace(`file list: ${fl.none ? `none (${fl.none})` : `${fl.tag}, top score ${fl.top}`}`);
+    const list = fl && !fl.none ? fl : null;
+    const tags = [files ? files.tag : '', ctx ? ctx.tag : '', list ? list.tag : ''].filter(Boolean);
+    const body = lead + (files ? files.block : '') + (ctx ? ctx.block : '') + (list ? list.block : '');
+    const shown = Object.assign({ text, tag: tags.length ? tags.join(' · ') : undefined }, list ? { files: list.files } : {});
     if (!body.trim() && !sent.length) { this.post({ kind: 'note', text: `${files.missing} file${files.missing > 1 ? 's' : ''} not found, so nothing was sent` }); return; }
     // and, last, the agent told of its skill pack (note 116), never shown: a queued Codex message is told as its turn starts.
     // Only a message that goes is told: one with nothing to send carries no rules, and leaves no switch being told
@@ -1820,6 +1883,11 @@ class Session {
     const full = body + tell;
     // an item's new chat has its first message: from here on it is made as any chat is, recorded once it has a session id
     if (this.itemWaiting) { this.itemWaiting = false; this.view.persist(); }
+    // a plain Claude tab's first turn is watched for the item it reads (note 111, "A tab that read an item"): the files its
+    // main conversation Reads, and the file in front as it was sent. Only the first turn: false once it is over
+    if (this.kind === 'claude' && !this.agentSessionId && !this.itemKey && !this.named && this.itemScan === undefined) {
+      this.itemScan = { reads: [], front: (ctx && ctx.file) || null };
+    }
     // a workflow skill the user starts with its slash command: Claude Code runs it only when what is sent starts with it
     if (this.kind === 'claude') { const sk = skillOfSlash(full); this.setPhase(resolveSkill(sk, this.view.commands.claude), sk ? full.slice(sk.length + 1) : ''); }
     // the turn's message, as typed: sent again, to a copy (copyRefused) or a new thread (crossRefused), if refused
@@ -1837,7 +1905,7 @@ class Session {
     if (this.busy) {
       const qid = require('crypto').randomUUID();
       this.queue.push({ qid, text: full, shown, images: sent, message }); (this.shown = this.shown || []).push(text);
-      this.post(Object.assign({ kind: 'user', text, queued: true, qid }, sent.length ? { images: sent.length } : {}, thumbs.some(Boolean) ? { thumbs } : {}, shown.tag ? { tag: shown.tag } : {}));
+      this.post(Object.assign({ kind: 'user', text, queued: true, qid }, sent.length ? { images: sent.length } : {}, thumbs.some(Boolean) ? { thumbs } : {}, shown.tag ? { tag: shown.tag } : {}, shown.files ? { files: shown.files } : {}));
       this.view.sendTabs();          // the queue count is part of the tab
       return;
     }
@@ -2473,7 +2541,7 @@ class Session {
     const p = this.profileOf(), problem = p ? this.view.profileProblem(p) : null;
     const profile = p ? { id: p.id, name: p.name, vendor: p.vendor, way: p.way, company: !!p.company, warn: problem.warn, why: problem.why } : null;
     return {
-      id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: this.topic, busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
+      id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: topicsOn() ? this.topic : '', busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
       profile, icon: this.view.iconOf(this), missing: p ? null : this.profileMissing(),
       session: this.kind === 'claude' ? this.agentSessionId || '' : '',   // the conversation its answers' lines belong to: ⑂ shows on those
       thread: !!this.agentSessionId,   // a session on record: its usage, thread by thread, can be read from the agent's files
@@ -4173,6 +4241,44 @@ class PerchView {
   }
 
   /**
+   * A plain Claude tab's first turn is over, and it read an item's copy (note 111, "A tab that read an item"): the file in
+   * front if it was read, else the first one read. The tab takes the item's name, unless the user named it; and, if the
+   * item has no chat yet, it becomes the item's chat. The parts say what a file is (chirp/jay/gannet.itemChatOfFile).
+   */
+  async itemFromReads(s, { reads, front }) {
+    const done = () => s.kind !== 'claude' || s.itemKey || s.named || !s.agentSessionId || s.disposed;
+    if (done()) return;
+    const files = front && reads.includes(front) ? [front, ...reads.filter((f) => f !== front)] : reads;
+    let spec = null;
+    for (const file of files) {
+      const answers = [];
+      for (const cmd of ['chirp.itemChatOfFile', 'jay.itemChatOfFile', 'gannet.itemChatOfFile']) {
+        try { answers.push(await vscode.commands.executeCommand(cmd, file)); } catch (_) { /* that part is off, or the file is not its */ }
+      }
+      spec = answers.find((a) => a && typeof a.key === 'string' && a.key && typeof a.name === 'string' && a.name) || null;
+      if (spec) break;
+    }
+    if (!spec || done()) return;
+    const key = spec.key;
+    await this.setTitle(s, spec.name);
+    const recs = ItemChats.records(this.context.globalState);
+    let why = '';
+    if (recs.get(key)) why = 'the item has a chat';
+    else if (spec.pr && typeof spec.pr === 'object' && typeof spec.pr.url === 'string' && await this.prChat(spec.pr)) why = 'the PR has the chat that made it';
+    else {
+      const c = ItemChats.claim(this.claimsDir(), key, { pid: process.pid, window: this.windowName() });
+      if (!c.file) why = 'another chat is being made for it';
+      else {
+        try { await this.keepRecord(key, () => recs.put(key, { session: s.agentSessionId, dir: s.workdir(), title: s.title, at: Date.now() })); }
+        finally { ItemChats.release(c.file); }
+        s.itemKey = key; s.tip = typeof spec.tooltip === 'string' ? spec.tooltip : '';
+      }
+    }
+    this.persist(); this.sendTabs();
+    this.trace(`item from reads ${key}: "${s.title}"${why ? `, the name only (${why})` : ', now its chat'}`);
+  }
+
+  /**
    * A tab's session went on in a copy, which has answered (note 205): every item whose chat was the original has the copy
    * as its chat, so it reopens there once the tab has closed. A record that can't be written is said in the output.
    */
@@ -4353,6 +4459,7 @@ class PerchView {
    * missing Haiku is said once.
    */
   async nameTopic(s, text) {
+    if (!topicsOn()) return;   // switched off: nothing asked, nothing said
     const answer = s.answerShown();
     if (!Topic.worthAsking(text, answer)) return;
     const reply = Topic.isReply(text);   // asked with the answer before it
@@ -4380,6 +4487,7 @@ class PerchView {
     const noHaiku = this.topicNoHaiku || (this.topicNoHaiku = new Set()), where = s.profile || '';
     const onHaiku = s.kind === 'claude' && !noHaiku.has(where);
     let ended = await go(s.kind === 'claude' && !onHaiku ? run.args(prompt, s.processModel()) : run.args(prompt));
+    if (!topicsOn()) return;   // switched off while it was out: its answer isn't taken, nor is it asked again
     const missing = onHaiku && !ended.ok ? Topic.modelMissing(ended.out + '\n' + ended.stderr) : '';
     if (missing) {   // its profile won't serve Haiku: the tab's own model, for this question and the profile's later ones
       if (!noHaiku.has(where)) {
@@ -6176,6 +6284,16 @@ class PerchView {
     return { enabled, ignore, commands, allowed };
   }
   /**
+   * The ask (note 123): an agent's command asks for values the copies kept from the agent. A modal names each value and
+   * shows the command whole; true only for Allow. An answer given after the command has stopped waiting allows nothing
+   * (the window's server sees to that: VS Code cannot close a modal).
+   */
+  async askSecretUse({ values, command }) {
+    const { message, detail } = secretAskText({ values, command });
+    const pick = await vscode.window.showWarningMessage(message, { modal: true, detail }, { title: 'Allow' }, { title: 'Deny', isCloseAffordance: true });
+    return !!pick && pick.title === 'Allow';
+  }
+  /**
    * Keep what Claude Code runs outside the tabs current (note 112): the program, its settings and the entries in
    * ~/.claude/settings.json. check.json holds the user's own values (the global setting, else the default), as it
    * serves every window and Claude Code run outside them all; each of this window's folders has a file of its own with
@@ -6801,6 +6919,10 @@ class PerchView {
     const fs = require('fs'), path = require('path');
     // beside the sessions, not among them: in the first group that is not theirs
     const beside = () => { const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isPerchTab)); return other ? other.viewColumn : vscode.ViewColumn.Beside; };
+    if (target === Topic.SETTING_TARGET) {   // the Rules tab's row for topics switched off: the setting, in VS Code's Settings
+      try { await vscode.commands.executeCommand('workbench.action.openSettings', Topic.SETTING); } catch (e) { this.trace(`the topic setting could not be opened: ${e.message}`); }
+      return;
+    }
     if (target === Topic.DEFAULT_RULE) {   // Agentic Works' own topic rule, from the Rules tab: read-only, the extension's document
       try { await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.parse(Topic.DEFAULT_RULE)), { viewColumn: beside() }); }
       catch (e) { vscode.window.showWarningMessage(`Perch: Agentic Works' topic rule could not be shown. ${e.message}`); }
@@ -6918,7 +7040,7 @@ class PerchView {
    */
   async setTopic(id) {
     const s = (id && this.get(id)) || this.active();
-    if (!s) return;
+    if (!s || !topicsOn()) return;   // switched off: not offered (package.json's menus), nor done when run anyway
     const now = s.topic || '';
     const typed = await vscode.window.showInputBox({ title: 'Topic', value: now, valueSelection: [0, now.length], prompt: 'A few words on what this tab is about, shown while it works. Haiku may name a new one when the conversation moves on; empty clears it.', validateInput: (v) => (String(v).trim().replace(/\s+/g, ' ').length > Topic.TYPED ? `Up to ${Topic.TYPED} characters.` : null) });
     if (typed === undefined || s.disposed) return;
@@ -6930,6 +7052,7 @@ class PerchView {
    * its answer predates what the user said.
    */
   putTopic(s, text) {
+    if (!topicsOn()) { this.sendTabs(); return; }   // switched off while its box was open: not kept, and the page shows none again
     const topic = Topic.typed(text);
     s.topicAsks++;   // an answer on its way, to a message before this, is not taken
     if (topic === s.topic) return;
@@ -7009,8 +7132,10 @@ class PerchView {
   /** The Rules tab's rows (explorer.listRules): the rules the topic of the tab in front is asked with, the one that wins first. */
   rulesNow() {
     const s = this.usedLast();
-    try { return require('./explorer').listRules({ tab: s ? { id: s.id, title: s.title } : null, companyFile: companyFile() }); } catch (_) { return []; }
+    try { return require('./explorer').listRules({ off: !topicsOn(), tab: s ? { id: s.id, title: s.title } : null, companyFile: companyFile() }); } catch (_) { return []; }
   }
+  /** Topics switched on or off (agents.topic.enabled): at once in open tabs, their pages and the Rules tab told again. */
+  topicChanged() { this.sendTabs(); this.sendRules(); }
   /** The Rules tab told again: another tab is in front, or one closed, or a rule was saved, changed or dropped. */
   sendRules() {
     if (this.sidebar.view && this.sidebar.ready) this.sidebar.view.webview.postMessage({ type: 'rules', rules: this.rulesNow() });
@@ -7418,12 +7543,29 @@ function activate(context) {
     vscode.commands.registerCommand('perch.removeSecretExceptions', () => perch.removeSecretExceptions()),
     vscode.commands.registerCommand('perch.secretCheck.offForFolder', () => perch.secretFolder(false)),
     vscode.commands.registerCommand('perch.secretCheck.onForFolder', () => perch.secretFolder(true)),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); }),
     ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => { perch.searchChanged(); perch.secretChanged(); })] : []),   // a folder added or removed: the search covers it, or not, from each tab's next process; a tab's secret check may now be its folder's
     { dispose: () => perch.dispose() },
   );
   perch.start();
   perch.secretFiles();
+  // the values the other parts' copies hide (note 123): held in this window's memory and served on its socket, to the
+  // output check and to aw-secret (its shim in global storage), offered to the parts as secretValues. Standalone Perch
+  // has no parts writing copies, so it runs none of it
+  if (context.services) {
+    const exceptions = () => { const { ignore, allowed } = perch.secretConfig(); return { ignore, allowed }; };
+    const values = startSecretValues({
+      globalStorage: context.globalStorageUri && context.globalStorageUri.fsPath,   // none: no shim (startSecretValues)
+      extensionPath: context.extensionPath || require('path').join(__dirname, '..'),
+      execPath: process.execPath,
+      exceptions,
+      ask: (q) => perch.askSecretUse(q),
+    });
+    values.ready.catch((e) => perch.trace(`secret values: ${(e && e.message) || e}`));
+    secretValues = values;
+    context.subscriptions.push({ dispose: () => values.dispose() });
+    context.subscriptions.push(context.services.offer('secretValues', values.service));
+  }
   perch.syncGatewayContext();
   perch.syncConnectionsContext();   // perch.connectionsPage from the start: Agentic Works registers its command before its parts start
   perch.syncSessionContext();   // perch.sessionOpen from the start: the tabs restored count   // perch.gateway and perch.gatewayReady from the start: the walkthrough's gateway step is done when a gateway already is
@@ -7442,6 +7584,7 @@ function activate(context) {
 }
 
 let current = null;   // the PerchView of this activation, which confirmStop looks at
+let secretValues = null;   // this activation's secret values (note 123), with its server, under Agentic Works
 
 /**
  * Asked by a host that switches Perch off while the window stays open (Agentic Works), just before it does: while any tab's
@@ -7461,7 +7604,8 @@ async function confirmStop() {
 // in the same process (Agentic Works switching Perch on again) starts as after a reload.
 function deactivate() {
   if (current) { current.unpublishOpen(); current.releaseClaims(); }
-  current = null;
+  if (secretValues) secretValues.dispose();   // the server closed, the values let go (also done with the subscriptions)
+  current = null; secretValues = null;
   lastFile = null; front = null; frontFile = null; frontLabel = null; shownFile = null;
 }
 

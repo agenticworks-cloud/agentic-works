@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { copyTime } = require('./time');
 const { timeLine, timeLineOf, withTime } = require('./frontTime');
+const { hideCopy, hideText, holderFor } = require('./secretHide');
 
 const HISTORY_CAP = 300;
 const SHORT_ID_LEN = 6;
@@ -23,7 +24,8 @@ function safe(name) {
   const s = String(name || '').replace(/\p{Cf}/gu, '').replace(/[/\\\u0000-\u001f\u007f]/g, '_').replace(/^\.+/, '_');
   return Array.from(s).slice(0, NAME_MAX).join('');
 }
-const fileName = (thread) => path.join('threads', `${safe(thread.subject)} ${shortId(thread.conversationId)}.email`);
+/** The copy's file name; `hide` (default none) is passed the subject, so a secret in it stays out of the name. */
+const fileName = (thread, hide = (t) => t) => path.join('threads', `${safe(hide(String(thread.subject || '')))} ${shortId(thread.conversationId)}.email`);
 
 const oneLine = (x) => String(x == null ? '' : x).replace(/[\r\n\u2028\u2029]+/g, ' ');
 const nameOf = (r) => (r && r.emailAddress && (r.emailAddress.name || r.emailAddress.address)) || '';
@@ -35,32 +37,39 @@ const personOf = (r) => {
 };
 const listOf = (list) => (Array.isArray(list) ? list : []).map(personOf).filter(Boolean);
 
-function block(m) {
-  const lines = [`## ${oneLine(nameOf(m.from) || 'Unknown')}, ${copyTime(m.receivedDateTime || m.sentDateTime)}${m.folder === 'deleted' || m.folder === 'junk' ? ` (${m.folder})` : ''}`, `id: ${oneLine(m.id)}`];
+function block(m, hide = (t) => t) {
+  const from = oneLine(nameOf(m.from) || 'Unknown'); const when = copyTime(m.receivedDateTime || m.sentDateTime);
+  const lines = [`## ${from}, ${when}${m.folder === 'deleted' || m.folder === 'junk' ? ` (${m.folder})` : ''}`, `id: ${oneLine(m.id)}`];
   const to = listOf(m.toRecipients); const cc = listOf(m.ccRecipients);
   if (to.length) lines.push(`To: ${to.join(', ')}`);
   if (cc.length) lines.push(`CC: ${cc.join(', ')}`);
-  const text = String((m.uniqueBody && m.uniqueBody.content) || '').replace(/\r\n?/g, '\n').trim();
+  const text = hide(String((m.uniqueBody && m.uniqueBody.content) || '').replace(/\r\n?/g, '\n'), { from, time: when }).trim();
   // the text is indented under its header, so a message can't pass for a header or for another sender's message
   if (text) lines.push('', ...text.split('\n').map((l) => (l ? '  ' + l : l)));
   return lines.join('\n');
 }
 
 /** The thread as text: `{ conversationId, subject, messages }`, messages oldest first. */
-function formatThread(thread) {
+function formatThread(thread, hide = (t) => t) {
   const messages = (thread.messages || []).slice(-HISTORY_CAP);
   const people = [];
   for (const m of thread.messages || []) {
     for (const p of [personOf(m.from), ...listOf(m.toRecipients), ...listOf(m.ccRecipients)]) if (p && !people.includes(p)) people.push(p);
   }
-  const head = [`# Email thread: ${oneLine(thread.subject)}`, `# conversation id: ${oneLine(thread.conversationId)}`, `# people: ${people.join(', ')}`];
-  return head.join('\n') + '\n' + (messages.length ? '\n' + messages.map(block).join('\n\n') + '\n' : '');
+  const head = [`# Email thread: ${oneLine(hide(String(thread.subject == null ? '' : thread.subject)))}`, `# conversation id: ${oneLine(thread.conversationId)}`, `# people: ${people.join(', ')}`];
+  return head.join('\n') + '\n' + (messages.length ? '\n' + messages.map((m) => block(m, hide)).join('\n\n') + '\n' : '');
 }
 
 /** @param enabled() whether files are written at all (setting email.agentFiles)
- *  @param now() the time for current.email's time line (when its thread was brought to the front) */
-function createCopies({ dir, enabled = () => true, now = Date.now }) {
-  const entries = new Map();   // conversation id -> path
+ *  @param now() the time for current.email's time line (when its thread was brought to the front)
+ *  @param holder secretHide's holderFor(): what is hidden, and what the copies hold (none: the short placeholder)
+ *  @param open copiesOpen's list of the copies this window shows (none: this window is the only one)
+ *  @param log told what the list could not do */
+function createCopies({ dir, enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {} }) {
+  const entries = new Map();   // conversation id -> { path, key }
+  const trace = (fn) => { try { return fn(); } catch (e) { log(e); return undefined; } };
+  // whether no other window shows the file any more; a list that can't be read or written counts as another window's
+  const lastToClose = (file) => (open ? trace(() => open.closed(file)) === true : true);
   let current = null;
   const currentFile = path.join(dir, CURRENT);
 
@@ -76,14 +85,20 @@ function createCopies({ dir, enabled = () => true, now = Date.now }) {
   /** Writes the thread's file and returns its path; null while copies are off. */
   function write(thread) {
     if (!enabled()) return null;
-    const desired = path.join(dir, fileName(thread));
-    const was = entries.get(thread.conversationId);
-    if (was && was !== desired) {   // the subject changed: the file takes its new name
-      if (fs.existsSync(was)) { ensureDir(path.dirname(desired)); fs.renameSync(was, desired); }
-      if (current === was) current = desired;
+    const hiding = holder.hiding();
+    const desired = path.join(dir, fileName(thread, (t) => hideText(t, { exceptions: hiding.exceptions })));
+    let e = entries.get(thread.conversationId);
+    if (e && e.path !== desired) {   // the subject changed: the file takes its new name, and the old one goes when no other window shows it
+      if (lastToClose(e.path)) drop(e.path);
+      if (current === e.path) current = desired;
+      e = null;
     }
-    entries.set(thread.conversationId, desired);
-    atomic(desired, formatThread(thread));
+    const fresh = !e;
+    if (!e) { e = { path: desired, key: 'email:' + thread.conversationId }; entries.set(thread.conversationId, e); }
+    const { text, held } = hideCopy((hide) => formatThread(thread, hide), hiding);
+    atomic(desired, text);
+    holder.hold(e.key, hideText(oneLine(thread.subject), hiding), held);
+    if (fresh && open) trace(() => open.opened(desired));
     if (current === desired) {
       // current.email is rewritten only while it still shows this thread (another window may have taken it since), and
       // keeps the time line it has: the thread was brought to the front then, not now
@@ -103,14 +118,24 @@ function createCopies({ dir, enabled = () => true, now = Date.now }) {
       current = file;
       atomic(currentFile, withTime(fs.readFileSync(file, 'utf8'), timeLine(now())));
     },
-    pathFor(conversationId) { const p = enabled() && entries.get(conversationId); return p || null; },
+    /** This tab is closed: its values are released, and the copy goes unless another window's tab shows it. */
+    closed(conversationId) {
+      const e = entries.get(conversationId);
+      if (!e) return;
+      entries.delete(conversationId);
+      holder.release(e.key);
+      if (lastToClose(e.path)) drop(e.path);
+    },
+    pathFor(conversationId) { const e = enabled() && entries.get(conversationId); return e ? e.path : null; },
     /** Deletes every copy, this window's and those of earlier sessions or other windows, and current.email. */
     clearAll() {
-      for (const p of entries.values()) drop(p);
+      for (const e of entries.values()) drop(e.path);
       let names = []; try { names = fs.readdirSync(path.join(dir, 'threads')); } catch (_) { /* none */ }
       for (const n of names) if (n.endsWith('.email')) drop(path.join(dir, 'threads', n));
       drop(currentFile);
       entries.clear(); current = null;
+      holder.releaseAll();
+      if (open) trace(() => open.dispose());
     },
   };
 }

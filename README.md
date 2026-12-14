@@ -112,6 +112,12 @@ tools appears only when the company file lists at least one `mcpServers` entry. 
 the others closed with their tick, and a step once done stays done. VS Code's own walkthrough is still there as a
 fallback, on the Welcome page.
 
+Until every step shown has been done or dismissed with Not Now, each start opens the page again. Once they all have,
+the walkthrough is finished on that machine, for good: it is recorded in `~/.config/agentic-works/get-started-finished`,
+and no start opens the page by itself again, in any app or profile there. A sign-in or key that stops working later
+shows on the Connections page. Delete the file and the page comes back at each start until every step shown is done
+or dismissed again.
+
 While the page is open, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, Connect
 Claude and Talk show Perch, Teams and Jira their own. Not Now doesn't, nor does a step done before the page opened.
 When the last step is done the side bar shows Repos. The page keeps the keyboard.
@@ -379,3 +385,8 @@ window shares, with a mentions-only switch in the view's menu. Built on works7 a
 the Jira part's Jira | Confluence switch for the mentions of you anywhere on the site, the tickets newly assigned to
 you, and others' comments on your tickets and pages, which the Jira icon's badge counts, kept in a folder every window
 shares. Built on works7 and included in 1.1.41.
+
+[docs/notes/123-secrets-in-copies.md](docs/notes/123-secrets-in-copies.md): Secrets in the copies: what the secret
+check's rules find is hidden in the copies agents read and in what the sidebars keep, a copy is deleted with the last
+tab showing its item, and an agent uses a hidden value by its handle, fetched with `aw-secret` in its own command once
+you allow that command. Built on works4, merged locally into main in `49d0731e` and included in 1.1.42.

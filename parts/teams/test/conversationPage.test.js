@@ -697,6 +697,78 @@ test('a message\'s Ask: the host\'s word goes under the message, as text, not as
   assert.ok(/\.msg \.notice\s*\{[^}]*--vscode-descriptionForeground/.test(CSS), 'in the quiet color, as "Link copied" is');
 });
 
+// A finger can't hover (note 101, Buttons a finger can reach): a tap on a message shows its hover bar (its reactions, Ask
+// and ⋯) as a hover does, until a tap elsewhere. jsdom has no PointerEvent: a pointerup with its pointerType set on it
+// stands in for one.
+function pointer(p, node, type, pointerType, x = 20, y = 20) {
+  const e = new p.w.MouseEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y });
+  Object.defineProperty(e, 'pointerType', { value: pointerType });
+  node.dispatchEvent(e);
+}
+function tap(p, node, pointerType = 'touch') {
+  pointer(p, node, 'pointerdown', pointerType);
+  pointer(p, node, 'pointerup', pointerType);
+}
+const tappedOnes = (p) => [...p.d.querySelectorAll('.msg')].map((x) => x.classList.contains('tapped'));
+
+test('a tap on a message shows its hover bar until a tap elsewhere; a redraw keeps it', () => {
+  const p = page(); p.send(Object.assign({}, INIT, { chat: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('1'), m('2'), m('3')] });
+  tap(p, p.d.querySelectorAll('.msg')[1].querySelector('.body'));
+  assert.deepStrictEqual(tappedOnes(p), [false, true, false], 'the message tapped, anywhere in it');
+  tap(p, p.d.querySelectorAll('.msg')[0].querySelector('.meta'));
+  assert.deepStrictEqual(tappedOnes(p), [true, false, false], 'another: that one only');
+  p.send({ type: 'messages', messages: [m('1', { reactions: [{ emoji: '👍', count: 1, who: 'You', mine: true }] })] });
+  assert.deepStrictEqual(tappedOnes(p), [true, false, false], 'redrawn with the host\'s answer: still that one');
+  tap(p, p.d.querySelector('.composer'));
+  assert.deepStrictEqual(tappedOnes(p), [false, false, false], 'a tap elsewhere: none');
+  tap(p, p.d.querySelectorAll('.msg')[2], 'pen');
+  assert.deepStrictEqual(tappedOnes(p), [false, false, true], "a pen's tap too");
+  const box = p.d.querySelectorAll('.msg')[2];
+  tap(p, askOf(box));
+  askOf(box).click();
+  assert.deepStrictEqual([tappedOnes(p), p.posted.filter((x) => x.type === 'askMessage')], [[false, false, true], [{ type: 'askMessage', id: '3' }]], 'its Ask, tapped then');
+  assert.ok(/\.msg\.tapped > \.react-bar[^{]*\{[^}]*display:\s*flex/.test(CSS), 'shown as on hover');
+});
+
+test('a mouse\'s click marks no message, its hover shows the bar; a click off the tapped one unmarks it', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1'), m('2')] });
+  const [a, b] = p.d.querySelectorAll('.msg');
+  tap(p, a, 'mouse');
+  assert.deepStrictEqual(tappedOnes(p), [false, false], 'a click: nothing marked');
+  tap(p, a);
+  tap(p, a.querySelector('.body'), 'mouse');
+  assert.deepStrictEqual(tappedOnes(p), [true, false], 'a click on the tapped message: it stays');
+  tap(p, b, 'mouse');
+  assert.deepStrictEqual(tappedOnes(p), [false, false], 'a click off it: unmarked, and nothing else marked');
+});
+
+test('a finger dragged across a message, when nothing scrolls, is no tap: it marks nothing and unmarks nothing', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1'), m('2')] });
+  const [a, b] = p.d.querySelectorAll('.msg');
+  pointer(p, b, 'pointerdown', 'touch', 20, 200); pointer(p, b, 'pointerup', 'touch', 20, 40);
+  assert.deepStrictEqual(tappedOnes(p), [false, false], 'dragged on a message: not marked');
+  tap(p, a);
+  pointer(p, b, 'pointerdown', 'touch', 20, 200); pointer(p, b, 'pointerup', 'touch', 24, 195);
+  assert.deepStrictEqual(tappedOnes(p), [false, true], 'a tap that moved a few pixels is still a tap');
+  const ta = p.d.querySelector('.composer textarea');
+  pointer(p, ta, 'pointerdown', 'touch', 20, 400); pointer(p, ta, 'pointerup', 'touch', 20, 300);
+  assert.deepStrictEqual(tappedOnes(p), [false, true], 'dragged elsewhere: still marked');
+});
+
+test('in a channel, a tapped reply is its own: its post isn\'t tapped with it, and a redrawn card keeps it', () => {
+  const c = page(); c.send(Object.assign({}, CINIT, { chat: true }));
+  c.send({ type: 'messages', reset: true, messages: [m('p1', { replies: [m('r1'), m('r2')] }), m('p2')] });
+  tap(c, c.d.querySelector('.card .replies .msg').querySelector('.body'));
+  assert.deepStrictEqual(tappedOnes(c), [false, true, false, false], 'the reply, not its post');
+  c.send({ type: 'messages', messages: [m('p1', { replies: [m('r1', { reactions: [{ emoji: '👍', count: 1, who: 'You', mine: true }] }), m('r2')] })] });
+  assert.deepStrictEqual(tappedOnes(c), [false, true, false, false], 'the card drawn again: still that reply');
+  tap(c, c.d.querySelector('.card > .reply textarea'));
+  assert.deepStrictEqual(tappedOnes(c), [false, false, false, false], "the post's reply box is elsewhere");
+});
+
 // ---- images and files (design 101, "Images and files")
 /** A page with a fake IntersectionObserver: io.show(node) scrolls a watched node into view. */
 function pageWithIO() {

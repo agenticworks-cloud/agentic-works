@@ -299,3 +299,132 @@ test('dropCurrent deletes the copy, never throws, and a later setCurrent writes 
   m.setCurrent(p);
   assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });
+
+// ---- secrets hidden in the copies (note 123)
+const { notice } = require('../src/secretHide');
+const j = (...p) => p.join('');
+const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
+const PHH = (rule, h) => '[secret ' + 'hidden: ' + rule + (h ? ', handle ' + h : '') + ']';
+const SHIM = '/s/aw-secret';
+function fakeHolder(over) {
+  const calls = [];
+  return Object.assign({ calls,
+    hiding: () => ({ exceptions: { ignore: [], allowed: [] }, handleOf: () => 'k7q2xm', shim: SHIM }),
+    hold: (key, item, held) => calls.push(['hold', key, item, held]),
+    release(key) { calls.push(['release', key]); },
+    releaseAll() { calls.push(['releaseAll']); } }, over);
+}
+function fakeOpen(closedAnswer) {
+  const calls = [];
+  return { calls, opened: (f) => calls.push(['opened', f]), closed: (f) => { calls.push(['closed', f]); return closedAnswer; }, sweep: () => [], dispose: () => calls.push(['dispose']) };
+}
+const keyed = (...ts) => ts.map((t, i) => msg(String(i + 1), 'Jordan Lee', local(2026, 11, 17, 14, 19 + i), '<p>' + t + '</p>'));
+
+test('a copy hides a key, holds it, and has the notice after its header', () => {
+  const dir = mk(); const holder = fakeHolder(); const open = fakeOpen(true);
+  const m = createMirror({ dir, holder, open });
+  const p = m.write(CHAT, keyed('the key is ' + K + ' ok'));
+  const text = fs.readFileSync(p, 'utf8'); const lines = text.split('\n');
+  assert.ok(!text.includes(K));
+  assert.ok(text.includes('the key is ' + PHH('AWS access key', 'k7q2xm') + ' ok'));
+  assert.deepStrictEqual(lines.slice(5, 5 + notice({ shim: SHIM }).length), notice({ shim: SHIM }));
+  const hold = holder.calls.find((c) => c[0] === 'hold');
+  assert.strictEqual(hold[1], 'teams:chat:' + CHAT.id);
+  assert.strictEqual(hold[2], CHAT.name);
+  assert.deepStrictEqual(hold[3].map((x) => [x.handle, x.value, x.rule, x.where]), [['k7q2xm', K, 'AWS access key', { from: 'Jordan Lee', time: '2026-11-17 14:19' }]]);
+  assert.deepStrictEqual(open.calls[0], ['opened', p]);
+});
+
+test('a channel is held under its channel key', () => {
+  const dir = mk(); const holder = fakeHolder();
+  const m = createMirror({ dir, holder });
+  const p = m.write(CHANNEL, [Object.assign(msg('1', 'Ann', local(2026, 11, 18, 9, 0), 'x'), { replies: [msg('2', 'Bob', local(2026, 11, 18, 9, 5), K)] })]);
+  assert.ok(!fs.readFileSync(p, 'utf8').includes(K));
+  assert.strictEqual(holder.calls.find((c) => c[0] === 'hold')[1], 'teams:channel:T/' + CHANNEL.id);
+});
+
+test('a copy with nothing hidden has no notice', () => {
+  const dir = mk(); const holder = fakeHolder();
+  const m = createMirror({ dir, holder });
+  const p = m.write(CHAT, keyed('nothing here'));
+  assert.ok(!fs.readFileSync(p, 'utf8').includes('were kept out of this copy'));
+  assert.deepStrictEqual(holder.calls.find((c) => c[0] === 'hold').slice(3), [[]]);
+});
+
+test('the file name is made from the hidden chat name, in the short form', () => {
+  const dir = mk(); const m = createMirror({ dir, holder: fakeHolder() });
+  const conv = Object.assign({}, CHAT, { name: 'Keys ' + K });
+  const p = m.write(conv, []);
+  assert.ok(!p.includes(K));
+  assert.ok(path.basename(p).startsWith('Keys ' + PHH('AWS access key') + ' '));
+  assert.ok(fs.readFileSync(p, 'utf8').startsWith('# Teams chat: Keys ' + PHH('AWS access key', 'k7q2xm') + '\n'));
+});
+
+test('a value quoted in a reply is hidden there too', () => {
+  const dir = mk(); const m = createMirror({ dir, holder: fakeHolder() });
+  const quoted = { id: '1', contentType: 'messageReference', content: JSON.stringify({ messageId: '1', messagePreview: 'use ' + K,
+    messageSender: { application: null, device: null, user: { id: 'u-j', displayName: 'Jordan Lee' } } }) };
+  const p = m.write(CHAT, [msg('2', 'Sean Ahn', local(2026, 11, 17, 14, 32), '<attachment id="1"></attachment><p>thanks</p>', { attachments: [quoted], subject: 'Re ' + K })]);
+  const text = fs.readFileSync(p, 'utf8');
+  assert.ok(!text.includes(K));
+  assert.strictEqual(text.split(PHH('AWS access key', 'k7q2xm')).length - 1, 2);
+});
+
+test('a value hidden in one message is hidden in the next, as a whole', () => {
+  const dir = mk(); const m = createMirror({ dir, holder: fakeHolder() });
+  const p = m.write(CHAT, keyed('first ' + K, 'again ' + K + '.'));
+  assert.ok(!fs.readFileSync(p, 'utf8').includes(K));
+});
+
+test('(Review Focus 5) with no service, the short placeholder and the two-line notice', () => {
+  const { holderFor } = require('../src/secretHide');
+  const dir = mk(); const m = createMirror({ dir, holder: holderFor(undefined) });
+  const p = m.write(CHAT, keyed(K));
+  const text = fs.readFileSync(p, 'utf8');
+  assert.ok(text.includes(PHH('AWS access key')) && !text.includes('handle'.concat(' k')));
+  assert.deepStrictEqual(text.split('\n').slice(5, 7), notice({}));
+});
+
+test('(Review Focus 1) closing a chat another window shows keeps its copy', () => {
+  const dir = mk(); const holder = fakeHolder(); const open = fakeOpen(false);
+  const m = createMirror({ dir, holder, open });
+  const p = m.write(CHAT, keyed(K));
+  m.closed(CHAT.id);
+  assert.ok(fs.existsSync(p));
+  assert.deepStrictEqual(holder.calls.filter((c) => c[0] === 'release'), [['release', 'teams:chat:' + CHAT.id]]);
+  assert.deepStrictEqual(open.calls.filter((c) => c[0] === 'closed'), [['closed', p]]);
+});
+
+test('closing the last tab deletes the copy; current.teams stays', () => {
+  const dir = mk(); const holder = fakeHolder(); const open = fakeOpen(true);
+  const m = createMirror({ dir, holder, open });
+  const p = m.write(CHAT, keyed(K)); m.setCurrent(p);
+  m.closed(CHAT.id);
+  assert.ok(!fs.existsSync(p));
+  assert.ok(fs.existsSync(path.join(dir, 'current.teams')));
+  assert.ok(!fs.readFileSync(path.join(dir, 'current.teams'), 'utf8').includes(K));
+});
+
+test('closing with no open list deletes the copy; a throwing list does not escape', () => {
+  const dir = mk(); const m = createMirror({ dir });
+  const p = m.write(CHAT, []);
+  m.closed(CHAT.id);
+  assert.ok(!fs.existsSync(p));
+  const traced = [];
+  const bad = { opened() { throw new Error('no'); }, closed() { throw new Error('no'); }, dispose() { throw new Error('no'); } };
+  const m2 = createMirror({ dir, open: bad, log: (e) => traced.push(e.message) });
+  const q = m2.write(CHAT, []);
+  assert.doesNotThrow(() => m2.closed(CHAT.id));
+  assert.doesNotThrow(() => m2.clearAll());
+  assert.ok(!fs.existsSync(q));
+  assert.ok(traced.length >= 3);
+});
+
+test('clearAll releases every key and disposes the open list', () => {
+  const dir = mk(); const holder = fakeHolder(); const open = fakeOpen(true);
+  const m = createMirror({ dir, holder, open });
+  m.write(CHAT, []);
+  m.clearAll();
+  assert.ok(holder.calls.some((c) => c[0] === 'releaseAll'));
+  assert.ok(open.calls.some((c) => c[0] === 'dispose'));
+});

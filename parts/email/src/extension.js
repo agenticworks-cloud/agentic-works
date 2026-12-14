@@ -3,6 +3,7 @@
 // Teams' sign-in keeps while Email is on, and, while the view is ready, a check every two minutes whose result the
 // sidebar shows, his folders and a search, read while the view is on screen, and a tab for each thread he opens, a reply
 // box under it, and the plain-text copies of the open threads that agents read.
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vscode = require('vscode');
@@ -20,6 +21,8 @@ const { EmailSidebar } = require('./sidebar');
 const { Threads, VIEW_TYPE, isHttps } = require('./thread');
 const { createSavedTabs } = require('./savedTabs');
 const { createCopies } = require('./copies');
+const { hideText, holderFor } = require('./secretHide');
+const { createCopiesOpen, clearOnce } = require('./copiesOpen');
 const { createFrontSignal } = require('./front');
 
 const CHECK_EVERY_MS = 120000;
@@ -62,7 +65,14 @@ function activate(context, deps = {}) {
   let switchingOff = false;
   let disposed = false;   // Email stopped: an answer that comes later starts nothing again
   const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
-  const copies = createCopies({ dir: path.join(cacheDir, 'email'), enabled: agentFiles, now });
+  // What the secret rules find is hidden in the copies agents read and in what the list keeps (note 123). The service is
+  // the Agents part's; a context without services (a test of its own) hides with the short placeholder.
+  const secretUse = context.services ? context.services.use('secretValues') : undefined;
+  if (secretUse) subs.push(secretUse);
+  const holder = holderFor(secretUse);
+  const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
+  const copiesOpen = createCopiesOpen({ part: 'email', dir: deps.copiesOpenDir || (deps.cacheDir ? path.join(deps.cacheDir, 'copies-open') : undefined) });
+  const copies = createCopies({ dir: path.join(cacheDir, 'email'), enabled: agentFiles, now, holder, open: copiesOpen, log });
   // the thread tabs' reads and the folders' go one at a time, in the order asked; the checks never wait on them
   const serial = createSerial();
   const photosDir = path.join(cacheDir, 'email', 'photos');   // also a resource root of the thread tabs
@@ -75,9 +85,16 @@ function activate(context, deps = {}) {
   });
   const threads = new Threads({
     faces, photosDir, copies, frontChanged: createFrontSignal(vscode), serial,
-    extensionUri: context.extensionUri, now, saved, log, signIn: () => signIn, store: () => store, chatEveryMs: deps.chatEveryMs, onCleared: () => refresh(),
+    extensionUri: context.extensionUri, now, saved, log, hide: hideShort, signIn: () => signIn, store: () => store, chatEveryMs: deps.chatEveryMs, onCleared: () => refresh(),
     account: () => accountIn(path.join(configDir, 'email')),   // read from the folder: no sign-in is needed to know it
   });
+  // Copies written before they were hidden go, once, and the open tabs write theirs again; then the copies no window
+  // shows any more (a window that died with tabs open), before any tab loads
+  if (clearOnce(path.join(cacheDir, 'email'), () => { try { copies.clearAll(); } catch (e) { log(e); throw e; } })) threads.recopy();
+  try {
+    let names = []; try { names = fs.readdirSync(path.join(cacheDir, 'email', 'threads')); } catch (_) { /* none */ }
+    copiesOpen.sweep(names.filter((n) => n.endsWith('.email')).map((n) => path.join(cacheDir, 'email', 'threads', n)));
+  } catch (e) { log(e); }
 
   // His folders, and the search: read again in rounds (after each check that works while the view is on screen, and as
   // it comes on screen) and when he picks one. A read of an earlier sign-in shows nothing: the model compares `sign()`
@@ -234,7 +251,7 @@ function activate(context, deps = {}) {
     if (node.error === 'read') return { ...none, note: { text: kind === 'search' ? "Couldn't search." : NOTE_READ, retry: true } };
     if (node.error === 'words') return { ...none, note: { text: "Microsoft couldn't search for those words.", retry: false } };
     if (node.rows == null) return none;
-    const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now() }));
+    const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now(), hide: hideShort }));
     if (!rows.length && node.done) return { ...none, note: { text: kind === 'search' ? 'No emails found.' : 'Nothing here.', retry: false } };
     return { rows, more: !node.done, note: node.error === 'more' ? { text: "Couldn't read more.", retry: true } : null };
   }
@@ -292,6 +309,15 @@ function activate(context, deps = {}) {
   function ensureStore() {
     if (store) return store;
     store = createStore({ dir: path.join(configDir, 'email'), now, watch: deps.watch });
+    // the records written before their subjects and previews were hidden are rewritten, once, before any row is drawn
+    clearOnce(path.join(configDir, 'email'), () => {
+      try {
+        store.rewriteAll((r) => Object.assign({}, r, {
+          subject: typeof r.subject === 'string' ? hideShort(r.subject) : r.subject,
+          preview: typeof r.preview === 'string' ? hideShort(r.preview) : r.preview,
+        }));
+      } catch (e) { log(e); throw e; }
+    });
     // a reply's outcome, a clear: the tabs show it. Another window's Sign Out or account: this one's are gone too, and
     // its sign-in begins again once the folder names it again
     storeListener = store.onDidChange(() => { accountLeft(); accountBack(); refresh(); threads.recount(); });
@@ -394,7 +420,7 @@ function activate(context, deps = {}) {
       let asked = null;
       const mail = Object.assign({}, graphMail, { me: () => asked || (asked = graphMail.me().catch((e) => { asked = null; throw e; })) });
       // the check writes only while this sign-in is the current one and the folder's records are still its account's
-      checker = createChecker({ mail, store: s, now, log, alive: () => mine === epoch && s.accountId() === id });
+      checker = createChecker({ mail, store: s, now, log, hide: hideShort, alive: () => mine === epoch && s.accountId() === id });
       signIn = { mail, addresses: mail.me };
       // his own photo is /me's: the first of his addresses is his mail address
       mail.me().then((own) => { if (mine === epoch && own[0]) faces.setMe(own[0]); }).catch(() => { /* asked again with the next ask */ });
@@ -590,6 +616,7 @@ function activate(context, deps = {}) {
       if (store) store.dispose();
       store = null; storeListener = null; checker = null;
       threads.dispose();
+      holder.dispose();
       for (const d of subs.splice(0)) d.dispose();
     },
   };

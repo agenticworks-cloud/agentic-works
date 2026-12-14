@@ -80,16 +80,19 @@ function createPageFiles({ dir = DEFAULT_DIR, fs = require('fs') } = {}) {
  * size; then its message, put back together as the headline, a blank line and the rest; and the files the page lists,
  * with how many more GitHub has.
  */
-function commitText({ repo, branch, commit, pr }) {
+function commitText({ repo, branch, commit, pr, hide = (unit) => unit }) {
   const c = commit || {};
+  // what people wrote goes through `hide` as written, before oneLine() puts it on one line (note 123)
+  const where = { from: String(c.login || c.name || 'unknown'), time: iso(c.at) };
+  const hid = (x) => (typeof x === 'string' && x ? hide(x, where) : x);
   const sha = oneLine(c.sha);
   const files = objects(c.files);
   const total = Math.max(count(c.filesTotal), files.length);
   const left = total - files.length;
   const at = iso(c.at);
-  const message = [c.headline, c.rest].filter((s) => typeof s === 'string' && s).join('\n\n');
+  const message = hid([c.headline, c.rest].filter((s) => typeof s === 'string' && s).join('\n\n'));
   return `${[
-    `# Commit ${sha.slice(0, 7)} in ${repo}: ${oneLine(c.headline)}`, '',
+    `# Commit ${sha.slice(0, 7)} in ${repo}: ${oneLine(hid(c.headline))}`, '',
     `- Address: https://github.com/${repo}/commit/${sha}`,
     `- Hash: ${sha}`,
     ...(branch ? [`- Branch: ${oneLine(branch)}`] : []),
@@ -111,11 +114,16 @@ function commitText({ repo, branch, commit, pr }) {
  * the PRs panel's line, its checks, who asked for changes and who approved, and how many earlier comments are on
  * GitHub alone; then the description, and a section for each comment and review, with its comments on lines.
  */
-function pullText({ repo, page }) {
+function pullText({ repo, page, hide = (unit) => unit }) {
   const p = page || {};
+  // what people wrote goes through `hide` as written, before esc() and oneLine() (note 123); each unit with its author and
+  // time. A body is HTML: it goes through hide.html, which reads it as the page shows it
+  const through = (fn) => (from, at) => (x) => (typeof x === 'string' && x ? fn(x, { from: String(from || 'ghost'), time: iso(at) }) : x);
+  const hidBy = through(hide), htmlBy = through(typeof hide.html === 'function' ? hide.html : hide);
+  const hidP = hidBy(p.author, p.createdAt);
   const state = p.state === 'MERGED' ? 'Merged' : p.state === 'CLOSED' ? 'Closed' : p.isDraft ? 'Draft' : 'Open';
   const commits = count(p.commits && p.commits.total);
-  const heads = (Array.isArray(p.commits && p.commits.headlines) ? p.commits.headlines : []).slice(0, 3).map(esc);
+  const heads = (Array.isArray(p.commits && p.commits.headlines) ? p.commits.headlines : []).slice(0, 3).map((h) => esc(hidP(h)));
   const more = commits - heads.length;
   const opened = iso(p.createdAt);
   const updated = iso(p.updatedAt);
@@ -140,7 +148,7 @@ function pullText({ repo, page }) {
   if (asked.length) reviews.push(`changes requested by ${names(asked)}`);
   if (approved.length) reviews.push(`${names(approved)} approved`);
   const out = [
-    `# PR #${esc(p.number)} in ${repo}: ${esc(p.title)}`, '',
+    `# PR #${esc(p.number)} in ${repo}: ${esc(hidP(p.title))}`, '',
     `- Address: https://github.com/${repo}/pull/${esc(p.number)}`,
     `- State: ${state}`,
     `- By: ${esc(p.author || 'ghost')}, into ${esc(p.base)} from ${esc(p.head)}`,
@@ -154,18 +162,45 @@ function pullText({ repo, page }) {
     ...(reviews.length ? [`- Reviews: ${reviews.join(' · ')}`] : []),
     // the timeline below is cut: the page says so, and so does the file
     ...(count(p.earlier) ? [`- Earlier comments: ${count(p.earlier)} on GitHub, not in this file`] : []),
-    '', '## Description', '', html(p.bodyHtml) || '(none)',
+    '', '## Description', '', html(htmlBy(p.author, p.createdAt)(p.bodyHtml)) || '(none)',
   ];
   for (const it of objects(p.timeline)) {
     const did = it.kind === 'comment' ? 'commented' : DID[it.state] || 'reviewed';
     out.push('', `## ${esc(it.login || 'ghost')} ${did} ${iso(it.at)}`.trimEnd());
-    if (html(it.bodyHtml)) out.push('', it.bodyHtml);
+    if (html(it.bodyHtml)) out.push('', htmlBy(it.login, it.at)(it.bodyHtml));
     for (const l of objects(it.lines)) {
       out.push('', `### ${esc(l.path)}${l.line != null ? ` line ${esc(l.line)}` : ''}`);
-      if (html(l.bodyHtml)) out.push('', l.bodyHtml);
+      if (html(l.bodyHtml)) out.push('', htmlBy(l.login || it.login, l.at || it.at)(l.bodyHtml));
     }
   }
   return `${out.join('\n')}\n`;
 }
 
-module.exports = { DEFAULT_DIR, CURRENT, pageName, createPageFiles, commitText, pullText };
+/**
+ * The Open chat spec for the commit or PR a page's file holds (commitText's and pullText's heads), as the page's Ask
+ * sends it; null for any other text. For a tab whose first turn read the file (note 111, *A tab that read an item*). A
+ * PR's is worded as the PRs part's prChatSpec words it (that part's code is not this one's to require), with its
+ * address, so the Agents part can look for the chat that made the PR.
+ */
+function specOfPageFile(text) {
+  const lines = String(text || '').split('\n', 12);
+  const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const field = (name) => { const l = lines.find((x) => x.startsWith(`- ${name}: `)); return l ? l.slice(name.length + 4).trim() : ''; };
+  const c = /^# Commit [0-9a-f]{7} in ([^\s:]+\/[^\s:]+): (.*)$/.exec(lines[0] || '');
+  if (c) {
+    const sha = field('Hash');
+    if (!/^[0-9a-f]{40}$/.test(sha)) return null;
+    const repo = c[1], title = c[2];
+    return {
+      key: 'commit:' + repo.toLowerCase() + '@' + sha, name: sha.slice(0, 7), tooltip: repo + '@' + sha + (title ? ' ' + title : ''),
+      about: `This chat is about the commit ${sha} in ${repo}${title ? ': ' + title : ''}.`,
+    };
+  }
+  const p = /^# PR #(\d+) in ([^\s:]+\/[^\s:]+): (.*)$/.exec(lines[0] || '');
+  if (!p) return null;
+  const number = Number(p[1]), repo = p[2], title = unesc(p[3]);
+  const named = `${repo}#${number}` + (title ? ' ' + title : '');
+  return { key: `pr:${repo.toLowerCase()}#${number}`, name: `PR-${number}`, tooltip: named, about: `This chat is about ${named}.`, pr: { url: `https://github.com/${repo}/pull/${number}` } };
+}
+
+module.exports = { DEFAULT_DIR, CURRENT, pageName, createPageFiles, commitText, pullText, specOfPageFile };

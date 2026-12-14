@@ -29,7 +29,8 @@ function isPerson(user) {
 const dropId = (kind, id) => kind + ':' + id;
 const goneOf = (dropped) => { const set = new Set(dropped || []); return (kind, id) => set.has(dropId(kind, id)); };
 
-const textOf = (adf) => toText(adf).replace(/\s+/g, ' ').trim().slice(0, TEXT_CHARS);
+// hidden before the cut, so a secret is never cut in two and left half-shown
+const textOf = (adf, hide = (t) => t) => hide(toText(adf).replace(/\s+/g, ' ').trim()).slice(0, TEXT_CHARS);
 
 function factOf(id, time, who, text, where) {
   return { id, time, by: who.displayName || '', byId: who.accountId, avatar: who.avatar || null, text, where };
@@ -40,16 +41,16 @@ function factOf(id, time, who, text, where) {
  * null means the history wasn't read: only the facts its comments give, and whether it is his now. Keys with nothing
  * to say are left out, so a merge keeps what is stored.
  */
-function ticketFacts({ issue, comments, changelog, meId, since, dropped }) {
+function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = (t) => t }) {
   const gone = goneOf(dropped);
   const recent = (time) => ms(time) >= ms(since);
   const other = (who) => isPerson(who) && who.accountId !== meId;
-  const out = { key: 'jira:' + issue.key, kind: 'jira', id: issue.key, title: issue.summary, url: null };
+  const out = { key: 'jira:' + issue.key, kind: 'jira', id: issue.key, title: issue.summary == null ? issue.summary : hide(String(issue.summary)), url: null };
   const put = (k, v) => { if (v) out[k] = v; };
 
   const all = (comments || []).filter((c) => c && c.author);
   const theirs = all.filter((c) => other(c.author) && recent(c.created));
-  const asFact = (c) => factOf(c.id, c.created, c.author, textOf(c.body), 'comment');
+  const asFact = (c) => factOf(c.id, c.created, c.author, textOf(c.body, hide), 'comment');
   const mentions = theirs.filter((c) => !gone('mention', c.id) && mentionsOf(c.body).includes(meId)).map(asFact);
   put('comment', newest(theirs.filter((c) => !gone('comment', c.id)).map(asFact)));
   const myComment = all.filter((c) => c.author.accountId === meId).reduce((t, c) => later(t, c.created), null);
@@ -74,7 +75,7 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped }) {
         mineAt = later(mineAt, e.created);
         becameAt = later(becameAt, e.created);
         // whose it is counts from any time; a row only from within the look-back
-        if (other(e.author) && recent(e.created)) assigned.push(assignedFact(e.id, e.created, e.author, all));
+        if (other(e.author) && recent(e.created)) assigned.push(assignedFact(e.id, e.created, e.author, all, hide));
       } else if (it.from === meId) awayAt = later(awayAt, e.created);
     }
     // created already his: the first assignee change starts from him, or there is none and he is the assignee
@@ -82,7 +83,7 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped }) {
     if (recent(issue.created) && firstFrom === meId) {
       mineAt = later(mineAt, issue.created);
       becameAt = later(becameAt, issue.created);
-      if (other(issue.creator)) assigned.push(assignedFact('created', issue.created, issue.creator, all));
+      if (other(issue.creator)) assigned.push(assignedFact('created', issue.created, issue.creator, all, hide));
     }
     if (isMine && !assigneeItems.length) mineAt = later(mineAt, since);
     put('assigned', newest(assigned.filter((f) => !gone('assigned', f.id))));
@@ -104,9 +105,9 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped }) {
 }
 
 // an assignment by `who`, with the text of their comment made within ASSIGN_COMMENT_MS of it
-function assignedFact(id, time, who, comments) {
+function assignedFact(id, time, who, comments, hide) {
   const c = comments.find((x) => x.author.accountId === who.accountId && Math.abs(ms(x.created) - ms(time)) <= ASSIGN_COMMENT_MS);
-  return factOf(id, time, who, c ? textOf(c.body) : '', 'comment');
+  return factOf(id, time, who, c ? textOf(c.body, hide) : '', 'comment');
 }
 
 /**
@@ -118,17 +119,17 @@ function assignedFact(id, time, who, comments) {
  * it was found, so one dropped doesn't stop a mention added back later. `bodyRead` says whether a missing page hit
  * means the body no longer mentions him (a poll's search finds only pages changed since).
  */
-function pageFacts({ pageId, title, url, own, hits, bodyRead, comments, users, meId, since, stored, now }) {
+function pageFacts({ pageId, title, url, own, hits, bodyRead, comments, users, meId, since, stored, now, hide = (t) => t }) {
   const gone = goneOf(stored && stored.dropped);
   const userOf = (id, seen) => (users && users.get(id)) || seen || { accountId: id };
   const other = (who) => isPerson(who) && who.accountId !== meId;
-  const out = { key: 'conf:' + pageId, kind: 'conf', id: pageId, title: title || null, url: url || null };
+  const out = { key: 'conf:' + pageId, kind: 'conf', id: pageId, title: title ? hide(String(title)) : null, url: url || null };
   const put = (k, v) => { if (v) out[k] = v; };
   if (own) out.own = true;
 
   const all = (comments || []).filter((c) => c && c.authorId && c.createdAt);
   const theirs = all.filter((c) => other(userOf(c.authorId)) && ms(c.createdAt) >= ms(since));
-  const asFact = (c) => factOf(c.id, c.createdAt, userOf(c.authorId), textOf(c.adf), 'comment');
+  const asFact = (c) => factOf(c.id, c.createdAt, userOf(c.authorId), textOf(c.adf, hide), 'comment');
   const mentions = theirs.filter((c) => !gone('mention', c.id) && mentionsOf(c.adf).includes(meId)).map(asFact);
   const hit = (hits || []).find((h) => h && h.type !== 'comment' && String(h.id) === String(pageId)) || null;
   const seen = stored && stored.bodySeen && !gone('mention', stored.bodySeen.id) ? stored.bodySeen : null;
@@ -196,6 +197,20 @@ function merge(stored, partial) {
   return out;
 }
 
+/**
+ * A stored record with its title and its facts' texts hidden (`hide` is a text-to-text function): the records written
+ * before their texts were hidden. A record with nothing to hide comes back equal to what it was.
+ */
+function hideRecord(r, hide) {
+  const out = Object.assign({}, r);
+  if (typeof r.title === 'string') out.title = hide(r.title);
+  for (const k of FACTS) {
+    const f = r[k];
+    if (f && typeof f === 'object' && typeof f.text === 'string') out[k] = Object.assign({}, f, { text: hide(f.text) });
+  }
+  return out;
+}
+
 /** Why a record is a row: the newest reason not yet answered, cleared or lost, or null. */
 function reasonOf(r) {
   const base = later(r.clearedAt, r.lostAt);
@@ -247,4 +262,4 @@ function clearPartial(r) {
   return at ? { key: r.key, clearedAt: at } : { key: r.key };
 }
 
-module.exports = { LOOK_BACK_MS, ASSIGN_COMMENT_MS, isPerson, ticketFacts, pageFacts, merge, reasonOf, rowsOf, badgeOf, clearPartial };
+module.exports = { LOOK_BACK_MS, ASSIGN_COMMENT_MS, isPerson, ticketFacts, pageFacts, hideRecord, merge, reasonOf, rowsOf, badgeOf, clearPartial };

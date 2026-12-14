@@ -2210,6 +2210,14 @@ class TestCompanions(_Installer):
         self.assertIn("seanahn.perch-audio is still installed (see ", line[0])
         self.assertIn("): Agentic Works Audio removes it when it starts", line[0])
 
+    def test_old_audio_note_keeps_the_log_it_names(self) -> None:
+        rc, out = self.run_pipe(self.with_old(f"{INSTALLED} {self.OLD}",
+                                              CODE_FAIL_ON="--uninstall-extension seanahn.perch-audio"))
+        self.assertEqual(rc, 0, out)
+        log = Path(re.search(r"still installed \(see (\S+)\)", out).group(1))
+        self.assertTrue(log.is_file(), f"{log} is gone, though the note names it:\n{out}")
+        self.assertIn("--uninstall-extension seanahn.perch-audio", log.read_text())
+
     def test_old_audio_removal_in_a_dry_run(self) -> None:
         rc, out = self.run_pipe(self.with_old(f"{INSTALLED} {self.OLD}"), "--dry-run")
         self.assertEqual(rc, 0, out)
@@ -3088,11 +3096,20 @@ exit 0
 """
 # A codex that does the same with codex-list (`{ "installed": [{ "pluginId": ... }] }`, after a warning line, as the
 # real one prints) and codex-markets, and whose `plugin add <id>` writes `[plugins."<id>"] enabled = true` to $CODEX_HOME/config.toml.
+# `plugin list --json --marketplace <m>` prints the plugins of codex-list whose id ends in `@<m>` (an object each, on one
+# line, as the tests write them), and fails for the marketplace named by $CODEX_LIST_FAIL_ON.
 FAKE_CODEX = r"""#!/bin/sh
 printf '%s\n' "codex $*" >> "$STUB_LOG"
 case "$*" in
   "plugin list --json") echo "WARNING: proceeding, even though we could not create PATH aliases"
     cat "$PACKS_DIR/codex-list" 2> /dev/null || echo '{"installed": []}'; exit 0 ;;
+  "plugin list --json --marketplace "*) echo "WARNING: proceeding, even though we could not create PATH aliases"
+    [ "${CODEX_LIST_FAIL_ON:-}" = "$5" ] && { echo "Error: failed to load marketplace $5" >&2; exit 1; }
+    found="" nl='
+'
+    set -f; IFS=$nl
+    for e in $(tr '{}' '\n\n' < "$PACKS_DIR/codex-list" 2> /dev/null | grep -F "@$5\""); do found="$found${found:+, }{$e}"; done
+    printf '{"installed": [%s], "available": []}\n' "$found"; exit 0 ;;
   "plugin marketplace list") cat "$PACKS_DIR/codex-markets" 2> /dev/null || echo 'No marketplaces'; exit 0 ;;
   "plugin add "*) [ -n "${CODEX_FAIL_ON:-}" ] && case "$*" in *"$CODEX_FAIL_ON"*) echo "Error: no" >&2; exit 1 ;; esac
     printf '\n[plugins."%s"]\nenabled = true\n' "$3" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" ;;
@@ -3191,6 +3208,15 @@ class TestSkillPacks(_Installer):
         self.assertRegex(out, r"✓ Skill packs .*1 warning")
         self.assertRegex(out, r"\nDone: \d+ ✓  0 –  0 ✗\n")
         self.assertIn("✓ git", out)  # the steps after it ran
+
+    def test_a_warning_keeps_the_log_it_names(self) -> None:
+        rc, out = self.run_pipe(self.make_env(CLAUDE_FAIL_ON="superpowers@"))
+        self.assertEqual(rc, 0, out)
+        named = re.search(r"failed \(see (\S+)\)", out)
+        self.assertIsNotNone(named, out)
+        log = Path(named.group(1))
+        self.assertTrue(log.is_file(), f"{log} is gone, though the warning names it:\n{out}")
+        self.assertIn("$ claude plugin install superpowers@claude-plugins-official\nFailed to install plugin", log.read_text())
 
     def test_an_unreadable_list_warns_and_changes_nothing(self) -> None:
         (self.packs / "claude-list").write_text("not json")
@@ -3353,6 +3379,26 @@ class TestSkillPacks(_Installer):
         self.assertEqual(rc, 0, out)
         self.assertIn("warning: codex plugin add pstack@open-pstack failed", out)
         self.assertNotIn("pstack", (self.codex_home / "config.toml").read_text())
+
+    def test_codex_list_is_read_for_the_packs_marketplaces_only(self) -> None:
+        """Codex's whole list, signed in to ChatGPT, first downloads its remote plugin catalog wherever its copy is over 3
+        hours old: 165 MB, about 90 s, with nothing on the screen turning (Sean, upgrading to 1.1.40, 2026-12-12; note 116).
+        One marketplace's list is read from what is on disk."""
+        self.codex_ready(b'[plugins."pstack@open-pstack"]\nenabled = false\n')
+        rc, out = self.run_pipe(self.make_env(claude=False, codex=True))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([line for line in self.raw_log() if line.startswith("codex plugin list")],
+                         ["codex plugin list --json --marketplace superpowers-dev",
+                          "codex plugin list --json --marketplace open-pstack"])
+        self.assertEqual(self.calls("codex"), [], "both found installed in their marketplaces' lists: nothing added")
+
+    def test_codex_list_unreadable_for_one_marketplace_warns_and_changes_nothing(self) -> None:
+        path = self.codex_ready(b'[plugins."pstack@open-pstack"]\nenabled = true\n')
+        rc, out = self.run_pipe(self.make_env(claude=False, codex=True, CODEX_LIST_FAIL_ON="open-pstack"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warning: couldn't read codex's plugin list, so Codex's packs are left as they are", out)
+        self.assertEqual(self.calls("codex"), [])
+        self.assertEqual(path.read_bytes(), b'[plugins."pstack@open-pstack"]\nenabled = true\n', "pstack not turned off")
 
     def test_codex_found_in_the_chatgpt_extension(self) -> None:
         ext = self.home / ".local" / "share" / "agentic-works" / "agentic-works" / "extensions"

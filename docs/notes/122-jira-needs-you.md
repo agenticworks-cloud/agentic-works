@@ -209,7 +209,9 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   without scrolling, since the ticket tab has no scroll-to-comment (Settled while planning 3). The row stays until
   answered or cleared *(Sean)*.
 - **Clear** is a button on the row, on hover, as in 117 and 121. Its tooltip is theirs: "Clear: done, or not for me"
-  *(my call)*. The row goes at once, and within seconds in his other windows and editors.
+  *(my call)*. The row goes at once, and within seconds in his other windows and editors. *(2026-12-13: and always on
+  a screen that can't hover, a tablet's, where the tap on a row opens its ticket or page and the list no longer has
+  the focus that showed it: note 101, Buttons a finger can reach)*
 - **The rows are drawn again at every change**, and the keyboard focus stays on the row, its Clear or the heading it
   was on *(my call, Settled while building 17)*.
 

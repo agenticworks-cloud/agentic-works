@@ -115,13 +115,20 @@ for later *(builder's call)*.
 
 A page opens as its own tab in the middle pane: jay's own webview, since
 Atlassian's extension has none for Confluence. Clicking a page that's
-already open focuses its tab.
+already open focuses its tab. One page tab is open at a time: opening
+another closes the ones with no editor open (since 2026-12-10). Since
+2026-12-13 the tab is labelled **Confluence**, whatever page it shows,
+and the page's header names it *(Sean, with the ticket tab's **Jira**;
+before, the tab carried the page's title)*. Built on works7, merged
+locally into main in `b4e58fa0` and included in 1.1.42.
 
 - **Header:** the space › parent path, the title, the author, and when
   it was last updated, by whom. An "Open in Confluence" link.
 - **Body:** rendered from the page's Atlassian Document Format (ADF,
   the same format as Jira's descriptions), with the same renderer.
-  Macros and other content jay can't edit show as labeled blocks.
+  Macros and other content jay can't edit show as labeled blocks, but
+  a table is drawn as a table, read-only, since 2026-12-14 (101,
+  **Tables are drawn**).
 - **Editing** works like jay's ticket description: in place, as
   formatted text, with ProseMirror and the lossless atoms of 101. Edit,
   then Save or Cancel. The title is edited in a plain box, as for
@@ -231,7 +238,8 @@ wording is the builder's call)*:
   last-updated time;
 - the path from the space home;
 - the body as plain text, using the ADF → text writer of 101, with
-  macros as `[macro: <name>]`;
+  macros as `[macro: <name>]` and, since 2026-12-14, tables as Markdown
+  tables;
 - the page comments with author and time, capped at the newest 50,
   with inline comments quoted;
 - the page's children, one line each with title and id;
@@ -338,7 +346,7 @@ Opening a Confluence link from a Claude reply:
   |                |                 |                  |-- GET footer + inline comments -------------->|  |
   |                |                 |                  |<-- page v12, comments -----|                     |
   |                |                 |                  | [403/404: error tab + Open in Confluence; no file; return true]
-  |<-- tab "Title" (page) -------------------------------|                          |                     |
+  |<-- tab "Confluence" (page) --------------------------|                          |                     |
   |                |                 |<-- true ---------|                          |                     |
   |                |                 |                  |-- write <space>-<id>.confluence (temp + rename) ->|
   |                |                 |                  |   [tab in front, window focused: copy to current.confluence]

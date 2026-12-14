@@ -4,12 +4,21 @@
 // turn shares the same prompt cache and context.
 
 const { randomUUID } = require('crypto');
+const os = require('os');
 const path = require('path');
 const { Relay } = require('./relay');
 const { gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, ownBackendSettings } = require('./gateway');
 const { probeBaseUrls } = require('./gatewayCheck');
 const { EDIT_TOOLS } = require('./permissions');
-const { askFor, checkOutput, allowMarks, foundValues, canHide, holdsAnyOf, text: secretText } = require('./toolSecrets');
+const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, ASK_MATCHER, text: secretText } = require('./toolSecrets');
+const { markOutside, outsideOf } = require('./secretHook');
+// the look for held values (note 123), in the windows' sockets. A module that fails to load, or has no look, leaves the
+// check to its rules; each tab says so, and why (secretHooks), as nothing else would show it
+let lookForHeld = null, lookMissing = '';
+try {
+  ({ lookForHeld } = require('./secretWindows'));
+  if (typeof lookForHeld !== 'function') { lookForHeld = null; lookMissing = 'secretWindows.js has no lookForHeld'; }
+} catch (e) { lookMissing = String((e && e.message) || e).split('\n')[0]; }
 
 class AsyncQueue {
   constructor() { this.items = []; this.waiters = []; this.closed = false; }
@@ -59,9 +68,9 @@ class AsyncQueue {
  *   throw, asks as usual. Given the path Claude Code says the call is held up on, when it says one, and where the tab's environment
  *   puts Claude Code's own folder (CLAUDE_CONFIG_DIR, as set: unset, empty or relative included). Never asked of a question, nor of an
  *   ask Claude Code routes to a person (personOnly), nor while Claude Code says it is in plan.
- * @param {{config: () => import('./toolSecrets').CheckConfig}} [opts.toolCheck]  the secret check on tools (note 112), as this tab's
- *   own hooks (secretHooks), with the settings `config()` gives on each call: events of kind `secretFound` say what it found, by rule,
- *   never a value
+ * @param {{config: () => import('./toolSecrets').CheckConfig, dir?: string}} [opts.toolCheck]  the secret check on tools (note 112), as
+ *   this tab's own hooks (secretHooks), with the settings `config()` gives on each call: events of kind `secretFound` say what it found,
+ *   by rule, never a value. `dir`, the program's folder, keeps the session's mark (Sends); with none, nothing is marked
  * @param {object} [opts.sdk]                         stands in for the Agent SDK (the tests', which start no claude)
  */
 class ClaudeAgent {
@@ -285,7 +294,7 @@ class ClaudeAgent {
   }
 
   _onMessage(m) {
-    if (m.session_id && !this.sessionId) { this.sessionId = m.session_id; this.emit({ kind: 'session', id: m.session_id }); }
+    if (m.session_id && !this.sessionId) { this.sessionId = m.session_id; this.emit({ kind: 'session', id: m.session_id }); carryMark(this); }
     this._taken(m);
     switch (m.type) {
       case 'system':
@@ -413,7 +422,7 @@ class ClaudeAgent {
     const qid = queued ? randomUUID() : undefined;
     this.pending++;
     this.running = true;
-    this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text, queued }, qid ? { qid } : {}, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}));
+    this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text, queued }, qid ? { qid } : {}, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}, shown && shown.files ? { files: shown.files } : {}));
     this.emit({ kind: 'busy', busy: true });
     const content = pics.map((p) => ({ type: 'image', source: { type: 'base64', media_type: p.mime, data: p.data } }));
     if (text.trim()) content.push({ type: 'text', text });
@@ -628,6 +637,10 @@ function valuesAndLines(found) {
  *   the user's expressions, asks (`pendingAsks`). Its output passes only once the user says yes on the card (`_ask` moves
  *   it to `asked`); a call that runs with nobody's yes, in a mode that skips asks, is checked. A write that would put a
  *   placeholder back is refused.
+ * - Before an MCP tool that changes something (Sends): it asks when its input holds a named rule's value, or the session
+ *   has read someone else's text, as an MCP tool's answer, a WebFetch, a WebSearch or a Read or Grep of the copies marks it
+ *   (in `opts.toolCheck.dir`, the program's folder, so a terminal resuming the session has the mark too). Its yes lets
+ *   no output through: the yes is for what goes out.
  * - After any tool: a named rule's value has the output withheld and the turn end at that call (`continue: false`, so
  *   background tasks go on); random-looking strings alone are hidden where they are. A failed tool's error is checked
  *   as an output is (but for a write's, which repeats the agent's own input). It cannot be replaced, nor can any output
@@ -651,6 +664,10 @@ function secretHooks(agent) {
   // the finding, told to the tab if it can be: what protects the output (the replacement, the values kept, the stop) never
   // waits on it
   const say = (...finding) => { try { agent.emit(secretFound(...finding)); } catch (_) { /* the tab can't be told */ } };
+  // a tab given no look of its own uses the windows'; one that did not load is said here, once
+  if (!agent.opts.toolCheck.held && !lookForHeld) {
+    try { agent.emit({ kind: 'note', level: 'warn', text: secretText.lookMissing({ why: lookMissing }) }); } catch (_) { /* the tab can't be told */ }
+  }
   // Claude Code says it stopped waiting (`signal`) in a message on its output, and a message that came while the check
   // ran is read only when the event loop next polls for input. The first turn (setImmediate) ends before that poll; the
   // second, after it.
@@ -662,19 +679,40 @@ function secretHooks(agent) {
       return {};
     }
   };
+  // Sends: where the session's mark is kept, and the session, as the hook's input names it, else as the tab has it
+  const dir = () => agent.opts.toolCheck.dir;
+  const sessionOf = (input) => (typeof input.session_id === 'string' && input.session_id) || agent.sessionId;
   const before = guarded(async (input, id) => {
-    const asks = askFor(input.tool_name, input.tool_input, agent.opts.toolCheck.config());
+    // whether the session read someone else's text is looked up for an MCP change only
+    const outside = () => (dir() ? outsideOf(dir(), sessionOf(input)) : null);
+    const asks = askFor(input.tool_name, input.tool_input, agent.opts.toolCheck.config(), { outside });
     if (!asks) return {};
-    if (asks.decision === 'ask' && id) agent.pendingAsks.add(id);
+    if (asks.decision === 'ask' && !asks.send && id) agent.pendingAsks.add(id);
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: asks.decision, permissionDecisionReason: asks.reason } };
   });
+  // someone else's text came in: the session is marked, whatever the check finds in the output. A call that failed brought
+  // none. A mark that can't be written loses the ask, never the check
+  const mark = (input) => {
+    try {
+      const label = dir() && outsideSource(input.tool_name, input.tool_input, { home: os.homedir(), cwd: input.cwd || agent.opts.cwd });
+      const cfg = label && agent.opts.toolCheck.config();
+      if (cfg && cfg.enabled) markOutside(dir(), sessionOf(input), label);
+    } catch (_) { /* not marked */ }
+  };
   const after = (event) => guarded(async (input, id, signal) => {
+    if (event === 'PostToolUse') mark(input);
     if (id) { agent.pendingAsks.delete(id); if (agent.asked.delete(id)) return {}; }   // asked, and the user said yes on the card
     const cfg = agent.opts.toolCheck.config(), tool = toolOf(input);
     if (!cfg || !cfg.enabled) return {};
     // a failed call's error is checked as an output is: not that of a write (its error repeats the agent's own input),
     // not past the size, each value once
-    const c = checkOutput(tool, event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response, cfg);
+    const response = event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response;
+    // what the windows hold, looked for in the same strings; a failed look finds nothing
+    const strings = outputStrings(tool, response, cfg);
+    let hits = [];
+    const look = agent.opts.toolCheck.held || lookForHeld;
+    if (strings && look) { try { const got = await look(strings); if (Array.isArray(got)) hits = got; } catch (_) { hits = []; } }
+    const c = checkOutput(tool, response, cfg, hits);
     if (c.kind === 'none') return {};
     if (c.kind === 'unchecked') { say('unchecked', tool, [], [], c.why); return {}; }
     const found = c.found, withhold = c.kind === 'withhold';
@@ -701,10 +739,24 @@ function secretHooks(agent) {
     return answer;
   });
   return {
-    PreToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [before] }],
+    PreToolUse: [{ matcher: ASK_MATCHER, hooks: [before] }],
     PostToolUse: [{ hooks: [after('PostToolUse')] }],
     PostToolUseFailure: [{ hooks: [after('PostToolUseFailure')] }],
   };
+}
+
+/**
+ * A copy of a session (a fork) holds the original's conversation, and with it what the original read: the original's
+ * mark (Sends, note 112) is the copy's from its start. Never throws.
+ * @param {ClaudeAgent} agent  the copy, its own id just said
+ */
+function carryMark(agent) {
+  try {
+    const o = agent.opts || {}, check = o.toolCheck, from = o.fork && o.resume;
+    if (!check || !check.dir || !from) return;
+    const cfg = check.config(), label = cfg && cfg.enabled && outsideOf(check.dir, from);
+    if (label) markOutside(check.dir, agent.sessionId, label);
+  } catch (_) { /* unmarked, as a terminal's copy is */ }
 }
 
 /**

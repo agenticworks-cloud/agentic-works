@@ -1712,7 +1712,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     made('sess-tab', 11); made('sess-old-period', 14); made('sess-bg', 21); made('sess-bg2', 22); made('sess-fail', 23); made('sess-slow', 24); made('sess-gone', 25, path.join(work, 'deleted'));
     // the second PR made in the open tab's session, appended to its record
     fs.appendFileSync(path.join(claudeDir, 'projects', '-w', 'sess-tab.jsonl'), JSON.stringify({ type: 'user', timestamp: '2026-11-19T11:00:05Z', cwd: work, message: { content: [{ type: 'tool_result', tool_use_id: 'tu-11', content: PR(12) }] } }) + '\n');
-    const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    // The clock stopped at a minute's last millisecond, 09:59:59.999 local time (2026-12-14). The host reads the time
+    // of a merge as it is told of it, and this test read the clock again after, so a minute turning between failed it.
+    // Only `new Date()` stops; Date.now() runs on, for the waits and the search's 30 days. Set back at the block's end.
+    const RealDate = Date;
+    global.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super('2026-11-19T09:59:59.999'); } };
+    const hhmm = () => '09:59';   // that clock's time, as the host writes it
     const saved = { active: 'tab-other', counters: { claude: 2, codex: 1 }, sessions: [
       { id: 'tab-pr', kind: 'claude', title: 'PR work', titled: true, resume: 'sess-tab', location: 'sidebar' },
       { id: 'tab-other', kind: 'claude', title: 'Other', titled: true, location: 'sidebar' },
@@ -1836,6 +1841,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(JSON.parse(got[0][i + 1]), Object.assign({ disableAllHooks: true }, require('../src/gateway').offGatewaySettings(false)), 'one --settings: no hooks, and off the gateway');
     assert.strictEqual(got[0].filter((x) => x === '--settings').length, 1);
     g.perch.dispose();
+    global.Date = RealDate;
   }
   {
     // A tab's topic (src/topic.js): a message of six words or more asks Haiku, headless and in the background, whether it
@@ -1969,11 +1975,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.ui.inputs.push('   '); await m.commands['perch.setTopic'](); await until(() => topic('tab-t') === '');
     assert.strictEqual(asked().value, 'release notes panel');
     v.fire({ type: 'setTopic', sid: 'tab-t', topic: 'budget reader' }); await until(() => topic('tab-t') === 'budget reader');
-    // Topic… sits beside Rename in the tab's menu, in the sidebar and in an editor tab
+    // Topic… sits beside Rename in the tab's menu, in the sidebar and in an editor tab, while topics are on
     const pkg = require('../package.json');
     assert.strictEqual((pkg.contributes.commands.find((c) => c.command === 'perch.setTopic') || {}).title, 'Agents: Topic…');
     const near = (menu) => pkg.contributes.menus[menu].filter((x) => x.command === 'perch.setTopic' || x.command === 'perch.renameTab').map((x) => [x.command, x.when]);
-    assert.deepStrictEqual(near('view/title'), [['perch.renameTab', 'view == perch.main'], ['perch.setTopic', 'view == perch.main']]);
+    assert.deepStrictEqual(near('view/title'), [['perch.renameTab', 'view == perch.main'], ['perch.setTopic', 'view == perch.main && config.agents.topic.enabled']]);
     assert.deepStrictEqual(near('editor/title').map(([c]) => c), ['perch.renameTab', 'perch.setTopic']);
 
     // kept across a window reload
@@ -2153,6 +2159,61 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual([rows(), fs.existsSync(Topic.ruleFile(b.id))], [[ACME, AW], false]);
     m.perch.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // topics switched off (agents.topic.enabled false; Sean, 2026-12-12: "not everyone will want it", as someone who
+    // names each tab for its subject): no tab asks for one or shows one, Topic… and a topic typed in the page change
+    // nothing, and the Rules tab says so. Switched on, at once in open tabs: each shows the topic it kept, and the next
+    // message asks as before. Switched off while a question is out: the answer is not taken
+    const { EventEmitter } = require('events');
+    const saved = { active: 'tab-r', counters: { claude: 1, codex: 1 }, sessions: [
+      { id: 'tab-r', kind: 'claude', title: 'R', titled: true, location: 'sidebar', topic: 'skill packs in works' },
+      { id: 'tab-y', kind: 'codex', title: 'Y', titled: true, location: 'sidebar' },
+    ] };
+    const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'codex.executable': '/opt/codex', 'topic.enabled': false } }); await flush();
+    const spawns = [];
+    m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ exe, args, o, c }); return c; };
+    const answer = (i, text) => { spawns[i].c.stdout.emit('data', text); spawns[i].c.emit('close', 0, null); };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const quiet = async (text, sid = 'tab-r') => { const n = spawns.length; v.fire({ type: 'send', sid, text }); await flush(); await wait(20); return spawns.length === n; };
+    const told = () => m.ui.traces.filter((l) => l.includes(' topic of tab '));
+    const rows = () => ((v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || []).map((x) => [x.source, x.file]);
+    const tab = m.perch.get('tab-r');
+
+    // off from the start: the topic kept with the tab isn't shown
+    assert.strictEqual(v.tab('tab-r').topic, '', 'not shown');
+    // a long message asks nothing, in a Claude tab or a Codex tab, nor a reply once there is an answer before it
+    assert(await quiet('now look at why the release notes skip the panel changes'), 'a Claude tab asks nothing');
+    assert(await quiet('write a migration plan for the settings file format', 'tab-y'), 'nor a Codex tab');
+    assert(await quiet('ok'), 'nor a reply, with the answer before it');
+    assert.deepStrictEqual(told(), [], 'and the output channel has no topic lines');
+    // Topic… opens no box; a topic typed in the page isn't kept, and the page is told the tab again, without it
+    m.commands['perch.setTopic'](); await flush();
+    assert.deepStrictEqual(m.ui.asked.filter((o) => o.title === 'Topic'), [], 'no box');
+    const before = v.got.length;
+    v.fire({ type: 'setTopic', sid: 'tab-r', topic: 'typed while off' }); await flush();
+    assert.strictEqual(tab.topic, 'skill packs in works', 'not kept');
+    assert(v.got.slice(before).some((g) => g.type === 'tabs'), 'the page told again');
+    assert.strictEqual(v.tab('tab-r').topic, '', 'without it');
+    // the Rules tab: one row says it's off, and opens the setting
+    v.fire({ type: 'pastRefresh' }); await until(() => rows().length);
+    assert.deepStrictEqual(rows(), [['your settings', 'setting:agents.topic.enabled']]);
+    v.fire({ type: 'open', target: 'setting:agents.topic.enabled' }); await flush();
+    assert.deepStrictEqual(m.ui.executedWith.pop(), ['workbench.action.openSettings', 'agents.topic.enabled']);
+
+    // switched on: at once, each tab shows the topic it kept, the Rules tab lists the rules, and a long message asks
+    m.changeConfig({ 'topic.enabled': true }); await flush();
+    assert.strictEqual(v.tab('tab-r').topic, 'skill packs in works', 'the topic it kept');
+    assert.deepStrictEqual(rows(), [['Agentic Works', 'agentic-works:/topic-rule.md']], 'the rules again');
+    const n = spawns.length;
+    v.fire({ type: 'send', sid: 'tab-r', text: 'now the panel changes the release notes skip' }); await until(() => spawns.length > n);
+    assert.strictEqual(spawns.length, n + 1, 'asked');
+    // switched off while that question is out: the topic leaves the line at once, and the answer isn't taken
+    m.changeConfig({ 'topic.enabled': false }); await flush();
+    assert.strictEqual(v.tab('tab-r').topic, '', 'gone from the line');
+    answer(n, 'release notes panel'); await flush(); await wait(20);
+    assert.strictEqual(tab.topic, 'skill packs in works', 'not taken');
+    m.perch.dispose();
   }
   {
     // a topic with a label before it (Sean, 2026-12-02: the working line showed "new topic:", as Haiku had answered,
@@ -2836,6 +2897,147 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       }
       c.ext.deactivate();
       assert.strictEqual(fs.existsSync(path.join(openTabs, process.pid + '.json')), false);
+    }
+
+    // ---- a plain tab that read an item (note 111, *A tab that read an item*): its first turn read a copy of a Teams chat,
+    // a ticket, a page, a PR or a commit, which the parts name (their itemChatOfFile commands); when that turn ends the tab
+    // takes the item's name, and becomes the item's chat if the item has none
+    {
+      const ItemChats = require('../src/itemChats');
+      const claims = path.join(claudeDir, 'perch-item-claims');
+      fs.rmSync(claims, { recursive: true, force: true });
+      const TEAMS = path.join(work, 'chats', 'Ana, Kenji, Tessa 1a2b3c.teams'), TICKET = path.join(work, 'issues', 'PROJ-9.jira');
+      const OTHER = path.join(work, 'notes.md'), TICKET2 = path.join(work, 'issues', 'PROJ-10.jira');
+      const ANA = { key: 'teams:chat:19:ana', name: 'Ana +2', tooltip: 'Ana, Kenji, Tessa', about: 'About the chat.' };
+      const P9 = { key: 'jira:PROJ-9', name: 'PROJ-9', tooltip: 'PROJ-9 Fix it', about: 'About PROJ-9.' };
+      const P10 = { key: 'jira:PROJ-10', name: 'PROJ-10', tooltip: 'PROJ-10', about: 'About PROJ-10.' };
+      // two PR pages: one whose PR has the chat that made it (its session's record is on disk), one with none
+      const PRPAGE = path.join(work, 'repo-pages', 'acme-widgets-pr-5.md'), PRPAGE2 = path.join(work, 'repo-pages', 'acme-widgets-pr-6.md');
+      const MADE = 'made-pr-5', MADE_FILE = path.join(work, MADE + '.jsonl');
+      fs.writeFileSync(MADE_FILE, '');
+      const PR5 = { key: 'pr:acme/widgets#5', name: 'PR-5', tooltip: 'acme/widgets#5 Add it', about: 'About PR 5.', pr: { url: 'https://github.com/acme/widgets/pull/5', session: MADE, transcript: MADE_FILE, cwd: work } };
+      const PR6 = { key: 'pr:acme/widgets#6', name: 'PR-6', tooltip: 'acme/widgets#6 Fix it', about: 'About PR 6.' };
+      const c = install(undefined, { meter: { claudeDir }, commandAnswers: {
+        // a part's answer with no key is no answer: notes.md is no item's copy, whatever a part says of it
+        'chirp.itemChatOfFile': async (f) => (f === TEAMS ? ANA : f === OTHER ? { key: '', name: 'Bad' } : null),
+        'jay.itemChatOfFile': async (f) => (f === TICKET ? P9 : f === TICKET2 ? P10 : null),
+        'gannet.itemChatOfFile': async (f) => { if (f === PRPAGE) return PR5; if (f === PRPAGE2) return PR6; throw new Error('not a page of mine'); },
+      } }); await flush();
+      const tabsChanged = async () => { for (const f of c.ui.listeners.tabs) f({ changed: [], opened: [], closed: [] }); await flush(); };
+      const cv = fakeView(); c.registered['perch.main'].resolveWebviewView(cv.view); cv.fire({ type: 'ready' }); await flush();
+      const recs = () => Object.fromEntries(Object.entries(c.globalState._dump()).filter(([k]) => k.startsWith(ItemChats.RECORD_PREFIX)).map(([k, v]) => [k.slice(ItemChats.RECORD_PREFIX.length), v]));
+      const last = () => c.perch.sessions[c.perch.sessions.length - 1];
+      const turn = async (t, text, reads, sub) => {
+        knobs.tools = reads.map((f) => ({ name: 'Read', input: { file_path: f }, sub: !!sub }));
+        cv.fire({ type: 'send', sid: t.id, text }); for (let i = 0; i < 6; i++) await flush();
+      };
+      const asked = () => c.ui.executedWith.filter((x) => /\.itemChatOfFile$/.test(x[0])).map((x) => x[1]);
+      knobs.results = true;   // every turn ends with its result: the first turn's end is when the tab is named
+      try {
+        // the first turn reads a file of no item, then the chat's copy, then a ticket's: the first item read names it, and
+        // it is that chat's chat from now on, recorded with its session and folder; no claim is left behind
+        cv.fire({ type: 'new', kind: 'claude' }); const t1 = last();
+        await turn(t1, 'is there any ask to me?', [OTHER, TEAMS, TICKET]);
+        assert.deepStrictEqual([t1.title, t1.named, t1.itemKey, t1.tip], ['Ana +2', true, ANA.key, ANA.tooltip]);
+        assert.deepStrictEqual([recs()[ANA.key].session, recs()[ANA.key].dir, recs()[ANA.key].title], [t1.agentSessionId, t1.workdir(), 'Ana +2']);
+        assert.strictEqual(recs()[P9.key], undefined, 'one item per tab');
+        assert.deepStrictEqual(fs.existsSync(claims) ? fs.readdirSync(claims) : [], [], 'no claim left');
+        assert.deepStrictEqual(t1.records, [], 'nothing kept for a message: the chat has already read its item');
+        // Ask on that chat now shows this tab
+        cv.fire({ type: 'new', kind: 'claude' });
+        assert.deepStrictEqual(await c.commands['perch.openItemChat'](ANA), { result: 'opened' });
+        assert.strictEqual(cv.lastTabs().active, t1.id);
+        // only the first turn: a later one that reads a ticket changes nothing
+        await turn(t1, 'and the ticket?', [TICKET]);
+        assert.deepStrictEqual([t1.title, t1.itemKey, recs()[P9.key]], ['Ana +2', ANA.key, undefined]);
+
+        // the item has a chat already: the tab takes its name only, and Ask still opens the older chat
+        const n0 = asked().length;
+        cv.fire({ type: 'new', kind: 'claude' }); const t2 = last();
+        await turn(t2, 'what does Ana want?', [TEAMS]);
+        assert.deepStrictEqual([t2.title, t2.itemKey, recs()[ANA.key].session], ['Ana +2', '', t1.agentSessionId]);
+        assert.deepStrictEqual(asked().slice(n0), [TEAMS, TEAMS, TEAMS], 'each part asked of the one file read');
+
+        // the file in IDE context wins when the turn read it, whatever was read first
+        c.ui.editor = { document: { uri: { scheme: 'file', fsPath: TICKET2 }, languageId: '' }, selection: null };
+        cv.fire({ type: 'new', kind: 'claude' }); const t3 = last(); t3.ide = true;
+        await turn(t3, 'summarise', [TICKET, TICKET2]);
+        assert.deepStrictEqual([t3.title, t3.itemKey], ['PROJ-10', P10.key]);
+        // and is passed over when the turn never read it: the item is what the chat read, not what was in front
+        cv.fire({ type: 'new', kind: 'claude' }); const t4 = last(); t4.ide = true;
+        await turn(t4, 'summarise', [TICKET]);
+        assert.deepStrictEqual([t4.title, t4.itemKey], ['PROJ-9', P9.key]);
+        c.ui.editor = undefined;
+
+        // a webview tab in front (a Teams conversation, its copy named by the Teams part) wins the same way
+        c.ui.visible = [];
+        c.ui.answers = { 'chirp.activeConversationFile': () => TEAMS };
+        c.ui.group = () => ({ viewColumn: 1, activeTab: { label: 'Ana, Kenji, Tessa', input: { viewType: 'mainThreadWebview-chirp.conversation' } }, tabs: [] });
+        await tabsChanged();
+        cv.fire({ type: 'new', kind: 'claude' }); const tw = last(); tw.ide = true;
+        await turn(tw, 'any ask?', [TICKET, TEAMS]);
+        assert.deepStrictEqual([tw.title, tw.itemKey], ['Ana +2', ''], 'the conversation in front, read second, names it (it has a chat: the name only)');
+        // and a file a custom editor shows (a repo page opened rendered): a PR whose chat made it gives the name only
+        const rendered = (file) => ({ label: path.basename(file), input: { uri: { scheme: 'file', fsPath: file }, viewType: 'vscode.markdown.preview.editor' } });
+        const middle = { viewColumn: 1, activeTab: rendered(PRPAGE), tabs: [rendered(PRPAGE)] };
+        c.ui.answers = undefined; c.ui.groups = [middle]; c.ui.group = () => middle;
+        await tabsChanged();
+        cv.fire({ type: 'new', kind: 'claude' }); const ts = last(); ts.ide = true;
+        await turn(ts, 'what is this PR?', [TICKET, PRPAGE]);
+        assert.deepStrictEqual([ts.title, ts.itemKey, recs()[PR5.key]], ['PR-5', '', undefined], 'the PR has the chat that made it');
+        c.ui.groups = undefined; c.ui.group = undefined; c.ui.visible = undefined;
+        await tabsChanged();
+        // a PR with no chat: this tab becomes its chat
+        cv.fire({ type: 'new', kind: 'claude' }); const tp = last();
+        await turn(tp, 'what is this PR?', [PRPAGE2]);
+        assert.deepStrictEqual([tp.title, tp.itemKey, recs()[PR6.key].session], ['PR-6', PR6.key, tp.agentSessionId]);
+
+        // a sub-agent's reads don't count; a turn that read no item's file leaves the tab as it was
+        cv.fire({ type: 'new', kind: 'claude' }); const t5 = last();
+        await turn(t5, 'look around', [TICKET], true);
+        assert.deepStrictEqual([t5.named, t5.itemKey], [false, '']);
+        // only Read counts: another tool's file_path (a Write of the ticket's copy) is not what the turn read
+        cv.fire({ type: 'new', kind: 'claude' }); const t6 = last();
+        knobs.tools = [{ name: 'Read', input: { file_path: OTHER } }, { name: 'Write', input: { file_path: TICKET } }];
+        cv.fire({ type: 'send', sid: t6.id, text: 'look around' }); for (let i = 0; i < 6; i++) await flush();
+        assert.deepStrictEqual([t6.named, t6.itemKey], [false, '']);
+        // only the first turn: its second reads the ticket, and the tab stays as it was
+        await turn(t6, 'and the ticket?', [TICKET]);
+        assert.deepStrictEqual([t6.named, t6.itemKey], [false, '']);
+        // a first turn that failed counts for nothing, and the next turn is not watched
+        await c.globalState.update(ItemChats.RECORD_PREFIX + P9.key, undefined);
+        cv.fire({ type: 'new', kind: 'claude' }); const t9 = last();
+        knobs.results = 'fail';
+        await turn(t9, 'read it', [TICKET]);
+        knobs.results = true;
+        assert.deepStrictEqual([t9.named, t9.itemKey], [false, '']);
+        await turn(t9, 'read it again', [TICKET]);
+        assert.deepStrictEqual([t9.named, t9.itemKey, recs()[P9.key]], [false, '', undefined]);
+
+        // a name the user gave before the turn ended is kept, and the tab is no item's chat
+        await c.globalState.update(ItemChats.RECORD_PREFIX + P9.key, undefined);
+        knobs.hold = true;
+        cv.fire({ type: 'new', kind: 'claude' }); const t7 = last();
+        knobs.tools = [{ name: 'Read', input: { file_path: TICKET } }];
+        cv.fire({ type: 'send', sid: t7.id, text: 'read it' }); await flush(); await flush();
+        await c.perch.setTitle(t7, 'my own name');
+        created[created.length - 1].finish(); for (let i = 0; i < 6; i++) await flush();
+        assert.deepStrictEqual([t7.title, t7.itemKey, recs()[P9.key]], ['my own name', '', undefined]);
+        knobs.hold = false;
+
+        // a Codex tab is never named this way: Open chat makes Claude chats
+        // (a Read event is put in its turn by hand: the stub's knobs.tools are Claude's only)
+        knobs.hold = true;
+        cv.fire({ type: 'new', kind: 'codex' }); const t8 = last();
+        cv.fire({ type: 'send', sid: t8.id, text: 'read it' }); await flush(); await flush();
+        const cx8 = created[created.length - 1];
+        cx8.emit({ kind: 'tool_use', id: 'cx-read', name: 'Read', input: { file_path: TICKET }, sub: false });
+        cx8.emit({ kind: 'tool_result', id: 'cx-read', text: 'ok', truncated: false, isError: false });
+        cx8.finish(); for (let i = 0; i < 6; i++) await flush();
+        knobs.hold = false;
+        assert.deepStrictEqual([t8.kind, t8.named, t8.itemKey, recs()[P9.key]], ['codex', false, '', undefined]);
+      } finally { knobs.hold = false; knobs.tools = null; knobs.results = undefined; c.ui.editor = undefined; }
+      c.ext.deactivate();
     }
   }
   {
@@ -5636,8 +5838,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'activate', sid: c });
     v.fire({ type: 'send', sid: c, text: 'hello' }); await flush();
     const a = created[created.length - 1];
-    assert.deepStrictEqual(Object.keys(a.o.toolCheck), ['config'], 'a Claude tab\'s agent is made with the check');
+    assert.deepStrictEqual(Object.keys(a.o.toolCheck), ['config', 'dir'], 'a Claude tab\'s agent is made with the check');
     assert.deepStrictEqual(a.o.toolCheck.config(), m.perch.toolCheckConfig(s), 'its settings are the tab\'s folder\'s');
+    assert.strictEqual(a.o.toolCheck.dir, require('../src/secretHookInstall').paths().dir, 'its session\'s mark beside the program\'s (Sends)');
     const found = (outcome, extra) => Object.assign({ kind: 'secretFound', outcome, tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['line 3: an AWS access key, 20 characters'], allow: [{ hash: H1, rule: 'aws-key', length: 20 }] }, extra);
     const notes = () => v.events(c).filter((e) => e.kind === 'note' && /^secret-/.test(e.nid || ''));
     const body = { withheld: T.kept, heldBack: T.kept, hidden: T.hidden, unhidden: T.unhidden, notReplaced: T.notReplaced };
@@ -6271,6 +6474,89 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'send', sid: c, text: 'hi' }); await flush(); await flush();
     assert.strictEqual(created[created.length - 1].o.search.args.length, 1);
     assert.deepStrictEqual(m.ibox.scopes.pop()[1].folders, []);
+    m.perch.dispose();
+  }
+
+  // ---- the file list with each message (note 206, step 4): the search service's best files for the message, after it
+  {
+    const here = process.cwd(), inside = (f) => require('path').join(here, f);
+    const LIST = { files: [{ path: inside('src/a.js'), start: 10, end: 40, score: 0.62 }, { path: '/elsewhere/b.py', start: 1, end: 9, score: 0.5 }], why: null };
+    const asked = [];
+    const box = { usable: true, files: (h, q) => { asked.push([h, q]); return LIST; } };
+    const m = install(undefined, { config: { 'codebaseIndex.enabled': true }, codeIndex: box, workspaceFolders: [here] }); await flush(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    m.ui.answers.push('Not Now');
+    v.fire({ type: 'new', kind: 'codex' }); const x = v.lastTabs().active; await flush();
+    const ag = () => created[created.length - 1];
+    const BLOCK = '\n\n<codebase_files>\nFiles that may be relevant, found by searching this message by meaning:\nsrc/a.js:10-40\n/elsewhere/b.py:1-9\n</codebase_files>';
+    const send = async (text) => { v.fire({ type: 'send', sid: x, text }); for (let i = 0; i < 6; i++) await flush(); };
+    await send('where do retries back off?');
+    assert.deepStrictEqual(asked.pop(), [here, 'where do retries back off?'], 'searched with the message, from the tab\'s folder');
+    assert.strictEqual(ag().sent.pop(), 'where do retries back off?' + BLOCK, 'the list after the message: paths in the tab\'s folder relative, others absolute');
+    const shown = v.events(x).filter((e) => e.kind === 'user').pop();
+    assert.deepStrictEqual([shown.text, shown.tag, shown.files], ['where do retries back off?', '2 files', ['src/a.js:10-40', '/elsewhere/b.py:1-9']], 'the tab shows the message, and the files by count, their paths for its tooltip');
+    assert.match(m.ui.traces.filter((l) => / file list: /.test(l)).at(-1), / file list: 2 files, top score 0\.62$/);
+    // with IDE context: the list after it
+    v.fire({ type: 'setIde', sid: x, value: true });
+    m.ui.editor = { selection: { isEmpty: true, start: { line: 0, character: 0 }, end: { line: 0, character: 0 }, active: { line: 0, character: 0 } }, document: { uri: { scheme: 'file', fsPath: inside('src/c.js') }, languageId: 'javascript', getText: () => '' } };
+    await send('and how about the jitter?');
+    const both = ag().sent.pop();
+    assert(both.indexOf('</ide_context>') > 0 && both.endsWith(BLOCK), both);
+    assert.strictEqual(v.events(x).filter((e) => e.kind === 'user').pop().tag, 'c.js · 2 files');
+    v.fire({ type: 'setIde', sid: x, value: false }); m.ui.editor = undefined;
+    // no list: a short reply; nothing found by meaning; the setting off
+    const n = asked.length;
+    await send('yes, build it');
+    assert.deepStrictEqual([ag().sent.pop(), asked.length], ['yes, build it', n], 'a reply under four words: not searched, nothing added');
+    m.ibox.files = () => ({ files: [], why: 'not by meaning' });
+    await send('where do retries back off?');
+    assert.strictEqual(ag().sent.pop(), 'where do retries back off?');
+    assert.match(m.ui.traces.filter((l) => / file list: /.test(l)).at(-1), / file list: none \(not by meaning\)$/);
+    m.ibox.files = () => null;
+    await send('where do retries back off?');
+    assert.strictEqual(ag().sent.pop(), 'where do retries back off?', 'no answer in time: the message goes alone');
+    assert.match(m.ui.traces.filter((l) => / file list: /.test(l)).at(-1), / file list: none \(no answer in 300 ms\)$/);
+    m.ibox.files = () => LIST;
+    m.changeConfig({ 'codebaseIndex.enabled': true, 'codebaseIndex.fileList': false }); await flush();
+    await send('where do retries back off?');
+    assert.deepStrictEqual([ag().sent.pop(), asked.length], ['where do retries back off?', n], 'the setting off: not searched');
+    m.changeConfig({ 'codebaseIndex.enabled': true, 'codebaseIndex.fileList': true }); await flush();
+    // two messages in a row, the first one's list slow: they reach the agent in the order sent
+    let release;
+    m.ibox.files = (h, q) => (q.startsWith('first') ? new Promise((r) => { release = () => r(LIST); }) : LIST);
+    const before = ag().sent.length;
+    v.fire({ type: 'send', sid: x, text: 'first of the two messages' }); v.fire({ type: 'send', sid: x, text: 'ok' }); await flush();
+    assert.strictEqual(ag().sent.length, before, 'the second waits for the first');
+    release(); for (let i = 0; i < 8; i++) await flush();
+    ag().finish(); for (let i = 0; i < 6; i++) await flush();
+    assert.deepStrictEqual(ag().sent.slice(before), ['first of the two messages' + BLOCK, 'ok']);
+    m.perch.dispose();
+  }
+  // a Claude tab: Claude Code's own commands go without a list, as without IDE context
+  {
+    const box = { usable: true, files: () => ({ files: [{ path: '/elsewhere/b.py', start: 1, end: 9, score: 0.5 }], why: null }) };
+    const m = install(undefined, { config: { 'codebaseIndex.enabled': true }, codeIndex: box }); await flush(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    m.ui.answers.push('Not Now');
+    v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active; await flush();
+    v.fire({ type: 'send', sid: c, text: 'where is the retry code kept?' }); for (let i = 0; i < 6; i++) await flush();
+    assert(created[created.length - 1].sent.pop().endsWith('/elsewhere/b.py:1-9\n</codebase_files>'), 'a Claude tab gets it too');
+    v.fire({ type: 'send', sid: c, text: '/rename the retry code tab' }); for (let i = 0; i < 6; i++) await flush();
+    assert.strictEqual(created[created.length - 1].sent.pop(), '/rename the retry code tab');
+    m.perch.dispose();
+  }
+  // a tab closed while its message waits for the list: the message is dropped with the tab, and no agent starts for it
+  {
+    let release;
+    const box = { usable: true, files: () => new Promise((r) => { release = () => r({ files: [], why: 'nothing' }); }) };
+    const m = install(undefined, { config: { 'codebaseIndex.enabled': true }, codeIndex: box }); await flush(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    m.ui.answers.push('Not Now');
+    v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active; await flush();
+    const agents = created.length;
+    v.fire({ type: 'send', sid: c, text: 'where is the retry code kept?' }); await flush();
+    m.perch.closeSession(c); release(); for (let i = 0; i < 8; i++) await flush();
+    assert.strictEqual(created.length, agents, 'no agent for a closed tab');
     m.perch.dispose();
   }
 
@@ -7320,6 +7606,16 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const clash = props.filter((a) => props.some((b) => b.startsWith(a + '.')));
     assert.deepStrictEqual(clash, [], 'no setting is the parent of another: ' + clash.join(', '));
     assert(props.includes('agents.secretCheck.enabled') && props.includes('agents.secretCheck.ignore') && props.includes('agents.secretCheck.commands'), 'the secret check\'s three settings');
+  }
+  // topics can be switched off (agents.topic.enabled, on unless set to false), and Topic… is offered, in every menu and
+  // in the command palette, only while they're on
+  {
+    const pkg = require('../package.json');
+    const s = pkg.contributes.configuration.properties['agents.topic.enabled'] || {};
+    assert.deepStrictEqual([s.type, s.default], ['boolean', true]);
+    const entries = Object.entries(pkg.contributes.menus).flatMap(([menu, list]) => list.filter((x) => x.command === 'perch.setTopic').map((x) => [menu, x.when || '']));
+    assert(entries.some(([menu]) => menu === 'commandPalette'), 'in the command palette: ' + JSON.stringify(entries));
+    assert(entries.length >= 3 && entries.every(([, when]) => /\bconfig\.agents\.topic\.enabled\b/.test(when)), JSON.stringify(entries));
   }
 
   // the composer's secret check (note 110): the settings and the remembered hashes go to every page; "Not a secret" is
@@ -14148,6 +14444,97 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m = install(undefined, { config: { 'claude.executable': '/opt/claude' }, globals: { 'perch.skillPack.default': 'trivialpowers' } }); await flush();
     assert.deepStrictEqual(chosen(m), [['perch.skillPackChosen', true]], 'a pick stored before: set as the window starts');
     m.perch.dispose();
+  }
+
+  // ---- note 123: the window's secret values. Under Agentic Works (services on the context) the part offers
+  // secretValues: the aw-secret shim in global storage, the handle function, the user's exceptions and the values held,
+  // which this window serves on its socket; the ask is a modal, Allow its only yes. The part stopping takes the offer
+  // back and closes the socket. Standalone (no services) runs none of it; a server that cannot start is traced
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const { request } = require('../src/secretWindows');
+    const offers = [];
+    const services = { offer: (name, value) => { const o = { name, value, taken: false }; offers.push(o); return { dispose: () => { o.taken = true; } }; } };
+    const { shortTmp } = require('./shortTmp');
+    const partDir = shortTmp('perch-part-');   // short: its not-a-folder below must not pass 100 characters and fall back
+    // the sockets in a short folder of the test's own: under a long TMPDIR (macOS's) a home's own folder would pass 100
+    // characters and the sockets would go to the temp folder (secretServer.test.js tests that fallback)
+    const sockDir = path.join(shortTmp('perch-sock-'), 'w');
+    process.env.AW_SECRET_SOCKET_DIR = sockDir;
+    const H = 'c'.repeat(64);
+    let m = install(undefined, { config: { 'secretCheck.ignore': ['^ok-'] }, globals: { 'perch.secretCheck.allowed': [H] }, context: { services, extensionPath: partDir } });
+    const sock = path.join(sockDir, `window-${process.pid}.sock`);
+    await until(() => fs.existsSync(sock));
+    assert.ok(fs.existsSync(path.join(m.home, '.local', 'share', 'perch', 'secret-windows', 'handles.key')), "the handles' key under the home, wherever the sockets are");
+    assert.deepStrictEqual(offers.map((o) => o.name), ['secretValues'], 'offered once');
+    const sv = offers[0].value;
+    assert.strictEqual(sv.shim, path.join(m.context.globalStorageUri.fsPath, 'aw-secret'));
+    assert.ok(fs.readFileSync(sv.shim, 'utf8').endsWith(`exec '${process.execPath}' '${path.join(partDir, 'bin', 'aw-secret.js')}' "$@"\n`), "the shim runs this part's aw-secret");
+    assert.deepStrictEqual(sv.exceptions(), { ignore: ['^ok-'], allowed: [H] }, "the user's exceptions");
+    assert.match(sv.handleOf('v'), /^[a-z2-7]{6}$/);
+    sv.hold('teams:chat', [{ handle: 'k7q2xm', value: 'v'.repeat(12), rule: 'Secret assignment', where: { item: 'Chat' } }]);
+    assert.deepStrictEqual(await request(sock, { op: 'holds', handle: 'k7q2xm' }), { holds: true }, 'served on the socket');
+    // the ask: a modal naming the values and showing the command; only Allow says yes
+    const shownWith = [], warn0 = m.vscode.window.showWarningMessage;
+    m.vscode.window.showWarningMessage = (...a) => { shownWith.push(a); return warn0(...a); };
+    const q = { values: [{ rule: 'Secret assignment', where: { item: 'Chat', from: 'Ann' } }], command: 'echo hi' };
+    m.ui.answers.push({ title: 'Allow' });
+    assert.strictEqual(await m.perch.askSecretUse(q), true);
+    assert.deepStrictEqual(shownWith[0], ["Let an agent's command use a value kept from the agent?", { modal: true, detail: 'Secret assignment, from Ann, in Chat\n\nThe command:\necho hi' }, { title: 'Allow' }, { title: 'Deny', isCloseAffordance: true }]);
+    m.ui.answers.push({ title: 'Deny' });
+    assert.strictEqual(await m.perch.askSecretUse(q), false);
+    m.ui.answers.push(undefined);   // the modal closed
+    assert.strictEqual(await m.perch.askSecretUse(q), false);
+    m.vscode.window.showWarningMessage = warn0;
+    // the part stops: the offer taken back, the socket gone
+    for (const d of m.context.subscriptions.splice(0)) d.dispose();
+    m.ext.deactivate();
+    assert.ok(offers[0].taken, 'the offer taken back');
+    assert.ok(!fs.existsSync(sock), 'the socket gone with the part');
+    // standalone: nothing offered, no key, no socket
+    m = install(undefined, { context: { extensionPath: partDir } }); await flush(); await wait(30);
+    assert.ok(!fs.existsSync(path.join(m.home, '.local', 'share', 'perch', 'secret-windows')) && !fs.existsSync(sock), 'standalone: none of it');
+    m.perch.dispose();
+    delete process.env.AW_SECRET_SOCKET_DIR;
+    fs.rmSync(path.dirname(sockDir), { recursive: true, force: true });
+    // no global storage: no shim, never one in the temp folder (shared, and agents are told to run it), and no handles;
+    // traced. The temp folder is the test's own while the part starts
+    {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-tmp-')), tmpdir0 = process.env.TMPDIR, got = [];
+      process.env.TMPDIR = tmpRoot;
+      try {
+        m = install(undefined, { context: { services: { offer: (name, value) => { got.push(value); return { dispose() {} }; } }, extensionPath: partDir, globalStorageUri: undefined } });
+      } finally {
+        if (tmpdir0 === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = tmpdir0;
+      }
+      try {
+        await flush();
+        assert.deepStrictEqual([got.length, got[0].shim, got[0].handleOf], [1, null, null], 'no shim, no handles');
+        assert.ok(!fs.existsSync(path.join(tmpRoot, 'perch')), 'nothing in the temp folder');
+        const said = () => m.ui.traces.some((t) => / secret values: no handles in this window's copies: no global storage to write aw-secret in$/.test(t));
+        await until(said);
+        assert.ok(said(), 'traced');
+      } finally {
+        for (const d of m.context.subscriptions.splice(0)) d.dispose();
+        m.ext.deactivate();
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }
+    // a server that cannot start is traced
+    const notDir = path.join(partDir, 'a-file');
+    fs.writeFileSync(notDir, '');
+    process.env.AW_SECRET_SOCKET_DIR = path.join(notDir, 'sockets');
+    try {
+      m = install(undefined, { context: { services: { offer: () => ({ dispose() {} }) }, extensionPath: partDir } });
+      const said = () => m.ui.traces.some((t) => /secret values: this window's secret server did not start: /.test(t));
+      await until(said);
+      assert.ok(said(), 'traced');
+      for (const d of m.context.subscriptions.splice(0)) d.dispose();
+      m.ext.deactivate();
+    } finally {
+      delete process.env.AW_SECRET_SOCKET_DIR;
+      fs.rmSync(partDir, { recursive: true, force: true });
+    }
   }
 
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared

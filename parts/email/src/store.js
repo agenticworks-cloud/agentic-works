@@ -76,6 +76,15 @@ function createStore({ dir, now, watch = fs.watch }) {
     }
   }
 
+  /** Every email's record rewritten as `fn` gives it (one it leaves as it was is not written), whatever its state: not
+   *  through `put`, which leaves a cleared or answered record alone. */
+  function rewriteAll(fn) {
+    for (const r of emails()) {
+      const next = fn(r);
+      if (JSON.stringify(next) !== JSON.stringify(r)) writeJson(emailFile(r.id), next);
+    }
+  }
+
   function check() {
     const c = readJson(path.join(dir, 'check.json'));
     return c && typeof c === 'object' ? c : null;
@@ -231,7 +240,7 @@ function createStore({ dir, now, watch = fs.watch }) {
   }
   function dispose() { listeners.clear(); stopWatching(); }
 
-  return { account, accountId, emails, put, clear, check, setCheck, pending, update, prune, wipe, onDidChange, dispose };
+  return { account, accountId, emails, put, rewriteAll, clear, check, setCheck, pending, update, prune, wipe, onDidChange, dispose };
 }
 
 /** The account a store folder's records are of, read without making anything: null when account.json names none. */

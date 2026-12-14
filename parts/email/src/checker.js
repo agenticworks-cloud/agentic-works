@@ -18,7 +18,7 @@ class Stale extends Error { constructor() { super('The sign-in of this check is 
  * @param o.alive()  whether the check's sign-in is still the current one, and the folder's records still its account's:
  *                   asked after each of its asks to Microsoft and just before each write (R37)
  */
-function createChecker({ mail, store, now, log = () => {}, alive = () => true }) {
+function createChecker({ mail, store, now, log = () => {}, alive = () => true, hide = (t) => t }) {
   const live = () => { if (!alive()) throw new Stale(); };
   let addressesAsked = null;
   /** His addresses, asked once; a failure is forgotten so the next check asks again. */
@@ -35,7 +35,7 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true })
     return {
       id: m.id, conversationId: m.conversationId, receivedDateTime: m.receivedDateTime,
       from: { name: f.name || '', address: f.address || '' },
-      subject: m.subject, preview: m.bodyPreview, webLink: m.webLink, state,
+      subject: typeof m.subject === 'string' ? hide(m.subject) : m.subject, preview: typeof m.bodyPreview === 'string' ? hide(m.bodyPreview) : m.bodyPreview, webLink: m.webLink, state,
     };
   }
 

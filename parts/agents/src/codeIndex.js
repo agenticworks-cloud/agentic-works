@@ -161,6 +161,19 @@ class CodeIndex {
   /** Have the service look at these copies now: its answer ({ ok, ... }), or null when none answers in 5 seconds. */
   check(roots) { return process.platform === 'win32' ? Promise.resolve(null) : this._ask({ op: 'check', roots }, 5000); }
 
+  /**
+   * The file list for a message sent from `here` (note 206, step 4): the service's best files for the message, by
+   * meaning only, { files: [{ path, start, end, score }], why }; null when no service answers in `timeoutMs`, on
+   * Windows, or for an answer not of that shape. A message never waits longer than that for it.
+   */
+  async files(here, query, timeoutMs = 300) {
+    if (process.platform === 'win32') return null;
+    const r = await this._ask({ op: 'files', here, query, k: 5 }, timeoutMs);
+    if (!r || !Array.isArray(r.files)) return null;
+    const ok = r.files.every((f) => f && typeof f.path === 'string' && Number.isInteger(f.start) && Number.isInteger(f.end));
+    return ok ? { files: r.files, why: typeof r.why === 'string' ? r.why : null } : null;
+  }
+
   /** The service's progress.json (its queue, what it is doing, and why it is paused), parsed; null when there is none. */
   progress() {
     try { const j = JSON.parse(fs.readFileSync(path.join(this.baseDir(), 'progress.json'), 'utf8')); return j && typeof j === 'object' ? j : null; } catch (_) { return null; }

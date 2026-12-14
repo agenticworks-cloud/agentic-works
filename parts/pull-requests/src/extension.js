@@ -8,6 +8,7 @@ const { createTracker } = require('./tracker');
 const { createSync } = require('./sync');
 const { createPoller, pickInterval, THROTTLE_NOTE, OFFLINE_NOTE, IDLE_MS } = require('./poller');
 const { createHandoff } = require('./handoff');
+const { hideText, holderFor } = require('./secretHide');
 const { createMerger } = require('./merge');
 const { createLocalOrigins } = require('./origins');
 const { createMergeWatch } = require('./mergedElsewhere');
@@ -107,6 +108,12 @@ function activate(context, deps = {}) {
   });
 
   const handoff = createHandoff(vscode);
+  // A PR's title in its chat's first sentence is hidden by the rules (note 123); the service is the Agents part's. This
+  // part writes no copies, so the holder serves only the user's exceptions; a context without services hides with none.
+  const secretUse = context.services ? context.services.use('secretValues') : undefined;
+  if (secretUse) context.subscriptions.push(secretUse);
+  const holder = holderFor(secretUse);
+  const hide = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
   let panel = null;
   // whether the root has the Connections page; the command set is handoff's cached one, cleared when extensions change
   const showConnectionsLink = () => handoff.has('agenticWorks.connections').then((has) => { panel.connections = has; panel.render(); });
@@ -142,8 +149,8 @@ function activate(context, deps = {}) {
   });
   tracker.onLeft((rows) => { mergeWatch.handle(rows); });
   const origins = createLocalOrigins({ find: handoff.findSession, onChange: () => panel.render() });
-  panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, origins });
-  const repoView = createRepoView({ client, tokenFor: sync.tokenFor, tracker, panel, handoff, origins, now });
+  panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, origins, hide });
+  const repoView = createRepoView({ client, tokenFor: sync.tokenFor, tracker, panel, handoff, origins, now, hide });
 
   context.subscriptions.push(
     out,

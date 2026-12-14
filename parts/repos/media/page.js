@@ -6,6 +6,9 @@
 
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  // the Delete… box, which a workspace's tab draws too (deletebox.js, loaded before this page)
+  const DB = typeof module !== 'undefined' && module.exports ? require('./deletebox.js') : window.GannetDeleteBox;
+  const { NAME_ROWS, canDelete, deleteBoxHtml } = DB;
 
   const svg = (body, fill) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="${fill ? 'currentColor' : 'none'}" stroke="${fill ? 'none' : 'currentColor'}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   // a codicon glyph, `d` on VS Code's 16-unit grid, drawn at about 14 px in its 16 px box: an 18-unit view of it,
@@ -27,17 +30,18 @@
     cloud: svg('<path d="M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.6-.4 2.8 2.8 0 01.2 5.6"/><path d="M8 8v6M5.8 11.8L8 14l2.2-2.2"/>'),
     close: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
     add: svg('<path d="M8 3v10M3 8h10"/>'),
-    // new-folder, folder and shield: from @vscode/codicons (© Microsoft, CC BY 4.0), as VS Code 1.148 draws them: the
-    // glyphs of its codicon.ttf, scaled to 16 and rounded to 0.01 (the older codicons were here until 2026-11-29).
+    // new-folder, folder, shield and gear: from @vscode/codicons (© Microsoft, CC BY 4.0), as VS Code 1.148 draws them:
+    // the glyphs of its codicon.ttf, scaled to 16 and rounded to 0.01 (the older codicons were here until 2026-11-29).
     // VS Code draws them at 16 px, bigger than the panel's other icons, so here they are drawn at about 14 px, each
     // centred on its own middle: New Folder's plus reaches the glyph's bottom right corner, so centred it is level with
-    // the shield (Sean, 2026-11-29: "the icons look big on the workspace lines"). The shield opens a workspace's
-    // Permissions tab (note 108)
+    // the gear beside it (Sean, 2026-11-29: "the icons look big on the workspace lines"). The gear opens a workspace's
+    // tab, the shield a copy's repo's tab on Permissions (note 108)
     'new-folder': glyph('M2.03 4.48V5.97H5.6Q5.81 5.97 5.92 5.87L7.31 4.48L5.92 3.15Q5.81 2.99 5.6 2.99H3.52Q2.88 2.99 2.45 3.44Q2.03 3.89 2.03 4.48ZM1.01 4.48Q1.01 3.47 1.73 2.75Q2.45 2.03 3.52 2.03H5.6Q6.19 1.97 6.67 2.45L8.21 4H12.48Q13.55 4 14.27 4.72Q14.99 5.44 14.99 6.51V7.25Q14.56 6.88 13.97 6.61V6.51Q14.03 5.87 13.57 5.44Q13.12 5.01 12.48 5.01H8.21L6.67 6.56Q6.19 6.99 5.6 6.99H2.03V11.52Q2.03 12.11 2.45 12.56Q2.88 13.01 3.52 13.01H6.19Q6.35 13.49 6.61 13.97H3.52Q2.45 13.97 1.73 13.25Q1.01 12.53 1.01 11.52ZM16 11.52Q16 12.75 15.39 13.76Q14.77 14.77 13.76 15.39Q12.75 16 11.52 16Q10.29 16 9.25 15.39Q8.21 14.77 7.6 13.76Q6.99 12.75 6.99 11.52Q6.99 10.29 7.6 9.25Q8.21 8.21 9.25 7.6Q10.29 6.99 11.52 6.99Q12.75 6.99 13.76 7.6Q14.77 8.21 15.39 9.25Q16 10.29 16 11.52ZM12 9.01Q12 8.8 11.87 8.64Q11.73 8.48 11.52 8.48Q11.31 8.48 11.15 8.64Q10.99 8.8 10.99 9.01V10.99H9.01Q8.8 10.99 8.64 11.15Q8.48 11.31 8.48 11.52Q8.48 11.73 8.64 11.87Q8.8 12 9.01 12H10.99V13.97Q10.99 14.19 11.15 14.35Q11.31 14.51 11.52 14.51Q11.73 14.51 11.87 14.35Q12 14.19 12 14.03V12H14.03Q14.19 12 14.35 11.87Q14.51 11.73 14.51 11.52Q14.51 11.31 14.35 11.15Q14.19 10.99 13.97 10.99H12Z', 8.5, 9),
     folder: glyph('M2.03 4.48V5.97H5.6Q5.81 5.97 5.92 5.87L7.31 4.48L5.92 3.15Q5.81 2.99 5.6 2.99H3.52Q2.88 2.99 2.45 3.44Q2.03 3.89 2.03 4.48ZM1.01 4.48Q1.01 3.47 1.73 2.75Q2.45 2.03 3.52 2.03H5.6Q6.19 1.97 6.67 2.45L8.21 4H12.48Q13.55 4 14.27 4.72Q14.99 5.44 14.99 6.51V11.52Q14.99 12.53 14.27 13.25Q13.55 13.97 12.48 13.97H3.52Q2.45 13.97 1.73 13.25Q1.01 12.53 1.01 11.52ZM2.03 6.99V11.52Q2.03 12.11 2.45 12.56Q2.88 13.01 3.52 13.01H12.48Q13.12 13.01 13.57 12.56Q14.03 12.11 14.03 11.52V6.51Q14.03 5.87 13.57 5.44Q13.12 5.01 12.48 5.01H8.21L6.67 6.56Q6.19 6.99 5.6 6.99Z'),
     shield: glyph('M9.23 7.25Q9.23 7.63 9.04 7.95Q8.85 8.27 8.48 8.37V9.49Q8.48 9.71 8.35 9.87Q8.21 10.03 8 10.03Q7.79 10.03 7.65 9.87Q7.52 9.71 7.52 9.49V8.37Q7.15 8.27 6.96 7.95Q6.77 7.63 6.77 7.25Q6.77 6.72 7.12 6.35Q7.47 5.97 8 5.97Q8.53 5.97 8.88 6.35Q9.23 6.72 9.23 7.25ZM7.15 2.03Q6.4 2.56 5.41 2.93Q4.43 3.31 3.36 3.41L2.51 3.52Q2.29 3.52 2.16 3.65Q2.03 3.79 1.97 4V6.77Q2.03 8.75 2.99 10.48Q3.95 12.21 5.71 13.23L7.73 14.45Q8 14.56 8.27 14.45L10.29 13.23Q12.05 12.21 13.04 10.48Q14.03 8.75 14.03 6.77V4Q14.03 3.79 13.87 3.65Q13.71 3.52 13.49 3.52L12.64 3.41Q11.57 3.31 10.59 2.93Q9.6 2.56 8.85 2.03L8.37 1.65Q8.21 1.49 8 1.49Q7.79 1.49 7.63 1.65ZM2.99 6.77V4.48L3.52 4.43Q4.69 4.27 5.79 3.84Q6.88 3.41 7.68 2.88L8 2.67L8.32 2.88Q9.12 3.41 10.21 3.84Q11.31 4.27 12.53 4.43L13.01 4.48V6.77Q13.01 8.48 12.16 9.97Q11.31 11.47 9.81 12.37L8 13.44L6.19 12.37Q4.69 11.47 3.84 9.97Q2.99 8.48 2.99 6.77Z'),
+    gear: glyph('M8 5.97Q7.15 5.97 6.56 6.56Q5.97 7.15 5.97 8Q5.97 8.85 6.56 9.41Q7.15 9.97 8 9.97Q8.85 9.97 9.41 9.41Q9.97 8.85 9.97 8Q9.97 7.15 9.41 6.56Q8.85 5.97 8 5.97ZM8 9.01Q7.57 9.01 7.28 8.72Q6.99 8.43 6.99 8Q6.99 7.57 7.28 7.28Q7.57 6.99 8 6.99Q8.43 6.99 8.72 7.28Q9.01 7.57 9.01 8Q9.01 8.43 8.72 8.72Q8.43 9.01 8 9.01ZM14.56 9.71 13.28 8.64 13.17 8.53Q12.96 8.27 12.99 7.92Q13.01 7.57 13.28 7.36L14.56 6.29Q14.77 6.13 14.67 5.87Q14.24 4.43 13.23 3.31Q13.12 3.15 12.91 3.15L12.75 3.2L11.04 3.79H10.93Q10.61 3.79 10.37 3.6Q10.13 3.41 10.08 3.15L9.81 1.49Q9.76 1.23 9.49 1.17Q8.75 1.01 8 1.01Q7.25 1.01 6.51 1.17Q6.24 1.23 6.19 1.49L5.87 3.25Q5.76 3.52 5.55 3.65Q5.33 3.79 5.12 3.79Q4.96 3.79 4.8 3.79L3.25 3.2L3.09 3.15Q2.88 3.15 2.77 3.31Q1.76 4.43 1.33 5.87Q1.23 6.13 1.44 6.29L2.83 7.47Q3.04 7.73 3.01 8.08Q2.99 8.43 2.72 8.64L1.44 9.71Q1.23 9.92 1.33 10.13Q1.76 11.57 2.77 12.69Q2.88 12.85 3.09 12.85L3.25 12.8L4.96 12.21H5.12Q5.39 12.21 5.63 12.4Q5.87 12.59 5.92 12.85L6.19 14.51Q6.24 14.77 6.51 14.83Q7.25 14.99 8 14.99Q8.75 14.99 9.49 14.83Q9.76 14.77 9.81 14.51L10.13 12.75Q10.24 12.48 10.45 12.35Q10.67 12.21 10.93 12.21Q11.04 12.21 11.2 12.21L12.75 12.8L12.91 12.85Q13.12 12.85 13.23 12.69Q14.24 11.57 14.67 10.13Q14.77 9.92 14.56 9.71ZM12.75 11.73 11.52 11.31Q11.2 11.2 10.93 11.2Q10.35 11.2 9.87 11.52Q9.39 11.84 9.17 12.37L9.12 12.69L8.91 13.92Q8.43 13.97 8 13.97Q7.57 13.97 7.09 13.92L6.88 12.69Q6.77 12.05 6.27 11.63Q5.76 11.2 5.12 11.2H4.75L4.48 11.31L3.25 11.73Q2.72 11.04 2.4 10.24L3.36 9.39Q3.95 8.91 4 8.16Q4.05 7.41 3.57 6.83L3.36 6.61L2.4 5.76Q2.72 4.96 3.25 4.27L4.48 4.69Q4.8 4.8 5.12 4.8Q5.65 4.8 6.13 4.48Q6.61 4.16 6.83 3.63L6.88 3.31L7.09 2.08Q7.57 1.97 8 1.97Q8.43 1.97 8.91 2.08L9.12 3.31Q9.23 3.95 9.73 4.37Q10.24 4.8 10.88 4.8H11.25L11.52 4.69L12.75 4.27Q13.28 4.96 13.6 5.76L12.64 6.61Q12.05 7.09 12 7.84Q11.95 8.59 12.43 9.17L12.64 9.39L13.6 10.19Q13.28 11.04 12.75 11.73Z'),
     'eye-closed': svg('<path d="M3.5 6.5c1.2 1.4 2.7 2.1 4.5 2.1s3.3-.7 4.5-2.1"/><path d="M5 8.1l-.8 1.1M7 8.6l-.3 1.3M9 8.6l.3 1.3M11 8.1l.8 1.1"/>'),
-    loading: svg('<path d="M8 2a6 6 0 106 6"/>'),
+    loading: DB.LOADING,   // svg('<path d="M8 2a6 6 0 106 6"/>'), the Delete… box's spinner too
     pin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>'),
     unpin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>'),
     // a repo's tab: a small window, a box with a bar under its top edge
@@ -79,20 +83,21 @@
     return !String(drag.id).startsWith(over.id + '/');
   }
 
-  const recentButton = (id) => ({
+  const PINS = {
     all: `<button class="act" data-act="addRecent" title="Add to Recent">${ICONS.pin}</button>`,
     recent: `<button class="act" data-act="removeRecent" title="Remove from Recent">${ICONS.unpin}</button>`,
-  })[placeOf(id)] || '';
+  };
   /** The repo row a copy row sits under: its id up to the copy's key, or null. */
   const repoRowOf = (id) => { const m = /^(o:[^/]+(?:\/all)?\/r:[^/]+\/[^/#]+(?:#\d+)?)\/c:/.exec(String(id)); return m ? m[1] : null; };
-  /** A row's pin (2026-12-05): a repo row's, when it shows one copy or none; else each copy's, by where its repo
-   *  row sits. */
-  function pinOf(row) {
+  /** Where a row's pin moves it from (2026-12-05), 'all' or 'recent': a repo row's own place, when it shows one copy or
+   *  none; else each copy's, by where its repo row sits; null for a row with no pin. */
+  function pinPlaceOf(row) {
     const cv = row.contextValue || '';
-    if (/^repo-/.test(cv)) return cv === 'repo-multi' ? '' : recentButton(row.id);
+    if (/^repo-/.test(cv)) return cv === 'repo-multi' ? null : placeOf(row.id);
     const repo = /^checkout-local/.test(cv) && repoRowOf(row.id);
-    return repo ? recentButton(repo) : '';
+    return repo ? placeOf(repo) : null;
   }
+  const pinOf = (row) => PINS[pinPlaceOf(row)] || '';
 
   /**
    * features: what the host says the page may draw beyond the rows; `prs`, whether the PRs part is on, `agents`, whether
@@ -115,7 +120,9 @@
     // has none
     const shield = features.agents === true && /^checkout-local(-foreign)?$/.test(row.contextValue || '') ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : '';
     const copyPin = /^checkout-local/.test(row.contextValue || '') ? pinOf(row) + shield : '';   // a copy row's pin and shield, beside its bin
-    const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, ...(many ? { gannetMany: true } : {}), preventDefaultContextMenuItems: true }));
+    // the right-click menu (a long press, where the browser makes it one) has the row's pin too (Repos note 101)
+    const pin = { all: 'add', recent: 'remove' }[pinPlaceOf(row)];
+    const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, ...(many ? { gannetMany: true } : {}), ...(pin ? { gannetPin: pin } : {}), preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
       : row.hasChildren ? `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`
         : iconHtml(row.icon).replace('class="ic', 'class="lic');
@@ -223,59 +230,6 @@
     return `<div class="hint ${error ? 'error' : 'info'} rnline" style="margin-left: ${indent}px">${esc(text)}</div>`;
   }
 
-  const NAME_ROWS = 10;   // the names listed in the box over several rows at first
-  const BOX_ROWS = 5;   // the repos listed under a heading of the Delete… box at first; "N more" opens the rest
-  /** Whether the Delete… box's Delete is on: checking done, every repo answered or out of time, the name typed where asked. */
-  const canDelete = (box, typed) => !!box && box.state === 'checking' && !!box.ready && (!box.name || typed === box.name);
-  /**
-   * The Delete… box, under the line it is about (Sean, 2026-12-02: "it takes forever to generate the list on what's not
-   * pushed, then it shows this giant ugly confirmation dialog"): what Delete does and what is in it, the repos with work
-   * on no remote and those git couldn't answer for (BOX_ROWS of each, then how many more), how far the check has got,
-   * the name to type when something is at stake, Delete and Cancel; after Delete, that it is under way, or what went
-   * wrong. `box`: as the host sends it (deleteBox.js); `typed`: the name typed so far; `more`: the lists opened in full;
-   * `indent`: px, under its line's icon.
-   */
-  function deleteBoxHtml(box, { typed = '', more = {}, indent = 38 } = {}) {
-    const head = `<div class="delbox" data-token="${esc(box.token)}" tabindex="-1" style="margin-left: ${indent}px">`;
-    const close = '<div class="dbtns"><button class="dbtn" data-del="cancel">Close</button></div></div>';
-    if (box.state === 'refused') return head + `<div class="hint error">${esc(box.error)}</div>` + close;
-    if (box.state === 'report') {
-      const failed = box.failed || [];
-      return head + `<div class="dtitle">${esc(box.went)} of ${esc(box.count)} ${box.forGood ? 'were deleted for good.' : 'went to the Trash.'}</div>`
-        + (failed.length ? `<div class="dhead warn">${esc(`Couldn't delete ${failed.length}:`)}</div>`
-          + failed.map((r) => `<div class="drepo" title="${esc(r.dir)}"><span class="dname">${esc(r.name)}</span><span class="dwhat">${esc(r.why)}</span></div>`).join('') : '') + close;
-    }
-    let h = head + `<div class="dtitle">${esc(box.title)}</div>` + (box.lines || []).map((l) => `<div class="dline">${esc(l)}</div>`).join('')
-      + (box.facts ? `<div class="dfacts">${esc(box.facts)}</div>` : '');
-    if (box.state === 'deleting') {
-      const what = box.many ? (box.forGood ? `Deleting ${esc(box.doing)} of ${esc(box.count)}…` : `Moving ${esc(box.doing)} of ${esc(box.count)} to the Trash…`)
-        : (box.forGood ? 'Deleting…' : 'Moving to the Trash…');
-      return h + `<div class="dline busy"><span class="spin">${ICONS.loading}</span>${what}</div></div>`;
-    }
-    if (box.state === 'failed') return h + `<div class="hint error">${esc(box.error)}</div>` + close;
-    const list = (key, items, what, max = BOX_ROWS) => items.slice(0, more[key] ? items.length : max)
-      .map((r) => `<div class="drepo" title="${esc(r.dir)}"><span class="dname">${esc(r.name)}</span>${what ? `<span class="dwhat">${esc(what(r))}</span>` : ''}</div>`).join('')
-      + (!more[key] && items.length > max ? `<div class="dmore" data-del="more" data-list="${key}" role="button" tabindex="0">${items.length - max} more</div>` : '');
-    if (box.unsaved) h += `<div class="dline warn">${esc(box.unsaved)}</div>`;
-    if (box.many) h += list('names', box.names || [], null, NAME_ROWS);
-    const stake = box.atStake || [], unread = box.unread || [];
-    if (stake.length) h += `<div class="dhead warn">⚠ ${stake.length} ${stake.length === 1 ? 'repo has' : 'repos have'} work on no remote</div>` + list('stake', stake, (r) => r.what);
-    if (unread.length) {
-      const late = unread.filter((r) => r.late).length, read = unread.length - late;
-      h += `<div class="dhead">${esc(`? ${[read ? `${read} git couldn't read` : '', late ? `${late} not checked` : ''].filter(Boolean).join(' · ')}`)}</div>`
-        + list('unread', unread, (r) => r.why);
-    }
-    if (box.clean) h += `<div class="dline">${esc(box.clean)}</div>`;
-    if (!box.ready) h += `<div class="dline dprog"><span class="spin">${ICONS.loading}</span>Checking ${esc(box.checked)} of ${esc(box.total)}…</div>`;
-    if (box.name) {
-      const it = box.many ? 'them' : 'it';
-      h += `<div class="dask">Type <span class="dkey">${esc(box.name)}</span> to delete ${it}:</div>`
-        + `<input class="delname" type="text" spellcheck="false" value="${esc(typed)}" aria-label="Type ${esc(box.name)} to delete ${it}">`;
-    }
-    return h + `<div class="dbtns"><button class="dbtn primary" data-del="go"${canDelete(box, typed) ? '' : ' disabled'}>Delete</button>`
-      + '<button class="dbtn" data-del="cancel">Cancel</button></div></div>';
-  }
-
   /**
    * The folders listed under the name box (Sean, 2026-12-01: "show the list of folder and allow entering new folder"):
    * those whose name holds what is typed, any case; the one named exactly first, then those it starts, then the rest,
@@ -346,20 +300,23 @@
         + delBox(row.id, (depth + 1) * 8 + 20 + 18)
         + (t.renaming && t.renaming.id === row.id ? renameLineHtml(t.renaming.text, t.renaming.error, (depth + 1) * 8 + 20 + 18) : '')).join('');
     };
-    // the arrow after Remove opens the directory's tree; Delete… (the bin) shows on hover, not for the home folder.
-    // Remove has the unpin icon, as Remove from Recent has (Sean, 2026-12-02: "the remove from list icon, instead x, show
-    // unpin icon"); Add Workspace…'s plus sits under the arrows (Sean, 2026-12-02: "+ Add Workspace... line is
-    // indendated, alighn with the above lines >")
+    // the arrow after Remove opens the directory's tree. Remove has the unpin icon, as Remove from Recent has (Sean,
+    // 2026-12-02: "the remove from list icon, instead x, show unpin icon"); Add Workspace…'s plus sits under the arrows
+    // (Sean, 2026-12-02: "+ Add Workspace... line is indendated, alighn with the above lines >"). The gear opens the
+    // workspace's tab: its Permissions and Codebase search while the Agents part is on, and its Delete, so with the
+    // part off it is not on home, which can't be deleted (Sean, 2026-12-13: "can we move the trash icon function into
+    // the permissions panel? then, the shield icons can change to configuration or something"; note 108)
     return items.map((w) => {
       const open = !w.missing && t.open.has(WS + w.path);
-      return `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}"${w.missing ? '' : ` aria-expanded="${open}"`}>`
+      // the right-click menu (a long press, where the browser makes it one): Remove from List, missing or not (Repos note 101)
+      const ctx = esc(JSON.stringify({ webviewSection: 'workspace', path: w.path, preventDefaultContextMenuItems: true }));
+      return `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}"${w.missing ? '' : ` aria-expanded="${open}"`} data-vscode-context='${ctx}'>`
       + `<span class="lead"><button class="act" data-act="remove" title="Remove from List">${ICONS.unpin}</button></span>`
       + `<span class="tw">${w.missing ? '' : `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`}</span>`
       + `<span class="lic">${ICONS.folder}</span><span class="label">${esc(w.label)}</span>${w.missing ? '<span class="desc">Missing</span>' : ''}`
-      + (w.missing ? '' : `<span class="keep">${w.deletable ? `<button class="act hov" data-act="delete" title="Delete Recursively…">${ICONS.trash}</button>` : ''}`
-        + `<button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
-        + `${features.agents === true ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : ''}</span>`)
-      + '</div>' + delBox(WS + w.path, 38) + box(w) + inside(w);
+      + (w.missing ? '' : `<span class="keep"><button class="act" data-act="newFolder" title="Create New Local Repo Folder…">${ICONS['new-folder']}</button>`
+        + `${features.agents === true || w.deletable ? `<button class="act" data-act="settings" title="Settings">${ICONS.gear}</button>` : ''}</span>`)
+      + '</div>' + box(w) + inside(w);
     }).join('')
       + `<div class="ws add" data-act="add" title="Add a directory you keep repos in to this list"><span class="lead"></span><span class="lic">${ICONS.add}</span><span class="label">Add Workspace…</span></div>`;
   }
@@ -571,7 +528,7 @@
   });
   let postedOpen = null;       // the open ids last posted to the host
   const decoFor = (row) => (row.git ? decoOf(gitMaps.get(row.git.root), row.git, !!row.hasChildren, row.git.outer && gitMaps.get(row.git.outer.root)) : null);
-  let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether a workspace's line has the shield
+  let features = {};   // from the host, before the rows: whether the PRs part is on (a repo's button is PRs and Commits, or Commits), whether the Agents part is (home's line has the gear then)
 
   const $search = document.getElementById('file-search');
   const $query = document.getElementById('file-search-query');
@@ -940,7 +897,7 @@
     else if (m.type === 'deleted') {   // rows that went: they leave the page, the focus goes on to the next, the selection ends
       const ids = (Array.isArray(m.ids) ? m.ids : []).filter((id) => typeof id === 'string');
       if (!ids.length) return;
-      // a workspace deleted from its line: its rows go, and nothing else moves (the list's own message follows)
+      // a workspace deleted, from its tab: its rows go, and nothing else moves (the list's own message follows)
       if (S.onlyLines(ids, wsItems.map((w) => WS + w.path))) {
         for (const id of [...byId.keys()]) if (ids.some((g) => id === g || S.isUnder(id, g, parents))) byId.delete(id);
         for (const g of ids) for (const p of [...kids.keys()]) if (p === g || S.isUnder(p, g, parents)) kids.delete(p);

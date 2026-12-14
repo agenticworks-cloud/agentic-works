@@ -227,6 +227,11 @@ done stays done (globalState `agenticWorks.getStarted.done`). The order and each
 | Search your code (optional) | Agents on | the codebase search choice, or Not Now |
 | Choose your parts | always | a switch, Done or All settings |
 
+*Since 2026-12-13, finished once, finished for good:* once every step the user's parts call for has been done or Not
+Now'd, the machine records the walkthrough finished (`~/.config/agentic-works/get-started-finished`), and no start in
+any app or profile there opens the page by itself again, whatever a step's mark says later (*Get started, finished
+once, finished for good*, in the follow-ups).
+
 With a company file the order is GitHub, Claude, Talk, tools, Teams, Jira, code, parts; without one it is Claude, Talk,
 Teams, Jira, GitHub, code, parts. VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own (`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only
 Agentic Works may use), so it also sits on VS Code's Welcome page, and **Agentic Works: Get Started** opens it again. Its steps, each
@@ -1694,6 +1699,30 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the pixel through the line's redraws, the line its height, and the box its text, caret and keyboard through a
     turn's end and start, past the blur Chrome sent at each, and through real clicks on the dots beside it. Not yet
     seen in VS Code, so not VS Code's right-click menu.
+- **Topics can be switched off — Built (1.1.42)** *(Sean, 2026-12-12, at a tab's working line: "the current topic
+  resolution, like skill packs in works in the screen shot, do we allow turning it off?"; told there was no way: "i'm
+  thinking of that not everyone will want it", and who: "if the work pattern is having the session tab name synched to
+  the topic, this additional topic does not have value for him, furthermore, the accuracy is not 100% and that may
+  bother him even more"; then "looks good" to what off does, and to where the switch is)*. Built on works3, from local
+  main at `ca5fc663`; merged locally into main in `47aa201f` (2026-12-12) and included in 1.1.42.
+  - *The switch:* the setting `agents.topic.enabled`, on by default: "Name each tab's topic, the few words on its
+    working line, with a small model in the background." A VS Code setting, as the part's other on and off choices
+    are (`agents.ideContext`, `agents.secretCheck.enabled`): each person's, in user settings for every window, and a
+    workspace can set its own. The company file has no say.
+  - *Off:* no tab asks for a topic: no headless run, and no line about one in the Agents output channel. None shows,
+    on the working line, in a turn's summary line or under the last answer, and none can be typed: Topic… isn't
+    offered (its menu rows and the command palette have `config.agents.topic.enabled` in their `when`), and does
+    nothing if run anyway; a topic saved from a box left open isn't kept, and the page is told the tab again. The
+    company's rule and a tab's own aren't used, and the Rules tab shows one row instead, *Off: no tab names or shows
+    a topic*, which opens the setting *(my call: the row opens it)*.
+  - *At once:* open tabs follow the switch at once. A question out when it is switched off: its answer isn't taken,
+    and on a profile without Haiku it isn't asked again of the tab's own model. Each tab keeps the topic it had, and
+    shows it again when topics are switched on; the next message names one as before.
+  - *Code:* `parts/agents/src/extension.js` (`topicsOn`, and its checks in `nameTopic`, `toTab`, `setTopic`,
+    `putTopic`, `rulesNow` and `openTarget`; `topicChanged`, on the setting's change), `parts/agents/src/explorer.js`
+    (`listRules`'s `off`), `parts/agents/src/topic.js` (`SETTING`, `SETTING_TARGET`) and `parts/agents/package.json`.
+  - *Checked:* the explorer and host tests (each new check, taken out in turn, made one fail), the part's offline
+    suite and `npm run check`, and the root's tests and manifest check. Not yet seen in VS Code.
 - **A profile's own icon, and a cube for Bedrock — Built (1.1.38)** *(Sean, 2026-12-05: "for user
   defined profiles, can we allow using [the company's] icon as well? ... And, i want to also provide AWS icon, both
   static/animated for Bedrock profile")*. Each profile the user added gets an icon of its own: its way's until another
@@ -1733,6 +1762,18 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   its arrow and its name 4 px after the icon; folder and file names still line up, and the boxes under a row move with
   it. Built on feat/repos-compact-rows and merged locally into main in `03a6b67` (2026-12-06) and included in 1.1.38;
   not yet tried in a real window.
+- **A workspace's gear, and its Delete in its tab — Built (1.1.42)** *(Sean, 2026-12-13, at the Repos sidebar's
+  Workspaces: "i realize the folders for workspaces, ppl will rarely delete a folder recursively right there. can we
+  move the trash icon function into the permissions panel? then, the shield icons can change to configuration or
+  something, right?"; then "yes" to doing it on the workspace lines only, and "looks good" to a mockup; Repos note
+  [101](../../parts/repos/docs/notes/101-gannet.md#ws-delete-tab) and [note 108](108-permissions.md#ui))*. In the Repos
+  sidebar, a workspace line (`/git`, `~/code`, `~`) has no bin, and its shield is a gear, **Settings**, which opens the
+  workspace's tab. The tab is headed with the workspace's name; after Permissions and Codebase search, while the Agents
+  part is on, it ends with **Delete**: a line on what it does and **Delete Recursively…**, which opens the Delete… box
+  under it, with the same check and the same name to type. Home's tab has no Delete, so with the Agents part off home's
+  line has no gear. Once the folder is gone, the workspace leaves the list and its tab closes. The bins in a workspace's
+  tree and the copies' shields stay. Built on works3, from local main at `df640d08`; merged locally into main in
+  `6a0090c1` (2026-12-13) and included in 1.1.42.
 - **Agentic Development Skill Pack, chosen for each chat — Built (1.1.38)** *(Sean, 2026-12-06: "now
   trivialpowers, can we allow user to choose between trivialpowers, superpowers and pstack, during walkthrough and per
   session ... and allow not using at all", then "codex as well"; [note 116](116-skill-packs.md))*. A chat works with
@@ -1843,7 +1884,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with
   the side bar hidden. So each start, while a shown step is neither done nor Not Now'd, opens the Get started page and
-  the Perch view as the first start does (not the PRs tab, which stays first-start only).
+  the Perch view as the first start does (not the PRs tab, which stays first-start only). *Since 2026-12-13, only until
+  the walkthrough has been finished once on the machine: Get started, finished once, finished for good, below.*
 - **The prompt an answer is for, pinned — Built (0.5.9)** *(Sean, 2026-11-25: in the Perch tab "it's hard to see
   what the response is for"; "follow your scrolling")*. Ported from Perch 0.7.49 (its note 401): a strip above the
   transcript shows the prompt whose answer is at the top of the view, once its bubble has scrolled off; a long one
@@ -2130,6 +2172,109 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   and included in 1.1.41)*. A Needs you section above the Jira part's Jira | Confluence switch, which the Jira icon's
   badge counts: mentions of him anywhere on the site, tickets newly assigned to him by someone else, and comments from
   others on his tickets and pages, until he answers or clears them, kept in a folder every window shares.
+- **Buttons a finger can reach — Built (1.1.42)** *(Sean, 2026-12-13, in VS Code for the web on his tablet: "the unpin
+  icon on the workspaces repo in the repos sidebar cannot work on a tablet as they show up only when the mouse is
+  hovered over, right?", then "yes" to the change, starting with Repos and checking the other sidebars)*. On a screen
+  that can't hover (CSS `@media (hover: none)`: a tablet's), whatever a hover alone shows is always there. In Repos: a
+  workspace line's Remove from List, and each row's buttons; the selected row shows its buttons with a mouse too, as VS
+  Code's own trees do; and the right-click menu (a long press, where the browser makes it one) has Remove from List on a
+  workspace's line and Add to Recent or Remove from Recent on a row with a pin (Repos note
+  [101](../../parts/repos/docs/notes/101-gannet.md), *Buttons a finger can reach*). In the AI sidebar: a past chat's ✎
+  and ⑂, Copy on a code block or a command, and a profile's ✎ (Agents note
+  [401](../../parts/agents/docs/notes/401-perch-tab-ui.md), *Interaction and accessibility*). In Email and Jira, a Needs
+  you row's Clear ([117](117-email.md), [122](122-jira-needs-you.md)): it showed on hover or with the row focused, but
+  the tap that focuses a row opens its thread, ticket or page, which takes the focus. In Pull Requests, a row's eye
+  ([its design](../../parts/pull-requests/docs/notes/101-design.md)): the selected row showed it, but faded out on the
+  others it still took a tap, unseen. Teams is unchanged: the selected row shows its Clear, a row stays selected while
+  its chat opens, and hidden on the others the Clear takes no tap. Built on touch-buttons, from local main at
+  `df640d08`; merged locally into main in `61d32b07` (2026-12-13) and included in 1.1.42.
+  - **A tap on a message** *(2026-12-14: Sean left it to the works session, "do as you suggest"; built on
+    tap-shows-buttons, merged locally into main in `b0402033` and included in 1.1.42)*: in editor tabs, an email
+    thread's **Ask** and a Teams message's hover bar (its reactions, Ask and ⋯) showed only on hover or with focus
+    inside the message, which a tap on it doesn't give. Always there, they would be on every message of a thread. Now
+    a tap on a message shows that message's, as a hover does, until a tap elsewhere; the message drawn again keeps
+    them. A finger's or a pen's tap (its pointer's type), not a mouse's click, whose hover shows them already; a
+    mouse's click elsewhere still hides them. A finger that scrolls is no tap, and nor is one dragged more than 10
+    pixels where nothing scrolls. In a channel, a reply is tapped on its own, not with its post.
+  - **Kept so:** `test/touchButtons.test.js` reads every part's stylesheets and the two pages with their CSS in their
+    code, and fails on a rule that shows something only on hover with no twin in an `@media (hover: none)` after it,
+    unless the test lists it, with why: shown on the selected row too, dimmed rather than hidden, or shown on a tapped
+    message too (the page's tests tap it). One it lists that stays hidden where nothing hovers must be hidden with
+    visibility or display, since a tap still hits a button hidden by its opacity alone. It also fails on a rule that
+    shows something on hover inside another at-rule (`@supports`, another `@media`). It reads CSS only: a button a
+    script shows on hover would get past it, and none does today.
+  - **Not tried on a device.** The rules were checked in headless Chrome, with a mouse and with touch emulated, not on
+    a tablet. So was the tap on a message (2026-12-14): on main, a tap showed neither page's buttons, and a tap where
+    the Ask would be did nothing; with the change, a tap showed that message's and its Ask asked, a finger's scroll
+    (a pointercancel there, even where nothing could scroll) left them, a tap elsewhere hid them, and a mouse's hover
+    and click were as before. Safari, which a tablet may run, wasn't tried. Whether a long press opens VS Code's menu
+    in the browser of Sean's tablet is untried: a repo row can be dragged, and a touch browser may take a long press
+    on it for the start of a drag.
+- **Get started, finished once, finished for good — Built (1.1.42)** *(Sean, 2026-12-13: "why is the get started page
+  always show up when we do vscode reload?", then "the thing is this is not even a new installation. after installation
+  is done with first first walk though, the walkthrough page should not show up ever, right? if a connection is broken,
+  it should be connections page. is it because we do not have latest installation yet? but the code chnage already got
+  it?", and "yes" to the change as described)*.
+  - *Why it showed:* in his VS Code of its own, Talk wasn't done. With a company gateway it is done only by a turn
+    answered in a Claude tab on the gateway's profile, and his tabs start on his own sign-in's; it has no Not Now; and
+    the tab that opens by itself for it (`gateway.openTabOnTalk`) opens only while no Perch tab is open, which a window
+    that brings its tabs back never is. Until 1.1.40 a refused key also erased Talk's mark, and it still erases Connect
+    Claude's. Each start opened the page while a step was left (*Get started comes back until it's finished*, 0.5.8).
+    His build was main's (1.1.41): main didn't change this.
+  - *Finished once:* once every step the user's parts call for (below) has been done or Not Now'd, Agentic Works writes
+    `~/.config/agentic-works/get-started-finished`, beside the profiles and the installer's request
+    (`AGENTIC_WORKS_GET_STARTED_FINISHED` overrides it; under the test harness there is none unless a test names one).
+    From then on no start opens Get started by itself, in any app or profile on the machine: a VS Code of its own, the
+    user's own VS Code, VS Code for the web, whose extensions run there too *(my call: on the machine, not in
+    globalState, which each app and profile keeps apart, and VS Code for the web in the browser)*. A step's mark lost
+    later, Connect Claude's to a refused key among them, changes nothing: a broken connection is the Connections page's
+    to show, and that page doesn't open by itself. **Agentic Works: Get Started** still opens the page, and so does an
+    installer's request file, once *(my call: an installer asks for it on its first run)*. A first start in another
+    app or profile of a finished machine opens the PRs tab, a terminal and the Perch view, and not the page. Nothing
+    removes the file; deleting it brings back the rule of 0.5.8.
+  - *When it is looked for:* when a step is newly done or Not Now'd, at Done or All settings in Choose your parts, and
+    at each start. Not when steps are only hidden, as a part switched off does: the page's switch does Choose your
+    parts without looking, since its part is about to show or hide its steps, or a refused stop puts it back; Done
+    looks, unless a switch is still under way, from its setting being written until its part has started or stopped,
+    or a refused stop has put the switch back. A part left off finishes it at Done or the next start.
+  - *The user's parts, not this window's:* the finish is judged by the parts as the user's settings switch them. A part
+    that failed to start, or one this workspace's settings switch off, still has its steps counted, done or not; one
+    only this workspace switches on has none. *(My call: the record is for good, and a window's state may not be.)* A
+    company file that is there but not valid holds the record back, its steps unknown; one that isn't there can't be
+    told from no company.
+  - *Records from earlier builds:* at its first start on this build, each app and profile's record is looked at once
+    (`agenticWorks.getStarted.carriedOver`), judged by the user's parts too. Every step done or Not Now'd but
+    Connect Claude and Talk, the two marks a refused key erased, counts as finished *(my call: someone mid-walkthrough
+    with only those two left stops seeing the page by itself)*. Once means once there is an answer: a record that
+    counts but can't be recorded yet, its company file not valid or the write refused, is looked at again at the next
+    start. Sean's record in his VS Code of its own is one; his own VS Code's (the skill pack left as well) isn't, and
+    shares the machine's record once the other has written it. A record started on this build is finished only by
+    finishing: its first start never has Choose your parts done, which only the page marks.
+  - *Not done:* in a remote window (SSH, WSL, a container) Agentic Works runs on the remote, so its record is the
+    remote's, while the step marks and the look at an earlier record are the app's, kept locally: the look can be spent
+    there, leaving this machine on the rule of 0.5.8 until its last steps are done.
+  - *Checked:* the loader and Get started tests. Each new test failed first, or failed with its check taken out: the
+    user's parts (a part failed, off or on only in the workspace, for the finish and for the earlier record), a company
+    file not valid, the look waiting for an answer, the page's switch and a refresh not looking for the finish, Done
+    looking unless a switch is under way (its setting being written, or a stop that asks, then is refused), the
+    once-a-window write. A write that fails is logged once a window and tried again at the next start. The whole
+    offline suite (`make test`). Reviewed three times by a fresh agent: the first two's findings fixed, and the third's
+    one hardening, Done waiting out the switch's start or stop, taken. Not yet seen in VS Code. After the merge, each
+    check broken in turn found two that no test caught; each has a test since (2026-12-14, built on
+    getstarted-gap-tests, merged locally into main in `c839f3ea` and included in 1.1.42), which fails with its check
+    taken out: the last step, done after Choose your parts, records the finish then; and a write that failed at a start
+    isn't tried again in that window when Done is pressed.
+  Built on get-started-once, from local main at `612dd4f5`; merged locally into main in `5642c634` (2026-12-14) and
+  included in 1.1.42.
+- **Secrets in the copies: hidden when written, used by handle — Built (1.1.42)** *(Sean, 2026-12-13, that a hidden
+  value must still be usable: "there's no point of doing all these, if we cannot use claude to do the work";
+  [note 123](123-secrets-in-copies.md), approved the same day, works4, from local main at `df640d08`; merged locally
+  into main in `49d0731e` (2026-12-14) and included in 1.1.42)*. The copies agents read (Teams chats and channels,
+  email threads, Jira tickets, Confluence pages, PR and commit pages), and the records the sidebars keep on disk, hide
+  what the secret check's rules find; the tabs show the real text. A copy is deleted when the last tab showing its item
+  closes, in any window. An agent uses a hidden value by its handle, fetching it with `aw-secret` in its own command: a
+  modal shows him the whole command, and only Allow gives the value to it. While the check is on, a hidden value found
+  in later tool output is withheld there.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
@@ -2458,7 +2603,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     started comes back until it's finished*, 0.5.8). Here two weren't: Talk, undone by a refused key and done again
     only by a gateway tab's answer (a tab on another profile doesn't count), and the skill pack step, picked on a card.
     A window in that state still has Talk to do: one answered message in a Claude tab on the gateway (the step's Open
-    Claude Tab) does it for good.
+    Claude Tab) does it for good. *Since 2026-12-13 a walkthrough finished once is finished for good, and a record
+    from before with only Connect and Talk left counts as finished: Get started, finished once, finished for good,
+    above.*
   - *Checked:* the Get started tests and the Agents host tests, each new test failing first, and failing again with the
     Talk-done check before the tab, the call at start or the once-a-window check taken out. Not yet seen in VS Code.
 - **A request file opens Get started once — Built (1.1.5)** *(Sean, 2026-11-27: a new user of a company's setup goes
@@ -2466,7 +2613,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   A company's installer leaves `~/.config/agentic-works/open-get-started` (`AGENTIC_WORKS_GET_STARTED_REQUEST`
   overrides it) before opening VS Code on its first run. At start, the first window claims it by renaming it away and
   deleting it, then opens Get started and the Perch view as for steps left, even when every step is done. Only one
-  window shows it; later starts follow the steps as before. Under the test harness
+  window shows it; later starts follow the steps as before. *Since 2026-12-13 the request opens it on a machine where
+  the walkthrough is finished too: Get started, finished once, finished for good, above.* Under the test harness
   (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`) a start claims none but the file a test names, so a test run never takes an
   installer's request from the home *(2026-11-30, with the skills pass's guard)*.
 - **A Cursor `code` command is never taken for VS Code — Built (1.1.4)** *(Sean, 2026-11-27: "if he was using cursor

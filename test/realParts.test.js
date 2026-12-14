@@ -18,7 +18,9 @@ const { install, memento, secrets } = require(path.join(root, 'parts', 'jira', '
 const { ui, vscode } = install();
 process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';   // jay's stub: Agentic Works refuses to start without a stubbed ghLogins
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const open = () => ui.panels.filter((p) => !p.disposed && p.viewType === 'jay.ticket').map((p) => p.title);
+// a ticket tab's label is the kind ("Jira"); the ticket it holds is its document's title
+const keyOf = (p) => { const m = /<title>([^<]*)<\/title>/.exec(p.webview.html); return m ? m[1] : null; };
+const open = () => ui.panels.filter((p) => !p.disposed && p.viewType === 'jay.ticket').map(keyOf);
 
 const workspaceState = memento(), globalState = memento(), secretStore = secrets();
 function boot() {

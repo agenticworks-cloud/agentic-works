@@ -141,3 +141,15 @@ test('put merges with the stored record: an older mention after a newer one leav
   s.put(rec({ mention: { id: 'c1', time: '2026-11-17T11:00:00Z', byId: 'acc-ben', by: 'Ben Carter', text: 'Older' } }));
   assert.strictEqual(s.get('jira:ACME-1').mention.id, 'c2');
 });
+
+test('rewriteAll rewrites every record, leaves account.json and unchanged ones', () => {
+  const dir = tmp(); const s = createNeedsStore({ dir });
+  s.account('me');
+  s.put(rec()); s.put(rec({ key: 'jira:ACME-2', id: 'ACME-2', title: 'Other' }));
+  const before = fs.statSync(path.join(dir, jsons(dir).find((n) => n !== 'account.json' && s.records().length))).mtimeMs;
+  s.rewriteAll((r) => (r.id === 'ACME-1' ? Object.assign({}, r, { title: 'Hidden' }) : r));
+  assert.strictEqual(s.get('jira:ACME-1').title, 'Hidden');
+  assert.strictEqual(s.get('jira:ACME-2').title, 'Other');
+  assert.strictEqual(s.accountId(), 'me');
+  assert.ok(before > 0);
+});

@@ -58,20 +58,20 @@ function unreadCount(messages, readTime, meId) {
 
 const DELETED_TEXT = 'This message has been deleted.';
 
-function previewLine(chat, meId) {
+function previewLine(chat, meId, hide = (t) => t) {
   const last = chat.lastMessagePreview;
   if (!last) return '';
-  const text = (last.isDeleted ? DELETED_TEXT : htmlToText(last.body && last.body.content)).replace(/\s+/g, ' ').slice(0, PREVIEW_CHARS);
+  const text = hide(last.isDeleted ? DELETED_TEXT : htmlToText(last.body && last.body.content)).replace(/\s+/g, ' ').slice(0, PREVIEW_CHARS);
   const u = last.from && last.from.user;
   if (!u) return text;
   return `${u.id === meId ? 'You' : first(u.displayName)}: ${text}`;
 }
 
 /** The whole last message, for the row's tooltip: the sender's full name, then the text with its line breaks. */
-function tooltipText(chat, meId) {
+function tooltipText(chat, meId, hide = (t) => t) {
   const last = chat.lastMessagePreview;
   if (!last) return '';
-  const text = (last.isDeleted ? DELETED_TEXT : htmlToText(last.body && last.body.content)).slice(0, TOOLTIP_CHARS);
+  const text = hide(last.isDeleted ? DELETED_TEXT : htmlToText(last.body && last.body.content)).slice(0, TOOLTIP_CHARS);
   const u = last.from && last.from.user;
   if (!u) return text;
   return `${u.id === meId ? 'You' : u.displayName}: ${text}`;
@@ -81,15 +81,30 @@ function mentionsUser(message, meId) {
   return (message.mentions || []).some((m) => m && m.mentioned && m.mentioned.user && m.mentioned.user.id === meId);
 }
 
-/** Whose photo a row shows (design 120): a 1:1's other member; a group has no one person, so none (its row keeps no avatar). */
+const isMeeting = (chat) => chat.chatType === 'meeting';
+const withId = (chat, meId) => others(chat, meId).filter((m) => m.userId);
+
+/**
+ * Whose photo a row shows (design 120): a 1:1's other member, or a group's only other member. A group of more has its
+ * pair (facesOf), and a meeting chat its calendar.
+ */
 function faceOf(chat, meId) {
+  if (isMeeting(chat)) return null;
   const o = others(chat, meId);
-  return chat.chatType === 'oneOnOne' && o.length === 1 && o[0].userId ? o[0].userId : null;
+  return o.length === 1 && o[0].userId ? o[0].userId : null;
 }
 
-function chatRow(chat, meId, { mention = false, unreadCount: count = null } = {}) {
+/** A group chat's two photos (note 120, *Group chats*): the first two others in its name's order; null for any other chat. */
+function facesOf(chat, meId) {
+  if (isMeeting(chat) || chat.chatType === 'oneOnOne' || others(chat, meId).length < 2) return null;
+  const o = withId(chat, meId);
+  if (o.length < 2) return null;
+  return o.slice(0, 2).map((m) => ({ id: m.userId, name: m.displayName }));
+}
+
+function chatRow(chat, meId, { mention = false, unreadCount: count = null, hide } = {}) {
   const unread = isUnread(chat, meId);
-  return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId), tooltip: tooltipText(chat, meId), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId) };
+  return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId, hide), tooltip: tooltipText(chat, meId, hide), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId), faces: facesOf(chat, meId), meeting: isMeeting(chat) };
 }
 
-module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, first, PREVIEW_CHARS };
+module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, facesOf, isMeeting, first, PREVIEW_CHARS };

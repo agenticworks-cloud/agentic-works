@@ -451,3 +451,25 @@ test('constants', () => {
   assert.strictEqual(ny.LOOK_BACK_MS, 7 * 24 * 3600 * 1000);
   assert.strictEqual(ny.ASSIGN_COMMENT_MS, 5 * 60 * 1000);
 });
+
+test('a record is hidden before its 200-character cut, its title too', () => {
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (t) => t.split(K).join('[secret ' + 'hidden: AWS access key]');
+  const body = doc(para(text('x'.repeat(190) + ' ' + K)));
+  const r = ticketFacts({ issue: issue({ summary: 'Rotate ' + K, assignee: me }), comments: [comment('c1', ana, 5, body)], changelog: null, meId: ME, since: SINCE, hide });
+  assert.ok(!JSON.stringify(r).includes(K), 'no key survives a cut that would split it');
+  assert.strictEqual(r.title, 'Rotate [secret ' + 'hidden: AWS access key]');
+  assert.ok(!r.comment.text.includes('AKIA'), 'not even the start of the key');
+  const short = ticketFacts({ issue: issue({ assignee: me }), comments: [comment('c2', ana, 6, doc(para(text('see ' + K))))], changelog: null, meId: ME, since: SINCE, hide });
+  assert.strictEqual(short.comment.text, 'see [secret ' + 'hidden: AWS access key]');
+  const pg = ny.pageFacts({ pageId: '9', title: 'Plan ' + K, url: null, own: false, hits: [], comments: [], users: new Map(), meId: ME, since: SINCE, now: at(0), hide });
+  assert.strictEqual(pg.title, 'Plan [secret ' + 'hidden: AWS access key]');
+});
+
+test('hideRecord hides a stored record title and every fact text', () => {
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (t) => t.split(K).join('H');
+  const r = { key: 'jira:A-1', title: 'T ' + K, mention: { id: 'm', text: K }, comment: { id: 'c', text: 'a' + ' ' + K }, assigned: { id: 'a', text: K }, other: 1 };
+  assert.deepStrictEqual(ny.hideRecord(r, hide), { key: 'jira:A-1', title: 'T H', mention: { id: 'm', text: 'H' }, comment: { id: 'c', text: 'a H' }, assigned: { id: 'a', text: 'H' }, other: 1 });
+  assert.deepStrictEqual(ny.hideRecord({ key: 'k', title: null }, hide), { key: 'k', title: null });
+});

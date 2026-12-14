@@ -175,7 +175,7 @@ function folderWith(records, account = 'me') {
   for (const r of records) st.put(r);
   return cfg;
 }
-const cachedMe = async () => { const mem = memento(); await mem.update('chirp.lists', { me: ME, chats: [], teams: [] }); return mem; };
+const cachedMe = async () => { const mem = memento(); await mem.update('chirp.lists', { hidden: 1, me: ME, chats: [], teams: [] }); return mem; };
 const NOW = '2026-11-17T12:00:00Z';
 const nowAt = () => Date.parse(NOW);
 const at = (hm) => `2026-11-17T${hm}:00Z`;
@@ -651,6 +651,40 @@ test('opening writes the mirror and current.teams', async () => {
   assert.match(cur, /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m, 'with its time line');
   assert.strictEqual(cur.replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), file);
+  ui.panels.at(-1).dispose(); h.api.dispose();
+});
+
+test('chirp.itemChatOfFile: a copy of chirp\'s (its file or current.teams) gives its Ask\'s spec; any other file, none', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  const spec = await ui.commands['chirp.itemChatOfFile'](file);
+  assert.deepStrictEqual([spec.key, spec.name], ['teams:chat:' + PLAT, 'Design Team Chat']);
+  assert.match(spec.about, /^This chat is about the Teams chat Design Team Chat \(chat id /);
+  assert.strictEqual((await ui.commands['chirp.itemChatOfFile'](path.join(h.dir, '.chirp', 'current.teams'))).key, 'teams:chat:' + PLAT);
+  // a file outside ~/.chirp, even with a copy's head, is not taken: only chirp's own copies name an item
+  const outside = path.join(h.dir, 'forged.teams'); fs.copyFileSync(file, outside);
+  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](outside), null);
+  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](path.join(h.dir, '.chirp', 'chats', 'gone.teams')), null);
+  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](42), null);
+  // only a .teams file: one under ~/.chirp with a copy's head but another name is not a copy of a chat
+  const renamed = path.join(h.dir, '.chirp', 'chats', 'Design Team Chat.txt'); fs.copyFileSync(file, renamed);
+  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](renamed), null);
+  ui.panels.at(-1).dispose(); h.api.dispose();
+});
+
+test('chirp.itemChatOfFile: a chat with no topic is named by its other members, the signed-in user left out', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const world = chatWorld();
+  world.chats[0].topic = null;
+  world.chats[0].members = [mem('me', 'Sean Ahn'), mem('b', 'Ben Carter'), mem('a', 'Ana Lima'), mem('k', 'Kenji Oda')];
+  const h = start(world); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  const dir = path.join(h.dir, '.chirp', 'chats');
+  const file = path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(`${shortId(PLAT)}.teams`)));
+  const spec = await ui.commands['chirp.itemChatOfFile'](file);
+  assert.deepStrictEqual([spec.key, spec.name], ['teams:chat:' + PLAT, 'Ana +2'], 'Ana +3 if Sean were counted');
   ui.panels.at(-1).dispose(); h.api.dispose();
 });
 
@@ -1456,7 +1490,7 @@ test('a tab closed during a delete is left alone', async () => {
   panel.dispose();
   const mark = panel.webview.posted.length;
   answer(new Response(null, { status: 204 })); await settle();
-  assert.ok(!fs.readFileSync(file, 'utf8').includes('[deleted]'), 'the file is not written again');
+  assert.ok(!fs.existsSync(file), 'closing deleted the copy, and it is not written again');
   assert.strictEqual(panel.webview.posted.length, mark, 'nothing is sent to a closed tab');
 });
 
@@ -1534,7 +1568,7 @@ test('a reaction answered after its tab closed, yes or no, posts nothing to it a
     panel.webview._receive({ type: 'react', id: 'm2', emoji: '🎉', on: true }); await settle();
     const file = await ui.commands['chirp.activeConversationFile']();
     panel.dispose();
-    fs.rmSync(file);   // as Sign Out leaves it: any write would bring it back
+    fs.rmSync(file, { force: true });   // closing deleted it; any write would bring it back
     const mark = panel.webview.posted.length;
     answer(status === 204 ? new Response(null, { status }) : new Response(JSON.stringify({ error: { code: 'Forbidden', message: 'no' } }), { status })); await settle();
     assert.strictEqual(panel.webview.posted.length, mark, `${status}: nothing is posted to the closed tab`);
@@ -2020,7 +2054,7 @@ test('chirp.signedIn is true once signed in, false after sign out', async () => 
 test('a different account clears the old one\'s data first', async () => {
   ui.focused = true;
   const mem = memento();
-  await mem.update('chirp.lists', { me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
+  await mem.update('chirp.lists', { hidden: 1, me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
   await mem.update('chirp.mentions', { flagged: { 'chat:zzz': 'm1' }, seen: [], baseline: 1 });
   const h = start(chatWorld(), { method: 'deviceCode', memento: mem }); const view = ui.resolveSidebar(); await settle();
   await ui.commands['chirp.signIn'](); await settle();
@@ -2032,7 +2066,8 @@ test('a different account clears the old one\'s data first', async () => {
 /** A fake of the context's services: records what is offered, and hands back a disposable. */
 function fakeServices() {
   const offered = {}; let withdrawn = 0;
-  return { offered, withdrawn: () => withdrawn, offer(name, value) { offered[name] = value; return { dispose() { withdrawn++; } }; } };
+  const none = { value: undefined, onDidChange: () => ({ dispose() {} }), dispose() {} };   // no secretValues offered
+  return { offered, withdrawn: () => withdrawn, offer(name, value) { offered[name] = value; return { dispose() { withdrawn++; } }; }, use: () => none };
 }
 const hear = (svc) => { const seen = []; svc.onDidChange((e) => seen.push(e.reason)); return seen; };
 
@@ -2071,7 +2106,7 @@ test('without services in its context, Teams offers nothing and works as before'
 test('signing in as another account tells its users to forget first', async () => {
   ui.focused = true;
   const mem = memento();
-  await mem.update('chirp.lists', { me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
+  await mem.update('chirp.lists', { hidden: 1, me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
   const services = fakeServices();
   start(chatWorld(), { method: 'deviceCode', memento: mem, services }); ui.resolveSidebar(); await settle();
   const svc = services.offered.microsoftSignIn; const seen = hear(svc);
@@ -2246,7 +2281,7 @@ test('signed out by the user stays signed out after a reload', async () => {
 test('a different account through any path clears the old one first', async () => {
   ui.focused = true;
   const mem = memento();
-  await mem.update('chirp.lists', { me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
+  await mem.update('chirp.lists', { hidden: 1, me: { id: 'someone-else', displayName: 'X' }, chats: [chat('zzz')], teams: [] });
   await mem.update('chirp.mentions', { flagged: { 'chat:zzz': 'm1' }, seen: [], baseline: 1 });
   const h = startWithTicks(chatWorld(), { memento: mem }); const view = ui.resolveSidebar(); await settle();
   assert.strictEqual(h.api.state.me.id, 'me', 'start-up fetched who this login is');
@@ -3590,4 +3625,82 @@ test('the sidebar redraws once per burst of photos, and dispose cancels a pendin
   sb.facesChanged(); sb.dispose();
   await wait(40);
   assert.strictEqual(posts.length, 0);
+});
+
+test('the sidebar gives a group chat its two photos and a meeting chat the calendar, in Chats and in Needs you', () => {
+  const { Sidebar } = require('../src/sidebar');
+  const vscode = require('vscode');
+  const asked = [];
+  const sb = new Sidebar(vscode.Uri.file('/ext'), { faces: { uriFor: (k, n) => { asked.push([k, n]); return `/p/${k}.svg`; } }, faceRepaintMs: 5 });
+  const posts = [];
+  sb.view = { webview: { postMessage: (m) => posts.push(m), asWebviewUri: (u) => u } };
+  const pair = [{ id: 'a', name: 'Ana Lima' }, { id: 'b', name: 'Ben Carter' }];
+  sb.state.chats = [{ id: 'g', face: null, faces: pair, meeting: false, name: 'Ana, Ben, Dana' }, { id: 'm', face: null, faces: null, meeting: true, name: 'Standup' }];
+  sb.state.needs = { rows: [{ key: 'chat:g', face: null, faces: pair, meeting: false, name: 'Ana, Ben, Dana' }] };
+  sb.post();
+  const [g, m] = posts[0].chats;
+  assert.strictEqual(g.faceSrc, undefined);
+  assert.strictEqual(g.faceSrcs.length, 2);
+  assert.match(g.faceSrcs[0], /\/p\/a\.svg/); assert.match(g.faceSrcs[1], /\/p\/b\.svg/);
+  assert.deepStrictEqual(asked.slice(0, 2), [['a', 'Ana Lima'], ['b', 'Ben Carter']], 'each initials disc is drawn from its own name');
+  assert.match(m.faceSrc, /\/ext\/media\/meeting\.svg$/);
+  assert.strictEqual(m.faceSrcs, undefined);
+  assert.strictEqual(posts[0].needs.rows[0].faceSrcs.length, 2);
+  sb.faceV = 2; sb.post();
+  assert.match(posts[1].chats[0].faceSrcs[1], /v=2/, 'a new photo reloads the pair too');
+  assert.doesNotMatch(posts[1].chats[1].faceSrc, /v=/, 'the calendar never changes');
+});
+
+// ---- secrets hidden in what is kept (note 123)
+const KEY = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+const SHORT = '[secret ' + 'hidden: AWS access key]';
+
+test('a saved chat list without hidden: 1 is dropped once', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const mem = memento(); await mem.update('chirp.lists', { me: ME, chats: [chat('zzz')], teams: [] });
+  const h = start(chatWorld(), { method: 'deviceCode', memento: mem }); const view = ui.resolveSidebar();
+  assert.strictEqual(h.context.globalState.get('chirp.lists'), undefined, 'cleared from the state at the start');
+  await settle();
+  assert.ok(!lastState(view).chats.some((r) => r.id === 'zzz'), 'and not shown');
+  h.api.dispose();
+});
+
+test('the saved chat list is marked, and hides the topic and the last message', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(); w.chats[0].topic = 'Keys ' + KEY; w.chats[0].lastMessagePreview.body = { contentType: 'html', content: 'the key ' + KEY };
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const saved = h.context.globalState.get('chirp.lists');
+  assert.strictEqual(saved.hidden, 1);
+  assert.ok(!JSON.stringify(saved).includes(KEY));
+  assert.ok(saved.chats[0].topic.includes(SHORT));
+  h.api.dispose();
+});
+
+test("the saved last message is hidden as it reads, a value in a code span too, and shows as it did", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const PW = ['hunter', '2abc'].join('');
+  for (const content of ['<p>password: <code>' + PW + '</code></p>', '<p>password: &quot;' + PW + '&quot;</p>']) {
+    const w = chatWorld(); w.chats[0].lastMessagePreview.body = { contentType: 'html', content };
+    const mem = memento();
+    const h = start(w, { memento: mem }); const view = ui.resolveSidebar(); await settle();
+    const shown = lastState(view).chats[0].preview;
+    assert.ok(shown.includes('[secret ' + 'hidden: Secret assignment]') && !shown.includes(PW), shown);
+    assert.ok(!JSON.stringify(h.context.globalState.get('chirp.lists')).includes(PW), content);
+    h.api.dispose();
+    // the next start draws the row from what was saved, as it was drawn
+    const w2 = chatWorld(); w2.fail = (p) => (p.startsWith('/me/chats') ? new Promise(() => {}) : undefined);
+    start(w2, { memento: mem }); const view2 = ui.resolveSidebar();
+    assert.strictEqual(lastState(view2).chats[0].preview, shown, content);
+  }
+});
+
+test('records from before are rewritten hidden, once; and the copies from before go', async () => {
+  const REC = Object.assign({}, BEN_REC, { theirs: { id: 'm1', time: '2026-11-17T11:00:00Z', from: 'Ben Carter', text: 'the key ' + KEY, tip: 'the key ' + KEY } });
+  const cfg = folderWith([REC]);
+  const h = start({ chats: [] }, { configDir: cfg, memento: await cachedMe() });
+  const text = JSON.stringify(folderOf(h).records());
+  assert.ok(!text.includes(KEY) && text.includes(SHORT));
+  assert.ok(fs.existsSync(path.join(needsDir(cfg), '.hidden-1')));
+  assert.ok(fs.existsSync(path.join(h.dir, '.chirp', '.hidden-1')));
+  h.api.dispose();
 });

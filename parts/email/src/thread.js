@@ -244,6 +244,8 @@ class Threads {
       tab.closed = true;   // its looks end; a POST in flight still settles the record
       clearInterval(tab.chatTimer); tab.chatTimer = null;
       this.tabs.delete(id);
+      // the copy goes with its last tab, in any window; never let a failure here keep the rest from running
+      try { if (this.copies && this.copies.closed) this.copies.closed(id); } catch (e) { this.log(`Closing a thread's copy failed: ${(e && e.message) || e}`); }
       if (this.saved) this.saved.closed(id);
       if (this.frontTab === tab) this.frontTab = null;
     });
@@ -736,7 +738,7 @@ class Threads {
   /** The footer's Ask: opens the thread's chat, and says under the footer where it is when it is not here. */
   async _openChat(tab) {
     if (!tab.thread) return;
-    const note = await ask.open(vscode, ask.threadSpec(tab.thread, { mine: tab.mine }));
+    const note = await ask.open(vscode, ask.threadSpec(tab.thread, { mine: tab.mine, hide: this.hide }));
     if (note && !tab.closed) this._post(tab, { type: 'chatNote', text: note });
   }
 
@@ -748,7 +750,7 @@ class Threads {
     const message = tab.thread.messages.find((x) => x.id === m.id);
     if (!message) return;
     const fill = ask.messageLine(message, { mine: fromHim(message, tab.mine), now: this.now() });
-    const spec = Object.assign(ask.threadSpec(tab.thread, { mine: tab.mine }), { fill });
+    const spec = Object.assign(ask.threadSpec(tab.thread, { mine: tab.mine, hide: this.hide }), { fill });
     const r = await ask.ask(vscode, spec);
     if (r.filled) return;
     await vscode.env.clipboard.writeText(fill);

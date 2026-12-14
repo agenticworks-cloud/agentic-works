@@ -348,3 +348,15 @@ test('a check whose sign-in is over by the end of any of its asks writes nothing
     assert.strictEqual(store.check(), null, at);
   }
 });
+
+test('a record keeps the hidden subject and preview', async () => {
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hide = (x) => x.split(K).join('[secret ' + 'hidden: AWS access key]');
+  const { store, mail } = setup();
+  const checker = createChecker({ mail, store, now: () => T0, hide });
+  mail.deltas.push({ changed: [msg('k', { subject: 'Key ' + K, bodyPreview: 'use ' + K })], deltaLink: 'd' });
+  await checker.check();
+  const r = store.emails().find((x) => x.id === 'k');
+  assert.strictEqual(r.subject, 'Key [secret ' + 'hidden: AWS access key]');
+  assert.strictEqual(r.preview, 'use [secret ' + 'hidden: AWS access key]');
+});

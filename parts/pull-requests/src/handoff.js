@@ -72,11 +72,12 @@ function createHandoff(vscode) {
  * What the Agents part is asked for a PR's chat (note 111, "The sentence naming the item"). The Agents part does the
  * search for the chat that made the PR, from `origin` (the PR's own record) first.
  */
-function prChatSpec({ repo, number, title, url, origin, dir }) {
+function prChatSpec({ repo, number, title, url, origin, dir, hide = (t) => t }) {
   const ref = `${repo}#${number}`;
   const pr = { url };
   if (origin) for (const k of ['session', 'cwd', 'transcript']) if (origin[k]) pr[k] = origin[k];
-  const named = title ? `${ref} ${title}` : ref;
+  // the title as the rules leave it, in the short form (note 123): the chat's words are a record
+  const named = title ? `${ref} ${hide(String(title))}` : ref;
   const spec = {
     // GitHub and the Repos tab may spell the repo differently, and the Agents part compares keys exactly
     key: `pr:${repo.toLowerCase()}#${number}`,

@@ -163,7 +163,11 @@ PR:
 
 - Each row starts with an **eye** ("Hide this PR"; shown on hover, on the
   selected row and when Tab reaches it; key `h`) that hides that PR. It was
-  an **×** at the end of the row until 0.1.11.
+  an **×** at the end of the row until 0.1.11. *(2026-12-13: and always on
+  a screen that can't hover, a tablet's: faded out there, it still took a
+  tap, unseen. Agentic Works
+  [note 101](../../../../docs/notes/101-agentic-works.md), Buttons a finger
+  can reach)*
 - A hidden PR isn't drawn, doesn't count in the badge, and never
   highlights.
 - The hidden list survives reloads. It is kept in the extension's global

@@ -150,3 +150,15 @@ test('prChatSpec: the key ignores the repo\'s spelling, an empty title leaves no
   assert.strictEqual(a.about, 'This chat is about Acme/Widgets#7 Fix it.');
   assert.ok(!('prompt' in a), 'nothing asked: the chat waits for the user');
 });
+
+test('prChatSpec: a key in the title is hidden, in the short form, in the words and the tooltip', () => {
+  const { hideText } = require('../src/secretHide');
+  const key = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const short = '[secret ' + 'hidden: AWS access key]';
+  const hide = (t) => hideText(t, { exceptions: { ignore: [], allowed: [] } });
+  const s = prChatSpec({ repo: 'acme/widgets', number: 7, title: `Rotate ${key}`, url: 'u', hide });
+  assert.ok(!JSON.stringify(s).includes(key), JSON.stringify(s));
+  assert.strictEqual(s.tooltip, `acme/widgets#7 Rotate ${short}`);
+  assert.strictEqual(s.about, `This chat is about acme/widgets#7 Rotate ${short}.`);
+  assert.strictEqual(prChatSpec({ repo: 'acme/widgets', number: 7, title: 'Fix it', url: 'u' }).tooltip, 'acme/widgets#7 Fix it', 'no hide: as written');
+});

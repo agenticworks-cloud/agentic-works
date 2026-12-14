@@ -18,22 +18,22 @@ const text = (v) => (typeof v === 'string' ? v.trim() : '');
 // a part that is empty leaves out its separator too, so no stray spaces
 const join = (sep, ...parts) => parts.filter(Boolean).join(sep);
 
-/** The spec for a Jira ticket's chat. */
-function ticketSpec(issue) {
+/** The spec for a Jira ticket's chat. `hide` (default none) is passed the summary: the chat's first sentence is kept in clear. */
+function ticketSpec(issue, { hide = (t) => t } = {}) {
   const key = String(issue.key);
-  const named = join(' ', key, text(issue.summary));
+  const named = join(' ', key, hide(text(issue.summary)));
   return {
     key: 'jira:' + key, name: key, tooltip: named,
     about: `This chat is about ${named}.`,
   };
 }
 
-/** The spec for a Confluence page's chat; `space` is the page's space, `{ name }`. */
-function pageSpec(page, space) {
+/** The spec for a Confluence page's chat; `space` is the page's space, `{ name }`. `hide` is passed the title and the space's name. */
+function pageSpec(page, space, { hide = (t) => t } = {}) {
   const id = String(page.id);
-  const title = text(page.title);
+  const title = hide(text(page.title));
   return {
-    key: 'confluence:' + id, name: shortName(title) || id, tooltip: join(' · ', title, text(space && space.name)),
+    key: 'confluence:' + id, name: shortName(title) || id, tooltip: join(' · ', title, hide(text(space && space.name))),
     about: `This chat is about the Confluence page ${title ? title + ' ' : ''}(page id ${id}).`,
   };
 }
@@ -55,4 +55,18 @@ async function open(vscode, spec) {
   return null;
 }
 
-module.exports = { shortName, ticketSpec, pageSpec, canOpen, open, COMMAND };
+/**
+ * The spec for the ticket or page a copy of jay's holds (mirror.js's and pageMirror.js's heads), as its Ask would send
+ * it; null for any other text. For a tab whose first turn read the copy (note 111, *A tab that read an item*).
+ */
+function specOfFile(content) {
+  const lines = String(content || '').split('\n', 12);
+  const t = /^# Jira .+? ([A-Z][A-Z0-9_]+-\d+): (.*)$/.exec(lines[0] || '');
+  if (t) return ticketSpec({ key: t[1], summary: t[2] });
+  const p = /^# Confluence page (\d+): (.*)$/.exec(lines[0] || '');
+  if (!p) return null;
+  const space = lines.map((l) => /^Space: \S+ \((.*?)\) · /.exec(l)).find(Boolean);
+  return pageSpec({ id: p[1], title: p[2] }, { name: space ? space[1] : '' });
+}
+
+module.exports = { shortName, ticketSpec, pageSpec, canOpen, open, specOfFile, COMMAND };

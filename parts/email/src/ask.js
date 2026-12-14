@@ -35,16 +35,17 @@ function people(messages, mine) {
 /**
  * The spec for a thread's chat.
  * @param thread  { conversationId, subject, messages }, as the tab has read it (messages oldest first)
- * @param o       { mine: a Set of his own addresses, lowercase }
+ * @param o       { mine: a Set of his own addresses, lowercase; hide: the subject's hiding, the short form (default none) }
  */
-function threadSpec(thread, { mine = new Set() } = {}) {
+function threadSpec(thread, { mine = new Set(), hide = (t) => t } = {}) {
+  const subject = hide(String(thread.subject == null ? '' : thread.subject));
   const messages = thread.messages || [];
   const newest = messages[messages.length - 1];
   return {
     key: `email:${thread.conversationId}`,   // as Microsoft gives the id: case-sensitive, so not lower-cased
-    name: shortName(thread.subject),
-    tooltip: [thread.subject, people(messages, mine).join(', ')].filter(Boolean).join('\n'),
-    about: `This chat is about the email thread ${thread.subject} (conversation id ${thread.conversationId}`
+    name: shortName(subject),
+    tooltip: [subject, people(messages, mine).join(', ')].filter(Boolean).join('\n'),
+    about: `This chat is about the email thread ${subject} (conversation id ${thread.conversationId}`
       + (newest ? `, newest message id ${newest.id}` : '') + ').',
   };
 }

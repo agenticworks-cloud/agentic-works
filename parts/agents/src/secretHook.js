@@ -1,19 +1,24 @@
 'use strict';
 // The program Claude Code runs as a command hook on each tool call made outside the extension's tabs (note 112). It
-// reads the hook's JSON on stdin and prints an answer. Inside a tab the tab's own hooks do the work, so it steps aside.
+// reads the hook's JSON on stdin and prints an answer. Inside a tab the tab's own hooks do the work, so it steps aside;
+// they keep a session's mark (Sends) in the same files, through markOutside and outsideOf.
 // It requires only ./toolSecrets and node's own modules: it is copied alone, next to the two files it needs.
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 // A copy cut short, or mixed with another build's files, may lack ./toolSecrets or what this program needs of it. It
 // then can't run: everything passes, and an output is said not checked, in words of the program's own (main, below).
 let T = null;
 try { T = require('./toolSecrets'); } catch { /* it can't run */ }
+// the look for held values (note 123): a missing or broken module leaves no look
+let W = null;
+try { W = require('./secretWindows'); } catch { /* no look */ }
 const COULD_NOT_RUN = "Agentic Works' secret check could not run, so this output was not checked.";
 
 const { text } = T || {};
-const WEEK_MS = 7 * 24 * 3600 * 1000;
+const WEEK_MS = 7 * 24 * 3600 * 1000, MONTH_MS = 30 * 24 * 3600 * 1000;
 const TAIL_BYTES = 256 * 1024, HEAD_BYTES = 64 * 1024;
 const DEFAULTS = () => ({ enabled: true, ignore: [], commands: [], allowed: [] });
 // Permission modes in which Claude Code may settle an ask with nobody's yes: bypassPermissions allows it, auto mode's
@@ -105,23 +110,71 @@ function wasAsked(dir, session, id) {
   try { return fs.readFileSync(idFile(dir, session), 'utf8').split('\n').includes(oneLine(id)); } catch { return false; }
 }
 
-function remember(dir, session, id) {
-  const file = idFile(dir, session);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, oneLine(id) + '\n');
+/** Remove the files in `folder` not written for `ms`. */
+function removeOld(folder, ms) {
   try {
-    for (const name of fs.readdirSync(path.dirname(file))) {
-      const p = path.join(path.dirname(file), name);
-      try { if (Date.now() - fs.statSync(p).mtimeMs > WEEK_MS) fs.unlinkSync(p); } catch { /* ignored */ }
+    for (const name of fs.readdirSync(folder)) {
+      const p = path.join(folder, name);
+      try { if (Date.now() - fs.statSync(p).mtimeMs > ms) fs.unlinkSync(p); } catch { /* ignored */ }
     }
   } catch { /* ignored */ }
 }
 
-function post(input, cfg, event) {
+function remember(dir, session, id) {
+  const file = idFile(dir, session);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, oneLine(id) + '\n');
+  removeOld(path.dirname(file), WEEK_MS);
+}
+
+// A session that has read someone else's text (Sends): read/<its id, reduced as asked/'s is>.txt. None for no id.
+const markFile = (dir, session) => {
+  const id = String(session || '').replace(/[^A-Za-z0-9-]/g, '');
+  return id ? path.join(dir, 'read', id + '.txt') : null;
+};
+
+/**
+ * Mark a session as having got text from outside (Sends, note 112): read/<session>.txt, mode 600, holding where it
+ * first came from. A later mark keeps that and renews the file's time; marks not renewed for 30 days are removed when a
+ * new one is written. A session with no id is never marked. Throws when the file can't be written.
+ * @param {string} dir  the program's folder
+ * @param {string} session
+ * @param {string} label  where the text came from (toolSecrets' outsideSource)
+ */
+function markOutside(dir, session, label) {
+  const file = markFile(dir, session);
+  if (!file) return;
+  const now = new Date();
+  try { fs.utimesSync(file, now, now); return; } catch { /* not marked yet */ }
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  try { fs.writeFileSync(file, oneLine(label) + '\n', { mode: 0o600, flag: 'wx' }); } catch (e) { if (e && e.code === 'EEXIST') return; throw e; }
+  removeOld(path.dirname(file), MONTH_MS);
+}
+
+/**
+ * Where a session first got text from outside, or null when it hasn't, has no id, or its mark can't be read. A mark
+ * with nothing in it still counts. Finding one renews its time, as a mark does: a session that only sends keeps it.
+ * @param {string} dir
+ * @param {string} session
+ * @returns {string|null}
+ */
+function outsideOf(dir, session) {
+  const file = markFile(dir, session);
+  if (!file) return null;
+  let first;
+  try { first = fs.readFileSync(file, 'utf8').split('\n')[0] || 'source not recorded'; } catch { return null; }
+  try { const now = new Date(); fs.utimesSync(file, now, now); } catch { /* the mark still counts */ }
+  return first;
+}
+
+/** What the check looks at: a failed call's error, else the tool's response. */
+const outputOf = (input, event) => (event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response);
+
+function post(input, cfg, event, held) {
   const tool = input.tool_name, failure = event === 'PostToolUseFailure';
   // a failed call's error is checked as an output is: not that of a write (its error repeats the agent's own input), not
   // past the size, each value once
-  const c = T.checkOutput(tool, failure ? (typeof input.error === 'string' ? input.error : '') : input.tool_response, cfg);
+  const c = T.checkOutput(tool, outputOf(input, event), cfg, held || []);
   if (c.kind === 'none') return null;
   if (c.kind === 'unchecked') return { systemMessage: text.unchecked({ tool, why: c.why }) };
   const found = c.found;
@@ -142,6 +195,19 @@ function post(input, cfg, event) {
 }
 
 /**
+ * The check's settings for this call, or null when there is nothing to do: a tab's own call (it steps aside), the
+ * extension gone, or the check off for the call's folder. `respond` and `heldFor` both ask this.
+ */
+function gate(input, o) {
+  const env = o.env || {};
+  if (env.PERCH_SECRET_CHECK_HOST && (o.parentOf || parentOf)(o.ppid) === Number(env.PERCH_SECRET_CHECK_HOST)) return null;
+  const check = readCheck(o.dir);
+  if (check && check.extension && !fs.existsSync(check.extension)) return null;
+  const cfg = configFor(check, input.cwd, o.dir);
+  return cfg.enabled ? cfg : null;
+}
+
+/**
  * The answer for one hook call, or null for nothing to say.
  * @param {object} input  the hook's JSON
  * @param {{ dir: string, env?: object, ppid?: number, parentOf?: (pid: number) => number|null }} o
@@ -150,24 +216,31 @@ function post(input, cfg, event) {
 function respond(input, o) {
   try {
     const env = o.env || {};
-    if (env.PERCH_SECRET_CHECK_HOST && (o.parentOf || parentOf)(o.ppid) === Number(env.PERCH_SECRET_CHECK_HOST)) return null;
-    const check = readCheck(o.dir);
-    if (check && check.extension && !fs.existsSync(check.extension)) return null;
-    const cfg = configFor(check, input.cwd, o.dir);
-    if (!cfg.enabled) return null;
+    const cfg = 'gated' in o ? o.gated : gate(input, o);
+    if (!cfg) return null;
     const event = input.hook_event_name;
     if (event === 'PreToolUse') {
-      const a = T.askFor(input.tool_name, input.tool_input, cfg);
+      // an MCP change asks after someone else's text (Sends): whether the session read some is looked up for one only
+      const a = T.askFor(input.tool_name, input.tool_input, cfg, { outside: () => outsideOf(o.dir, input.session_id) });
       if (!a) return null;
       // A registry that can't be written must not lose the ask: the call's output is then checked, the safe direction.
-      if (a.decision === 'ask' && typeof input.tool_use_id === 'string' && input.tool_use_id && !SKIPS_ASKS.has(input.permission_mode)) {
+      // A send's ask is not remembered: the yes is for what goes out, and its answer is checked as any output is.
+      if (a.decision === 'ask' && !a.send && typeof input.tool_use_id === 'string' && input.tool_use_id && !SKIPS_ASKS.has(input.permission_mode)) {
         try { remember(o.dir, input.session_id, input.tool_use_id); } catch { /* the ask still goes out */ }
       }
       return { hookSpecificOutput: { hookEventName: event, permissionDecision: a.decision, permissionDecisionReason: a.reason } };
     }
     if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return null;
+    // someone else's text came in (Sends): the session is marked, whatever the check below finds. A call that failed
+    // brought none. A mark that can't be written loses the ask, never the check
+    if (event === 'PostToolUse') {
+      try {
+        const label = T.outsideSource(input.tool_name, input.tool_input, { home: env.HOME || os.homedir(), cwd: input.cwd });
+        if (label) markOutside(o.dir, input.session_id, label);
+      } catch { /* not marked */ }
+    }
     if (wasAsked(o.dir, input.session_id, input.tool_use_id)) return null;
-    return post(input, cfg, event);
+    return post(input, cfg, event, Array.isArray(o.held) ? o.held : []);
   } catch {
     // input may be a getter that throws, as the one that made the check fail
     let tool; try { tool = input.tool_name; } catch { /* unreadable */ }
@@ -175,7 +248,27 @@ function respond(input, o) {
   }
 }
 
-module.exports = { respond, configFor, versionOf };
+/**
+ * The held values found in this call's output, for `respond` (`o.held`): none unless an output, not one stepped aside
+ * for, not one asked, with the check on for its folder.
+ * @returns {Promise<Array<{ index: number, start: number, end: number, rule: string, handle: string }>>}
+ */
+async function heldFor(input, o) {
+  try {
+    if (!T || !W || !input || typeof input !== 'object') return [];
+    const event = input.hook_event_name, env = o.env || {};
+    if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return [];
+    const cfg = 'gated' in o ? o.gated : gate(input, o);
+    if (!cfg) return [];
+    if (wasAsked(o.dir, input.session_id, input.tool_use_id)) return [];
+    const strings = T.outputStrings(input.tool_name, outputOf(input, event), cfg);
+    if (!strings) return [];
+    const hits = await W.lookForHeld(strings, { dir: W.socketDir({ env }) });
+    return Array.isArray(hits) ? hits : [];
+  } catch { return []; }
+}
+
+module.exports = { respond, heldFor, configFor, versionOf, markOutside, outsideOf };
 
 // Claude Code gets exit 0 and nothing on stderr whatever happens: when the check can't run, everything passes, and for an
 // output (PostToolUse, PostToolUseFailure) it says the output was not checked.
@@ -186,13 +279,16 @@ if (require.main === module) {
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', (d) => { raw += d; });
     process.stdin.on('error', () => process.exit(0));
-    process.stdin.on('end', () => {
+    process.stdin.on('end', async () => {
       let input = null, out = '';
       try { input = JSON.parse(raw); } catch { /* nothing to answer */ }
       try {
         if (!T) throw new Error('./toolSecrets could not be loaded');
         if (input !== null && typeof input === 'object') {
-          const answer = respond(input, { dir: process.env.PERCH_SECRET_CHECK_DIR || __dirname, env: process.env, ppid: process.ppid });
+          const o = { dir: process.env.PERCH_SECRET_CHECK_DIR || __dirname, env: process.env, ppid: process.ppid };
+          try { o.gated = gate(input, o); } catch { /* respond meets it, and says so */ }   // once, for both
+          o.held = await heldFor(input, o).catch(() => []);
+          const answer = respond(input, o);
           if (answer !== null) out = JSON.stringify(answer);
         }
       } catch {

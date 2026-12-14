@@ -97,3 +97,6 @@ button.signin { margin: 8px; }
 .needs-row .page-mark { flex: none; font-size: 11px; }
 .needs-row .clear { flex: none; visibility: hidden; padding: 0 6px; background: none; border: 0; cursor: pointer; color: var(--vscode-descriptionForeground); }
 .needs-row:hover .clear, .needs-row:focus-within .clear, .needs-row .clear:focus { visibility: visible; }
+/* a finger can't hover (Sean, 2026-12-13, on a tablet), and the tap that focuses a row opens its ticket or page, which
+   takes the focus: on a screen that can't hover, Clear is always there */
+@media (hover: none) { .needs-row .clear { visibility: visible; } }

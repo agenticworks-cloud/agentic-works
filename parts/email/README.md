@@ -13,8 +13,8 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   one thread count once.
 - **The list** starts with **Needs you**: each thread's sender, subject and first words, newest first. Its line
   shows the count and when the last check worked ("2 · Last checked 14:02"). When none count, the list goes to the
-  Inbox. Click a row to open its thread; **Clear** (the check mark when you hover a row) is for done, or not for
-  you, and the row goes in every window.
+  Inbox. Click a row to open its thread; **Clear** (the ✕ when you hover a row; always there on a touch
+  screen) is for done, or not for you, and the row goes in every window.
 - **The folders** are below it: Inbox, Sent Items, Drafts, Archive, Deleted Items and Junk Email, then your own, with
   the folders inside them. A folder starts closed. Opened, it shows its newest 25 threads, one row each, and
   **More…** adds 25 more. The Inbox shows its Focused emails, as Outlook does, with **Other** first inside it. A row
@@ -41,8 +41,12 @@ company's own app or a token file, Email has mail if that login does (the Teams 
 
 What Email keeps is in `~/.config/agentic-works/email/`, shared by every window and editor on the machine: the emails
 that count, your clears, where the checks got to, and the replies being sent. The copies agents read are in
-`~/.cache/agentic-works/email/`: one for each open thread, and `current.email`, the thread last in front. All of it is
-readable only by you, and Teams' **Sign Out**, or a sign-in as another account, deletes it.
+`~/.cache/agentic-works/email/`: one for each open thread, deleted when the last tab showing it closes in any window,
+and `current.email`, the thread last in front. All of it is readable only by you, and Teams' **Sign Out**, or a
+sign-in as another account, deletes it. What the secret check's rules find (a key, a token, a password) is hidden in
+the copies and in the list's subjects and previews, while the thread's tab shows the real text; an agent can use a
+hidden value only through `aw-secret`, once you allow its command
+([note 123](../../docs/notes/123-secrets-in-copies.md)).
 
 ## Settings
 

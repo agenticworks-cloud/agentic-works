@@ -5,8 +5,34 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { DEFAULT_DIR, CURRENT, pageName, createPageFiles, commitText, pullText } = require('../src/pageFiles.js');
+const { DEFAULT_DIR, CURRENT, pageName, createPageFiles, commitText, pullText, specOfPageFile } = require('../src/pageFiles.js');
 const { cleanHtml } = require('../src/clean.js');
+
+// specOfPageFile: a page's file gives the spec its Ask would send (note 111, *A tab that read an item*): the key with the
+// repo in lower case, the PR's address for the Agents part's search for the chat that made it; anything else, none
+{
+  const SHA0 = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
+  const c = commitText({ repo: 'Acme/Widgets', commit: { sha: SHA0, headline: 'Fix the <b>login</b>' } });
+  assert.deepStrictEqual(specOfPageFile(c), {
+    key: 'commit:acme/widgets@' + SHA0, name: '4e2f9a1', tooltip: 'Acme/Widgets@' + SHA0 + ' Fix the <b>login</b>',
+    about: `This chat is about the commit ${SHA0} in Acme/Widgets: Fix the <b>login</b>.`,
+  });
+  const p = pullText({ repo: 'Acme/Widgets', page: { number: 45, title: 'Add <SSO> & more', state: 'OPEN' } });
+  assert.deepStrictEqual(specOfPageFile(p), {
+    key: 'pr:acme/widgets#45', name: 'PR-45', tooltip: 'Acme/Widgets#45 Add <SSO> & more',
+    about: 'This chat is about Acme/Widgets#45 Add <SSO> & more.', pr: { url: 'https://github.com/Acme/Widgets/pull/45' },
+  });
+  // current-pr.md: the time line under the title changes nothing
+  const cur = p.replace('\n', '\n# Brought to the front: 2026-12-13T16:23:44Z\n');
+  assert.deepStrictEqual(specOfPageFile(cur), specOfPageFile(p));
+  assert.strictEqual(specOfPageFile('# Commit abc in Acme/Widgets: x\n\n- Address: y\n'), null, 'no full hash');
+  // a heading's 7 characters are not the commit: its Hash line must give all 40
+  assert.strictEqual(specOfPageFile('# Commit 4e2f9a1 in Acme/Widgets: x\n\n- Hash: 4e2f9a1\n'), null, 'a short Hash line');
+  assert.strictEqual(specOfPageFile('# Commit 4e2f9a1 in Acme/Widgets: x\n\n- Address: y\n'), null, 'no Hash line');
+  assert.strictEqual(specOfPageFile('# PR #x in Acme/Widgets: y\n'), null);
+  assert.strictEqual(specOfPageFile('hello'), null);
+  assert.strictEqual(specOfPageFile(''), null);
+}
 
 const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
 assert.strictEqual(DEFAULT_DIR, path.join(os.homedir(), '.cache', 'agentic-works', 'repo-pages'));
@@ -245,5 +271,93 @@ assert.strictEqual(pr, [
     'only a request for changes or an approval');
   assert.deepStrictEqual(named({ earlier: 12 }, 'Earlier comments'), ['- Earlier comments: 12 on GitHub, not in this file']);
   assert.deepStrictEqual(named({ earlier: 0 }, 'Earlier comments'), [], 'the whole timeline');
+}
+
+// a key in a commit's message and in a PR's title, description and comments is hidden before esc() turns what it
+// holds into entities; where each unit came from goes along
+{
+  const { hideCopy } = require('../src/secretHide.js');
+  const j = (...a) => a.join('');
+  const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
+  const ph = '[secret ' + 'hidden: AWS access key]';
+  const seen = [];
+  const make = (format) => hideCopy(format, { markdown: true, shim: null });
+  const c = { sha: SHA, headline: `Use ${K}`, rest: `The <key> is ${K}.`, login: 'lee', at: '2026-11-27T09:00:00Z', files: [], additions: 1, deletions: 0 };
+  const { text: ct, held } = make((hide) => commitText({ repo: 'acme/widgets', branch: 'main', commit: c, pr: null, hide: (u, w) => { seen.push(w); return hide(u, w); } }));
+  assert.ok(!ct.includes(K), ct);
+  assert.ok(ct.startsWith(`# Commit 4e2f9a1 in acme/widgets: Use ${ph.slice(0, 20)}`), ct);
+  assert.ok(ct.includes('The &lt;key&gt; is') === false && ct.includes('The <key> is'), 'the message is as written, with no escaping');
+  assert.ok(held.length === 1 && held[0].where.from === 'lee' && held[0].where.time === '2026-11-27T09:00:00Z', JSON.stringify(held));
+  assert.ok(seen.every((w) => w && w.from === 'lee'), JSON.stringify(seen));
+  // commitText with no hide is as before
+  assert.ok(commitText({ repo: 'acme/widgets', commit: c }).includes(K));
+  // a PR
+  const page = { number: 7, title: `Rotate ${K}`, author: 'mina', createdAt: '2026-11-27T09:00:00Z', bodyHtml: `<p>${K}</p>`,
+    commits: { total: 1, headlines: [`Add ${K}`] },
+    timeline: [{ kind: 'comment', login: 'lee', at: '2026-11-28T09:00:00Z', bodyHtml: `<p>${K}</p>`, lines: [{ path: 'a.js', line: 2, bodyHtml: `<p>${K}</p>` }] }] };
+  const r = make((hide) => pullText({ repo: 'acme/widgets', page, hide }));
+  assert.ok(!r.text.includes(K), r.text);
+  assert.ok(r.text.startsWith('# PR #7 in acme/widgets: Rotate '), r.text);
+  assert.strictEqual(r.text.split(ph).length - 1 >= 5, true, r.text);
+  assert.ok(r.text.split('\n')[1] === '' && r.text.split('\n')[2].startsWith('> '), 'the notice follows the title');
+  assert.strictEqual(r.held.length, 1);
+  assert.strictEqual(r.held[0].where.from, 'mina', 'the first place it was found: the title, by the author');
+
+  // a PR's bodies are HTML, cleaned as the tab draws them: they are read as the page shows them, tags off and entities
+  // decoded. A value in a code span is hidden; a quoted one, or one with & in it, is held as it reads, and hidden where
+  // the HTML writes it with entities
+  const PW = j('hunter', '2abc'), AMP = j('pa&', 'ss99');
+  const PHH = (name) => '[secret ' + 'hidden: ' + name + ', handle k7q2xm]';
+  const pr = (o) => hideCopy((hide) => pullText({ repo: 'acme/widgets', page: cleaned({ ...PAGE, ...o }), hide }), { markdown: true, shim: '/s/aw-secret', handleOf: () => 'k7q2xm' });
+  const comment = (bodyHtml) => ({ timeline: [{ kind: 'comment', login: 'lee', at: '2026-11-28T09:00:00Z', bodyHtml, lines: [] }] });
+  let x = pr(comment('<p>password: <code>' + PW + '</code></p>'));
+  assert.ok(!x.text.includes(PW) && x.text.includes('<p>password: <code>' + PHH('Secret assignment') + '</code></p>'), x.text);
+  assert.deepStrictEqual(x.held.map((v) => [v.value, v.where.from]), [[PW, 'lee']]);
+  x = pr({ bodyHtml: '<p>password: "' + PW + '"</p>' });
+  assert.ok(x.text.includes('<p>password: &quot;' + PHH('Secret assignment') + '&quot;</p>'), x.text);
+  assert.deepStrictEqual(x.held.map((v) => v.value), [PW], 'held as it reads, not with its entities');
+  x = pr(comment('<p>the db: https://app:' + AMP.replace('&', '&amp;') + '@db.example.com/x</p>'));
+  assert.deepStrictEqual(x.held.map((v) => v.value), [AMP]);
+  assert.ok(!x.text.includes(AMP.replace('&', '&amp;')) && x.text.includes('https://app:' + PHH('Password in a URL') + '@db.example.com/x'), x.text);
+  // the same value written in the title (escaped beside the HTML) and in another comment's code: hidden there too
+  x = pr({ title: 'Move ' + AMP, bodyHtml: '<p>https://app:' + AMP.replace('&', '&amp;') + '@db.example.com/x</p><p><code>' + AMP.replace('&', '&amp;') + '</code></p>' });
+  assert.ok(!x.text.includes(AMP.replace('&', '&amp;')) && !x.text.includes(AMP), x.text);
+  // the Markdown cases are as they were: a commit's message and a PR's title are hidden as written
+  const md = 'password: `' + PW + '`';
+  x = hideCopy((hide) => commitText({ repo: 'acme/widgets', branch: 'main', commit: { ...c, headline: 'Set it', rest: md }, pr: null, hide }), { markdown: true, handleOf: () => 'k7q2xm' });
+  assert.ok(x.text.includes('password: `' + PHH('Secret assignment') + '`') && !x.text.includes(PW), x.text);
+  x = pr({ title: md });
+  assert.ok(x.text.startsWith('# PR #45 in acme/widgets: password: `' + PHH('Secret assignment') + '`\n'), x.text);
+}
+
+// a hidden page's head still gives the spec (notes 111 and 123): specOfPageFile reads a page's first 12 lines, and the
+// notice goes after the title as '>' lines. Here it is its longest, four lines (with a shim): a commit's "- Hash:" line
+// is then the 9th of the 12, so a notice four lines longer would push it out, and this fails
+{
+  const { hideCopy } = require('../src/secretHide.js');
+  const j = (...a) => a.join('');
+  const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), S = j('wJalrXUtnFEMI', '/K7MDENG/', 'bPxRfiCYEXAMPLEKEY');
+  const pair = `aws_access_key_id = ${K}\naws_secret_access_key = ${S}`;
+  const opts = { markdown: true, handleOf: () => 'k7q2xm', shim: '/opt/aw/aw-secret' };
+  const commit = (headline, rest) => ({ sha: SHA, headline, rest, login: 'kimlee', at: '2026-12-02T10:00:00Z', additions: 3, deletions: 1, files: [] });
+  const pr = (title, body) => ({ number: 7, title, state: 'OPEN', author: 'kimlee', createdAt: '2026-12-02T10:00:00Z',
+    bodyHtml: '<p>' + body.replace(/\n/g, '<br>') + '</p>', commits: { total: 1, headlines: ['One'] }, items: [] });
+  const kinds = [
+    ['commit', (title, body, hide) => commitText({ repo: 'example/widgets', branch: 'main', commit: commit(title, body), pr: null, hide })],
+    ['PR', (title, body, hide) => pullText({ repo: 'example/widgets', page: pr(title, body), hide })],
+  ];
+  for (const [kind, format] of kinds) {
+    // the pair in the body: the spec the plain page gives
+    let r = hideCopy((hide) => format('Rotate the deploy keys', pair, hide), opts);
+    assert.ok(!r.text.includes(K) && !r.text.includes(S) && r.text.includes('Values shown as [secret ' + 'hidden'), kind);
+    const want = specOfPageFile(format('Rotate the deploy keys', pair, (t) => t));
+    assert.ok(want, kind);
+    assert.deepStrictEqual(specOfPageFile(r.text), want, kind);
+    // the key in the title: the same key, with the placeholder in what it says, never the value
+    r = hideCopy((hide) => format('deploy key ' + K, 'hello', hide), opts);
+    const plain = specOfPageFile(format('deploy key ' + K, 'hello', (t) => t)), hidden = specOfPageFile(r.text);
+    assert.ok(plain && hidden && hidden.key === plain.key, kind);
+    assert.ok(!JSON.stringify(hidden).includes(K) && hidden.about.includes('[secret ' + 'hidden: '), kind);
+  }
 }
 console.log('PAGE FILES OK');

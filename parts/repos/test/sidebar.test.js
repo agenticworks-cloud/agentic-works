@@ -45,6 +45,8 @@ function fakeWatch() {
     assert.ok(view.webview.html.includes('Content-Security-Policy'));
     assert.ok(view.webview.html.includes('/ext/media/page.js'));
     assert.ok(view.webview.html.includes('/ext/media/select.js'));
+    assert.ok(/src="[^"]*\/ext\/media\/deletebox\.js"/.test(view.webview.html), "the Delete… box's drawing");
+    assert.ok(/href="[^"]*\/ext\/media\/deletebox\.css"/.test(view.webview.html), 'and its look');
     await view._send({ type: 'ready' });
     assert.deepStrictEqual(view._posted[0], { type: 'features', prs: true, agents: true, connections: false, git: { colors: true, badges: true } }, 'first, so the first rows drawn have their buttons');
     assert.deepStrictEqual(view._posted[1], { type: 'workspaces', items: [{ path: gh, label: '~/github', missing: false, deletable: true }, { path: gone, label: '~/gone', missing: true, deletable: false }] }, 'no reveal flag: the rows have no Reveal');
@@ -257,8 +259,13 @@ function fakeWatch() {
       await view._send({ type: 'act', act: 'delete', id: view._posted.find((m) => m.type === 'rows' && m.parent == null).rows[0].id });
       await view._send({ type: 'ws', act: 'delete', path: '/etc' });
       assert.strictEqual(rec.executed.length, ran, 'not a GitHub row, not a directory not listed');
-      await view._send({ type: 'ws', act: 'delete', path: gh });
-      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.delete', args: [{ path: gh }] });
+      // a workspace's own Delete is in its tab, which its line's gear opens; its line has none (Sean, 2026-12-13)
+      for (const act of ['delete', 'permissions']) await view._send({ type: 'ws', act, path: gh });
+      assert.strictEqual(rec.executed.length, ran, 'not from the line');
+      await view._send({ type: 'ws', act: 'settings', path: gh });
+      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.openPermissions', args: [{ path: gh }] });
+      await view._send({ type: 'ws', act: 'settings', path: '/etc' });
+      assert.strictEqual(rec.executed.length, ran + 1, 'a directory not listed has no tab');
       const items = sidebar.workspaceItems();
       assert.ok(items.every((w) => w.deletable === (!w.missing && w.path !== fx.home)), JSON.stringify(items));
       fs.rmSync(path.join(gh, 'stuff'), { recursive: true, force: true });
@@ -858,7 +865,7 @@ function fakeWatch() {
       assert.deepStrictEqual(v._posted[n], { type: 'features', prs: false, agents: true, connections: false, git: { colors: true, badges: true } }, 'ready, with the PRs part off');
       await aw.update('pullRequests.enabled', true);
       assert.deepStrictEqual(v._posted.at(-1), { type: 'features', prs: true, agents: true, connections: false, git: { colors: true, badges: true } });
-      // the Agents part's switch says whether a workspace line has the shield
+      // the Agents part's switch says what a workspace's tab holds, so whether home's line has the gear
       await aw.update('agents.enabled', false);
       assert.deepStrictEqual(v._posted.at(-1), { type: 'features', prs: true, agents: false, connections: false, git: { colors: true, badges: true } }, 'the Agents switch changed: posted again');
       await aw.update('agents.enabled', true);
@@ -876,8 +883,8 @@ function fakeWatch() {
       assert.deepStrictEqual(v._posted.at(-1).git, { colors: true, badges: false });
       await explorer.update('decorations.badges', true);
       assert.deepStrictEqual(v._posted.at(-1).git, { colors: true, badges: true });
-      await v._send({ type: 'ws', act: 'permissions', path: '/git' });
-      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.openPermissions', args: [{ path: '/git' }] });
+      await v._send({ type: 'ws', act: 'settings', path: gh });
+      assert.deepStrictEqual(rec.executed.at(-1), { id: 'gannet.openPermissions', args: [{ path: gh }] });
       const m = v._posted.length;
       await vscode.workspace.getConfiguration('editor').update('fontSize', 13);
       assert.strictEqual(v._posted.length, m, 'another setting: nothing');

@@ -19,7 +19,10 @@ assert.ok(!/does not start with a dot|always asks|Home/.test(txt(html)), 'no fol
 const homes = "Covers every folder in ~ and everything inside them, dot folders included, such as a repository's .git, .vscode and .claude. Home's own dot folders, such as ~/.ssh and ~/.config, and ~/Library are never covered.";
 assert.ok(txt(PAGE.viewHtml(viewOf('/home/lee'), '~', true)).includes(homes), 'home, or a workspace holding it');
 assert.ok(txt(PAGE.notRunningHtml('~', true)).includes(homes), 'and when the Agents part did not answer');
-assert.ok(html.includes('Permissions — /git'));
+// in the workspace's own tab, a section under the tab's own heading, the workspace's name (Sean, 2026-12-13: "the
+// shield icons can change to configuration or something": the tab holds more than the switches)
+assert.ok(html.startsWith('<div class="switches"><h2>Permissions</h2><p>') && !html.includes('<h1') && !html.includes('Permissions — '));
+assert.ok(PAGE.notRunningHtml('/git', false).startsWith('<div class="switches"><h2>Permissions</h2>'));
 assert.ok(html.includes('Acme AI Gateway'), "the column's title");
 const note = "Found in the command's words. To be asked before every command, turn Run shell commands off.";
 assert.strictEqual(html.split(note).length - 1, 3, 'under delete, commit and push');

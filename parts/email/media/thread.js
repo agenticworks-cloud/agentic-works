@@ -60,6 +60,22 @@
     canAsk = chatThere && shown; askFooter.hidden = !canAsk;
     for (const b of d.querySelectorAll('.msg > button.ask')) b.hidden = !canAsk;
   };
+  // A finger can't hover (note 101, Buttons a finger can reach): a tap on a message shows its Ask as a hover does, until
+  // a tap elsewhere, and the thread drawn again keeps it (message). A finger's or a pen's tap, not a mouse's click: its
+  // hover shows the Ask. A scroll ends in a pointercancel, with no pointerup, so it changes nothing; a finger dragged
+  // where nothing scrolls ends in a pointerup, but one more than TAP_SLOP_PX from where it went down is no tap.
+  const TAP_SLOP_PX = 10;
+  let tapped = null, down = null;   // the id of the message tapped; where the last pointer went down
+  d.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; }, true);
+  d.addEventListener('pointerup', (e) => {
+    const from = down; down = null;
+    if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > TAP_SLOP_PX) return;
+    const box = e.target && e.target.closest ? e.target.closest('.messages .msg') : null;
+    const id = box && (e.pointerType === 'touch' || e.pointerType === 'pen' || box.dataset.id === tapped) ? box.dataset.id : null;
+    if (id === tapped) return;
+    tapped = id;
+    for (const x of d.querySelectorAll('.messages .msg')) x.classList.toggle('tapped', x.dataset.id === tapped);
+  }, true);
   d.body.append(header, list, replyBox, askFooter);
 
   // what the page holds across a reload: which thread, whose mailbox it is in (the host brings back only a page of the
@@ -224,6 +240,7 @@
   function message(m) {
     const e = el('div', 'msg' + (m.mine ? ' mine' : ''));
     e.dataset.id = String(m.id);
+    if (e.dataset.id === tapped) e.classList.add('tapped');
     const askBtn = el('button', 'ask', 'Ask'); askBtn.type = 'button'; askBtn.hidden = !canAsk;
     askBtn.title = "Ask about this email in this thread's Claude chat";
     askBtn.addEventListener('click', () => vscode.postMessage({ type: 'askMessage', id: String(m.id) }));

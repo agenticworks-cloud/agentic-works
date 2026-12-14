@@ -349,13 +349,21 @@ Atlassian's own extension ("Atlassian: Jira, Rovo Dev, Bitbucket",
 
 ### The ticket tab
 
-A webview panel per ticket, titled with the key. Its icon is the Activity
-Bar's two chevrons (Sean, 2026-12-01; before, VS Code's own). VS Code
-doesn't recolor tab icons for the theme, so there are two files, in VS
-Code's own icon grey for light and dark themes
-(`media/ticket-tab-light.svg`, `media/ticket-tab-dark.svg`). A Confluence
-page's tab keeps VS Code's icon (Sean: "leave confluence page's icon as it
-is"). It shows:
+A webview panel per ticket. One ticket tab is open at a time: opening
+another closes the ones with no editor open, so a half-written edit or
+comment is never thrown away (since 2026-12-10, as Teams and Email).
+Since 2026-12-13 the tab is labelled **Jira**, whatever ticket it shows,
+and the page's header names the key *(Sean: "didn't we say that we want
+to have only one tab for jira or confluence as well?", then "yes" to
+labels by kind, as Teams and Email have; before, the tab carried the
+key)*. A tab VS Code brings back with its old label takes **Jira** as it
+attaches. Built on works7, merged locally into main in `b4e58fa0` and
+included in 1.1.42. Its icon is the Activity Bar's two chevrons (Sean,
+2026-12-01; before, VS Code's own). VS Code doesn't recolor tab icons for
+the theme, so there are two files, in VS Code's own icon grey for light
+and dark themes (`media/ticket-tab-light.svg`,
+`media/ticket-tab-dark.svg`). A Confluence page's tab keeps VS Code's icon
+(Sean: "leave confluence page's icon as it is"). It shows:
 
 - **Header:** the path (epic › task › sub-task), each part clickable;
   then the key, type and title; and an "Open in Jira" link.
@@ -440,7 +448,9 @@ can make the round trip without loss.
   and any node jay doesn't recognize) becomes an **atom node** that
   carries its original ADF unchanged. It shows as a read-only block or
   chip, and Sean can move or delete it, but not change what's inside.
-  jay always emits it back byte-for-byte.
+  jay always emits it back byte-for-byte. Since 2026-12-14 a table is
+  drawn as a table, still read-only (**Tables are drawn**, below); the
+  others show as a label.
 - Copy and paste inside the editor keep everything: each node and mark
   writes what it is into `data-*` attributes of its DOM (an atom its
   original ADF as JSON in `data-adf`, a mention its id and text), and
@@ -454,6 +464,45 @@ can make the round trip without loss.
 - Images and other media can't be fetched without extra authentication
   in a webview. They show as a labeled placeholder with "Open in Jira"
   *(builder's call)*.
+
+**Tables are drawn (2026-12-14).** *(Sean, on a page whose table showed
+as a box reading `[table]`: "confluence page, atm, we do not show table?
+what's the [table] in the middle?"; then "yes" to drawing tables
+read-only and writing them into the copy as Markdown tables, and "looks
+good" to the mockup)* Wherever the part shows Jira or Confluence text (a
+ticket's description and comments, a page's body and comments), a table
+is drawn as a grid:
+
+- header cells are bold on a faint shade, borders are thin and take the
+  text's own colour, and cell text wraps;
+- merged cells (colspan, rowspan) are drawn merged;
+- a cell is drawn by the same renderer as the rest, so code, links,
+  mentions, status and lists show in it, and what the tab can't draw (an
+  image, a macro) stays a label there;
+- a wide table scrolls sideways inside itself.
+
+It is still an atom: nothing in it can be typed in, and a save sends it
+back exactly as it was. In an editor it sits in a dashed box and is
+moved or deleted as a whole; outside one, its text can be selected and
+copied. A link in it works as any other link in the tab.
+
+In the copy, a table is a Markdown table where `[table]` was. Its first
+row is the header line, as Markdown has to have one. A cell's lines are
+joined by `<br>` and a `|` is written `\|`. Markdown has no merged
+cells, so a merged cell's text goes in its first cell and the cells it
+covers stay empty. A table with no row that has a cell stays `[table]`.
+
+The builder's calls: the look; tickets as well as pages, as they share
+the renderer; selectable text; the dashed box while editing; the copy's
+rules above; a colspan capped at 1000 columns and a rowspan at the rows
+left. Column widths, cell colours and the number column aren't drawn.
+Not in this change: panels, expands, macros, layouts and images stay
+labels, and a table inside one of them stays hidden (in the copy a panel
+still shows its first line, which for one that starts with a table is
+its header line). Checked in the adf, ticket-page and page-page tests.
+Not yet seen in VS Code. Built on works3, from local main at `c1abbb4c`;
+merged locally into main in `c7fb895a` (2026-12-14) and included
+in 1.1.42.
 
 **Before saving a title, description or comment,** jay re-reads that
 one field (or that one comment) and compares it with the value the tab
@@ -728,8 +777,9 @@ agreed)*:
   correct.
 
 Plain text from ADF: headings as `#` lines, lists as `-`, code as
-indented blocks, mentions as `@Name`, and atom nodes as a short
-`[table]`, `[panel: …]` or `[image]`.
+indented blocks, mentions as `@Name`, tables as Markdown tables (since
+2026-12-14, **Tables are drawn** above), and other atom nodes as a short
+`[panel: …]` or `[image]`.
 
 The files are written atomically, with directories mode 700 and files
 mode 600, using chirp's `mirror.js`.

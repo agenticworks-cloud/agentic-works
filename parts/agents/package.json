@@ -258,6 +258,10 @@
           "when": "false"
         },
         {
+          "command": "perch.setTopic",
+          "when": "config.agents.topic.enabled"
+        },
+        {
           "command": "perch.notePrMerged",
           "when": "false"
         },
@@ -322,7 +326,7 @@
         },
         {
           "command": "perch.setTopic",
-          "when": "view == perch.main",
+          "when": "view == perch.main && config.agents.topic.enabled",
           "group": "1_new@4"
         },
         {
@@ -409,7 +413,7 @@
         },
         {
           "command": "perch.setTopic",
-          "when": "activeWebviewPanelId == 'perch.session'",
+          "when": "activeWebviewPanelId == 'perch.session' && config.agents.topic.enabled",
           "group": "1_new@3"
         },
         {
@@ -528,6 +532,11 @@
           "default": true,
           "description": "New tabs attach the active file and, if there is one, the selection to each message, as the vendors' own panels do. Each tab can turn it on or off; the choice is kept with the tab."
         },
+        "agents.topic.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Name each tab's topic, the few words on its working line, with a small model in the background. Off, no tab names or shows one, and Topic… isn't offered; on again, each tab shows the topic it had."
+        },
         "agents.secretCheck.enabled": {
           "type": "boolean",
           "default": true,
@@ -557,6 +566,11 @@
           "default": false,
           "markdownDescription": "Codebase search for Claude and Codex tabs on this machine: every repository in the Repos sidebar's workspaces, and the window's folders. Only the value in your user settings counts; a workspace or a copy is turned off from the Repos part's tabs or a tab's footer.",
           "scope": "resource"
+        },
+        "agents.codebaseIndex.fileList": {
+          "type": "boolean",
+          "default": true,
+          "description": "With each message of four words or more, add up to five files that codebase search finds for it by meaning, as paths with line ranges after the message. Only while codebase search is on."
         },
         "agents.codebaseIndex.python": {
           "type": "string",
@@ -740,7 +754,7 @@
     "test": "npm run -s test:offline && node test/harness.mjs",
     "package": "vsce package",
     "vscode:uninstall": "node ./src/secretHookInstall.js --uninstall",
-    "test:offline": "node test/meter.test.js && node test/usageShare.test.js && node test/phase.test.js && node test/skillPacks.test.js && node test/pstackModels.test.js && node test/explorer.test.js && node test/claudeAgent.test.js && node test/gateway.test.js && node test/gatewayCheck.test.js && node test/terminalClaude.test.js && node test/firstTab.test.js && node test/barIcon.test.js && node test/workingIcon.test.js && node test/splashIcon.test.js && node test/knotIcon.test.js && node test/cubeIcon.test.js && node test/gatewayForm.test.js && node test/keyCommand.test.js && node test/budgetCommand.test.js && node test/budget.test.js && node test/budgetReader.test.js && node test/claudeConnections.test.js && node test/profiles.test.js && node test/profileUpgrade.test.js && node test/profileStore.test.js && node test/profileFolder.test.js && node test/profileAccounts.test.js && node test/profileIcons.test.js && node test/profileLaunch.test.js && node test/connectClaude.test.js && node test/relay.test.js && node test/prices.test.js && node test/codexMeter.test.js && node test/models.test.js && node test/binaries.test.js && node test/codeIndex.test.js && python3 test/codescope_test.py && node test/searchSwitches.test.js && python3 test/codeindex_test.py && python3 test/codeservice_test.py && node test/codexAuth.test.js && node test/codexBedrock.test.js && node test/codexWatch.test.js && node test/markdown.test.js && node test/secretCheck.test.js && node test/toolSecrets.test.js && node test/secretHook.test.js && node test/secretHookInstall.test.js && node test/topic.test.js && node test/settingsCarryOver.test.js && node test/sessionStore.test.js && node test/handoff.test.js && node test/prSessions.test.js && node test/itemChats.test.js && node test/chips.test.js && node test/voice.test.js && node audio/test/recorder.test.js && node audio/test/engine.test.js && node audio/test/replace.test.js && node test/searchStatusBar.test.js && node test/host.test.js && node test/page.test.js && node test/permissions.test.js && node test/permissionsTab.test.js"
+    "test:offline": "node test/meter.test.js && node test/usageShare.test.js && node test/phase.test.js && node test/skillPacks.test.js && node test/pstackModels.test.js && node test/explorer.test.js && node test/claudeAgent.test.js && node test/gateway.test.js && node test/gatewayCheck.test.js && node test/terminalClaude.test.js && node test/firstTab.test.js && node test/barIcon.test.js && node test/workingIcon.test.js && node test/splashIcon.test.js && node test/knotIcon.test.js && node test/cubeIcon.test.js && node test/gatewayForm.test.js && node test/keyCommand.test.js && node test/budgetCommand.test.js && node test/budget.test.js && node test/budgetReader.test.js && node test/claudeConnections.test.js && node test/profiles.test.js && node test/profileUpgrade.test.js && node test/profileStore.test.js && node test/profileFolder.test.js && node test/profileAccounts.test.js && node test/profileIcons.test.js && node test/profileLaunch.test.js && node test/connectClaude.test.js && node test/relay.test.js && node test/prices.test.js && node test/codexMeter.test.js && node test/models.test.js && node test/binaries.test.js && node test/codeIndex.test.js && python3 test/codescope_test.py && node test/searchSwitches.test.js && python3 test/codeindex_test.py && python3 test/codeservice_test.py && node test/codexAuth.test.js && node test/codexBedrock.test.js && node test/codexWatch.test.js && node test/markdown.test.js && node test/secretCheck.test.js && node test/toolSecrets.test.js && node test/secretHook.test.js && node test/secretWindows.test.js && node test/secretHookInstall.test.js && node test/topic.test.js && node test/settingsCarryOver.test.js && node test/sessionStore.test.js && node test/handoff.test.js && node test/prSessions.test.js && node test/itemChats.test.js && node test/chips.test.js && node test/voice.test.js && node audio/test/recorder.test.js && node audio/test/engine.test.js && node audio/test/replace.test.js && node test/searchStatusBar.test.js && node test/host.test.js && node test/page.test.js && node test/permissions.test.js && node test/permissionsTab.test.js && node test/agentCommand.test.js && node test/secretServer.test.js && node test/awSecret.test.js"
   },
   "devDependencies": {
     "jsdom": "^25.0.0"
