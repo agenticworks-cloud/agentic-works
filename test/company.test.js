@@ -348,6 +348,27 @@ assert.strictEqual(c.mcpServers[0].skillCatalog, false);
 assert.strictEqual(read(mut((d) => { d.mcpServers[0].skillCatalog = true; })).company.mcpServers[0].skillCatalog, true);
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = 'yes'; }), 'mcpServers[0].skillCatalog');
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[1].skillCatalog = true; }), 'mcpServers[1].skillCatalog');
+// skillList: where the catalog's skills are listed (the Skills tab's tree, note 101): an https address, fetched with the
+// register's headers, so only on the skill catalog and only an http one; `open`, the groups shown first and open
+assert.strictEqual(c.mcpServers[0].skillList, null);
+assert.deepStrictEqual(read(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list', open: ['platform', 'data'] }; })).company.mcpServers[0].skillList,
+  { url: 'https://mcp.example.com/skills/list', open: ['platform', 'data'] });
+assert.deepStrictEqual(read(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list' }; })).company.mcpServers[0].skillList,
+  { url: 'https://mcp.example.com/skills/list', open: [] });
+invalid(mut((d) => { d.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list' }; }), 'mcpServers[0].skillList');   // not the catalog
+invalid(mut((d) => { d.mcpServers[1].skillCatalog = true; d.mcpServers[1].skillList = { url: 'https://mcp.example.com/skills/list' }; }), 'mcpServers[1].skillList');   // a stdio server: no headers to send
+invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'http://mcp.example.com/skills/list' }; }), 'mcpServers[0].skillList.url');
+invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/list?t=${token}' }; }), 'mcpServers[0].skillList.url');
+invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = 'https://mcp.example.com/skills/list'; }), 'mcpServers[0].skillList');
+invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list', open: 'platform' }; }), 'mcpServers[0].skillList.open');
+// secretFilter: Connect your tools puts aw-mcp-filter in front of the server (note 124); a boolean, and true only on a
+// server started as a command
+assert.strictEqual(c.mcpServers[1].secretFilter, false, 'off unless true');
+assert.strictEqual(read(mut((d) => { d.mcpServers[1].secretFilter = true; })).company.mcpServers[1].secretFilter, true);
+assert.strictEqual(read(mut((d) => { d.mcpServers[0].secretFilter = false; })).company.mcpServers[0].secretFilter, false, 'false on any server');
+assert.strictEqual(read(mut((d) => { d.mcpServers[0].secretFilter = 'yes'; })).error, 'mcpServers[0].secretFilter: must be true or false');
+assert.strictEqual(read(mut((d) => { d.mcpServers[0].secretFilter = true; })).error,
+  'mcpServers[0].secretFilter: only a server started as a command (stdio) can have the filter');
 invalid(mut((d) => { d.mcpServers[0].connect.kind = 'oauth'; }), 'mcpServers[0].connect.kind');
 invalid(mut((d) => { delete d.mcpServers[2].connect.doneWhen; }), 'mcpServers[2].connect.doneWhen');
 invalid(mut((d) => { d.mcpServers[1].register = { type: 'http', url: 'https://mcp.example.com/mcp' }; }), 'mcpServers[1].register.type');

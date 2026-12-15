@@ -575,7 +575,9 @@ Made during the build, for the same check:
     own and so never touch the real one.
 28. **A pick draws "reading…" at once,** with the new branch in the row of links, before it reads. Otherwise the old
     branch's list would stand under the new branch's name, which is this note's failure "a tab that names one branch
-    and shows another's PRs". The cost is a brief "reading…" on each pick.
+    and shows another's PRs". The cost is a brief "reading…" on each pick. Since 2026-12-15 the list kept for the new
+    branch, when there is one, stands in its place, with when it was read (note 106, [The PR
+    list](106-repo-panel.md#list)); never the old branch's.
 29. **On a commit's page, "and N more files" counts the files GitHub listed less those drawn.** The page is cut at
     50, so with 62 listed it reads 12.
 30. **"No space" in a branch name is the ASCII space,** as in git's own check. A tab, a newline and the like are

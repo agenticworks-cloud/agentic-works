@@ -65,10 +65,27 @@ function install() {
     const panel = {
       viewType, title, options, webview: fakeWebview(), visible: true, active: true, disposed: false, revealed: 0,
       reveal() { this.revealed++; this.visible = true; this.active = true; viewState.fire({ webviewPanel: this }); },
-      dispose() { if (this.disposed) return; this.disposed = true; disposed.fire(); },
+      dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
+        if (this.tab && this.tab.group.tabs.includes(this.tab)) ui.closeTab(this.tab);
+        disposed.fire();
+      },
       onDidDispose: disposed.event, onDidChangeViewState: viewState.event,
       _setView(visible, active) { this.visible = visible; this.active = active; viewState.fire({ webviewPanel: this }); },
     };
+    // ui.panelTabs: the panel gets its tab as VS Code gives one, a tick later, in its column's group (ui.panelColumn, else
+    // the active group's), the active tab there; and its viewColumn. Off (the default), a panel has neither, as before.
+    if (ui.panelTabs) {
+      const want = typeof column === 'number' ? column : column && typeof column.viewColumn === 'number' ? column.viewColumn : -1;
+      panel.viewColumn = want > 0 ? want : (ui.panelColumn || tabGroups.activeTabGroup.viewColumn);
+      setTimeout(() => {
+        if (panel.disposed) return;
+        const group = tabGroups.all.find((g) => g.viewColumn === panel.viewColumn) || tabGroups.activeTabGroup;
+        panel.tab = ui.openTab({ label: panel.title, viewType, group, isActive: true });
+        panel.tab.panel = panel;
+      }, 0);
+    }
     ui.panels.push(panel);
     return panel;
   }
@@ -144,14 +161,24 @@ function install() {
   };
   Module._load = function (request, ...rest) { return request === 'vscode' ? vscode : origLoad.call(this, request, ...rest); };
   /** A webview tab ({ label, viewType }, prefixed as VS Code reports it), e.g. one restored after a reload that has no page yet. */
-  ui.openTab = ({ label, viewType }) => {
-    const t = { label, input: { viewType: 'mainThreadWebview-' + viewType }, group: group0, isActive: false };
-    group0.tabs.push(t);
+  // group (default: the first) and isActive (the group's tab in front: the others there are no longer) are optional
+  ui.openTab = ({ label, viewType, group = group0, isActive = false }) => {
+    const t = { label, input: { viewType: 'mainThreadWebview-' + viewType }, group, isActive };
+    if (isActive) { for (const x of group.tabs) x.isActive = false; group.activeTab = t; }
+    group.tabs.push(t);
     tabChange.fire({ opened: [t], closed: [], changed: [] });
     return t;
   };
-  ui.closeTab = (t) => { group0.tabs = group0.tabs.filter((x) => x !== t); tabChange.fire({ opened: [], closed: [t], changed: [] }); };
-  ui.resetTabs = () => { group0.tabs = []; };
+  // closed as the user would: a panel's tab takes its panel with it
+  ui.closeTab = (t) => {
+    const g = t.group || group0;
+    g.tabs = g.tabs.filter((x) => x !== t);
+    tabChange.fire({ opened: [], closed: [t], changed: [] });
+    if (t.panel && !t.panel.disposed) t.panel.dispose();
+  };
+  /** Another editor group, at viewColumn; ui.resetTabs takes it away. */
+  ui.addGroup = (viewColumn) => { const g = { viewColumn, isActive: false, tabs: [], activeTab: null }; tabGroups.all.push(g); return g; };
+  ui.resetTabs = () => { group0.tabs = []; tabGroups.all = [group0]; tabGroups.activeTabGroup = group0; ui.panelTabs = false; ui.panelColumn = undefined; };
   /** Another extension came or went: ui.extraCommands changed. */
   ui.fireExtensionsChange = () => extensionsChange.fire();
   ui.setFocus = (f) => { ui.focused = f; windowState.fire({ focused: f }); };

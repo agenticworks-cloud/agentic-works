@@ -3,21 +3,23 @@
 // callbacks. Streaming-input mode keeps one CLI process per session so every
 // turn shares the same prompt cache and context.
 
-const { randomUUID } = require('crypto');
+const { randomUUID, randomBytes } = require('crypto');
 const os = require('os');
 const path = require('path');
 const { Relay } = require('./relay');
 const { gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, ownBackendSettings } = require('./gateway');
 const { probeBaseUrls } = require('./gatewayCheck');
 const { EDIT_TOOLS } = require('./permissions');
-const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, ASK_MATCHER, text: secretText } = require('./toolSecrets');
+const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, filterServerOf, ASK_MATCHER, text: secretText } = require('./toolSecrets');
 const { markOutside, outsideOf } = require('./secretHook');
 // the look for held values (note 123), in the windows' sockets. A module that fails to load, or has no look, leaves the
-// check to its rules; each tab says so, and why (secretHooks), as nothing else would show it
-let lookForHeld = null, lookMissing = '';
+// check to its rules; each tab says so, and why (secretHooks), as nothing else would show it. With it, the proof that a
+// live aw-mcp-filter stands in front of a session's server (note 124): none, and every server's answers are checked
+let lookForHeld = null, filterRunning = null, lookMissing = '';
 try {
-  ({ lookForHeld } = require('./secretWindows'));
+  ({ lookForHeld, filterRunning } = require('./secretWindows'));
   if (typeof lookForHeld !== 'function') { lookForHeld = null; lookMissing = 'secretWindows.js has no lookForHeld'; }
+  if (typeof filterRunning !== 'function') filterRunning = null;
 } catch (e) { lookMissing = String((e && e.message) || e).split('\n')[0]; }
 
 class AsyncQueue {
@@ -91,6 +93,9 @@ class ClaudeAgent {
     this.pendingAsks = new Set();    // the secret check (secretHooks): the calls it asked about, until the user answers the card
     this.asked = new Set();          // those the user said yes to: their output passes
     this.replaced = new Map();       // the outputs it replaced, by call: the values found, and a test for them, until Claude Code passes the result on
+    // the id this tab gives the Claude Code it starts (AW_SECRET_TAB, note 124): its aw-mcp-filter sends it with each
+    // hide, and the secret check asks with it, so a window takes a filter as this Claude Code's (Ruling 41's fix)
+    this.secretTab = randomBytes(16).toString('hex');
     this.abort = new AbortController();
     this.done = this._run();
   }
@@ -105,6 +110,11 @@ class ClaudeAgent {
     const env = Object.assign(processEnv(this.opts), { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });
     // the secret check runs here, as the tab's own hooks: the program the user's settings run on each tool call steps aside
     // for a Claude Code whose parent is this process (secretHook.js)
+    // the window this tab belongs to: the aw-mcp-filter its agent runs asks it first (note 124); and this tab's id, which
+    // that filter sends with each hide, for the check to prove the filter this Claude Code's (Ruling 41's fix). Both set
+    // whether the check is on or not, as the filter runs either way; an id from the window's own environment never passes
+    env.AW_SECRET_WINDOW = String(process.pid);
+    env.AW_SECRET_TAB = this.secretTab;
     if (this.opts.toolCheck) env.PERCH_SECRET_CHECK_HOST = String(process.pid);
     if (this.opts.gateway) {
       // through the relay, which forwards to the gateway and reads which model each response came from
@@ -645,7 +655,9 @@ function valuesAndLines(found) {
  *   background tasks go on); random-looking strings alone are hidden where they are. A failed tool's error is checked
  *   as an output is (but for a write's, which repeats the agent's own input). It cannot be replaced, nor can any output
  *   of a Claude Code too old to take a replacement (`ccVersion`, from its start message): a named value interrupts the
- *   turn instead (`heldBack`), and random-looking strings pass, said so (`unhidden`).
+ *   turn instead (`heldBack`), and random-looking strings pass, said so (`unhidden`). An MCP server's answers are left
+ *   to aw-mcp-filter (note 124) when the files allow it and a live filter of the session, started by this tab's own
+ *   Claude Code (`secretTab`), is proven in front of it.
  * - A replaced output's values are kept (`replaced`), with a test for them that reads a text once (holdsAnyOf), until
  *   Claude Code passes its result on, for `_onMessage` to tell whether Claude Code took the replacement. A value over
  *   several lines counts by each of its lines too.
@@ -699,11 +711,28 @@ function secretHooks(agent) {
       if (cfg && cfg.enabled) markOutside(dir(), sessionOf(input), label);
     } catch (_) { /* not marked */ }
   };
+  // an MCP server's answers are aw-mcp-filter's to hide (note 124) only on proof at run time: the files allow it
+  // (cfg.filtered), and a window holds a live filter of that name that hid an answer for the hook's session_id, started
+  // by this tab's own Claude Code: the filter's hide gave this tab's id (AW_SECRET_TAB), and its parent is a child of
+  // this window's process (Ruling 41's fix; a session resumed in another process keeps its id, and proves nothing
+  // here). Every window is asked (`toolCheck.running`, else secretWindows' filterRunning), as the look asks them: the
+  // filter may have been answered by another window than this one. Anything else, a throw included, leaves the check on
+  const proven = async (cfg, tool, input) => {
+    const server = filterServerOf(tool), session = input.session_id, running = agent.opts.toolCheck.running || filterRunning;
+    let yes = false;
+    try {
+      yes = server !== null && typeof session === 'string' && session !== '' && typeof running === 'function'
+        && typeof cfg.filtered === 'function' && cfg.filtered(server) === true
+        && (await running(server, session, { tab: agent.secretTab, window: process.pid })) === true;
+    } catch (_) { yes = false; }
+    return Object.assign({}, cfg, { filtered: (s) => yes && s === server });
+  };
   const after = (event) => guarded(async (input, id, signal) => {
     if (event === 'PostToolUse') mark(input);
     if (id) { agent.pendingAsks.delete(id); if (agent.asked.delete(id)) return {}; }   // asked, and the user said yes on the card
-    const cfg = agent.opts.toolCheck.config(), tool = toolOf(input);
-    if (!cfg || !cfg.enabled) return {};
+    const given = agent.opts.toolCheck.config(), tool = toolOf(input);
+    if (!given || !given.enabled) return {};
+    const cfg = await proven(given, tool, input);
     // a failed call's error is checked as an output is: not that of a write (its error repeats the agent's own input),
     // not past the size, each value once
     const response = event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response;

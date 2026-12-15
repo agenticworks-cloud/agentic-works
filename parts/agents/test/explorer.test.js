@@ -57,6 +57,12 @@ try {
   ], 'this folder\'s, yours for this folder, yours everywhere, each plugin\'s, then Codex\'s; with the line its entry starts on where the file can say');
   assert(!JSON.stringify(mcp).includes('s3cret') && !JSON.stringify(mcp).includes('t0ken'), 'no env value or header is carried');
   assert.strictEqual(mcp[0].file, mcpJson); assert.strictEqual(mcp[5].file, toml);
+  // aw-mcp-filter in front of a server (note 124): the server's own command, then the mark; never its env
+  const filteredJson = write(path.join(tmp, 'filtered.json'), JSON.stringify({ mcpServers: { ms365: { type: 'stdio', command: '/gs/aw-mcp-filter',
+    args: ['--name', 'ms365', '--', 'node', '/s.js', '--x'], env: { TOKEN: 's3cret' } } } }));
+  const marked = listMcp({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home'), userFile: filteredJson, codexHome: path.join(tmp, 'no-codex') });
+  assert.deepStrictEqual(marked.map((x) => [x.name, x.source, x.description]), [['ms365', 'yours', "node /s.js --x (its answers' secrets hidden by Agentic Works)"]]);
+  assert(!JSON.stringify(marked).includes('s3cret'), 'no env value is carried');
 
   // ---- agents and commands: their own Markdown files, the folder's, yours and each plugin's
   const agent = write(path.join(dir, '.claude', 'agents', 'reviewer.md'), md('reviewer', 'Reviews a diff.'));
@@ -124,7 +130,9 @@ try {
   // given to Claude (~/.claude.json) says so
   const server = { id: 'acme-mcp', name: 'Acme MCP', about: 'the Acme platform', skillCatalog: true };
   const withCatalog = { name: 'Acme', skills: [], mcpServers: [{ id: 'other', name: 'Other', about: '', skillCatalog: false }, server] };
-  const catalogRow = (on, note) => ({ name: "Acme's skill catalog", source: 'Acme', description: 'Skills found and fetched through Acme MCP (the Acme platform) as a task needs them, for Claude', file: '', files: [], catalog: { id: 'acme-mcp', on, server: 'Acme MCP', note } });
+  // named "<company>'s skills": the tree's node (note 101); `listable` when the company file says where its skills are
+  // listed, with the groups shown first and open
+  const catalogRow = (on, note, list = { listable: false, open: [] }) => ({ name: "Acme's skills", source: 'Acme', description: 'Skills found and fetched through Acme MCP (the Acme platform) as a task needs them, for Claude', file: '', files: [], catalog: { id: 'acme-mcp', on, server: 'Acme MCP', note, ...list } });
   assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(true, 'not connected yet')]);
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { 'acme-mcp': { type: 'http', url: 'https://x' } } }));
   assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(true, '')]);
@@ -132,7 +140,9 @@ try {
   assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(false, 'still in Claude Code')], 'off, and an entry of that name still there');
   fs.writeFileSync(path.join(home, '.claude.json'), '{}');
   assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(false, '')]);
-  assert.strictEqual(listCompanySkills({ company: { ...withCatalog, skills: company.skills }, home })[0].name, "Acme's skill catalog", 'first, before the skills');
+  assert.strictEqual(listCompanySkills({ company: { ...withCatalog, skills: company.skills }, home })[0].name, "Acme's skills", 'first, before the skills');
+  const listed = { ...withCatalog, mcpServers: [{ ...server, skillList: { url: 'https://mcp.example.com/skills/list', open: ['platform'] } }] };
+  assert.deepStrictEqual(listCompanySkills({ company: listed, home }), [catalogRow(false, '', { listable: true, open: ['platform'] })]);
 }
 
 console.log('EXPLORER OK');

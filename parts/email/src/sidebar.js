@@ -36,6 +36,7 @@ class EmailSidebar {
         case 'open': call('open', m.id); break;
         case 'clear': call('clear', m.id); break;
         case 'more': call('more'); break;
+        case 'search': call('search', m.words); break;
         case 'closeSearch': call('closeSearch'); break;
         case 'cmd': call('cmd', m.id); break;
         default: break;
@@ -63,12 +64,15 @@ class EmailSidebar {
   post() {
     if (!this.view) return;
     const webview = this.view.webview;
-    const rows = this.faces && Array.isArray(this.state.rows) ? this.state.rows.map((r) => {
+    const withFaces = (list) => (this.faces && Array.isArray(list) ? list.map((r) => {
       if (!r.face) return r;
       const uri = vscode.Uri.file(this.faces.uriFor(r.face.key, r.face.name));
       return Object.assign({}, r, { faceSrc: String(webview.asWebviewUri(this.faceV ? uri.with({ query: `v=${this.faceV}` }) : uri)) });
-    }) : this.state.rows;
-    webview.postMessage(Object.assign({ type: 'state' }, this.state, rows === undefined ? {} : { rows }));
+    }) : list);
+    const rows = withFaces(this.state.rows);
+    // Needs you's rows, above the quick links, have faces too
+    const needs = this.state.needs && Array.isArray(this.state.needs.rows) ? Object.assign({}, this.state.needs, { rows: withFaces(this.state.needs.rows) }) : this.state.needs;
+    webview.postMessage(Object.assign({ type: 'state' }, this.state, rows === undefined ? {} : { rows }, needs === undefined ? {} : { needs }));
   }
 }
 

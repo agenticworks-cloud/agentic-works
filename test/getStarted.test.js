@@ -131,6 +131,8 @@ function fakeTools() {
       connectChecked: async (id) => { t.calls.push(['connectChecked', id]); return { ...find(id) }; },
       replaceRegistration: async (id) => { t.calls.push(['replaceRegistration', id]); return t.set(id, { conflict: false }); },
       applyCatalog: async (id) => { t.calls.push(['applyCatalog', id]); return { ...find(id) }; },
+      catalogList: async () => { t.calls.push(['catalogList']); return t.listAnswer === undefined ? null : t.listAnswer; },
+      moveEntries: () => [],   // the window-start pass: test/connections.test.js
       dispose: () => { t.calls.push(['dispose']); },
     };
     made.push(t);
@@ -754,6 +756,24 @@ test('agenticWorks.applySkillCatalog applies the catalog switch, and opens Conne
     for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+// agenticWorks.skillCatalogList, the skill catalog's skills for the Skills tab's tree (note 101): what Connect your
+// tools fetched with the saved token (Tools.catalogList); no catalog with a list, null; a throw, its words as the error
+test('agenticWorks.skillCatalogList gives the catalog\'s skills as Connect your tools fetched them', async () => {
+  const data = JSON.parse(JSON.stringify(EXAMPLE));
+  data.mcpServers[0].skillCatalog = true;
+  data.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list' };
+  const s = await pageSetup(data);
+  const t = s.fakes.made[0] || await (async () => { await s.run('agenticWorks.skillCatalogList'); return s.fakes.made[0]; })();
+  t.listAnswer = { skills: [{ name: 'data-load', version: '1.0.0', group: 'platform', description: 'Load data.' }] };
+  assert.deepStrictEqual(await s.run('agenticWorks.skillCatalogList'), t.listAnswer);
+  t.catalogList = async () => { throw new Error('boom'); };
+  assert.deepStrictEqual(await s.run('agenticWorks.skillCatalogList'), { error: 'boom' });
+  await s.extension.deactivate();
+  const u = await pageSetup(EXAMPLE);
+  assert.strictEqual(await u.run('agenticWorks.skillCatalogList'), null, 'no catalog: nothing to list');
+  await u.extension.deactivate();
 });
 
 // the own skills' pass has a try of its own: when it throws, that is logged and the company's pass still runs

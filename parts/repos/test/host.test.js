@@ -1194,6 +1194,12 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
               : []) });
       const c = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, 'store-r')), extensionPath: path.join(__dirname, '..') };
       await ext.activateWith(c, { run: runR, fetch: fetchR, home: hR });
+      // the PRs part, faked: where open PRs go, and the open PRs into main
+      const prsPart = [
+        vscode.commands.registerCommand('kestrel.repoBases', async () => ({ ok: true, bases: [], total: 0 })),
+        vscode.commands.registerCommand('kestrel.repoPulls', async () => ({ ok: true, total: 1, pulls: [{ number: 7, title: 'Keep the list', author: 'lee',
+          updatedAt: '2026-12-15T08:00:00Z', url: 'https://github.com/acme/widgets/pull/7', state: { text: 'can merge', dot: 'green' } }] })),
+      ];
       assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'acme/widgets', account: 'lee' }), 'shown');
       const tab = rec.panels.at(-1);
       const links = () => tab.webview.posted.at(-1).view.links;
@@ -1201,6 +1207,13 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(links(), { shown: 'prs', branch: 'main', choices: [{ name: 'main', count: 0 }] }, 'GitHub\'s default, which it has');
       await tab.webview._send({ type: 'branch', name: 'main' });
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(hR, '.config', 'agentic-works', 'repo-branches.json'), 'utf8')), { 'acme/widgets': 'main' });
+      // the list read is kept in the part's storage folder, for the next tab with none to show (note 106, "The PR list")
+      assert.strictEqual(tab.webview.posted.at(-1).view.body.kind, 'list');
+      const listsDir = path.join(t, 'store-r', 'pull-lists');
+      const keptFiles = fs.existsSync(listsDir) ? fs.readdirSync(listsDir) : [];
+      assert.strictEqual(keptFiles.length, 1, keptFiles.join());
+      assert.ok(fs.readFileSync(path.join(listsDir, keptFiles[0]), 'utf8').includes('Keep the list'));
+      for (const d of prsPart) d.dispose();
       // the page in front, named by a command for the Agents part that no manifest declares
       assert.ok(rec.commands.has('gannet.activeRepoPageFile'), 'registered gannet.activeRepoPageFile');
       assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.activeRepoPageFile'), 'not in the manifest');

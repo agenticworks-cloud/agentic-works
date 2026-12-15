@@ -40,6 +40,7 @@ assert.deepStrictEqual(B.configArgs({}), []);
   const o = client({ pluginOverride: codexOverride('pstack', null), bedrock: { provider: 'amazon-bedrock', region: 'us-east-1', profile: '' } });
   assert.deepStrictEqual(o.configOverrides, [codexOverride('pstack', null)]);
   assert.ok(o.config && !('plugins' in o.config), 'the Bedrock settings stay in config; the plugins are not there');
+  assert.strictEqual(client({}).env.AW_SECRET_WINDOW, String(process.pid), 'note 124: the window the tab belongs to');
   assert.strictEqual(client({}).configOverrides, undefined, 'no pack given: no override');
   assert.deepStrictEqual(client({ pluginOverride: 'p', skillOverride: 's' }).configOverrides, ['p', 's']);
   assert.deepStrictEqual(client({ pluginOverride: 'p' }).configOverrides, ['p']);

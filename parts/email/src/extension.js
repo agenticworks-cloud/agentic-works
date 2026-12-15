@@ -100,24 +100,25 @@ function activate(context, deps = {}) {
   // it comes on screen) and when he picks one. A read of an earlier sign-in shows nothing: the model compares `sign()`
   // by identity.
   const folders = createFolders({ sign: () => signIn, serial, now, onChange: () => refresh() });
-  const NEEDS = { key: 'needs' };   // the first place: the records', not the folders model's
-  const QUICK_LINKS = [{ key: 'needs', name: 'Needs you' }, { key: 'inbox', name: 'Inbox' }, { key: 'sent', name: 'Sent Items' }];
+  // Needs you is a section above the quick links, its emails always under its line, and not a pick (Sean, 2026-12-15:
+  // "we show the needs you chats right under the Needs you line. can we do the same with email?")
+  const QUICK_LINKS = [{ key: 'inbox', name: 'Inbox' }, { key: 'sent', name: 'Sent Items' }];
+  const INBOX = { key: 'inbox', tab: 'focused', name: '' };
   const NOTE_READ = "Couldn't read this folder.";
   const NOTE_LIST = "Couldn't read your folders.";
-  let sel = { key: NEEDS.key, tab: 'focused', name: '' };   // what the page shows: Needs you, the Inbox (Focused or Other), a folder, the search
+  let sel = INBOX;            // what the list under the quick links shows: the Inbox (Focused or Other), a folder, the search
   let beforeSearch = sel;     // what it showed before the search, which Close Search returns to
+  // the page's search box (Sean, 2026-12-15): 🔍 opens it, and adds one to `focus`, which puts the cursor in it; it
+  // stays open while a search shows, and closes with the search, at his next pick, and at Sign Out
+  const box = { open: false, focus: 0 };
   let sentId = null;          // the id of Sent Items, once asked: the quick link names it by its Outlook name
-  let prevNeedsCount = 0;     // Needs-you records at the last refresh: a drop to none while he is on Needs you moves him to the Inbox (Sean, 2026-12-11)
-  let flashInbox = false;     // one-shot: the page plays a short move effect on the Inbox link, so he notices the move
-  let leavingNeeds = false;   // guards the re-entrant refresh the move makes
 
   const isNode = (e) => !!e && (e.kind === 'folder' || e.kind === 'other' || e.kind === 'search');
   const inOrder = (nodes, depth = 0) => nodes.flatMap((n) => [{ node: n, depth }, ...inOrder(n.children || [], depth + 1)]);
   const placed = () => inOrder(folders.list.top).map((x) => x.node);
 
-  /** The model's node for `s`: null for Needs you or what is not (yet) there. */
+  /** The model's node for `s`: null for what is not (yet) there. */
   function nodeFor(s) {
-    if (s.key === NEEDS.key) return null;
     if (s.key === 'search') return folders.search;
     const here = placed();
     const node = s.key === 'inbox' ? here.find((n) => n.other) : here.find((n) => n.id === (s.key === 'sent' ? sentId : s.key));
@@ -132,12 +133,20 @@ function activate(context, deps = {}) {
   }
 
   const handlers = {
-    pick: (key) => pick(key).catch(log),
+    pick: (key) => { if (box.open) { box.open = false; refresh(); } pick(key).catch(log); },
     tab: (t) => { if (t === 'focused' || t === 'other') select({ ...sel, tab: t }); },
     open: (id) => openRow(id),
     clear: (id) => clear(id),
     more: () => { const node = nodeFor(sel); if (node) Promise.resolve(inProgress(() => folders.more(node))).catch(log); },
-    closeSearch: () => { if (sel.key === 'search') select(beforeSearch); },
+    // Enter in the box: his whole mailbox, as a new search that replaces the last
+    search: (words) => {
+      if (shown !== 'ready' || typeof words !== 'string' || !words.trim()) return;
+      box.open = true;
+      select({ key: 'search', tab: 'focused', name: '' });
+      Promise.resolve(inProgress(() => folders.find(words.trim()))).catch(log);
+    },
+    // its ✕, Escape, or Close Search: the box goes, and a search with it, back to where he was
+    closeSearch: () => { box.open = false; if (sel.key === 'search') select(beforeSearch); else refresh(); },
     cmd: (id) => runCommand(id),
     shown: () => { if (shown === 'ready') folders.round().catch(log); },
   };
@@ -164,19 +173,17 @@ function activate(context, deps = {}) {
     refresh();
   }
 
-  /** The page's pick: Needs you, a quick link, or a folder of the dropdown. */
+  /** The page's pick: a quick link, or a folder of the dropdown. */
   async function pick(key) {
-    if (typeof key !== 'string' || shown !== 'ready') return;
+    if (typeof key !== 'string' || !key || key === 'needs' || key === 'search' || shown !== 'ready') return;   // Needs you is no pick
     if (key === 'sent') await ensureSent(true);
     const next = { key, tab: 'focused', name: '' };
-    if (key !== NEEDS.key) {
-      const node = nodeFor(next);
-      // not found: the list is not read yet, or couldn't be (the page says so), and the pick waits for it; one that
-      // can't be in a list that is read is not a pick
-      if (!node && folders.list.state === 'ready' && (key !== 'sent' || sentId)) return;
-      if (node && key !== 'inbox' && key !== 'sent' && node.other) next.key = 'inbox';   // the Inbox from the dropdown is the quick link's
-      else if (node && key !== 'sent' && sentId && node.id === sentId) next.key = 'sent';
-    }
+    const node = nodeFor(next);
+    // not found: the list is not read yet, or couldn't be (the page says so), and the pick waits for it; one that
+    // can't be in a list that is read is not a pick
+    if (!node && folders.list.state === 'ready' && (key !== 'sent' || sentId)) return;
+    if (node && key !== 'inbox' && key !== 'sent' && node.other) next.key = 'inbox';   // the Inbox from the dropdown is the quick link's
+    else if (node && key !== 'sent' && sentId && node.id === sentId) next.key = 'sent';
     select(next);
   }
 
@@ -201,7 +208,7 @@ function activate(context, deps = {}) {
     const node = nodeFor(sel);
     const message = node && (node.rows || []).find((m) => (m.conversationId || m.id) === id);
     if (message) { openMessage(message); return; }
-    if (sel.key === NEEDS.key && store && rowsOf(store.emails()).some((r) => r.conversationId === id)) threads.open(id);
+    if (store && rowsOf(store.emails()).some((r) => r.conversationId === id)) threads.open(id);   // a row of Needs you
   }
 
   function openMessage(message) {
@@ -236,14 +243,10 @@ function activate(context, deps = {}) {
   /** The page's rows, note and More… for the place `sel` shows. A place with nothing yet because its first read
    *  hasn't come back says so where its emails will be: a note marked `loading`, which the page pulses (Sean,
    *  2026-12-14). The reads after, once its emails show, say nothing. */
-  function placeOf(ready, records, lastChecked) {
+  function placeOf(ready) {
     const none = { rows: [], more: false, note: null };
     const loading = (text) => ({ ...none, note: { text, retry: false, loading: true } });
     if (!ready) return none;
-    if (sel.key === NEEDS.key) {
-      if (records.length) return { rows: records.map((r) => recordRow(r, now())), more: false, note: null };
-      return lastChecked != null ? { ...none, note: { text: 'Nothing needs you.', retry: false } } : loading('Checking…');
-    }
     const node = nodeFor(sel);
     if (!node) {
       // a folder found gone (a 404) is out of the list: it says so; the search not made yet, or a list not yet read, is coming
@@ -265,47 +268,38 @@ function activate(context, deps = {}) {
     const lastChecked = checked ? checked.lastChecked : null;
     const ready = shown === 'ready';
     const records = ready && store ? rowsOf(store.emails()) : [];
-    // Needs you with nothing in it lands on the Inbox instead of an empty list: whenever a check has worked and
-    // nothing needs him, move there (Sean, 2026-12-11). A live non-empty→empty drop (he cleared the last mail, or a
-    // check did) fades the Inbox in once so he notices the move; a Needs you empty from the first check lands
-    // quietly. Either way it waits until a check has worked and the Inbox can be read; else it holds its place.
-    if (!leavingNeeds && ready && sel.key === NEEDS.key && !records.length && lastChecked != null
-        && nodeFor({ key: 'inbox', tab: 'focused', name: '' })) {
-      flashInbox = prevNeedsCount > 0; prevNeedsCount = 0; leavingNeeds = true;
-      select({ key: 'inbox', tab: 'focused', name: '' });   // its own refresh sends the Inbox state; flash only on a drop
-      leavingNeeds = false;
-      return;
-    }
-    prevNeedsCount = records.length;
     const node = ready ? nodeFor(sel) : null;
     if (ready && sel.key === 'sent' && !sentId) ensureSent();   // a pick that waited for the list
     // the place he picked opens, and is read, now: a folder not found yet opens when the list is read
     if (node) for (const n of openFor(sel)) if (!n.open) folders.opened(n).catch(log);
     if (node && node.name) sel.name = node.name;
-    const place = placeOf(ready, records, lastChecked);
+    const place = placeOf(ready);
     const inbox = node && (node.other || node.kind === 'other');
-    let pickInfo = { key: NEEDS.key, kind: 'needsYou', name: 'Needs you' };
-    if (sel.key === 'search') pickInfo = { key: 'search', kind: 'search', name: node ? node.words : folders.lastWords };
-    else if (sel.key !== NEEDS.key) pickInfo = { key: sel.key, kind: node && node.kind === 'other' ? 'other' : 'folder', name: sel.name || (node && node.name) || '' };
+    const pickInfo = sel.key === 'search' ? { key: 'search', kind: 'search', name: node ? node.words : folders.lastWords }
+      : { key: sel.key, kind: node && node.kind === 'other' ? 'other' : 'folder', name: sel.name || (node && node.name) || '' };
     // note 117's badge paragraph: if a live check shows VS Code does not surface a hidden view's badge, set it in EmailSidebar.post() instead (shows on first open)
     badgeView.badge = badgeOf(records);
+    // Needs you's section: its emails, or one line, "Checking…" (pulsing) until a check has worked, then "Nothing needs you."
+    const needsNote = !ready || records.length ? null
+      : lastChecked != null ? { text: 'Nothing needs you.', retry: false } : { text: 'Checking…', retry: false, loading: true };
     sidebar.update({
       view: shown,
-      needs: { count: records.length, line: needsYouLine({ lastChecked, retrying, count: records.length }) },
+      needs: { count: records.length, line: needsYouLine({ lastChecked, retrying, count: records.length }),
+        rows: records.map((r) => recordRow(r, now())), note: needsNote },
       quickLinks: QUICK_LINKS,
       folders: ready ? inOrder(folders.list.top).map(({ node: n, depth }) => ({ key: n.id, name: n.name, indent: depth })) : [],
       pick: pickInfo,
       tab: inbox ? sel.tab : null,
-      flash: flashInbox ? 'inbox' : null,   // always sent: the provider merges state, so a one-shot must be cleared explicitly
+      searchBox: { open: box.open, words: folders.lastWords, focus: box.focus },
       ...place,
     });
-    flashInbox = false;   // one-shot: it rode this one state out
   }
 
   /** Sign Out and another account: the folders, the search and what the page picked are gone. */
   function forgetFolders() {
-    sel = { key: NEEDS.key, tab: 'focused', name: '' };
+    sel = INBOX;
     beforeSearch = sel;
+    box.open = false;
     sentId = null;
     folders.forget();
   }
@@ -578,17 +572,14 @@ function activate(context, deps = {}) {
   // What he starts himself (More…, Try again, a search) shows VS Code's progress line at the top of the view; a
   // round's reads, in the background, don't, so that the view doesn't flicker after every check.
   const inProgress = (task) => vscode.window.withProgress({ location: { viewId: 'pigeon.list' } }, task);
-  // Search, from the title bar, the Command Palette (the view shown first) or the note on words Microsoft refused: the
-  // box opens with the last words. Escape, or nothing typed, changes nothing.
+  // Search, from the title bar or the Command Palette (the view shown first): the page's box opens, with the last
+  // words, and the cursor in it; open already, the cursor goes back in it. Enter there searches (`handlers.search`).
   command('pigeon.search', async () => {
     if (shown !== 'ready') return undefined;
     await vscode.commands.executeCommand('pigeon.list.focus');
-    const words = await vscode.window.showInputBox({
-      title: 'Search email', value: folders.lastWords, placeHolder: 'Words, or from:ana, subject:budget',
-    });
-    if (!words || !words.trim()) return undefined;
-    select({ key: 'search', tab: 'focused', name: '' });
-    return inProgress(() => folders.find(words.trim()));
+    box.open = true; box.focus++;
+    refresh();
+    return undefined;
   });
   command('pigeon.closeSearch', () => handlers.closeSearch());
   // More… and Try again carry the node they are on; the note on the folders that couldn't be read, 'list'

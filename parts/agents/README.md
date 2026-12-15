@@ -202,12 +202,17 @@ puts the focus in it:
   claude.ai, and each enabled plugin's. A skill whose folder holds more
   than its `SKILL.md` opens, with ▸, onto its files. With Agentic Works
   and a company file that lists skills, the company's come first, each
-  with a switch, and All on and All off: on is copied for Claude Code and
-  Codex at once, off removed; a chat sees it from its next start. A
-  company file whose MCP server is its skill catalog gets one row above
-  them, "<company>'s skill catalog", with one switch: on, Agentic Works
-  registers that server for Claude (Connect your tools opens when it has
-  no token yet); off, it takes it out, the token kept.
+  with a switch: on is copied for Claude Code and Codex at once, off
+  removed; a chat sees it from its next start. A company file whose MCP
+  server is its skill catalog gets one node above them, "<company>'s
+  skills", with one switch: on, Agentic Works registers that server for
+  Claude (Connect your tools opens when it has no token yet); off, it
+  takes it out, the token kept. With a `skillList` in the company file,
+  the node, on, holds the catalog's skills by group (its open groups
+  first and open, the rest closed; a group's row opens or closes it),
+  each with its version and its description on hover. Agentic Works
+  fetches the list once a window, and again on ↻ or the switch turned
+  on. The search finds them too.
 - **Rules**: the rules the topic of the tab in front is picked by (see
   below), the one that wins first: the tab's own, the company's, then
   Agentic Works' own. Hover for the rule and its word limit. Click to open
@@ -1015,6 +1020,42 @@ value is not looked for. Each window serves its values on a socket in
 Windows a copy shows `[secret hidden: <rule>]`, with no handle: there is
 no `aw-secret` there. The design and what was built are in
 [note 123](../../docs/notes/123-secrets-in-copies.md).
+
+An MCP server's answers can be hidden too, by `aw-mcp-filter`: a small
+MCP server of Agentic Works' that stands in front of another under its
+name, passes every call through, and hides what the same rules find in
+each answer before the agent's client reads it, whatever the check's
+switch says. The agent gets `[secret hidden: <rule>, handle <h>]`, with
+a notice first, and uses a value through `aw-secret` as it does a
+copy's: the window the agent runs in holds the values while the filter
+runs. With no window, the filter hides by itself, with no handles. A
+call that would write a placeholder back is refused. A company file
+puts the filter in front of one of its servers with
+`"secretFilter": true` on that server: **Connect your tools** then
+writes the filtered entry in `~/.claude.json`. With no company file,
+put it in front by hand:
+`claude mcp add --scope user <name> -e KEY=value -- "<global storage>/aw-mcp-filter" --name <name> -- <command> <args>…`,
+where `<global storage>` is the folder of the VS Code you run:
+`$HOME/.config/Code/User/globalStorage/agenticworks.agentic-works` on
+Linux,
+`$HOME/Library/Application Support/Code/User/globalStorage/agenticworks.agentic-works`
+on macOS,
+`$HOME/.config/Code - Insiders/User/globalStorage/agenticworks.agentic-works`
+and
+`$HOME/Library/Application Support/Code - Insiders/User/globalStorage/agenticworks.agentic-works`
+for Insiders, and
+`$HOME/.local/share/code-server/User/globalStorage/agenticworks.agentic-works`
+for code-server. A server the company file lists is put back in the
+company's form at each window start: wrap only a server no company file
+lists, and otherwise ask the company for the flag. Uninstalling Agentic
+Works puts each server's own entry back. While the check is on, it
+leaves a server's answers to the filter, which has hidden them already
+and kept the ids the agent passes back, when a window holds that
+server's filter, running, for the agent's session and started by the
+agent's own Claude Code, and no Claude Code config file names the
+server unfiltered; otherwise it checks them again. Not on Windows. The
+design and what was built are in
+[note 124](../../docs/notes/124-secrets-in-mcp-answers.md).
 
 Not included: Codex's microphone. A webview cannot open the microphone;
 Codex does it with a companion extension that records natively. perch could

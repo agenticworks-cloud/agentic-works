@@ -6,6 +6,8 @@ process.exitCode = 1;
 // anything is required, and no CLAUDE_CONFIG_DIR: the developer's ~/.claude and ~/.local/share/perch are never touched
 process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-host-'));
 delete process.env.CLAUDE_CONFIG_DIR;
+// Claude Code's managed settings, which the secret check reads (note 124): a folder of this run's, never the system's
+process.env.PERCH_CLAUDE_MANAGED_DIR = require('path').join(process.env.HOME, 'managed-settings');
 delete process.env.AGENTIC_WORKS_USAGE_DIR;     // the usage readings under this run's HOME, never a developer's own
 process.env.PERCH_RESTORE_GRACE_MS = '60';   // the wait for VS Code to bring back editor tabs, shortened
 process.env.PERCH_UNLOCK_DELAY_MS = '10';    // and the wait before a group that Perch tabs have left is unlocked
@@ -3498,7 +3500,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const choices = path.join(m.home, '.config', 'agentic-works', 'skill-choices.json');
     const applied = []; m.ui.commandAnswers = { 'agenticWorks.applySkillCatalog': () => { applied.push(1); return null; } };
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); await flush();
-    assert.deepStrictEqual(v.past().skills.map((x) => [x.name, x.catalog && x.catalog.on]), [["Acme's skill catalog", true]]);
+    assert.deepStrictEqual(v.past().skills.map((x) => [x.name, x.catalog && x.catalog.on]), [["Acme's skills", true]]);
     v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: false }); await flush(); await flush(); await flush();
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')), { skills: {}, catalogs: { 'acme-mcp': false } }, 'the choice kept');
     assert.strictEqual(applied.length, 1, 'Agentic Works asked to apply it now');
@@ -3509,6 +3511,60 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.ui.commandAnswers = { 'agenticWorks.applySkillCatalog': () => { throw new Error("command 'agenticWorks.applySkillCatalog' not found"); } };
     v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: true }); await flush(); await flush(); await flush();
     assert.deepStrictEqual([JSON.parse(fs.readFileSync(choices, 'utf8')), m.ui.errors.length], [{ skills: {} }, 0]);
+    m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(choices, { force: true });
+  }
+
+  // ---- the catalog's skills, as a tree (note 101): with a list address in the company file and the catalog on, the
+  // node carries the list Agentic Works fetched (agenticWorks.skillCatalogList): "loading" until it answers, then its
+  // skills or its error. Asked once a window; ↻ asks again, and so does turning the catalog on. Off: never asked
+  {
+    const fs = require('fs'), path = require('path'), os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-catalog-list-')), company = path.join(dir, 'company.json');
+    fs.writeFileSync(company, JSON.stringify({ name: 'Acme', mcpServers: [{ id: 'acme-mcp', name: 'Acme MCP', about: 'the Acme platform', skillCatalog: true,
+      skillList: { url: 'https://mcp.example.com/skills/list', open: ['platform'] },
+      register: { type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer ${token}' } },
+      connect: { kind: 'tokenPage', page: 'https://mcp.example.com/token' } }] }));
+    const m = install(undefined, { company }); await flush();
+    const choices = path.join(m.home, '.config', 'agentic-works', 'skill-choices.json');
+    const SKILLS = [{ name: 'data-load', version: '1.0.0', group: 'platform', description: 'Load data.' }];
+    let answer = null, asked = 0;
+    m.ui.commandAnswers = {
+      'agenticWorks.skillCatalogList': () => { asked++; return new Promise((r) => { answer = r; }); },
+      'agenticWorks.applySkillCatalog': () => null,
+    };
+    const settle = async () => { for (let i = 0; i < 4; i++) await flush(); };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await settle();
+    const node = () => v.past().skills[0].catalog;
+    assert.deepStrictEqual([node().listable, node().open, node().list, asked], [true, ['platform'], { loading: true }, 1], 'asked once, loading meanwhile');
+    answer({ skills: SKILLS }); await settle();
+    assert.deepStrictEqual(node().list, { skills: SKILLS }, 'the answer, and the list sent again');
+    await m.perch.sendPast(); await settle();
+    assert.deepStrictEqual([asked, node().list], [1, { skills: SKILLS }], 'kept for the window: the lists read again (the view shown, a switch) don\'t ask');
+    // ↻ asks again
+    v.fire({ type: 'pastRefresh' }); await settle();
+    assert.deepStrictEqual([asked, node().list], [2, { loading: true }]);
+    answer({ error: 'HTTP 401' }); await settle();
+    assert.deepStrictEqual(node().list, { error: 'HTTP 401' });
+    // off: nothing asked, no list; on again: asked again
+    v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: false }); await settle();
+    assert.deepStrictEqual([node().on, node().list, asked], [false, null, 2]);
+    v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: true }); await settle();
+    assert.deepStrictEqual([node().on, node().list, asked], [true, { loading: true }, 3]);
+    answer({ skills: SKILLS }); await settle();
+    // ↻ as an ask is still out: the later ask's answer stands, the earlier one, coming after it, is dropped
+    const pending = [];
+    m.ui.commandAnswers['agenticWorks.skillCatalogList'] = () => { asked++; return new Promise((r) => { pending.push(r); }); };
+    v.fire({ type: 'pastRefresh' }); await settle();
+    v.fire({ type: 'pastRefresh' }); await settle();
+    assert.deepStrictEqual([asked, pending.length, node().list], [5, 2, { loading: true }]);
+    const NEWER = [{ name: 'data-load', version: '2.0.0', group: 'platform', description: 'Load data, newer.' }];
+    pending[1]({ skills: NEWER }); await settle();
+    pending[0]({ skills: SKILLS }); await settle();
+    assert.deepStrictEqual(node().list, { skills: NEWER }, 'the earlier answer, late, doesn\'t replace the later one');
+    // without Agentic Works to ask: said so
+    m.ui.commandAnswers['agenticWorks.skillCatalogList'] = () => { throw new Error("command 'agenticWorks.skillCatalogList' not found"); };
+    v.fire({ type: 'pastRefresh' }); await settle();
+    assert.deepStrictEqual(node().list, { error: 'Agentic Works isn\'t running to fetch the list' });
     m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(choices, { force: true });
   }
 
@@ -5839,7 +5895,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'send', sid: c, text: 'hello' }); await flush();
     const a = created[created.length - 1];
     assert.deepStrictEqual(Object.keys(a.o.toolCheck), ['config', 'dir'], 'a Claude tab\'s agent is made with the check');
-    assert.deepStrictEqual(a.o.toolCheck.config(), m.perch.toolCheckConfig(s), 'its settings are the tab\'s folder\'s');
+    const values = ({ filtered, ...rest }) => rest;   // a function each time: compared below by what it is
+    assert.deepStrictEqual(values(a.o.toolCheck.config()), values(m.perch.toolCheckConfig(s)), 'its settings are the tab\'s folder\'s');
+    assert.strictEqual(typeof a.o.toolCheck.config().filtered, 'function', 'and whether a server\'s answers are aw-mcp-filter\'s (note 124)');
     assert.strictEqual(a.o.toolCheck.dir, require('../src/secretHookInstall').paths().dir, 'its session\'s mark beside the program\'s (Sends)');
     const found = (outcome, extra) => Object.assign({ kind: 'secretFound', outcome, tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['line 3: an AWS access key, 20 characters'], allow: [{ hash: H1, rule: 'aws-key', length: 20 }] }, extra);
     const notes = () => v.events(c).filter((e) => e.kind === 'note' && /^secret-/.test(e.nid || ''));
@@ -7782,7 +7840,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       let c = readCheck();
       assert.deepStrictEqual(c, { version: 1, extension: extDir, enabled: true, ignore: [], commands: ['^cat '], allowed: [] }, 'the user level, from the global value, and no folders');
       assert.deepStrictEqual([folderOf('/w/alpha'), folderOf('/w/beta')], [{ path: '/w/alpha' }, { path: '/w/beta' }], 'a file for each workspace folder, with what it sets: nothing yet');
-      for (const f of ['secretHook.js', 'toolSecrets.js', 'secretCheck.js']) assert(fs.existsSync(path.join(path.dirname(checkFile), f)), f + ' installed');
+      for (const f of ['mcpFiltered.js', 'secretHook.js', 'toolSecrets.js', 'secretCheck.js']) assert(fs.existsSync(path.join(path.dirname(checkFile), f)), f + ' installed');
       // a change to the setting rewrites it; an invalid expression never reaches it
       m.changeConfig({ 'secretCheck.commands': ['^cat ', '(bad', '^ssh '], 'secretCheck.ignore': ['(worse'] }); await flush();
       c = readCheck();
@@ -7801,10 +7859,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await m.perch.secretAllow(H);
       await m.commands['perch.clearSecretExceptions']();
       assert.deepStrictEqual(readCheck().allowed, [], 'and the clear command');
-      // toolCheckConfig: a tab's folder's values, the CheckConfig fields only
+      // toolCheckConfig: a tab's folder's values, the CheckConfig fields only: with them, whether a server's answers are
+      // aw-mcp-filter's (note 124), a function asked as it is needed (the profiles' tests, below)
       const s1 = m.perch.addSession('claude', { dir: '/w/beta/x' }), s2 = m.perch.addSession('claude', { dir: '/elsewhere' });
-      assert.deepStrictEqual(m.perch.toolCheckConfig(s1), { enabled: false, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
-      assert.deepStrictEqual(m.perch.toolCheckConfig(s2), { enabled: true, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
+      const { filtered: f1, ...c1 } = m.perch.toolCheckConfig(s1), { filtered: f2, ...c2 } = m.perch.toolCheckConfig(s2);
+      assert.deepStrictEqual(c1, { enabled: false, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
+      assert.deepStrictEqual(c2, { enabled: true, ignore: [], commands: ['^cat ', '^ssh '], allowed: [] });
+      assert.deepStrictEqual([typeof f1, typeof f2], ['function', 'function']);
       // the note names the setting of each skipped expression
       m.ui.folderConfig['/w/beta'] = {};
       m.perch.dispose();
@@ -9135,6 +9196,40 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const own = JSON.parse(fs.readFileSync(path.join(folder, '.claude.json'), 'utf8'));
       assert.deepStrictEqual([own.mcpServers, own.projects, own.oauthAccount], [{ docs: { command: 'acme-docs-mcp' } }, { '/work/acme': { allowedTools: ['Bash'], hasTrustDialogAccepted: true } }, undefined], 'the folder\'s account file: the servers and the trust, not the account');
       assert.strictEqual(v.lastTabs().tabs[0].backend, 'subscription', 'today\'s name for its backend');
+    });
+
+    await it('the secret check asks the config of the tab\'s own Claude Code whether a server is filtered', async (open) => {
+      // aw-mcp-filter in front of a server (note 124): its answers are the filter's to hide, and the tab's check leaves
+      // them when the files allow it and a live filter of the session is proven (claudeAgent's hooks ask the windows).
+      // A profile's folder is its tab's CLAUDE_CONFIG_DIR, and the .claude.json there, given ~/.claude.json's servers
+      // as its process started, may hold a server as itself after ~/.claude.json took the filter: that tab's Claude
+      // Code runs it unfiltered, and the files say no
+      const m = open(tabs({ id: 'w', profile: 'p-1' }, { id: 'later', profile: 'p-1' }), { profiles: [WORK] }); await flush();
+      const folder = folderIn(m, WORK), homeJson = path.join(m.home, '.claude.json'), folderJson = path.join(folder, '.claude.json');
+      logIn(folder);   // signed in there, or the message would wait (R16)
+      const server = { type: 'stdio', command: 'node', args: ['/s.js'] };
+      const wrapped = require('../src/mcpFiltered').filterEntry(server, { name: 'ms365', shim: '/gs/aw-mcp-filter' });
+      fs.writeFileSync(homeJson, JSON.stringify({ mcpServers: { ms365: server } }));
+      const v = view(m); await flush();
+      v.fire({ type: 'send', sid: 'w', text: 'hello' }); await flush();
+      const s = m.perch.get('w');
+      assert.strictEqual(s.agent.opts.env.CLAUDE_CONFIG_DIR, folder, 'its process runs on its folder');
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(folderJson, 'utf8')).mcpServers, { ms365: server }, 'given the server as itself');
+      // then the filter goes in front, in ~/.claude.json (Connect your tools)
+      fs.writeFileSync(homeJson, JSON.stringify({ mcpServers: { ms365: wrapped } }));
+      assert.strictEqual(m.perch.toolCheckConfig(s).filtered('ms365'), false, 'its folder\'s config: the server as itself, checked');
+      assert.strictEqual(m.perch.toolCheckConfig(m.perch.get('later')).filtered('ms365'), true, 'a tab with no process yet: this window\'s environment, so ~/.claude.json');
+      // the folder's has the filter too, as its next start gives it
+      fs.writeFileSync(folderJson, JSON.stringify({ mcpServers: { ms365: wrapped } }));
+      assert.strictEqual(m.perch.toolCheckConfig(s).filtered('ms365'), true, 'filtered in its folder: the files allow it');
+      // the managed settings folder (this run's, PERCH_CLAUDE_MANAGED_DIR): a managed-settings.d file holding the
+      // server as itself says no
+      const dropIn = path.join(process.env.PERCH_CLAUDE_MANAGED_DIR, 'managed-settings.d');
+      fs.mkdirSync(dropIn, { recursive: true });
+      fs.writeFileSync(path.join(dropIn, '50-mcp.json'), JSON.stringify({ managedMcpServers: { ms365: server } }));
+      try {
+        assert.strictEqual(m.perch.toolCheckConfig(s).filtered('ms365'), false, 'a managed-settings.d file runs it as itself');
+      } finally { fs.rmSync(dropIn, { recursive: true, force: true }); }
     });
 
     await it('a send whose last used can\'t be noted still goes, and says so in the output', async (open) => {
@@ -14462,11 +14557,16 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const sockDir = path.join(shortTmp('perch-sock-'), 'w');
     process.env.AW_SECRET_SOCKET_DIR = sockDir;
     const H = 'c'.repeat(64);
-    let m = install(undefined, { config: { 'secretCheck.ignore': ['^ok-'] }, globals: { 'perch.secretCheck.allowed': [H] }, context: { services, extensionPath: partDir } });
+    // the window's environment variable collection (note 124): a stand-in that records what is set
+    const collectionStandIn = () => { const c = { persistent: true, calls: [], replace: (...a) => { c.calls.push(a); } }; return c; };
+    const collection = collectionStandIn();
+    let m = install(undefined, { config: { 'secretCheck.ignore': ['^ok-'] }, globals: { 'perch.secretCheck.allowed': [H] }, context: { services, extensionPath: partDir, environmentVariableCollection: collection } });
     const sock = path.join(sockDir, `window-${process.pid}.sock`);
     await until(() => fs.existsSync(sock));
     assert.ok(fs.existsSync(path.join(m.home, '.local', 'share', 'perch', 'secret-windows', 'handles.key')), "the handles' key under the home, wherever the sockets are");
     assert.deepStrictEqual(offers.map((o) => o.name), ['secretValues'], 'offered once');
+    // note 124: terminals get AW_SECRET_WINDOW, the window's pid, not kept across restarts (none on win32)
+    assert.deepStrictEqual([collection.persistent, collection.calls], process.platform === 'win32' ? [true, []] : [false, [['AW_SECRET_WINDOW', String(process.pid)]]]);
     const sv = offers[0].value;
     assert.strictEqual(sv.shim, path.join(m.context.globalStorageUri.fsPath, 'aw-secret'));
     assert.ok(fs.readFileSync(sv.shim, 'utf8').endsWith(`exec '${process.execPath}' '${path.join(partDir, 'bin', 'aw-secret.js')}' "$@"\n`), "the shim runs this part's aw-secret");
@@ -14492,7 +14592,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.ok(offers[0].taken, 'the offer taken back');
     assert.ok(!fs.existsSync(sock), 'the socket gone with the part');
     // standalone: nothing offered, no key, no socket
-    m = install(undefined, { context: { extensionPath: partDir } }); await flush(); await wait(30);
+    const bare = collectionStandIn();
+    m = install(undefined, { context: { extensionPath: partDir, environmentVariableCollection: bare } }); await flush(); await wait(30);
+    assert.deepStrictEqual([bare.persistent, bare.calls], [true, []], 'standalone: no call on the collection');
     assert.ok(!fs.existsSync(path.join(m.home, '.local', 'share', 'perch', 'secret-windows')) && !fs.existsSync(sock), 'standalone: none of it');
     m.perch.dispose();
     delete process.env.AW_SECRET_SOCKET_DIR;

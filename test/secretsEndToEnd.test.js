@@ -7,22 +7,27 @@
 // reads the same message the other way, through the Microsoft 365 MCP server, which the copies do not cover.
 // With the check off, a value reaches the agent in each of them: a known gap. Those legs assert what should happen,
 // the value kept from the agent, and are marked todo: node:test runs them and reports them failing, without failing
-// the run. When one passes, its gap is closed: take its todo off.
+// the run. When one passes, its gap is closed: take its todo off. The last test's last leg reads the message through
+// aw-mcp-filter (note 124), in front of a stand-in for the server: there, with the check off, the agent is given a
+// handle, not the key.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 
 const { shortTmp } = require('../parts/agents/test/shortTmp');
 const { startSecretValues, askText } = require('../parts/agents/src/secretServer');
 const { secretHooks } = require('../parts/agents/src/claudeAgent');
 const programHook = require('../parts/agents/src/secretHook');
+const { filterEntry } = require('../parts/agents/src/mcpFiltered');
 const { createMirror } = require('../parts/teams/src/mirror');
 const { holderFor } = require('../parts/teams/src/secretHide');
 
 const AGENTS = path.join(__dirname, '..', 'parts', 'agents');
 const CLAUDE = path.join(__dirname, 'fixtures', 'claude-code', 'cli.js');
+const STANDIN = path.join(AGENTS, 'test', 'fixtures', 'stdioServer.js');
 
 // AWS's published example key id, with a made-up secret in its shape, as a real one is (40 characters): the published
 // example's own secret, with EXAMPLEKEY in it, is not random-looking to the rule. R, another made-up random-looking
@@ -31,6 +36,10 @@ const j = (...p) => p.join('');
 const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
 const S = j('8kZ2/vQx7Lm', 'R4tYp9+Wn3J', 'c6Hb1Fd5Ga0', 'Ue7sXy2');
 const R = j('Zq8vN2kLp4', 'RtHw7mXc3B', 'd9TyFj6sGa', '1Ke5RuLp0Q');
+// two tabs' ids (a ClaudeAgent's secretTab: 32 lowercase hex characters), made up: the one the filter is given, and
+// another tab's
+const TAB = j('3c9e5a1f', '0b7d4e2a', '6f8c1d3b', '5a9e0c7d');
+const ANOTHER_TAB = j('d2a7f04e', '9c1b6e3f', '8a5d2c7b', '1e4f9a0c');
 
 const ON = { enabled: true, ignore: [], commands: [], allowed: [] };
 const OFF = { ...ON, enabled: false };
@@ -68,7 +77,7 @@ async function openWindow(t) {
   });
   await values.ready;
   const mirror = createMirror({ dir: path.join(root, 'copies'), holder: holderFor({ value: values.service }) });
-  return { root, shim: values.service.shim, mirror, answers, asks };
+  return { root, shim: values.service.shim, filterShim: values.filterShim, mirror, answers, asks };
 }
 
 /** The agent's command, run as Claude Code runs a Bash call, with the stand-in aws first on the PATH. */
@@ -104,22 +113,76 @@ function awsGot(w) {
 }
 
 /**
- * The tab's secret check on one call's output (claudeAgent.js's hooks), as Claude Code calls it after the call.
- * ccVersion: the tab's Claude Code, as its start message says; the tabs run their own, recent enough to take a
- * replacement.
+ * The tab's secret check on one call's output (claudeAgent.js's hooks), as Claude Code calls it after the call, in the
+ * session `session`. ccVersion: the tab's Claude Code, as its start message says; the tabs run their own, recent enough
+ * to take a replacement. tab: the tab's id (the agent's secretTab), which its Claude Code passes on to the servers it
+ * starts; by default one of its own, as each ClaudeAgent makes.
  */
-function tabCheck(cfg, ccVersion = '2.1.333') {
+function tabCheck(cfg, ccVersion = '2.1.333', session = 'tab-1', tab = randomBytes(16).toString('hex')) {
   const seen = [], stops = [];
   const agent = { opts: { toolCheck: { config: () => cfg } }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); },
-    ccVersion, pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [] };
+    ccVersion, secretTab: tab, pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [] };
   const after = secretHooks(agent).PostToolUse[0].hooks[0];
   let n = 0;
   const check = (tool, input, response) => {
     const id = 'call-' + (++n);
-    return after({ hook_event_name: 'PostToolUse', tool_name: tool, tool_input: input, tool_response: response, tool_use_id: id },
+    return after({ hook_event_name: 'PostToolUse', session_id: session, tool_name: tool, tool_input: input, tool_response: response, tool_use_id: id },
       id, { signal: new AbortController().signal });
   };
   return { check, seen, stops };
+}
+
+/**
+ * aw-mcp-filter run from the window's shim in front of the stand-in server (parts/agents/test/fixtures/stdioServer.js),
+ * under the name ms365, as a client starts it: under a stand-in for Claude Code, a shell that stays the filter's parent
+ * and is a child of this process, the window (AW_SECRET_WINDOW), as a tab's Claude Code is; with a home of its own, the
+ * tab's id TAB (AW_SECRET_TAB), and `env`. `request(msg)` resolves the answer with the message's id; none within 10 s
+ * fails the test. `claudeCode` is the stand-in's pid. After the test its input closes, as when the client goes, and it
+ * ends with the server. One still running 10 s later is killed, with the stand-in and the server, and the test fails:
+ * the stand-in leads a process group of its own, which the filter and the server are in too, and the group is killed.
+ */
+function startFilter(t, w, env) {
+  const home = path.join(w.root, 'filter-home');
+  fs.mkdirSync(home);
+  // `; exit $?` keeps sh from exec'ing the shim: sh stays, as the filter's parent. Detached, it leads a process group
+  const p = spawn('/bin/sh', ['-c', '"$@"; exit $?', 'claude-code', w.filterShim, '--name', 'ms365', '--', process.execPath, STANDIN],
+    { detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, HOME: home, AW_SECRET_SOCKET_DIR: process.env.AW_SECRET_SOCKET_DIR,
+      AW_SECRET_WINDOW: String(process.pid), AW_SECRET_TAB: TAB, ...env } });
+  const answers = new Map(), waiting = new Map();   // the answers by id; by id, the request waiting for each
+  let rest = '', stderr = '';                       // a line not ended yet; what the filter wrote on stderr
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    const lines = (rest + d).split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      try { const m = JSON.parse(line); answers.set(m.id, m); waiting.get(m.id)?.(); } catch { /* not an answer */ }
+    }
+  });
+  p.stderr.setEncoding('utf8');
+  p.stderr.on('data', (d) => { stderr += d; });
+  p.stdin.on('error', () => {});   // written to after it has gone
+  const exited = new Promise((resolve) => { p.on('close', resolve); p.on('error', resolve); });
+  t.after(async () => {
+    p.stdin.end();
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, 10000, 'late'); });
+    const end = await Promise.race([exited, late]);
+    clearTimeout(timer);
+    if (end === 'late') {
+      // the stand-in's group: the stand-in, the filter and the server, none left holding this process's pipes
+      try { process.kill(-p.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+      throw new Error(`aw-mcp-filter did not end in 10 s. ${stderr}`);
+    }
+  });
+  return {
+    request: (msg) => new Promise((resolve, reject) => {
+      const late = () => reject(new Error(`aw-mcp-filter gave no answer to ${msg.method} in 10 s. ${stderr}`));
+      const timer = setTimeout(late, 10000);
+      waiting.set(msg.id, () => { clearTimeout(timer); resolve(answers.get(msg.id)); });
+      p.stdin.write(JSON.stringify(msg) + '\n');
+    }),
+    claudeCode: p.pid,
+  };
 }
 
 test("a key pair sent in a chat: hidden in the copy, used by handle in a command, kept from the agent's output", async (t) => {
@@ -223,13 +286,14 @@ test('the same message read through the Microsoft 365 MCP server: the copies do 
   const answer = (body) => [{ type: 'text', text: `Messages in chat ${conv.id}:\n[2026-12-14 10:01] Kim Lee:\n${body}` }];
   const input = { chatId: conv.id };
   // a terminal session, through the program's hook (secretHook.js): it reads Claude Code's version from the session's
-  // file, and asks the windows for the values they hold
+  // file, and asks the windows for the values they hold. The call's output is the server's answer holding body, or the
+  // output given
   let calls = 0;
-  const terminal = async (cfg, version, body) => {
+  const terminal = async (cfg, version, body, output = answer(body)) => {
     const transcript = path.join(w.root, `session-${version}.jsonl`);
     fs.writeFileSync(transcript, JSON.stringify({ type: 'user', version }) + '\n');
     const call = { hook_event_name: 'PostToolUse', session_id: 'terminal-1', transcript_path: transcript, cwd: w.root,
-      tool_name: LIST, tool_input: input, tool_response: answer(body), tool_use_id: 'call-' + (++calls) };
+      tool_name: LIST, tool_input: input, tool_response: output, tool_use_id: 'call-' + (++calls) };
     const o = { dir: path.join(w.root, 'program'), gated: cfg.enabled ? cfg : null,
       env: { AW_SECRET_SOCKET_DIR: process.env.AW_SECRET_SOCKET_DIR } };
     return programHook.respond(call, { ...o, held: await programHook.heldFor(call, o) });
@@ -281,4 +345,78 @@ test('the same message read through the Microsoft 365 MCP server: the copies do 
       const off = await terminal(OFF, '2.1.333', PAIR);
       assert.ok(!holds(agentGets(off, answer(PAIR)), K, S), 'the agent is given the values');
     });
+
+  // through aw-mcp-filter (note 124), in front of a stand-in for the server: the filter hides the values before the
+  // client reads the answer, whatever the check's switch says, and the window holds them while the filter runs. The
+  // chat's tab closed above: the window holds them for the filter alone. Claude Code, here a stand-in that stays the
+  // filter's parent, gives the filter its session's id (CLAUDE_CODE_SESSION_ID) and, a tab's, the tab's id
+  // (AW_SECRET_TAB); the answer's last line is an id the filter keeps, R, which the check would hide
+  await t.test('through aw-mcp-filter, the check off: the agent gets a handle, not the key', async (leg) => {
+    const SESSION = 'terminal-1';
+    const f = startFilter(leg, w, { STANDIN_ANSWER: `${answer(PAIR)[0].text}\nmessageId: ${R}`, CLAUDE_CODE_SESSION_ID: SESSION });
+    await f.request({ jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+    const read = await f.request({ jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'list-chat-messages', arguments: input } });
+    const output = read.result.content;   // the output of LIST: the result's blocks, as `answer` gives the server's
+
+    // the check off, in a tab and in a terminal: the agent gets the answer as the filter gave it. Neither value, a
+    // handle in place of the key, and first, the notice naming aw-secret
+    const gets = agentGets(await tabCheck(OFF).check(LIST, input, output), output);
+    assert.deepStrictEqual(agentGets(await terminal(OFF, '2.1.333', null, output), output), gets);
+    assert.ok(!holds(gets, K, S), 'the agent is given a value');
+    const said = gets.map((b) => b.text).join('\n');
+    const handle = Object.fromEntries([...said.matchAll(/\[secret hidden: ([^,\]]+), handle ([a-z2-7]{6})\]/g)]
+      .map((m) => [m[1], m[2]]));
+    assert.ok(handle['AWS access key'], said);
+    assert.ok(gets[0].text.includes(`v="$('${w.shim}' <h>)" || exit 1`), gets[0].text);
+
+    assert.ok(holds(gets, R), 'the id kept');
+
+    // the check on leaves a filtered server's answers to the filter when the files allow it and the window holds a live
+    // filter of the session that the asking Claude Code started (Ruling 41's fix): a terminal's hook names its parent,
+    // its Claude Code; a tab names its id, and its window, whose child the tab's Claude Code is. The agent gets this one
+    // as the filter gave it. In a terminal, through the program's own gate and proof (answer), with a home and a managed
+    // settings folder of its own, the hook's parent given (ppid); in a tab, its files' answer given
+    const home = path.join(w.root, 'claude-home'), cwd = path.join(w.root, 'work');
+    fs.mkdirSync(home); fs.mkdirSync(cwd);
+    const own = { type: 'stdio', command: process.execPath, args: [STANDIN] };
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { ms365: filterEntry(own, { name: 'ms365', shim: w.filterShim }) } }));
+    const transcript = path.join(w.root, 'session-filtered.jsonl');
+    fs.writeFileSync(transcript, JSON.stringify({ type: 'user', version: '2.1.333' }) + '\n');
+    const gated = (session, ppid) => programHook.answer({ hook_event_name: 'PostToolUse', session_id: session, transcript_path: transcript, cwd,
+      tool_name: LIST, tool_input: input, tool_response: output, tool_use_id: 'call-' + (++calls) },
+    { dir: path.join(w.root, 'program'), env: { AW_SECRET_SOCKET_DIR: process.env.AW_SECRET_SOCKET_DIR }, home, managedDir: path.join(w.root, 'managed'), ppid });
+    const filesSay = { ...ON, filtered: (s) => s === 'ms365' };
+    assert.strictEqual(await gated(SESSION, f.claudeCode), null, 'in a terminal: nothing replaced');
+    assert.deepStrictEqual(await tabCheck(filesSay, '2.1.333', SESSION, TAB).check(LIST, input, output), {}, 'in a tab: nothing replaced');
+    // it can fail: in another session (one started before the entry moved, or after a /clear) no live filter holds it,
+    // so the check runs, and acts: the id the filter kept is hidden. So it does in the filter's session run by another
+    // Claude Code (Ruling 41's case: a session resumed in a second process keeps its id): a terminal's hook whose
+    // parent isn't the filter's (this process, which runs), a tab whose id isn't the one the filter was given
+    for (const [where, r2] of [
+      ['terminal, another session', await gated('terminal-0', f.claudeCode)],
+      ['tab, another session', await tabCheck(filesSay, '2.1.333', 'tab-0', TAB).check(LIST, input, output)],
+      ['terminal, another Claude Code', await gated(SESSION, process.pid)],
+      ['tab, another Claude Code', await tabCheck(filesSay, '2.1.333', SESSION, ANOTHER_TAB).check(LIST, input, output)],
+    ]) {
+      const replaced = r2 && r2.hookSpecificOutput && r2.hookSpecificOutput.updatedToolOutput;
+      assert.ok(replaced && !holds(replaced, R, K, S), `in a ${where}: checked, the id hidden`);
+      assert.ok(replaced.some((b) => b.text.includes('[secret hidden: Random-looking string]')), JSON.stringify(replaced));
+    }
+    // ... and so does a filter entry the files don't allow: the server's own entry beside it, in the managed settings
+    fs.mkdirSync(path.join(w.root, 'managed', 'managed-settings.d'), { recursive: true });
+    fs.writeFileSync(path.join(w.root, 'managed', 'managed-settings.d', '50-mcp.json'), JSON.stringify({ managedMcpServers: { ms365: own } }));
+    assert.ok((await gated(SESSION, f.claudeCode)).hookSpecificOutput.updatedToolOutput, 'the managed settings run it as itself: checked');
+    fs.rmSync(path.join(w.root, 'managed'), { recursive: true });
+
+    // the agent uses the key by its handle, as a copy's, while the filter runs: aws gets it once the user allows the
+    // command, asked once, for the key by its rule
+    const configure = [`k="$('${w.shim}' ${handle['AWS access key']})" || exit 1`,
+      'aws configure set aws_access_key_id "$k" --profile throwaway'].join('; ');
+    assert.deepStrictEqual(await asAgent(w, configure), { code: 0, stdout: '', stderr: '' }, 'nothing printed');
+    assert.deepStrictEqual(awsGot(w), [`configure set aws_access_key_id ${K} --profile throwaway`], 'aws got the key');
+    assert.deepStrictEqual(w.asks.map((q) => [q.command, q.values.map((v) => v.rule)]),
+      [[configure, ['AWS access key']]]);
+  });
 });

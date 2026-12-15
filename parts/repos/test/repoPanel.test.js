@@ -2247,6 +2247,202 @@ async function until(what, ok) {
     }
   }
 
+  // the PR list as last read, kept on disk for each account, repo and branch (note 106, "The PR list", 2026-12-15): a
+  // tab with nothing it may show draws the list kept, with when it was read, and reads the list again, which replaces
+  // it. Kept per account, the PRs' titles with their secrets hidden (note 123)
+  {
+    reset();
+    prsPart(true);
+    fs.rmSync(BRANCHES, { force: true });
+    vs.window.tabGroups.all = [{ viewColumn: 1, isActive: true, tabs: [] }];
+    const { createPullLists } = require('../src/pullLists.js');
+    const listsDir = path.join(root, 'lists');
+    const lists = createPullLists({ dir: listsDir });
+    const make = (state = makeMemento()) => createRepoPanels({ vscode: vs, extensionUri, workspaceState: state, local, clientFor, branches, lists, restoreWaitMs: 0 });
+    // an answer held until released, with every one asked meanwhile
+    const holding = () => {
+      const waiting = [];
+      return { ask: () => new Promise((r) => { waiting.push(r); }), asked: () => waiting.length, release: (a) => waiting.splice(0).forEach((r) => r(a)) };
+    };
+    const shown = (t) => posts(t).map((x) => ({ links: x.view.links, body: x.view.body }));
+    const TOKEN = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+    const [P48, P45] = PULLS.pulls;
+    const DAY_BEFORE = '2026-12-14T09:12:00.000Z';
+
+    // nothing kept: reading…, then the list, which is kept, its titles' secrets hidden
+    answers.repoPulls = async () => ({ ...PULLS, pulls: [{ ...P48, title: `Rotate ${TOKEN}` }, P45] });
+    const inst = make();
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const t1 = rec.panels.at(-1);
+    await until('the list', () => posts(t1).length >= 2);
+    assert.deepStrictEqual(posts(t1).map((x) => x.view.body.kind), ['reading', 'list']);
+    assert.ok(!('kept' in body(t1)), 'a list just read is drawn as it is');
+    assert.ok(body(t1).pulls[0].title.includes(TOKEN), 'the tab shows the title as GitHub gives it');
+    const kept = lists.get('lee', 'acme/widgets', 'main');
+    assert.deepStrictEqual(kept.pulls, [{ ...P48, title: 'Rotate [secret hidden: GitHub token]' }, P45]);
+    assert.deepStrictEqual([kept.total, kept.choices], [2, ON_MAIN]);
+    assert.ok(Math.abs(Date.parse(kept.at) - Date.now()) < 10000, kept.at);
+    assert.ok(fs.readdirSync(listsDir).every((f) => !fs.readFileSync(path.join(listsDir, f), 'utf8').includes(TOKEN)), 'no secret on disk');
+
+    // closed and opened again: the list kept, at once, under its branch and with the chooser's branches as they were,
+    // while it is read again; the new list replaces it, without the PR merged meanwhile, and is kept
+    t1.dispose();
+    const pulls = holding();
+    answers.repoPulls = pulls.ask;
+    calls.length = 0;
+    await inst.open({ repo: 'acme/widgets', account: 'lee' });
+    const t2 = rec.panels.at(-1);
+    assert.deepStrictEqual(shown(t2), [{ links: { shown: 'prs', branch: 'main', choices: ON_MAIN },
+      body: { kind: 'list', pulls: kept.pulls, total: 2, login: 'lee', branch: 'main', kept: { at: kept.at } } }]);
+    await until('the reading', () => pulls.asked() === 1);
+    pulls.release({ ok: true, total: 1, pulls: [P45] });
+    await until('the new list', () => posts(t2).length === 2);
+    assert.deepStrictEqual(shown(t2)[1], { links: { shown: 'prs', branch: 'main', choices: ON_MAIN },
+      body: { kind: 'list', pulls: [P45], total: 1, login: 'lee', branch: 'main' } });
+    assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
+    const keptAgain = lists.get('lee', 'acme/widgets', 'main');
+    assert.deepStrictEqual(keptAgain.pulls, [P45]);
+
+    // after a reload, the same
+    t2.dispose();
+    inst.dispose();
+    const back = make(makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'lee' } }));
+    const t3 = vs._makePanel('gannet.repo', 'acme/widgets');
+    await rec.serializers['gannet.repo'].deserializeWebviewPanel(t3, { repo: 'acme/widgets' });
+    assert.deepStrictEqual(shown(t3), [{ links: { shown: 'prs', branch: 'main', choices: ON_MAIN },
+      body: { kind: 'list', pulls: [P45], total: 1, login: 'lee', branch: 'main', kept: { at: keptAgain.at } } }]);
+    await until('the reading', () => pulls.asked() === 1);
+    const withToken = [{ ...P48, title: `Rotate ${TOKEN}` }, P45];
+    pulls.release({ ...PULLS, pulls: withToken });
+    await until('the new list', () => posts(t3).length === 2);
+    assert.deepStrictEqual(body(t3), { kind: 'list', pulls: withToken, total: 2, login: 'lee', branch: 'main' });
+
+    // ← PRs from a PR's page once the list is over a minute old: the list as the tab read it, its titles as GitHub gave
+    // them, with when, then the new one
+    await send(t3, { type: 'pull', number: 45 });
+    assert.strictEqual(body(t3).kind, 'pull');
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61000;
+    try {
+      calls.length = 0;
+      const going = send(t3, { type: 'list' });
+      await until('the reading', () => pulls.asked() === 1);
+      const b = body(t3);
+      assert.deepStrictEqual([lastView(t3).links.branch, b.kind, b.pulls, b.total], ['main', 'list', withToken, 2]);
+      assert.ok(Math.abs(Date.parse(b.kept.at) - realNow()) < 10000, b.kept.at);
+      pulls.release({ ok: true, total: 1, pulls: [P48] });
+      await going;
+      assert.deepStrictEqual(body(t3), { kind: 'list', pulls: [P48], total: 1, login: 'lee', branch: 'main' });
+      assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
+    } finally { Date.now = realNow; }
+
+    // a branch picked: the list kept for it, while it is read, under the chooser the tab has
+    assert.strictEqual(lists.set('lee', 'acme/widgets', 'develop', { pulls: [P45], total: 1, at: DAY_BEFORE, choices: [{ name: 'develop', count: 5 }] }), true);
+    const picking = send(t3, { type: 'branch', name: 'develop' });
+    await until('the reading', () => pulls.asked() === 1);
+    assert.deepStrictEqual(shown(t3).at(-1), { links: { shown: 'prs', branch: 'develop', choices: ON_MAIN },
+      body: { kind: 'list', pulls: [P45], total: 1, login: 'lee', branch: 'develop', kept: { at: DAY_BEFORE } } });
+    pulls.release({ ok: true, total: 0, pulls: [] });
+    await picking;
+    assert.deepStrictEqual(body(t3), { kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' });
+    assert.deepStrictEqual(lists.get('lee', 'acme/widgets', 'develop').pulls, []);
+
+    // only the list: from it, Commits and a PR's page say reading… while they are read, never the PR list
+    let commitsRead;
+    gh.listCommits = () => new Promise((r) => { commitsRead = r; });
+    const toCommits = send(t3, { type: 'commits' });
+    await until('the commits asked', () => typeof commitsRead === 'function');
+    assert.deepStrictEqual(shown(t3).at(-1), { links: { shown: 'commits', branch: 'develop', choices: ON_MAIN }, body: { kind: 'reading' } });
+    commitsRead(COMMITS);
+    await toCommits;
+    assert.strictEqual(body(t3).kind, 'commits');
+    await send(t3, { type: 'list' });   // the list as last read, under a minute old: drawn from memory, nothing read
+    assert.deepStrictEqual(body(t3), { kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' });
+    let pageRead;
+    answers.pullPage = (spec) => new Promise((r) => { pageRead = () => r(pageOf(spec)); });
+    const toPage = send(t3, { type: 'pull', number: 45 });
+    await until('the page asked', () => typeof pageRead === 'function');
+    assert.deepStrictEqual(shown(t3).at(-1), { links: null, body: { kind: 'reading' } });
+    pageRead();
+    await toPage;
+    assert.strictEqual(body(t3).kind, 'pull');
+    resetGh();
+    answers.pullPage = async (spec) => pageOf(spec);
+    t3.dispose();
+    fs.rmSync(BRANCHES, { force: true });   // the pick, kept for the repo
+
+    // a reading that fails: what went wrong, in place of the list kept, which stays as it was
+    assert.strictEqual(lists.set('lee', 'acme/gears', 'main', { pulls: [P48], total: 1, at: DAY_BEFORE, choices: [{ name: 'main', count: 1 }] }), true);
+    answers.repoPulls = async () => ({ ok: false, error: { kind: 'other', message: 'GitHub could not be reached (boom).' } });
+    await back.open({ repo: 'acme/gears', account: 'lee' });
+    const g = rec.panels.at(-1);
+    await until('the error', () => posts(g).length === 2);
+    assert.deepStrictEqual(shown(g).map((x) => [x.body.kind, x.body.kept]), [['list', { at: DAY_BEFORE }], ['error', undefined]]);
+    assert.deepStrictEqual(lists.get('lee', 'acme/gears', 'main').pulls, [P48]);
+    g.dispose();
+
+    // another account's list is never drawn: a new tab reading with mina has none kept
+    reset();
+    await back.open({ repo: 'acme/gears', account: 'mina' });
+    const gm = rec.panels.at(-1);
+    await until('the list', () => posts(gm).length === 2);
+    assert.deepStrictEqual(posts(gm).map((x) => x.view.body.kind), ['reading', 'list']);
+    assert.deepStrictEqual(lists.get('mina', 'acme/gears', 'main').pulls, PULLS.pulls, 'kept for mina from now on');
+    gm.dispose();
+
+    // with no branch picked for the repo, a new tab starts on the branch whose list was kept last; settled on another,
+    // it reads that one's
+    assert.strictEqual(lists.set('lee', 'acme/gadgets', 'develop', { pulls: [P45], total: 1, at: DAY_BEFORE, choices: ON_MAIN }), true);
+    calls.length = 0;
+    await back.open({ repo: 'acme/gadgets', account: 'lee' });
+    const gd = rec.panels.at(-1);
+    await until('the list', () => posts(gd).length === 2);
+    assert.deepStrictEqual(shown(gd).map((x) => [x.links.branch, x.body.branch, x.body.kept && x.body.kept.at]), [['develop', 'develop', DAY_BEFORE], ['main', 'main', undefined]]);
+    assert.deepStrictEqual(calls.splice(0).at(-1), ['repoPulls', { repo: 'acme/gadgets', account: 'lee', base: 'main' }]);
+    gd.dispose();
+    // with a branch picked for the repo, that branch's list, though another's was kept since
+    assert.strictEqual(branches.set('acme/gadgets', 'develop'), true);
+    assert.strictEqual(lists.last('lee', 'acme/gadgets'), 'main');
+    await back.open({ repo: 'acme/gadgets', account: 'lee' });
+    const gp = rec.panels.at(-1);
+    await until('the list', () => posts(gp).length === 2);
+    assert.deepStrictEqual(shown(gp).map((x) => [x.links.branch, x.body.branch, x.body.kept && x.body.kept.at]), [['develop', 'develop', DAY_BEFORE], ['develop', 'develop', undefined]]);
+    gp.dispose();
+    fs.rmSync(BRANCHES, { force: true });
+
+    // a settling that finds no branch: why, with no branch named over it
+    assert.strictEqual(lists.set('lee', 'acme/sprockets', 'develop', { pulls: [P45], total: 1, at: DAY_BEFORE, choices: ON_MAIN }), true);
+    answers.repoBases = async () => ({ ok: true, bases: [], total: 0 });
+    gh.getRepo = async () => { throw new GitHubError('other', 0, 'Could not reach GitHub: down'); };
+    await back.open({ repo: 'acme/sprockets', account: 'lee' });
+    const gs = rec.panels.at(-1);
+    await until('the error', () => posts(gs).length === 2);
+    assert.deepStrictEqual(shown(gs).map((x) => [x.links.branch, x.body.kind]), [['develop', 'list'], [null, 'error']]);
+    gs.dispose();
+    reset();
+
+    // a branch picked from the chooser kept, before the first reading has settled the tab's branch
+    const CHOICES = [...ON_MAIN, { name: 'release/2026.1', count: 0 }];
+    assert.strictEqual(lists.set('lee', 'acme/gizmos', 'main', { pulls: [P48], total: 1, at: DAY_BEFORE, choices: CHOICES }), true);
+    const bases = holding();
+    answers.repoBases = bases.ask;
+    calls.length = 0;
+    await back.open({ repo: 'acme/gizmos', account: 'lee' });
+    const gz = rec.panels.at(-1);
+    await until('the bases asked', () => bases.asked() === 1);
+    assert.deepStrictEqual(lastView(gz).links, { shown: 'prs', branch: 'main', choices: CHOICES });
+    const picked = send(gz, { type: 'branch', name: 'release/2026.1' });
+    await until('the bases asked again', () => bases.asked() === 2);
+    bases.release({ ok: true, bases: [{ name: 'main', count: 2 }], total: 2 });
+    await picked;
+    assert.deepStrictEqual([lastView(gz).links.branch, body(gz)], ['release/2026.1', { kind: 'list', pulls: PULLS.pulls, total: 2, login: 'lee', branch: 'release/2026.1' }]);
+    assert.deepStrictEqual(calls.filter(([name]) => name === 'repoPulls'), [['repoPulls', { repo: 'acme/gizmos', account: 'lee', base: 'release/2026.1' }]]);
+    gz.dispose();
+    back.dispose();
+    fs.rmSync(BRANCHES, { force: true });
+    reset();
+  }
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log('REPO PANEL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

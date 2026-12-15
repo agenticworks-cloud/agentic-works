@@ -90,6 +90,8 @@ function errorOf(e) {
  * @param o.clientFor       login → the Repos part's GitHub client (github.js): the repo's branches, read for the tab
  * @param o.branches        the branch kept for each repo (createBranchStore): { get(repo), set(repo, branch) }
  * @param o.pages           the pages' files for the chat (createPageFiles): { write, read, remove }; without it, none
+ * @param o.lists           the PR lists last read, kept on disk (createPullLists): { get, last, set }; without it, none
+ *                          is kept, and a tab with no list it may show says reading…
  * @param o.switches        a copy's switches, asked of the Agents part (createSwitches): { read, set, back,
  *                          openCentral }; without it, no Permissions
  * @param o.now             the time, for the copies' time line
@@ -99,7 +101,7 @@ function errorOf(e) {
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  * @param o.settleMs        how soon a PR whose merge state GitHub has not yet worked out is read again
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, switches = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, lists = null, switches = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
@@ -237,7 +239,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     const want = { ...tab.want };
     const shown = SHOWN[want.kind];
     const links = !shown ? null : shown === 'permissions' || shown === 'search' ? { shown, permissions: true, search: true }
-      : { shown, branch: tab.branch, choices: tab.choices, ...(offered(tab) ? { permissions: true, search: true } : {}) };
+      : { shown, branch: tab.branch || tab.keptBranch, choices: tab.choices, ...(offered(tab) ? { permissions: true, search: true } : {}) };
     tab.view = { header: headerOf(tab), links, want, body };
     try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view })).catch(() => {}); } catch (_) { /* closing */ }
     tell();
@@ -332,17 +334,48 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     tab.choices = s.choices;
     tab.branchError = s.branch ? null : s.error || wordsOf(null, { repo: tab.repo, account: tab.account });
     tab.settled = true;
+    tab.keptBranch = null;
     if (tab.missing) tab.list = tab.commits = null;   // the PRs and commits of a branch GitHub no longer has
     return true;
   }
 
   /**
+   * The list to draw in place of reading… (note 106, "The PR list"): the one last read, with when it was read, while
+   * the tab reads it again. The tab's own while it is of the branch the tab is on, its titles as GitHub gave them; else
+   * the one kept on disk for the account, repo and branch (pullLists.js), its titles' secrets hidden. A tab whose branch
+   * is not settled yet takes the branch it will most likely settle on: the one picked last for the repo, else the one
+   * whose list was kept last; that branch and the chooser's branches as they were stand with the list until the
+   * settling says which (settleBranch). Null when there is none, or nothing is kept (no `lists`).
+   */
+  function keptList(tab) {
+    if (!lists) return null;
+    const own = tab.list;
+    if (own && own.body.branch === tab.branch) return { ...own.body, kept: { at: new Date(own.at).toISOString() } };
+    const branch = tab.branch || (tab.settled ? null : branches.get(tab.repo) || lists.last(tab.account, tab.repo));
+    const k = branch ? lists.get(tab.account, tab.repo, branch) : undefined;
+    if (!k) return null;
+    if (!tab.branch) { tab.keptBranch = branch; tab.choices = k.choices; }
+    return { kind: 'list', pulls: k.pulls, total: k.total, login: tab.account, branch, kept: { at: k.at } };
+  }
+
+  /** The list just read, kept on disk for the next tab with none to show; the secrets in its titles hidden (note 123). */
+  function keepList(tab) {
+    if (!lists) return;
+    const { body, at } = tab.list;
+    trace(() => lists.set(tab.account, tab.repo, body.branch, {
+      pulls: body.pulls.map((p) => (typeof p.title === 'string' ? { ...p, title: hideShort(p.title) } : p)),
+      total: body.total, at: new Date(at).toISOString(), choices: tab.choices,
+    }));
+  }
+
+  /**
    * Reads what `want` names and draws it, unless a later request came first. `reading…` stands while the tab changes
-   * what it shows; reading what it shows keeps that until the answer. With `settle`, as on a tab's first reading, the
-   * tab's branch is settled first (settleBranch). The list is the open PRs into the branch; with none, the reason; with
-   * one GitHub no longer has, that, and nothing read. Permissions is the chosen copy's switches (readSwitches), which
-   * need no account; not offered, it is PRs, or Commits with the PRs part off. waitMs: how long to wait for the part
-   * asked, one wait for the whole reading.
+   * what it shows, or on the list the list kept when there is one (keptList); reading what it shows keeps that until
+   * the answer. With `settle`, as on a tab's first reading, the tab's branch is settled first (settleBranch). The list
+   * is the open PRs into the branch, kept once read (keepList); with none, the reason; with one GitHub no longer has,
+   * that, and nothing read. Permissions is the chosen copy's switches (readSwitches), which need no account; not
+   * offered, it is PRs, or Commits with the PRs part off. waitMs: how long to wait for the part asked, one wait for
+   * the whole reading.
    */
   async function read(tab, want, { waitMs = 0, settle = false } = {}) {
     if ((want.kind === 'permissions' || want.kind === 'search') && !offered(tab)) want = prsOrCommits();
@@ -375,7 +408,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         return;
       }
       if (!tab.account) { draw(tab, { kind: 'error', error: NO_ACCOUNT }); return; }
-      if (moved || !tab.view) draw(tab, READING);
+      if (moved || !tab.view) draw(tab, (want.kind === 'list' && keptList(tab)) || READING);
       const askWaiting = (id, spec, shape) => waiting(() => ask(id, spec, shape), (r) => r.notRunning);
       // a first reading cut short by a later one leaves the settling to that one
       if ((settle || !tab.settled) && !(await settleBranch(tab, askWaiting, live))) return;
@@ -420,6 +453,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       tab.readAt = Date.now();
       draw(tab, body);
       if (body.kind === 'pull' || body.kind === 'commit') writePage(tab, want, body);
+      else if (body.kind === 'list') keepList(tab);
       settleNext(tab, settling);
     } catch (_) { /* a reading never breaks the tab */ } finally { tab.reading--; }
   }
@@ -487,8 +521,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   /**
    * A branch picked, on the chooser or by Another branch…: kept for the repo, and the PRs into it read with the branch
    * settled again. A file that cannot be written leaves the pick to this tab alone, and nothing is shown for it. At
-   * once, reading… under the pick's name, which joins what the chooser offers so that it shows the pick: the other
-   * branch's PRs never stand under it. Nothing is awaited before the reading, whose seq drops any reading out.
+   * once, reading… under the pick's name, or the list kept for the branch (keptList), and the pick joins what the
+   * chooser offers so that it shows the pick: the other branch's PRs never stand under it. Nothing is awaited before
+   * the reading, whose seq drops any reading out.
    */
   function pickBranch(tab, name) {
     tab.branch = name;
@@ -500,7 +535,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     branches.set(tab.repo, name);
     const want = tab.want.kind === 'commits' ? COMMITS : LIST;
     tab.want = want;
-    draw(tab, READING);
+    draw(tab, (want === LIST && keptList(tab)) || READING);
     return read(tab, want, { settle: true });
   }
 
@@ -716,6 +751,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       copyPath: null, switchesOf: null,
       // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
       branch: null, choices: [], missing: false, branchError: null, settled: false,
+      keptBranch: null,   // until then, the branch of the list kept that the tab shows (keptList)
       shown: new Map(),   // the page files this tab wrote: file → { key, name }, held until it closes
       pageFile: null,   // the page drawn, as a file for the chat: { path, label, name }
       // the page the user picked (a pull or commit message, a command, the tab made active before it was there): copied

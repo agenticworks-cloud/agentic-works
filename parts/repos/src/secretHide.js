@@ -1,7 +1,8 @@
 'use strict';
 // Hiding secrets in the copies a part writes for agents to read (note 123). The same bytes in the Teams, Email, Jira,
-// Repos and Pull requests parts (parts never require each other); edit it only in parts/teams/src and copy it. It uses
-// secretCheck.js, copied beside it from parts/agents/src.
+// Repos, Pull requests and Agents parts (parts never require each other); edit it only in parts/teams/src and copy it.
+// It uses secretCheck.js, copied beside it from parts/agents/src. The Agents part also uses it to hide the texts of an
+// MCP answer, for aw-mcp-filter (note 124).
 const { findSecrets, sha256Hex, RULES } = require('./secretCheck');
 
 const RANDOM = 'random';
@@ -82,13 +83,17 @@ function afterSecretWord(text, start) {
   return line.split(/[^\p{L}]+/u).some((w) => SECRET_WORDS.has(w.toLowerCase()));
 }
 
-/** The finds in one unit that are to be hidden. */
-function hiddenFinds(text, exceptions) {
+/**
+ * The finds in one unit that are to be hidden. A unit that is one of several read as one (hideTexts) passes its `finds`
+ * already made, and `named` for them all; `keep(find)` says a random find that stays (an id's value).
+ */
+function hiddenFinds(text, exceptions, { finds, named, keep } = {}) {
   const ignore = (exceptions && exceptions.ignore) || [];
   const allowed = new Set((exceptions && exceptions.allowed) || []);
-  const finds = findSecrets(text, { ignore });
-  const named = finds.some((f) => f.rule !== RANDOM);
-  return finds.filter((f) => (f.rule !== RANDOM || named || afterSecretWord(text, f.start)) && !(allowed.size && allowed.has(sha256Hex(f.value))));
+  finds = finds || findSecrets(text, { ignore });
+  if (named === undefined) named = finds.some((f) => f.rule !== RANDOM);
+  return finds.filter((f) => (f.rule !== RANDOM || ((named || afterSecretWord(text, f.start)) && !(keep && keep(f))))
+    && !(allowed.size && allowed.has(sha256Hex(f.value))));
 }
 
 /**
@@ -124,6 +129,26 @@ function withNotice(text, { shim, markdown } = {}) {
     lines.splice(i, 0, ...lead);
   }
   return lines.join('\n');
+}
+
+/**
+ * `text` with every whole occurrence of the values hidden, longest first, as it is or as HTML writes it (& as &amp;, and
+ * the other four as AS_HTML has them); a placeholder is matched first and kept. `onHit(x)` is told of each value hidden.
+ * @param {string} text
+ * @param {Array<{ value: string, rule: string, handle: string|null }>} values
+ * @param {(x: object) => void} [onHit]
+ */
+function hideWholeValues(text, values, onHit) {
+  if (!values.length) return text;
+  const byValue = [...values].sort((a, b) => b.value.length - a.value.length);
+  const written = (v) => [...v].map((ch) => (AS_HTML[ch] ? '(?:' + escapeRe(ch) + '|' + AS_HTML[ch] + ')' : escapeRe(ch))).join('');
+  const re = new RegExp('(' + PLACEHOLDER + ')|(?<![\\p{L}\\p{N}])(?:' + byValue.map((x) => '(' + written(x.value) + ')').join('|') + ')(?![\\p{L}\\p{N}])', 'gu');
+  return text.replace(re, (v, kept, ...groups) => {
+    if (kept !== undefined) return v;
+    const x = byValue[groups.slice(0, byValue.length).findIndex((g) => g !== undefined)];
+    if (onHit) onHit(x);
+    return placeholder(x.rule, x.handle);
+  });
 }
 
 /**
@@ -182,19 +207,70 @@ function hideCopy(format, { exceptions, handleOf, shim, markdown } = {}) {
   let text = String(format(hide));
   const held = [...heldBy.values()];
   if (held.length) {
-    // every other whole occurrence of a held value, longest first, as it is or as HTML writes it (& as &amp;, and the
-    // other four as AS_HTML has them); a placeholder is matched first and kept
-    const byValue = [...held].sort((a, b) => b.value.length - a.value.length);
-    const written = (v) => [...v].map((ch) => (AS_HTML[ch] ? '(?:' + escapeRe(ch) + '|' + AS_HTML[ch] + ')' : escapeRe(ch))).join('');
-    const re = new RegExp('(' + PLACEHOLDER + ')|(?<![\\p{L}\\p{N}])(?:' + byValue.map((x) => '(' + written(x.value) + ')').join('|') + ')(?![\\p{L}\\p{N}])', 'gu');
-    text = text.replace(re, (v, kept, ...groups) => {
-      if (kept !== undefined) return v;
-      const x = byValue[groups.slice(0, byValue.length).findIndex((g) => g !== undefined)];
-      return placeholder(x.rule, x.handle);
-    });
+    text = hideWholeValues(text, held);
     text = withNotice(text, { shim, markdown });
   }
   return { text, held };
+}
+
+// an id's name as a line shows it before a value (`| id: `, `"driveId": "`, `item_id=`)
+const ID_BEFORE = /(?:^|[^A-Za-z0-9_])(id|[A-Za-z0-9_]*(?:Id|_id|ID))["']?[ \t]*[:=][ \t]*["']?$/;
+// the same as the find's own start: the random rule takes `item_id=` into a value, as `=` is one of its characters
+const ID_OWN = /^(id|[A-Za-z0-9_]*(?:Id|_id|ID))=/;
+const ID_NAME = /^(?:id|[A-Za-z0-9_]*(?:Id|_id|ID))$/;
+
+/** Is `name` an id's name, one that holds no secret word (`accessKeyId` and `AWS_ACCESS_KEY_ID` do)? */
+function isIdName(name) {
+  if (!ID_NAME.test(name)) return false;
+  return !name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split('_').some((w) => SECRET_WORDS.has(w));
+}
+
+/**
+ * The texts of one answer hidden as one unit: a named find in any text lets the random ones in all of them be hidden.
+ * Every other whole occurrence of a hidden value, and of a `known` one, is hidden too. With `keepIds`, a random find
+ * that is an id's value stays: after `id:` or `fooId=` on its line, or the whole text under an id's `fields` name.
+ * No notice is added.
+ * @param {string[]} texts
+ * @param {{ exceptions?: { ignore?: string[], allowed?: string[] }, handleOf?: ((value: string) => string)|null,
+ *   keepIds?: boolean, fields?: Array<string|null>, known?: Array<{ value: string, rule: string, handle: string|null }> }} [opts]
+ *   fields[i]: the key texts[i] stood under, or null
+ * @returns {{ texts: string[], held: Array<{ handle: string|null, value: string, rule: string }> }}
+ */
+function hideTexts(texts, { exceptions, handleOf, keepIds, fields, known } = {}) {
+  const ignore = (exceptions && exceptions.ignore) || [];
+  const units = texts.map(String);
+  const found = units.map((t) => findSecrets(t, { ignore }));
+  const named = found.some((finds) => finds.some((f) => f.rule !== RANDOM));
+  const isId = (text, f, i) => {
+    // the line before the find; or, `=` being a character the random rule reads in a value, the find's own `name=`
+    const m = ID_BEFORE.exec(text.slice(text.lastIndexOf('\n', f.start - 1) + 1, f.start)) || ID_OWN.exec(f.value);
+    if (m && isIdName(m[1])) return true;
+    const field = fields && fields[i];
+    return f.start === 0 && f.end === text.length && typeof field === 'string' && isIdName(field);
+  };
+  const knownBy = new Map((known || []).map((x) => [x.value, x]));
+  // a value the window already holds keeps its handle; the find's rule stands
+  const handleFor = (v) => (knownBy.has(v) ? knownBy.get(v).handle : handleOf ? handleOf(v) : null);
+  const heldBy = new Map();   // value -> held, one per distinct value
+  const out = units.map((text, i) => {
+    const finds = hiddenFinds(text, exceptions, { finds: found[i], named, keep: keepIds ? (f) => isId(text, f, i) : undefined });
+    let hidden = text;
+    for (let k = finds.length - 1; k >= 0; k--) {
+      const f = finds[k];
+      if (!heldBy.has(f.value)) heldBy.set(f.value, { handle: handleFor(f.value), value: f.value, rule: f.name });
+      hidden = hidden.slice(0, f.start) + placeholder(f.name, heldBy.get(f.value).handle) + hidden.slice(f.end);
+    }
+    return hidden;
+  });
+  // the held values in text order: finds are held right to left within a text, so put them back in position order
+  const inOrder = new Map();
+  found.forEach((finds, i) => { for (const f of finds) if (heldBy.has(f.value) && !inOrder.has(f.value)) inOrder.set(f.value, heldBy.get(f.value)); });
+  const held = [...inOrder.values()];
+  const values = [...held];
+  for (const x of known || []) if (!inOrder.has(x.value)) values.push({ handle: x.handle, value: x.value, rule: x.rule });
+  const extra = new Map();
+  const result = out.map((text) => hideWholeValues(text, values, (x) => { if (!inOrder.has(x.value) && !extra.has(x.value)) extra.set(x.value, x); }));
+  return { texts: result, held: [...held, ...extra.values()] };
 }
 
 /** One unit of text, hidden (no notice, nothing held). */
@@ -241,4 +317,4 @@ function holderFor(use) {
   };
 }
 
-module.exports = { hideText, hideCopy, notice, withNotice, holderFor };
+module.exports = { hideText, hideCopy, hideTexts, notice, withNotice, holderFor };

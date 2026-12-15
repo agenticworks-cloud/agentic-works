@@ -42,6 +42,18 @@ test('update posts state with faceSrc, ?v= after facesChanged', async () => {
   assert.strictEqual(v.badge, undefined);
 });
 
+test("Needs you's rows, above the quick links, get their faces too", async () => {
+  const { sb } = make(); const v = ui.resolveSidebar();
+  sb.update(Object.assign(next(), { needs: { count: 1, line: '1', note: null,
+    rows: [{ id: 'n1', name: 'Ben', time: '1', subject: 's', preview: 'p', face: { key: 'ben@x.com', name: 'Ben' }, clearable: true, draft: false }] } }));
+  assert.strictEqual(last(v).needs.rows[0].faceSrc, 'file:///photos/ben@x.com.png');
+  assert.strictEqual(sb.state.needs.rows[0].faceSrc, undefined, 'the state kept is left as it was');
+  sb.facesChanged();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.match(last(v).needs.rows[0].faceSrc, /\?v=1$/);
+  sb.dispose();
+});
+
 test('routes page messages', () => {
   const { calls } = make(); const v = ui.resolveSidebar();
   const r = (m) => v.webview._receive(m);

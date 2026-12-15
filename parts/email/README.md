@@ -11,21 +11,26 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   from a `noreply` address, through a list, marked as sent automatically, or a meeting invite), and you haven't
   replied or forwarded on its thread since it came, or cleared it. The first start looks back 7 days. Two emails on
   one thread count once.
-- **The list** starts with **Needs you**: each thread's sender, subject and first words, newest first. Its line
-  shows the count and when the last check worked ("2 · Last checked 14:02"). When none count, the list goes to the
-  Inbox. Until a place's first emails come back, the list says so: "Loading emails…", "Searching…" for a search, and
-  "Checking…" for Needs you before its first check. Click a row to open its thread; **Clear** (the ✕ when you hover
-  a row; always there on a touch screen) is for done, or not for you, and the row goes in every window.
+- **The view** starts with **Needs you**, a section with its emails right under its line, as in Teams: each thread's
+  sender, subject and first words, newest first, whatever folder the list below shows. Its line shows the count and
+  when the last check worked ("2 · Last checked 14:02"); a click on it (or Enter or Space) folds it, open at first.
+  With none, one line says "Checking…" before the first check, then "Nothing needs you." Below it, the quick links
+  Inbox and Sent Items and **All folders** pick what the list shows, the Inbox at first. Until a place's first emails
+  come back, the list says so: "Loading emails…", or "Searching…" for a search. Click a row to open its thread;
+  **Clear** (the ✕ when you hover a Needs you row; always there on a touch screen) is for done, or not for you, and
+  the row goes in every window.
 - **The folders** are below it: Inbox, Sent Items, Drafts, Archive, Deleted Items and Junk Email, then your own, with
   the folders inside them. A folder starts closed. Opened, it shows its newest 25 threads, one row each, and
   **More…** adds 25 more. The Inbox shows its Focused emails, as Outlook does, with **Other** first inside it. A row
   in your own email names who it went to ("To: Ana Silva, +1"). A draft opens in Outlook on the web. Open folders are
   read again after each check that works, **Check Now**'s too, while the view is on screen. Only Needs you's rows
   count in the badge, wherever Outlook sorted them, and only they can be cleared.
-- **The search**: the magnifying glass in the title bar, or **Email: Search**, asks for words ("budget", or
-  `from:ana`, `subject:budget`) and searches all your mail, as Outlook does. The results are a folder at the top,
-  "Search: budget", with **More…** and a close button, read again as an open folder is while it is open; there is
-  one search at a time. Microsoft gives at most 1,000 emails for one search.
+- **The search**: the magnifying glass in the title bar, or **Email: Search**, opens a search box at the top of the
+  sidebar, above Needs you, with your last search's words in it. Type words ("budget", or `from:ana`,
+  `subject:budget`) and press Enter to search all your mail, as Outlook does. The results are the list under the quick
+  links, with **More…**, read again as an open folder is while they show; there is one search at a time. The box's ✕,
+  or Escape, closes the search and goes back to where you were, and so does picking a folder. Microsoft gives at most
+  1,000 emails for one search.
 - **A thread's tab** shows its newest 300 messages as text, with no pictures or remote content (a picture that is a
   link shows as a link named Picture); **Open in Outlook** shows the original. Messages in Deleted Items are marked
   "Deleted", and those in Junk Email "Junk", with their links as text; the reply box never answers a deleted one.

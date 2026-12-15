@@ -380,6 +380,7 @@ const refusals = (async () => {
     const j = (...p) => p.join('');
     const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
     const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), A2 = j('ASIA', 'Y34FZKBOKMUTVV7A'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
+    const TAB = j('a1b2c3d4', 'e5f60718', '293a4b5c', '6d7e8f90');   // the id this tab gave its Claude Code, made up
     const on = { enabled: true, ignore: [], commands: [], allowed: [] };
     const bash = (out, err = '') => ({ stdout: out, stderr: err, interrupted: false, isImage: false });
     const seen = [], stops = [], looks = [], signal = new AbortController().signal;
@@ -387,7 +388,7 @@ const refusals = (async () => {
     let answer = { decision: 'allow' };   // the user's answer on a card
     // waiting and _taken: what _onMessage reads of every message, before its type
     const a = { opts: { toolCheck: { config: () => on, held: async (strings) => { looks.push(strings); return nextHeld; } }, askPermission: async () => answer }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); }, ccVersion: '2.1.333',
-      pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
+      secretTab: TAB, pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
     const h = secretHooks(a);
     // the card Claude Code shows for the secret check's ask (canUseTool, from the hook's ask), with the call's id beside it
     const R = 'This reads a secret store (op read). If you allow it, the agent will see the secret.';
@@ -494,6 +495,58 @@ const refusals = (async () => {
     r = await post(bash('y'.repeat(MAX_CHECK_CHARS + 1)), 'h5');
     assert.deepStrictEqual([looks.length, r], [0, {}], 'past the size: no look');
     nextHeld = []; stops.length = stopsBefore;   // the failed call above stopped the turn; later counts are of their own
+
+    // an MCP server with aw-mcp-filter in front of it (note 124): its output is left to the filter only when the files
+    // allow it (the config's `filtered`) and a live filter of the session, started by this tab's own Claude Code, is
+    // proven: every window asked with the hook's session_id, the id the tab gave its Claude Code and the window's pid,
+    // its parent's (`toolCheck.running` here; secretWindows' filterRunning in a tab; Ruling 41's fix). A session
+    // started before its entry moved has no live filter, and its output is checked; so is one whose filter another
+    // Claude Code of the session started (a resume elsewhere keeps the session's id)
+    {
+      const LIST = 'mcp__ms365__list-chat-messages', asked = [], ASKER = { tab: TAB, window: process.pid };
+      const OTHER_TAB = j('0f1e2d3c', '4b5a6978', '8796a5b4', 'c3d2e1f0');   // another tab's, made up
+      let proves = (server, session, asker) => server === 'ms365' && session === 'tab-1' && asker.tab === TAB && asker.window === process.pid;
+      a.opts.toolCheck.config = () => Object.assign({}, on, { filtered: (s) => s === 'ms365' });
+      a.opts.toolCheck.running = async (server, session, asker) => { asked.push([server, session, asker]); return proves(server, session, asker); };
+      const mcp = (tool, x, event = 'PostToolUse') => h[event][0].hooks[0](Object.assign({ hook_event_name: event, session_id: 'tab-1', tool_name: tool,
+        tool_input: { chatId: 'c1' }, tool_response: [{ type: 'text', text: `x ${AKIA}` }], error: `x ${AKIA}`, tool_use_id: 'm1' }, x), 'm1', { signal });
+      looks.length = 0;
+      assert.deepStrictEqual(await mcp(LIST), {}, 'a live filter of the session, this tab\'s Claude Code\'s: left to the filter');
+      assert.deepStrictEqual([asked, looks], [[['ms365', 'tab-1', ASKER]], []], 'asked with its session, the tab\'s id and the window; nothing looked for');
+      assert.deepStrictEqual(await mcp(LIST, {}, 'PostToolUseFailure'), {}, 'a failed call\'s error too');
+      stops.length = stopsBefore;
+      asked.length = 0;
+      r = await mcp(LIST, { session_id: 'tab-0' });
+      assert.deepStrictEqual([r.continue, asked, looks.length], [false, [['ms365', 'tab-0', ASKER]], 1], 'no live filter of the session (one started before its entry moved): checked');
+      // a live filter of the session, but another Claude Code's: another tab's id, or another window: checked
+      for (const [label, other] of [['another tab', { tab: OTHER_TAB, window: process.pid }], ['another window', { tab: TAB, window: process.ppid }]]) {
+        proves = (server, session, asker) => server === 'ms365' && session === 'tab-1' && asker.tab === other.tab && asker.window === other.window;
+        asked.length = 0;
+        r = await mcp(LIST);
+        assert.deepStrictEqual([r.continue, asked], [false, [['ms365', 'tab-1', ASKER]]], `${label}'s Claude Code's filter: checked`);
+        stops.length = stopsBefore;
+      }
+      proves = (server, session, asker) => server === 'ms365' && session === 'tab-1' && asker.tab === TAB && asker.window === process.pid;
+      // no session id, the files saying no, a tool whose server can't be told: none asked, checked
+      asked.length = 0;
+      assert.strictEqual((await mcp(LIST, { session_id: undefined })).continue, false, 'no session id');
+      assert.strictEqual((await mcp(LIST, { session_id: '' })).continue, false, 'an empty one');
+      assert.strictEqual((await mcp('mcp__jira__jira_get_issue')).continue, false, 'the files say no');
+      assert.strictEqual((await mcp('mcp__ms365__a__b')).continue, false, 'a server that can\'t be told');
+      assert.deepStrictEqual(asked, [], 'none asked');
+      // only true from the windows counts: anything else, a throw, a rejection, and it is checked
+      for (const p of [() => 'yes', () => 1, () => { throw new Error('no window'); }, () => Promise.reject(new Error('gone'))]) {
+        proves = p;
+        assert.strictEqual((await mcp(LIST)).continue, false, String(p));
+      }
+      // proven, but the files say no (its own entry somewhere): checked, as the files can only make it false
+      proves = () => true;
+      a.opts.toolCheck.config = () => Object.assign({}, on, { filtered: () => false });
+      assert.strictEqual((await mcp(LIST)).continue, false, 'the files say no');
+      a.opts.toolCheck.config = () => on;
+      delete a.opts.toolCheck.running;
+      stops.length = stopsBefore;
+    }
 
     // a hook never throws: a failure says the output could not be checked, and lets it through
     a.opts.toolCheck.config = () => { throw new Error('x'); }; assert.deepStrictEqual(await post(bash('y'), 'u7'), {}); assert.strictEqual(last(seen).outcome, 'unchecked');
@@ -821,7 +874,7 @@ const refusals = (async () => {
       await a.done;
       await loadClaudeModels({ cwd: '/w', settings: launchSettings(opts), env: opts.env, unset: opts.unset, sdk: sdkSeeing(seen) });
       const h = headlessLaunch(opts);
-      assert(same(seen[0].env, Object.assign({}, h.env, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' })) && same(seen[0].settings, h.settings), `${p.way}: the tab's process is given the same environment and settings`);
+      assert(same(seen[0].env, Object.assign({}, h.env, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AW_SECRET_WINDOW: String(process.pid), AW_SECRET_TAB: a.secretTab })) && same(seen[0].settings, h.settings), `${p.way}: the tab's process is given the same environment and settings`);
       assert(same(seen[1].env, h.env) && same(seen[1].settings, h.settings), `${p.way}: its model list is loaded with the same environment and settings`);
       assert.deepStrictEqual([seen[0].env.CLAUDE_CODE_USE_VERTEX, seen[1].env.CLAUDE_CODE_USE_VERTEX], ['0', '0'], `${p.way}: Vertex off`);
     }
@@ -841,7 +894,7 @@ const refusals = (async () => {
       const sdk = { query: (q) => { options = q.options; return (async function* () { for (const m of messages) yield m; })(); } };
       const a = new ClaudeAgent(Object.assign({ cwd: '/w', executable: '/nonexistent/perch-test/claude', emit: (e) => events.push(e), askPermission: async () => ({ decision: 'deny' }), sdk }, opts));
       await a.done;
-      return { options, events };
+      return { options, events, agent: a };
     };
     const init = (id) => ({ type: 'system', subtype: 'init', session_id: id, model: 'claude-opus-resolved', permissionMode: 'default', claude_code_version: '2.1.321' });
     // a copy: forkSession beside resume; its own id, which its first message gives, is said, for the tab to resume it
@@ -856,6 +909,27 @@ const refusals = (async () => {
     // the tab's topic rule file, named to its process, where the agent writes the rule it is told (skills/agentic-works-topic)
     r = await run({ topicRule: '/h/.config/agentic-works/topic-rules/tab-1.md' }, [init('s')]);
     assert.strictEqual(r.options.env.AGENTIC_WORKS_TOPIC_RULE, '/h/.config/agentic-works/topic-rules/tab-1.md');
+    // note 124: the window the tab belongs to, for the aw-mcp-filter its agent runs
+    assert.strictEqual(r.options.env.AW_SECRET_WINDOW, String(process.pid));
+    r = await run({}, [init('s')]);
+    assert.strictEqual(r.options.env.AW_SECRET_WINDOW, String(process.pid), 'whatever the options');
+    // and the id the tab gives its Claude Code, which its filters send with their hides and the tab's check asks with,
+    // for the proof to be this Claude Code's (Ruling 41's fix): 32 lowercase hex characters, made once for each agent,
+    // with the check on or off, as the filter runs either way
+    const tabs = [r.agent.secretTab];
+    assert.match(r.agent.secretTab, /^[0-9a-f]{32}$/);
+    assert.strictEqual(r.options.env.AW_SECRET_TAB, r.agent.secretTab, 'the check off: set all the same');
+    const checkOn = { toolCheck: { config: () => ({ enabled: true, ignore: [], commands: [], allowed: [] }), held: async () => [] } };
+    r = await run(checkOn, [init('s')]);
+    assert.match(r.agent.secretTab, /^[0-9a-f]{32}$/);
+    assert.strictEqual(r.options.env.AW_SECRET_TAB, r.agent.secretTab, 'the check on');
+    tabs.push(r.agent.secretTab);
+    assert.notStrictEqual(tabs[0], tabs[1], 'each agent its own');
+    const hadTab = process.env.AW_SECRET_TAB;
+    process.env.AW_SECRET_TAB = ['0123abcd', '4567ef01', '89ab23cd', '45ef6789'].join('');   // a window started from a tab's terminal
+    r = await run({}, [init('s')]);
+    assert.strictEqual(r.options.env.AW_SECRET_TAB, r.agent.secretTab, 'another tab\'s id is not passed on');
+    if (hadTab === undefined) delete process.env.AW_SECRET_TAB; else process.env.AW_SECRET_TAB = hadTab;
     r = await run({}, [init('s')]);
     assert.strictEqual('AGENTIC_WORKS_TOPIC_RULE' in r.options.env, process.env.AGENTIC_WORKS_TOPIC_RULE !== undefined, 'none named: none added');
     process.env.AGENTIC_WORKS_TOPIC_RULE = '/the/window/s.md';   // a window started from such a tab's terminal

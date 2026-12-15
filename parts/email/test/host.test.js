@@ -150,6 +150,7 @@ function boot(o = {}) {
   return { context, world, made, services, offer, wants: () => made.wantsMail(), state: () => contexts['pigeon.state'],
     commands, graph, timers, configDir, cacheDir, copies: path.join(cacheDir, 'email'), clock: clockNow, watchers, view, posted, page,
     rows: () => page().rows, line: () => page().needs.line, notes: () => (page().note ? [page().note.text] : []),
+    needs: () => page().needs.rows || [], needsNotes: () => (page().needs.note ? [page().needs.note.text] : []),
     names: () => page().folders.map((f) => f.name),
     send: async (m) => { view.webview._receive(m); await settle(); },
     store: () => createStore({ dir: path.join(configDir, 'email'), now: () => clockNow.t, watch }),
@@ -389,15 +390,16 @@ test('a signed-in window checks at once and shows the thread as a row, with the 
   graph.messages = [inbound('a'), inbound('b', { conversationId: 'conv-a', receivedDateTime: iso(T0 - 10 * MIN), subject: 'RE: Budget' })];
   const w = boot({ offered: true, graph });
   await settle();
-  const rows = w.rows();
+  const rows = w.needs();
   assert.strictEqual(rows.length, 1, 'two emails on one thread are one row');
   assert.match(rows[0].faceSrc, /^file:.*photos.*\.svg$/, "the photo's address, for the page");
   assert.deepStrictEqual({ ...rows[0], faceSrc: undefined }, { faceSrc: undefined, id: 'conv-a', name: 'Ana Silva', time: clock(T0 - 10 * MIN), subject: 'RE: Budget',
     preview: 'Can you send them?', face: { key: 'ana.silva@example.com', name: 'Ana Silva' }, clearable: true, draft: false });
   assert.strictEqual(w.page().needs.count, 1);
-  assert.deepStrictEqual(w.page().pick, { key: 'needs', kind: 'needsYou', name: 'Needs you' });
+  assert.strictEqual(w.page().needs.note, null, 'its rows, and no line in their place');
+  assert.strictEqual(w.page().pick.key, 'inbox', 'Needs you is its own section: the list under the quick links starts on the Inbox');
   assert.strictEqual(w.page().view, 'ready');
-  assert.deepStrictEqual(w.page().quickLinks, [{ key: 'needs', name: 'Needs you' }, { key: 'inbox', name: 'Inbox' }, { key: 'sent', name: 'Sent Items' }]);
+  assert.deepStrictEqual(w.page().quickLinks, [{ key: 'inbox', name: 'Inbox' }, { key: 'sent', name: 'Sent Items' }]);
   assert.strictEqual(w.line(), '1 · Last checked ' + clock(T0));
   w.stop();
 });
@@ -435,10 +437,10 @@ test('until the first check ends the line and the list say Checking…, and then
   const graph = fakeGraph();
   const w = boot({ offered: true, graph });
   assert.strictEqual(w.line(), 'Checking…');
-  assert.deepStrictEqual(w.page().note, { text: 'Checking…', retry: false, loading: true }, 'where the emails will be');
+  assert.deepStrictEqual(w.page().needs.note, { text: 'Checking…', retry: false, loading: true }, 'under its line, where the emails will be');
   await settle();
   assert.strictEqual(w.line(), 'Last checked ' + clock(T0));
-  assert.deepStrictEqual(w.page().note, { text: 'Nothing needs you.', retry: false });
+  assert.deepStrictEqual([w.page().needs.note, w.page().needs.rows], [{ text: 'Nothing needs you.', retry: false }, []]);
   assert.strictEqual(w.page().needs.count, 0);
   w.stop();
   // signed out, with nothing checked yet: the screen says so, and no Checking… takes its words
@@ -453,12 +455,12 @@ test('outside the ready state the page has no rows and no count, and the view sa
   graph.messages = [inbound('a')];
   const w = boot({ offered: true, graph });
   await settle();
-  assert.strictEqual(w.rows().length, 1);
+  assert.strictEqual(w.needs().length, 1);
   ui.setConfig(SWITCH, false);
   assert.strictEqual(w.state(), 'teamsOff');
   assert.deepStrictEqual([w.page().view, w.page().rows, w.page().needs.count, w.page().folders], ['teamsOff', [], 0, []]);
   ui.setConfig(SWITCH, true);
-  assert.strictEqual(w.rows().length, 1, 'the records were kept');
+  assert.strictEqual(w.needs().length, 1, 'the records were kept');
   w.stop();
 });
 
@@ -484,7 +486,7 @@ test('a different account at sign-in wipes the old records before the first chec
     subject: 'Old', preview: 'old', webLink: '', state: 'counting' });
   const w = boot({ offered: true, configDir: dir });
   await settle();
-  assert.deepStrictEqual(w.rows(), []);
+  assert.deepStrictEqual(w.needs(), []);
   assert.deepStrictEqual(w.store().emails(), []);
   w.stop();
 });
@@ -498,16 +500,16 @@ test('Clear on a row clears its thread at once, in this window and the next', as
   await settle();
   const two = boot({ offered: true, graph, configDir, watchers });
   await settle();
-  assert.strictEqual(one.rows().length, 2);
-  assert.strictEqual(two.rows().length, 2);
+  assert.strictEqual(one.needs().length, 2);
+  assert.strictEqual(two.needs().length, 2);
   await one.send({ type: 'clear', id: 'conv-a' });   // the page's Clear
-  const left = one.rows();
+  const left = one.needs();
   assert.deepStrictEqual(left.map((r) => r.id), ['conv-b']);
   assert.strictEqual(one.page().needs.count, 1);
   // the other window hears it through the folder
   for (const cb of watchers) cb('rename', 'x.json');
   await new Promise((r) => setTimeout(r, 250));
-  assert.deepStrictEqual(two.rows().map((r) => r.id), ['conv-b']);
+  assert.deepStrictEqual(two.needs().map((r) => r.id), ['conv-b']);
   assert.strictEqual(two.page().needs.count, 1);
   one.stop(); two.stop();
 });
@@ -529,27 +531,24 @@ test("Clear on a row tells that thread's open tab at once, with no word from the
   w.stop();
 });
 
-test('clearing the last Needs-you mail moves to the Inbox, once, with a flash so he notices', async () => {
+test('Needs you is a section, not a pick: clearing its last mail leaves the list where it is, and it says so (Sean, 2026-12-15)', async () => {
   const graph = fakeGraph();
-  graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('drafts', 'Drafts')];
   graph.messages = [inbound('a')];
   const w = boot({ offered: true, graph });
   await settle();
-  assert.deepStrictEqual([w.page().pick.kind, w.page().needs.count], ['needsYou', 1]);
+  await w.send({ type: 'show', key: 'folder-drafts' });
+  assert.deepStrictEqual([w.page().pick.key, w.needs().map((r) => r.id)], ['folder-drafts', ['conv-a']], 'its rows show whatever folder is picked');
+  // a Needs you row opens its thread, whatever the pick
+  ui.panels.length = 0;
+  await w.send({ type: 'open', id: 'conv-a' });
+  assert.strictEqual(ui.panels.filter((p) => p.viewType === 'pigeon.thread').length, 1, "the row's thread tab");
+  // a page of before, asking for Needs you as a pick: nothing changes
+  await w.send({ type: 'show', key: 'needs' });
+  assert.strictEqual(w.page().pick.key, 'folder-drafts');
   await w.send({ type: 'clear', id: 'conv-a' });
-  assert.deepStrictEqual([w.page().pick.key, w.page().needs.count], ['inbox', 0], 'moved to the Inbox');
-  assert.ok(w.posted().some((m) => m.pick.key === 'inbox' && m.flash === 'inbox'), 'a state carried the move flash');
-  assert.strictEqual(w.page().flash, null, 'the flash is a one-shot: the latest state does not keep it');
-  w.stop();
-});
-
-test('a Needs you empty from the start lands on the Inbox, quietly (no flash)', async () => {
-  const graph = fakeGraph();
-  graph.folders = [mailFolder('inbox', 'Inbox')];   // the Inbox is read, so the move has somewhere to go
-  const w = boot({ offered: true, graph });   // no inbound mail: Needs you is empty from the first check
-  await settle();
-  assert.deepStrictEqual([w.page().pick.key, w.page().needs.count], ['inbox', 0], 'landed on the Inbox, not an empty Needs you');
-  assert.ok(!w.posted().some((m) => m.flash === 'inbox'), 'the from-start landing is quiet: no fade flash');
+  assert.deepStrictEqual([w.page().pick.key, w.page().needs.count, w.needs(), w.needsNotes()], ['folder-drafts', 0, [], ['Nothing needs you.']], 'no move');
+  assert.ok(!w.posted().some((m) => 'flash' in m), 'no move effect');
   w.stop();
 });
 
@@ -571,7 +570,7 @@ test('a check that finds the sign-in lost shows Sign in, drops the count and kee
   w.made.changed('signedIn');
   await settle();
   assert.strictEqual(w.state(), 'ready');
-  assert.strictEqual(w.rows().length, 1);
+  assert.strictEqual(w.needs().length, 1);
   w.stop();
 });
 
@@ -584,7 +583,7 @@ test('a 403 reading the Inbox is cantRead; Try again checks again', async () => 
   w.clock.t += 2 * MIN;
   await w.timers.fire();
   assert.strictEqual(w.state(), 'cantRead');
-  assert.deepStrictEqual([w.page().view, w.rows(), w.page().needs.count], ['cantRead', [], 0]);
+  assert.deepStrictEqual([w.page().view, w.needs(), w.page().needs.count], ['cantRead', [], 0]);
   assert.strictEqual(w.timers.pending, null, 'the poller stopped');
   // another window checked a moment ago: a plain check would be skipped, so Try again must force one
   w.store().setCheck(Object.assign({}, w.store().check(), { lastChecked: w.clock.t - 5000 }));
@@ -594,7 +593,7 @@ test('a 403 reading the Inbox is cantRead; Try again checks again', async () => 
   await settle();
   assert.strictEqual(w.state(), 'ready');
   assert.strictEqual(graph.deltaCalls(), before + 1, 'the check really ran');
-  assert.strictEqual(w.rows().length, 1);
+  assert.strictEqual(w.needs().length, 1);
   w.stop();
 });
 
@@ -622,7 +621,7 @@ test('offline or 429 keeps the rows and says retrying', async () => {
     w.clock.t += 2 * MIN;
     await w.timers.fire();
     assert.strictEqual(w.state(), 'ready');
-    assert.strictEqual(w.rows().length, 1, 'the rows stay');
+    assert.strictEqual(w.needs().length, 1, 'the rows stay');
     assert.strictEqual(w.line(), `1 · Last checked ${at}; retrying`);
     assert.ok(w.timers.pending, 'it tries again');
   }
@@ -671,7 +670,7 @@ test('a check of an earlier sign-in that fails with SignInNeeded does not flip t
   await settle();
   assert.strictEqual(w.state(), 'ready');
   assert.strictEqual(w.line(), 'Last checked ' + clock(T0), 'the new check ran and ended');
-  assert.deepStrictEqual(w.notes(), ['Nothing needs you.']);
+  assert.deepStrictEqual(w.needsNotes(), ['Nothing needs you.']);
   w.stop();
 });
 
@@ -716,7 +715,7 @@ test('another account signing in while a check runs: nothing of the old check is
   release();
   await settle();
   assert.deepStrictEqual(w.store().emails().map((r) => r.id), []);
-  assert.deepStrictEqual(w.rows(), []);
+  assert.deepStrictEqual(w.needs(), []);
   assert.strictEqual(w.state(), 'ready');
   w.stop();
 });
@@ -951,7 +950,7 @@ test("another account while a check runs, in Teams' order (forget, then signedIn
   assert.deepStrictEqual(w.store().emails(), [], 'no record of the first account');
   assert.ok(!/u1-/.test(String((w.store().check() || {}).deltaLink)), 'no delta link of the first account');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(accountFile(w), 'utf8')), { id: 'u2' });
-  assert.deepStrictEqual(w.rows(), []);
+  assert.deepStrictEqual(w.needs(), []);
   w.stop();
 });
 
@@ -1033,7 +1032,7 @@ test("another window signs out and back in as the same account: this one, its Te
   const before = graph.deltaCalls();
   for (let i = 0; i < 3; i++) { c.t += 3 * MIN; await two.timers.fire(); }
   assert.strictEqual(graph.deltaCalls() - before, 3, 'two checks on its timer');
-  assert.deepStrictEqual(two.rows().map((r) => r.id), ['conv-b2'], "two's list shows what its checks found");
+  assert.deepStrictEqual(two.needs().map((r) => r.id), ['conv-b2'], "two's list shows what its checks found");
   ui.setFocus(false); ui.setFocus(true); await settle();
   for (let i = 0; i < 2; i++) { c.t += 3 * MIN; await two.timers.fire(); }
   assert.strictEqual(graph.deltaCalls() - before, 5, 'and on after its window came forward');
@@ -1139,7 +1138,7 @@ test("a sign-in begun again after a moment signed out, as another account takes 
   await openTab(two);
   assert.strictEqual(copyFiles(two).length, 1);
   const searching = async () => two.page().pick.kind === 'search';
-  ui.inputs = ['budget']; await two.commands['pigeon.search']();
+  await two.commands['pigeon.search'](); await two.send({ type: 'search', words: 'budget' });
   assert.ok(await searching(), 'two has a search');
   graph.messages = [inbound('a2')];
   let release;
@@ -1174,8 +1173,11 @@ const inFolder = (name, id, over = {}) => inbound(id, { parentFolderId: 'folder-
 const ids = (w) => w.rows().map((r) => r.id);
 /** The page's pick of a quick link or a folder of the dropdown, or its toggle, its More…, its ✕. */
 const show = (w, key) => w.send({ type: 'show', key });
-/** Search, with `words` typed in the box (undefined: Escape). */
-const search = (w, words) => { ui.inputs = [words]; return w.commands['pigeon.search'](); };
+/** 🔍, then `words` typed in the page's box and Enter (undefined: Escape, which closes the box and a search). */
+const search = async (w, words) => {
+  await w.commands['pigeon.search']();
+  await w.send(words === undefined ? { type: 'closeSearch' } : { type: 'search', words });
+};
 const listReads = (graph) => graph.urls.filter((u) => u.startsWith(GRAPH + '/me/mailFolders?')).length;
 const folderReads = (graph, name) =>
   graph.urls.filter((u) => u.startsWith(`${GRAPH}/me/mailFolders/folder-${name}/messages?`)).length;
@@ -1188,26 +1190,28 @@ const holdPage = (graph) => {
   return () => { release(); return settle(); };
 };
 
-test("after a check, the page lists his folders, Outlook's first, and has the three quick links", async () => {
+test("after a check, the page lists his folders, Outlook's first, and has the two quick links", async () => {
   const graph = fakeGraph();
-  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   graph.folders = [mailFolder('projects', 'Projects'), mailFolder('junkemail', 'Junk Email'),
     mailFolder('inbox', 'Inbox'), mailFolder('alerts', 'Alerts'), mailFolder('deleteditems', 'Deleted Items'),
     mailFolder('sentitems', 'Sent Items'), mailFolder('archive', 'Archive'), mailFolder('drafts', 'Drafts')];
+  graph.folderMessages = { 'folder-inbox': [] };   // the Inbox, the list's first pick, is read (the fake's 404 is for a folder with none set)
   const w = boot({ offered: true, graph });
   assert.deepStrictEqual(w.names(), [], 'none before the check');
   await settle();
   assert.deepStrictEqual(w.names(),
     ['Inbox', 'Sent Items', 'Drafts', 'Archive', 'Deleted Items', 'Junk Email', 'Alerts', 'Projects']);
   assert.deepStrictEqual(w.page().folders[0], { key: 'folder-inbox', name: 'Inbox', indent: 0 });
-  assert.deepStrictEqual(w.page().quickLinks.map((q) => q.key), ['needs', 'inbox', 'sent']);
+  assert.deepStrictEqual(w.page().quickLinks.map((q) => q.key), ['inbox', 'sent'], 'Needs you is a section above them, not a quick link');
   w.stop();
 });
 
 test('the folders are read only while the view is on screen, and at once when it comes back', async () => {
   const graph = fakeGraph();
-  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folderMessages = { 'folder-inbox': [] };   // the list's first pick, read with the folders
   const w = boot({ offered: true, graph });
   w.view._setVisible(false);   // the window opens on another sidebar
   await settle();
@@ -1236,7 +1240,7 @@ test("picking a folder shows its threads, one folder open at a time; a row opens
   const draftLink = 'https://outlook.office365.com/owa/?ItemID=AAkALg%2BAAA%2FEWg0%3D&exvsurl=1'
     + '&viewmodel=ReadMessageItem';
   const graph = fakeGraph();
-  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('drafts', 'Drafts')];
   graph.folderMessages = {
     'folder-inbox': [
@@ -1254,7 +1258,7 @@ test("picking a folder shows its threads, one folder open at a time; a row opens
   await settle();
   const asked = graph.urls.length;
   await show(w, 'needs');
-  assert.strictEqual(graph.urls.length, asked, 'Needs you is not a folder of his: nothing is read');
+  assert.deepStrictEqual([graph.urls.length, w.page().pick.key], [asked, 'inbox'], 'Needs you is no pick: nothing is read, nothing changes');
   await show(w, 'inbox');
   assert.deepStrictEqual(w.page().pick, { key: 'inbox', kind: 'folder', name: 'Inbox' });
   assert.strictEqual(w.page().tab, 'focused');
@@ -1284,50 +1288,80 @@ test("picking a folder shows its threads, one folder open at a time; a row opens
   w.stop();
 });
 
-test('Search opens the box with the last words; the results show; Close Search returns to the folder picked before it', async () => {
+test("🔍 opens a box in the page, not VS Code's, with the last words; Enter searches; ✕, Escape or another pick closes it and the search", async () => {
   const graph = fakeGraph();
-  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('drafts', 'Drafts')];
   graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')], 'folder-drafts': [inFolder('drafts', 'd1')] };
   graph.found = [inFolder('inbox', 's1', { subject: 'Budget review' })];
   const w = boot({ offered: true, graph });
   await settle();
   await show(w, 'folder-drafts');   // the folder he is in when he searches
-  await search(w, '  budget ');
-  const focus = ui.executed.filter(([id]) => id === 'pigeon.list.focus');
-  assert.deepStrictEqual(focus, [['pigeon.list.focus']], 'the view first');
-  assert.deepStrictEqual(ui.inputBoxes[0],
-    { title: 'Search email', value: '', placeHolder: 'Words, or from:ana, subject:budget' });
-  await settle();
+  const box = () => w.page().searchBox;
   const searched = () => graph.urls.filter((u) => u.includes('$search=')).length;
+  assert.deepStrictEqual(box(), { open: false, words: '', focus: 0 }, 'no box at first');
+  await w.commands['pigeon.search']();
+  assert.deepStrictEqual(ui.executed.filter(([id]) => id === 'pigeon.list.focus'), [['pigeon.list.focus']], 'the view first');
+  assert.deepStrictEqual(ui.inputBoxes, [], "not VS Code's input box");
+  assert.deepStrictEqual(box(), { open: true, words: '', focus: 1 }, 'the box, with the cursor in it');
+  assert.deepStrictEqual([searched(), w.page().pick.key], [0, 'folder-drafts'], 'nothing searched till Enter');
+  await w.send({ type: 'search', words: '  budget ' });   // Enter
   assert.strictEqual(searched(), 1);
   assert.ok(graph.urls.some((u) => u.includes('$search=' + encodeURIComponent('"budget"'))), 'the words, trimmed');
   assert.deepStrictEqual(w.page().pick, { key: 'search', kind: 'search', name: 'budget' });
   assert.deepStrictEqual([ids(w), w.page().tab], [['conv-s1'], null]);
-  for (const words of [undefined, '   ']) {   // Escape, or nothing typed: nothing changes
-    await search(w, words);
-    assert.strictEqual(ui.inputBoxes.at(-1).value, 'budget', 'the box opens with the last words');
-    await settle();
-    assert.strictEqual(searched(), 1);
-    assert.strictEqual(w.page().pick.kind, 'search');
+  assert.deepStrictEqual(box(), { open: true, words: 'budget', focus: 1 }, 'the box stays while the results show');
+  for (const words of ['   ', '', 42, null]) {   // nothing typed, or no words at all: nothing changes
+    await w.send({ type: 'search', words });
+    assert.deepStrictEqual([searched(), w.page().pick.name], [1, 'budget'], String(words));
   }
-  await w.send({ type: 'closeSearch' });
-  assert.deepStrictEqual(w.page().pick, { key: 'folder-drafts', kind: 'folder', name: 'Drafts' }, 'back to Drafts, not Needs you');
+  await w.commands['pigeon.search']();   // 🔍 with the box open: the cursor back in it, nothing searched
+  assert.deepStrictEqual([box(), searched()], [{ open: true, words: 'budget', focus: 2 }, 1]);
+  await w.send({ type: 'closeSearch' });   // its ✕, or Escape
+  assert.deepStrictEqual(w.page().pick, { key: 'folder-drafts', kind: 'folder', name: 'Drafts' }, 'back to Drafts, not the Inbox');
   assert.deepStrictEqual(ids(w), ['conv-d1']);
-  assert.strictEqual(ui.inputBoxes[1].value, 'budget', 'the words stay for the box');
-  // the command does the same, and a search begun from the Inbox returns to it
+  assert.deepStrictEqual(box(), { open: false, words: 'budget', focus: 2 }, 'the box goes; its words stay for the next time');
+  // a search begun from the Inbox returns to it, a second one keeps where he came from, and the command closes it too
   await show(w, 'inbox');
-  await search(w, 'budget'); await settle();
-  await search(w, 'budget again'); await settle();   // a second search keeps where he came from
+  await search(w, 'budget');
+  await search(w, 'budget again');
   assert.strictEqual(w.page().pick.name, 'budget again');
   await w.commands['pigeon.closeSearch']();
-  assert.deepStrictEqual([w.page().pick.key, w.page().tab, ids(w)], ['inbox', 'focused', ['conv-i1']]);
-  // leaving the search by another pick drops it too
-  await search(w, 'budget'); await settle();
-  await show(w, 'needs');
-  assert.strictEqual(w.page().pick.kind, 'needsYou');
-  await search(w, undefined);
-  assert.strictEqual(ui.inputBoxes.at(-1).value, 'budget');
+  assert.deepStrictEqual([w.page().pick.key, w.page().tab, ids(w), box().open], ['inbox', 'focused', ['conv-i1'], false]);
+  // another pick closes the search and the box; so it does with the box open and nothing searched yet
+  await search(w, 'budget');
+  await show(w, 'folder-drafts');
+  assert.deepStrictEqual([w.page().pick.key, w.page().pick.kind, box().open], ['folder-drafts', 'folder', false]);
+  await w.commands['pigeon.search']();
+  assert.strictEqual(box().words, 'budget', 'opened again, it has the last words');
+  await show(w, 'inbox');
+  assert.deepStrictEqual([w.page().pick.key, box().open], ['inbox', false]);
+  // Escape with nothing searched: the box goes, and he stays where he is
+  await w.commands['pigeon.search']();
+  await w.send({ type: 'closeSearch' });
+  assert.deepStrictEqual([w.page().pick.key, w.page().tab, box().open], ['inbox', 'focused', false]);
+  w.stop();
+});
+
+test('with the box open, Needs you stays above the results: its row opens its thread, its Clear clears it, and the box and the search stay', async () => {
+  const graph = fakeGraph();
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above the box's results
+  graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')] };
+  graph.found = [inFolder('inbox', 's1', { subject: 'Budget review' })];
+  const w = boot({ offered: true, graph });
+  await settle();
+  await search(w, 'budget');
+  const box = () => w.page().searchBox;
+  assert.deepStrictEqual([w.page().pick.key, ids(w), w.needs().map((r) => r.id), box().open], ['search', ['conv-s1'], ['conv-nu'], true],
+    'the results in the list, Needs you above them');
+  ui.panels.length = 0;
+  await w.send({ type: 'open', id: 'conv-nu' });   // a row of Needs you
+  assert.strictEqual(ui.panels.filter((p) => p.viewType === 'pigeon.thread').length, 1, "the row's thread tab");
+  assert.deepStrictEqual([w.page().pick.key, ids(w), box()], ['search', ['conv-s1'], { open: true, words: 'budget', focus: 1 }], 'the search and the box stay');
+  await w.send({ type: 'clear', id: 'conv-nu' });   // its Clear
+  assert.deepStrictEqual([w.needs(), w.page().needs.count, w.needsNotes()], [[], 0, ['Nothing needs you.']]);
+  assert.deepStrictEqual([w.page().pick.key, ids(w), box().open], ['search', ['conv-s1'], true], 'the search and the box stay');
   w.stop();
 });
 
@@ -1339,7 +1373,7 @@ test('Search does nothing while the checks are stopped', async () => {
     if (stopped === 'Teams off') ui.setConfig(SWITCH, false);   // its sign-in is still there
     assert.notStrictEqual(w.state(), 'ready', stopped);
     await search(w, 'budget');
-    assert.deepStrictEqual(ui.inputBoxes, [], stopped + ': no box');
+    assert.strictEqual(w.page().searchBox.open, false, stopped + ': no box');
     assert.ok(!ui.executed.some(([id]) => id === 'pigeon.list.focus'), stopped + ': the view is not shown');
     await settle();
     assert.ok(!graph.urls.some((u) => u.includes('$search=')), stopped + ': nothing is searched');
@@ -1349,7 +1383,7 @@ test('Search does nothing while the checks are stopped', async () => {
 
 test('Sign Out forgets the folders and the search; a lost sign-in forgets nothing', async () => {
   const graph = fakeGraph();
-  graph.messages = [inbound('nu')];   // one mail needs him, so it returns to Needs you, not the empty→Inbox landing
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   graph.folders = [mailFolder('inbox', 'Inbox')];
   graph.folderMessages = { 'folder-inbox': [inFolder('inbox', 'i1')] };
   graph.found = [inFolder('inbox', 's1')];
@@ -1365,21 +1399,23 @@ test('Sign Out forgets the folders and the search; a lost sign-in forgets nothin
   w.world.signedIn = true; w.made.changed('signedIn');
   await settle();
   assert.deepStrictEqual([w.page().pick.kind, w.names()], ['search', ['Inbox']], 'the same search and folders');
-  assert.deepStrictEqual(ids(w), ['conv-s1']);
+  assert.deepStrictEqual([ids(w), w.page().searchBox.open, w.page().searchBox.words], [['conv-s1'], true, 'budget'], 'and its box');
   w.world.signedIn = false; w.made.changed('forget'); w.made.changed('signedOut');   // Sign Out
   await settle();
   w.world.signedIn = true; w.made.changed('signedIn');
   await settle();
-  assert.deepStrictEqual([w.page().pick.kind, w.names()], ['needsYou', ['Inbox']], 'no search, Needs you again, the folders read anew');
-  await search(w, undefined);
-  assert.strictEqual(ui.inputBoxes.at(-1).value, '', 'its words forgotten');
+  assert.deepStrictEqual([w.page().pick.key, w.page().pick.kind, w.names()], ['inbox', 'folder', ['Inbox']], 'no search, the Inbox again, the folders read anew');
+  assert.strictEqual(w.page().searchBox.open, false, 'no box');
+  await w.commands['pigeon.search']();
+  assert.deepStrictEqual([w.page().searchBox.open, w.page().searchBox.words], [true, ''], 'its words forgotten');
   w.stop();
 });
 
 test("a sign-in as another account, or another window's Sign Out, forgets the folders and the search too", async () => {
   const graph = fakeGraph();
-  graph.messages = [inbound('nu')];   // one mail needs him, so it returns to Needs you, not the empty→Inbox landing
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folderMessages = { 'folder-inbox': [] };   // the Inbox, the list's pick after the search, is read
   graph.found = [inFolder('inbox', 's1')];
   const w = boot({ offered: true, graph });
   await settle();
@@ -1388,14 +1424,16 @@ test("a sign-in as another account, or another window's Sign Out, forgets the fo
   await settle();
   w.world.accountId = 'u2'; w.made.changed('signedIn');
   await settle();
-  assert.deepStrictEqual([w.page().pick.kind, w.names()], ['needsYou', ['Inbox']], 'another account: no search, its own folders');
-  await search(w, undefined);
-  assert.strictEqual(ui.inputBoxes.at(-1).value, '', 'another account: the words forgotten');
+  assert.deepStrictEqual([w.page().pick.key, w.page().pick.kind, w.names()], ['inbox', 'folder', ['Inbox']], 'another account: no search, the Inbox, its own folders');
+  assert.strictEqual(w.page().searchBox.open, false, 'another account: no box');
+  await w.commands['pigeon.search']();
+  assert.deepStrictEqual([w.page().searchBox.open, w.page().searchBox.words], [true, ''], 'another account: the words forgotten');
   w.stop();
 
   const { one, two, graph: twos, hear } = await twoWindowsOneAccount();
   twos.folders = [mailFolder('inbox', 'Inbox')];
-  twos.messages = [inbound('nu')];   // one mail needs him, so two stays on Needs you, not the empty→Inbox landing
+  twos.folderMessages = { 'folder-inbox': [] };   // the list's first pick, read with the folders
+  twos.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   await two.commands['pigeon.refresh']();
   await settle();
   await search(two, 'budget');
@@ -1403,13 +1441,14 @@ test("a sign-in as another account, or another window's Sign Out, forgets the fo
   assert.deepStrictEqual([two.page().pick.kind, two.names()], ['search', ['Inbox']]);
   signOut(one);
   await hear();
-  assert.deepStrictEqual([two.page().pick.kind, two.names()], ['needsYou', []], "another window's Sign Out: neither is left");
+  assert.deepStrictEqual([two.page().pick.key, two.page().pick.kind, two.names(), two.page().searchBox.open], ['inbox', 'folder', [], false],
+    "another window's Sign Out: neither is left, nor the box");
   one.stop(); two.stop();
 });
 
 test('Check Now reads the open folder again, and only the one picked', async () => {
   const graph = fakeGraph();
-  graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+  graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('sentitems', 'Sent Items')];
   graph.folderMessages = {
     'folder-inbox': [inFolder('inbox', 'i1')], 'folder-sentitems': [inFolder('sentitems', 's1')],
@@ -1426,14 +1465,15 @@ test('Check Now reads the open folder again, and only the one picked', async () 
   await settle();
   assert.strictEqual(graph.deltaCalls(), checks + 1, 'a check');
   assert.deepStrictEqual(ids(w), ['conv-i2', 'conv-i1'], 'then the open Inbox, read again');
-  assert.deepStrictEqual([folderReads(graph, 'inbox'), folderReads(graph, 'sentitems')], [2, 1], 'but not the folder he left');
+  // the Inbox: read as the list's first pick, as he came back to it, and at Check Now
+  assert.deepStrictEqual([folderReads(graph, 'inbox'), folderReads(graph, 'sentitems')], [3, 1], 'but not the folder he left');
   w.stop();
 });
 
 test("the Inbox shows its Focused emails and a Focused/Other toggle; Other is read when picked, tried again, and left alone once left",
   async () => {
     const graph = fakeGraph();
-    graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+    graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
     graph.folders = [mailFolder('inbox', 'Inbox')];
     const from = (name, address) => ({ from: { emailAddress: { name, address } } });
     // an alert, sorted into Other, `n` + 1 minutes old
@@ -1446,7 +1486,7 @@ test("the Inbox shows its Focused emails and a Focused/Other toggle; Other is re
     const otherReads = () => graph.urls.filter((u) => (sortedAs(u) || [])[1] === 'other').length;
     const w = boot({ offered: true, graph });
     await settle();
-    assert.strictEqual(w.page().tab, null, 'no toggle on Needs you');
+    assert.strictEqual(w.page().tab, 'focused', 'it starts on the Inbox, Focused');
     await show(w, 'inbox');
     assert.deepStrictEqual(ids(w), ['conv-k1'], "the Inbox's rows: its Focused emails");
     assert.strictEqual(w.page().tab, 'focused');
@@ -1595,7 +1635,7 @@ test('right after the start the Inbox says Loading emails… till its first page
 test('Other, Sent Items and a folder say Loading emails… till their first page is read; read before, their emails show at once',
   async () => {
     const graph = fakeGraph();
-    graph.messages = [inbound('nu')];   // one mail needs him, so it starts on Needs you, not the empty→Inbox landing
+    graph.messages = [inbound('nu')];   // one mail needs him: Needs you's section has a row, above whatever the list shows
     graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('sentitems', 'Sent Items'), mailFolder('projects', 'Projects')];
     graph.folderMessages = {
       'folder-inbox': [inFolder('inbox', 'i1'), inFolder('inbox', 'o1', { inferenceClassification: 'other' })],

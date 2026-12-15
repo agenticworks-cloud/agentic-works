@@ -1,5 +1,6 @@
-// The Email sidebar page: quick links, an All-folders picker, the Focused/Other toggle, then a flat list of
-// three-line rows. Everything is built with createElement/textContent; message data never reaches innerHTML.
+// The Email sidebar page: the search box while it is open, the Needs you section, quick links, an All-folders picker,
+// the Focused/Other toggle, then a flat list of three-line rows. Everything is built with createElement/textContent;
+// message data never reaches innerHTML.
 (function () {
   'use strict';
   const vscode = acquireVsCodeApi();
@@ -8,6 +9,24 @@
   const post = (m) => vscode.postMessage(m);
   const btn = (label, cls, fn) => { const b = el('button', cls || '', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
 
+  // Needs you: a section above the quick links, its emails always under its line, as Teams' Needs you (Sean,
+  // 2026-12-15). A click, Enter or Space on its line folds it; open at first, and folded it stays for the page's life.
+  const needsSec = el('div', 'needs');
+  const needsHead = el('div', 'needs-head'); needsHead.setAttribute('role', 'button'); needsHead.tabIndex = 0;
+  const needsTw = el('span', 'tw'), needsName = el('span', 'ql-name', 'Needs you'), needsLine = el('span', 'ql-line');
+  needsHead.append(needsTw, needsName, needsLine);
+  const needsNote = el('div', 'note needs-note'); needsNote.hidden = true;
+  const needsList = el('div', 'list needs-list'); needsList.setAttribute('role', 'list'); needsList.setAttribute('aria-label', 'Needs you');
+  needsSec.append(needsHead, needsNote, needsList);
+  let needsOpen = true;
+  const drawFold = () => {
+    needsTw.textContent = needsOpen ? '▾' : '▸'; needsHead.setAttribute('aria-expanded', String(needsOpen));
+    needsSec.classList.toggle('folded', !needsOpen);
+  };
+  const fold = () => { needsOpen = !needsOpen; drawFold(); };
+  needsHead.addEventListener('click', fold);
+  needsHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fold(); } });
+  drawFold();
   const quick = el('div', 'quicklinks');
   const foldersWrap = el('div', 'folders-wrap');
   const foldersLabel = el('label', 'folders-label', 'All folders');
@@ -15,13 +34,28 @@
   select.addEventListener('change', () => post({ type: 'show', key: select.value }));
   foldersWrap.append(foldersLabel, select);
   const tabs = el('div', 'tabs'); tabs.hidden = true;
-  const searchBar = el('div', 'searchbar'); searchBar.hidden = true;
+  // the search box, under the title bar's 🔍, while the extension says it is open (Sean, 2026-12-15). Enter searches;
+  // Escape and its ✕ close it and the search. Built once, so what he types survives every state that follows.
+  const searchBox = el('div', 'searchbox'); searchBox.hidden = true;
+  const searchInput = el('input', 'search-input'); searchInput.type = 'text'; searchInput.autocomplete = 'off';
+  searchInput.placeholder = 'Words, or from:ana, subject:budget'; searchInput.setAttribute('aria-label', 'Search email');
+  const closeSearch = btn('✕', 'close-search', () => post({ type: 'closeSearch' }));
+  closeSearch.title = 'Close search'; closeSearch.setAttribute('aria-label', 'Close search');
+  searchBox.append(searchInput, closeSearch);
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;   // the Enter that ends a word being composed (Korean, say) is not a search
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const words = searchInput.value.trim();
+      if (words) post({ type: 'search', words });
+    } else if (e.key === 'Escape') { e.preventDefault(); post({ type: 'closeSearch' }); }
+  });
   const screen = el('div', 'screen'); screen.hidden = true;
   const note = el('div', 'note'); note.hidden = true;
   const list = el('div', 'list'); list.setAttribute('role', 'list');
   const foot = el('div', 'foot');
   const main = el('div', 'main');
-  main.append(quick, foldersWrap, tabs, searchBar, note, list, foot);
+  main.append(searchBox, needsSec, quick, foldersWrap, tabs, note, list, foot);
   d.body.append(screen, main);
 
   const SCREENS = {
@@ -32,7 +66,7 @@
     cantRead: ["Couldn't read your mail.", null, null],
   };
 
-  let lastFlash = null;   // the flash last shown, so a new one plays once and a repeat of the same state does not
+  let lastFocus;          // the box's focus count last seen: each 🔍 adds one, and puts the cursor in the box
   function render(s) {
     const scr = SCREENS[s.view];
     screen.replaceChildren(); screen.hidden = !scr; main.hidden = !!scr;
@@ -44,14 +78,17 @@
     }
     const pickKey = s.pick ? s.pick.key : null;
 
+    const n = s.needs || {};
+    needsLine.textContent = n.line || '';
+    needsNote.replaceChildren(); needsNote.hidden = !n.note; needsNote.classList.toggle('loading', !!n.note && !!n.note.loading);
+    if (n.note) needsNote.append(el('span', null, n.note.text));
+    needsList.replaceChildren();
+    for (const r of n.rows || []) needsList.append(renderRow(r));
+
     quick.replaceChildren();
     for (const q of s.quickLinks || []) {
-      // Needs you with nothing in it can't be clicked into: dimmed, no handlers (Sean, 2026-12-11)
-      const disabled = q.key === 'needs' && !!s.needs && s.needs.count === 0;
-      const a = el('div', 'quicklink' + (q.key === pickKey ? ' selected' : '') + (disabled ? ' disabled' : ''));
+      const a = el('div', 'quicklink' + (q.key === pickKey ? ' selected' : ''));
       a.append(el('span', 'ql-name', q.name));
-      if (q.key === 'needs' && s.needs) a.append(el('span', 'ql-line', s.needs.line));
-      if (disabled) { a.setAttribute('aria-disabled', 'true'); quick.append(a); continue; }
       a.setAttribute('role', 'button'); a.tabIndex = 0;
       a.addEventListener('click', () => post({ type: 'show', key: q.key }));
       a.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); post({ type: 'show', key: q.key }); } });
@@ -71,9 +108,15 @@
       tabs.append(btn(label, 'tab' + (s.tab === t ? ' selected' : ''), () => post({ type: 'tab', tab: t })));
     }
 
-    searchBar.replaceChildren(); const searching = !!s.pick && s.pick.kind === 'search'; searchBar.hidden = !searching;
-    if (searching) searchBar.append(el('span', 'search-name', 'Search: ' + s.pick.name), btn('✕', 'close-search', () => post({ type: 'closeSearch' })));
-    searchBar.querySelector('.close-search')?.setAttribute('aria-label', 'Close search');
+    // the box opens with the last search's words; while it stays open, what he types is his
+    const sb = s.searchBox || { open: false };
+    if (sb.open) {
+      const opening = searchBox.hidden;
+      searchBox.hidden = false;
+      if (opening) searchInput.value = typeof sb.words === 'string' ? sb.words : '';
+      if (opening || sb.focus !== lastFocus) { searchInput.focus(); searchInput.select(); }
+    } else searchBox.hidden = true;
+    lastFocus = sb.focus;
 
     // a place whose first read hasn't come back: its line pulses, and the list is busy (Sean, 2026-12-14)
     const loading = !!s.note && !!s.note.loading;
@@ -88,16 +131,6 @@
     for (const r of s.rows || []) list.append(renderRow(r));
     foot.replaceChildren();
     if (s.more) foot.append(btn('More…', 'more', () => post({ type: 'more' })));
-
-    // the move off an emptied Needs you: the list fades in once so he notices. The class lives on the list (which
-    // survives re-renders, only its rows are replaced), and is cleared when the animation ends — so the fast follow-up
-    // state that fills the Inbox in does not cut it short (Sean, 2026-12-11).
-    if (s.flash && s.flash !== lastFlash) {
-      list.classList.add('flash-move');
-      const done = () => { list.classList.remove('flash-move'); list.removeEventListener('animationend', done); };
-      list.addEventListener('animationend', done);
-    }
-    lastFlash = s.flash || null;
   }
 
   function renderRow(r) {

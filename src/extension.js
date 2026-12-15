@@ -16,6 +16,7 @@ const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./comp
 const skills = require('./skills');
 const skillChoices = require('./skillChoices');
 const { Tools } = require('./tools');
+const { filterShimPath } = require('./claudeMcp');
 const { startCodeCommand: realStartCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
 const { getToolsHtml } = require('./toolsPage');
 const { watchContexts } = require('./contextWatch');
@@ -312,6 +313,16 @@ class AgenticWorks {
     return row;
   }
 
+  /**
+   * The skill catalog's skills, for the Skills tab's tree (note 101): fetched by Connect your tools with the saved token,
+   * which never leaves here (Tools.catalogList). null with no catalog that has a list; a failure as `{ error }`.
+   */
+  async skillCatalogList() {
+    if (!this.hasTools() || !this.company.company.mcpServers.some((s) => s.skillCatalog && s.skillList)) return null;
+    try { return await this.toolsNow().catalogList(); }
+    catch (err) { return { error: String((err && err.message) || err) }; }
+  }
+
   setCompanyContexts() {
     const c = this.company;
     const keys = { 'agenticWorks.company': c.ok, 'agenticWorks.companyTools': c.ok && c.company.mcpServers.length > 0 };
@@ -324,8 +335,22 @@ class AgenticWorks {
   hasTools() { return !!(this.company && this.company.ok && this.company.company.mcpServers.length > 0); }
 
   toolsNow() {
-    if (!this.tools) this.tools = this.makeTools({ company: this.company.company, onChange: (rows) => this.toolsChanged(rows) });
+    if (!this.tools) {
+      // a server the company file flags is registered with aw-mcp-filter in front of it (note 124): its shim is in
+      // Agentic Works' global storage, where the Agents part writes it at each window start
+      const globalStorage = this.base.globalStorageUri && this.base.globalStorageUri.fsPath;
+      this.tools = this.makeTools({ company: this.company.company, onChange: (rows) => this.toolsChanged(rows),
+        filterShim: filterShimPath({ globalStorage, platform: process.platform }) });
+    }
     return this.tools;
+  }
+
+  // At each window start, once the parts have started (the Agents part writes the filter's shim at its start): the
+  // entries Connect your tools wrote moved to the form the company file asks for now (Tools.moveEntries, note 124). A
+  // registration pass, not a check; what fails is logged. Nothing with no servers, or with the window closing.
+  moveToolEntries() {
+    if (this.closed || !this.hasTools()) return;
+    for (const line of this.toolsNow().moveEntries()) this.log(`Connect your tools: ${line}`);
   }
 
   // Every change: the rows to the pages, and agenticWorks.toolsConnected (the walkthrough step) to whether all are connected
@@ -803,6 +828,8 @@ function start(context, options = {}) {
   }));
   // the Skills list's switch for the company's skill catalog: written to the choices, then applied here at once
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.applySkillCatalog', () => r.applySkillCatalog()));
+  // its skills, for the Skills tab's tree: fetched here, where the token is
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.skillCatalogList', () => r.skillCatalogList()));
   // turned off while Agentic Works wasn't running: taken out of Claude Code now. On, a start checks nothing (a check is
   // a request to the company's server); Connect your tools registers it at its next check
   if (r.company.ok) {
@@ -822,6 +849,9 @@ function start(context, options = {}) {
   r.firstStarted = r.ready.then(() => r.firstStart()).catch((err) => r.log(`Agentic Works first start failed: ${errorText(err)}`));
   // git set from an address saved before (src/getStarted.js), once; not awaited either, and `gitApplied` is for tests
   r.gitApplied = r.ready.then(() => r.getStarted.applySavedGitAddress()).catch((err) => r.log(`Agentic Works could not set git from the saved address: ${errorText(err)}`));
+  // Connect your tools' entries moved to the form due now, once the parts have started; not awaited either, and
+  // `toolsMoved` is for tests
+  r.toolsMoved = r.ready.then(() => r.moveToolEntries()).catch((err) => r.log(`Connect your tools could not move its entries: ${errorText(err)}`));
   return r;
 }
 

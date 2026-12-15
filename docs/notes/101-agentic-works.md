@@ -1057,7 +1057,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     - *The pass* copies the skills that are on and removes those that are off, by the rules above: an edited copy is
       left, with "turned off in the Skills list" as the reason in the output.
     - *The Skills list* (the Perch sidebar's Skills tab, `parts/agents`): the company's skills first, under "<company
-      name>'s skills · N of M on", with All on and All off, and a switch on each row; an off one dimmed; `core` beside
+      name>'s skills · N of M on", with All on and All off (that line gone on 2026-12-15: see the catalog's tree below),
+      and a switch on each row; an off one dimmed; `core` beside
       one on by default; a note when the home doesn't hold what the switch says ("not copied yet"; off and still there,
       "not removed yet" while the pass's record still lists it, else "left in place", an edited copy or one it never
       wrote). Its copy in `~/.claude/skills` isn't listed again as the user's own *(my call: in the Skills tab, no new
@@ -1093,6 +1094,33 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       running), never on: a check is a request to the company's server.
     - *Not here:* what the server offers (its search, its download tool), and where a fetched skill goes: the
       company's. Codex isn't given it: Connect your tools registers servers for Claude Code only.
+  - *The catalog's skills, as a tree (2026-12-15)* *(Sean, of the Skills tab: "when i click all on, nothing happens",
+    then "when it's on, it should show all skills, when it'off all the skillis disappear from the ui", "ms365 teams
+    skill is not … skill", and "can we do like tree structure? starting from … node?"; "yes" to the layout below; the
+    company's name is taken out of his words, as "…"; built on works7, merged locally into main in `0baa45e4` and
+    included in 1.1.44; tests for five cases no test caught, merged in `8de75044`)*:
+    - *The file:* the catalog's entry may say `"skillList": { "url": "https://…", "open": ["<group>", …] }`: an https
+      address that answers a GET with a JSON array of the catalog's skills, each `{ name, semanticVersion, category,
+      description }` (other fields ignored). `open` names the groups shown first and open until the user closes them.
+      It is allowed only on the skill catalog, and only when its `register` is `http`: the list is fetched with the
+      register's headers, the saved token in them as Claude Code gets it. A bad value makes the file invalid, as a bad
+      `skillCatalog` does. No token in the address.
+    - *The fetch:* Agentic Works' `agenticWorks.skillCatalogList` (Tools.catalogList), so the token never leaves Agentic
+      Works: `{ skills: [{ name, version, group, description }] }`, the newest version of each name (by its numbers),
+      or `{ error }` (no token yet, an HTTP status, no answer in 10 s, not a list). Never logged with the token. The
+      Agents part asks once a window, when the catalog is on and its list is first shown; ↻ asks again, and so does
+      turning the catalog on. Until the answer comes the node says "Loading…".
+    - *The tree:* the catalog's row is the node, named "<company>'s skills", with its one switch. On, it opens on its
+      groups (by each skill's `category`; none, "other"), each with its count: those `open` names first, in that order,
+      and open; the rest by name, closed. A group's leaves are its skills, by name: the name, its version, and its
+      description on hover. A click on a leaf does nothing: the catalog is one switch, and fetching a skill into the
+      user's own folder is a separate step *(my call)*. Off, the node has nothing under it. Which groups the user opened
+      or closed is kept for the window *(my call)*. The search box finds leaves by name, description or group, showing
+      each match with its group and the node.
+    - *The company's copied skills* (its file's `skills`) are no longer under a header of the company's name: each is an
+      ordinary row with its switch, `core` beside one on by default, among the user's skills. The header line ("…'s
+      skills · N of M on", All on, All off) is gone: the skills a company copies aren't its catalog *(Sean: "do we need
+      the greyed second line?")*.
 
 - **An email step that the company's sign-ins get — Built (0.5.7)** *(Sean, 2026-11-25: the gateway's sign-in
   window asked for the address; "can we have email entry box in the walk through?", the domain prefilled, and "as a
@@ -2275,6 +2303,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   closes, in any window. An agent uses a hidden value by its handle, fetching it with `aw-secret` in its own command: a
   modal shows him the whole command, and only Allow gives the value to it. While the check is on, a hidden value found
   in later tool output is withheld there.
+- **Secrets in an MCP server's answers: a filter in front of it — Built on mcp-filter, merged locally into main in
+  `88c1c754` and included in 1.1.44** *(Sean, 2026-12-14, after an agent with the check off read a chat's key through
+  the Microsoft 365 MCP server: one that "wraps the ms365 mcp server and does the secret splitting out into files by
+  default"; [note 124](124-secrets-in-mcp-answers.md), approved the same day; built on works4's branch mcp-filter,
+  from local main at `12137309`)*. A small MCP server of Agentic Works' stands in front of the Microsoft 365 one under
+  its name, passes every call through, and hides what note 123's rules find in each answer before the agent's client
+  reads it, whatever the check's switch says. A hidden value gets a handle, held by a window while the agent's session
+  runs, and is used through `aw-secret` as a copy's is. A flag in the company file puts it in front of a server, and
+  with the check on, the check leaves that server's answers to it.
+- **Email: a Gmail beside Outlook — Designed, not yet approved** *(Sean, 2026-12-12: "i want to support adding a
+  personal gmail to works", then, 2026-12-13: "i just want to provide it for people who wishes to use it in works";
+  [note 125](125-gmail.md), works2)*. Anyone who wants it adds their personal Gmail to the Email part, as a second
+  mailbox beside Outlook, with what Outlook has there: the badge, the list, a tab per thread with **Ask**, and the
+  reply box. Each person makes their own Google app in Google's Personal mode, which Email opens filled in and takes
+  the downloaded file from; every Gmail read and reply goes through Google's Gmail MCP server, as Google's new AI terms
+  ask of a tool that runs AI agents.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

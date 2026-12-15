@@ -106,6 +106,22 @@ assert.ok(/data-act="github" data-what="pulls"[^>]*>1 more open PR on GitHub ↗
   .test(R.listHtml({ kind: 'list', pulls: thirty, total: 31, login: 'lee' }, NOW)));
 assert.ok(/data-act="github" data-what="pulls"[^>]*>2 more open PRs on GitHub ↗</
   .test(R.listHtml({ kind: 'list', pulls: thirty, total: 32, login: 'lee' }, NOW)));
+// a list kept from an earlier read (note 106, "The PR list", 2026-12-15): until the new one replaces it, a grey line
+// over it says when it was read, in the machine's own zone, as the Email part says a time: the day too when not today's
+const keptList = (at, pulls = PULLS) => R.listHtml({ kind: 'list', pulls, total: pulls.length, login: 'lee', branch: 'main', kept: { at } }, NOW);
+const today = new Date(NOW);
+const todayAt = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 9, 12).toISOString();
+const keptToday = keptList(todayAt);
+assert.ok(keptToday.includes('<div class="asof">as of 09:12 · checking…</div>'), keptToday.slice(0, 120));
+assert.ok(keptToday.indexOf('class="asof"') < keptToday.indexOf('class="list"'), 'over the list');
+assert.ok(txt(keptToday).includes('Cache the <b>token</b> per account'), 'the list itself as ever');
+assert.ok(txt(keptList(new Date(2026, 9, 31, 17, 5).toISOString())).includes('as of Oct 31, 17:05 · checking…'));
+const keptNone = keptList(todayAt, []);
+assert.ok(txt(keptNone).includes('as of 09:12 · checking…') && txt(keptNone).includes('No open PRs into main.'));
+assert.ok(keptNone.indexOf('class="asof"') < keptNone.indexOf('class="empty"'));
+const keptWhenever = txt(keptList('not a time'));
+assert.ok(keptWhenever.includes('checking…') && !keptWhenever.includes('as of'), keptWhenever.slice(0, 80));
+assert.ok(!list.includes('asof') && !list.includes('checking…'), 'a list just read has no line');
 
 // ---- a PR's page
 const p = pull();

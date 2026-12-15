@@ -7,6 +7,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { isFilterEntry, unwrapEntry } = require('./mcpFiltered');
 
 const HEAD_BYTES = 8192;
 
@@ -98,9 +99,12 @@ function listCompanySkills({ company, home = os.homedir() } = {}) {
     const on = Choices.catalogOn(server.id, Choices.readCatalogs(home));
     const given = Object.prototype.hasOwnProperty.call(((json(path.join(home, '.claude.json')) || {}).mcpServers) || {}, server.id);
     // off with an entry of that name still there: one Agentic Works couldn't take out (not as it would write it)
-    catalog.push({ name: company.name + "'s skill catalog", source: company.name,
+    // the tree's node (note 101): listable when the company file says where its skills are listed (skillList), which
+    // groups to show first and open
+    catalog.push({ name: company.name + "'s skills", source: company.name,
       description: 'Skills found and fetched through ' + server.name + (server.about ? ' (' + server.about + ')' : '') + ' as a task needs them, for Claude',
-      file: '', files: [], catalog: { id: server.id, on, server: server.name, note: on && !given ? 'not connected yet' : !on && given ? 'still in Claude Code' : '' } });
+      file: '', files: [], catalog: { id: server.id, on, server: server.name, note: on && !given ? 'not connected yet' : !on && given ? 'still in Claude Code' : '',
+        listable: !!server.skillList, open: server.skillList ? [...server.skillList.open] : [] } });
   }
   return catalog.concat(((company && company.skills) || []).map((s) => {
     const copy = path.join(home, '.claude', 'skills', s.id), there = fs.existsSync(copy);
@@ -127,9 +131,13 @@ function plugins(home) {
   return out;
 }
 
-/** What an MCP server runs, or where it is: its command and arguments, or its type and address. Never its env or headers. */
+/**
+ * What an MCP server runs, or where it is: its command and arguments, or its type and address. Never its env or headers.
+ * A server with aw-mcp-filter in front of it (note 124) is shown by its own command, then marked.
+ */
 function mcpWhat(c) {
   if (!c || typeof c !== 'object') return '';
+  if (isFilterEntry(c)) return mcpWhat(unwrapEntry(c)) + " (its answers' secrets hidden by Agentic Works)";
   if (c.command) return [c.command, ...(Array.isArray(c.args) ? c.args : [])].map(String).join(' ');
   if (c.url) return (c.type ? c.type + ' ' : '') + c.url;
   return c.type || '';

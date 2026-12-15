@@ -261,8 +261,9 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 - **After the window is reloaded** the tab comes back showing what it showed, read again *(builder's call)*. VS Code
   hands the host only what the page saved. The host takes two things from that, the repo's name and a PR's number,
   each checked to be just that; it reads again and draws, and from then on it acts on what it drew. While the PRs
-  part has not started yet the tab says "reading…"; after a short wait it says that the PRs part is not running,
-  with **Try again**. An answer the tab cannot read counts as the part not running too *(builder's call)*.
+  part has not started yet the tab says "reading…", or on the list shows the list as last read ([The PR
+  list](#list)); after a short wait it says that the PRs part is not running, with **Try again**. An answer the tab
+  cannot read counts as the part not running too *(builder's call)*.
 - **The account** *(builder's call)*. The tab reads with the account whose row it was opened from, and with the
   account a PR is tracked under when it was opened from the PRs panel at the bottom. Opened again with another
   account, the same tab reads what it shows with that one. Opened again with the same account and no PR, it is only
@@ -304,14 +305,40 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   while it is in view; a hidden tab is not read *(Sean, 2026-11-29: a merged PR stayed in the list, read before the
   merge; this replaces "it does not poll")*. "reading…" shows only when the tab moves to
   something else or has drawn nothing yet; a refresh keeps what is drawn until the answer comes *(builder's call)*.
+  On the list, the list as last read stands in the place of "reading…" when there is one (below).
 - **While GitHub works out a PR's merge state,** the tab reads again sooner. GitHub works out whether a PR can merge
   in the background, and says `UNKNOWN` until it has, for a while after the base branch moves, say; the line then
   reads `waiting for GitHub`, with the spinner, and the PRs part marks it `settling`. A list with such a line, or a PR's
   page whose line is one, is read again 10 s later, three times running at most, while the tab is in view; then it is
   read by the minute as above. A reading with no such line counts from nought again, and so does another view; **←
-  PRs** reads such a list again rather than draw it from memory. Of a PR the PRs panel tracks, the page shows the
-  panel's line, so it is that line that counts *(Sean, 2026-11-29: #451 showed a spinner with no check running; the
-  tab had read it just after #504 merged into its base)*.
+  PRs** reads such a list again rather than draw it from memory, and shows it as last read meanwhile (below). Of a PR
+  the PRs panel tracks, the page shows the panel's line, so it is that line that counts *(Sean, 2026-11-29: #451
+  showed a spinner with no check running; the tab had read it just after #504 merged into its base)*.
+- **The list as last read** *(Sean, 2026-12-15: "reading all PRs take a while on the tab … if the page was cached, it
+  will become much faster to show up"; built on works3, merged locally into main in `96d30efe` and included in 1.1.44)*.
+  Where "reading…" would stand on the list, the list as last read shows at once whenever there is one, and is read again
+  straight away. The new list replaces it in place, and a PR merged meanwhile drops out then. Until it does, a grey line
+  over the list says when the list on screen was read: "as of 09:12 · checking…", with the day when that is not today
+  ("as of Dec 14, 17:05 · checking…"), in the machine's own time as the Email part says a time. A reading that fails
+  puts what went wrong in its place, as ever. Only the list gets this; a PR's page is still read each time it opens
+  *(Sean, 2026-12-15, approving the proposal)*, and Commits, Permissions and Search say "reading…" as before *(builder's
+  call)*.
+  - **Which list** *(builder's calls)*. The tab's own, while it is of the branch the tab is on, its titles as GitHub
+    gave them: **← PRs** once the list is over a minute old, or has a "waiting for GitHub" line. Else the one kept on
+    disk for the account, the repo and the branch, which outlives a closed tab and a reload; another account's list is
+    never drawn. A tab whose branch is not settled yet, one just opened or brought back after a reload, shows the list
+    of the branch it will most likely settle on: the branch picked for the repo (note
+    [109](109-repo-branch-and-commits.md)), else the one whose list was kept last; with it, that branch in the row of
+    links and the chooser's branches as they were. A branch can be picked from that chooser before the settling ends.
+    Settled on another branch, the tab reads that branch's list, which replaces the one kept.
+  - **What is kept** *(builder's calls)*. In the Repos part's storage folder, `pull-lists/`: one file per account and
+    repo, named by a hash of the two, the user's alone (`0600` in a `0700` folder) and written whole (`pullLists.js`).
+    It holds the lists of the five branches read last, the latest first; the files of the 200 repos written to last
+    stay. A list is its lines (number, title, author, when it last changed, its address, its state line), how many
+    open PRs there are, when it was read, and the chooser's branches with their counts. The titles have their secrets
+    hidden as note [123](123-secrets-in-copies.md#records) hides them in what the parts keep on disk; the tab's own list
+    in memory has them as the tab drew them. A file that does not check counts as none, and the next list kept
+    replaces it.
 - **No open PRs:** one line, "No open PRs."
 - **When it cannot be read** the list's place holds one plain line and **Try again**:
   - the account has no gh login: "PRs are read with gh. Sign in with `gh auth login` as lee.";
@@ -978,7 +1005,8 @@ calls 27, 29, 30, 32, 33, 34 and 36.
 42. **An answer the tab cannot read** counts as the PRs part not running.
 43. **Opened again** with the same account and no PR, a tab is only shown, not read again.
 44. **"reading…"** shows only when the tab moves to something else or has drawn nothing yet. A refresh, the reading
-    after a reason link's action and a change of account keep what is drawn until the answer comes.
+    after a reason link's action and a change of account keep what is drawn until the answer comes. Since 2026-12-15
+    the list as last read stands in its place on the list when there is one (calls 53 to 56).
 45. **A line of the list is a button** to the keyboard: Enter or Space opens it.
 46. **A name, a number or an account GitHub cannot have** reads "That repo, PR number or account cannot be on
     GitHub."
@@ -992,6 +1020,18 @@ calls 27, 29, 30, 32, 33, 34 and 36.
     its group, so the repo keeps one tab and the account it opened with.
 52. **A click carries what the tab drew:** the reason link's kind and words, or the second link's words. The PRs part
     runs the link only while its row still shows them; otherwise nothing runs, and the page is read again.
+
+Calls 53 to 56 were made on 2026-12-15 for the list as last read, and each is marked where it stands in [The PR
+list](#list).
+
+53. **The list as last read** is the tab's own while it is of the tab's branch, else the one kept on disk for the
+    account, the repo and the branch. Another account's is never drawn.
+54. **A tab whose branch is not settled yet** shows the list of the branch picked for the repo, else of the one whose
+    list was kept last, with the chooser as it was then; a pick from it works before the settling ends.
+55. **What is kept:** `pull-lists/` in the Repos part's storage folder, a file per account and repo, the user's alone;
+    the five branches read last of each, and the 200 repos written to last. The titles' secrets are hidden.
+56. **Only the list** gets it: Commits, Permissions and Search say "reading…" as before, and a PR's page is read each
+    time it opens.
 
 <a id="builder"></a>
 
@@ -1087,6 +1127,16 @@ built. The plan of each stage names its tests; this is what they have to cover.
   - The line click: with the Repos part there it opens the tab, read with the account the PR is tracked under. With
     the part off, its command failing, or no tab shown, it does what it does today, also when the part was switched
     off after the window started.
+  - **The list as last read** (2026-12-15). The store's own tests (`test/pullLists.test.js`): a list kept and read
+    back per account, repo and branch, the five branches and the cap on files, what is refused, a file that does not
+    check (one bad list beside good ones too), the modes, a stale temporary file that does not lend its mode, and a
+    write that fails part way, which leaves the lists kept before as they were. The page's grey line, today's and
+    another day's. The tab's: with nothing kept, "reading…", and the list kept with its titles' secrets hidden; a tab
+    opened again, brought back after a reload, on **← PRs** and on a pick draws the list kept, then the new one; a
+    failure replaces it; another account's is never drawn; the branch picked for the repo or kept last; a pick before
+    the settling ends; a settling that finds no branch; Commits and a PR's page say "reading…", never the list; and
+    the part keeping its lists in its storage folder. The four checks that a mutation check of the merged change
+    found missing were added on 2026-12-15 on works3, merged locally into main in `a2453637` and included in 1.1.44.
 - **Stage 2.** The section for a folder of the window, for a checkout inside one, for a checkout outside it, and
   with search not installed; the switch writes the right folder's own setting; **Build again** runs the index for
   that folder alone.

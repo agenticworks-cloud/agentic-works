@@ -166,15 +166,25 @@ function deferred() {
   return { promise, resolve };
 }
 
-// Connect Your Tools' Tools, faked: its rows never checked until a test says so; each check and sign-in is noted
-function fakeTools() {
+// Connect Your Tools' Tools, faked: its rows never checked until a test says so; each check and sign-in is noted, and
+// what it was made with kept (options). Its window-start pass (moveEntries) is noted apart, in moves, as the parts
+// activated by then; it answers moveErrors, or throws it when it is an Error.
+function fakeTools({ moveErrors = [] } = {}) {
   const made = [];
-  const makeTools = ({ company, onChange }) => {
+  const makeTools = (options) => {
+    const { company, onChange } = options;
     const rows = company.mcpServers.map((s) => ({ id: s.id, name: s.name, about: s.about, kind: s.connect.kind, page: s.connect.page || '', button: '',
       state: 'unknown', reason: '', prompt: null, conflict: false, signedIn: false, action: '', notYet: false, checkedAt: null }));
     const find = (id) => rows.find((r) => r.id === id);
     const t = {
+      options,
       calls: [],
+      moves: [],
+      moveEntries: () => {
+        t.moves.push(fake.calls.filter(([what]) => what === 'activate').map(([, id]) => id).sort());
+        if (moveErrors instanceof Error) throw moveErrors;
+        return moveErrors.slice();
+      },
       rows: () => rows.map((r) => ({ ...r })),
       allConnected: () => rows.length > 0 && rows.every((r) => r.state === 'connected'),
       rowForTokenFile: (file) => {
@@ -225,7 +235,8 @@ function livePage(panel) {
 // Agentic Works activated with a company file (ACME, or none), its first start and Get started done (so neither opens
 // anything), the parts' answers, Tools, gh and the clock faked; the page not opened yet. open(...a) runs Agentic Works:
 // Connections, and a page made by it sends its ready; stateOf(), once settled, the last state the page was sent.
-async function pageSetup({ company = ACME, config = {} } = {}) {
+// moveErrors: what the fake Tools' window-start pass answers (fakeTools).
+async function pageSetup({ company = ACME, config = {}, moveErrors } = {}) {
   const env = setup(config);
   if (company) {
     const file = path.join(env.root, 'company.json');
@@ -234,7 +245,7 @@ async function pageSetup({ company = ACME, config = {} } = {}) {
   }
   env.base.globalState = memento({ 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': Object.fromEntries(STEP_IDS.map((id) => [id, true])) });
   const time = fakeTime();
-  const fakes = fakeTools();
+  const fakes = fakeTools({ moveErrors });
   const gh = fakeSpawn();
   const agenticWorks = await env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: gh.spawn, now: () => time.now, timers: time });
   await agenticWorks.ready;
@@ -328,6 +339,50 @@ test('opening asks every running part, plainly, and checks the tools never check
   await s.time.advance(10 * MIN);
   assert.strictEqual(s.parts.asks.length, 4, 'and asked nothing more by itself');
   await s.extension.deactivate();
+});
+
+test("Connect your tools is given aw-mcp-filter's shim in Agentic Works' global storage, where the Agents part writes it", async () => {
+  const s = await pageSetup();
+  const t = s.agenticWorks.toolsNow();
+  const want = process.platform === 'win32' ? null : path.join(s.base.globalStorageUri.fsPath, 'aw-mcp-filter');
+  assert.deepStrictEqual([t.options.filterShim, t.options.company.name], [want, 'Acme']);
+  await s.extension.deactivate();
+});
+
+test('at each window start, once the parts have started, Connect your tools moves the entries it wrote: once, with no check', async () => {
+  const s = await pageSetup({ moveErrors: ['acmeDocs: the settings are not a JSON object; it was left alone'] });
+  await s.agenticWorks.toolsMoved;
+  const t = s.tools();
+  assert.deepStrictEqual([s.fakes.made.length, t.moves, t.calls], [1, [['agents', 'jira', 'pullRequests', 'repos', 'teams']], []],
+    'once, after every part started, and nothing checked');
+  assert.ok(s.ui.out.includes('Connect your tools: acmeDocs: the settings are not a JSON object; it was left alone'), s.ui.out.join('\n'));
+  await s.extension.deactivate();
+  // a pass that throws: logged, and nothing else stops
+  const f = await pageSetup({ moveErrors: new Error('the pass broke') });
+  await f.agenticWorks.toolsMoved;
+  assert.ok(f.ui.out.some((l) => l.startsWith('Connect your tools could not move its entries: Error: the pass broke')), f.ui.out.join('\n'));
+  await f.extension.deactivate();
+  // no company file, or one with no servers: no Tools made, and no pass
+  for (const company of [null, { ...ACME, mcpServers: [] }]) {
+    const n = await pageSetup({ company });
+    await n.agenticWorks.toolsMoved;
+    assert.strictEqual(n.fakes.made.length, 0, company ? 'no servers' : 'no company file');
+    await n.extension.deactivate();
+  }
+});
+
+test('the window closing before its parts have started: no pass', async () => {
+  const env = setup();
+  const file = path.join(env.root, 'company.json');
+  fs.writeFileSync(file, JSON.stringify(ACME));
+  process.env.AGENTIC_WORKS_COMPANY_FILE = file;
+  env.base.globalState = memento({ 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': Object.fromEntries(STEP_IDS.map((id) => [id, true])) });
+  const time = fakeTime();
+  const fakes = fakeTools();
+  const agenticWorks = env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: fakeSpawn().spawn, now: () => time.now, timers: time });
+  await env.extension.deactivate();
+  await agenticWorks.toolsMoved;
+  assert.deepStrictEqual(fakes.made.length, 0);
 });
 
 test('coming to the front asks again; Check all asks fresh, and checks the tools', async () => {

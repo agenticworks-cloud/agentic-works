@@ -16,7 +16,7 @@ const LINES = {
   tooLong: "aw-secret: the agent's command is too long to show (over 2,000 characters); use the value in a shorter command",
   notNamed: (h) => `aw-secret: the agent's command does not name ${h}; fetch it in the command itself`,
   noWindow: 'aw-secret: no VS Code window is running',
-  noTab: (h) => `aw-secret: no open tab holds ${h}; open the chat (or email, ticket, page, PR) in VS Code`,
+  noTab: (h) => `aw-secret: no window holds ${h}; open the chat (or email, ticket, page, PR) in VS Code, or read it again through the tool that showed it`,
   no: 'aw-secret: the user said no',
   time: 'aw-secret: no answer within 90 s',
 };

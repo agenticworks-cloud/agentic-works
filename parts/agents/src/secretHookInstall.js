@@ -1,6 +1,6 @@
 'use strict';
 // Installs the tool-output secret check's program and its Claude Code entries, and removes them (note 112).
-// The program is four files copied to ~/.local/share/perch/secret-check/; the entries are command hooks in Claude
+// The program is five files copied to ~/.local/share/perch/secret-check/; the entries are command hooks in Claude
 // Code's settings.json; check.json and folders/ hold the settings the program reads on every tool call.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -9,7 +9,7 @@ const path = require('path');
 const { readSettings, writeJson, shq } = require('./terminalClaude');
 const { ASK_MATCHER } = require('./toolSecrets');
 
-const FILES = ['secretCheck.js', 'toolSecrets.js', 'secretWindows.js', 'secretHook.js'];   // copied in this order: each after what it needs
+const FILES = ['secretCheck.js', 'toolSecrets.js', 'secretWindows.js', 'mcpFiltered.js', 'secretHook.js'];   // copied in this order: each after what it needs
 const EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'];
 const OWN = '/perch/secret-check/secretHook.js';
 
@@ -47,7 +47,7 @@ function writeBeside(target, data, mode) {
   } catch (e) { try { fs.unlinkSync(tmp); } catch (_) { /* never made */ } throw e; }
 }
 
-/** Copy the program's three files from srcDir into dir, the program last; a file that is the same already is left. */
+/** Copy the program's files (FILES) from srcDir into dir, the program last; a file that is the same already is left. */
 function installProgram({ dir, srcDir }) {
   fs.mkdirSync(dir, { recursive: true });
   for (const f of FILES) {

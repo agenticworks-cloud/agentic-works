@@ -15,6 +15,8 @@ const ext = require('../src/extension');
 
 const tick = () => new Promise((r) => setImmediate(r));
 const settle = async () => { for (let i = 0; i < 12; i++) await tick(); };
+// settle, and the timers due by then too (a close of waiting tabs runs a tick after its open)
+const settleTimers = async () => { await settle(); await new Promise((r) => setTimeout(r, 20)); await settle(); };
 
 const MEDIA = vscode.Uri.file(path.join(__dirname, '..'));
 const T0 = new Date(2026, 11, 5, 14, 0).getTime();
@@ -117,6 +119,119 @@ test('a tab opened again from the saved list (preserveFocus) does not close the 
   const t2 = w.threads.open('conv-2', { preserveFocus: true });
   assert.ok(!t1.panel.disposed, 'restore does not sweep open tabs');
   assert.ok(!t2.panel.disposed);
+});
+
+// after a reload VS Code brings an Email tab back with no page until it is shown (note 117, "The thread tab")
+test('opening a thread also closes an Email tab VS Code brought back but has not shown, and forgets it', async () => {
+  ui.resetTabs();
+  const w = make();
+  w.saved.opened('conv-3', { conversationId: 'conv-3' }, 'Email');
+  const waiting = ui.openTab({ label: 'Email', viewType: 'pigeon.thread' });
+  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  w.threads.open('conv-1'); await settle();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [other], 'the waiting Email tab is closed; no other tab is');
+  assert.ok(!w.saved.entries().some((e) => e.id === 'conv-3'), 'and does not come back');
+  assert.ok(!w.threads.tabs.get('conv-1').panel.disposed, 'the thread opened stays');
+  assert.ok(waiting);
+  ui.resetTabs();
+});
+
+/** A tab whose page reported a draft, then, as after a reload, its entry with no page; and its waiting Email tab. */
+function draftWaiting(w, id = 'conv-3') {
+  const t = w.threads.open(id); t.panel.webview._receive({ type: 'dirty', on: true });
+  w.threads.tabs.delete(id);
+  return ui.openTab({ label: 'Email', viewType: 'pigeon.thread' });
+}
+
+test('a waiting Email tab whose draft was kept keeps the waiting tabs', async () => {
+  await settleTimers();   // an earlier test's close, due a tick after its open, runs out first
+  ui.resetTabs();
+  const w = make();
+  // its page reported a draft before the reload: kept with its entry
+  const t3 = w.threads.open('conv-3'); t3.panel.webview._receive({ type: 'dirty', on: true });
+  assert.strictEqual(w.saved.entries().find((e) => e.id === 'conv-3').dirty, true, 'the draft is kept with the entry');
+  t3.panel.webview._receive({ type: 'dirty', on: false });
+  assert.strictEqual(w.saved.entries().find((e) => e.id === 'conv-3').dirty, false);
+  t3.panel.webview._receive({ type: 'dirty', on: true });
+  w.threads.tabs.delete('conv-3');   // as after a reload: the entry, no page
+  const waiting = ui.openTab({ label: 'Email', viewType: 'pigeon.thread' });
+  w.threads.open('conv-1'); await settleTimers();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting], 'it may hold a draft: kept');
+  await settleTimers();
+  ui.resetTabs();
+});
+
+test('an open tab with a draft keeps the waiting tabs: which is which cannot be told', async () => {
+  await settleTimers();   // an earlier test's close, due a tick after its open, runs out first
+  ui.resetTabs();
+  const w = make();
+  // conv-1 opened alone, and its own close of waiting tabs has run: none is pending when conv-2 opens
+  const t1 = w.threads.open('conv-1'); await settleTimers();
+  t1.panel.webview._receive({ type: 'dirty', on: true });
+  const waiting = ui.openTab({ label: 'Email', viewType: 'pigeon.thread' });
+  w.threads.open('conv-2'); await settleTimers();
+  assert.ok(!t1.panel.disposed, 'the tab with the draft stays');
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting], 'and so do the waiting tabs, after the tick their close would run on');
+  await settleTimers();
+  ui.resetTabs();
+});
+
+test("a tab's draft flag is written where a reload reads it", async () => {
+  await settleTimers();   // an earlier test's close, due a tick after its open, runs out first
+  ui.resetTabs();
+  const w = make();
+  const t = w.threads.open('conv-1'); t.panel.webview._receive({ type: 'dirty', on: true });
+  // as after a reload: the saved list read afresh from the same workspaceState
+  const after = createSavedTabs({ state: w.state, key: 'pigeon.openTabs.v1', viewType: 'pigeon.thread', graceMs: 1 });
+  assert.strictEqual(after.entries().find((e) => e.id === 'conv-1').dirty, true);
+  t.panel.webview._receive({ type: 'dirty', on: false });
+  const again = createSavedTabs({ state: w.state, key: 'pigeon.openTabs.v1', viewType: 'pigeon.thread', graceMs: 1 });
+  assert.strictEqual(again.entries().find((e) => e.id === 'conv-1').dirty, false, 'and its clearing too');
+  await settleTimers();
+  ui.resetTabs();
+});
+
+test('waiting tabs a draft kept stay kept, with their entries, when another thread opens after', async () => {
+  await settleTimers();   // an earlier test's close, due a tick after its open, runs out first
+  ui.resetTabs();
+  const w = make();
+  const waiting = draftWaiting(w);
+  w.threads.open('conv-1'); await settleTimers();
+  assert.ok(w.saved.entries().some((e) => e.id === 'conv-3'), 'the entry that may hold the draft is kept');
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting], 'kept at the first open');
+  w.threads.open('conv-2'); await settleTimers();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting], 'still kept at the next open');
+  assert.ok(w.saved.entries().some((e) => e.id === 'conv-3'));
+  await settleTimers();
+  ui.resetTabs();
+});
+
+test('the new thread tab in front is never closed; a waiting Email tab in front of another group is', async () => {
+  await settleTimers();   // an earlier test's close, due a tick after its open, runs out first
+  ui.resetTabs();
+  ui.panelTabs = true;
+  // the stub's switches and second group go back even when an assertion fails, so one failure stays one
+  try {
+    const g1 = vscode.window.tabGroups.all[0];
+    const g2 = ui.addGroup(2);
+    ui.panelColumn = 2;   // the thread opens in the second group, while the first is still the active group
+    const w = make();
+    const inFront2 = ui.openTab({ label: 'Email', viewType: 'pigeon.thread', group: g2, isActive: true });
+    const inFront1 = ui.openTab({ label: 'Email', viewType: 'pigeon.thread', group: g1, isActive: true });
+    const other = ui.openTab({ label: 'Settings', viewType: 'another.view', group: g1 });
+    const t = w.threads.open('conv-1'); await settleTimers();
+    assert.ok(!t.panel.disposed, 'the new thread tab stays');
+    assert.deepStrictEqual(g2.tabs, [t.panel.tab], "the new tab is its group's only tab: the waiting one that was in front there is closed");
+    assert.deepStrictEqual(g1.tabs, [other], "the waiting tab in front of the other group is closed; another extension's isn't");
+    assert.ok(inFront1 && inFront2);
+    // opened again: shown, and still not closed
+    w.threads.open('conv-1'); await settleTimers();
+    assert.ok(!t.panel.disposed);
+    assert.deepStrictEqual(g2.tabs, [t.panel.tab]);
+  } finally {
+    await settleTimers();
+    ui.resetTabs();
+  }
 });
 
 test('the page gets the thread: names, times, text as segments, attachments, and which messages are his own', async () => {

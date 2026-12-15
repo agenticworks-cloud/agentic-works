@@ -77,7 +77,8 @@ function storageDir() {
 }
 let fakeQueued = 0, fakeSkill = 0;
 class FakeAgent {
-  constructor(o) { this.o = o; this.emit = o.emit; this.claude = !!o.askPermission; this.lastAnswer = ''; this.sent = []; this.waitingIds = []; this.disposed = false; this.interrupted = 0; this.modes = []; this.efforts = []; this.models = []; this.running = false; this.held = null; this.waiting = []; this.now = o.model ? 'claude-' + o.model + '-resolved' : knobs.startsOn || 'claude-opus-resolved'; created.push(this);
+  // its options as `o`, and as `opts` too, where the real agents keep them and the host reads them (the tab's launch env)
+  constructor(o) { this.o = o; this.opts = o; this.emit = o.emit; this.claude = !!o.askPermission; this.lastAnswer = ''; this.sent = []; this.waitingIds = []; this.disposed = false; this.interrupted = 0; this.modes = []; this.efforts = []; this.models = []; this.running = false; this.held = null; this.waiting = []; this.now = o.model ? 'claude-' + o.model + '-resolved' : knobs.startsOn || 'claude-opus-resolved'; created.push(this);
     // knobs.failStart: the next agent made does not start (its program exits at once), with these words
     if (knobs.failStart) { const why = knobs.failStart; knobs.failStart = null; this.ended = true; setImmediate(() => { this.emit({ kind: 'error', text: why }); this.emit({ kind: 'busy', busy: false }); }); } }
   mcpStatus() { return Promise.resolve(knobs.mcpStatus || []); }

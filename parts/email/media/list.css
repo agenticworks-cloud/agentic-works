@@ -8,8 +8,14 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .quicklink { display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; cursor: pointer; }
 .quicklink:hover, .row:hover { background: var(--vscode-list-hoverBackground); }
 .quicklink.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-.quicklink.disabled { opacity: 0.5; cursor: default; }
-.quicklink.disabled:hover { background: none; }
+/* Needs you: a section above the quick links, folded or open by a click on its line (Sean, 2026-12-15) */
+.needs { border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.needs-head { display: flex; align-items: baseline; gap: 6px; padding: 4px 12px 4px 6px; cursor: pointer; font-weight: 600; }
+.needs-head:hover { background: var(--vscode-list-hoverBackground); }
+.needs-head:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.needs-head .ql-line { font-weight: normal; }
+.needs .tw { flex: none; width: 12px; font-size: 10px; color: var(--vscode-descriptionForeground); text-align: center; }
+.needs.folded .needs-note, .needs.folded .needs-list { display: none; }
 .ql-name { flex: 1; }
 .ql-line { font-size: 11px; color: var(--vscode-descriptionForeground); }
 .quicklink.selected .ql-line { color: inherit; }
@@ -19,8 +25,13 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .tabs { display: flex; gap: 12px; padding: 4px 12px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 .tab { padding: 2px 0; color: var(--vscode-descriptionForeground); border-bottom: 2px solid transparent; }
 .tab.selected { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
-.searchbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; }
-.search-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* the search box, under the title bar's 🔍 (Sean, 2026-12-15), drawn as the Teams sidebar's filter box is */
+.searchbox { display: flex; align-items: center; margin: 6px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
+.searchbox:focus-within { border-color: var(--vscode-focusBorder); }
+.search-input { flex: 1; min-width: 0; padding: 3px 6px; font: inherit; color: inherit; background: none; border: 0; outline: none; }
+.search-input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.close-search { flex: none; padding: 0 6px; color: var(--vscode-descriptionForeground); }
+.close-search:hover, .close-search:focus-visible { color: var(--vscode-foreground); }
 .note { padding: 8px 12px; color: var(--vscode-descriptionForeground); }
 /* a place whose first read hasn't come back: its line pulses gently, as Jira's Loading… does (Sean, 2026-12-14) */
 .note.loading { animation: pulse 1.2s ease-in-out infinite; }
@@ -43,7 +54,3 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 @media (hover: none) { .row .clear { visibility: visible; } }
 .foot { padding: 6px 12px; }
 .more { color: var(--vscode-textLink-foreground); }
-/* the move off an emptied Needs you: the Inbox list fades in once so he notices the switch (Sean, 2026-12-11) */
-.list.flash-move { animation: list-move-in 0.35s ease-out; }
-@keyframes list-move-in { from { opacity: 0.35; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .list.flash-move { animation: none; } }

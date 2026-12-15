@@ -3,7 +3,7 @@
 // a run that stops before it prints 'agentCommand tests passed' fails
 process.exitCode = 1;
 const assert = require('assert');
-const { readProc, isAgentProcess, isClaudeCode, readAgentShell, findAgentCommand, commandText, namesHandle, MAX_COMMAND } = require('../src/agentCommand');
+const { readProc, readStarts, isAgentProcess, isClaudeCode, readAgentShell, findAgentCommand, commandText, namesHandle, MAX_COMMAND } = require('../src/agentCommand');
 
 const q = (s) => s.split("'").join(`'"'"'`);
 const wrap = (cmd) => ['/bin/bash', '-c', "source /tmp/snap.sh && { 'eval' 'case x in esac' 2>/dev/null || :; } && eval '" + q(cmd) + "' < /dev/null && pwd -P >| /tmp/claude-4e9f-cwd"];
@@ -118,6 +118,31 @@ assert.deepStrictEqual(readProc(9, { platform: 'darwin', execFileSync: ps }),
 assert.strictEqual(readProc(9, { platform: 'darwin', execFileSync: () => { throw new Error('gone'); } }), null);
 assert.strictEqual(readProc(9, { platform: 'win32' }), null);
 if (process.platform === 'linux') { const p = readProc(process.pid); assert.ok(p.ppid > 0 && p.pgid > 0 && p.start && p.argv.length); }
+
+// readStarts: the start of each pid that runs, as readProc gives it. On Linux, each one's /proc; on macOS, one ps for
+// them all, whose rows a pid that has gone leaves out (ps then exits 1, and its output is read all the same)
+assert.deepStrictEqual(readStarts([7, 8, 7], { platform: 'linux', fs: fsFake }), new Map([[7, '12345']]));
+const psCalls = [];
+const psMany = (file, args, o) => {
+  psCalls.push([file, ...args]);
+  assert.strictEqual(o.timeout, 2000);
+  return '    9 Sat Dec 13 10:00:00 2026\n   12 Mon Dec  1 09:05:00 2026\n';
+};
+assert.deepStrictEqual(readStarts([9, 12, 9], { platform: 'darwin', execFileSync: psMany }),
+  new Map([[9, 'Sat Dec 13 10:00:00 2026'], [12, 'Mon Dec  1 09:05:00 2026']]));
+assert.deepStrictEqual(psCalls, [['ps', '-o', 'pid=,lstart=', '-p', '9,12']], 'one ps for all');
+const psBoth = (file, args, o) => (args[1] === 'pid=,lstart=' ? '    9 Sat Dec 13 10:00:00 2026\n' : ps(file, args, o));
+assert.strictEqual(readStarts([9], { platform: 'darwin', execFileSync: psBoth }).get(9), readProc(9, { platform: 'darwin', execFileSync: psBoth }).start, 'as readProc gives it');
+const someGone = () => { const e = new Error('exit 1'); e.stdout = '   12 Mon Dec  1 09:05:00 2026\n'; throw e; };
+assert.deepStrictEqual(readStarts([9, 12], { platform: 'darwin', execFileSync: someGone }), new Map([[12, 'Mon Dec  1 09:05:00 2026']]));
+assert.deepStrictEqual(readStarts([9], { platform: 'darwin', execFileSync: () => { throw new Error('gone'); } }), new Map());
+assert.deepStrictEqual(readStarts([9], { platform: 'darwin', execFileSync: () => '   99 Sat Dec 13 10:00:00 2026\n' }), new Map(), 'a row for no pid asked');
+psCalls.length = 0;
+assert.deepStrictEqual(readStarts([], { platform: 'darwin', execFileSync: psMany }), new Map());
+assert.deepStrictEqual(readStarts([0, -1, 1.5, '7'], { platform: 'darwin', execFileSync: psMany }), new Map());
+assert.deepStrictEqual(psCalls, [], 'no pid: no ps');
+assert.deepStrictEqual(readStarts([9], { platform: 'win32' }), new Map());
+if (process.platform === 'linux') assert.strictEqual(readStarts([process.pid]).get(process.pid), readProc(process.pid).start);
 
 process.exitCode = 0;
 console.log('agentCommand tests passed');

@@ -57,6 +57,7 @@ const Handoff = require('./handoff');
 const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for the list that takes Not a secret back (note 110)
 const { startSecretValues, askText: secretAskText } = require('./secretServer');   // the values the copies hid, and their ask (note 123)
+const { filteredServer } = require('./mcpFiltered');   // a server with aw-mcp-filter in front: its answers are the filter's (note 124)
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
@@ -6278,10 +6279,20 @@ class PerchView {
     }
     return ok;
   }
-  /** What the program that checks tool output needs for a tab: its folder's values, as the page's check has them. */
+  /**
+   * What the program that checks tool output needs for a tab: its folder's values, as the page's check has them, and
+   * whether the config files let a server's answers be aw-mcp-filter's (note 124; the tab's hooks also ask the windows
+   * for a live filter of the session), as the tab's own Claude Code reads its config: in the folder the tab works in,
+   * with the environment it runs with. That is this process's, with the tab's launch env over it, as ClaudeAgent reads
+   * CLAUDE_CONFIG_DIR: a profile's folder of its own may hold a server unfiltered that the window's config has
+   * filtered. With no process yet, this process's. The managed settings are the system's (PERCH_CLAUDE_MANAGED_DIR in
+   * the tests).
+   */
   toolCheckConfig(s) {
     const { enabled, ignore, commands, allowed } = this.secretConfig(this.sessionFolder(s));
-    return { enabled, ignore, commands, allowed };
+    const filtered = (server) => filteredServer(server, { cwd: s.workdir(), env: Object.assign({}, process.env, (s.agent && s.agent.opts && s.agent.opts.env) || {}),
+      managedDir: process.env.PERCH_CLAUDE_MANAGED_DIR || undefined });
+    return { enabled, ignore, commands, allowed, filtered };
   }
   /**
    * The ask (note 123): an agent's command asks for values the copies kept from the agent. A modal names each value and
@@ -6745,7 +6756,7 @@ class PerchView {
         return;
       case 'openExternal': { const u = String(msg.url || ''); if (/^https:\/\/(chatgpt\.com|platform\.openai\.com|claude\.ai|console\.anthropic\.com)\//.test(u)) vscode.env.openExternal(vscode.Uri.parse(u)); return; }   // the vendors' own pages, nothing else
       case 'history': this.pickSession(); return;
-      case 'pastRefresh': this.sendPast(); return;
+      case 'pastRefresh': this.catalogSkills = undefined; this.catalogGen = (this.catalogGen || 0) + 1; this.sendPast(); return;   // ↻: the catalog's list asked for again too
       case 'skillChoice': this.chooseSkills(msg.ids, msg.on); return;
       case 'catalogChoice': this.chooseCatalog(msg.id, msg.on); return;
       case 'openSettings': Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.openSettings')).catch(() => { /* Perch on its own: no Agentic Works to answer */ }); return;
@@ -7177,6 +7188,13 @@ class PerchView {
     // the company's skills first, each with its switch (listCompanySkills); a copy of one in ~/.claude/skills isn't listed
     // again as the user's own
     const co = this.company(), coSkills = co.ok ? list(() => E.listCompanySkills({ company: co.company })) : [];
+    // the catalog's node carries its skills (note 101), fetched by Agentic Works once a window while it is on
+    for (const x of coSkills) {
+      if (!x.catalog) continue;
+      if (!x.catalog.listable || !x.catalog.on) { x.catalog.list = null; continue; }
+      if (this.catalogSkills === undefined) this.fetchCatalogSkills();
+      x.catalog.list = this.catalogSkills;
+    }
     const coIds = new Set(coSkills.map((x) => x.name));
     const skills = coSkills.concat(list(E.listSkills).filter((x) => !(x.source === 'yours' && coIds.has(x.name))));
     const mcp = list(E.listMcp), agents = list(E.listAgents), commands = list(E.listCommands);
@@ -7190,6 +7208,23 @@ class PerchView {
     }
     const tab = this.context.globalState.get(EXPLORER_TAB_KEY) || 'sessions';
     this.sidebar.view.webview.postMessage({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, failed: res.failed || [] });
+  }
+
+  /**
+   * The skill catalog's skills, for its node in the Skills tab (note 101): asked of Agentic Works, which holds the token
+   * (agenticWorks.skillCatalogList); `{ loading: true }` until it answers, then `{ skills }` or `{ error }`, and the
+   * lists are sent again. Kept for the window; forgotten by ↻ and by the catalog's switch, so the next read asks again.
+   */
+  fetchCatalogSkills() {
+    const gen = this.catalogGen = (this.catalogGen || 0) + 1;
+    this.catalogSkills = { loading: true };
+    const done = (list) => { if (gen !== this.catalogGen) return; this.catalogSkills = list; this.sendPast(); };
+    Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.skillCatalogList')).then((a) => {
+      done(a && Array.isArray(a.skills) ? { skills: a.skills } : { error: a && typeof a.error === 'string' && a.error ? a.error : 'no list was given' });
+    }, (e) => {
+      const said = String((e && e.message) || e);
+      done({ error: /not found/.test(said) ? 'Agentic Works isn\'t running to fetch the list' : said });
+    });
   }
 
   /**
@@ -7220,6 +7255,7 @@ class PerchView {
     try { require('./skillChoices').chooseCatalog(require('os').homedir(), id, on); }
     catch (err) { vscode.window.showErrorMessage('Perch: the skill catalog could not be changed: ' + String((err && err.message) || err)); return; }
     try { await vscode.commands.executeCommand('agenticWorks.applySkillCatalog'); } catch (_) { /* no Agentic Works: applied at its next start */ }
+    this.catalogSkills = undefined; this.catalogGen = (this.catalogGen || 0) + 1;   // turned on again, its list is asked for again
     this.sendPast();
   }
 
@@ -7563,6 +7599,9 @@ function activate(context) {
     });
     values.ready.catch((e) => perch.trace(`secret values: ${(e && e.message) || e}`));
     secretValues = values;
+    // terminals get the window's pid too, for aw-mcp-filter (note 124): not kept across restarts, as a pid goes stale
+    const envs = context.environmentVariableCollection;
+    if (process.platform !== 'win32' && envs) { envs.persistent = false; envs.replace('AW_SECRET_WINDOW', String(process.pid)); }
     context.subscriptions.push({ dispose: () => values.dispose() });
     context.subscriptions.push(context.services.offer('secretValues', values.service));
   }

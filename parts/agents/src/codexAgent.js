@@ -115,6 +115,7 @@ class CodexAgent {
    * as --config overrides (src/codexBedrock.js). */
   _client() {
     const o = { env: codexEnv() };
+    o.env.AW_SECRET_WINDOW = String(process.pid);   // the window this tab belongs to, for aw-mcp-filter (note 124)
     // the tab's own topic rule file (skills/agentic-works-topic); one the window was started with is another tab's
     delete o.env.AGENTIC_WORKS_TOPIC_RULE;
     if (this.opts.topicRule) o.env.AGENTIC_WORKS_TOPIC_RULE = this.opts.topicRule;

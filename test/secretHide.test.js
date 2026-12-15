@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { hideText, hideCopy, notice, withNotice, holderFor } = require('../parts/teams/src/secretHide');
+const { hideText, hideCopy, hideTexts, notice, withNotice, holderFor } = require('../parts/teams/src/secretHide');
 const { findSecrets, sha256Hex } = require('../parts/agents/src/secretCheck');
 
 const j = (...p) => p.join('');
@@ -236,5 +236,61 @@ test('a service with no shim (no global storage): the short placeholder and the 
 test('the copies are byte for byte the same', () => {
   const read = (p, f) => fs.readFileSync(path.join(__dirname, '..', 'parts', p, 'src', f));
   for (const p of ['teams', 'email', 'jira', 'repos', 'pull-requests']) assert.ok(read('agents', 'secretCheck.js').equals(read(p, 'secretCheck.js')), p + ' secretCheck.js');
-  for (const p of ['email', 'jira', 'repos', 'pull-requests']) assert.ok(read('teams', 'secretHide.js').equals(read(p, 'secretHide.js')), p + ' secretHide.js');
+  for (const p of ['email', 'jira', 'repos', 'pull-requests', 'agents']) assert.ok(read('teams', 'secretHide.js').equals(read(p, 'secretHide.js')), p + ' secretHide.js');
+});
+
+const S2 = [...S].reverse().join('');
+const S3 = S.slice(20) + S.slice(0, 20);
+const S4 = S.slice(10) + S.slice(0, 10);
+
+test('hideTexts: the answer is one unit', () => {
+  const r = hideTexts(['key ' + K, 'and ' + S]);
+  assert.deepStrictEqual(r.texts, ['key ' + PH('AWS access key'), 'and ' + PH(RANDOM)]);
+  assert.deepStrictEqual(r.held.map((x) => x.value), [K, S]);
+});
+
+test('hideTexts: no named find, no random one hidden', () => {
+  assert.deepStrictEqual(hideTexts(['and ' + S]), { texts: ['and ' + S], held: [] });
+});
+
+test('hideTexts: ids stay, with keepIds', () => {
+  const texts = ['key ' + K, '| id: ' + S, '"driveId": "' + S2 + '"', 'item_id=' + S3, 'key_id: ' + S4];
+  const r = hideTexts(texts, { keepIds: true });
+  assert.deepStrictEqual(r.texts.slice(1, 4), texts.slice(1, 4));
+  assert.strictEqual(r.texts[4], 'key_id: ' + PH(RANDOM));
+  assert.strictEqual(hideTexts(texts).texts[1], '| id: ' + PH(RANDOM));
+  assert.strictEqual(hideTexts(['| id: ' + K], { keepIds: true }).texts[0], '| id: ' + PH('AWS access key'));
+});
+
+test("hideTexts: a field's own value", () => {
+  const r = hideTexts(['key ' + K, S, S2], { keepIds: true, fields: [null, 'id', 'secretId'] });
+  assert.deepStrictEqual(r.texts, ['key ' + PH('AWS access key'), S, PH(RANDOM)]);
+});
+
+test('hideTexts: known values, and every other whole occurrence', () => {
+  const known = [{ value: S2, rule: RANDOM, handle: 'abcdef' }];
+  const r = hideTexts(['key ' + K, 'again ' + K, 'see ' + S2], { known });
+  assert.strictEqual(r.texts[1], 'again ' + PH('AWS access key'));
+  assert.strictEqual(r.texts[2], 'see ' + PHH(RANDOM, 'abcdef'));
+  // not whole: a letter before it makes one longer run, which no rule hides on its own here
+  assert.deepStrictEqual(hideTexts(['x' + S2], { known }), { texts: ['x' + S2], held: [] });
+  assert.deepStrictEqual(r.held.map((x) => [x.value, x.handle]), [[K, null], [S2, 'abcdef']]);
+});
+
+test('hideTexts: an emoji before the key', () => {
+  assert.strictEqual(hideTexts(['\u{1F511} ' + K]).texts[0], '\u{1F511} ' + PH('AWS access key'));
+});
+
+test('hideTexts: a placeholder read back stays', () => {
+  // a held value that is a word of the placeholder (`handle`, `abcdef`) is not hidden inside it
+  const back = 'was ' + PHH('AWS access key', 'abcdef');
+  const known = [{ value: 'abcdef', rule: RANDOM, handle: 'zzzzzz' }, { value: 'handle', rule: RANDOM, handle: 'yyyyyy' }];
+  const r = hideTexts(['key ' + K, back, 'and abcdef'], { known });
+  assert.strictEqual(r.texts[1], back);
+  assert.strictEqual(r.texts[2], 'and ' + PHH(RANDOM, 'zzzzzz'));
+});
+
+test('hideTexts: handles and exceptions', () => {
+  const r = hideTexts(['key ' + K, 'and ' + S], { handleOf: (v) => (v === K ? 'kkkkkk' : 'ssssss'), exceptions: { allowed: [sha256Hex(S)] } });
+  assert.deepStrictEqual(r.texts, ['key ' + PHH('AWS access key', 'kkkkkk'), 'and ' + S]);
 });

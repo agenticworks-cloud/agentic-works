@@ -88,7 +88,7 @@ async function run(args, { readProc, dir, waitMs } = {}) {
 
     const server = await startSecretServer({ dir, held, ask, readProc: (pid) => procs(pid), pid: 4242, waitMs: 50 });
     servers.push(server);
-    const noTab = 'aw-secret: no open tab holds ' + H + '; open the chat (or email, ticket, page, PR) in VS Code\n';
+    const noTab = 'aw-secret: no window holds ' + H + '; open the chat (or email, ticket, page, PR) in VS Code, or read it again through the tool that showed it\n';
     assert.deepStrictEqual(await run([H], { readProc: procs, dir }), { code: 1, out: '', err: noTab, kills: [[30, 'SIGTERM']] });
     assert.strictEqual(asks, 0);
 

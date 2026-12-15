@@ -16,6 +16,13 @@
 // A server with `install` (company.js) whose program isn't there yet is first downloaded, when Connect is pressed (never
 // by a check): gh release download, the asset for this platform, argv with no shell, to a temporary file that is then
 // moved to `to`, mode 0755. gh not signed in: the row says so, with `action: 'githubSignIn'` for the page's button.
+// A server the company file flags (secretFilter) is registered with aw-mcp-filter in front of it (note 124) when this
+// window has the filter's shim (`filterShim`); its sign-in and check still run the server itself. With the shim's file
+// not there (the Agents part off), the entry is written all the same, and the row is left notConnected, saying why
+// (FILTER_OFF): Claude Code can't start the server until the Agents part writes the shim. The filter's entry counts as
+// the server's own it wraps (claudeMcp.js), so what Agentic Works wrote before, in either form, moves to the form due
+// now: when the row passes a check, and at each window start (moveEntries). That pass is a registration, not a check:
+// it runs, fetches and spawns nothing, changes no row, and adds no entry.
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -26,6 +33,17 @@ const { readCatalogs, catalogOn } = require('./skillChoices');
 
 const TOKEN_DIR = '~/.config/agentic-works/tokens';
 const CHECK_MS = 30000;
+const LIST_MS = 10000;   // the skill catalog's list (catalogList)
+/** Whether version `a` is newer than `b`, by their numbers in turn (1.10.0 after 1.9.3); a missing number is 0. */
+function newer(a, b) {
+  const pa = String(a).split(/[.-]/), pb = String(b).split(/[.-]/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || '0', y = pb[i] || '0';
+    const nx = /^\d+$/.test(x) ? Number(x) : NaN, ny = /^\d+$/.test(y) ? Number(y) : NaN;
+    if (!Number.isNaN(nx) && !Number.isNaN(ny)) { if (nx !== ny) return nx > ny; } else if (x !== y) return x > y;
+  }
+  return false;
+}
 const SIGN_IN_MS = 60000;
 const COMPLETE_MS = 15 * 60000;
 const POLL_MS = 2000;
@@ -44,6 +62,9 @@ const CATALOG_OFF = "Signed in. Off in the Skills list, so Claude isn't given it
 /** The same, when ~/.claude.json has an entry of that name that isn't what Agentic Works would write now (registered
  *  before the company file changed it, or the user's own): it is left, and the row says so. */
 const CATALOG_OFF_LEFT = (id) => `Signed in. Off in the Skills list, but Claude Code still has a server named ${id} that isn't as Agentic Works would write it; it was left as it is.`;
+/** A flagged server's row when the filter's shim file isn't there: its entry names the shim all the same (Ruling 20),
+ *  and Claude Code can't start it until the Agents part, at its start, writes the shim (Ruling 37). */
+const FILTER_OFF = "Signed in, but its secret filter needs the Agents part on: Claude Code can't start this server until then.";
 
 /** process.platform and process.arch as the company file's asset keys: darwin-arm64, linux-x64, ... */
 const platformKey = (platform = process.platform, arch = process.arch) => `${platform}-${arch}`;
@@ -91,8 +112,10 @@ const lastLine = (s) => String(s || '').split(/\r?\n/).map((l) => l.trim()).filt
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Tools {
-  constructor({ company, home = os.homedir(), fetch = globalThis.fetch, spawn = childProcess.spawn, run = defaultRun, claudeJson, onChange = () => {}, platform = platformKey(), tmpDir = os.tmpdir(), now = Date.now }) {
+  // filterShim: aw-mcp-filter's shim (claudeMcp.js filterShimPath), or null with none (Windows, no global storage)
+  constructor({ company, home = os.homedir(), fetch = globalThis.fetch, spawn = childProcess.spawn, run = defaultRun, claudeJson, onChange = () => {}, platform = platformKey(), tmpDir = os.tmpdir(), now = Date.now, filterShim = null }) {
     this.home = home;
+    this.filterShim = filterShim;
     this.now = now;
     this.platform = platform;
     this.tmpDir = tmpDir;
@@ -219,11 +242,48 @@ class Tools {
     const row = this._row(id);
     if (this._catalogOff(server)) return this._set(id, { conflict: false, reason: row.signedIn ? CATALOG_OFF : row.reason });   // nothing replaced while off
     try {
-      register(this.claudeJson, id, registration(server, { token: this._readToken(id) }), { replace: true });
-      return this._set(id, row.signedIn ? { state: 'connected', conflict: false, reason: '' } : { conflict: false });
+      register(this.claudeJson, id, this._entry(server, this._readToken(id)), { replace: true });
+      if (!row.signedIn) return this._set(id, { conflict: false });
+      return this._set(id, this._filterOff(server) ? { state: 'notConnected', signedIn: true, conflict: false, reason: FILTER_OFF }
+        : { state: 'connected', conflict: false, reason: '' });
     } catch (e) {
       return this._set(id, { reason: `Claude Code's settings weren't changed: ${e.message}` });
     }
+  }
+
+  /**
+   * The skill catalog's skills, for the Skills tab's tree (company.js skillList, note 101): a GET of its list address with
+   * the register's headers, the saved token in them, as Claude Code is given the server. `{ skills: [{ name, version,
+   * group, description }] }`, the newest version of each name (by its numbers); `{ error }` in words, never with the
+   * token; null with no catalog or no list address.
+   */
+  async catalogList() {
+    const server = [...this.servers.values()].find((s) => s.skillCatalog && s.skillList);
+    if (!server) return null;
+    const token = this._readToken(server.id);
+    if (!token && JSON.stringify(server.register).includes('${token}')) return { error: 'not signed in yet' };
+    const init = { method: 'GET', headers: { ...registration(server, { token }).headers, Accept: 'application/json' } };
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(LIST_MS);
+    let res;
+    try { res = await this.fetch(server.skillList.url, init); } catch (e) {
+      if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) return { error: `no answer in ${LIST_MS / 1000} s` };
+      const cause = e && e.cause && e.cause.message;
+      const said = scrub(cause ? `${e.message}: ${cause}` : (e && e.message) || String(e));
+      return { error: token ? said.split(token).join('…') : said };
+    }
+    if (res.status < 200 || res.status >= 300) return { error: `HTTP ${res.status}` };
+    let body;
+    try { body = await res.json(); } catch (_) { return { error: 'the answer is not JSON' }; }
+    if (!Array.isArray(body)) return { error: 'the answer is not a list' };
+    const newest = new Map();
+    for (const x of body) {
+      if (!x || typeof x !== 'object' || typeof x.name !== 'string' || !x.name) continue;
+      const s = { name: x.name, version: typeof x.semanticVersion === 'string' ? x.semanticVersion : '',
+        group: typeof x.category === 'string' ? x.category : '', description: typeof x.description === 'string' ? x.description : '' };
+      const had = newest.get(s.name);
+      if (!had || newer(s.version, had.version)) newest.set(s.name, s);
+    }
+    return { skills: [...newest.values()] };
   }
 
   /**
@@ -244,6 +304,30 @@ class Tools {
     if (this._busy(id)) return { ...this._row(id) };
     const row = this._row(id);
     return this._set(id, row.signedIn ? { state: 'connected', conflict: false, reason } : { conflict: false });
+  }
+
+  /**
+   * At each window start (the extension runs it once the parts have started): each entry in ~/.claude.json that
+   * Agentic Works wrote, but not as it would write it now, moved to the one it would, the filter's or the server's own
+   * (the company file's flag set or dropped since, another VS Code kind's shim, a window with none). A registration
+   * pass, not a check: nothing is run, fetched or spawned, no row changes, and no entry is added. Someone else's entry
+   * is left, as is an off catalog's (applyCatalog's), and one with a token other than the saved one: the token before
+   * is known only while a new one is saved, and saveToken moves that one. Returns what failed, a line per server.
+   */
+  moveEntries() {
+    const failed = [];
+    for (const server of this.servers.values()) {
+      try {
+        if (this._catalogOff(server)) continue;
+        const tokenPage = server.connect.kind === 'tokenPage';
+        const token = tokenPage ? this._readToken(server.id) : '';
+        if (tokenPage && !token) continue;   // none is registered without its token
+        register(this.claudeJson, server.id, this._entry(server, token), { add: false });
+      } catch (e) {
+        failed.push(`${server.id}: ${e.message}`);
+      }
+    }
+    return failed;
   }
 
   dispose() {
@@ -294,11 +378,21 @@ class Tools {
 
   _catalogOff(server) { return !!server.skillCatalog && !catalogOn(server.id, readCatalogs(this.home)); }
 
-  // An off catalog's entry of ours taken out of ~/.claude.json (as registered with `token`, else with `previousToken`):
-  // the row's reason, which says when an entry of that name is left. Throws when the file isn't a JSON object.
+  // The entry Agentic Works registers for the server now: the filter's when the company file flags it and this window
+  // has the shim, else the server's own
+  _entry(server, token) { return registration(server, { token, filterShim: this.filterShim }); }
+
+  // Whether the entry it registers now names the filter's shim, and the shim file isn't there (the Agents part off)
+  _filterOff(server) { return !!(server.secretFilter && this.filterShim) && !fs.existsSync(this.filterShim); }
+
+  // An off catalog's entry of ours taken out of ~/.claude.json (the entry it registers now, else its own with the token
+  // before; either in either form): the row's reason, which says when an entry of that name is left. Throws when the
+  // file isn't a JSON object.
   _takeOut(server, token, previousToken) {
-    let outcome = unregister(this.claudeJson, server.id, registration(server, { token }));
-    if (outcome === 'conflict' && previousToken !== undefined) outcome = unregister(this.claudeJson, server.id, registration(server, { token: previousToken }));
+    let outcome = unregister(this.claudeJson, server.id, this._entry(server, token));
+    if (outcome === 'conflict' && previousToken !== undefined) {
+      outcome = unregister(this.claudeJson, server.id, registration(server, { token: previousToken }));
+    }
     return outcome === 'conflict' ? CATALOG_OFF_LEFT(server.id) : CATALOG_OFF;
   }
 
@@ -413,7 +507,7 @@ class Tools {
   }
 
   // A row that passes is registered with Claude Code; a different entry of the same name waits for Replace, unless it
-  // is the one Agentic Works wrote with the token this one replaces.
+  // is one Agentic Works wrote before: with this token or the one it replaces, in either form.
   _passed(server, token, previousToken) {
     if (this._catalogOff(server)) {
       // off: signed in, and Claude isn't given it; an entry of ours left from before (this token or the one it
@@ -425,7 +519,7 @@ class Tools {
     let outcome;
     try {
       const previous = previousToken === undefined ? undefined : registration(server, { token: previousToken });
-      outcome = register(this.claudeJson, server.id, registration(server, { token }), { previous });
+      outcome = register(this.claudeJson, server.id, this._entry(server, token), { previous });
     } catch (e) {
       return this._set(server.id, { state: 'notConnected', signedIn: true, prompt: null, conflict: false,
         reason: `Signed in, but Claude Code wasn't given this server: ${e.message}` });
@@ -434,6 +528,7 @@ class Tools {
       return this._set(server.id, { state: 'notConnected', signedIn: true, prompt: null, conflict: true,
         reason: `Signed in, but Claude Code already has a different server named ${server.id}.` });
     }
+    if (this._filterOff(server)) return this._set(server.id, { state: 'notConnected', signedIn: true, prompt: null, conflict: false, reason: FILTER_OFF });
     return this._set(server.id, { state: 'connected', signedIn: true, reason: '', prompt: null, conflict: false });
   }
 
@@ -501,4 +596,4 @@ class Tools {
   }
 }
 
-module.exports = { Tools, promptOf, platformKey, scrub, TOKEN_DIR, COMMAND_WAIT_HINT, COMMAND_FAILED, GITHUB_FIRST, NOT_INSTALLED, CATALOG_OFF, CATALOG_OFF_LEFT };
+module.exports = { Tools, promptOf, platformKey, scrub, TOKEN_DIR, COMMAND_WAIT_HINT, COMMAND_FAILED, GITHUB_FIRST, NOT_INSTALLED, CATALOG_OFF, CATALOG_OFF_LEFT, FILTER_OFF };

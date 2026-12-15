@@ -7,15 +7,23 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { respond, heldFor, configFor, versionOf, markOutside } = require('../src/secretHook');
+const { respond, heldFor, filteringFor, answer, configFor, versionOf, markOutside } = require('../src/secretHook');
 const { MAX_CHECK_CHARS } = require('../src/toolSecrets');
 const { writeCheck, folderFile } = require('../src/secretHookInstall');
+const { filterEntry } = require('../src/mcpFiltered');
+const { shortTmp } = require('./shortTmp');
 const j = (...p) => p.join('');
 
 const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
 const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-'));
+// a home of its own for Claude Code's config (.claude.json), which the check reads to know a server with aw-mcp-filter
+// in front of it (note 124): each call that reads it is given this one (o.home), never the user's, and a managed
+// settings folder of its own (o.managedDir, its files missing; PERCH_CLAUDE_MANAGED_DIR for the program), never the
+// system's
+const home = shortTmp('secrethook-home-'), managedDir = path.join(home, 'managed'), managed = path.join(managedDir, 'managed-mcp.json');
+fs.mkdirSync(managedDir);
 const putCheck = (obj) => fs.writeFileSync(path.join(dir, 'check.json'), typeof obj === 'string' ? obj : JSON.stringify(obj));
 const tr = path.join(dir, 'new.jsonl'), oldTr = path.join(dir, 'old.jsonl');
 fs.writeFileSync(tr, '{"type":"user","version":"2.1.300"}\n{"type":"assistant","version":"2.1.333"}\n');
@@ -24,7 +32,7 @@ fs.writeFileSync(oldTr, '{"type":"assistant","version":"2.1.300"}\n');
 const pre = (cmd, x) => Object.assign({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: cmd }, tool_use_id: 'u1', transcript_path: tr }, x);
 const post = (out, x) => Object.assign({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'u2', transcript_path: tr, tool_response: { stdout: out, stderr: '', interrupted: false, isImage: false } }, x);
 const fail = (err, x) => Object.assign({ hook_event_name: 'PostToolUseFailure', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'u3', transcript_path: tr, error: err }, x);
-const o = { dir, env: {} };
+const o = { dir, env: {}, home, managedDir };
 
 try {
   let r = respond(pre('gcloud secrets versions access latest --secret X'), o);
@@ -160,7 +168,7 @@ try {
   // Sends (note 112): an MCP tool's answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the session
   // (read/<session>.txt, mode 600, where the text first came from); an MCP change after it asks, and so does one that
   // carries a named rule's value. Neither ask is remembered: the call's output is checked whatever the user said
-  const H = { dir, env: { HOME: '/h' } };
+  const H = { dir, env: { HOME: '/h' }, home, managedDir };
   const mcpPost = (tool, out, x) => post('', Object.assign({ tool_name: tool, tool_input: { issue_key: 'A-1' }, tool_response: [{ type: 'text', text: out }] }, x));
   const send = (x) => pre('', Object.assign({ tool_name: 'mcp__ms365__send-chat-message', tool_input: { chatId: '19:abc', message: 'hello' } }, x));
   const markOf = (s) => path.join(dir, 'read', s + '.txt');
@@ -235,8 +243,8 @@ try {
   // a read/ that can't be written loses nothing: the output is still checked, and nothing is marked
   const noMarks = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
   fs.writeFileSync(path.join(noMarks, 'read'), 'a file, not a folder');
-  assert.strictEqual(respond(mcpPost('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 'b1' }), { dir: noMarks, env: H.env }).continue, false);
-  assert.strictEqual(respond(send({ session_id: 'b1' }), { dir: noMarks, env: H.env }), null);
+  assert.strictEqual(respond(mcpPost('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 'b1' }), { dir: noMarks, env: H.env, home, managedDir }).continue, false);
+  assert.strictEqual(respond(send({ session_id: 'b1' }), { dir: noMarks, env: H.env, home, managedDir }), null);
   fs.rmSync(noMarks, { recursive: true, force: true });
   // off: nothing marked, nothing asked
   putCheck({ enabled: false });
@@ -245,9 +253,71 @@ try {
   assert.strictEqual(respond(keySend({ session_id: 'r1' }), H), null);
   fs.unlinkSync(path.join(dir, 'check.json'));
 
-  // through the real program (PERCH_SECRET_CHECK_DIR=dir): the ask's JSON on stdout, exit 0; garbage in: nothing out, exit 0
-  const env = Object.assign({}, process.env, { PERCH_SECRET_CHECK_DIR: dir, AW_SECRET_SOCKET_DIR: path.join(dir, 'no-windows') }); delete env.PERCH_SECRET_CHECK_HOST;
-  const run = (input) => spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], { input, env, encoding: 'utf8' });
+  // aw-mcp-filter in front of a server (note 124): its answers are the filter's to hide, so a filtered server's output
+  // gets no answer, whatever it holds, when a live filter of the session is proven in front of it (o.filtering, which
+  // filteringFor finds, below) and the files allow it; else it is checked as before. What is read is the call's config:
+  // .claude.json in the home (o.home here; the program's own in main), and each .mcp.json from the call's cwd up
+  const fwork = path.join(home, 'w', 'a'), fother = path.join(home, 'w', 'b');   // folders a call works in
+  for (const d of [fwork, fother]) fs.mkdirSync(d, { recursive: true });
+  const own = { type: 'stdio', command: 'node', args: ['/s.js'] }, wrapped = filterEntry(own, { name: 'ms365', shim: '/gs/aw-mcp-filter' });
+  const userConfig = (servers) => fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: servers }));
+  const list = (x) => mcpPost('mcp__ms365__list-chat-messages', `x ${AKIA}`, Object.assign({ cwd: fwork, session_id: 'f1' }, x));
+  const KEPT = "[Output withheld by Agentic Works' secret check: it held an AWS access key.]";
+  const of = Object.assign({}, o, { filtering: 'ms365' });   // a live filter of the session, in front of ms365
+  userConfig({ ms365: wrapped });
+  assert.strictEqual(respond(list(), of), null, 'filtered, and proven: left to the filter');
+  assert.strictEqual(respond(fail(`x ${AKIA}`, { tool_name: 'mcp__ms365__list-chat-messages', cwd: fwork }), of), null, 'a failed call\'s error too');
+  // the files say filtered, but no live filter is proven for the session (one started before its entry moved): checked
+  r = respond(list(), o);
+  assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [false, KEPT], 'not proven: checked');
+  assert.strictEqual(respond(list(), Object.assign({}, o, { filtering: 'jira' })).continue, false, 'proven for another server: checked');
+  r = respond(list({ tool_name: 'mcp__jira__jira_get_issue' }), of);
+  assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [false, KEPT], 'another server: checked');
+  r = respond(send({ session_id: 'f1', tool_input: { chatId: '19:abc', message: `key ${AKIA}` } }), of);
+  assert.strictEqual(r.hookSpecificOutput.permissionDecision, 'ask', 'a send through the filter still asks');
+  userConfig({ ms365: own });
+  r = respond(list(), of);
+  assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [false, KEPT], 'proven, but its own entry: checked as before');
+  // the cwd's config: the filter in its .mcp.json, nothing at user scope; in another folder, no entry
+  userConfig({});
+  fs.writeFileSync(path.join(fwork, '.mcp.json'), JSON.stringify({ mcpServers: { ms365: wrapped } }));
+  assert.strictEqual(respond(list(), of), null, 'the filter in the cwd\'s .mcp.json');
+  assert.strictEqual(respond(list({ cwd: fother }), of).continue, false, 'another cwd: checked');
+  userConfig({ ms365: own });
+  assert.strictEqual(respond(list(), of).continue, false, 'its own entry at user scope too: checked');
+  fs.rmSync(path.join(fwork, '.mcp.json'));
+  // the folder Claude Code loaded its servers for (CLAUDE_PROJECT_DIR, which Claude Code gives a hook) is asked about
+  // too: the call's cwd moves with the agent's cd, into a folder below with a project of its own, or out of the project
+  const P = path.join(home, 'p'), psub = path.join(P, 'sub'), pout = path.join(home, 'out');
+  for (const d of [psub, pout]) fs.mkdirSync(d, { recursive: true });
+  const projectConfig = (servers) => fs.writeFileSync(path.join(home, '.claude.json'),
+    JSON.stringify({ mcpServers: { ms365: wrapped }, projects: { [P]: { mcpServers: servers }, [psub]: { allowedTools: [] } } }));
+  const op = Object.assign({}, of, { env: { CLAUDE_PROJECT_DIR: P } });
+  projectConfig({ ms365: own });
+  for (const cwd of [psub, pout]) {
+    r = respond(list({ cwd }), op);
+    assert.ok(r && r.continue === false, `the project runs it as itself: checked, from ${cwd}`);
+  }
+  projectConfig({});
+  for (const cwd of [psub, pout]) assert.strictEqual(respond(list({ cwd }), op), null, `no own entry: left to the filter, from ${cwd}`);
+  // the managed settings folder it is given (o.managedDir; the system's in main): its entries count too
+  userConfig({ ms365: wrapped });
+  fs.writeFileSync(managed, JSON.stringify({ mcpServers: { ms365: own } }));
+  r = respond(list(), of);
+  assert.ok(r && r.continue === false, 'the managed file runs it as itself: checked');
+  fs.rmSync(managed);
+  fs.mkdirSync(path.join(managedDir, 'managed-settings.d'));
+  fs.writeFileSync(path.join(managedDir, 'managed-settings.d', '50-mcp.json'), JSON.stringify({ managedMcpServers: { ms365: own } }));
+  assert.strictEqual(respond(list(), of).continue, false, 'a managed-settings.d file runs it as itself: checked');
+  fs.rmSync(path.join(managedDir, 'managed-settings.d'), { recursive: true });
+  assert.strictEqual(respond(list(), of), null, 'no managed entry: left to the filter');
+
+  // through the real program (PERCH_SECRET_CHECK_DIR=dir): the ask's JSON on stdout, exit 0; garbage in: nothing out, exit 0.
+  // Its HOME and managed settings folder are the test's, and there is no CLAUDE_CONFIG_DIR or CLAUDE_PROJECT_DIR
+  const env = Object.assign({}, process.env, { PERCH_SECRET_CHECK_DIR: dir, AW_SECRET_SOCKET_DIR: path.join(dir, 'no-windows'), HOME: home,
+    PERCH_CLAUDE_MANAGED_DIR: managedDir });
+  delete env.PERCH_SECRET_CHECK_HOST; delete env.CLAUDE_CONFIG_DIR; delete env.CLAUDE_PROJECT_DIR;
+  const run = (input, more) => spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], { input, env: Object.assign({}, env, more), encoding: 'utf8' });
   let p = run(JSON.stringify(pre('vault read secret/x', { session_id: 's6' })));
   assert.strictEqual(p.status, 0);
   assert.deepStrictEqual(JSON.parse(p.stdout).hookSpecificOutput.permissionDecision, 'ask');
@@ -262,6 +332,12 @@ try {
   p = run(JSON.stringify(send({ session_id: 'p1' })));
   assert.strictEqual(p.status, 0);
   assert.strictEqual(JSON.parse(p.stdout).hookSpecificOutput.permissionDecisionReason, AFTER('jira: jira_get_issue'));
+  // a filtered server, the files saying so, and no window to prove a live filter of the session: checked. The program
+  // with a window that proves one is below (this process must answer it)
+  userConfig({ ms365: wrapped });
+  p = run(JSON.stringify(list({ session_id: 'p2' })));
+  assert.deepStrictEqual([p.status, JSON.parse(p.stdout).continue, p.stderr], [0, false, ''], 'no window: checked');
+  fs.rmSync(path.join(home, '.claude.json'));
   // eight copies marking one session at once (parallel tool calls): one mark, one source, mode 600; each exits 0, silent
   const together = `const { spawn } = require('child_process'); const [prog, ...inputs] = process.argv.slice(1); const out = [];
     for (const input of inputs) { const c = spawn(process.execPath, [prog]); let o = '', e = '';
@@ -277,6 +353,7 @@ try {
   assert.strictEqual(fs.statSync(markOf('c1')).mode & 0o777, 0o600);
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
 }
 console.log('secretHook OK');
 
@@ -286,16 +363,22 @@ console.log('secretHook OK');
   const S = j('Zq8vN2kLp4', 'Rt');
   // the windows' folder short, as a socket's path must be, whatever TMPDIR is (shortTmp.js)
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-held-')), socks = require('./shortTmp').shortTmp('secrethook-win-');
-  const got = [], tr = path.join(d, 'new.jsonl');
+  const got = [], asked = [], tr = path.join(d, 'new.jsonl');   // the ops the window got; its filteredFor requests whole
   fs.writeFileSync(tr, '{"type":"assistant","version":"2.1.333"}\n');
   const hit = { index: 0, start: 2, end: 2 + S.length, rule: 'AWS access key', handle: 'k7q2xm' };
+  // the Claude Code whose filter is in front of ms365 for the session f9: a made-up pid, then, for the program, this
+  // process, its parent
+  let filterParent = 4321;
   const server = net.createServer((c) => {
     let buf = '';
     c.on('error', () => {});
     c.on('data', (x) => {
       buf += x; const nl = buf.indexOf('\n'); if (nl < 0) return;
       const msg = JSON.parse(buf.slice(0, nl)); buf = ''; got.push(msg.op);
-      c.end(JSON.stringify(msg.op === 'any' ? { any: true } : { hits: [hit] }) + '\n');
+      if (msg.op === 'filteredFor') asked.push(msg);
+      // a live filter in front of ms365 for the session f9 alone, started by filterParent (note 124, Ruling 41's fix)
+      const filtered = { filtered: msg.name === 'ms365' && msg.session === 'f9' && msg.agent === filterParent };
+      c.end(JSON.stringify(msg.op === 'any' ? { any: true } : msg.op === 'filteredFor' ? filtered : { hits: [hit] }) + '\n');
     });
   });
   try {
@@ -319,16 +402,128 @@ console.log('secretHook OK');
     fs.writeFileSync(path.join(d, 'asked', 's1.txt'), 'asked1\n');
     assert.deepStrictEqual(await heldFor(post('x ' + S, { tool_use_id: 'asked1' }), oo), [], 'a call that was asked');
     assert.deepStrictEqual(got, [], 'nothing was sent to a window');
+    // a filtered server's output (note 124), a live filter of the session proven (o.filtering): the filter looks for
+    // what the windows hold itself. Not proven, the windows are asked, as for any output
+    const fhome = path.join(d, 'home'), fmanaged = path.join(d, 'managed'), fwork = path.join(fhome, 'w');
+    const fown = { command: 'node', args: ['/s.js'] }, fwrapped = filterEntry(fown, { name: 'ms365', shim: '/gs/aw-mcp-filter' });
+    fs.mkdirSync(fwork, { recursive: true });
+    fs.mkdirSync(fmanaged);
+    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fwrapped } }));
+    const fo = Object.assign({ home: fhome, managedDir: fmanaged, ppid: 4321 }, oo);   // the hook's parent: the filter's
+    const LIST = 'mcp__ms365__list-chat-messages';
+    const fpost = (tool, x) => post('', Object.assign({ tool_name: tool, cwd: fwork, session_id: 'f9', tool_input: { chatId: 'c' }, tool_response: [{ type: 'text', text: 'x ' + S }] }, x));
+    assert.deepStrictEqual(await heldFor(fpost(LIST), Object.assign({ filtering: 'ms365' }, fo)), [], 'a filtered server, proven: nothing looked for');
+    assert.deepStrictEqual(got, [], 'no window asked');
+    assert.deepStrictEqual(await heldFor(fpost(LIST), fo), [hit], 'not proven: looked for');
+    got.length = 0;
+    assert.deepStrictEqual(await heldFor(fpost('mcp__jira__jira_get_issue'), Object.assign({ filtering: 'ms365' }, fo)), [hit], 'another server: looked for');
+    got.length = 0;
     assert.deepStrictEqual(await heldFor(post('x ' + S), { dir: d, env: { AW_SECRET_SOCKET_DIR: path.join(socks, 'none') } }), [], 'no window');
-    // as a program: the windows' answer reaches Claude Code
-    // (spawned, not spawnSync: this process is the window and must answer)
-    const out = await new Promise((res) => {
-      const c = require('child_process').spawn(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], { env: Object.assign({}, process.env, env, { PERCH_SECRET_CHECK_DIR: d }) });
+
+    // filteringFor (note 124's proof at run time): when the files allow it, every window is asked about the hook's
+    // session_id and its own Claude Code, the hook program's parent (o.ppid; Ruling 41's fix); the one here holds a live
+    // filter in front of ms365 for the session f9 alone, started by the Claude Code 4321
+    assert.strictEqual(await filteringFor(fpost(LIST), fo), 'ms365', "a live filter of the session, its Claude Code's");
+    assert.strictEqual(await filteringFor(fail('x', { tool_name: LIST, cwd: fwork, session_id: 'f9' }), fo), 'ms365', 'a failed call\'s too');
+    assert.deepStrictEqual(got, ['filteredFor', 'filteredFor']);
+    assert.deepStrictEqual(asked, [1, 2].map(() => ({ op: 'filteredFor', name: 'ms365', session: 'f9', agent: 4321 })), "asked with the hook's parent");
+    got.length = 0; asked.length = 0;
+    // a session started before its entry moved, or one after a /clear, has another id, and no live filter holds it. No
+    // session id: no window asked
+    assert.strictEqual(await filteringFor(fpost(LIST, { session_id: 'f8' }), fo), null, 'another session');
+    for (const s of [undefined, '', 7]) assert.strictEqual(await filteringFor(fpost(LIST, { session_id: s }), fo), null, `session ${s}`);
+    assert.deepStrictEqual(got, ['filteredFor'], 'asked about f8 alone');
+    got.length = 0; asked.length = 0;
+    // a resumed session keeps its id (Ruling 41's case), and the filter's parent tells the two processes apart: the
+    // session in another Claude Code, whose hooks' parent is another, isn't proven by this one's filter. With no parent
+    // known (none, or not a positive integer), null, and no window asked
+    assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { ppid: 4322 })), null, 'another Claude Code');
+    assert.deepStrictEqual(asked.map((m) => m.agent), [4322]);
+    got.length = 0; asked.length = 0;
+    for (const ppid of [undefined, null, 0, -4321, 4321.5, '4321']) {
+      assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { ppid })), null, `ppid ${ppid}`);
+    }
+    assert.deepStrictEqual(got, [], 'none asked with no parent');
+    // nor is filterRunning called: the hook asks nothing without its parent, whatever filterRunning would make of such
+    // an asker (it refuses one too). A stand-in here, on the module the hook calls it through, that would say yes
+    {
+      const Wm = require('../src/secretWindows'), real = Wm.filterRunning, calls = [];
+      Wm.filterRunning = async (...a) => { calls.push(a); return true; };
+      try {
+        for (const ppid of [undefined, null, 0, -4321, 4321.5, '4321']) {
+          assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { ppid })), null, `ppid ${ppid}, filterRunning stood in for`);
+        }
+        assert.deepStrictEqual(calls, [], 'filterRunning not called with no parent');
+        assert.strictEqual(await filteringFor(fpost(LIST), fo), 'ms365', 'with its parent, the stand-in is asked');
+        assert.deepStrictEqual(calls.map((a) => a.slice(0, 3)), [['ms365', 'f9', { agent: 4321 }]]);
+      } finally {
+        Wm.filterRunning = real;
+      }
+    }
+    // the files say no (its own entry, another server, a name whose server can't be told), not an output, the check
+    // off: no window asked
+    assert.strictEqual(await filteringFor(fpost('mcp__jira__jira_get_issue'), fo), null, 'another server');
+    assert.strictEqual(await filteringFor(fpost('mcp__ms365__a__b'), fo), null, 'a server that can\'t be told');
+    assert.strictEqual(await filteringFor(pre('ls', { session_id: 'f9' }), fo), null, 'not an output');
+    fs.writeFileSync(path.join(d, 'check.json'), JSON.stringify({ enabled: false }));
+    assert.strictEqual(await filteringFor(fpost(LIST), fo), null, 'the check off');
+    fs.rmSync(path.join(d, 'check.json'));
+    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fown } }));
+    assert.strictEqual(await filteringFor(fpost(LIST), fo), null, 'its own entry');
+    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fwrapped } }));
+    assert.deepStrictEqual(got, [], 'none asked');
+    assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { env: { AW_SECRET_SOCKET_DIR: path.join(socks, 'none') } })), null, 'no window');
+
+    // answer, as the program gives it: a live filter of the session, its own Claude Code's, left to the filter; another
+    // session (one started before its entry moved), or the session in another Claude Code, checked, the windows' values
+    // looked for as well
+    const KEY = 'x ' + AKIA, keyPost = (x) => fpost(LIST, Object.assign({ transcript_path: tr, tool_response: [{ type: 'text', text: KEY }] }, x));
+    assert.strictEqual(await answer(keyPost(), Object.assign({}, fo)), null, 'left to the filter');
+    got.length = 0;
+    r = await answer(keyPost({ session_id: 'f8' }), Object.assign({}, fo));
+    assert.strictEqual(r.continue, false, 'another session: checked');
+    assert.deepStrictEqual(got, ['filteredFor', 'any', 'look']);
+    got.length = 0;
+    r = await answer(keyPost(), Object.assign({}, fo, { ppid: 4322 }));
+    assert.strictEqual(r.continue, false, 'another Claude Code: checked');
+    assert.deepStrictEqual(got, ['filteredFor', 'any', 'look']);
+    // as a program, in a home and with a managed settings folder of its own: the same, its parent (process.ppid, this
+    // process) the Claude Code it asks for, and the CLAUDE_CONFIG_DIR and the CLAUDE_PROJECT_DIR Claude Code gives it
+    // are read (spawned, not spawnSync: this process is the window and must answer)
+    const program = (input, more) => new Promise((res) => {
+      const c = require('child_process').spawn(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], {
+        env: Object.assign({ PATH: process.env.PATH, HOME: fhome, AW_SECRET_SOCKET_DIR: socks, PERCH_SECRET_CHECK_DIR: d, PERCH_CLAUDE_MANAGED_DIR: fmanaged }, more) });
       let o = '', e = '';
       c.stdout.on('data', (x) => { o += x; }); c.stderr.on('data', (x) => { e += x; });
       c.on('close', (code) => res({ code, o, e }));
-      c.stdin.end(JSON.stringify(post('x ' + S, { transcript_path: tr })));
+      c.stdin.end(JSON.stringify(input));
     });
+    let pr = await program(keyPost());
+    assert.deepStrictEqual([pr.code, JSON.parse(pr.o).continue, pr.e], [0, false, ''], "the program, the filter another Claude Code's: checked");
+    filterParent = process.pid;   // the filter's parent is the program's
+    asked.length = 0;
+    pr = await program(keyPost());
+    assert.deepStrictEqual([pr.code, pr.o, pr.e], [0, '', ''], 'the program: left to the filter');
+    assert.deepStrictEqual(asked.map((m) => m.agent), [process.pid], "the program asks with its parent");
+    pr = await program(keyPost({ session_id: 'f8' }));
+    assert.deepStrictEqual([pr.code, JSON.parse(pr.o).continue, pr.e], [0, false, ''], 'the program, another session: checked');
+    const cc = path.join(d, 'cc');
+    fs.mkdirSync(cc); fs.writeFileSync(path.join(cc, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fown } }));
+    pr = await program(keyPost(), { CLAUDE_CONFIG_DIR: cc });
+    assert.deepStrictEqual([pr.code, JSON.parse(pr.o).continue], [0, false], 'its CLAUDE_CONFIG_DIR runs it as itself: checked');
+    const P = path.join(d, 'p'), pout = path.join(d, 'out');
+    for (const x of [P, pout]) fs.mkdirSync(x);
+    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fwrapped }, projects: { [P]: { mcpServers: { ms365: fown } } } }));
+    pr = await program(keyPost({ cwd: pout }), { CLAUDE_PROJECT_DIR: P });
+    assert.deepStrictEqual([pr.code, pr.o && JSON.parse(pr.o).continue], [0, false], 'CLAUDE_PROJECT_DIR\'s project runs it as itself: checked');
+    pr = await program(keyPost({ cwd: pout }));
+    assert.deepStrictEqual([pr.code, pr.o], [0, ''], 'without it, nothing names the project');
+    fs.mkdirSync(path.join(fmanaged, 'managed-settings.d'));
+    fs.writeFileSync(path.join(fmanaged, 'managed-settings.d', '50-mcp.json'), JSON.stringify({ managedMcpServers: { ms365: fown } }));
+    pr = await program(keyPost({ cwd: pout }));
+    assert.deepStrictEqual([pr.code, pr.o && JSON.parse(pr.o).continue], [0, false], 'PERCH_CLAUDE_MANAGED_DIR\'s managed-settings.d runs it as itself: checked');
+    // as a program: the windows' answer reaches Claude Code
+    const out = await program(post('x ' + S, { transcript_path: tr }));
     assert.deepStrictEqual([out.code, out.e], [0, '']);
     assert.strictEqual(JSON.parse(out.o).hookSpecificOutput.updatedToolOutput.stdout, withheld);
   } finally {

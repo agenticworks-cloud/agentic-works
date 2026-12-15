@@ -7,26 +7,42 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { Tools, promptOf, platformKey, scrub, TOKEN_DIR, GITHUB_FIRST, NOT_INSTALLED, CATALOG_OFF, CATALOG_OFF_LEFT } = require('../src/tools');
+const { Tools, promptOf, platformKey, scrub, TOKEN_DIR, GITHUB_FIRST, NOT_INSTALLED, CATALOG_OFF, CATALOG_OFF_LEFT, FILTER_OFF } = require('../src/tools');
 const { readCompany } = require('../src/company');
 const EXAMPLE = require('./fixtures/exampleCompany');
 const within = (p, ms = 1000) => Promise.race([p, new Promise((r) => setTimeout(() => r('timed out'), ms))]);
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'fakeMcpServer.js');
-const temps = [];
+// secretFilter (note 124): docs as a tokenPage server started as a command, its token in its env, so the company file
+// can flag it; this window's aw-mcp-filter shim, a file here, and another VS Code kind's (each has its own global
+// storage), never looked at
+const DOCS_STDIO = { type: 'stdio', command: '/opt/docs/docs-mcp', args: ['--stdio'], env: { DOCS_TOKEN: '${token}' } };
+const SHIM_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-shim-'));
+const SHIM = path.join(SHIM_DIR, 'aw-mcp-filter'), OTHER_SHIM = '/other/aw-mcp-filter';
+fs.writeFileSync(SHIM, '');
+const docsOwn = (token) => ({ type: 'stdio', command: '/opt/docs/docs-mcp', args: ['--stdio'], env: { DOCS_TOKEN: token } });
+const docsFiltered = (token, shim = SHIM) => ({ type: 'stdio', command: shim, args: ['--name', 'docs', '--', '/opt/docs/docs-mcp', '--stdio'], env: { DOCS_TOKEN: token } });
+const THEIRS = { type: 'stdio', command: '/usr/local/bin/their-docs', args: [], env: {} };
+const theirsFiltered = { type: 'stdio', command: OTHER_SHIM, args: ['--name', 'docs', '--', '/usr/local/bin/their-docs'], env: {} };
+const withDocs = (entry) => JSON.stringify({ mcpServers: { docs: entry } });
+const temps = [SHIM_DIR];
 const children = [];
 process.on('exit', () => {
   children.forEach((c) => { if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL'); });
   temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
 });
 
-function setup({ claudeJson, run, fetch, now, catalog } = {}) {
+// filtered: docs started as a command (DOCS_STDIO), with the company file's secretFilter set to it; filterShim: the
+// Tools' (none given: its default)
+function setup({ claudeJson, run, fetch, now, catalog, skillList, filtered, filterShim } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-tools-'));
   temps.push(home);
   const data = JSON.parse(JSON.stringify(EXAMPLE));
   data.mcpServers[1].register = { type: 'stdio', command: process.execPath, args: [FIXTURE],
     env: { FAKE_MCP_TOKEN_FILE: path.join(home, '.example-token.json') } };
   if (catalog) data.mcpServers[0].skillCatalog = true;   // docs, a tokenPage server, as the company's skill catalog
+  if (skillList) data.mcpServers[0].skillList = skillList;
+  if (filtered !== undefined) Object.assign(data.mcpServers[0], { register: DOCS_STDIO, secretFilter: filtered });
   const file = path.join(home, 'company.json');
   fs.writeFileSync(file, JSON.stringify(data));
   const company = readCompany(file, { home }).company;
@@ -41,7 +57,8 @@ function setup({ claudeJson, run, fetch, now, catalog } = {}) {
   const runs = [];
   const runResult = { code: 1, stderr: 'warming up\nnot signed in\n' };
   const fakeRun = run || (async (argv) => { runs.push(argv); return { ...runResult }; });
-  const tools = new Tools({ company, home, fetch: fakeFetch, spawn, run: fakeRun, claudeJson: claude, onChange: (rows) => changes.push(rows), ...(now ? { now } : {}) });
+  const tools = new Tools({ company, home, fetch: fakeFetch, spawn, run: fakeRun, claudeJson: claude, onChange: (rows) => changes.push(rows),
+    ...(now ? { now } : {}), ...(filterShim !== undefined ? { filterShim } : {}) });
   return { home, company, tools, claude, spawned, changes, fetches, status, runs, runResult };
 }
 const row = (tools, id) => tools.rows().find((r) => r.id === id);
@@ -389,6 +406,62 @@ test('a skill catalog turned off in the Skills list: signed in, but never regist
   assert.strictEqual(readJson(s.claude).mcpServers.docs.headers.Authorization, 'Bearer tok2');
 });
 
+test('catalogList: the catalog\'s skills, fetched with its saved token in its headers, the newest version of each name', async () => {
+  const LIST = 'https://mcp.example.com/skills/list';
+  const answers = [];
+  const fetches = [];
+  const fetch = async (url, init) => {
+    fetches.push({ url, init });
+    const a = answers.shift();
+    if (a instanceof Error) throw a;
+    return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => { if (a.text !== undefined) throw new SyntaxError('Unexpected token'); return a.body; } };
+  };
+  const s = setup({ catalog: true, skillList: { url: LIST, open: ['platform'] }, fetch });
+  // no token saved yet: nothing is asked
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'not signed in yet' });
+  assert.strictEqual(fetches.length, 0);
+  fs.mkdirSync(path.join(s.home, '.config/agentic-works/tokens'), { recursive: true });
+  fs.writeFileSync(path.join(s.home, '.config/agentic-works/tokens/docs'), 'tok\n');
+  answers.push({ status: 200, body: [
+    { name: 'data-load', semanticVersion: '1.2.0', category: 'platform', description: 'Load data.', core: false, type: 'skill' },
+    { name: 'data-load', semanticVersion: '1.10.0', category: 'platform', description: 'Load data, newer.' },
+    { name: 'data-load', semanticVersion: '1.9.3', category: 'platform', description: 'Load data, older.' },
+    { name: 'review-pr', semanticVersion: '0.1.0', description: 'Review a PR.' },
+    { name: '', semanticVersion: '1.0.0' }, 'not an entry', { semanticVersion: '1.0.0' },
+  ] });
+  assert.deepStrictEqual(await s.tools.catalogList(), { skills: [
+    { name: 'data-load', version: '1.10.0', group: 'platform', description: 'Load data, newer.' },
+    { name: 'review-pr', version: '0.1.0', group: '', description: 'Review a PR.' },
+  ] });
+  assert.strictEqual(fetches[0].url, LIST);
+  assert.strictEqual(fetches[0].init.method, 'GET');
+  assert.strictEqual(fetches[0].init.headers.Authorization, 'Bearer tok', 'the register\'s headers, the saved token in them');
+  // a time limit: a server that never answers isn't waited on for ever
+  assert.ok(fetches[0].init.signal instanceof AbortSignal, 'the fetch is given a signal');
+  assert.strictEqual(fetches[0].init.signal.aborted, false, 'not aborted as it is asked');
+  // what went wrong, in words, and never the token
+  answers.push({ status: 401 });
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'HTTP 401' });
+  answers.push({ status: 200, body: { skills: [] } });
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'the answer is not a list' });
+  answers.push({ status: 200, text: '<html>' });
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'the answer is not JSON' });
+  answers.push(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }));
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'no answer in 10 s' });
+  answers.push(new Error('getaddrinfo ENOTFOUND mcp.example.com'));
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'getaddrinfo ENOTFOUND mcp.example.com' });
+  // a failure whose words hold the saved token, in its message or its cause, comes back without it (a token scrub()
+  // alone doesn't know)
+  fs.writeFileSync(path.join(s.home, '.config/agentic-works/tokens/docs'), 'acme7Q2xZ\n');
+  answers.push(new Error('bad header value Bearer acme7Q2xZ'));
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'bad header value Bearer …' });
+  answers.push(Object.assign(new Error('fetch failed'), { cause: new Error('refused for acme7Q2xZ') }));
+  assert.deepStrictEqual(await s.tools.catalogList(), { error: 'fetch failed: refused for …' });
+  // no list in the company file, or no catalog: nothing to list
+  assert.strictEqual(await setup({ catalog: true }).tools.catalogList(), null);
+  assert.strictEqual(await setup().tools.catalogList(), null);
+});
+
 test('a skill catalog turned off: an entry of that name that is not Agentic Works\' own is left', async () => {
   const { chooseCatalog } = require('../src/skillChoices');
   const mine = { type: 'http', url: 'https://other.example.com/mcp', headers: {} };
@@ -492,6 +565,239 @@ test('a server that exits at once: the row says why, nothing left running', asyn
   assert.strictEqual(r.state, 'notConnected');
   assert.strictEqual(r.reason, 'the server exited');
   await allGone(s.spawned);
+});
+
+// ---- secretFilter (note 124): a flagged server is given to Claude Code as aw-mcp-filter's entry when this window has
+// the shim. A filter entry counts as the entry it wraps, whatever its shim (claudeMcp.js).
+
+// docs' token, as saveToken leaves it
+function savedToken(s, token) {
+  const f = path.join(s.home, '.config/agentic-works/tokens/docs');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, token + '\n');
+}
+// docs connected with `token`: checked with the one saved, or `token` saved over the one before
+const connectDocs = (s, saved, token) => (saved === token ? s.tools.check('docs') : s.tools.saveToken('docs', token));
+const TOKENS = [['tok', 'tok'], ['old', 'new']];   // [saved, now]: this token, and the one before
+
+test('secretFilter: connecting a flagged server writes the filter entry; with no shim, its own', async () => {
+  const s = setup({ filtered: true, filterShim: SHIM });
+  const r = await s.tools.saveToken('docs', 'tok');
+  assert.deepStrictEqual([r.state, r.conflict, r.reason], ['connected', false, '']);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered('tok'));
+  for (const opts of [{ filterShim: null }, {}]) {   // no shim (Windows, no global storage), and Tools' default
+    const n = setup({ filtered: true, ...opts });
+    assert.strictEqual((await n.tools.saveToken('docs', 'tok')).state, 'connected');
+    assert.deepStrictEqual(readJson(n.claude).mcpServers.docs, docsOwn('tok'), JSON.stringify(opts));
+  }
+  const u = setup({ filtered: false, filterShim: SHIM });
+  await u.tools.saveToken('docs', 'tok');
+  assert.deepStrictEqual(readJson(u.claude).mcpServers.docs, docsOwn('tok'), 'not flagged: its own');
+});
+
+test('secretFilter: with no shim file (the Agents part off), the filter entry is written all the same, and the row says why', async () => {
+  const missing = path.join(SHIM_DIR, 'off', 'aw-mcp-filter');
+  const s = setup({ filtered: true, filterShim: missing });
+  const r = await s.tools.saveToken('docs', 'tok');
+  assert.deepStrictEqual([r.state, r.signedIn, r.conflict, r.reason], ['notConnected', true, false, FILTER_OFF]);
+  assert.match(FILTER_OFF, /^Signed in, but its secret filter needs the Agents part on\b/);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered('tok', missing), 'written (Ruling 20)');
+  // the shim there (the Agents part started): the next check connects it
+  fs.mkdirSync(path.dirname(missing));
+  fs.writeFileSync(missing, '');
+  const again = await s.tools.check('docs');
+  assert.deepStrictEqual([again.state, again.reason], ['connected', '']);
+  fs.rmSync(path.dirname(missing), { recursive: true });
+  // Replace: written, and the row says why
+  const t = setup({ filtered: true, filterShim: missing, claudeJson: withDocs(THEIRS) });
+  assert.strictEqual((await t.tools.saveToken('docs', 'tok')).conflict, true);
+  const after = await t.tools.replaceRegistration('docs');
+  assert.deepStrictEqual([after.state, after.signedIn, after.conflict, after.reason], ['notConnected', true, false, FILTER_OFF]);
+  assert.deepStrictEqual(readJson(t.claude).mcpServers.docs, docsFiltered('tok', missing));
+  // a server the company file doesn't flag, or no shim named (its own entry): nothing to say
+  for (const [filtered, filterShim] of [[false, missing], [true, null]]) {
+    const u = setup({ filtered, filterShim });
+    const ok = await u.tools.saveToken('docs', 'tok');
+    assert.deepStrictEqual([ok.state, ok.reason], ['connected', ''], JSON.stringify({ filtered, filterShim }));
+  }
+});
+
+test('secretFilter: the sign-in and the check run the server itself; Claude Code is given the filter in front of it', async () => {
+  const s = setup({ filterShim: SHIM });
+  s.company.mcpServers[1].secretFilter = true;   // mail, an mcpTool server
+  const r = await s.tools.connectMcpTool('mail', { onPrompt: () => {} });
+  assert.strictEqual(r.state, 'connected', r.reason);
+  assert.ok(s.spawned.length > 0 && s.spawned.every((c) => c.spawnfile === process.execPath), 'never the shim, which needs a window');
+  const mail = readJson(s.claude).mcpServers.mail;
+  assert.deepStrictEqual([mail.command, mail.args], [SHIM, ['--name', 'mail', '--', process.execPath, FIXTURE]]);
+  assert.deepStrictEqual(mail.env, s.company.mcpServers[1].register.env, 'its env as it was');
+  await allGone(s.spawned);
+});
+
+test('secretFilter: its own entry, written before with this token or the one before, moves to the filter entry', async () => {
+  for (const [saved, token] of TOKENS) {
+    const s = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(docsOwn(saved)) });
+    savedToken(s, saved);
+    const r = await connectDocs(s, saved, token);
+    assert.deepStrictEqual([r.state, r.conflict, r.reason], ['connected', false, ''], token);
+    assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered(token), token);
+  }
+});
+
+test("secretFilter: another VS Code kind's filter entry around ours, this token or the one before, is replaced with this window's", async () => {
+  for (const [saved, token] of TOKENS) {
+    const s = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(docsFiltered(saved, OTHER_SHIM)) });
+    savedToken(s, saved);
+    const r = await connectDocs(s, saved, token);
+    assert.deepStrictEqual([r.state, r.conflict], ['connected', false], token);
+    assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered(token), token);
+  }
+});
+
+test("secretFilter: someone else's entry, or a filter entry around another command, is a conflict; Replace writes the filter entry", async () => {
+  for (const theirs of [THEIRS, theirsFiltered]) {
+    const s = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(theirs) });
+    const r = await s.tools.saveToken('docs', 'tok');
+    assert.deepStrictEqual([r.state, r.signedIn, r.conflict], ['notConnected', true, true], theirs.command);
+    assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, theirs, 'left as it was');
+    const after = await s.tools.replaceRegistration('docs');
+    assert.deepStrictEqual([after.state, after.conflict, after.reason], ['connected', false, ''], theirs.command);
+    assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered('tok'));
+  }
+});
+
+test('secretFilter dropped, or no shim in this window: a filter entry around its own entry moves back to its own', async () => {
+  for (const [saved, token] of TOKENS) {
+    for (const shim of [SHIM, OTHER_SHIM]) {
+      for (const [filtered, filterShim] of [[false, SHIM], [true, null]]) {
+        const at = JSON.stringify({ saved, token, shim, filtered, filterShim });
+        const s = setup({ filtered, filterShim, claudeJson: withDocs(docsFiltered(saved, shim)) });
+        savedToken(s, saved);
+        const r = await connectDocs(s, saved, token);
+        assert.deepStrictEqual([r.state, r.conflict], ['connected', false], at);
+        assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsOwn(token), at);
+      }
+    }
+  }
+  // one around another command stays theirs
+  const s = setup({ filtered: false, filterShim: SHIM, claudeJson: withDocs(theirsFiltered) });
+  assert.strictEqual((await s.tools.saveToken('docs', 'tok')).conflict, true);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, theirsFiltered);
+});
+
+test('secretFilter with the skill catalog turned off: the filter entry is taken out, whatever its shim; another is left', async () => {
+  const { chooseCatalog } = require('../src/skillChoices');
+  const s = setup({ catalog: true, filtered: true, filterShim: SHIM });
+  await s.tools.saveToken('docs', 'tok');
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered('tok'));
+  chooseCatalog(s.home, 'docs', false);
+  const off = await s.tools.applyCatalog('docs');
+  assert.deepStrictEqual([off.state, off.reason], ['connected', CATALOG_OFF]);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers, {}, 'taken out');
+  // another kind's, around ours with this token (a check) or the one before (a new token saved while off)
+  for (const [saved, token] of TOKENS) {
+    for (const shim of [SHIM, OTHER_SHIM]) {
+      const t = setup({ catalog: true, filtered: true, filterShim: SHIM, claudeJson: withDocs(docsFiltered(saved, shim)) });
+      savedToken(t, saved);
+      chooseCatalog(t.home, 'docs', false);
+      const r = await connectDocs(t, saved, token);
+      assert.strictEqual(r.reason, CATALOG_OFF, `${token} ${shim}`);
+      assert.deepStrictEqual(readJson(t.claude).mcpServers, {}, `taken out: ${token} ${shim}`);
+    }
+  }
+  const u = setup({ catalog: true, filtered: true, filterShim: SHIM, claudeJson: withDocs(theirsFiltered) });
+  savedToken(u, 'tok');
+  chooseCatalog(u.home, 'docs', false);
+  assert.strictEqual((await u.tools.check('docs')).reason, CATALOG_OFF_LEFT('docs'));
+  assert.deepStrictEqual(readJson(u.claude).mcpServers.docs, theirsFiltered, 'left as it is');
+});
+
+// ---- moveEntries, at each window start: each entry Agentic Works wrote moved to the form the company file asks for
+// now. A registration pass, not a check: nothing run, fetched or spawned, and no row changed.
+const TICKETS_OWN = { type: 'stdio', command: '/opt/t/mcp', args: [], env: {} };
+const TICKETS_FILTERED = { type: 'stdio', command: SHIM, args: ['--name', 'tickets', '--', '/opt/t/mcp'], env: {} };
+const servers = (entries) => JSON.stringify({ mcpServers: entries });
+const nothingRun = (s) => assert.deepStrictEqual([s.fetches.length, s.runs.length, s.spawned.length, s.changes.length, s.tools.rows().map((r) => r.state)],
+  [0, 0, 0, 0, ['unknown', 'unknown', 'unknown']], 'nothing run, fetched or spawned, and no row changed');
+
+test('moveEntries: its own entry, with the saved token or none, moves to the filter entry of a flagged server', () => {
+  const s = setup({ filtered: true, filterShim: SHIM, claudeJson: servers({ docs: docsOwn('tok'), tickets: TICKETS_OWN }) });
+  s.company.mcpServers[2].secretFilter = true;   // tickets, a command row: no token
+  savedToken(s, 'tok');
+  assert.deepStrictEqual(s.tools.moveEntries(), []);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers, { docs: docsFiltered('tok'), tickets: TICKETS_FILTERED });
+  nothingRun(s);
+});
+
+test('moveEntries: an entry with a token other than the saved one is left: a window start knows no token before', () => {
+  // the token before is known only while a new one is saved (saveToken), which moves such an entry itself
+  const s = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(docsOwn('old')) });
+  savedToken(s, 'new');
+  assert.deepStrictEqual(s.tools.moveEntries(), []);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsOwn('old'));
+});
+
+test('moveEntries: a filter entry moves back to its own when the flag is dropped, or with no shim', () => {
+  for (const [filtered, filterShim] of [[false, SHIM], [true, null]]) {
+    const s = setup({ filtered, filterShim, claudeJson: withDocs(docsFiltered('tok')) });
+    savedToken(s, 'tok');
+    assert.deepStrictEqual(s.tools.moveEntries(), []);
+    assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsOwn('tok'), JSON.stringify({ filtered, filterShim }));
+    nothingRun(s);
+  }
+});
+
+test("moveEntries: another VS Code kind's filter entry becomes this window's", () => {
+  const s = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(docsFiltered('tok', OTHER_SHIM)) });
+  savedToken(s, 'tok');
+  assert.deepStrictEqual(s.tools.moveEntries(), []);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered('tok'));
+});
+
+test("moveEntries: someone else's entry is left, a missing one isn't added, and nor is one with no token saved", () => {
+  for (const theirs of [THEIRS, theirsFiltered]) {
+    const s = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(theirs) });
+    savedToken(s, 'tok');
+    const bytes = fs.readFileSync(s.claude, 'utf8');
+    assert.deepStrictEqual(s.tools.moveEntries(), []);
+    assert.strictEqual(fs.readFileSync(s.claude, 'utf8'), bytes, theirs.command);
+  }
+  const none = setup({ filtered: true, filterShim: SHIM });
+  savedToken(none, 'tok');
+  assert.deepStrictEqual(none.tools.moveEntries(), []);
+  assert.ok(!fs.existsSync(none.claude), 'no ~/.claude.json made');
+  const other = setup({ filtered: true, filterShim: SHIM, claudeJson: servers({ mine: TICKETS_OWN }) });
+  savedToken(other, 'tok');
+  other.tools.moveEntries();
+  assert.deepStrictEqual(readJson(other.claude), { mcpServers: { mine: TICKETS_OWN } }, 'none added');
+  // a tokenPage row with no token saved has none of Agentic Works' to move (none is registered without a token)
+  const empty = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(docsOwn('')) });
+  empty.tools.moveEntries();
+  assert.deepStrictEqual(readJson(empty.claude).mcpServers.docs, docsOwn(''));
+});
+
+test('moveEntries: a skill catalog turned off is left to applyCatalog', () => {
+  const { chooseCatalog } = require('../src/skillChoices');
+  const s = setup({ catalog: true, filtered: true, filterShim: SHIM, claudeJson: withDocs(docsOwn('tok')) });
+  savedToken(s, 'tok');
+  chooseCatalog(s.home, 'docs', false);
+  assert.deepStrictEqual(s.tools.moveEntries(), []);
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsOwn('tok'), 'neither moved nor taken out');
+  chooseCatalog(s.home, 'docs', true);
+  s.tools.moveEntries();
+  assert.deepStrictEqual(readJson(s.claude).mcpServers.docs, docsFiltered('tok'), 'on: moved');
+});
+
+test('moveEntries: an entry already right is not written again; a file it cannot read is left, said once per server', () => {
+  const s = setup({ filtered: true, filterShim: SHIM, claudeJson: withDocs(docsFiltered('tok')) });
+  savedToken(s, 'tok');
+  const was = fs.statSync(s.claude);
+  assert.deepStrictEqual(s.tools.moveEntries(), []);
+  assert.deepStrictEqual([fs.statSync(s.claude).ino, fs.statSync(s.claude).mtimeMs], [was.ino, was.mtimeMs], 'not written');
+  const bad = setup({ filtered: true, filterShim: SHIM, claudeJson: '{' });
+  savedToken(bad, 'tok');
+  assert.deepStrictEqual(bad.tools.moveEntries(), ['docs', 'mail', 'tickets'].map((id) => `${id}: ${bad.claude} is not a JSON object; it was left alone`));
+  assert.strictEqual(fs.readFileSync(bad.claude, 'utf8'), '{');
 });
 
 // ---- install: a server's program from its GitHub release, through gh (a fake runner here: no gh, no network)

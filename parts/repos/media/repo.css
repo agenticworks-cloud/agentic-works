@@ -26,6 +26,8 @@ select.copy, .links select { font: inherit; color: var(--vscode-dropdown-foregro
 
 /* the list */
 .empty { padding: 12px 0; color: var(--vscode-descriptionForeground); }
+/* over a list kept from an earlier read, until the new one replaces it: when it was read */
+.asof { padding: 6px 6px 0; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
 .list { padding-top: 6px; }
 .line { display: grid; grid-template-columns: 12em 3.5em minmax(0, 1fr) auto; gap: 12px; align-items: baseline;
   padding: 3px 6px; border-radius: 3px; cursor: pointer; }

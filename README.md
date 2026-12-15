@@ -252,21 +252,35 @@ files. Required keys are marked **required**.
   `~/.config/agentic-works/skills.json`. It replaces or removes only a copy still as it left it: one the user edited, or a
   folder of that name it never wrote, is left alone, with a line in the Agentic Works output channel. A skill dropped from
   the file is removed at the next start. A source holding a link isn't used. An entry with `"default": false` is off
-  until the user turns it on: the Perch sidebar's Skills tab lists the company's skills with a switch on each, and All
-  on and All off, so a user can turn any of them, on by default or not, on or off. The choices are kept in
+  until the user turns it on: the Perch sidebar's Skills tab lists the company's skills with a switch on each, so a user
+  can turn any of them, on by default or not, on or off. The choices are kept in
   `~/.config/agentic-works/skill-choices.json` and applied at once.
 - `skillCatalog` (optional, on one entry of `mcpServers`): `true` marks that server as the company's skill catalog, a
   server through which a task finds and fetches the company's skills as it needs them, rather than a set copied at
-  each start. The Skills tab gives it one row, "<company>'s skill catalog", with one switch, on unless the user turns
-  it off. On, the server is registered for Claude Code as any connected row is; with no token yet, Connect your tools
+  each start. The Skills tab gives it one node, "<company>'s skills", with one switch, on unless the user turns it
+  off. On, the server is registered for Claude Code as any connected row is; with no token yet, Connect your tools
   opens on it. Off, Agentic Works takes its own entry out of `~/.claude.json` (an entry of that name it didn't write is
   left), keeps the token, and doesn't register it again until it is turned back on. A chat sees the change from its
   next start. Codex isn't given it. What the server offers, and where a fetched skill goes, is the company's.
+- `skillList` (optional, on the skill catalog, whose `register` must be `http`): `{ "url": "https://…", "open": [...] }`,
+  where the catalog's whole list can be read. Agentic Works fetches it with a GET and the register's headers (the saved
+  token in them), expecting a JSON array of `{ name, description, semanticVersion, category }`, and keeps the newest
+  version of each name. With the catalog on, the Skills tab shows them under its node by `category`: the groups named
+  in `open` first and open, the rest by name and closed. The URL may not hold `${token}`.
 
   Agentic Works' own skills (its `skills/` folder, today `agentic-works-items` and `agentic-works-topic`) are copied the same way at every
   start, with a company file or without one, and recorded in `~/.config/agentic-works/own-skills.json`. A copy you
   edited, or a folder of that name Agentic Works never wrote, is left alone.
   A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
+- `secretFilter` (optional, on an entry of `mcpServers`): `true` puts Agentic Works' `aw-mcp-filter` in front of that
+  server, so what the secret check's rules find in its answers is hidden before an agent reads it
+  ([note 124](docs/notes/124-secrets-in-mcp-answers.md)). Only a server started as a command (a `stdio` `register`)
+  can have it; on any other, the file is invalid. **Connect your tools** then gives Claude Code the filtered entry in
+  place of the server's own: the filter's program, with the server's command and arguments after `--` and its `env`
+  as it was. An entry of the server's own that Agentic Works wrote before moves to the filtered one by itself, at the
+  next window start or when its row is checked, and back the same way when `secretFilter` is taken out. On Windows
+  there is no filter, and Claude Code is given the server's own entry. Uninstalling Agentic Works puts the server's
+  own entry back.
 
 ```json
 {
@@ -390,3 +404,9 @@ shares. Built on works7 and included in 1.1.41.
 check's rules find is hidden in the copies agents read and in what the sidebars keep, a copy is deleted with the last
 tab showing its item, and an agent uses a hidden value by its handle, fetched with `aw-secret` in its own command once
 you allow that command. Built on works4, merged locally into main in `49d0731e` and included in 1.1.42.
+
+[docs/notes/124-secrets-in-mcp-answers.md](docs/notes/124-secrets-in-mcp-answers.md): Secrets in an MCP server's
+answers: `aw-mcp-filter`, a small MCP server of Agentic Works' that stands in front of a server under its name, hides
+what the secret check's rules find in each answer before the agent's client reads it, whatever the check's switch says,
+and an agent uses a hidden value by its handle, as in the copies. A flag in the company file puts the filter in front of
+a server. Built on works4, merged locally into main in `88c1c754` and included in 1.1.44.

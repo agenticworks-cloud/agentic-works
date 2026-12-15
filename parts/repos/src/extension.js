@@ -21,6 +21,7 @@ const { createRepoCache } = require('./repoCache.js');
 const { createNewFolders, checkName, listFolders } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
 const { createBranchStore } = require('./branchStore.js');
+const { createPullLists } = require('./pullLists.js');
 const { createPageFiles, specOfPageFile } = require('./pageFiles.js');
 const { holderFor } = require('./secretHide.js');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen.js');
@@ -84,11 +85,12 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   context.subscriptions.push({ dispose: () => { holder.releaseAll(); holder.dispose(); copiesOpen.dispose(); } });
   // a repo's tab (note 106): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
   // branch is read with this part's GitHub client and kept per repo under home, and the page it shows is written there
-  // for the chat (note 109)
+  // for the chat (note 109). The PR lists it reads are kept in this part's storage folder, so that a tab with none to
+  // show draws the last one at once (note 106, "The PR list")
   const panels = createRepoPanels({
     vscode, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), workspaceState: context.workspaceState, local,
     clientFor, branches: createBranchStore({ file: path.join(home, '.config', 'agentic-works', 'repo-branches.json') }),
-    pages: createPageFiles({ dir: pagesDir }), switches, holder, copiesOpen, log,
+    pages: createPageFiles({ dir: pagesDir }), lists: createPullLists({ dir: path.join(store, 'pull-lists') }), switches, holder, copiesOpen, log,
   });
   context.subscriptions.push(panels);
   // Pages written before they were hidden go, once (the page files and current-*.md); then the pages no window shows

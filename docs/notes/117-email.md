@@ -15,6 +15,8 @@ merged locally into main in `19d97a6` (2026-12-09), included in 1.1.38). Its Inb
 Outlook splits it, followed on 2026-12-09, merged locally into main in `349af22` and included in 1.1.38 (*Focused and
 Other (2026-12-09)*, there).
 
+A Gmail beside Outlook, in the same part, is designed in [note 125](125-gmail.md) (2026-12-13, not yet approved).
+
 ## Why
 
 Sean, 2026-12-06: "it's that i do not check my emails often as ppl normally use chat. however, once in a while i miss
@@ -71,7 +73,8 @@ opening Outlook to make sure.
 - **Toasts or sounds** *(my call: the badge is the indicator Sean asked for)*.
 - **Judging what an email asks** in the first version (*Later: agent-based rules*).
 - **Codex for Ask**, as in [note 111](111-open-chat.md).
-- **Other mailboxes**: only the signed-in account's own, not shared or delegated ones.
+- **Other mailboxes**: only the signed-in account's own, not shared or delegated ones. A personal Gmail beside it
+  is designed in [note 125](125-gmail.md).
 
 ## Anti-goals
 
@@ -303,6 +306,14 @@ name]" — the same call for Teams' conversation tab, labelled **Teams**)*. The 
 label used to carry it. Built on `tab-titles-by-kind`, merged locally into main in `df060c3c` and included in 1.1.40.
 Jira's ticket tab and Confluence's page tab followed on 2026-12-13, labelled **Jira** and **Confluence** (the Jira
 part's notes 101 and 102), built on works7 and merged locally into main in `b4e58fa0` and included in 1.1.42.
+
+**After a reload** *(Sean, 2026-12-14: "how did i end up with 2 email tabs in the main window?")*: VS Code brings an
+Email tab back with no page until it is shown, so opening a thread didn't close it, and clicking it later made two.
+Opening a thread now closes those waiting Email tabs too, all but the new one in front, and forgets them, so none comes
+back after the restore's wait. A draft must not go: each tab's saved entry keeps whether its page has a typed, unsent
+draft, and while an entry with no page may hold one, or an open tab with a draft stays, no waiting tab is closed, since
+all are labelled **Email** and which is which can't be told *(my call)*. A tab opened again from the saved list closes
+nothing, as before. Built on works6 and merged locally into main in `ae202e86` and included in 1.1.44.
 
 - **The messages** *(Sean)*, each with its sender, time, To and CC, and body. Oldest at the top and newest at the
   bottom, scrolled to the bottom, as the Teams tab is *(my call)*. They come from every folder but Drafts, so his own
@@ -1158,7 +1169,8 @@ EMAIL                                                        🔍 ⟳
 *(Sean: "have a search entry"; the button and the folder, my calls in the picture he approved; the rest, my calls)*
 
 - **🔍** opens VS Code's input box at the top of the window, "Search email", with the last search's words in it. Enter
-  searches. Escape, or nothing typed, changes nothing.
+  searches. Escape, or nothing typed, changes nothing. *(2026-12-15: a box in the sidebar instead, *The search box in
+  the sidebar*, at the end.)*
 - **What it searches:** his whole mailbox, every folder, in the sender, the subject and the body, as Outlook's search
   does by default; Microsoft Graph's search of his messages, read-only. Outlook's search words work too, since
   Microsoft reads them: `from:ana`, `to:kim`, `subject:budget`.
@@ -1674,6 +1686,8 @@ EMAIL                                                        🔍 ⟳
   picked.
 - **Search** (🔍) and **Check Now** (⟳) stay in the title bar *(my call, kept)*. A search's results are the list, with
   the picker reading **Search: budget** and a ✕ on its line to close it and go back to the last folder *(my call)*.
+  *(2026-12-15: 🔍 opens a box in the sidebar, whose ✕ closes the search, and the line is gone: *The search box in
+  the sidebar*, at the end.)*
 - **The sign-in states** — Sign in to Microsoft, Allow mail, Switch Teams on, and the 403 "can't read mail" line —
   are drawn in the page in place of the rows *(my call)*, where the second version used VS Code's own empty-view
   welcome (which only a tree has). The one line and button read the same.
@@ -1796,6 +1810,9 @@ a read that fails (offline, 429, 5xx, a 404 on the folder)
 
 ### An emptied Needs you (2026-12-11)
 
+*(Gone on 2026-12-15: Needs you became a section above the list, never its pick; see* Needs you as a section, as in
+Teams *below.)*
+
 Sean, 2026-12-11: "when needs you is empty, or became empty by checking all the mails, can we disable clicking it and
 move to inbox automatically? it it became empty by checking the last mail, so a short transition effect so that a user
 can notice that". Built on the branch `email-needs-empty` (`c393c62b`), merged locally into main in `7db48f3d` and
@@ -1851,3 +1868,89 @@ which `media/list.css` pulses, and stills under `prefers-reduced-motion`.
 
 **Still to check, live:** the line at a real start (Reload Window with Email showing), the pulse in his theme, and the
 line still with the system's reduced motion on.
+
+### Needs you as a section, as in Teams (2026-12-15)
+
+Sean, 2026-12-15, with a picture of the Email sidebar beside the Teams one: "teams chat, i think we show the needs you
+chats right unde rthe Needs you line. can we do the same with email?" To the playback below: "yeah make it foldable,
+but, by default expanded". Built on works7, from local main at `9b43970c`, merged locally into main in `37f743fc` and
+included in 1.1.44.
+
+Until then Needs you was the first of the quick links, a pick like the Inbox: its emails showed only while it was
+picked, in the list under the links. Teams' Needs you (note 121) is a section whose chats are always under its line.
+
+```
+EMAIL                                                        🔍 ⟳
+ ▾ Needs you  2 · Last checked 09:57
+   (BC) Ben Carter                                        08:49   ✕   <- Clear, on hover
+        Re: Budget numbers by Friday?
+        Here are the numbers you asked for…
+   (AS) Ana Silva                                         07:53
+        Out sick today
+        I'll be back tomorrow; Kim covers…
+   Inbox                                              <- the pick
+   Sent Items
+   All folders                                              ▾
+ ─────────────────────────────────────────────────────────────
+   Focused   Other
+ ─────────────────────────────────────────────────────────────
+   (the Inbox's emails)
+```
+
+- **Needs you is a section, first, and no longer a pick** *(Sean)*: its emails are always right under its line, in
+  the three-line rows and with **Clear**, whatever the list below shows. A row opens its thread, as before.
+- **It folds; open at first** *(Sean: "make it foldable, but, by default expanded")*. A click on its line, or Enter or
+  Space, folds or opens it. Folded, it stays so while the page lives, as the list's pick does; a reload opens it
+  again *(my call, as Teams' does in a window)*. Its line keeps the count and "Last checked" either way.
+- **The quick links are the Inbox and Sent Items**, and the list starts on the Inbox, Focused *(my call)*. All folders
+  never listed Needs you.
+- **With none, one muted line under its line**: "Checking…", pulsing, until a check has worked, then "Nothing needs
+  you." *(my call, as in Teams)*. So *An emptied Needs you (2026-12-11)* goes: no greyed link, no move to the Inbox and
+  no fade, since the list is never on Needs you.
+- **An email that needs him still shows in its folder too** *(my call, as a chat stays in Chats)*.
+- **Unchanged:** the badge counts Needs you and only it; Clear is on its rows only.
+
+How: the extension's state gives `needs` its `rows` (`recordRow`) and `note`, and the pick starts at the Inbox
+(`src/extension.js`); `EmailSidebar.post()` gives those rows their faces too; the page (`media/list.js`) draws the
+section above the quick links and folds it, which it asks the extension nothing about. A page of before, asking for
+Needs you as a pick, is answered with nothing.
+
+**Still to check, live:** the section in his sidebar, its fold, and a long Needs you pushing the folders down.
+
+### The search box in the sidebar (2026-12-15)
+
+Sean, 2026-12-15, with a picture of the Email sidebar: "the email sidebar, atm when you click the search icon it opens
+up in the vscode's command entrix box, can we show the search entry just below it in the sidebar?", then "looks good"
+to the change as described. Built on works2, from local main at `f716af31`; merged locally into main in `55829c01` and
+included in 1.1.44. It met *Needs you as a section, as in Teams* (above) when works2 was brought up to main at
+`001c4bf2`; how the two sit together is the last bullet below.
+
+- **🔍 opens a box in the sidebar** *(Sean)*, just under the title bar, above Needs you, in place of VS Code's input
+  box at the top of the window. **Email: Search** in the Command Palette shows the view and opens it too.
+- *(my calls, as described to him)*:
+  - The box opens with the cursor in it and the last search's words selected, as the input box had them.
+  - **Enter** searches; typing alone doesn't, since each search asks Microsoft to look through his whole mailbox.
+    With nothing typed, Enter does nothing.
+  - The box stays open while the results show. Its **✕**, or **Escape**, closes the search and the box, back to
+    where he was; so does a pick of a quick link or a folder. 🔍 with the box open puts the cursor back in it.
+  - The line "Search: budget ✕" above the results is gone: the box says the same.
+- **Unchanged**: what it searches, one search at a time, "Searching…" with VS Code's progress line, More…, and the
+  search forgotten at a reload, at Sign Out and at a sign-in as another account, its words with it.
+- *(my calls, in the build)*: what he types stays his while the list is drawn again, until the box closes; the Enter
+  that ends a word being composed (Korean, say) isn't a search; the Focused/Other toggle leaves the box open, as it
+  isn't a pick of a place; a lost sign-in keeps the box and its search, as it keeps the search; the box is drawn as the
+  Teams sidebar's filter box is.
+- *(my calls, with Needs you as a section)*: the box is the first thing under the title bar, above the section, as
+  Sean asked for it "just below" 🔍. The section stays under the box while a search shows, open or folded as he left
+  it, as it does "whatever the list below shows"; the results are that list, under the quick links. With the box open,
+  a Needs you row opens its thread and its ✕ (Clear) clears it, as before, and the box and the search stay, as they do
+  when a result's row opens. A long Needs you pushes the results down, as it does any folder's emails.
+
+How: the extension owns whether the box is open (`box` in `src/extension.js`) and sends it with every state as
+`searchBox: { open, words, focus }`; 🔍 (`pigeon.search`) opens it and adds one to `focus`. The page (`media/list.js`)
+draws it first, above the Needs you section; it fills the box with `words` only as it opens, and puts the cursor in it
+as it opens or when `focus` changes; Enter posts `{ type: 'search', words }`, and Escape and the ✕ post
+`{ type: 'closeSearch' }`.
+
+**Still to check, live:** the box in his theme, the cursor landing in it from the title bar and from the Command
+Palette, Escape and the ✕ taking him back, and the results under a long Needs you.

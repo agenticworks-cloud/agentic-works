@@ -1782,40 +1782,83 @@ assert.deepStrictEqual([items(), etab('Rules').textContent, etab('Rules').classL
 etab('Commands').click(); out.length = 0;
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], skills: [{ name: 'x', source: 'yours', description: '', file: '/x' }], mcp: [], agents: [], commands: [] });
 assert.deepStrictEqual([items(), etab('Skills').classList.contains('on')], [[['x', 'yours']], true], 'the host\'s kept tab, when the list comes again');
-// the company's skills, first, under its name: how many are on, All on and All off, and an On/Off switch (a pill at the
-// row's right edge) on each; an off one dimmed; core ones say so, and a note says what the home holds that the switch doesn't
+// the company's copied skills: ordinary rows, each with an On/Off switch (a pill at the row's right edge); an off one dimmed;
+// core ones say so, and a note says what the home holds that the switch doesn't; no header line, no All on or All off
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } },
   { name: 'acme-extra', source: 'Acme', description: 'Extra.', file: '/s/acme-extra/SKILL.md', files: ['SKILL.md'], company: { on: false, core: false, note: '' } },
   { name: 'acme-kept', source: 'Acme', description: '', file: '/h/.claude/skills/acme-kept/SKILL.md', files: ['SKILL.md'], company: { on: false, core: true, note: 'edited; left in place' } },
   { name: 'x', source: 'yours', description: '', file: '/x' }] });
-assert.strictEqual($('#past .cohd .ct').textContent, "Acme's skills · 1 of 3 on");
+assert.strictEqual($('#past .cohd'), null, 'no header line');
 assert.deepStrictEqual(items(), [['acme-core', 'core'], ['acme-extra', ''], ['acme-kept', 'core · edited; left in place'], ['x', 'yours']]);
 assert.deepStrictEqual($$('#past .row').map((r) => [r.classList.contains('off'), (r.querySelector('button.sw') || {}).textContent]), [[false, 'On'], [true, 'Off'], [true, 'Off'], [false, undefined]], 'each switch is an On/Off pill; a row with no switch (yours) has none');
 assert.strictEqual($$('#past .row')[1].querySelector('button.sw').getAttribute('role'), 'switch');
 out.length = 0;
 $$('#past .row')[1].querySelector('button.sw').click();
 assert.deepStrictEqual(out.splice(0), [{ type: 'skillChoice', ids: ['acme-extra'], on: true }], 'a switch: its skill, and no file opened');
-$$('#past .cohd button').find((b) => b.textContent === 'All off').click();
-assert.deepStrictEqual(out.splice(0), [{ type: 'skillChoice', ids: ['acme-core', 'acme-extra', 'acme-kept'], on: false }]);
-$$('#past .cohd button').find((b) => b.textContent === 'All on').click();
-assert.deepStrictEqual(out.splice(0), [{ type: 'skillChoice', ids: ['acme-core', 'acme-extra', 'acme-kept'], on: true }]);
 $$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/s/acme-core/SKILL.md' }, 'the row still opens its SKILL.md');
-// the company's skill catalog: one row, first and above the skills' header, with its On/Off switch; its server and a note
+// the company's skill catalog: a node, first, with its On/Off switch, its server and a note; without a list (no skillList in
+// the company file) nothing under it
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skill catalog", source: 'Acme', description: 'Skills found and fetched through Acme MCP', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: 'not connected yet' } },
+  { name: "Acme's skills", source: 'Acme', description: 'Skills found and fetched through Acme MCP', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: 'not connected yet', listable: false, open: [], list: null } },
   { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } }] });
-assert.deepStrictEqual(items(), [["Acme's skill catalog", 'via Acme MCP · not connected yet'], ['acme-core', 'core']]);
-assert.ok($('#past .row').compareDocumentPosition($('#past .cohd')) & 4, 'the catalog above the skills\' header');
-assert.strictEqual($('#past .cohd .ct').textContent, "Acme's skills · 1 of 1 on", 'the catalog is not one of the skills counted');
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP · not connected yet'], ['acme-core', 'core']]);
 out.length = 0;
 $$('#past .row')[0].querySelector('button.sw').click();
 assert.deepStrictEqual(out.splice(0), [{ type: 'catalogChoice', id: 'acme-mcp', on: false }], 'its switch: the catalog, and nothing opened');
 $$('#past .row')[0].click();
 assert.deepStrictEqual(out.splice(0), [], 'no file to open');
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skill catalog", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '' } }] });
-assert.deepStrictEqual([$('#past .row').classList.contains('off'), $('#past .row button.sw').getAttribute('aria-checked'), $('#past .cohd')], [true, 'false', null], 'off: dimmed; no skills, no header');
+  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list: null } }] });
+assert.deepStrictEqual([$('#past .row').classList.contains('off'), $('#past .row button.sw').getAttribute('aria-checked'), items().length], [true, 'false', 1], 'off: dimmed, and nothing under it');
+// on, with a list (note 101): its groups under it, the company's open ones first and open, the rest by name and closed, each
+// with its count; a group's skills by name, with their version, the description on hover, and nothing to open
+const cat = (list) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
+  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list } },
+  { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } }] });
+cat({ loading: true });
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['Loading…', ''], ['acme-core', 'core']], 'while the list is fetched');
+cat({ error: 'HTTP 401' });
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ["Couldn't get the list: HTTP 401", ''], ['acme-core', 'core']], 'why there is none');
+cat({ skills: [
+  { name: 'tooling-b', version: '1.0.0', group: 'tooling', description: 'B tool.' },
+  { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' },
+  { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' },
+  { name: 'type-a', version: '1.2.0', group: 'platform', description: 'Ay types.' }] });
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '2'], ['type-a', '1.2.0'], ['type-z', '2.1.0'], ['dev', '1'], ['tooling', '1'], ['acme-core', 'core']]);
+const row = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t);
+assert.deepStrictEqual([row('type-a').title, row('platform').querySelector('.tw').textContent, row('dev').querySelector('.tw').textContent], ['type-a 1.2.0\nAy types.', '▾', '▸']);
+out.length = 0; row('type-a').click(); assert.deepStrictEqual(out.splice(0), [], 'a skill of the catalog: nothing to open');
+row('dev').click();   // a group's row opens or closes it, kept as the list comes again
+assert.deepStrictEqual(items().slice(4, 6), [['dev', '1'], ['dev-a', '0.3.0']]);
+row('platform').click();
+assert.deepStrictEqual(items().slice(1, 4), [['platform', '2'], ['dev', '1'], ['dev-a', '0.3.0']]);
+assert.deepStrictEqual(out.splice(0), [], 'opening a group asks the host nothing');
+cat({ skills: [{ name: 'type-a', version: '1.2.0', group: 'platform', description: 'Ay types.' }, { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' }] });
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '1'], ['dev', '1'], ['dev-a', '0.3.0'], ['acme-core', 'core']], 'kept as the list comes again');
+// the search finds a catalog skill by name, description or group, closed groups too, with its group and the node above it
+cat({ skills: [
+  { name: 'tooling-b', version: '1.0.0', group: 'tooling', description: 'B tool.' },
+  { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' },
+  { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' }] });
+const search = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); };
+search('zed');
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '1'], ['type-z', '2.1.0']], 'by description, in a group closed');
+search('type-z');
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '1'], ['type-z', '2.1.0']], 'by name alone');
+search('tooling');
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['tooling', '1'], ['tooling-b', '1.0.0']], 'by group');
+search('core');
+assert.deepStrictEqual(items(), [['acme-core', 'core']], 'nothing of the catalog matches: none of it shown');
+search('');
+assert.deepStrictEqual(items().length, 6, 'cleared: as it was');
+cat({ skills: [] });
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['No skills listed.', ''], ['acme-core', 'core']]);
+// two open groups: in the company's order, not by name, both open
+host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
+  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['ops', 'data'],
+    list: { skills: [{ name: 'data-x', version: '1.0.0', group: 'data', description: '' }, { name: 'ops-x', version: '1.0.0', group: 'ops', description: '' }, { name: 'aa-x', version: '1.0.0', group: 'aa', description: '' }] } } }] });
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['ops', '1'], ['ops-x', '1.0.0'], ['data', '1'], ['data-x', '1.0.0'], ['aa', '1']]);
 etab('Sessions').click(); out.length = 0;
 host({ type: 'past', failed: ['codex'], sessions: [] });
 assert.deepStrictEqual([rows().length, $('#past .none').textContent], [0, 'The sessions of Codex could not be read.'], 'nothing to list says why');

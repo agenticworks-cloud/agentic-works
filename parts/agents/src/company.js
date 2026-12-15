@@ -239,7 +239,28 @@ function server(s, i, seen, home, notes) {
     if (seen.has(CATALOG)) throw new Invalid(`${at}.skillCatalog`, 'only one server may be the skill catalog');
     seen.add(CATALOG);
   }
-  return { id: s.id, name: s.name, about: s.about, register: reg, connect: conn, install: install(s.install, `${at}.install`, home), skillCatalog: s.skillCatalog === true };
+  const list = skillList(s.skillList, `${at}.skillList`, s.skillCatalog === true, reg);
+  // secretFilter: Connect your tools gives Claude Code this server with aw-mcp-filter in front of it, which hides the
+  // secrets in its answers (note 124; src/tools.js). The filter starts the server's own command: a stdio server only
+  if (s.secretFilter !== undefined && typeof s.secretFilter !== 'boolean') throw new Invalid(`${at}.secretFilter`, 'must be true or false');
+  if (s.secretFilter === true && reg.type !== 'stdio') throw new Invalid(`${at}.secretFilter`, 'only a server started as a command (stdio) can have the filter');
+  return { id: s.id, name: s.name, about: s.about, register: reg, connect: conn, install: install(s.install, `${at}.install`, home), skillCatalog: s.skillCatalog === true,
+    skillList: list, secretFilter: s.secretFilter === true };
+}
+
+// skillList: where the skill catalog's skills are listed, for the Skills tab's tree (parts/agents): an https address
+// answering a GET with a JSON array, fetched with the register's headers (so only on an http catalog), and `open`, the
+// groups shown first and open. No token in the address: it goes only in headers.
+function skillList(v, at, isCatalog, reg) {
+  if (v === undefined || v === null) return null;
+  if (!isObject(v)) throw new Invalid(at, 'must be an object');
+  if (!isCatalog) throw new Invalid(at, 'only the skill catalog (skillCatalog: true) may have one');
+  if (reg.type !== 'http') throw new Invalid(at, 'only an http server may have one: it is fetched with its headers');
+  if (!isHttps(v.url)) throw new Invalid(`${at}.url`, 'must be an https URL');
+  if (v.url.includes(TOKEN)) throw new Invalid(`${at}.url`, `${TOKEN} may appear only in headers or env`);
+  const open = v.open === undefined ? [] : v.open;
+  if (!Array.isArray(open) || !open.every((g) => isString(g) && g)) throw new Invalid(`${at}.open`, 'must be an array of group names');
+  return { url: v.url, open: [...open] };
 }
 
 // jira: the company's Jira site and the user's email, for the Get started page to fill in: { site, email }, both

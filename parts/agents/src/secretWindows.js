@@ -71,4 +71,33 @@ async function lookForHeld(texts, { dir = socketDir(), timeoutMs = 1500 } = {}) 
   return per.flat().slice(0, MAX_HITS);
 }
 
-module.exports = { socketDir, privateFolder, listSockets, request, lookForHeld };
+/**
+ * The Claude Code a `filteredFor` request names as the one asking (note 124, Ruling 41's fix), in one of two forms:
+ * { agent }, a terminal's hook program's parent, its pid; or { tab, window }, a Claude tab's id and its window's pid.
+ * Those members alone, each well formed (a pid a positive integer, an id a non-empty string), or null: neither form,
+ * both, or a malformed one. The client asks no window with null, and the window answers it false.
+ */
+function askerOf(v) {
+  if (v === null || typeof v !== 'object') return null;
+  const pid = (n) => Number.isInteger(n) && n > 0;
+  const byAgent = v.agent !== undefined, byTab = v.tab !== undefined || v.window !== undefined;
+  if (byAgent === byTab) return null;
+  if (byAgent) return pid(v.agent) ? { agent: v.agent } : null;
+  return typeof v.tab === 'string' && v.tab !== '' && pid(v.window) ? { tab: v.tab, window: v.window } : null;
+}
+
+/**
+ * Asks every window at once whether a live aw-mcp-filter in front of the server `name` has hidden an answer for the
+ * Claude Code session `session`, started by the Claude Code `asker` names (note 124: the check's proof at run time;
+ * Ruling 41's fix): { agent } or { tab, window } (askerOf), the request, `filteredFor`, carrying those members alone.
+ * Only a reply of { filtered: true } is a yes: a window from before the fix answers this name {} (Ruling 48). With no
+ * name, no session, or an asker that isn't exactly one well-formed form, no window is asked.
+ */
+async function filterRunning(name, session, asker, { dir = socketDir(), timeoutMs = 1500 } = {}) {
+  const who = askerOf(asker);
+  if (typeof name !== 'string' || !name || typeof session !== 'string' || !session || !who) return false;
+  const replies = await Promise.all(listSockets(dir).map((sock) => request(sock, { op: 'filteredFor', name, session, ...who }, { timeoutMs })));
+  return replies.some((r) => !!r && r.filtered === true);
+}
+
+module.exports = { socketDir, privateFolder, listSockets, request, lookForHeld, askerOf, filterRunning };

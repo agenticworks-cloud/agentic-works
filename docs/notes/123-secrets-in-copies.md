@@ -222,6 +222,9 @@ the copies are *(Sean, 2026-12-13, taking my recommendation)*:
 - **The email list:** each mail's subject and preview (`checker.js`, kept by `store.js`; shown by `list.js`).
 - **Jira's Needs you:** up to 200 characters of a comment or a mention (`needsYou.js`, kept by `needsStore.js`).
 
+Since 2026-12-15 a record of the same kind is hidden the same way: the PR lists the Repos part keeps for its repo
+tabs, each PR's title (`repoPanel.js`, kept by `pullLists.js`; note 106, [The PR list](106-repo-panel.md#list)).
+
 How:
 
 - **Hidden before it is kept**, by the same rules and exceptions as a copy, with note 112's short placeholder,
@@ -270,7 +273,8 @@ copy's header names it by its full path.
    - `aw-secret: the user said no`;
    - `aw-secret: the agent's command does not name <h>; fetch it in the command itself`;
    - `aw-secret: not run by an agent's command`;
-   - `aw-secret: no open tab holds <h>; open the chat (or email, ticket, page, PR) in VS Code`;
+   - `aw-secret: no window holds <h>; open the chat (or email, ticket, page, PR) in VS Code, or read it again
+     through the tool that showed it`;
    - `aw-secret: no answer within 90 s` *(my call: under the 120 s Claude Code gives a command by default)*;
    - `aw-secret: no VS Code window is running`.
 7. **A late answer gives nothing.** VS Code cannot close a modal from code, so a modal can outlive its request; an
@@ -547,7 +551,7 @@ of the whole branch and its one wave of fixes (`c1f6febc` to `d058f936`). What w
   the same command names only the values the first did not *(my call)*.
 - **Which window answers.** All windows are asked at once whether they hold the handle, and the first in the sockets'
   order that does is asked for the value. A reply `aw-secret` does not know (from a window on an older version) gives
-  the "no open tab holds" line, and so does a window that goes away before it answers *(my call)*.
+  the "no window holds" line, and so does a window that goes away before it answers *(my call)*.
 - **Where the servers run.** A window runs its server, loads the key and writes the shim only where the Agents part
   runs inside Agentic Works, whose parts can reach its service; Perch on its own does none of it, having no parts that
   hide. A server that cannot start is traced; that window's copies still show handles, which `aw-secret` then cannot

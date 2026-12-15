@@ -126,8 +126,15 @@ class Threads {
 
   // One thread tab at a time: opening another closes the ones with no unsent work, so tabs don't pile up. A tab whose
   // page has a typed, unsent draft (tab.dirty, reported by the page) stays, so nothing half-written is thrown away.
+  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
+  // unless a tab with a draft stays, open or maybe among them (savedTabs.closeWaiting).
   _closeOthers(keep) {
     for (const tab of [...this.tabs.values()]) if (tab.id !== keep && !tab.dirty && !tab.closed) tab.panel.dispose();
+    if (!this.saved || !this.saved.closeWaiting || [...this.tabs.values()].some((t) => t.id !== keep && !t.closed)) return;
+    setTimeout(() => {
+      const kept = this.tabs.get(keep);
+      if (kept && !kept.closed) this.saved.closeWaiting((id) => this.tabs.has(id), kept.panel.viewColumn);
+    }, 0);
   }
 
   /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
@@ -272,7 +279,7 @@ class Threads {
       this._bg(this._lookForChat(tab));
       return;
     }
-    if (m.type === 'dirty') { tab.dirty = !!m.on; return; }
+    if (m.type === 'dirty') { tab.dirty = !!m.on; if (this.saved && this.saved.dirtied) this.saved.dirtied(tab.id, tab.dirty); return; }
     if (m.type === 'openChat') { this._bg(this._openChat(tab)); return; }
     if (m.type === 'askMessage') { this._bg(this._askMessage(tab, m)); return; }
     if (m.type === 'send') { this._bg(this._send(tab, m)); return; }

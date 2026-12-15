@@ -285,10 +285,9 @@ ${glyphCss}
   #past .none { padding: 4px; }
   #past .settings { margin-top: 6px; padding: 3px 4px; border-radius: 3px; cursor: pointer; color: var(--vscode-descriptionForeground); }
   #past .settings:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
-  #past .cohd { display: flex; align-items: center; gap: 6px; padding: 4px 4px 2px; font-size: 11px; color: var(--vscode-descriptionForeground); }
-  #past .cohd .ct { flex: 1; }
-  #past .cohd button { font-size: 11px; padding: 1px 6px; border: none; border-radius: 3px; background: none; color: var(--vscode-textLink-foreground); cursor: pointer; }
-  #past .cohd button:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #past .row.cgroup { padding-left: 16px; }
+  #past .row.cleaf, #past .row.cnote { padding-left: 28px; cursor: default; }
+  #past .row.cnote .t { color: var(--vscode-descriptionForeground); }
   #past .row button.sw { flex: none; margin-left: 2px; padding: 1px 9px; font-size: 10px; line-height: 15px; border-radius: 9px; border: 1px solid var(--vscode-panel-border); background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
   #past .row button.sw.on { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); background: var(--vscode-toolbar-hoverBackground); }
   #past .row button.sw:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
@@ -728,6 +727,8 @@ ${glyphCss}
   const ETABS = [['sessions', 'Sessions'], ['skills', 'Skills'], ['rules', 'Rules'], ['mcp', 'MCP'], ['agents', 'Agents'], ['commands', 'Commands']];
   let pastFilter = '', etabOn = 'sessions', explorer = { sessions: [], failed: [] };
   const openNodes = new Set();   // the skills opened to show their files, by SKILL.md path
+  const groupOpen = new Map();   // the skill catalog's groups, open or closed, by name (note 101)
+  let pastShow = null;           // the lists' search, run again as a catalog group is opened or closed
   function drawExplorer(m) {
     explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [] };
     if (m.tab && ETABS.some((t) => t[0] === m.tab)) etabOn = m.tab;
@@ -753,12 +754,21 @@ ${glyphCss}
     const find = document.createElement('input'); find.placeholder = 'Search ' + ETABS.find((t) => t[0] === etabOn)[1].toLowerCase().replace('mcp', 'MCP servers') + '…'; find.value = pastFilter;
     const rows = el('div', 'rows');
     const show = () => {
-      const q = find.value.trim().toLowerCase(); pastFilter = find.value; let parent = null;
+      const q = find.value.trim().toLowerCase(); pastFilter = find.value; let parent = null, node = null;
+      // the catalog's skills the search finds, by group: their groups and the catalog's node are shown with them
+      const hit = new Set();
+      if (q) for (const r of rows.children) if (r.classList.contains('cleaf') && r.dataset.t.includes(q)) hit.add(r.dataset.g);
       for (const r of rows.children) {
         if (r.classList.contains('file')) { r.hidden = !parent || parent.hidden || !openNodes.has(parent.dataset.f); continue; }
-        parent = r; if (r.dataset.t !== undefined) r.hidden = !!q && !r.dataset.t.includes(q);
+        const under = !node || node.hidden;
+        if (r.classList.contains('cleaf')) { r.hidden = under || (q ? !r.dataset.t.includes(q) : !groupOpen.get(r.dataset.g)); continue; }
+        if (r.classList.contains('cgroup')) { r.hidden = under || (!!q && !hit.has(r.dataset.g)); continue; }
+        if (r.classList.contains('cnote')) { r.hidden = under || !!q; continue; }
+        parent = r; if (r.dataset.t !== undefined) r.hidden = !!q && !r.dataset.t.includes(q) && !(r.dataset.cat && hit.size);
+        if (r.dataset.cat) node = r;
       }
     };
+    pastShow = show;
     find.addEventListener('input', show);
     if (etabOn === 'sessions') sessionRows(rows); else itemRows(rows, etabOn);
     // last, whatever tab shows: Agentic Works' settings (the host runs agenticWorks.openSettings where Agentic Works is there to answer)
@@ -801,24 +811,16 @@ ${glyphCss}
       b.addEventListener('click', (e) => { e.stopPropagation(); flip(!on); });
       return b;
     };
-    // the company's skill catalog (note 101): first, one switch for the whole set; Agentic Works registers its MCP server
-    // for Claude, or takes it out; a chat sees it from its next start
+    // the company's skill catalog (note 101): first, a node with one switch for the whole set; Agentic Works registers its MCP
+    // server for Claude, or takes it out; a chat sees it from its next start. On, with a list, its skills under it by group.
     for (const x of k === 'skills' ? list.filter((y) => y.catalog) : []) {
-      const r = el('div', 'row item' + (x.catalog.on ? '' : ' off')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = '';
+      const c = x.catalog, l = c.on && c.list ? c.list : null;
+      const r = el('div', 'row item' + (c.on ? '' : ' off')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = ''; r.dataset.cat = '1';
       r.title = [x.name, x.description].filter(Boolean).join('\\n');
-      r.append(el('span', 'tw', ''), el('span', 't', x.name), el('span', 'w', ['via ' + x.catalog.server, x.catalog.note].filter(Boolean).join(' · ')),
-        mkSwitch(!!x.catalog.on, x.name, (on) => vscode.postMessage({ type: 'catalogChoice', id: x.catalog.id, on })));
+      r.append(el('span', 'tw', l ? '▾' : ''), el('span', 't', x.name), el('span', 'w', ['via ' + c.server, c.note].filter(Boolean).join(' · ')),
+        mkSwitch(!!c.on, x.name, (on) => vscode.postMessage({ type: 'catalogChoice', id: c.id, on })));
       rows.append(r);
-    }
-    // the company's skills (note 101): first, under its name, with how many are on, All on and All off
-    const co = k === 'skills' ? list.filter((x) => x.company) : [];
-    if (co.length) {
-      const hd = el('div', 'cohd'), ids = co.map((x) => x.name);
-      hd.append(el('span', 'ct', co[0].source + "'s skills · " + co.filter((x) => x.company.on).length + ' of ' + co.length + ' on'));
-      for (const [label, on] of [['All on', true], ['All off', false]]) {
-        const b = el('button', '', label); b.addEventListener('click', () => vscode.postMessage({ type: 'skillChoice', ids, on })); hd.append(b);
-      }
-      rows.append(hd);
+      if (l) catalogRows(rows, l, c.open || []);
     }
     for (const x of list) {
       if (x.catalog) continue;
@@ -850,6 +852,35 @@ ${glyphCss}
       }
     }
     if (!list.length) rows.append(el('div', 'none', 'No ' + ETABS.find((t) => t[0] === k)[1].toLowerCase().replace('mcp', 'MCP servers') + ' here.'));
+  }
+  // the catalog's skills under its node (note 101): while fetched, or why there are none, one line; else its groups, the
+  // company's open ones first (open, until closed) and the rest by name (closed), each with its count, and under each its
+  // skills by name, with their version and their description on hover. A group's row opens or closes it; a skill has
+  // nothing to open. Which groups are open is kept for the window (groupOpen); the search (drawPast's show) finds skills in
+  // closed groups too.
+  function catalogRows(rows, l, open) {
+    const note = (text) => { const n = el('div', 'row cnote'); n.append(el('span', 'tw', ''), el('span', 't', text), el('span', 'w', '')); rows.append(n); };
+    if (l.loading) return note('Loading…');
+    if (!Array.isArray(l.skills)) return note("Couldn't get the list: " + (l.error || 'no answer'));
+    if (!l.skills.length) return note('No skills listed.');
+    const groups = new Map();
+    for (const s of l.skills) { const g = s.group || 'other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(s); }
+    const first = open.filter((g) => groups.has(g)), names = [...first, ...[...groups.keys()].filter((g) => !first.includes(g)).sort()];
+    for (const g of names) {
+      if (!groupOpen.has(g)) groupOpen.set(g, open.includes(g));
+      const skills = groups.get(g).slice().sort((a, b) => a.name.localeCompare(b.name));
+      const r = el('div', 'row cgroup'); r.dataset.g = g;
+      const tw = el('span', 'tw', groupOpen.get(g) ? '▾' : '▸');
+      r.append(tw, el('span', 't', g), el('span', 'w', String(skills.length)));
+      r.addEventListener('click', () => { groupOpen.set(g, !groupOpen.get(g)); tw.textContent = groupOpen.get(g) ? '▾' : '▸'; if (pastShow) pastShow(); });
+      rows.append(r);
+      for (const s of skills) {
+        const c = el('div', 'row cleaf'); c.dataset.g = g; c.dataset.t = [s.name, s.description, g].filter(Boolean).join(' ').toLowerCase();
+        c.title = [s.name + (s.version ? ' ' + s.version : ''), s.description].filter(Boolean).join('\\n');
+        c.append(el('span', 'tw', ''), el('span', 't', s.name), el('span', 'w', s.version || ''));
+        rows.append(c);
+      }
+    }
   }
   // a vendor's own badge: its glyph or image, else its letter; the company's mark in Claude's place
   function badge(kind) {

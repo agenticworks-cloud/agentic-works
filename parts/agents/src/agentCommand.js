@@ -35,6 +35,33 @@ function readProc(pid, { platform = process.platform, fs = nodeFs, execFileSync 
   return null;
 }
 
+/**
+ * The start of each of `pids` that runs, as readProc gives it: a Map from pid to start, a pid that has gone (or isn't
+ * read) left out. On Linux each one's /proc; on macOS one `ps` for them all, which lists those that run and exits 1
+ * when one has gone.
+ */
+function readStarts(pids, { platform = process.platform, fs = nodeFs, execFileSync = nodeChild.execFileSync } = {}) {
+  const out = new Map();
+  const list = [...new Set(pids)].filter((p) => Number.isInteger(p) && p > 0);
+  if (!list.length) return out;
+  if (platform === 'darwin') {
+    let rows = '';
+    try { rows = String(execFileSync('ps', ['-o', 'pid=,lstart=', '-p', list.join(',')], { encoding: 'utf8', timeout: 2000 })); } catch (e) {
+      rows = e && e.stdout ? String(e.stdout) : '';
+    }
+    for (const row of rows.split('\n')) {
+      const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(row);
+      if (m && list.includes(Number(m[1]))) out.set(Number(m[1]), m[2]);
+    }
+    return out;
+  }
+  for (const pid of list) {
+    const p = readProc(pid, { platform, fs, execFileSync });
+    if (p) out.set(pid, p.start);
+  }
+  return out;
+}
+
 const base = (s) => path.basename(String(s || ''));
 
 /** The names a process goes by: its exe's basename and its first word's. A record from ps holds the whole line in one element. */
@@ -123,4 +150,4 @@ function namesHandle(command, handle) {
   return re.test(command);
 }
 
-module.exports = { readProc, isAgentProcess, isClaudeCode, readAgentShell, findAgentCommand, commandText, namesHandle, MAX_COMMAND };
+module.exports = { readProc, readStarts, isAgentProcess, isClaudeCode, readAgentShell, findAgentCommand, commandText, namesHandle, MAX_COMMAND };

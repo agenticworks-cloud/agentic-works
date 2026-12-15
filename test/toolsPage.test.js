@@ -94,6 +94,11 @@ assert.strictEqual(stateOf('tickets'), 'Connecting… If the sign-in failed, clo
 // signed in, but not registered: said so, distinctly
 host({ type: 'rows', rows: [{ ...tickets, state: 'notConnected', signedIn: true, reason: "Claude Code's settings weren't changed: EACCES" }] });
 assert.strictEqual(stateOf('tickets'), "Signed in, but couldn't register: Claude Code's settings weren't changed: EACCES");
+// a flagged server whose filter's shim isn't there (the Agents part off): its reason as it is, as a fault
+const { FILTER_OFF } = require(path.join(root, 'src', 'tools'));
+host({ type: 'rows', rows: [{ ...tickets, state: 'notConnected', signedIn: true, reason: FILTER_OFF }] });
+assert.strictEqual(stateOf('tickets'), FILTER_OFF);
+assert.ok(tool('tickets').querySelector('.state').classList.contains('bad'));
 
 // a conflict: the note and Replace
 assert.strictEqual(button('tickets', 'Replace'), undefined, 'no conflict: no Replace');

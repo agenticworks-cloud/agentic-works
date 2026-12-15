@@ -1427,6 +1427,7 @@ function fakeTools() {
       connectNone: async (id) => { t.calls.push(['connectNone', id]); return { ...find(id) }; },
       connectChecked: async (id) => { t.calls.push(['connectChecked', id]); return { ...find(id) }; },
       replaceRegistration: async (id) => { t.calls.push(['replaceRegistration', id]); return t.set(id, { conflict: false }); },
+      moveEntries: () => [],   // the window-start pass: test/connections.test.js
       dispose: () => { t.calls.push(['dispose']); },
     };
     made.push(t);
@@ -1780,8 +1781,9 @@ test("Agentic Works notes a part's setContext for a watched key, and puts VS Cod
 
 test('agenticWorks.toolsNotNow is registered and does nothing', async () => {
   const s = await toolsSetup();
+  const made = s.fakes.made.length;   // the window-start pass may have made one
   await s.run('agenticWorks.toolsNotNow');
-  assert.deepStrictEqual([s.ui.panels.length, s.fakes.made.length], [0, 0]);
+  assert.deepStrictEqual([s.ui.panels.length, s.fakes.made.length, s.fakes.made.flatMap((t) => t.calls)], [0, made, []]);
   await s.extension.deactivate();
 });
 

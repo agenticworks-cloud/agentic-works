@@ -83,12 +83,26 @@
       + '<option value="">Another branch…</option></select></nav>';
   }
 
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const two = (n) => String(n).padStart(2, '0');
+  /** A time as the Email part says it, in the machine's own zone: '09:12' on the day of `now`, else 'Dec 5, 09:12'. */
+  function dayClock(t, now) {
+    const d = new Date(t);
+    const n = new Date(now);
+    const clock = `${two(d.getHours())}:${two(d.getMinutes())}`;
+    const today = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    return today ? clock : `${MONTHS[d.getMonth()]} ${d.getDate()}, ${clock}`;
+  }
+
   /** The open PRs into the tab's branch, a line each; a click anywhere on a line opens the PR. */
   function listHtml(body, now) {
     const b = body || {};
     const pulls = (Array.isArray(b.pulls) ? b.pulls : []).filter(Boolean);
+    // a list kept from an earlier read, drawn while the tab reads it again: when it was read
+    const t = b.kept ? Date.parse(b.kept.at) : NaN;
+    const asOf = !b.kept ? '' : `<div class="asof">${Number.isFinite(t) ? `as of ${dayClock(t, now)} · ` : ''}checking…</div>`;
     if (!pulls.length) {
-      return `<div class="empty">${typeof b.branch === 'string' && b.branch ? `No open PRs into ${esc(b.branch)}.` : 'No open PRs.'}</div>`;
+      return `${asOf}<div class="empty">${typeof b.branch === 'string' && b.branch ? `No open PRs into ${esc(b.branch)}.` : 'No open PRs.'}</div>`;
     }
     const lines = pulls.map((p) => {
       const s = p.state || {};
@@ -102,7 +116,7 @@
       lines.push(`<div class="line more" data-act="github" data-what="pulls" role="button" tabindex="0">`
         + `${more} more open ${more === 1 ? 'PR' : 'PRs'} on GitHub ↗</div>`);
     }
-    return `<div class="list">${lines.join('')}</div>`;
+    return `${asOf}<div class="list">${lines.join('')}</div>`;
   }
 
   // a commit's author: the login (you, for the tab's); without one, the commit's own name, never ghost: the email is not

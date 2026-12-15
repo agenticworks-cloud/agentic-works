@@ -4,15 +4,19 @@
 // `askFor` says whether it asks first (it reads a secret store or a credential file, or matches one of the user's own
 // expressions) or is refused (it would write back a placeholder). After it runs, `checkOutput` runs the composer's check
 // (note 110) over every string in its output: a named find withholds all of it, in the tool's own shape, and
-// random-looking strings alone are hidden where they are. Before an MCP tool that changes something, it asks when the
-// input holds a secret or the session has read someone else's text (`outsideSource` says where; Sends, note 112). The
-// texts each side is told are here too, and name rules, never values. Pure functions, no I/O. It requires only
-// ./secretCheck and node's path: the program is copied with the two alone.
+// random-looking strings alone are hidden where they are; an MCP server with aw-mcp-filter in front of it hides its own
+// answers (note 124), and the check leaves them. Before an MCP tool that changes something, it asks when the input
+// holds a secret or the session has read someone else's text (`outsideSource` says where; Sends, note 112). The texts
+// each side is told are here too, and name rules, never values. Pure functions, no I/O. It requires only ./secretCheck
+// and node's path: the program is copied with the two alone.
 
 const path = require('path');
 const { RULES, findSecrets, ignoreTest, sha256Hex } = require('./secretCheck');
 
-/** @typedef {{ enabled: boolean, ignore: string[], commands: string[], allowed: string[] }} CheckConfig */
+// filtered: whether an MCP server, by its name, has aw-mcp-filter in front of it in this session (note 124): a window
+// holds a live filter of that name for the session, and the caller's Claude Code config allows it (mcpFiltered.js's
+// filteredServer). Its answers are then the filter's to hide
+/** @typedef {{ enabled: boolean, ignore: string[], commands: string[], allowed: string[], filtered?: (server: string) => boolean }} CheckConfig */
 /** @typedef {{ rule: string, name: string, value: string }} Found  a value the check found, and the rule that found it */
 
 const MIN_HIDE_VERSION = '2.1.321';   // the oldest Claude Code tried with updatedToolOutput; an older one is taken not to replace
@@ -245,6 +249,20 @@ function written(tool, input) {
 const ASK_MATCHER = '^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$';
 
 /**
+ * Why a tool is refused for writing a placeholder, or null: the stand-in would go where the value it stands for was, in
+ * a file or a command (`placeholderDeny`), or through an MCP change (`placeholderSendDeny`). No switch counts here:
+ * aw-mcp-filter asks it of each call before sending it on (note 124). An MCP tool's input is read whatever it is.
+ * @param {string} tool
+ * @param {object} input  the tool's input
+ * @returns {string|null}
+ */
+function placeholderRefusal(tool, input) {
+  if (input === null || input === undefined) return null;
+  if (!written(tool, input).some((s) => typeof s === 'string' && PLACEHOLDER_RE.test(s))) return null;
+  return mcpKind(tool) === 'change' ? text.placeholderSendDeny({}) : text.placeholderDeny({});
+}
+
+/**
  * Whether a tool about to run asks the user first, or is refused: a write that holds a placeholder is refused (the agent
  * would overwrite the value it stands for), before anything asks. An MCP tool that changes something asks as `sendAsk`
  * says, with `send` set: its output is checked as any other's, where an allowed read's passes.
@@ -256,9 +274,8 @@ const ASK_MATCHER = '^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$';
  */
 function askFor(tool, input, cfg, ctx) {
   if (!cfg || !cfg.enabled || !input || typeof input !== 'object') return null;
-  if (written(tool, input).some((s) => typeof s === 'string' && PLACEHOLDER_RE.test(s))) {
-    return { decision: 'deny', reason: mcpKind(tool) === 'change' ? text.placeholderSendDeny({}) : text.placeholderDeny({}) };
-  }
+  const refused = placeholderRefusal(tool, input);
+  if (refused) return { decision: 'deny', reason: refused };
   if (mcpKind(tool) === 'change') return sendAsk(tool, input, cfg, ctx);
   let reason = null;
   if (tool === 'Bash' && typeof input.command === 'string') reason = commandReason(input.command, cfg.commands);
@@ -467,11 +484,36 @@ function heldExcused(cfg) {
 }
 
 /**
- * The strings `checkOutput` checks, in walk order; null when the check is off, for a tool it skips, or past MAX_CHECK_CHARS.
+ * The MCP server whose tool this is, by its name (mcp__<server>__<tool>), when that can be told; null for a tool that
+ * isn't an MCP one, and for a name that could be split at another `__` (mcp__a__b__c: server a, or a__b; mcp__a___b:
+ * a, or a_; mcp__a__b__: a, or a__b).
+ */
+function filterServerOf(tool) {
+  const m = typeof tool === 'string' ? MCP_NAME.exec(tool) : null;
+  // MCP_NAME splits at the first `__`; any other `__` after it could be the split, even one that shares the first's
+  // second `_` (hence the `_` put back in front of the rest)
+  return m && !/__/.test('_' + m[2]) ? m[1] : null;
+}
+
+/**
+ * Whether a tool's output is aw-mcp-filter's to hide, not the check's (note 124): an MCP tool whose server, as
+ * `cfg.filtered` says, has the filter in front of it. The filter has hidden the answer already, with handles, and kept
+ * the ids an agent passes back, which the check would hide again. Only true counts: a throw is a no, and the check runs.
+ * Nor is a name whose server can't be told (filterServerOf) left to it, and `cfg.filtered` isn't asked then.
+ */
+function leftToFilter(tool, cfg) {
+  const server = filterServerOf(tool);
+  if (server === null || typeof cfg.filtered !== 'function') return false;
+  try { return cfg.filtered(server) === true; } catch (_) { return false; }
+}
+
+/**
+ * The strings `checkOutput` checks, in walk order; null when the check is off, for a tool it skips, for a filtered
+ * server's (leftToFilter), or past MAX_CHECK_CHARS.
  * @returns {string[] | null}
  */
 function outputStrings(tool, response, cfg) {
-  if (!cfg || !cfg.enabled || SKIP_TOOLS.has(tool)) return null;
+  if (!cfg || !cfg.enabled || SKIP_TOOLS.has(tool) || leftToFilter(tool, cfg)) return null;
   const strings = [];
   let size = 0;
   walk(response, (s) => { strings.push(s); size += s.length; return s; });
@@ -479,12 +521,12 @@ function outputStrings(tool, response, cfg) {
 }
 
 /**
- * What the agent may have of a tool's output. `none`: all of it. `withhold` (a named rule matched): none of it; the first
- * string that held a value says so, every other string is emptied but for the fields that name the output and hold no
- * value. `hide` (random-looking strings only): each found value is replaced by its placeholder where found, and the
- * first MAX_ELSEWHERE wherever else they appear. Either way the replacement keeps the tool's shape, or Claude Code would
- * pass the original on. `unchecked`: too long to check. Keys are neither checked nor changed (see `walk`); the response
- * given is never changed.
+ * What the agent may have of a tool's output. `none`: all of it, as of a filtered server's, which aw-mcp-filter has
+ * hidden already (leftToFilter). `withhold` (a named rule matched): none of it; the first string that held a value says
+ * so, every other string is emptied but for the fields that name the output and hold no value. `hide` (random-looking
+ * strings only): each found value is replaced by its placeholder where found, and the first MAX_ELSEWHERE wherever else
+ * they appear. Either way the replacement keeps the tool's shape, or Claude Code would pass the original on.
+ * `unchecked`: too long to check. Keys are neither checked nor changed (see `walk`); the response given is never changed.
  * @param {string} tool
  * @param {any} response  the tool's output, as Claude Code gives it to a hook
  * @param {CheckConfig} cfg
@@ -493,7 +535,7 @@ function outputStrings(tool, response, cfg) {
  *   `found`: each value once, in the order found; `where`: the lines for the user's note; `output`: the replacement
  */
 function checkOutput(tool, response, cfg, held = []) {
-  if (!cfg || !cfg.enabled || SKIP_TOOLS.has(tool)) return { kind: 'none' };
+  if (!cfg || !cfg.enabled || SKIP_TOOLS.has(tool) || leftToFilter(tool, cfg)) return { kind: 'none' };
   const strings = [];   // each string checked, in walk order: { s, key, spans }
   let size = 0;
   walk(response, (s, key) => { strings.push({ s, key }); size += s.length; return s; });
@@ -655,7 +697,7 @@ const text = {
 };
 
 module.exports = {
-  askFor, checkOutput, outputStrings, checkText, named, allowMarks, foundValues, maskText, whereOf, phrases, canHide, text, holdsAnyOf,
-  mcpKind, outsideSource, COPY_DIRS, ASK_MATCHER,
+  askFor, placeholderRefusal, checkOutput, outputStrings, checkText, named, allowMarks, foundValues, maskText, whereOf, phrases, canHide,
+  text, holdsAnyOf, mcpKind, outsideSource, filterServerOf, COPY_DIRS, ASK_MATCHER,
   MIN_HIDE_VERSION, MAX_CHECK_CHARS, MAX_WHERE, MAX_ALLOW, MAX_SHOW, SKIP_TOOLS, KEEP_KEYS, PLACEHOLDER_RE,
 };
