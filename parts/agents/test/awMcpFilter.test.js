@@ -1,10 +1,11 @@
 'use strict';
 // aw-mcp-filter (bin/aw-mcp-filter.js, note 124): the program a client starts in a server's place, here in front of
-// the stand-in server (test/fixtures/stdioServer.js). An answer hidden by a window, by none, past a window from before
-// that answers {}; a call refused; what the server sends that isn't JSON; answers out of order; the server's exit, its
-// signals, its environment, one that can't start; a line the relay can't check; a client that stops reading; the
-// arguments. Then main in-process, with a stand-in for the server it spawns: the 5 s a server has once the client's
-// input ends, and the holder. The values are joined from pieces, and nothing of the real home is used.
+// the stand-in server (test/fixtures/stdioServer.js). An answer hidden by a window, its values held while the filter
+// runs, by none, past a window from before that answers {}; a call refused; what the server sends that isn't JSON;
+// answers out of order; the server's exit, its signals, its environment, one that can't start; a line the relay can't
+// check; a client that stops reading; the arguments. Then main in-process, with a stand-in for the server it spawns:
+// the 5 s a server has once the client's input ends, the holder, and a hide naming the holder alone. The values are
+// joined from pieces, and nothing of the real home is used.
 // a run that stops before it prints 'awMcpFilter tests passed' fails
 process.exitCode = 1;
 const assert = require('assert');
@@ -144,18 +145,14 @@ const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
     }
 
     // ---- with a window: the window AW_SECRET_WINDOW names hides the answer, the notice first, naming aw-secret; K and
-    // S have handles it holds, the id stays, in the text and in structuredContent; held for the filter's process, which
-    // the window then takes as standing in front of ms365 for the session Claude Code gave it, while it runs, and as
-    // started by the Claude Code that started it, here this process (Ruling 41's fix): asked as a terminal's hook names
-    // it (its pid) or as a tab does (the id it gave the filter, and its own parent)
+    // S have handles it holds, the id stays, in the text and in structuredContent; held for the filter's process while
+    // it runs, and dropped by the window's sweep once it has gone (here every 100 ms, reading the processes' real
+    // starts)
     {
       const dir = path.join(tmp('aw-sock-'), 'w');
-      const w = await openWindow(dir, 4242, { hiding });
-      const TAB = j('6e1d9b3a', '0f7c4a28', 'd5b2e9c1', '84a3f60b');   // the id a tab gave its Claude Code, made up
-      const isOn = (session, asker = { agent: process.pid }) => request(w.path, { op: 'filteredFor', name: 'ms365', session, ...asker });
-      const f = filter(envOf(dir, { CLAUDE_CODE_SESSION_ID: 'sess-9', AW_SECRET_TAB: TAB, STANDIN_STRUCTURED: JSON.stringify({ messages: [{ id: S2, body: 'key ' + K }] }) }));
+      const w = await openWindow(dir, 4242, { hiding, sweepMs: 100 });
+      const f = filter(envOf(dir, { STANDIN_STRUCTURED: JSON.stringify({ messages: [{ id: S2, body: 'key ' + K }] }) }));
       await begin(f);
-      assert.deepStrictEqual(await isOn('sess-9'), { filtered: false }, 'nothing hidden yet');
       f.send(call(1));
       const a = await f.answer(1);
       const [notice, said] = textsOf(a);
@@ -167,20 +164,17 @@ const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
       assert.strictEqual(w.held.byHandle(m[2]).value, S);
       assert.deepStrictEqual(a.result.structuredContent, { messages: [{ id: S2, body: 'key ' + PHH('AWS access key', m[1]) }] });
       assert.ok(f.lines.every((l) => !l.includes(K) && !l.includes(S)), 'neither K nor S reached the client');
-      assert.deepStrictEqual(w.held.keys(), [`filter:${f.child.pid}:${readProc(f.child.pid).start}`]);
-      assert.deepStrictEqual([await isOn('sess-9'), await isOn('sess-8')], [{ filtered: true }, { filtered: false }]);
-      assert.deepStrictEqual([await isOn('sess-9', { tab: TAB, window: process.ppid }), await isOn('sess-9', { agent: process.ppid }),
-        await isOn('sess-9', { tab: TAB, window: process.pid })], [{ filtered: true }, { filtered: false }, { filtered: false }],
-      'its Claude Code by its tab, not another pid or window');
+      const holderKey = `process:${f.child.pid}:${readProc(f.child.pid).start}`;
+      assert.deepStrictEqual(w.held.keys(), [holderKey]);
+      await sleep(250);
+      assert.deepStrictEqual(w.held.keys(), [holderKey], 'the sweep keeps what the window holds for the filter while it runs');
       // the client goes: the server's input ends, and the filter ends with the server, at once, with its code
       const t0 = Date.now();
       assert.deepStrictEqual(await f.end(), { code: 0, signal: null });
       assert.ok(Date.now() - t0 < 2000, `ended ${Date.now() - t0} ms after its input`);
       assert.strictEqual(f.err, '');
-      // ---- the filter has exited: what the window held for it stays until a request names it (or the 60 s sweep):
-      // the check's filteredFor request for its session is a no, and drops it
-      assert.deepStrictEqual(await request(w.path, { op: 'any' }), { any: true }, 'held until a request names it');
-      assert.deepStrictEqual(await isOn('sess-9'), { filtered: false }, 'the filter has gone');
+      // ---- the filter has exited: the sweep finds its process gone, and drops what the window held for it
+      await until(() => w.held.keys().length === 0, 'the sweep to drop what the window held for the filter');
       assert.deepStrictEqual(await request(w.path, { op: 'any' }), { any: false });
       assert.strictEqual(w.held.byHandle(m[1]), null);
     }
@@ -388,18 +382,16 @@ const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
       const said = textsOf(JSON.parse(out.text));
       if (byWindow) {
         assert.deepStrictEqual(said, [answerNotice({ shim: SHIM }), `key ${PHH('AWS access key', handleOf(key, K))}`], label);
-        assert.deepStrictEqual(w.held.keys(), [`filter:${process.pid}:${readProc(process.pid).start}`], label);
+        assert.deepStrictEqual(w.held.keys(), [`process:${process.pid}:${readProc(process.pid).start}`], label);
       } else {
         assert.deepStrictEqual(said, [answerNotice({ shim: null }), `key ${PH('AWS access key')}`], label);
         assert.deepStrictEqual(w.held.keys(), [], label);
       }
     }
 
-    // ---- the Claude Code that started the filter, sent with each hide for the check's proof (Ruling 41's fix): its
-    // parent, read once through readProc, as its own process gives its parent's pid (self.ppid), and sent as { pid,
-    // start, ppid }; null when it can't be read (gone, no start, a throw), the holder sent all the same. And the id a
-    // tab gave its Claude Code, AW_SECRET_TAB, sent only when it is one (32 lowercase hex characters), else null. Here
-    // the window records each request, and gives the texts back as they came
+    // ---- a hide names the filter's own process as its holder, read once through readProc, and nothing more (note
+    // 126): no parent is read, and neither the server's name, a Claude Code session nor a tab's id is sent, whatever
+    // the filter's environment holds. Here the window records each request, and gives the texts back as they came
     {
       const dir = tmp('aw-rec-'), got = [];
       const rec = net.createServer((c) => {
@@ -416,34 +408,21 @@ const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
       });
       await new Promise((r) => rec.listen(path.join(dir, 'window-4242.sock'), r));
       try {
-        const TAB = j('6e1d9b3a', '0f7c4a28', 'd5b2e9c1', '84a3f60b');
         const self = { pid: process.pid, ppid: 5555, start: 'self-start' }, cc = { pid: 5555, ppid: 4242, start: 'cc-start' };
-        const table = (...procs) => (pid) => procs.find((p) => p.pid === pid) || null;
-        /** One answer through main, its processes read by rp, AW_SECRET_TAB tab (none: undefined): what it read, and sent. */
-        const through = async (rp, tab) => {
-          const reads = [], server = fakeServer(), stdin = new PassThrough();
-          const env = { AW_SECRET_SOCKET_DIR: dir, AW_SECRET_WINDOW: '4242', ...(tab === undefined ? {} : { AW_SECRET_TAB: tab }) };
-          const done = main({ argv: ['--name', 'ms365', '--', 'srv'], env, spawn: () => server, stdin, stdout: collect(), stderr: collect(),
-            readProc: (pid) => { reads.push(pid); return rp(pid); } });
-          stdin.write(JSON.stringify(call(1)) + '\n');
-          await until(() => server.got.includes('"id":1'), 'the call');
-          server.stdout.write(JSON.stringify(rpc({ id: 1, result: { content: [{ type: 'text', text: 'hello' }] } })) + '\n');
-          server.exit(0, null);
-          assert.strictEqual(await inTime(done, 'main to end'), 0);
-          return { reads, sent: got.pop() };
-        };
-        let r = await through(table(self, cc), TAB);
-        assert.deepStrictEqual(r.reads, [process.pid, 5555], 'its own process, then the parent it names, once');
-        assert.deepStrictEqual([r.sent.holder, r.sent.parent, r.sent.tab], [{ pid: process.pid, start: 'self-start' }, { pid: 5555, start: 'cc-start', ppid: 4242 }, TAB]);
-        for (const [label, rp] of [['gone', table(self)], ['no start', table(self, { ...cc, start: '' })],
-          ['a throw', (pid) => { if (pid === 5555) throw new Error('no /proc'); return table(self)(pid); }]]) {
-          r = await through(rp, TAB);
-          assert.deepStrictEqual([r.sent.holder, r.sent.parent, r.sent.tab], [{ pid: process.pid, start: 'self-start' }, null, TAB], label);
-        }
-        for (const tab of [TAB.toUpperCase(), TAB.slice(1), TAB + '0', 'g'.repeat(32), '', undefined]) {
-          r = await through(table(self, cc), tab);
-          assert.deepStrictEqual([r.sent.parent, r.sent.tab], [{ pid: 5555, start: 'cc-start', ppid: 4242 }, null], JSON.stringify(tab));
-        }
+        const tab = j('6e1d9b3a', '0f7c4a28', 'd5b2e9c1', '84a3f60b');   // a tab's id, as an older tab gave its Claude Code
+        const env = { AW_SECRET_SOCKET_DIR: dir, AW_SECRET_WINDOW: '4242', CLAUDE_CODE_SESSION_ID: 'sess-9', AW_SECRET_TAB: tab };
+        const reads = [], server = fakeServer(), stdin = new PassThrough();
+        const done = main({ argv: ['--name', 'ms365', '--', 'srv'], env, spawn: () => server, stdin, stdout: collect(), stderr: collect(),
+          readProc: (pid) => { reads.push(pid); return [self, cc].find((p) => p.pid === pid) || null; } });
+        stdin.write(JSON.stringify(call(1)) + '\n');
+        await until(() => server.got.includes('"id":1'), 'the call');
+        server.stdout.write(JSON.stringify(rpc({ id: 1, result: { content: [{ type: 'text', text: 'hello' }] } })) + '\n');
+        server.exit(0, null);
+        assert.strictEqual(await inTime(done, 'main to end'), 0);
+        assert.strictEqual(got.length, 1, 'one hide');
+        assert.deepStrictEqual(Object.keys(got[0]).sort(), ['fields', 'holder', 'op', 'texts', 'where'], 'no name, session, parent or tab');
+        assert.deepStrictEqual([got[0].op, got[0].holder], ['hide', { pid: process.pid, start: 'self-start' }]);
+        assert.deepStrictEqual(reads, [process.pid], 'its own process alone, once');
       } finally {
         await new Promise((r) => rec.close(r));
       }

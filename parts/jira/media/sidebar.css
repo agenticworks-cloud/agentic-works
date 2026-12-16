@@ -47,6 +47,18 @@ button.signin { margin: 8px; }
 .row.bold { font-weight: 700; color: var(--vscode-foreground); }
 .row .newmark { flex: none; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
 .row.open-key { padding-left: 12px; color: var(--vscode-textLink-foreground); }
+/* the Jira tree's path row, "All › 12 › 14 title", over the children it shows; it stays in view as they scroll */
+/* it starts where the keys below start: after a row's twisty box (8px, less 3px) and its gap (6px) */
+.crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px 11px; font-size: 11px; background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
+.crumbs button { flex: none; padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
+.crumbs button:hover { text-decoration: underline; }
+.crumbs button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.crumbs .sep { flex: none; color: var(--vscode-descriptionForeground); white-space: pre; }
+.crumbs .here { flex: 1 1 0; min-width: 0; display: flex; gap: 6px; color: var(--vscode-foreground); text-align: left; }
+.crumbs .here .key { flex: none; }
+.crumbs .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
+.row .path { flex: none; font-size: 11px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+.row .path:hover { text-decoration: underline; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .33; } }
 .row.pulse { animation: pulse 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
@@ -78,6 +90,9 @@ button.signin { margin: 8px; }
   border: 1px solid var(--vscode-focusBorder); box-shadow: 0 4px 12px var(--vscode-widget-shadow, rgba(0, 0, 0, .35)); }
 .recent[hidden] { display: none; }
 .recent .recent-note { padding: 2px 12px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.recent > .section:first-child { display: flex; align-items: center; }
+.recent .close { margin-left: auto; padding: 0 6px; border: none; border-radius: 3px; background: none; cursor: pointer; font-size: 14px; line-height: 18px; color: var(--vscode-descriptionForeground); }
+.recent .close:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 .recent .recent-row { gap: 6px; cursor: pointer; color: var(--vscode-foreground); }
 .recent .recent-row.active { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
 .recent .col-summary, .recent .col-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: inherit; }

@@ -2,8 +2,8 @@
 // The program Claude Code runs as a command hook on each tool call made outside the extension's tabs (note 112). It
 // reads the hook's JSON on stdin and prints an answer. Inside a tab the tab's own hooks do the work, so it steps aside;
 // they keep a session's mark (Sends) in the same files, through markOutside and outsideOf.
-// It requires ./toolSecrets and node's own modules, and ./secretWindows and ./mcpFiltered when they load: it is copied
-// alone, next to the files it needs (secretHookInstall.js's FILES).
+// It requires ./toolSecrets and node's own modules, and ./secretWindows, ./mcpOutput and ./agentCommand when they load:
+// it is copied alone, next to the files it needs (secretHookInstall.js's FILES).
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -13,13 +13,18 @@ const { execFileSync } = require('child_process');
 // then can't run: everything passes, and an output is said not checked, in words of the program's own (main, below).
 let T = null;
 try { T = require('./toolSecrets'); } catch { /* it can't run */ }
-// the look for held values (note 123): a missing or broken module leaves no look
+// the look for held values (note 123), and a window's hide of an MCP answer (note 126): a missing or broken module
+// leaves no look, and no window asked
 let W = null;
-try { W = require('./secretWindows'); } catch { /* no look */ }
-// aw-mcp-filter in front of an MCP server (note 124): its answers are the filter's to hide. A missing or broken module
-// leaves every server's answers to the check, as before
-let F = null;
-try { F = require('./mcpFiltered'); } catch { /* every server checked */ }
+try { W = require('./secretWindows'); } catch { /* no look, no window */ }
+// an MCP server's answer as the texts aw-mcp-filter would hide (note 126): a missing or broken module leaves an MCP
+// answer said not checked
+let M = null;
+try { M = require('./mcpOutput'); } catch { /* MCP answers not checked */ }
+// the hook's parent read, to tell whether it is Claude Code: a missing or broken module leaves no holder for an MCP
+// answer's values, so no window is asked to hide one
+let A = null;
+try { A = require('./agentCommand'); } catch { /* no holder */ }
 const COULD_NOT_RUN = "Agentic Works' secret check could not run, so this output was not checked.";
 
 const { text } = T || {};
@@ -30,6 +35,9 @@ const DEFAULTS = () => ({ enabled: true, ignore: [], commands: [], allowed: [] }
 // classifier may, dontAsk refuses it, and plan may be auto mode's still (the input says plan while auto mode's classifier
 // settles asks). An ask made in one of them is not remembered, so the call's output, if it runs, is checked.
 const SKIPS_ASKS = new Set(['bypassPermissions', 'auto', 'dontAsk', 'plan']);
+// An MCP answer's look and a window's hide of it, in all (note 126), well inside the 10 s Claude Code waits for the hook;
+// each look request at most LOOK_MS
+const WINDOWS_MS = 6000, LOOK_MS = 1500;
 
 /** The pid's parent: /proc/<pid>/stat, else `ps`, else null. The command name may hold spaces and `)`: split after the last one. */
 function parentOf(pid) {
@@ -200,25 +208,10 @@ function post(input, cfg, event, held) {
 }
 
 /**
- * Whether the config files let a server's answers be aw-mcp-filter's (note 124; mcpFiltered's filteredServer): the
- * config of the Claude Code that made the call, as its environment says, for the call's cwd and the project's folder
- * Claude Code gives a hook (CLAUDE_PROJECT_DIR: the cwd moves with the agent's cd, and the servers were loaded for the
- * project). In `o.home`, with `o.managedDir` (the tests'; else this program's own home, and the system's managed
- * settings folder).
- */
-function filesAllow(server, input, o) {
-  const env = o.env || {};
-  const folders = [input.cwd];
-  if (typeof env.CLAUDE_PROJECT_DIR === 'string' && env.CLAUDE_PROJECT_DIR) folders.push(env.CLAUDE_PROJECT_DIR);
-  return F.filteredServer(server, { cwd: folders, env, home: o.home, managedDir: o.managedDir });
-}
-
-/**
  * The check's settings for this call, or null when there is nothing to do: a tab's own call (it steps aside), the
- * extension gone, or the check off for the call's folder. `respond`, `heldFor` and `filteringFor` all ask this. With
- * them, `filtered`: whether a server's answers are aw-mcp-filter's to hide (note 124), only for the server a live
- * filter of the session, started by the hook's own Claude Code, is proven in front of (`o.filtering`, filteringFor's),
- * and only when the files allow it.
+ * extension gone, or the check off for the call's folder. `respond`, `heldFor` and `mcpRespond` all ask this. With
+ * them, `exceptions`: the user's own, check.json's top level (none without it), by which the program hides an MCP
+ * answer itself (note 126), as a window would by the user's.
  */
 function gate(input, o) {
   const env = o.env || {};
@@ -227,22 +220,31 @@ function gate(input, o) {
   if (check && check.extension && !fs.existsSync(check.extension)) return null;
   const cfg = configFor(check, input.cwd, o.dir);
   if (!cfg.enabled) return null;
-  if (F) cfg.filtered = (server) => o.filtering === server && filesAllow(server, input, o);
+  cfg.exceptions = { ignore: list(check && check.ignore), allowed: list(check && check.allowed) };
   return cfg;
 }
 
 /**
- * The answer for one hook call, or null for nothing to say.
+ * Marks the session when its output brought someone else's text in (Sends; toolSecrets' outsideSource says which do). A
+ * mark that can't be written loses the ask, never the check.
+ */
+function markRead(input, o) {
+  try {
+    const label = T.outsideSource(input.tool_name, input.tool_input, { home: (o.env || {}).HOME || os.homedir(), cwd: input.cwd });
+    if (label) markOutside(o.dir, input.session_id, label);
+  } catch { /* not marked */ }
+}
+
+/**
+ * The answer for one hook call, or null for nothing to say. An MCP server's answer is only marked here (Sends): `answer`
+ * hides it (mcpRespond).
  * @param {object} input  the hook's JSON
- * @param {{ dir: string, env?: object, home?: string, managedDir?: string, ppid?: number,
- *   parentOf?: (pid: number) => number|null, filtering?: string|null, held?: object[] }} o  ppid: the program's
- *   parent, the Claude Code that runs the hook; filtering: the server a live filter is proven in front of for the
- *   call's session and that Claude Code (filteringFor); held: the hits of heldFor
+ * @param {{ dir: string, env?: object, ppid?: number, parentOf?: (pid: number) => number|null, held?: object[] }} o
+ *   ppid: the program's parent, the Claude Code that runs the hook; held: the hits of heldFor
  * @returns {object|null}
  */
 function respond(input, o) {
   try {
-    const env = o.env || {};
     const cfg = 'gated' in o ? o.gated : gate(input, o);
     if (!cfg) return null;
     const event = input.hook_event_name;
@@ -259,13 +261,9 @@ function respond(input, o) {
     }
     if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return null;
     // someone else's text came in (Sends): the session is marked, whatever the check below finds. A call that failed
-    // brought none. A mark that can't be written loses the ask, never the check
-    if (event === 'PostToolUse') {
-      try {
-        const label = T.outsideSource(input.tool_name, input.tool_input, { home: env.HOME || os.homedir(), cwd: input.cwd });
-        if (label) markOutside(o.dir, input.session_id, label);
-      } catch { /* not marked */ }
-    }
+    // brought none
+    if (event === 'PostToolUse') markRead(input, o);
+    if (T.mcpAnswer(input.tool_name, input.tool_input)) return null;
     if (wasAsked(o.dir, input.session_id, input.tool_use_id)) return null;
     return post(input, cfg, event, Array.isArray(o.held) ? o.held : []);
   } catch {
@@ -295,43 +293,95 @@ async function heldFor(input, o) {
   } catch { return []; }
 }
 
-/**
- * The server this call's output came from, when aw-mcp-filter is proven in front of it for the call's session by the
- * hook's own Claude Code (note 124; Ruling 41's fix), for `respond` and `heldFor` (`o.filtering`): the files allow it,
- * and a window holds a live filter of that name that hid an answer for the hook's session_id and was started by this
- * program's parent, `o.ppid`, the Claude Code that runs the hook (every window asked, as heldFor does). Null
- * otherwise: not an output, the check off or stepped aside, a tool whose server can't be told, no session id, no
- * parent known (no window is asked then), no window, or none that says so.
- * @returns {Promise<string|null>}
- */
-async function filteringFor(input, o) {
+/** Whether a hook call brings an MCP server's answer (mcpAnswer, note 126): its output, or its error when it failed. */
+function mcpOutput(input) {
   try {
-    if (!T || !W || !F || !input || typeof input !== 'object') return null;
-    const event = input.hook_event_name, env = o.env || {};
-    if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return null;
-    const cfg = 'gated' in o ? o.gated : gate(input, o);
-    if (!cfg) return null;
-    const server = T.filterServerOf(input.tool_name), session = input.session_id, agent = o.ppid;
-    if (server === null || typeof session !== 'string' || !session || !Number.isInteger(agent) || agent <= 0) return null;
-    if (!filesAllow(server, input, o)) return null;
-    return (await W.filterRunning(server, session, { agent }, { dir: W.socketDir({ env }) })) === true ? server : null;
-  } catch { return null; }
+    const event = input.hook_event_name;
+    return (event === 'PostToolUse' || event === 'PostToolUseFailure') && T.mcpAnswer(input.tool_name, input.tool_input);
+  } catch { return false; }
 }
 
 /**
- * The answer for one hook call, as the program gives it: the settings read once, then whether a filter that the hook's
- * own Claude Code (its parent, `o.ppid`) started is proven in front of the call's server, then the look for held
- * values, then `respond`.
+ * Who an MCP answer's values are held for (note 126): the hook's parent, `o.ppid`, as { pid, start }, when it is Claude
+ * Code and its start is read (`o.readProc`, agentCommand's unless given); else null.
+ */
+function holderOf(o) {
+  if (!A || !Number.isInteger(o.ppid) || o.ppid <= 0) return null;
+  const proc = (o.readProc || A.readProc)(o.ppid);
+  return proc && A.isClaudeCode(proc) && typeof proc.start === 'string' && proc.start ? { pid: o.ppid, start: proc.start } : null;
+}
+
+/**
+ * The answer for an MCP server's answer (note 126), hidden as aw-mcp-filter hides one: as one unit, ids kept, the notice
+ * first, and the turn goes on. The session is marked, and an asked call's output passes, as in `respond`; one past
+ * MAX_CHECK_CHARS in all is said not checked. A failed call's error, and any answer of a Claude Code too old to take a
+ * replacement or whose version can't be read, can't be replaced: what the program would hide decides, and no window is
+ * asked. Else, with a holder (holderOf), the look for held values, then a window's hide (secretWindows' hideInWindows:
+ * the one AW_SECRET_WINDOW names first), which hides each value with its handle and holds what it hid for that Claude
+ * Code, all in `o.windowsMs` (WINDOWS_MS unless given). With no holder, or no reply that is one, the program hides the
+ * texts itself, without handles, by the user's exceptions (gate's; for a `gated` without them, its own `ignore` and
+ * `allowed`) and the look's finds. A reply that still holds, whole, a value the look found that those exceptions don't
+ * cover (mcpOutput's stillHolds) is none: that window's hide ignored the look's finds, as one from before they joined
+ * it does. A throw says the output could not be checked.
+ * @returns {Promise<object|null>}
+ */
+async function mcpRespond(input, o) {
+  try {
+    const cfg = 'gated' in o ? o.gated : gate(input, o);
+    if (!cfg) return null;
+    const event = input.hook_event_name, tool = input.tool_name, env = o.env || {};
+    if (event === 'PostToolUse') markRead(input, o);
+    if (wasAsked(o.dir, input.session_id, input.tool_use_id)) return null;
+    if (!M) return { systemMessage: text.unchecked({ tool, why: 'error' }) };
+    const parts = M.answerParts(outputOf(input, event)), texts = parts.texts, fields = parts.fields;
+    if (texts.reduce((n, t) => n + t.length, 0) > T.MAX_CHECK_CHARS) return { systemMessage: text.unchecked({ tool, why: 'size' }) };
+    const exceptions = cfg.exceptions || { ignore: list(cfg.ignore), allowed: list(cfg.allowed) };
+    const failure = event === 'PostToolUseFailure', version = failure ? undefined : versionOf(input.transcript_path);
+    if (failure || !T.canHide(version)) {
+      // nothing can be replaced: a named value has been seen, or may have been; random-looking strings passed
+      const found = M.foundOf(M.hideHere(texts, { fields, exceptions }).held);
+      if (!found.length) return null;
+      if (!T.named(found)) return { systemMessage: text.unhidden({ found, tool }) };
+      const said = failure ? text.seen({ found, tool }) : text.mayHaveSeen({ found, tool, why: version === undefined ? 'unknown' : 'version' });
+      return { systemMessage: said, hookSpecificOutput: { hookEventName: event, additionalContext: text.agentSeen({ found }) } };
+    }
+    const holder = holderOf(o);
+    let hits = [], reply = null;
+    if (holder && W) {
+      const deadline = Date.now() + (o.windowsMs === undefined ? WINDOWS_MS : o.windowsMs);
+      try { hits = await W.lookForHeld(texts, { dir: W.socketDir({ env }), timeoutMs: Math.min(LOOK_MS, deadline - Date.now()) }); } catch { hits = []; }
+      if (!Array.isArray(hits)) hits = [];
+      reply = await W.hideInWindows(texts, { fields, holder, where: { item: M.itemOf(tool, input.tool_input) }, hits }, { env, timeoutMs: deadline - Date.now() });
+      // a reply still holding a value the look found is none: an older window's hide hides the rules' finds alone
+      if (reply && M.stillHolds(texts, reply.texts, hits, exceptions)) reply = null;
+    }
+    const { texts: hidden, notice } = reply || M.hideHere(texts, { fields, exceptions, hits });
+    if (hidden.every((t, i) => t === texts[i])) return null;
+    return { systemMessage: text.hidden({ found: M.hiddenRules(texts, hidden), tool }),
+      hookSpecificOutput: { hookEventName: event, updatedToolOutput: parts.put(hidden, notice) } };
+  } catch {
+    let tool; try { tool = input.tool_name; } catch { /* unreadable */ }
+    return { systemMessage: text.unchecked({ tool, why: 'error' }) };
+  }
+}
+
+/**
+ * The answer for one hook call, as the program gives it: the settings read once (unless `o` has them, `gated`); then an
+ * MCP server's answer goes to mcpRespond, and any other call to the look for held values (heldFor), then `respond`.
+ * @param {object} input  the hook's JSON
+ * @param {{ dir: string, env?: object, ppid?: number, gated?: object|null, readProc?: (pid: number) => object|null,
+ *   windowsMs?: number }} o  ppid: the program's parent, the Claude Code that runs the hook; gated, readProc and
+ *   windowsMs: the tests' (else gate's, agentCommand's and WINDOWS_MS)
  * @returns {Promise<object|null>}
  */
 async function answer(input, o) {
-  try { o.gated = gate(input, o); } catch { /* respond meets it, and says so */ }   // once, for all
-  o.filtering = await filteringFor(input, o);
+  if (!('gated' in o)) { try { o.gated = gate(input, o); } catch { /* respond or mcpRespond meets it, and says so */ } }
+  if (mcpOutput(input)) return mcpRespond(input, o);
   o.held = await heldFor(input, o).catch(() => []);
   return respond(input, o);
 }
 
-module.exports = { respond, heldFor, filteringFor, answer, configFor, versionOf, markOutside, outsideOf };
+module.exports = { respond, heldFor, answer, configFor, versionOf, markOutside, outsideOf };
 
 // Claude Code gets exit 0 and nothing on stderr whatever happens: when the check can't run, everything passes, and for an
 // output (PostToolUse, PostToolUseFailure) it says the output was not checked.
@@ -348,9 +398,7 @@ if (require.main === module) {
       try {
         if (!T) throw new Error('./toolSecrets could not be loaded');
         if (input !== null && typeof input === 'object') {
-          // PERCH_CLAUDE_MANAGED_DIR: the managed settings folder the tests give, never the system's
-          const o = { dir: process.env.PERCH_SECRET_CHECK_DIR || __dirname, env: process.env, ppid: process.ppid,
-            managedDir: process.env.PERCH_CLAUDE_MANAGED_DIR || undefined };
+          const o = { dir: process.env.PERCH_SECRET_CHECK_DIR || __dirname, env: process.env, ppid: process.ppid };
           const said = await answer(input, o);
           if (said !== null) out = JSON.stringify(said);
         }

@@ -697,3 +697,11 @@ to Opus 4.8, category `cyber`, while the pill still said Opus 5.5. So:
 **Fallback.** Until a catalog loads, or if it cannot, tabs use a static
 effort list and offer only the default model. A catalog that arrives
 after a tab exists corrects that tab.
+
+## The side bar's view at a start (2026-12-15)
+
+`perch.main` is registered through `toldSideBar` (`src/sideBarTell.js`,
+Agentic Works' own copied byte for byte), so it tells Agentic Works when
+it shows or hides, and a start that opens the Explorer opens it again
+(Agentic Works' note 101, *The side bar's view at a start*). On its own,
+without that service, the provider is registered as it is.

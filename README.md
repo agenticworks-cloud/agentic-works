@@ -410,3 +410,9 @@ answers: `aw-mcp-filter`, a small MCP server of Agentic Works' that stands in fr
 what the secret check's rules find in each answer before the agent's client reads it, whatever the check's switch says,
 and an agent uses a hidden value by its handle, as in the copies. A flag in the company file puts the filter in front of
 a server. Built on works4, merged locally into main in `88c1c754` and included in 1.1.44.
+
+[docs/notes/126-one-way-to-hide-mcp-answers.md](docs/notes/126-one-way-to-hide-mcp-answers.md): One way to hide an
+MCP answer: with the secret check on, an MCP tool's output is hidden as `aw-mcp-filter` hides an answer, ids kept and
+each value held by a window with a handle, and the turn goes on, so an answer the filter hid comes out of the check
+unchanged and the check's proof that a filter is in front is taken out. Built on works4, merged locally into main in
+`5cf65adc` and included in 1.1.45.

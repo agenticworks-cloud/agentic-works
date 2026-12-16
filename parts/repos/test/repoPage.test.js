@@ -256,11 +256,14 @@ const HEAD = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/g
 const links = { shown: 'prs', branch: 'develop', choices: [{ name: 'main', count: 1 }, { name: 'develop', count: 12 }, { name: 'fix/"q"&<x>', count: 0 }] };
 const l = R.linksHtml(links);
 assert.ok(/<span class="on">PRs<\/span>/.test(l));
-assert.ok(/into <select class="branch" data-act="branch"/.test(l));
+// the branch on a line of its own under the row, not squeezed at its right (Sean, 2026-12-15: "show the into and the
+// dropdown branch name as the next line"), and drawn as a dropdown there
+assert.ok(/^<nav class="links">.*<\/nav><div class="branchline">into <select class="branch" data-act="branch">/.test(l), l);
+assert.ok(/select\.branch\s*[,{][^}]*--vscode-dropdown-background/.test(fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.css'), 'utf8')), 'styled');
 assert.ok(l.includes('<option value="develop" selected>develop</option>'));
 assert.ok(l.includes('<option value="main">main · 1 PR</option>'));
 assert.ok(l.includes('<option value="fix/&quot;q&quot;&amp;&lt;x&gt;">fix/&quot;q&quot;&amp;&lt;x&gt;</option>'), 'escaped');
-assert.ok(l.endsWith('<option value="">Another branch…</option></select></nav>'));
+assert.ok(l.endsWith('<option value="">Another branch…</option></select></div>'));
 assert.ok(R.linksHtml({ ...links, branch: 'main' }).includes('<option value="develop">develop · 12 PRs</option>'), 'the branch shown alone has no count');
 assert.ok(!R.linksHtml({ shown: 'prs', branch: null, choices: [] }).includes('<select'), 'no branch: no chooser');
 assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'develop' }, NOW).includes('No open PRs into develop.'));
@@ -282,7 +285,7 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   const c = R.linksHtml({ ...links, shown: 'commits' });
   assert.ok(c.includes('<span class="on">Commits</span>'), c);
   assert.ok(c.includes('data-act="list"') && !c.includes('data-act="commits"'), 'PRs a link, Commits the one shown');
-  assert.ok(/on <select class="branch"/.test(c) && !/into <select/.test(c));
+  assert.ok(/<\/nav><div class="branchline">on <select class="branch"/.test(c) && !/into <select/.test(c), c);
   assert.ok(l.includes('data-act="commits"') && /into <select/.test(l), 'on PRs: Commits a link, and into');
   const sha = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
   const commits = [

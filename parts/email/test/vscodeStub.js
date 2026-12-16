@@ -18,9 +18,11 @@ ThemeIcon.Folder = new ThemeIcon('folder');
 function fakeWebview() {
   const recv = new Emitter();
   return {
-    html: '', options: {}, cspSource: 'vscode-resource:', posted: [],
+    // loads: where in posted the page said it was ready (a page loaded again, which has none of what came before)
+    html: '', options: {}, cspSource: 'vscode-resource:', posted: [], loads: [],
     postMessage(m) { this.posted.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(true); },
-    onDidReceiveMessage: recv.event, _receive: (m) => recv.fire(m),
+    onDidReceiveMessage: recv.event,
+    _receive(m) { if (m && m.type === 'ready') this.loads.push(this.posted.length); recv.fire(m); },
     asWebviewUri: (u) => u,
   };
 }

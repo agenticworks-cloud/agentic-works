@@ -4,7 +4,36 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
+const { treeOf } = require('../src/htmlTree');
+
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'thread.js'), 'utf8');
+const EMAIL_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.js'), 'utf8');
+
+/** An IntersectionObserver the test drives: what the page watches, under what options, and an element scrolled in. */
+function seeing(w) {
+  const watched = new Set();
+  let callback = null, options = null;
+  w.IntersectionObserver = class {
+    constructor(cb, opts) { callback = cb; options = opts; }
+    observe(e) { watched.add(e); }
+    unobserve(e) { watched.delete(e); }
+    disconnect() { watched.clear(); }
+  };
+  return { watched, options: () => options, show: (e) => callback([{ isIntersecting: true, target: e }]) };
+}
+
+/** A ResizeObserver the test drives: what the page watches, and an element that changed size. */
+function resizing(w) {
+  const watched = new Set();
+  let callback = null;
+  w.ResizeObserver = class {
+    constructor(cb) { callback = cb; }
+    observe(e) { watched.add(e); }
+    unobserve(e) { watched.delete(e); }
+    disconnect() { watched.clear(); }
+  };
+  return { watched, grow: (e) => callback([{ target: e }]) };
+}
 
 // VS Code's own handling of a click in a webview: on the page's window, after the page's own handlers, it opens any link
 // clicked whose href isn't "#", prevented or not. Every page here has it, so a link with a real href would open twice.
@@ -18,18 +47,46 @@ function vscodeOpens(w) {
   return opened;
 }
 
-function page({ state } = {}) {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+// the email box's stylesheet, as the host puts its text on the page's body
+const BOX_CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.css'), 'utf8');
+const attr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+/** A window that makes stylesheets of text and gives them to a shadow root, as Chromium's does (jsdom's doesn't): the
+ *  sheets made, each with the text it was given; with `empty`, one that makes them with no rules (a policy that won't
+ *  have them). */
+function makesSheets(w, empty) {
+  const made = [];
+  w.CSSStyleSheet = class { constructor() { this.text = null; this.cssRules = []; made.push(this); }
+    replaceSync(t) { this.text = t; this.cssRules = empty ? [] : [t]; } };
+  Object.defineProperty(w.ShadowRoot.prototype, 'adoptedStyleSheets', { configurable: true,
+    get() { return this.adopted || []; }, set(v) { this.adopted = [...v]; } });
+  return made;
+}
+
+// the page as the host makes it: the email box's stylesheet named on the body, and its text; emailHtml.js loaded
+// before thread.js. The page's clock stands still unless a test gives it one (clock): what a read spends building
+// boxes is the page's time, and jsdom's isn't Chromium's.
+function page({ state, io, sizes, sheets, clock } = {}) {
+  const dom = new JSDOM(`<!doctype html><body data-email-css="res:/media/emailHtml.css" data-email-style="${attr(BOX_CSS)}"></body>`,
+    { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved = state;
+  w.performance.now = clock || (() => 0);
   const opened = vscodeOpens(w);
+  const watching = io ? seeing(w) : null;
+  const sizing = sizes ? resizing(w) : null;
+  const made = sheets ? makesSheets(w, sheets === 'empty') : null;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
+  w.eval(EMAIL_SCRIPT);
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
-  return { w, d: w.document, posted, send, saved: () => saved, opened };
+  return { w, d: w.document, posted, send, saved: () => saved, opened, watching, sizing, made };
 }
-const m = (id, over) => Object.assign({
-  id, from: 'Ana Silva', to: ['Ben Carter'], cc: [], when: '13:30', segments: ['hello'], attachments: [], mine: false,
-}, over);
+/** A message as the host sends it; with html, the tree and key the host makes of it (src/htmlTree.js). */
+const m = (id, { html, ...over } = {}) => {
+  const made = typeof html === 'string' ? treeOf(html) : null;
+  return Object.assign({
+    id, from: 'Ana Silva', to: ['Ben Carter'], cc: [], when: '13:30', segments: ['hello'], attachments: [], mine: false,
+  }, made && made.tree ? { tree: made.tree, key: made.key } : {}, over);
+};
 const thread = (messages, over) => Object.assign({ type: 'thread', conversationId: 'conv-1', subject: 'Nightly job failed', counting: true, messages }, over);
 const bodies = (p) => [...p.d.querySelectorAll('.messages .msg .body')].map((x) => x.textContent);
 
@@ -722,4 +779,723 @@ test('the sender\'s photo is centered on the sender line, not hung below the nam
   // photo's 28px and the photo's middle was 6 to 8px below the name's (in Chrome, as VS Code draws it)
   assert.ok(/\.msg \.meta\s*\{[^}]*display:\s*flex[^}]*\}/.test(CSS), 'the sender line is a flex row');
   assert.ok(/\.msg \.meta\s*\{[^}]*align-items:\s*center/.test(CSS), 'centering the photo and the name');
+});
+
+// ---- as it's written (note 117): an email's HTML, in a box of its own
+const msgs = (p) => [...p.d.querySelectorAll('.messages .msg')];
+const emailOf = (p, i = 0) => msgs(p)[i].querySelector('.body.email');
+const inside = (p, i = 0) => emailOf(p, i).shadowRoot;
+const asked = (p, type) => p.posted.filter((x) => x.type === type);
+const PNG_A = 'data:image/png;base64,QUFB', PNG_B = 'data:image/png;base64,QkJC';
+
+test("an email with HTML shows as it's written, in a box of its own that a new read keeps", () => {
+  const p = page();
+  const html = '<table bgcolor="#464775"><tr><td style="color:#fff; padding:12px">Microsoft Teams</td></tr></table><p>Hi, <b>Ben</b></p>';
+  p.send(thread([m('1', { html, segments: ['Microsoft Teams Hi, Ben'] })]));
+  const box = emailOf(p);
+  assert.ok(box, 'the body is the email box');
+  assert.strictEqual(inside(p).querySelector('.email-root').textContent, 'Microsoft TeamsHi, Ben');
+  assert.strictEqual(inside(p).querySelector('table').getAttribute('bgcolor'), '#464775');
+  assert.deepStrictEqual([inside(p).querySelector('td').style.color, inside(p).querySelector('td').style.paddingTop], ['rgb(255, 255, 255)', '12px']);
+  assert.strictEqual(inside(p).querySelector('link[rel=stylesheet]').getAttribute('href'), 'res:/media/emailHtml.css',
+    "its own stylesheet, in its box: linked, as this page can't make it (jsdom)");
+  assert.strictEqual(p.d.querySelector('.messages b'), null, "the email's markup is in its box, not on the page");
+  p.send(thread([m('1', { html }), m('2')]));
+  assert.strictEqual(emailOf(p), box, 'a new read keeps the box: it is not drawn again');
+  p.send(thread([m('1', { html: '<p>Edited</p>' }), m('2')]));
+  assert.notStrictEqual(emailOf(p), box, 'other HTML: a new box');
+  assert.strictEqual(inside(p).querySelector('.email-root').textContent, 'Edited');
+});
+
+test("each box has its stylesheet before Chromium lays it out: one the page makes once of the host's text", () => {
+  // a stylesheet linked in a box comes after the page has laid the box out, and Chromium lays all of it out again when
+  // it comes, in the email's font: an email near its limits held the tab 2.5 s so, twice its time (note 117)
+  const p = page({ sheets: true });
+  p.send(thread([m('1', { html: '<p>One</p>' }), m('2', { html: '<p>Two</p>' })]));
+  const boxes = [...p.d.querySelectorAll('.messages .msg .body.email')];
+  assert.strictEqual(boxes.length, 2);
+  assert.strictEqual(p.made.length, 1, 'made once, for all the boxes');
+  assert.strictEqual(p.made[0].text, BOX_CSS, "of the host's text: the part's stylesheet");
+  for (const b of boxes) {
+    assert.deepStrictEqual(b.shadowRoot.adoptedStyleSheets, [p.made[0]]);
+    assert.strictEqual(b.shadowRoot.querySelector('link'), null, 'no stylesheet to wait for');
+  }
+  // one the page can make, but with none of the rules (a policy that won't have them): the box links the part's
+  const q = page({ sheets: 'empty' });
+  q.send(thread([m('1', { html: '<p>One</p>' })]));
+  assert.deepStrictEqual(emailOf(q).shadowRoot.adoptedStyleSheets, []);
+  assert.strictEqual(inside(q).querySelector('link[rel=stylesheet]').getAttribute('href'), 'res:/media/emailHtml.css');
+});
+
+test('nothing in an email runs, and its links open through the host, once', () => {
+  const p = page();
+  const url = 'https://nam12.safelinks.protection.outlook.com/?url=x&data=05';
+  p.send(thread([m('1', { html: `<script>alert(1)</script><div onclick="alert(2)">Hi</div><a href="${url.replace('&', '&amp;')}">Reply in <b>Teams</b></a>` })]));
+  assert.strictEqual(inside(p).querySelector('script'), null);
+  assert.strictEqual(inside(p).querySelector('[onclick]'), null);
+  const a = inside(p).querySelector('a');
+  assert.strictEqual(a.textContent, 'Reply in Teams');
+  a.querySelector('b').click();
+  assert.deepStrictEqual(asked(p, 'openLink'), [{ type: 'openLink', url }]);
+  assert.deepStrictEqual(p.opened, [], 'VS Code opens nothing of its own: the link has no href of its own');
+});
+
+test("an email the page can't rebuild shows its text, and the thread's other emails show as they are", () => {
+  const p = page();
+  const render = p.w.pigeonEmailHtml.render;
+  p.w.pigeonEmailHtml.render = (tree, o) => { if (JSON.stringify(tree).includes('bad')) throw new p.w.TypeError('no'); return render(tree, o); };
+  p.send(thread([m('1', { html: '<p>good</p>' }), m('2', { html: '<p>bad</p>', segments: ['bad as text'] }), m('3', { segments: ['text'] })]));
+  assert.strictEqual(msgs(p).length, 3);
+  assert.deepStrictEqual(bodies(p), ['', 'bad as text', 'text'], 'the box has its words in its own root; the others are text');
+  assert.strictEqual(inside(p, 0).querySelector('.email-root').textContent, 'good');
+});
+
+test('an email whose HTML has nothing to show, or that has none, shows its text', () => {
+  const p = page();
+  p.send(thread([m('1', { html: '<div> &nbsp; </div>', segments: ['plain words'] }), m('2', { segments: ['no html'] }),
+    m('3', { tree: 42, key: 'k', segments: ['odd'] }), m('4', { tree: treeOf('<p>no key</p>').tree, segments: ['no key'] })]));
+  assert.deepStrictEqual(bodies(p), ['plain words', 'no html', 'odd', 'no key']);
+  assert.strictEqual(p.d.querySelector('.body.email'), null);
+});
+
+test("an email whose HTML shows nothing, or can't be rebuilt, is built once: the next read shows its text without building it again", () => {
+  // 47,000 empty paragraphs (a megabyte) took the page 0.3 s to build at each read, for nothing (the seventh review)
+  const p = page();
+  let built = 0;
+  const render = p.w.pigeonEmailHtml.render;
+  p.w.pigeonEmailHtml.render = (tree, o) => { built++; if (JSON.stringify(tree).includes('bad')) throw new p.w.TypeError('no'); return render(tree, o); };
+  const t = thread([m('1', { html: '<p style="color: red"> </p>', segments: ['its text'] }), m('2', { html: '<p>bad</p>', segments: ['bad as text'] })]);
+  p.send(t);
+  p.send(t);
+  assert.deepStrictEqual([bodies(p), built], [['its text', 'bad as text'], 2]);
+  assert.deepStrictEqual(asked(p, 'asText'), [], 'the host is told of no limit: there was none');
+  p.send(thread([m('1', { html: '<p>words now</p>', segments: ['its text'] }), m('2', { html: '<p>bad</p>', segments: ['bad as text'] })]));
+  assert.strictEqual(built, 3, 'other HTML is built');
+  assert.strictEqual(inside(p, 0).querySelector('.email-root').textContent, 'words now');
+});
+
+test("an email that would take Chromium too long to lay out shows its text: the page tells the host why, once, and doesn't build it again for the same HTML", () => {
+  const p = page();
+  const html = `<div dir="rtl">${'x<br>'.repeat(10001)}</div>`;
+  p.send(thread([m('1', { html, segments: ['as text'] }), m('2', { html: '<p>fine</p>' })]));
+  assert.deepStrictEqual(bodies(p), ['as text', '']);
+  assert.strictEqual(inside(p, 1).querySelector('.email-root').textContent, 'fine');
+  assert.deepStrictEqual(asked(p, 'asText'), [{ type: 'asText', why: 'rtl' }]);
+  let built = 0;
+  const render = p.w.pigeonEmailHtml.render;
+  p.w.pigeonEmailHtml.render = (tree, o) => { built++; return render(tree, o); };
+  p.send(thread([m('1', { html, segments: ['as text'] }), m('2', { html: '<p>fine</p>' })]));
+  assert.deepStrictEqual([bodies(p), built, asked(p, 'asText').length], [['as text', ''], 0, 1]);
+  p.send(thread([m('1', { html: '<p>edited</p>', segments: ['as text'] }), m('2', { html: '<p>fine</p>' })]));
+  assert.strictEqual(built, 1, 'other HTML is built');
+  assert.strictEqual(inside(p, 0).querySelector('.email-root').textContent, 'edited');
+});
+
+test("an email's text is laid out a hundred lines to a block: Chromium's time for one block of mixed directions grows with the square of its lines", () => {
+  // 50,000 lines of Hebrew words in one block took it 2.7 s, and in blocks of 100 lines 0.08 s. A mark that ends a
+  // paragraph shows as a line break, which it is (note 117)
+  const p = page();
+  const line = 'שלום x\n', text = line.repeat(250), cut = line.length * 120;
+  const url = 'https://example.com/a';
+  p.send(thread([m('1', { segments: [text.slice(0, cut), { text: 'link', url }, ' after\n', text.slice(cut), 'a\u{2029}b\u0085c\u001cd'] })]));
+  const body = p.d.querySelector('.messages .body');
+  assert.deepStrictEqual([...body.children].map((b) => [b.tagName, (b.textContent.match(/\n/g) || []).length]), [['DIV', 100], ['DIV', 100], ['DIV', 54]]);
+  assert.strictEqual(body.textContent, `${text.slice(0, cut)}link after\n${text.slice(cut)}a\nb\nc\nd`);
+  assert.ok(body.children[0].textContent.endsWith('\n') && body.children[1].textContent.endsWith('\n'), 'each block ends where a line does');
+  body.querySelector('a').click();
+  assert.deepStrictEqual(asked(p, 'openLink'), [{ type: 'openLink', url }]);
+});
+
+test("an email's text is laid out 500 runs of right-to-left words to a block at most, a line cut where one ends: Chromium's time for one block grows with the square of its runs too", () => {
+  // 25,000 Hebrew words on one line, each after a Latin one, took it 0.73 s in one block; Hebrew words with spaces and
+  // stops between them are one run (note 117)
+  const p = page();
+  const line = 'a א '.repeat(1200), marks = 'a⁧b⁩'.repeat(300);   // a run each א, and each mark of an isolate
+  p.send(thread([m('1', { segments: [line, '\n', marks] })]));
+  const body = p.d.querySelector('.messages .body');
+  const runs = (s) => (s.match(/[א⁧⁩]/g) || []).length;
+  assert.deepStrictEqual([...body.children].map((b) => runs(b.textContent)), [500, 500, 500, 300]);
+  assert.strictEqual(body.textContent, `${line}\n${marks}`);
+  assert.ok(body.children[0].textContent.endsWith('א') && body.children[1].textContent.startsWith(' a א'), 'cut where a run ends');
+  const q = page();
+  q.send(thread([m('1', { segments: ['שלום, עולם. '.repeat(2000), 'a א '.repeat(498)] })]));
+  assert.strictEqual(q.d.querySelector('.messages .body').children.length, 1, 'Hebrew words with spaces and stops between them: one run');
+});
+
+test("an email's lines of right-to-left words alone are each a line of a block too", () => {
+  const p = page();
+  p.send(thread([m('1', { segments: ['שלום\n'.repeat(250)] })]));
+  const body = p.d.querySelector('.messages .body');
+  assert.deepStrictEqual([...body.children].map((b) => (b.textContent.match(/\n/g) || []).length), [100, 100, 50]);
+  assert.strictEqual(body.textContent, 'שלום\n'.repeat(250));
+});
+
+test("an email's text is laid out in pieces of at most 200 characters, each a text node of its own, cut where the email's HTML is: Chromium goes through a text's runs of one script or font again for each of its lines", () => {
+  // one line of 200,000 "a中 " took it 59 s as one text, and 0.4 s as 2,000 text nodes (note 117)
+  // each text node's words, | for an end to a stretch Chromium shapes in one go, and ^ for a place a line may break
+  const nodes = (e) => [...e.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.tagName === 'SPAN' && !n.firstChild && n.style.verticalAlign === 'top' ? '|'
+    : n.tagName === 'WBR' ? '^' : '?'));
+  const texts = (e) => [...e.childNodes].filter((n) => n.nodeType === 3);
+  const samples = ['a中 '.repeat(1000), '中'.repeat(450), `${'a'.repeat(50)} ${'b'.repeat(250)}`, `a${'😀'.repeat(150)}`,
+    `a${'👨‍👩‍👧'.repeat(50)}`, `x${'🇰🇷'.repeat(60)}`, `x${'é'.repeat(150)}`, `${'a'.repeat(160)} ́${'b'.repeat(100)}`,
+    `e${'́'.repeat(500)} tail`, 'مرحبا '.repeat(700), '中1'.repeat(1500), 'م'.repeat(3000), '😀'.repeat(1500)];
+  const words = ['က'.repeat(5000), 'กิ'.repeat(2500), '中，'.repeat(1500), 'ᠮ1'.repeat(1500), 'ក្'.repeat(1500),
+    `${'a'.repeat(900)} ${'a'.repeat(1200)}`, `${'a'.repeat(199)}م`.repeat(15), `́${'a'.repeat(198)}\t`.repeat(15),
+    'a‍'.repeat(1500)];
+  for (const s of [...samples, ...words]) {
+    const p = page();
+    p.send(thread([m('1', { segments: [s] })]));
+    const shown = nodes(p.d.querySelector('.messages .body').firstElementChild);
+    const html = p.w.pigeonEmailHtml.render({ kids: [['p', [], [s]]] }, {}).root.querySelector('p');
+    assert.ok(shown.length > 1, s.slice(0, 10));
+    assert.deepStrictEqual(shown, nodes(html), s.slice(0, 10));
+  }
+  const k = page();
+  k.send(thread([m('1', { segments: ['한국어 '.repeat(1000)] })]));
+  assert.strictEqual(nodes(k.d.querySelector('.messages .body').firstElementChild).filter((n) => n === '|').length, 3, 'after each 1,000 characters');
+  // a word that goes 1,000 characters with no space gets a place a line may break, as an email's does: 300,000 Myanmar
+  // letters with no space took Chromium 39.9 s as an email's text (note 117)
+  const placesIn = (s) => {
+    const t = page();
+    t.send(thread([m('1', { segments: [s] })]));
+    return nodes(t.d.querySelector('.messages .body').firstElementChild).filter((n) => n === '^').length;
+  };
+  assert.strictEqual(placesIn('က'.repeat(5000)), 4);
+  assert.strictEqual(placesIn(`${'a'.repeat(600)}\n${'a'.repeat(600)}`), 0, 'a line break starts a word');
+  assert.strictEqual(placesIn('a '.repeat(3000)), 0);
+  const across = page();
+  across.send(thread([m('1', { segments: [`x ${'a'.repeat(150)}`, { text: 'a'.repeat(900), url: 'https://example.com/' }, 'a'.repeat(100)] })]));
+  assert.strictEqual(nodes(across.d.querySelector('.messages .body').firstElementChild).filter((n) => n === '^').length, 1,
+    "a word's letters after the space count, across a link");
+  assert.strictEqual(placesIn('a‍'.repeat(1500)), 0, 'never next to a joiner');
+  const syllable = page();
+  syllable.send(thread([m('1', { segments: [`${'a'.repeat(999)}ᄀ`, { text: `ᅡ${'a'.repeat(400)}`, url: 'https://example.com/' }] })]));
+  assert.strictEqual(syllable.d.querySelector('.messages .body a').firstChild.data, `ᅡ${'a'.repeat(199)}`,
+    "never inside a character as the reader sees one: not between a syllable's parts, across a link");
+  const cut = page();
+  cut.send(thread([m('1', { segments: ['אa'.repeat(600)] })]));
+  const cutBlocks = [...cut.d.querySelector('.messages .body').children];
+  assert.strictEqual(cutBlocks.length, 2);
+  assert.strictEqual(cutBlocks.flatMap(nodes).filter((n) => n === '^').length, 0, 'a block that ends inside a line ends its word');
+  const p = page(), url = 'https://example.com/a';
+  p.send(thread([m('1', { segments: [{ text: 'a中 '.repeat(1000), url }] })]));
+  const a = p.d.querySelector('.messages .body a');
+  assert.ok(texts(a).length > 10 && texts(a).every((n) => n.data.length <= 200) && nodes(a).includes('|'), "a link's words too");
+  assert.ok(nodes(a).every((n) => n !== '?'));
+  assert.strictEqual(a.textContent, 'a中 '.repeat(1000));
+  const q = page();
+  q.send(thread([m('1', { segments: ['a א '.repeat(1200)] })]));
+  const blocks = [...q.d.querySelector('.messages .body').children];
+  assert.deepStrictEqual(blocks.map((b) => texts(b).length), [10, 11, 5], 'and in a block that ends inside a line');
+  assert.ok(blocks.every((b) => texts(b).every((n) => n.data.length <= 200)));
+  assert.deepStrictEqual(blocks.map((b) => nodes(b).filter((n) => n === '|').length), [1, 1, 0], 'each block a stretch of its own');
+});
+
+test("an email's text that would take Chromium more than 1.2 s to lay out, in a tab as narrow as VS Code makes one, shows up to there, and a line says the rest is in Outlook", () => {
+  // in a tab 220 px wide, Myanmar letters in words of 1,000 took it 9 µs each, and Latin words 0.2 µs a letter (note 117)
+  const shown = (segments) => { const p = page(); p.send(thread([m('1', { segments })])); return p.d.querySelector('.messages .body'); };
+  const REST = 'The rest of this email is too long to show here. Open in Outlook shows it.';
+  const whole = shown(['က'.repeat(80000)]);
+  assert.strictEqual(whole.textContent, 'က'.repeat(80000));
+  assert.strictEqual(whole.querySelector('.rest'), null);
+  const cut = shown(['က'.repeat(100000), 'after']);
+  assert.strictEqual(cut.lastElementChild.className, 'rest');
+  assert.strictEqual(cut.lastElementChild.textContent, REST);
+  assert.ok(/\.msg \.body \.rest\s*\{[^}]*color:\s*var\(--vscode-descriptionForeground\)[^}]*white-space:\s*normal/.test(CSS),
+    "the line is the tab's note, not the email's words");
+  assert.strictEqual(cut.textContent, 'က'.repeat(85400) + REST, 'up to the piece that would pass it, and nothing after');
+  assert.strictEqual(shown(['word '.repeat(200000)]).querySelector('.rest'), null, 'a megabyte of Latin words, whole');
+  const link = shown(['က'.repeat(85000), { text: 'က'.repeat(2000), url: 'https://example.com/' }, 'after']);
+  assert.deepStrictEqual([link.querySelector('a').textContent, link.lastElementChild.className], ['က'.repeat(400), 'rest'], "a link's words count too");
+  // an email whose words would take too long to lay out as written shows its text, and the page says why
+  const p = page();
+  p.send(thread([m('1', { html: `<p>${'က'.repeat(12000)}</p>`, segments: ['as text'] })]));
+  assert.deepStrictEqual([bodies(p), asked(p, 'asText')], [['as text'], [{ type: 'asText', why: 'words' }]]);
+});
+
+test("each link in an email's text counts to what laying the text out costs, as its words do: making one and laying it out took the page up to 9 µs", () => {
+  // in a tab 220 px wide, links of a word each ("Picture", as the host names a picture's address) took the page 9 to
+  // 12 µs each, of which the word 2.5: 240,000 of them 2.2 s (note 117)
+  const shown = (segments) => { const p = page(); p.send(thread([m('1', { segments })])); return p.d.querySelector('.messages .body'); };
+  const links = (n) => Array.from({ length: n }, () => [{ text: 'Picture', url: 'https://a.example/' }, ' ']).flat();
+  const many = shown(links(240000));
+  assert.strictEqual(many.lastElementChild.className, 'rest');
+  const kept = many.querySelectorAll('a').length;
+  assert.ok(kept > 90000 && kept < 100000, `up to where they would take too long: ${kept}`);
+  assert.strictEqual(many.querySelectorAll('a')[kept - 1].textContent, 'Picture', 'the last of them whole');
+  assert.strictEqual(shown(links(50000)).querySelector('.rest'), null, '50,000, whole');
+  assert.strictEqual(shown(['Picture '.repeat(240000)]).querySelector('.rest'), null, 'the same words with no links, whole');
+  // Chinese letters, 2 µs each, 10 µs short of what a text may cost: the link's 10 fit, and its word doesn't; 40 short,
+  // both (its letters, going on from the Chinese word, 1.5 each)
+  const link = { text: 'Picture', url: 'https://a.example/' };
+  const none = shown(['中'.repeat(599995), link]);
+  assert.deepStrictEqual([none.querySelectorAll('a').length, none.lastElementChild.className], [0, 'rest'], 'a link cut before its words: none');
+  assert.strictEqual(shown(['中'.repeat(599980), link]).querySelector('a').textContent, 'Picture');
+});
+
+test("a text with a word the page may put no break in for a long way (a format character between each two letters) is cut sooner: Chromium's time for such a word grows with the square of its length", () => {
+  // in a tab 220 px wide, 400,000 characters of Chinese and a word joiner by turns took Chromium 13.5 s, and 200,000
+  // 3.4 s; of "a" and one 4.6 s and 1.2 s (note 117)
+  const shown = (segments) => { const p = page(); p.send(thread([m('1', { segments })])); return p.d.querySelector('.messages .body'); };
+  const REST = 'The rest of this email is too long to show here. Open in Outlook shows it.';
+  const stuck = shown(['中⁠'.repeat(200000)]);
+  assert.strictEqual(stuck.lastElementChild.className, 'rest');
+  const kept = stuck.textContent.length - REST.length;
+  assert.ok(kept > 30000 && kept < 40000, `up to where it would take too long: ${kept}`);
+  assert.strictEqual(shown(['中'.repeat(400000)]).querySelector('.rest'), null, 'Chinese with no word joiner, whole');
+  assert.strictEqual(shown([`${'中⁠'.repeat(1000)} `.repeat(200)]).querySelector('.rest'), null, 'with a space each 2,000');
+  assert.strictEqual(shown(['a⁠'.repeat(200000)]).lastElementChild.className, 'rest', '"a" and a word joiner');
+});
+
+test("a read lays its emails out newest first while what they cost comes to at most 1.25 times what one may: a box past what's left shows as text, and so do the boxes before it; a text past it is cut, and the emails before it are left out, as older ones are", () => {
+  // a thread of several emails, each near what one may cost, would keep the tab busy for all of them at each read
+  const big = `<p>${'က'.repeat(7000)}</p>`;   // a box of load 0.7
+  const p = page();
+  const boxes = () => msgs(p).map((e) => !!e.querySelector('.body.email'));
+  p.send(thread([m('1', { html: big, segments: ['one'] }), m('2', { html: big, segments: ['two'] }), m('3', { html: big, segments: ['three'] })]));
+  assert.deepStrictEqual(boxes(), [false, false, true]);
+  assert.deepStrictEqual(bodies(p).slice(0, 2), ['one', 'two']);
+  assert.deepStrictEqual(asked(p, 'asText'), [], 'neither is past what one email may cost');
+  assert.strictEqual(p.d.querySelector('.older').hidden, true);
+  p.send(thread([m('1', { html: big, segments: ['one'] }), m('2', { html: '<p>small</p>', segments: ['two'] }), m('3', { html: big, segments: ['three'] })]));
+  assert.deepStrictEqual(boxes(), [false, true, true], 'a box kept from the last read counts as it did');
+  p.send(thread([m('1', { html: '<p>small</p>', segments: ['one'] }), m('2', { html: big, segments: ['two'] }), m('3', { html: big, segments: ['three'] })]));
+  assert.deepStrictEqual(boxes(), [false, false, true], 'the boxes before one past the read show as text, however small');
+  // texts: the newest of 50,000 Myanmar letters, 14 µs each in words of 1,000 (0.58), and the next cut at what's left
+  const q = page();
+  q.send(thread([m('a', { segments: ['old'] }), m('b', { segments: ['က'.repeat(100000)] }), m('c', { segments: ['က'.repeat(50000)] })]));
+  const REST = 'The rest of this email is too long to show here. Open in Outlook shows it.';
+  assert.deepStrictEqual(bodies(q), ['က'.repeat(56800) + REST, 'က'.repeat(50000)]);
+  assert.deepStrictEqual(msgs(q).map((e) => e.dataset.id), ['b', 'c']);
+  assert.strictEqual(q.d.querySelector('.older').hidden, false, 'and the line says the older emails are in Outlook');
+});
+
+test("an email of which what's left of the read would show none of its words is left out, as the older ones are", () => {
+  const p = page();
+  const loadOf = (html) => p.w.pigeonEmailHtml.render(treeOf(html).tree, {}).load;
+  const big = `<p>${'က'.repeat(7000)}</p>`;
+  // the next as many letters as leave a sliver of the read: less than its first 200 letters cost as text
+  let lo = 1, hi = 12000;
+  while (lo < hi) { const n = Math.ceil((lo + hi) / 2); if (loadOf(`<p>${'က'.repeat(n)}</p>`) <= 1.25 - loadOf(big) - 0.0005) lo = n; else hi = n - 1; }
+  const left = 1.25 - loadOf(big) - loadOf(`<p>${'က'.repeat(lo)}</p>`);
+  assert.ok(left > 0 && left < 0.0015, `a sliver: ${left}`);
+  p.send(thread([m('1', { segments: ['က'.repeat(500)] }), m('2', { html: `<p>${'က'.repeat(lo)}</p>` }), m('3', { html: big })]));
+  assert.deepStrictEqual(msgs(p).map((e) => e.dataset.id), ['2', '3']);
+  assert.strictEqual(p.d.querySelector('.older').hidden, false);
+  assert.strictEqual(p.d.querySelector('.messages .rest'), null, 'no "the rest" of none of it');
+  // its first words a link after a space: the space and the link's own cost fit in the sliver, and its words don't
+  const link = { text: 'က'.repeat(500), url: 'https://example.com/' };
+  p.send(thread([m('1', { segments: [' ', link] }), m('2', { html: `<p>${'က'.repeat(lo)}</p>` }), m('3', { html: big })]));
+  assert.deepStrictEqual(msgs(p).map((e) => e.dataset.id), ['2', '3'], 'a link');
+  assert.strictEqual(p.d.querySelector('.messages .rest'), null);
+});
+
+test("an email whose box is past what's left of the read asks for none of its pictures: they're asked for once it shows", () => {
+  // this page has no IntersectionObserver, so a box shown asks for its pictures at once
+  const big = `<p>${'က'.repeat(7000)}</p>`;   // a box of load 0.7
+  const p = page();
+  p.send(thread([m('1', { html: `<img src="cid:ana@teams">${big}`, segments: ['one'] }), m('2', { html: big, segments: ['two'] })]));
+  assert.deepStrictEqual(msgs(p).map((e) => !!e.querySelector('.body.email')), [false, true]);
+  assert.deepStrictEqual(asked(p, 'pictures'), [], 'it shows as text');
+  p.send(thread([m('1', { html: `<img src="cid:ana@teams">${big}`, segments: ['one'] })]));
+  assert.ok(emailOf(p), 'alone, its box shows');
+  assert.deepStrictEqual(asked(p, 'pictures'), [{ type: 'pictures', id: '1' }]);
+});
+
+test("the page's time building an email's box counts to what the read may cost, whatever the build gives: boxes quick to lay out but slow to build show newest first while it lasts", () => {
+  // twelve reports of 12,000 rows, each built in 80 ms and then shown as text, held the tab 2.2 s (the seventh review)
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  let built = 0;
+  p.w.pigeonEmailHtml.render = (tree, o) => { built++; now += 400; return render(tree, o); };   // each build takes 0.4 s
+  const five = thread(['1', '2', '3', '4', '5'].map((id) => m(id, { html: `<p>${id}</p>`, segments: [`text ${id}`] })));
+  p.send(five);
+  // a read may spend 1.5 s: 5, 4 and 3 are built by 1.2 s; 2's build takes it past 1.5 s, and the emails before are left out
+  assert.deepStrictEqual(msgs(p).map((e) => e.dataset.id), ['3', '4', '5']);
+  assert.ok(msgs(p).every((e) => e.querySelector('.body.email')), 'each as written');
+  assert.strictEqual(p.d.querySelector('.older').hidden, false, 'the line says the older emails are in Outlook');
+  assert.strictEqual(built, 4);
+  // at the next read the boxes built cost no building: all five show
+  p.send(five);
+  assert.deepStrictEqual(msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]), [['1', true], ['2', true], ['3', true], ['4', true], ['5', true]]);
+  assert.strictEqual(built, 5);
+  // an email built and shown as text (past its limits) costs its build too
+  const q = page({ clock: () => now });
+  const qRender = q.w.pigeonEmailHtml.render;
+  q.w.pigeonEmailHtml.render = (tree, o) => { now += 700; return qRender(tree, o); };
+  const over = `<div dir="rtl">${'x<br>'.repeat(10001)}</div>`;
+  q.send(thread([m('a', { html: '<p>a</p>' }), m('b', { html: over, segments: ['b as text'] }), m('c', { html: over, segments: ['c as text'] })]));
+  assert.deepStrictEqual([msgs(q).map((e) => e.dataset.id), bodies(q)], [['b', 'c'], ['b as text', 'c as text']]);
+});
+
+test("a build the read's time runs out in is stopped where it is: the email is left out with the older ones, and built at the next read", () => {
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  const until = [];
+  // each build takes 0.5 s, and stops at the time it was given (emailHtml.js's render)
+  p.w.pigeonEmailHtml.render = (tree, o) => { until.push(o.until); now += 500; return now >= o.until ? { stopped: true } : render(tree, o); };
+  const four = thread(['1', '2', '3', '4'].map((id) => m(id, { html: `<p>${id}</p>`, segments: [`text ${id}`] })));
+  p.send(four);
+  // a build is given what one email may cost (1.2 s), and no more than what's left of the read (1.5 s): 4 is built by
+  // 0.5 s and 3 by 1 s; 2's build is given till 1.5 s, when the read's time is up
+  assert.deepStrictEqual(until.map(Math.round), [1200, 1500, 1500]);
+  assert.deepStrictEqual(msgs(p).map((e) => e.dataset.id), ['3', '4']);
+  assert.strictEqual(p.d.querySelector('.older').hidden, false);
+  assert.deepStrictEqual(asked(p, 'asText'), [], 'its HTML is past no limit');
+  p.send(four);
+  assert.deepStrictEqual(msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]), [['1', true], ['2', true], ['3', true], ['4', true]]);
+});
+
+test("a build stopped at what one email may cost (1.2 s) shows the email's text, from then on, and the host is told why", () => {
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  const until = [];
+  // each build would take 1.3 s, and is stopped at the time it was given
+  p.w.pigeonEmailHtml.render = (tree, o) => {
+    until.push(o.until);
+    if (now + 1300 < o.until) { now += 1300; return render(tree, o); }
+    now = o.until;
+    return { stopped: true };
+  };
+  const two = thread([m('1', { html: '<p>1</p>', segments: ['text 1'] }), m('2', { html: '<p>2</p>', segments: ['text 2'] })]);
+  p.send(two);
+  // 2's build is stopped at 1.2 s: its text shows in what's left of the read; 1's build is given that, is stopped, and
+  // 1 is left out
+  assert.deepStrictEqual(until.map(Math.round), [1200, 1500]);
+  assert.deepStrictEqual([msgs(p).map((e) => e.dataset.id), bodies(p)], [['2'], ['text 2']]);
+  assert.strictEqual(p.d.querySelector('.older').hidden, false);
+  assert.deepStrictEqual(asked(p, 'asText'), [{ type: 'asText', why: 'build' }]);
+  // at the next read 2 isn't built again; 1 is given 1.2 s, and is stopped there too
+  p.send(two);
+  assert.deepStrictEqual(until.map(Math.round), [1200, 1500, 2700]);
+  assert.deepStrictEqual([msgs(p).map((e) => e.dataset.id), bodies(p)], [['1', '2'], ['text 1', 'text 2']]);
+  assert.strictEqual(asked(p, 'asText').length, 2);
+});
+
+test("a build that ran what one email may cost (1.2 s), whatever it was given, shows the email's text from then on: it isn't tried again", () => {
+  // a selector that took Chromium longer than its count foretold ran a build given 1.14 s to 2.5 s, and the next read
+  // gave it 1.2 s and ran it 2.5 s again (the third re-review of the seventh review)
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  let slow = 0;
+  // y's build takes 0.3 s; x's runs 2.5 s, past the time it's given, and is stopped then, as a step begun runs to its end
+  p.w.pigeonEmailHtml.render = (tree, o) => {
+    if (JSON.stringify(tree).includes('["x"]')) { slow++; now += 2500; return { stopped: true }; }
+    now += 300;
+    return render(tree, o);
+  };
+  const x = m('x', { html: '<p>x</p>', segments: ['x as text'] }), y = m('y', { html: '<p>y</p>', segments: ['y as text'] });
+  p.send(thread([x, y]));
+  // y's build leaves a little less than one email's 1.2 s: x's build is given that, and runs 2.5 s; x is left out
+  assert.deepStrictEqual(msgs(p).map((e) => e.dataset.id), ['y']);
+  assert.deepStrictEqual(asked(p, 'asText'), [{ type: 'asText', why: 'build' }]);
+  p.send(thread([x, y]));
+  // a read could give it 1.2 s now: it isn't built again, and its text shows
+  assert.deepStrictEqual(msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]), [['x', false], ['y', true]]);
+  assert.deepStrictEqual(bodies(p).slice(0, 1), ['x as text']);
+  assert.strictEqual(slow, 1);
+});
+
+test("a build stopped at the end of a read isn't tried again with little more time: the email's text shows in what's left, till a read can give it a quarter more", () => {
+  // an older email built in 0.4 s behind a newer box of load 0.99 was left out at every read, and the emails before it
+  // too (the re-review of the seventh review)
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  let slow = 0;
+  // c's build takes 0.5 s, and stops at the time it was given; a's takes 60 ms, and its box is of load 0.9
+  p.w.pigeonEmailHtml.render = (tree, o) => {
+    const text = JSON.stringify(tree);
+    if (text.includes('slow')) { slow++; now += 500; return now >= o.until ? { stopped: true } : render(tree, o); }
+    if (text.includes('["a"]')) { now += 60; return { ...render(tree, o), load: 0.9 }; }
+    return render(tree, o);
+  };
+  const o = m('o', { html: '<p>oldest</p>', segments: ['o as text'] }), c = m('c', { html: '<p>slow</p>', segments: ['c as text'] });
+  const three = thread([o, c, m('a', { html: '<p>a</p>', segments: ['a as text'] })]);
+  p.send(three);
+  // a's build and box leave 0.3 of the read: c's build is given 0.36 s, and is stopped; c and o are left out
+  assert.deepStrictEqual(msgs(p).map((e) => e.dataset.id), ['a']);
+  p.send(three);
+  // a's box costs no build now: c could be given 0.42 s, not a quarter more, and isn't built again; its text shows, and
+  // o's, as the boxes before one that doesn't fit aren't built
+  assert.deepStrictEqual(msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]), [['o', false], ['c', false], ['a', true]]);
+  assert.deepStrictEqual(bodies(p).slice(0, 2), ['o as text', 'c as text']);
+  assert.strictEqual(slow, 1);
+  // with a gone, a read can give c 1.2 s: it is built, and o after it
+  p.send(thread([o, c]));
+  assert.deepStrictEqual(msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]), [['o', true], ['c', true]]);
+});
+
+test("a post names a tree the page was sent before by its key alone: the page builds the email from the one it kept", () => {
+  // the host sends each tree once (src/thread.js _postView): the tab's copy of the trees in every post held it 2.1 s
+  // for thirty reports (the re-review of the seventh review)
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  p.w.pigeonEmailHtml.render = (tree, o) => { now += 900; return now >= o.until ? { stopped: true } : render(tree, o); };
+  const sent = (id) => m(id, { html: `<p>${id}</p>`, segments: [`text ${id}`] });
+  const named = (id) => { const { tree, ...rest } = sent(id); return rest; };
+  p.send(thread([sent('1'), sent('2')]));
+  // 2 is built in 0.9 s; 1's build is given what's left, and is stopped: 1 is left out
+  assert.deepStrictEqual(msgs(p).map((e) => e.dataset.id), ['2']);
+  p.send(thread([named('1'), named('2')]));
+  // 2's box is there; 1 is built from the tree it was sent before
+  assert.deepStrictEqual(msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]), [['1', true], ['2', true]]);
+});
+
+test("the page keeps a tree for the HTML a post names its email by alone, and lets it go once a post doesn't name it so: the host sends it again", () => {
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  p.w.pigeonEmailHtml.render = (tree, o) => { now += 900; return now >= o.until ? { stopped: true } : render(tree, o); };
+  const sent = (id) => m(id, { html: `<p>${id}</p>`, segments: [`text ${id}`] });
+  const named = (id, over) => { const { tree, ...rest } = sent(id); return { ...rest, ...over }; };
+  const shown = () => msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]);
+  p.send(thread([sent('1'), sent('2')]));   // 2 is built; 1's build is stopped, and 1 left out: its tree is kept
+  p.send(thread([named('1', { key: 'other HTML' }), named('2')]));
+  assert.deepStrictEqual(shown(), [['1', false], ['2', true]], 'the tree kept is of other HTML: it is not built');
+  p.send(thread([named('1'), named('2')]));
+  assert.deepStrictEqual(shown(), [['1', false], ['2', true]], 'the post before named 1 by other HTML: its tree was let go');
+  p.send(thread([sent('1'), named('2')]));
+  assert.deepStrictEqual(shown(), [['1', true], ['2', true]], 'sent again, it is built');
+});
+
+test("a build stopped at the end of a read is tried again when a read can give it all one email may have, or its HTML is other", () => {
+  let now = 0;
+  // x's build takes 1.15 s, y's 0.4 s, x's edited HTML's 0.1 s, w's none, and its box is of load 0.45; each build stops
+  // at the time it was given
+  const timed = (pg) => {
+    const render = pg.w.pigeonEmailHtml.render;
+    pg.w.pigeonEmailHtml.render = (tree, o) => {
+      const t = JSON.stringify(tree);
+      now += t.includes('["y"]') ? 400 : t.includes('["x"]') ? 1150 : t.includes('edited') ? 100 : 0;
+      if (now >= o.until) return { stopped: true };
+      const r = render(tree, o);
+      return t.includes('["w"]') ? { ...r, load: 0.45 } : r;
+    };
+    return pg;
+  };
+  const x = m('x', { html: '<p>x</p>', segments: ['x as text'] }), y = m('y', { html: '<p>y</p>', segments: ['y as text'] });
+  const shown = (pg) => msgs(pg).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]);
+  const p = timed(page({ clock: () => now }));
+  p.send(thread([x, y]));
+  // y's build leaves 0.92 of the read: x's is given 1.1 s, and is stopped
+  assert.deepStrictEqual(shown(p), [['y', true]]);
+  p.send(thread([x, y]));
+  // y's box costs no build now: x can be given 1.2 s, less than a quarter more, but all one email may have
+  assert.deepStrictEqual(shown(p), [['x', true], ['y', true]]);
+  // its HTML other (an edited draft), it is built in what's left, as any other: here 0.96 s, behind a newer box
+  const q = timed(page({ clock: () => now }));
+  q.send(thread([x, y]));
+  assert.deepStrictEqual(shown(q), [['y', true]]);
+  q.send(thread([m('x', { html: '<p>x, edited</p>', segments: ['x as text'] }), y, m('w', { html: '<p>w</p>' })]));
+  assert.deepStrictEqual(shown(q), [['x', true], ['y', true], ['w', true]]);
+});
+
+test("a build stopped at the end of a read is tried again when a read can give it a quarter more time; once built, its box shows in what any read has left", () => {
+  let now = 0;
+  const p = page({ clock: () => now });
+  const render = p.w.pigeonEmailHtml.render;
+  // z's build takes 0.65 s, b's 0.2 s and its box is of load 0.6; c's takes none, of load 0.15; each build stops at the
+  // time it was given
+  p.w.pigeonEmailHtml.render = (tree, o) => {
+    const t = JSON.stringify(tree);
+    now += t.includes('["z"]') ? 650 : t.includes('["b"]') ? 200 : 0;
+    if (now >= o.until) return { stopped: true };
+    const r = render(tree, o);
+    return t.includes('["b"]') ? { ...r, load: 0.6 } : t.includes('["c"]') ? { ...r, load: 0.15 } : r;
+  };
+  const z = m('z', { html: '<p>z</p>', segments: ['z as text'] }), b = m('b', { html: '<p>b</p>' }), c = m('c', { html: '<p>c</p>' });
+  const shown = () => msgs(p).map((e) => [e.dataset.id, !!e.querySelector('.body.email')]);
+  p.send(thread([z, b]));
+  // b's build and box leave 0.48 of the read: z's build is given 0.58 s, and is stopped
+  assert.deepStrictEqual(shown(), [['b', true]]);
+  p.send(thread([z, b]));
+  // b's box costs no build now: z can be given 0.78 s, more than a quarter more, and it is built
+  assert.deepStrictEqual(shown(), [['z', true], ['b', true]]);
+  p.send(thread([z, b, c]));
+  // with c, z could be given 0.6 s: its box is built, and costs no build
+  assert.deepStrictEqual(shown(), [['z', true], ['b', true], ['c', true]]);
+});
+
+test("the page counts what an email's text costs as emailHtml.js counts an email's words: its kinds and its count are that file's, line for line", () => {
+  // the page shows an email's text whether emailHtml.js loaded or not, so it has a copy of its own
+  const END = '    return cost;\n  }\n';
+  const shared = (script) => {
+    const from = script.indexOf('  const LATIN = 0'), to = script.indexOf(END, from);
+    assert.ok(from > 0 && to > from, 'the kinds, and costOf after them');
+    return script.slice(from, to + END.length);
+  };
+  assert.ok(/function kindOf[\s\S]*function costOf/.test(shared(SCRIPT)));
+  assert.strictEqual(shared(SCRIPT), shared(EMAIL_SCRIPT));
+});
+
+test('pictures sent with an email: asked for once, and filled from what the host sends', () => {
+  const p = page();
+  const html = '<img src="cid:ana@teams" alt="Ana"><img src="cid:BEN@TEAMS" alt="Ben"><img src="cid:kim@teams" alt="Kim"><img src="cid:lee@teams" alt="Lee">';
+  const read = () => p.send(thread([m('1', { html }), m('2', { html: '<p>no pictures</p>' })]));
+  read(); read();
+  assert.deepStrictEqual(asked(p, 'pictures'), [{ type: 'pictures', id: '1' }], 'once, and only for an email with such pictures');
+  p.send({ type: 'pictures', id: '1', pictures: { 'ana@teams': PNG_A, 'ben@teams': PNG_B, 'kim@teams': 'data:text/html;base64,PHA+', 'lee@teams': 'https://evil.example/x.png' } });
+  const srcs = () => [...inside(p).querySelectorAll('img')].map((i) => i.getAttribute('src'));
+  assert.deepStrictEqual(srcs(), [PNG_A, PNG_B, null, null], 'by Content-ID, in any case; only a picture');
+  read();
+  assert.deepStrictEqual(srcs(), [PNG_A, PNG_B, null, null], 'a new read keeps them');
+  p.send(thread([m('1', { html: html + '<p>edited</p>' }), m('2', { html: '<p>no pictures</p>' })]));
+  assert.deepStrictEqual(srcs(), [PNG_A, PNG_B, null, null], 'and so does a box drawn again for other HTML');
+  assert.strictEqual(asked(p, 'pictures').length, 1, 'without asking again');
+  p.send({ type: 'pictures', id: '9', pictures: { 'ana@teams': PNG_B } });
+  assert.deepStrictEqual(srcs(), [PNG_A, PNG_B, null, null], "another email's pictures are its own");
+});
+
+test("an email's pictures are asked for as it scrolls into view", () => {
+  const p = page({ io: true });
+  p.send(thread([m('1', { html: '<img src="cid:a@x">' }), m('2', { html: '<p>none</p>' })]));
+  assert.deepStrictEqual(asked(p, 'pictures'), [], 'not yet: out of view');
+  assert.strictEqual(p.watching.options().root, p.d.querySelector('.messages'));
+  assert.ok(!p.watching.watched.has(emailOf(p, 1)), 'an email with no such pictures is not watched');
+  p.watching.show(emailOf(p, 0));
+  assert.deepStrictEqual(asked(p, 'pictures'), [{ type: 'pictures', id: '1' }]);
+  assert.ok(!p.watching.watched.has(emailOf(p, 0)), 'and is watched no more');
+});
+
+test("pictures the host couldn't read are asked for again at the next read, not before; once come, never again", () => {
+  const p = page({ io: true });
+  const read = () => p.send(thread([m('1', { html: '<img src="cid:a@x">' })]));
+  read();
+  p.watching.show(emailOf(p));
+  assert.strictEqual(asked(p, 'pictures').length, 1);
+  p.send({ type: 'pictures', id: '1', failed: true });
+  assert.strictEqual(asked(p, 'pictures').length, 1, 'not at once');
+  assert.ok(!p.watching.watched.has(emailOf(p)));
+  read();
+  assert.ok(p.watching.watched.has(emailOf(p)), 'the next read watches its box again');
+  p.watching.show(emailOf(p));
+  assert.deepStrictEqual(asked(p, 'pictures'), [{ type: 'pictures', id: '1' }, { type: 'pictures', id: '1' }], 'and asks once it is in view');
+  p.send({ type: 'pictures', id: '1', pictures: { 'a@x': PNG_A } });
+  assert.strictEqual(inside(p).querySelector('img').getAttribute('src'), PNG_A);
+  read();
+  assert.ok(!p.watching.watched.has(emailOf(p)), 'come: a read watches it no more');
+  assert.strictEqual(asked(p, 'pictures').length, 2);
+  // with no IntersectionObserver, the next read asks at once
+  const q = page();
+  const again = () => q.send(thread([m('1', { html: '<img src="cid:a@x">' })]));
+  again();
+  q.send({ type: 'pictures', id: '1', failed: true });
+  assert.strictEqual(asked(q, 'pictures').length, 1);
+  again();
+  assert.strictEqual(asked(q, 'pictures').length, 2);
+  again();
+  assert.strictEqual(asked(q, 'pictures').length, 2, 'asked, not yet answered: not asked again');
+});
+
+test('Show pictures: on an email with web pictures; its click asks for each once and fills them, in that email', () => {
+  const p = page();
+  const logo = 'https://p.example/logo.png', photo = 'https://p.example/photo.jpg', odd = 'https://p.example/odd.svg';
+  const html = `<img src="${logo}" alt="Logo"><img src="${photo}" alt="Photo"><img src="${logo}" alt="Logo again"><img src="${odd}" alt="Odd">`;
+  const read = () => p.send(thread([m('1', { html }), m('2', { html: `<img src="${logo}">` }), m('3', { html: '<p>words only</p>' })]));
+  read();
+  const show = (i) => msgs(p)[i].querySelector('.meta button.show-pictures');
+  assert.ok(show(0) && show(1));
+  assert.strictEqual(show(2), null, 'none without web pictures');
+  assert.strictEqual(show(0).textContent, 'Show pictures');
+  assert.strictEqual(show(0).title, "Load this email's pictures from the web. The sender may learn you opened it.");
+  assert.deepStrictEqual(asked(p, 'webPicture'), [], 'nothing loads before the click');
+  show(0).click();
+  assert.deepStrictEqual(asked(p, 'webPicture'), [logo, photo, odd].map((url) => ({ type: 'webPicture', id: '1', url })));
+  assert.strictEqual(show(0), null, 'the button goes once clicked');
+  p.send({ type: 'webPicture', id: '1', url: logo, src: PNG_A });
+  p.send({ type: 'webPicture', id: '1', url: photo, failed: true });
+  p.send({ type: 'webPicture', id: '1', url: odd, src: 'data:image/svg+xml;base64,PHN2Zz4=' });
+  const srcs = (i) => [...inside(p, i).querySelectorAll('img')].map((x) => x.getAttribute('src'));
+  assert.deepStrictEqual(srcs(0), [PNG_A, null, PNG_A, null], 'each of its own; a failed one or one not a picture stays empty');
+  assert.deepStrictEqual(srcs(1), [null], "another email's picture waits for its own click");
+  read();
+  assert.deepStrictEqual([srcs(0), show(0)], [[PNG_A, null, PNG_A, null], null], 'a new read keeps them, with no button');
+  p.send(thread([m('1', { html: html + '<p>edited</p>' }), m('2', { html: `<img src="${logo}">` }), m('3', { html: '<p>words only</p>' })]));
+  assert.deepStrictEqual([srcs(0), show(0)], [[PNG_A, null, PNG_A, null], null], 'and so does a box drawn again for other HTML');
+  read();
+  show(1).click();
+  assert.deepStrictEqual(srcs(1), [PNG_A], 'fetched already: shown at once');
+  assert.strictEqual(asked(p, 'webPicture').length, 3, 'and not asked for again');
+});
+
+test("an email's box that grows as its pictures come keeps a reader at the bottom there, and leaves one who scrolled up where he is", () => {
+  const p = page({ sizes: true });
+  const list = p.d.querySelector('.messages');
+  let height = 900;
+  Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => height });
+  Object.defineProperty(list, 'clientHeight', { configurable: true, get: () => 300 });
+  const scrolled = (top) => { list.scrollTop = top; list.dispatchEvent(new p.w.Event('scroll')); };   // as he scrolls
+  p.send(thread([m('1'), m('2', { html: '<img src="cid:a@x"><p>Hi</p>' })]));
+  assert.strictEqual(list.scrollTop, 900);
+  const box = emailOf(p, 1);
+  assert.ok(box && p.sizing.watched.has(box), "the email's box is watched for its size");
+  height = 1300; p.sizing.grow(box);   // its pictures came
+  assert.strictEqual(list.scrollTop, 1300, 'at the bottom: still there');
+  scrolled(200);
+  height = 1600; p.sizing.grow(box);
+  assert.strictEqual(list.scrollTop, 200, 'scrolled up: where he was');
+  scrolled(1300);   // back at the bottom
+  height = 1700; p.sizing.grow(box);
+  assert.strictEqual(list.scrollTop, 1700);
+  p.send(thread([m('1'), m('2', { html: '<p>Edited</p>' })]));
+  assert.ok(!p.sizing.watched.has(box) && p.sizing.watched.has(emailOf(p, 1)), 'a box drawn again is watched in its place');
+});
+
+test("a reader at the bottom stays there when a box grows again before the page's own scroll is told", () => {
+  // A browser tells a scroll at the next frame, before that frame's sizes: by then a second picture may have grown the
+  // box, and the page's scroll to the bottom no longer looks like the bottom. The list here keeps a browser's order.
+  const p = page({ sizes: true });
+  const list = p.d.querySelector('.messages');
+  let height = 900, top = 0;
+  const told = [];   // scrolls the browser tells at the next frame
+  Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => height });
+  Object.defineProperty(list, 'clientHeight', { configurable: true, get: () => 300 });
+  Object.defineProperty(list, 'scrollTop', { configurable: true, get: () => top,
+    set: (v) => { const was = top; top = Math.max(0, Math.min(v, height - 300)); if (top !== was) told.push(1); } });
+  const frame = (grown) => {   // the next frame: its scrolls told first, then its sizes
+    while (told.length) { told.pop(); list.dispatchEvent(new p.w.Event('scroll')); }
+    if (grown) p.sizing.grow(grown);
+  };
+  const scrolled = (to) => { top = to; told.push(1); frame(); };   // as he scrolls
+  p.send(thread([m('1', { html: '<img src="cid:a@x"><img src="cid:b@x"><p>Hi</p>' })]));
+  const box = emailOf(p, 0);
+  frame();
+  assert.strictEqual(top, 600, 'at the bottom after the read');
+  height = 1300; frame(box);   // the first picture came
+  assert.strictEqual(top, 1000, 'still at the bottom');
+  height = 1700; frame(box);   // the second came before the next frame
+  assert.strictEqual(top, 1400, 'and still there after the second');
+  scrolled(500);
+  scrolled(1400);   // back at the bottom, just where the page last put him
+  height = 2000; frame(box);
+  assert.strictEqual(top, 1700, 'one who scrolled back to the bottom is followed again');
+  scrolled(500);
+  height = 2100; frame(box);
+  assert.strictEqual(top, 500, 'one who scrolled up is left where he is');
+});
+
+test("Show pictures asks for an email's first 100 web pictures, no more", () => {
+  const p = page();
+  const urls = Array.from({ length: 150 }, (_, i) => `https://p.example/${i}.png`);
+  p.send(thread([m('1', { html: urls.map((u) => `<img src="${u}">`).join('') })]));
+  msgs(p)[0].querySelector('.meta button.show-pictures').click();
+  assert.deepStrictEqual(asked(p, 'webPicture').map((x) => x.url), urls.slice(0, 100));
+});
+
+test("the email's box is light whatever the theme, and lays the email out as it's written", () => {
+  assert.ok(/\.msg \.body\.email\s*\{[^}]*background:\s*#fff/.test(CSS), 'a light box');
+  assert.ok(/\.msg \.body\.email\s*\{[^}]*white-space:\s*normal/.test(CSS), "not the text bodies' pre-wrap");
+  assert.ok(/\.msg \.body\.email\s*\{[^}]*overflow-x:\s*auto/.test(CSS), 'a wide email scrolls in its box');
+  assert.ok(/\.msg \.body\.email\s*\{[^}]*contain:\s*paint/.test(CSS), 'nothing in it paints outside its box');
+  assert.ok(/\.msg \.body\.email\s*\{[^}]*overflow-wrap:\s*break-word/.test(CSS), 'a long address breaks rather than widening the box');
+  const inner = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.css'), 'utf8');
+  assert.ok(/\.email-root\s*\{[^}]*color:\s*#000/.test(inner), 'black words on white, as a mail reader shows them');
+  assert.ok(/\.email-root\s*\{[^}]*line-height:\s*normal/.test(inner), "not the tab's line height");
+  assert.ok(/\.email-root\s*\{[^}]*overflow-wrap:\s*break-word/.test(inner), 'a long address breaks, as a mail reader breaks it');
 });

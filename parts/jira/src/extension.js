@@ -847,7 +847,7 @@ function activate(context, deps = {}) {
   }
 
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('jay.sidebar', sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.window.registerWebviewViewProvider('jay.sidebar', toldSideBar(context, 'jay.sidebar', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
     // focus kicks the Needs you poll too, but not its sweep, which re-reads every row
     vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); needsPoller.kick(); conf.kick(false); } }),
     vscode.workspace.onDidChangeConfiguration(onSettings),
@@ -912,5 +912,8 @@ async function confirmStop() {
   if (current) current.switchOff();
   return true;
 }
+
+// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, deactivate, confirmStop };

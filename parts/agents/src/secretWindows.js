@@ -1,7 +1,8 @@
 'use strict';
 // The client side of the windows' secret sockets (note 123): each VS Code window's Agents part serves the values its
-// copies hid on window-<pid>.sock; aw-secret and the output check ask here. One request and one reply per connection,
-// each one line of JSON. This file is also copied to the terminal program's folder, so it needs only Node built-ins.
+// copies hid on window-<pid>.sock; aw-secret and the output check ask here, and the filter and the output check have
+// a window hide an MCP answer (note 126). One request and one reply per connection, each one line of JSON. This file is
+// also copied to the terminal program's folder, so it needs only Node built-ins.
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -60,7 +61,57 @@ function request(sock, msg, { timeoutMs = 1500 } = {}) {
   });
 }
 
-/** Asks every window at once whether any of texts holds a value it keeps; the hits of all windows, at most 100. */
+/** What `ask` gives, or null when it throws, rejects, or hasn't settled within `ms`. */
+function within(ms, ask) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, null); });
+  const asked = new Promise((resolve) => resolve(ask())).catch(() => null);
+  return Promise.race([asked, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Whether r is a hide's reply to n texts: an object with n strings in `texts` (a hole is none), and a notice that is
+ * null or a string.
+ */
+const hideReply = (r, n) => r !== null && typeof r === 'object' && !Array.isArray(r) && Array.isArray(r.texts) && r.texts.length === n
+  && Array.from(r.texts).every((t) => typeof t === 'string') && (r.notice === null || typeof r.notice === 'string');
+
+/**
+ * An MCP answer's texts hidden by a window (note 126): its `hide` request, with each text's field, the holder whose
+ * values they become, where they came from, and the look's hits when given. The window AW_SECRET_WINDOW names is asked
+ * first, when its socket is listed, then the others listed, in order, one at a time, until one gives a reply that is
+ * one: as many strings as were sent, and a notice that is null or a string. Anything else counts as none: {} from a
+ * window from before the request, a refusal, nothing, a rejection, a throw. All of them have `timeoutMs` from the
+ * start, each request what is left of it. `request`, `listSockets` and `socketDir` are this module's own unless given.
+ * @param {string[]} texts
+ * @param {{ fields: Array<string|null>, holder: { pid: number, start: string }, where: { item: string },
+ *   hits?: Array<object> }} what  sent with the texts: hits only when given
+ * @param {{ env?: object, timeoutMs?: number, request?: Function, listSockets?: Function, socketDir?: Function }} [opts]
+ * @returns {Promise<{ texts: string[], notice: string|null }|null>}  null for no reply that is one
+ */
+async function hideInWindows(texts, { fields, holder, where, hits }, { env = process.env, timeoutMs = 5000, request: send = request,
+  listSockets: listed = listSockets, socketDir: dirOf = socketDir } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  const msg = { op: 'hide', texts, fields, holder, where, ...(hits === undefined ? {} : { hits }) };
+  try {
+    const dir = dirOf({ env });
+    const socks = listed(dir);
+    const named = path.join(dir, `window-${env.AW_SECRET_WINDOW}.sock`);
+    for (const sock of socks.includes(named) ? [named, ...socks.filter((s) => s !== named)] : socks) {
+      const left = deadline - Date.now();
+      if (left <= 0) break;
+      const r = await within(left, () => send(sock, msg, { timeoutMs: left }));
+      if (hideReply(r, texts.length)) return { texts: r.texts, notice: r.notice };
+    }
+  } catch { /* the windows' folder unread: none */ }
+  return null;
+}
+
+/**
+ * Asks every window at once whether any of texts holds a value it keeps; the hits of all windows, one per text they
+ * cover (the first, in the windows' order), at most 100. A hit that covers no text, one that doesn't fit, is left out,
+ * as the hide and the check leave it out.
+ */
 async function lookForHeld(texts, { dir = socketDir(), timeoutMs = 1500 } = {}) {
   const per = await Promise.all(listSockets(dir).map(async (sock) => {
     const any = await request(sock, { op: 'any' }, { timeoutMs });
@@ -68,36 +119,17 @@ async function lookForHeld(texts, { dir = socketDir(), timeoutMs = 1500 } = {}) 
     const r = await request(sock, { op: 'look', texts }, { timeoutMs });
     return r && Array.isArray(r.hits) ? r.hits : [];
   }));
-  return per.flat().slice(0, MAX_HITS);
+  const hits = [], seen = new Set();
+  for (const h of per.flat()) {
+    const text = h && typeof h === 'object' && Number.isInteger(h.index) ? texts[h.index] : undefined;
+    if (typeof text !== 'string' || !Number.isInteger(h.start) || !Number.isInteger(h.end) || h.start < 0 || h.start >= h.end || h.end > text.length) continue;
+    const covered = text.slice(h.start, h.end);
+    if (seen.has(covered)) continue;
+    seen.add(covered);
+    hits.push(h);
+    if (hits.length >= MAX_HITS) break;
+  }
+  return hits;
 }
 
-/**
- * The Claude Code a `filteredFor` request names as the one asking (note 124, Ruling 41's fix), in one of two forms:
- * { agent }, a terminal's hook program's parent, its pid; or { tab, window }, a Claude tab's id and its window's pid.
- * Those members alone, each well formed (a pid a positive integer, an id a non-empty string), or null: neither form,
- * both, or a malformed one. The client asks no window with null, and the window answers it false.
- */
-function askerOf(v) {
-  if (v === null || typeof v !== 'object') return null;
-  const pid = (n) => Number.isInteger(n) && n > 0;
-  const byAgent = v.agent !== undefined, byTab = v.tab !== undefined || v.window !== undefined;
-  if (byAgent === byTab) return null;
-  if (byAgent) return pid(v.agent) ? { agent: v.agent } : null;
-  return typeof v.tab === 'string' && v.tab !== '' && pid(v.window) ? { tab: v.tab, window: v.window } : null;
-}
-
-/**
- * Asks every window at once whether a live aw-mcp-filter in front of the server `name` has hidden an answer for the
- * Claude Code session `session`, started by the Claude Code `asker` names (note 124: the check's proof at run time;
- * Ruling 41's fix): { agent } or { tab, window } (askerOf), the request, `filteredFor`, carrying those members alone.
- * Only a reply of { filtered: true } is a yes: a window from before the fix answers this name {} (Ruling 48). With no
- * name, no session, or an asker that isn't exactly one well-formed form, no window is asked.
- */
-async function filterRunning(name, session, asker, { dir = socketDir(), timeoutMs = 1500 } = {}) {
-  const who = askerOf(asker);
-  if (typeof name !== 'string' || !name || typeof session !== 'string' || !session || !who) return false;
-  const replies = await Promise.all(listSockets(dir).map((sock) => request(sock, { op: 'filteredFor', name, session, ...who }, { timeoutMs })));
-  return replies.some((r) => !!r && r.filtered === true);
-}
-
-module.exports = { socketDir, privateFolder, listSockets, request, lookForHeld, askerOf, filterRunning };
+module.exports = { socketDir, privateFolder, listSockets, request, hideInWindows, lookForHeld };

@@ -13,7 +13,8 @@ Its second version, Sean's folders and a search, is described at the end, in [Fo
 version)](#folders-and-search-the-second-version) (designed 2026-12-08, approved the same day, and built that day;
 merged locally into main in `19d97a6` (2026-12-09), included in 1.1.38). Its Inbox split into Focused and Other, as
 Outlook splits it, followed on 2026-12-09, merged locally into main in `349af22` and included in 1.1.38 (*Focused and
-Other (2026-12-09)*, there).
+Other (2026-12-09)*, there). Each email shown as it's written, with its pictures, followed on 2026-12-14, merged locally
+into main in `e791e154` and included in 1.1.45 ([As it's written (2026-12-14)](#as-its-written-2026-12-14), at the end).
 
 A Gmail beside Outlook, in the same part, is designed in [note 125](125-gmail.md) (2026-12-13, not yet approved).
 
@@ -81,8 +82,10 @@ opening Outlook to make sure.
 - **The email in *Why* not counting.** Every check must let it through: it was in the Inbox, his address was in To,
   and a person sent it, as a forward of an alerting system's message.
 - **A reply going where he didn't mean**: to the wrong people, before he finished writing, or twice after a Retry.
-- **Mail he can't trust Agentic Works with**: email text on disk that others can read, or pictures and scripts from
-  an email run in VS Code.
+- **Mail he can't trust Agentic Works with**: email text on disk that others can read, scripts from an email running
+  in VS Code, or an email's pictures loading from the web without his asking. *(2026-12-14: until then no picture of
+  an email showed at all. The pictures sent with an email now show, and those on the web only after his **Show
+  pictures**: [As it's written](#as-its-written-2026-12-14).)*
 - **A sign-in that leaks.** Nothing another extension can reach hands out his tokens: no command, which any
   extension can run, and nothing Agentic Works gives other extensions.
 - **Breaking Teams' sign-in** to share it.
@@ -320,29 +323,35 @@ nothing, as before. Built on works6 and merged locally into main in `ae202e86` a
   replies show *(my call)*; one in Deleted Items is marked "Deleted", and one in Junk Email "Junk", with its links as
   text, as Outlook turns them off (*In the thread tab*, below). The newest 300 show; past them, "Older emails of this
   thread are in Outlook." at the top, with **Open in Outlook** *(my calls, in the second version)*.
-- **Bodies as text** *(my call)*. Each message shows only its own new part (Graph's `uniqueBody`), in Graph's text
-  form, so the quoted thread is not repeated under every message. No pictures and no remote content load, so nothing
-  tracks him opening it and nothing in an email runs. Tables and colours are lost; **Open in Outlook** shows the
-  original. The page's security policy lets no picture load but the part's own, and runs only its own script *(my
-  call, in the build)*.
+- **Bodies as they're written** *(Sean, 2026-12-14: "yes"; [As it's written](#as-its-written-2026-12-14), at the
+  end)*. Each message shows only its own new part (Graph's `uniqueBody`), so the quoted thread is not repeated under
+  every message. It shows in a light box of its own, with its tables, colours and the pictures sent with it, rebuilt
+  with nothing that runs; its pictures on the web load only after his **Show pictures**. Until then bodies were
+  Graph's text form *(my call)*, with no pictures: tables and colours were lost, and **Open in Outlook** showed the
+  original. An email in Junk Email, and one with no HTML to show, still shows as text. The page's security policy lets
+  in no picture but the part's own and the `data:` addresses the part makes, and runs only its own scripts *(my call,
+  in the build)*.
 - **Links stay links, shown by their text** *(my call)*: mail filters rewrite each address into a long one of their
-  own, which would fill the message. Clicking a link opens the address the email has, so a company's link checking
-  still applies. Only an https address is a link, and only an https address opens; any other shows as text *(my
-  call, in the build)*. The address goes to VS Code as a string, which it opens as it is. Given one as a Uri, as
-  first built, it decoded the address's query and encoded it again: each link Outlook's Safe Links had wrapped came
-  out with the `?` of the address inside it as `%253F`, and Microsoft answered "Bad Request" *(Sean, 2026-12-09:
-  "clicking the link shows bad reqeuest"; fixed the same day, merged locally into main in `e69c5ac` and included in
-  1.1.38)*. **Open in
-  Outlook** and a draft's row open their links the same way, a `%2B` in an email's id having come out a `+`.
-- **A picture's address is left out** *(Sean, 2026-12-10, of a tracking picture's `[https://…]` in an email: "what is
-  this?", then "yes" to its being hidden, a picture that is a link keeping its link)*. Graph's text form writes a
-  picture as its address in square brackets: `[https://…]`, `[http://…]`, or `[cid:…]` for one sent with the email. A
-  picture alone on its line goes with its line, one that is a link shows as a link named **Picture**, and one inside a
-  line goes with the spaces after it *(my calls)*. Other words in brackets, such as an alert's `[FIRING:1]`, stay. The
-  copies for agents keep the text as Graph gives it *(built 2026-12-10 on works3, merged locally into main in
-  `5c5f0fb` and included in 1.1.38)*.
+  own, which would fill the message. In an email shown as it's written, a link is its own words or picture, with its
+  address on hover *(my call, in the build, 2026-12-14)*. Clicking a link opens the address the email has, so a
+  company's link checking still applies. Only an https address is a link, and only an https address opens; any other
+  shows as text *(my call, in the build)*. The address goes to VS Code as a string, which it opens as it is. Given
+  one as a Uri, as first built, it decoded the address's query and encoded it again: each link Outlook's Safe Links
+  had wrapped came out with the `?` of the address inside it as `%253F`, and Microsoft answered "Bad Request" *(Sean,
+  2026-12-09: "clicking the link shows bad reqeuest"; fixed the same day, merged locally into main in `e69c5ac` and
+  included in 1.1.38)*. **Open in Outlook** and a draft's row open their links the same way, a `%2B` in an email's id
+  having come out a `+`.
+- **A picture's address is left out** of an email shown as text *(Sean, 2026-12-10, of a tracking picture's
+  `[https://…]` in an email: "what is this?", then "yes" to its being hidden, a picture that is a link keeping its
+  link)*. Graph's text form writes a picture as its address in square brackets: `[https://…]`, `[http://…]`, or
+  `[cid:…]` for one sent with the email. A picture alone on its line goes with its line, one that is a link shows as a
+  link named **Picture**, and one inside a line goes with the spaces after it *(my calls)*. Other words in brackets,
+  such as an alert's `[FIRING:1]`, stay. The copies for agents keep the text as Graph gives it *(built 2026-12-10 on
+  works3, merged locally into main in `5c5f0fb` and included in 1.1.38)*. An email shown as it's written has its
+  pictures in their place (*As it's written*).
 - **Attachments** are listed by name and size, and open only in Outlook *(my call)*. Inline ones, the pictures in a
-  message's body such as a logo, are not listed *(my call, in the build)*.
+  message's body such as a logo, are not listed *(my call, in the build)*; since 2026-12-14 they show in the body
+  itself (*As it's written*).
 - **At the top** *(Sean)*: **Open in Outlook**, which opens the newest message in Outlook on the web, and **Clear**,
   while the thread counts.
 - **The reply box** under the messages (below).
@@ -536,8 +545,9 @@ As built, file by file (the part's own page is [parts/email/README.md](../../par
   subjects without their prefixes); `graph.js` and `mail.js` (Microsoft Graph); `store.js` (the shared folder);
   `checker.js` (one check) and `poller.js` (when checks run); `list.js` and `time.js` (the view); `folders.js` (the
   folders and the search, as a model the view shows), `pager.js` (threads from pages of emails) and `serial.js` (one
-  read at a time, shared by the folders and the thread tabs); `thread.js`, `savedTabs.js` and `text.js`, with the page
-  in `media/thread.js` and `media/thread.css` (the tabs); `reply.js` and
+  read at a time, shared by the folders and the thread tabs); `thread.js`, `savedTabs.js`, `text.js` and `pictures.js`,
+  with the page in `media/thread.js`, `media/thread.css`, `media/emailHtml.js` and `media/emailHtml.css` (the tabs; an
+  email as it's written, since 2026-12-14: *As it's written*); `reply.js` and
   `html.js` (the reply); `ask.js`; `copies.js`, `frontTime.js` and `front.js` (what agents read). `graph.js`,
   `poller.js`, `savedTabs.js`, `html.js` and `frontTime.js` are copies of the Teams part's, `graph.js` cut to what
   Email calls: no part loads another's files. The tests are in `parts/email/test`.
@@ -800,7 +810,8 @@ The ones that change what he sees or what gets built:
 3. **A row's time and first lines show on hover**; the row itself has the sender, the subject and the start of the
    email.
 4. **Checks every 2 minutes** while focused, 8 when not.
-5. **Bodies show as text**, with no pictures, and links by their text; Outlook shows the original.
+5. **Bodies show as text**, with no pictures, and links by their text; Outlook shows the original. *(Since
+   2026-12-14, as they're written, with Sean's "yes": [As it's written](#as-its-written-2026-12-14).)*
 6. **Ctrl+Enter sends; Enter is a new line.**
 7. **A forward from him** answers an email, as a reply does.
 8. **One Clear** for "done" and "not for me".
@@ -916,7 +927,8 @@ found what the code did then and settled these *(my calls)*:
   line, picked by the context key `pigeon.state`.)*
 - **Links in a body**: whether their text comes from Graph's text form or from the HTML. *(Built: from the text
   form, where a link is `text<url>`; what that costs is in [Known limits](#known-limits), and whether Graph writes
-  it so is among the live checks.)*
+  it so is among the live checks. Since 2026-12-14, from the HTML, for an email shown as it's written: [As it's
+  written](#as-its-written-2026-12-14).)*
 - **The installer:** `email` in the helper's `ACTIVITY_BAR` and `SHOWN_VIEWLETS`, after Teams. Existing machines keep
   their layout, where VS Code adds a new icon at the end. A company file whose `activityBar` list has no `email`
   hides it on new machines, as it hides any icon it doesn't name; that company adds it. *(Built so: [note
@@ -947,7 +959,8 @@ Expected from the design:
 - Simple checks light up FYIs and thanks, and miss asks that reach him only on CC or through a group list.
 - An automated sender with an ordinary address, mailing him in To without any of the markers, counts until the
   agent-based rules come.
-- An email's own formatting shows only in Outlook.
+- An email's own formatting shows only in Outlook. *(Since 2026-12-14, in the tab too, but for an email in Junk, one
+  over a megabyte, or one past a thread's newest 100: [As it's written](#as-its-written-2026-12-14).)*
 - A reply that Microsoft shows on the thread more than 2 minutes after its POST left, or after its outcome turned
   unknown, can go twice: a Retry, or a Send of other words, posts once a look after those 2 minutes found nothing.
 - Extensions share one process. Keeping the tokens off commands and off Agentic Works' exports shuts the easy ways
@@ -965,7 +978,7 @@ Found in the build:
   Inbox*).
 - **A link whose text has several words** shows only its last word as the link, the words before it as text: Graph's
   text form writes `text<url>`, with no mark where the text begins. Whether Graph writes links so is among the live
-  checks too.
+  checks too. *(Since 2026-12-14, only in an email shown as text: [As it's written](#as-its-written-2026-12-14).)*
 - **The very same words can't be sent twice on one thread within 10 minutes** while no newer message from someone
   else is being answered: they are taken for the reply that went, and the box empties as if sent. To someone else's
   message received after that reply began, they go.
@@ -1954,3 +1967,1068 @@ as it opens or when `focus` changes; Enter posts `{ type: 'search', words }`, an
 
 **Still to check, live:** the box in his theme, the cursor landing in it from the title bar and from the Command
 Palette, Escape and the ✕ taking him back, and the results under a long Needs you.
+
+### The side bar's view at a start (2026-12-15)
+
+`pigeon.list` is registered through `toldSideBar` (`parts/email/src/sideBarTell.js`, Agentic Works' own copied byte
+for byte), so it tells Agentic Works when it shows or hides, and a start that opens the Explorer opens Email again
+(note 101, *The side bar's view at a start*). On its own, without that service, the provider is registered as it is.
+
+## As it's written (2026-12-14)
+
+A change, 2026-12-14, from a conversation with Sean on works (the get-started session). He approved it the same day
+("yes"). Built that day on the branch `email-as-written`, from main at `30e8e214`; merged locally into main in
+`e791e154` and included in 1.1.45. No PR. It changes how a thread tab shows an email's body, and nothing else: the
+header, the reply box, **Ask**, the checks and the copies agents read are as they were. What Sean said or agreed is
+marked *(Sean)*, what I decided *(my call)*, and what the build decided *(my call, in the build)*.
+
+### Why
+
+Sean, 2026-12-14, with two screenshots of one Teams notification email, in Outlook and in the thread tab: "in
+outlook, it looks like the first one. however, in works email, it looks like the second one. can we make it look
+better?"
+
+Outlook showed the email as it was written: Teams' band across the top, a greeting, the sender's photo and message,
+and a link to reply in Teams. The tab showed Graph's text form of it (*The thread tab*): the words without their
+layout, and no pictures. Each link, which has no words of its own in the text form, showed as its whole Safe Links
+address, several lines long.
+
+### What Sean decided
+
+- **An email shows as it's written** *(Sean: "yes", to it played back)*: its tables, colours and pictures, rebuilt
+  from its HTML with only what can't run or load, as the Teams tab rebuilds a chat message, keeping more of the
+  layout.
+- **The pictures sent with an email show.** The Teams email's photos and logo are seven small pictures sent inside
+  it, so it looks as it does in Outlook.
+- **Nothing in an email runs, and its pictures on the web stay unloaded until he asks** *(Sean: "suggest", asked
+  whether they should stay unloaded; then "yes" to the suggestion)*:
+  - **Show pictures**, a button on each email that has pictures on the web, loads that email's web pictures, that
+    time only. Nothing is remembered *(my call: "always for this sender" can come later)*.
+  - Agentic Works fetches them, not the tab, and only from https addresses, so the tab still loads nothing from the
+    web itself.
+  - Its tooltip warns: "Load this email's pictures from the web. The sender may learn you opened it."
+  - An email in Junk Email has none, as in Outlook.
+- **Links show by their words**, or their pictures, and open as before (*The thread tab*). Junk keeps its links off,
+  as Outlook does.
+- **Each email sits in its own box with a light background**, as Outlook shows it, so its styles can't reach the rest
+  of the tab *(my call)*.
+- **The copies agents read stay text** *(my call)*.
+
+### What it looks like
+
+```
+ (MT)  Microsoft Teams  09:12                                                  Ask
+       To: Ben Carter
+      ┌──────────────────────────────────────────────────────────────┐
+      │ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ Microsoft Teams ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ │   its own band, in its colours
+      │                                                              │
+      │  Hi, Ben Carter                                              │
+      │  (AS)  Ana Silva sent a message                              │   a photo sent with it
+      │        Can you look at the failed build before noon?         │
+      │  Reply in Teams                                              │   a link, by its words
+      └──────────────────────────────────────────────────────────────┘
+ (AN)  Acme News  Mon 08:00  [Show pictures]
+       To: Ben Carter
+      ┌──────────────────────────────────────────────────────────────┐
+      │  ░░░░░░░░░░░░░░░░                                            │   a web picture, not loaded
+      │  This week at Acme                                           │
+      └──────────────────────────────────────────────────────────────┘
+```
+
+*(my calls, in the build)*:
+
+- **The box** is white, with black words and a thin border in the theme's panel colour, whatever the theme, as most
+  emails are written for a white page. The email's own fonts and sizes are kept; where it names none, Segoe UI, as
+  Outlook's, then the system's, at 14 px. A wide email (a newsletter of 600 px, say) scrolls sideways in its box, and
+  nothing of it spills out.
+- **Each message shows its own part**, as before (Graph's `uniqueBody`): the thread quoted below a reply is not
+  repeated.
+- **A link** is underlined in Outlook's blue, with its address on hover; a click opens it as before. Only an https
+  address is a link; any other's words show as text.
+- **A long word or address** breaks at the box's edge, as Outlook's does, rather than widening the box.
+- **A picture not yet in**, sent with the email or on the web, is a light grey box of the size the email gives it. One
+  that can't be had stays so.
+- **Show pictures** sits on the sender's line, after the time, until it is clicked. The pictures then fill in as they
+  come.
+- **A reader at the bottom of the thread stays there** as an email's pictures come in and its box grows; one who has
+  scrolled up stays where he is.
+- **These show as text, as before**: an email in Junk Email; one whose HTML is over a megabyte; one past the thread's
+  newest 100; one whose HTML has neither words nor a picture; one Microsoft gives no HTML for; one the page can't
+  rebuild (the thread's other emails show as they are); and the emails of a thread whose HTML couldn't be read. So do
+  two new kinds, each said in the log: one whose HTML is too big or too slow to go through, and one that would keep the
+  tab busy laying it out (*How it works*).
+- **A text too long to lay out in time is cut**, and a line under it, in the tab's grey italics, says "The rest of
+  this email is too long to show here. Open in Outlook shows it." A thread whose newer emails take all a read's time
+  leaves its older ones out, and the line above it, "Older emails of this thread are in Outlook.", shows, as it does
+  past the newest 300.
+
+### How it works
+
+| What | Where | Change |
+|---|---|---|
+| An email's HTML, and the pictures sent with it | `parts/email/src/mail.js` | new reads, read-only: `htmlOf`, `inlinePictures` |
+| An email's HTML made a tree, in a worker | `parts/email/src/htmlTree.js`, `htmlTreeWorker.js` | new; parse5 7.3.0, a new dependency |
+| Which web pictures may be fetched, and the fetch; an email's pictures, from its tree | `parts/email/src/pictures.js` | new |
+| The tab: the trees to the page, the pictures as data | `parts/email/src/thread.js` | the reads, the answers, the policy |
+| Building an email from its tree, and what its layout would cost | `parts/email/media/emailHtml.js` | new, in the page |
+| The box's own styles | `parts/email/media/emailHtml.css` | new |
+| The box, its pictures, Show pictures; an email's text, in blocks | `parts/email/media/thread.js`, `thread.css` | grow |
+
+*(my calls, in the build)*:
+
+- **The HTML is read beside the text, not in its place.** The text read is unchanged: the copies agents read, the look
+  for an unclear reply, and every email shown as text use it. A second read asks Microsoft for the HTML of the thread's
+  newest 100 emails (`uniqueBody`, 25 to a page, as a page of HTML is bigger than one of text). It is read again only
+  when the thread has an email the last read didn't have, and then, newest first, only until each of those has been
+  read (a page, as a rule), or all of it when the sign-in changed; so a check with nothing new reads nothing more.
+  Only the newest 100 emails' HTML is kept, whichever read it came from: one that falls out of them, or leaves the
+  thread, shows as text, and the pictures read for it are let go, when the tab next reads the thread, whether or not
+  there's anything new to read; one that comes back into them, as a newer one is deleted, is read again. A read that
+  a newer one overtook keeps none of its HTML, so what the tab keeps is always its newest read's. A read that fails
+  is logged ("Reading a thread's HTML failed: …") and tried again at the next read; meanwhile what was read before
+  stays, and the rest shows as text.
+- **The page parses no email: the host makes its HTML a tree** (`src/htmlTree.js`), and the page builds the email
+  from that. Chromium's HTML parser, which the page's `DOMParser` was, takes far longer than an email's size on some
+  HTML, and nothing stops it once begun: 4.6 KB of formatting elements it rebuilds in each paragraph took it 2.9 s, a
+  `<bdi>` around 50,000 line breaks 10.6 s, 566 KB of misnested `<b>` and `<div>` 34 s, and 59,000 `<video>` tags
+  29.5 s. Counting what it would go through, as this design did for a day, missed slow paths that the sixth review
+  found (*How it was checked*). So the host reads each email's HTML with parse5, a parser that builds the tree the
+  HTML standard says, as Chromium's does, with scripts off, as in a document the page would have parsed (what a
+  `<noscript>` holds is read as tags). The tree is plain data, posted to the page:
+  - an element is its tag, its attributes as written, and what it holds; the words are text, those side by side made
+    one; comments, Outlook's `[if mso]` among them, go;
+  - a tag the page keeps goes as it is. Any other stands in for itself, with its name and its attributes, so that the
+    email's style rules match it as they would: left out with its words kept (Outlook's `o:p`, a form, a label), or
+    gone with all it holds (scripts, styles, frames and what shows without them, objects, form fields, SVG and MathML,
+    sound and video, a template, the head);
+  - with it go the text of the email's style blocks, in order, wherever they are but in a template, and but those
+    Chromium doesn't apply on a screen whatever its width (one in MathML, which is no style block, though one in an
+    `<mi>` is HTML's; one whose `type` isn't CSS, as written in an SVG; or one whose `media` lists no query that is
+    `all` or `screen`, with `only` or not, or `not` another device: one for `print`, or for a width, as the page
+    applies no `@media` rule either); the attributes of its `<html>` and `<body>`; and whether the parser read it in
+    quirks mode (no doctype, or an old one, as Outlook writes);
+  - an element more than 512 deep, deeper than Chromium's parser nests, is left out, its words kept where it is.
+
+  An email whose tree would be past a limit has none and shows as text, the log saying which ("An email's HTML is
+  too big to show as written (elements): it shows as text"): 200,000 elements made by the parser, those it rebuilds
+  in each paragraph among them (made; a megabyte of paragraphs makes 48,000), 60,000 in the tree (elements), 500,000
+  attributes, and 4 million characters (chars). The tree is made in a worker thread (`src/htmlTreeWorker.js`), off
+  the host's thread and outside the mailbox's queue, one email after another: parse5 has slow steps of its own that
+  no limit sees, as one tag of 30,000 attributes, which held it 1.3 s. One still being made 2 s after it was asked
+  for is stopped, and its email shows as text ("An email's HTML took too long to go through (over 2 s): it shows as
+  text"), as does one whose worker fails; the worker's heap is 256 MB at most, and Email stopping stops it. A read
+  goes through its new emails' HTML, newest first, for 2 s at most, as Sean's rule for an email is 2 s: the first tree
+  has the worker's whole 2 s, and each after it what's left of the read's; those it hasn't reached by then, or that
+  are stopped short, show as text till the next read, which goes through them ("Going through a thread's HTML took
+  over 2 s: …"), so a thread of emails that each run to the deadline shows in seconds, not minutes. The tabs' reads
+  share the worker:
+  - a tree asked for while the worker has others to make waits for them, and its 2 s count from when it was asked:
+    one whose time ends while it waits, or while it's made, is late, and shows as text till the next read, as one
+    stopped short does;
+  - a read that a newer one overtakes, or whose tab closes, stops the tree it's making, or that it waits to have
+    made, and asks for no more;
+  - a read that overtakes one still going through the tab's HTML has what's left of that one's 2 s, its first tree
+    too, so a check's refresh doesn't put the tab's view off by another 2 s.
+
+  Each email's tree is made once, when its HTML is read, but one over a megabyte; a junk email's too, as it shows as
+  HTML once moved out of Junk. It takes the worker about 15 ms for an email of 300 KB, and 70 ms for the first, as it
+  starts. A tree comes with a key, a hash of its HTML, so the page builds an email again only when its HTML changed,
+  with what it comes to as JSON, and with how many arrays and strings it holds. The page may have its newest emails'
+  trees while they come to 64 MiB of JSON at most, as VS Code makes a post's JSON on the host's thread, in time that
+  grows with it, and fails past half a gigabyte; and while they cost the tab about 0.2 s to copy at most: VS Code's
+  webview frame takes a post and gives the page a copy, on the tab's thread, before the page's read begins, in time
+  that grows with the arrays and strings in it more than with its characters, so a character counts one, an array
+  120 and a string 17, and they may come to 128 million (six nightly reports of 12,000 rows). The older emails show
+  as text ("A thread's HTML is too much to send its tab at once: …", said once for the tab while as many are). Each
+  tree goes to the page once, which keeps it till its box is built: a later post names the email by its key alone,
+  while each post names it; one that doesn't (the email shows as text, as a junk one does) lets it go, and it's sent
+  again. A page loaded again says it's ready, and is sent them all again. A post the tab can't be sent is logged
+  ("Sending a thread's tab a message failed (…)"), unless the tab has closed, and the next post sends the trees
+  again.
+- **The page builds it** (`media/emailHtml.js`), element by element, from the tree, with `createElement`; what the
+  tree marks gone isn't built, and what it marks left out gives its words:
+  - kept: the words, and formatting and table tags, with the attributes that lay them out (a cell's width, a table's
+    border, a font's colour) when their values are plain sizes, colours and words. Each is looked for by its name
+    among the tree's, so an element's other attributes cost nothing, however many: going through them all, Chromium
+    makes each an object, looking for it among those made so far, and one element of 60,000 attributes took the page
+    9 s;
+  - left out, though the element stays: its class names and its id. The email's own rules for them are on its
+    elements already (*Styles*, below), and one named as the box's own (`email-root`) would take the box's rules;
+  - its display, only when it's one emails lay out with (`none`, `block`, `inline`, `inline-block`, `flex`, `grid`,
+    the table's, `list-item`, `flow-root`, `contents`, and their inline forms); any other is left out. Nested,
+    `ruby-text`, WebKit's `-webkit-inline-box` and `inline flow-root` crashed Chromium's renderer, and no email lays
+    out with a ruby, a math, a display of two words, or its parent's;
+  - put in its box while it holds nothing: putting one element in another, Chromium goes through each element it
+    holds, so a box built from the bottom up would have each element gone through once for each box it's in;
+  - given its attributes once what it holds is in: Chromium looks through the words of an element whose words decide
+    its direction (`dir="auto"`, or a `<bdi>` with no `ltr` or `rtl` of its own, which is `ltr` till then) again
+    with each child put in it, so the page's copy, built a child at a time, would have them looked through once for
+    each;
+  - an email the page can't build, whatever the reason, shows as text, and the thread's other emails as they are.
+- **Styles** come from each element's style attribute and from the email's `<style>` blocks, which the page applies
+  to what they match in the cascade's order: by specificity, then by place, with `!important` first. Only the styles
+  that lay out and colour are kept: colours, fonts, text, padding, margins, borders, sizes, display, overflow, float,
+  lists and tables. None can take a picture or a place outside the box: no `position`, no `transform`, no
+  `background-image`; nor any value that could load or read something (`url(`, `image-set(`, `var(`, `attr(`,
+  `expression`, `@import`…), nor one of over 300 characters. A declaration whose name isn't a property's, as a custom
+  property's (`--a`) isn't, is passed over as it's read: each one set grows the list Chromium looks the next one up
+  in, and 80,000 of them took the page 15 s. `@media` rules, and whatever else is inside an @-rule, are left out.
+  Each character of a style block is read once, and the blocks are applied up to a budget: their first 500 rules and
+  1,000 selectors (each of a list in brackets, as in `:is(.a, .b)`, counting as one), until 200,000 declarations have
+  been matched to elements, the rest left out.
+- **A selector reaches Chromium's selector engine only when the page can tell what matching it costs.** Such a
+  selector is made of names (or `*`), ids, classes, and attributes whole or by their start (`^=`), end (`$=`) or
+  first part (`|=`). Its pseudo-classes are `:first-child`, `:last-child`, `:only-child`, `:link`, `:any-link`,
+  `:visited`, `:root`, `:nth-child()` and `:nth-last-child()` of a count, and `:not()`, `:is()` and `:where()` holding
+  a list of the rest, with no combinator. Its parts are joined by a space, a `>` or a `+`, but not a `+` right after
+  another (`a + b + c`), which would look at the element before the one before. The page reads it as an
+  engine does: comments are nothing, capitals are small, and an escape is the character it stands for. Any other
+  selector is passed over, however it's written:
+  - one that can cost Chromium an element's siblings, its words, a whole value or more: `~`, `:empty`, the
+    `*-of-type` ones, `*=` and `~=`, `:has(`, `:lang(`, `:dir(`, brackets inside brackets or left open at the end;
+  - one about what a reader does (`:hover`, `:focus-within`, `:checked`), which matches nothing here anyway;
+  - one an engine can't read, and one of over 500 characters.
+
+  The selectors are matched in a document of the email's elements alone, made from the tree for matching only: no
+  words and no comments, so a check of an element's place among its siblings (`+`, `:first-child`) looks at the
+  element next to it. A tag the page keeps is that HTML element there; any other, and a `<bdi>`, is an element of no
+  kind HTML has, by its name, which does nothing an HTML element would (a `<video>`, a `<base>`, an `<input>`, a
+  `<bdi>` deciding its direction) and still matches its rules by its name. Each is given its class and id, then its
+  other attributes, up to 64, but none that sets a style or a direction, loads a picture or runs. For an email the
+  parser read in quirks mode, that document is in quirks mode too, where Chromium matches a rule's classes and ids in
+  any case. What matches there is styled in the box. The selectors are matched while what they cost comes to 500
+  million at most:
+  - what one costs is its length times what matching looks through for each element: the element itself, or it and
+    its parents for a selector with a combinator, and, for one with a `+`, the element before each of those too;
+  - a selector that looks for a class also counts the class names of each element it looks through, and one that
+    looks for an attribute counts their attributes;
+  - one with an `:nth-child()` or `:nth-last-child()` also counts the siblings Chromium walks to find the place of
+    each element it looks through, 32 a side at most: once a walk passes 32, Chromium keeps a parent's places;
+  - a selector past that budget is passed over, and a cheaper one after it may still be matched;
+  - the page's clock is read before each selector: once matching has taken 300 ms, the rest are passed over. A
+    selector, once begun, runs to its end, so the budget is what keeps each one short;
+  - and a selector is begun only when what it costs, at 2.5 ms a million, would end within the time its build was
+    given (*Building a box counts to the read too*, below): else the build stops there, as at the end of its time.
+    One that costs more than 480 million is foretold past 1.2 s, so it is never begun, and its email shows as text.
+
+  In Chromium 159, the costliest selector found that the page begins took 0.95 to 0.97 s: a short list,
+  `:is(a, …8 times) b`, looked for above each of 52,000 elements 380 divs deep, which costs 440 million, foretold at
+  1.1 s; that email's build then stops at its 1.2 s, and it shows as text. Per unit, short lists are the slowest
+  found, that one 2.16 to 2.36 ms a million. A list of 245 one-letter names (`:where(a, a, …) b`) took 1.65 above
+  1,500 elements 500 divs deep (440 million, 0.72 s, on a 13.5 KB email made for it; a list of 100 names above 2,000
+  elements as deep, the earlier rounds' costliest, 0.41 s) and 1.85 to 1.87 above 10,000 elements 50 deep; most
+  shapes take 0.6 to 0.95 ms a million, and the `:nth-child()` ones the budget lets through 0 to 0.86. The fifth
+  review's emails with a `+` (*How it was checked*) keep the page busy 68 to 306 ms in all.
+- **The tab's security policy** lets in no style attribute and no style block (`style-src` is the part's own files).
+  So the page reads each style's text itself, declaration by declaration, and sets each one it keeps through the
+  element's style (`setProperty`), which the policy allows. A real Chromium, under the tab's policy, shows the email's
+  layout so, with no breach of the policy.
+- **An email that would keep the tab busy laying it out shows as text.** Building from a tree takes the page time in
+  step with the tree, but Chromium's style, layout and paint of what is built have slow paths of their own, each
+  growing with the square of something an email can repeat, and some nestings crash its renderer. The page counts
+  each as it builds the box. Two are hard limits, past which an email shows as text whatever else it holds:
+  - inline-blocks nested more than 32 deep (`inline-blocks`): 320 deep crashed its renderer;
+  - more than 64 inline elements nested in one block (`inline`): each line is laid out once more for each.
+
+  Each other slow path has a most, which Chromium took up to about 1.2 s at, and an email may come near several at
+  once, whose times add. So what an email holds on each path is a share of that path's most, the shares are summed
+  (its load), and an email whose load passes 1 shows as text, for the path with the largest share: the page tells the
+  host why, the host logs it ("An email would take too long to lay out as written (its right-to-left lines): it shows
+  as text"), and the page doesn't build it again for the same HTML. The paths, their mosts, and what each took
+  Chromium 159 past it:
+  - a million words and elements in all on the lines of inline boxes (`boxes`): an inline element with padding, a
+    margin, a border or a background, raised or lowered, see-through, set apart for its direction, or drawing a line
+    under or through its words, has each line in it laid out once more for it. Ten nested `<span dir="rtl">` around
+    50,000 line breaks took over 60 s;
+  - 20,000 on the lines of rounded or see-through inline boxes (`painted`): each is drawn as one band through all its
+    lines. 500 nested see-through spans around 50,000 line breaks took over 45 s;
+  - in an email with a right-to-left word or direction anywhere, its blocks' runs (`rtl`): what each block's runs cost
+    is their number squared, summed over its blocks, at most what one block of 10,000 costs. A block's runs are its
+    line breaks, each once more for each inline element set apart for its direction around it; those elements; each
+    stretch of right-to-left words between left-to-right words or numbers; and each mark that sets a direction apart.
+    50,000 lines in a `<div dir="rtl">` took 2.2 s, and 50,000 "a א " on one line 2.8 s;
+  - elements set apart for their direction side by side in one word, with no line break between them (`isolates`):
+    their number squared, summed over the words, at most what one word of 2,500 costs, as a table's cell is sized in
+    time that grows with it. 14,000 `<bdi>` in a cell took 2.6 s;
+  - elements that draw a line under or through their words side by side in one word (`underlines`), summed the same
+    way, at most one word of 10,000: each one's line is drawn once more for each on its line;
+  - small capitals: each block's stretches of lowercase letters squared, summed over its blocks, at most 5,000²
+    (`small-caps`). 100,000 words in small capitals in a cell took 52.6 s;
+  - more than 1,000 quotations, `<q>` (`quotes`), whose time grows with the square of their number in the whole email.
+    14,000 in a cell took 9.8 s;
+  - list items set to a number (`<li value>`), each times its list's items, past 4 million (`numbers`): the items
+    after each such one are numbered again. 14,000 took 5.8 s;
+  - what its words and elements would take to lay out a letter a line, as a box 1 px wide has them, at most 1.2 s
+    (`words`). An email can make its box that narrow and name its font, and Chromium's time for a letter grows with
+    how far into a word with no space it is, up to a point, as much as its script and font say. So each character
+    costs what this machine took for it, in the slowest font it has for its script: a Latin, Greek or Cyrillic
+    letter 2 µs in short words, and 10 to 12 in words of 1,000 whose letters kern (AV, 11: each line shapes the pair
+    again); a Chinese, Japanese or Korean one 4; a Thai, Lao or Khmer letter with its marks 25 in words of 1,000; a
+    Myanmar letter, or one of an Indian script with a vowel sign before it or of a script whose letters join, 34 in
+    words of 50 and 105 in words of 1,000; and an Arabic letter, in the Nastaliq font an email may name, 70 and 280.
+    A space, a line break, a block and a `<wbr>` the page puts (below) start a word. A word the page can put no
+    `<wbr>` in, as one with a format character (a word joiner) between each two letters, costs more for each
+    character in it past 2,200, as Chromium's time for it grows with its square: 40,000 such characters of "1" took
+    1.5 s, at a twelfth of the most then. Each element costs 13 µs, what a numbered list item took. 100,000 Myanmar
+    letters with no space, in a box 1 px wide, took 7.7 s, and 475,000 "AV" 4.5 s.
+
+  Each most is mine, set from Chromium's times (*How it was checked*). At them, the slowest emails found keep the page
+  busy 1.24 s: Arabic in the Nastaliq font, in words of 200, or in 64 nested boxes with a border.
+- **A long text is laid out in pieces, its shaping in stretches, and a long word with places a line may break**:
+  - Chromium goes through a text's runs of one script or font again for each of its lines, so one text's time grows
+    with the two together: 10,000 "a中 " in a box 1 px wide took 1.2 s as one text, and 0.05 s as 100. It lays out
+    text nodes side by side as one text, in the same box, so the page puts each text in as pieces of at most 200
+    characters, each a text node of its own: a piece ends after a space in its second half, else where a character
+    as the reader sees it (a grapheme) ends, never inside one; a grapheme longer than a piece is a piece of its own.
+  - Chromium shapes a block's words in stretches, each from a forced line break, the block's edge, a box with an edge
+    or a word in another font to the next, across elements and text nodes, and its time for a stretch grows with the
+    square of the places in it where its font lacks a character and another's is taken: 150,000 Korean words, with
+    the spaces between them in the first font, took it 1.8 s in one stretch; so did Chinese or Arabic words with
+    spaces, or "1中" with none. An empty `<span>` set to its line's top (`vertical-align: top`) ends a stretch. The
+    page puts one where a piece starts once the stretch has 1,000 characters, at a seam (below), or, once it has
+    2,000 with no seam, at a joint. With them, the page lays those 150,000 Korean words out in 0.2 s, and 150,000
+    "م😀", which have no seam, in 0.6 s (45 s with no end).
+  - Chromium looks for where a line may break from each line's start to the next such place, so its time for a long
+    word grows with its square: 300,000 Myanmar letters with no space took it 40 s in a paragraph and as an email's
+    text, and 300,000 Thai letters 13 s. The page puts a `<wbr>`, a place a line may break, where a piece starts once
+    a word has gone 1,000 characters with no space, at a seam, or, once it has gone 2,000 with none, at a joint. With
+    them, those took 0.6 s and 0.1 s. A line breaks there only inside a word too long for its line, which the box
+    breaks anyway (`overflow-wrap: break-word`), so one of its lines may end sooner; and a box as wide as its longest
+    word (a table's cell) is as wide as the longest part of it between two.
+  - A seam is after a space, or between two letters or digits, but for a letter of a script whose letters join
+    (Arabic, Syriac, N'Ko, Mongolian, Mandaic, Manichaean, Psalter Pahlavi, Phags-pa, Adlam, Hanifi Rohingya,
+    Sogdian), and after a mark only if it joins nothing to the letter after it: an accent of no script's own, or a
+    Thai or Lao mark. There an end or a `<wbr>` moves nothing but a kerning pair, by a fraction of a pixel. A joint
+    is anywhere else between two graphemes (an emoji, a flag or a Korean syllable in its parts, each whole), but next
+    to a joiner or another format character; there one can show: a Chinese stop's space, which Chromium trims by
+    what's beside it; two Arabic letters drawn as one (a lam and an alef); a Tamil letter after its virama.
+
+  The email's selectors never see the pieces, the spans or the `<wbr>`s: they're matched in the document of its own
+  elements.
+- **An email shown as text is laid out in blocks** (`media/thread.js`): a hundred lines to a block, and 500 runs of
+  right-to-left words at most, a line cut where one ends, as Chromium's time for one block of many lines with words
+  of both directions grows with the square of its lines, and so does one with many stretches of right-to-left words
+  between others: 50,000 lines of Hebrew took 2.7 s in one block, and 0.08 s in 500. A mark that ends a paragraph
+  is shown as the line break it is. Its words, a link's among them, are cut into pieces, their stretches ended and
+  their long words given places to break as an email's are, each block a stretch of its own and a line break the end
+  of a word: the page's copies of those steps are held to `emailHtml.js`'s by a test. Its words are counted as an
+  email's are (`words`, above), at what Chromium took for them in a tab as narrow as VS Code makes one (220 px), in
+  the tab's font: a Latin letter up to 1.5 µs, a Chinese one 2, a Thai one up to 3.5, a Myanmar one, or one of a
+  script whose letters join, up to 15, with the same more for a word the page can't break; and each link 10 µs more,
+  as links of a word each took 9 to 12 µs. A text that would take more than 1.2 s is cut at the piece that would pass
+  it, and a line under it, in the tab's own colours, says "The rest of this email is too long to show here. Open in
+  Outlook shows it."
+- **A read lays out what one and a quarter emails may cost**: the loads of its emails (a box's, or a text's share of
+  1.2 s) may come to 1.25 in all, spent newest first, as a thread of several emails each near its most would keep
+  the tab busy for all of them at each read. A box past what's left shows as text, and so do the boxes of the emails
+  before it, which aren't built; a text past it is cut where it would pass it, or left out if none of its words
+  would show (a space doesn't count). The emails before it are left out, and the line above the thread says the
+  older emails are in Outlook. A box is watched as it grows, and asks for its pictures, only once a read shows it.
+- **Building a box counts to the read too, by the page's clock**, whatever the build then gives: a box with nothing
+  to show, or past its limits, has taken its build all the same. Each build's time is taken from what's left of the
+  read, as a share of 1.2 s. A build is given what's left, and one email's 1.2 s at most, and stops where it is once
+  that has passed: its clock is read every 256 steps (an element or a text put in the box, or in the document its
+  rules are matched in, or a piece of a text) and before each selector matched, and it stops before a selector whose
+  cost, at 2.5 ms a million (*Styles*), would take it past that. A build stopped at 1.2 s, or one that ran that
+  long whatever it was given (a step begun runs to its end), shows its email's text from then on, and the host logs
+  it ("An email would take the page too long to build as written: it shows as text"); one stopped sooner, as the
+  read's time ran out, is left out with the emails before it. A later
+  read, whose boxes built already cost no building, builds it again if it can give it a quarter more time than it
+  had, or the whole 1.2 s; else it shows its text, counted, as a box past what's left does, and the boxes of the
+  emails before it aren't built. An email with nothing to show, or one the page can't build, is built once for its
+  HTML, not at each read. The text view's own work isn't timed: what it costs is counted before it's laid out, as
+  above.
+- **The box is a shadow root** on a `div.body.email`. It holds the email, and takes the box's stylesheet
+  (`media/emailHtml.css`) as one the page makes once, from its text, which the host puts on the page; so Chromium
+  lays a box out once, styled. One linked in the box, as before, came after Chromium had laid the box out, which then
+  laid all of it out again, in the email's fonts: twice the time, 2.5 s for an email near its most. The tab's policy,
+  which allows stylesheets from the part's own files only, allows one the page makes, as Chromium showed, with no
+  breach; where the page can't make one, the box links the file. The tab's styles don't reach in but for what is
+  inherited, which the box sets again, and the email's can't reach out.
+- **A link** is `<a href="#">`, whose click asks the host to open the email's address (`openLink`, as before). VS
+  Code opens a link in a webview by itself when its href is an address, which would open it twice. A link inside
+  another (HTML allows one, through a table) opens its own address only.
+- **The pictures sent with an email** (`cid:` in its HTML) are asked for when its box first comes within 200 px of
+  being on screen, once. The host reads only those the email's tree shows: the Content-IDs of its `img` elements
+  (an `image` tag is one, as the parser makes it one), from the very tree the page is given (`pictures.js`), so it
+  reads each picture the page asks for, and no other. Through the mailbox's queue (`serial.js`), it lists the
+  email's attachments, then reads its inline
+  ones, then its other pictures (some mail apps don't mark a picture their HTML shows as inline), smallest first,
+  until those come to 5 MB, so no more than 5 MB of the photos sent with a reply are read to look for a picture the
+  reply doesn't carry; one by one, until each is found: each of 3 MB at most, 30 reads at most, as the list doesn't
+  say an attachment's Content-ID. An email whose tree shows none, or that has no tree and shows as text, is answered
+  with none, unread, and a read whose turn in the queue comes after the tab has closed isn't made. The host answers with
+  each as a `data:` address, by its Content-ID, when its first bytes say it is a PNG, JPEG, GIF or WebP. What it read is
+  kept for the tab: a box drawn again is answered from it. A read that fails is logged ("Reading an email's pictures
+  failed: …"); it, and one that can't be made without a sign-in, is answered as failed. The page then asks again at the
+  tab's next read, after the next check, and not before, so a read that keeps failing isn't tried in a loop.
+- **A web picture** is fetched only after Show pictures, and only at an address the email's tree gives an `img`: the
+  host reads the addresses from that tree, the same way, once for it. The address must be
+  https, with no name and password in it, of a public host: not a name with no dot (an intranet's), nor one kept for
+  this machine or a local network (`localhost`, `.local`, `.localdomain`, `.internal`, `.home.arpa`), with or without
+  the one dot DNS allows at a name's end; nor a name with an empty label (two dots together, or more than one at its
+  end), which is no host's: the URL parser reads `127.0.0.1.` as an address but `127.0.0.1..` as a name, which a
+  resolver may still read as the address. And not an IP address of this machine, its network, a link's own (the
+  cloud's metadata address among them), or one kept for other uses (multicast, benchmarking, a carrier's shared
+  network). An IPv6 address with an IPv4 address inside it (mapped, NAT64, 6to4) is judged by that IPv4, and one
+  that may hide an IPv4 where it can't be read (a network's own NAT64 prefix, `64:ff9b:1::/48`, or Teredo) is
+  refused. Its redirects, 3 at most, are checked the same way, and a redirect's or a refusal's own answer is let go
+  unread. It is fetched with no cookies and no referrer, within 15 seconds and 5 MB, and is shown only when its
+  first bytes say it is a PNG, JPEG, GIF or WebP.
+- **Show pictures has limits.** The page asks for an email's first 100 web pictures, each address once in its life;
+  the rest stay grey. The host fetches 4 at a time, for all the tabs, the tabs taking turns, so one with many on
+  their way keeps no other waiting for them all; none whose tab has closed by its turn, and each address once for the
+  tab; every email of the tab that shows it is filled, once its own Show pictures is clicked. A tab takes 300
+  addresses: one past them is answered as failed, unfetched, and those it took are still fetched. Once a tab's
+  pictures come to 50 MB, the one that passed it is answered as failed, and so is every one still on its way: one
+  already being fetched when it comes, one waiting its turn unfetched. Reaching either is logged once ("A thread's
+  web pictures reached their limit …"). What the tab fetched stays with it until it closes, an email's that has left
+  the thread among them, so no address is fetched twice.
+- **A box that grows** as its pictures come, or its stylesheet where it's linked, keeps the thread at its bottom when
+  the reader was there (a `ResizeObserver` on each box); his own scroll says whether he was. A browser tells a scroll
+  a frame after it, when a box may have grown again: the page's own scroll to the bottom, still where the page put it,
+  isn't taken for his.
+- **The page's security policy** lets in pictures from the part's own files and `data:` addresses (`img-src`), and
+  still no address on the web. Every picture in a box is a `data:` address the host made from bytes it checked, or
+  one written into the email itself as a PNG, JPEG, GIF or WebP.
+- **Junk:** the host gives the page no HTML for an email in Junk Email, which shows as text, its links off, as
+  before. It reads no pictures for one, sent with it or on the web, even if the page asks.
+- **Nothing of it goes to disk.** The HTML and the pictures are kept in memory, for the tab, and go when it closes.
+
+Opening a thread, an email's pictures, Show pictures, and a link:
+
+```
+ Sean            Thread tab (webview)               Email part (pigeon)                Microsoft Graph, the web
+   |                     |                                   |                                   |
+   |-- opens a thread -------------------------------------->|-- the thread, as text ----------->|
+   |                     |                                   |-- its newest 100, as HTML ------->|
+   |                     |                                   |-- each new one made a tree, in a  |
+   |                     |                                   |   worker: 2 s in all              |
+   |                     |<-- the thread; each email's tree, |                                   |
+   |                     |    once (later posts, its key),   |                                   |
+   |                     |    but junk's, over 1 MB, past a  |                                   |
+   |                     |    limit, past 64 MiB or 0.2 s of |                                   |
+   |                     |    the tab's copy, or not reached |                                   |
+   |                     |-- builds the emails and lays them |                                   |
+   |                     |   out, newest first, counting     |                                   |
+   |                     |   what each costs, its build too: |                                   |
+   |                     |   1.25 emails' worth              |                                   |
+   |                     | [past its limits: its text shows, |                                   |
+   |                     |  cut at 1.2 s; past the read's:   |                                   |
+   |                     |  older ones left out]             |                                   |
+   |                     |-- asText {why} ------------------>|-- logged                          |
+   |                     | [a box with pictures sent with it |                                   |
+   |                     |  comes within 200 px of view]     |                                   |
+   |                     |-- pictures {id} ----------------->|-- those its tree shows, in the    |
+   |                     |                                   |   queue: inline ones first, 3 MB  |
+   |                     |                                   |   each, 30 reads at most -------->|
+   |                     |<-- pictures {Content-ID: data} ---|   [kept for the tab]              |
+   |                     | [the read failed, or no sign-in]  |                                   |
+   |                     |<-- pictures {failed} -------------|-- a failed read logged            |
+   |                     | [asked again at the next read]    |                                   |
+   |-- Show pictures --->|-- webPicture {id, url}: its first |                                   |
+   |                     |   100, each address once -------->|-- in the email's own tree? https, |
+   |                     |                                   |   public; 4 at a time; 3          |
+   |                     |                                   |   redirects at most ------------->|
+   |                     |<-- webPicture {url, data} --------|   [15 s, 5 MB, a picture]         |
+   |                     |<-- webPicture {url, failed} ------|   [refused, not a picture, or     |
+   |                     |                                   |    past the tab's 300 or 50 MB]   |
+   |-- clicks a link --->|-- openLink {url} ---------------->|-- opens it, https only            |
+```
+
+### My calls, for Sean to check
+
+- **The light box**, whatever the theme. An email written for a white page reads as its sender meant it; in a dark
+  theme the box stands out.
+- **Show pictures is for that time only.** A reload, or the thread opened again, asks again; nothing remembers a
+  sender.
+- **The copies agents read stay text**, so an agent reads what Graph's text form gives: no layout, no pictures.
+- **The HTML of a thread's newest 100 emails** is read and kept; older ones of a long thread show as text, and so
+  does one that newer emails push out of the 100 while the tab is open. One that comes back into them, as a newer
+  one is deleted, shows as HTML again.
+- **An email whose HTML is over a megabyte shows as text**; a picture sent with an email over 3 MB, and a web picture
+  over 5 MB, stay grey.
+- **An email's pictures not marked inline are read up to 5 MB, smallest first**, when its HTML shows a picture its
+  inline ones don't hold. So up to 5 MB of the photos sent with a reply may be read to look for a signature picture
+  the reply doesn't carry, and a picture the HTML shows that is a big unmarked attachment past those 5 MB stays grey.
+- **Show pictures loads an email's first 100 web pictures**, and a tab fetches 300 addresses and 50 MB of them at
+  most, 4 at a time: enough for any newsletter, and no email can make the tab fetch without end.
+- **A tab keeps the web pictures it fetched until it closes**, 50 MB at most, an email's that has left the thread
+  among them, so no address is fetched twice.
+- **`@media` rules are left out**, so an email made to change for a narrow screen shows its wide form, scrolling in
+  its box. So is a style block whose `media` holds on some screens only, as one that asks for a width, or on none
+  (`print`), and one whose `type` isn't CSS *(my call, in the build, after the seventh review, which found a block for
+  print hiding an email's header, and one for a narrow screen its words)*. A query that asks for any feature counts
+  as holding on some screens only, as the page doesn't know the width, or the rest, Chromium will give the box.
+- **A style rule whose selector the page can't tell the cost of is left out** (`~`, `:empty`, the `*-of-type` ones,
+  `*=` and `~=`, `:has(`, `:lang(`, brackets inside brackets…), and so is what is past the budget or 300 ms of
+  matching; an element such a rule styles shows without it. Every `~` is left out, though Chromium matches some
+  cheaply (`.a ~ b`), as the cheap ones are hard to tell from the costly (`:last-child ~ b`, `:is(.a, .x) ~ b`). Of
+  43 rules common in email templates and in hacks for one mail app or another, 8 are left out: two for Gmail only
+  (`u ~ div .email-container`), one for Android 4.4's mail app (`div[style*="margin: 16px 0"]`), `img[src*="spacer"]`,
+  `.email-body:lang(ar)`, `li ~ li`, `p:empty` and `p:first-of-type`. The review that found the costly ones
+  suggested allowing `~=` and a clock of about 200 ms. `~=` looks through a whole value as `*=` does, which Chromium's
+  search does slowly when written with `i`, so it is left out. The clock is 300 ms: one selector within the budget
+  can take about 1.1 s anyway (480 million at the slowest rate found, 2.36 ms a million; 0.97 s found), so a shorter
+  clock would cut a big email's rules on a slow machine without making the costliest email quicker. What keeps a
+  selector within its build's time is its cost, foretold at 2.5 ms a million, a little more than the most a unit
+  took here (2.36, a short `:is()` list) *(my call, after the second re-review; it was 2 until the third)*: one that
+  wouldn't end in time isn't begun, and the build stops there. So a selector of 480 to 500 million is within the
+  budget but never fits a build, and its email shows as text, where one past 500 million is passed over and its
+  email built without it *(my call: only an email made for it comes near)*. An `:nth-child()`'s cost counts
+  the siblings Chromium walks to find each element's place, 32 a side at most *(my call, after the third
+  re-review)*: uncounted, such checks on elements each after 32 others took 3.4 to 5.1 ms a million, and an email of
+  them held the tab 2.55 s. Once a walk passes 32, Chromium keeps the parent's places and walks no more, but the
+  count still charges each child of a long list up to 64: a 10,000-row table's seven striping rules count 441
+  million, where Chromium takes about 2 ms for all seven, so an eighth would be left out. Uncapped, the count would
+  charge such a list far more.
+- **The page parses no email; the host makes its tree with parse5, in a worker** *(not asked)*, rather than the tab
+  freezing on one. The fifth review found that Chromium took 10.6 s to parse a `<bdi>` around 50,000 line breaks,
+  which this note had left as a known limit, and held it against the build's aim that no email can freeze the tab.
+  Counting what Chromium's parser would go through answered that for a day, until the sixth review got past the count
+  four ways (*How it was checked*); its slow paths can't all be known, so the page doesn't use it. The host and the
+  page now read one tree, so the pictures the host reads are those the page shows, character references and SVG
+  parts among them. The tree's limits (200,000 elements made, 60,000 kept, 500,000 attributes, 4 million
+  characters), the 2 s deadline, the 256 MB heap and a read's 2 s (5 s until Sean's rule of 2 s) are mine.
+- **parse5 7.3.0 is a new runtime dependency** of the email part *(not asked)*: the tree needs a parser that builds
+  the standard's tree outside a browser. It's pinned to that version, as the email the page shows is the tree it
+  builds, so a new version changes how emails look and needs the tree's and the page's tests run again. It ships in
+  the extension's `node_modules` (`build-manifest` adds it to the root `package.json`), with `entities`, its one
+  dependency.
+- **The layout limits are mine** (*How it works*), each set from Chromium's times for its slow path, in what the page
+  can count as it builds: elements nested, words and elements on the lines of boxes, runs and stretches, quotations,
+  numbered items, and what its words cost. An email past them shows as text rather than as written: the price is
+  that some emails Chromium would lay out in time show as text (*Known limits*). Some counts are cautious where that
+  is cheap: a stretch of shaped words isn't counted afresh after a block inside its block, nor in an email's text
+  after a line break, so an end comes sooner than it must, unseen.
+- **The time an email may take is 1.2 s, and a read's 1.25 times that** *(my call, in the build, for Sean's rule of
+  2 s for an email, in the seventh review)*. Each path's most is where Chromium took about 1.2 s, and the paths'
+  shares are summed, as an email near several at once took them all; a read spends 1.25 of them, newest first. With
+  the host's 2 s at most for a read's trees, a thread's open and each read stay within Sean's 2 s for the page, at
+  the price of a thread of several long emails showing its older ones as text, or in Outlook only (*Known limits*).
+- **A box's build is timed, not counted, and one email's is 1.2 s at most** *(my call, in the build, after the
+  seventh review)*. The page's own work building a box is in step with its tree, so it was left out of the read's
+  budget, until the seventh review found reads of boxes built and then shown as text over 2 s. Its time can't be
+  told before the build as Chromium's can, so the page's clock times it, read every 256 steps, which costs a build 3
+  to 8%. A build stopped at 1.2 s shows its email's text from then on, as one past its limits does, rather than being
+  tried at each read. One stopped sooner, as the read's time ran out, is built again only by a read that can give it a
+  quarter more time than it had, or the whole 1.2 s; else its text shows, counted *(my call, after the re-review of
+  the seventh review)*. The re-review found such an email given the same time at each read, as the boxes built before
+  it cost no building but their loads, so it was stopped each time and left out with the emails before it. A quarter
+  more lets a build that nearly finished finish. An email the page has built once with nothing to show isn't built
+  again at each read either.
+- **The tabs share one worker for their trees, and a tree's 2 s count its wait in it** *(my call, in the build,
+  after the seventh review)*, rather than a worker for each tab, each with its heap of up to 256 MB. A tab he opens
+  closes the others but those holding a draft, yet tabs brought back after a reload stay, a check reads every open
+  tab, and it reads a tab again when it comes while the tab is being read. So an email whose tree waited out its time
+  for another's slow one shows as text till the next read, rather than its view coming after both. A read overtaken
+  stops its tree, and the one that overtook it keeps its time, so the tab's view comes within 2 s of the first.
+- **A post gives the page each tree once, and its trees while they come to 64 MiB and about 0.2 s of the tab's
+  copy**, newest first *(my call, in the build, after the seventh review; the copy's count and the sending once after
+  its re-review, which suggested both)*. VS Code makes each post's JSON on the host's thread, and again for its RPC: a
+  thread of 100 emails whose trees came to 382 MB held it 1.75 s, and one of 20 whose trees were of control
+  characters, which JSON writes six to a character, passed V8's longest string, so the post failed and the tab never
+  had the thread. 64 MiB is 16 trees at the tree's limit of 4 million characters. The re-review then found the tab's
+  copy of a post, which VS Code's webview frame makes before the page's read begins, the longer part: it grows with
+  the arrays and strings in a post more than with its characters, and nightly reports are dense in both, so 46 of
+  them, 42 MiB, held the tab 2.6 s at the first read and 2.4 s at each later one, and 60 held it 3.0 and 2.9 s. A
+  post's trees are counted now as that copy takes them, a character one, an array 120 and a string 17 (about 1.5,
+  180 and 26 ns in a tab, as the review's harness timed them with the frame's second copy added), to 128 million,
+  about 0.2 s, or six such reports; and each tree goes once, as the page keeps it till its box is built, so a later
+  post names its email by its key alone and costs the tab little to copy. A page loaded again says it's ready, and is
+  sent them all again; so is the next post after one that failed. The emails past the caps show as text, and the log
+  says so once while as many are, not at each read.
+- **What a letter costs is counted as if the box were a letter wide**, as an email can make it, and in the slowest
+  font this machine has for the letter's script, as an email can name it. An ordinary email, in a box as wide as the
+  tab, would be quicker, so the count is worst-case for most; but the page can't know an email's widths until
+  Chromium has laid it out, which is the time it is counting.
+- **An email's text is cut, not left whole**, where laying it out would take more than 1.2 s, with a line under it
+  that says the rest is in Outlook: a long text shows its start, where a reader reads, rather than nothing.
+- **A long text is cut into text nodes of 200 characters, an empty span ends a stretch of shaped words every
+  1,000, and a word of 1,000 with no space gets a `<wbr>`** (*How it works*). The email's selectors don't see them.
+  Checked in Chromium against the same text uncut, in a box, a cell, an inline-block, a float and a flex item, with
+  each kind of wrapping, alignment, spacing, direction and line height: the same size, and its last letter in the
+  same place, but for a line that doesn't wrap (`nowrap`, `pre`), which can grow a tenth of a pixel at an end where
+  its font kerns a letter with the space before it. An empty inline-block of no width, tried first, changed a line's
+  height where the email set it below the font's (it adds a line's height of its own), so it isn't used. The `<wbr>`
+  *(not asked)* lets a line break inside a word that long, which only a word too long for its line breaks at anyway.
+- **Where an end or a `<wbr>` goes, seams and joints, is mine**: the joining scripts are a list (Arabic, Syriac,
+  N'Ko, Mongolian, Mandaic, Manichaean, Psalter Pahlavi, Phags-pa, Adlam, Hanifi Rohingya, Sogdian), and so are the
+  marks that join nothing to the letter after them (those of no script's own, Thai's and Lao's). Each was checked in
+  Chromium with an end and a `<wbr>` at every seam, and apart at every joint, of sentences in 18 scripts and five
+  fonts: at a seam, nothing moved but kerning pairs, by a fraction of a pixel each; at a joint, a Chinese or Japanese
+  stop's space (16 and 22 px), a Tamil letter after its virama (6 px) and an Arabic lam-alef (2 px). A joint is taken
+  only once 2,000 characters have gone with no seam, which a text of words never does, so that a text with none (Arabic
+  letters and emoji in turn, 45 s with no end) is laid out in time; and never next to a joiner or another format
+  character.
+- **The text view's steps are `emailHtml.js`'s, written twice**: `media/thread.js` shows an email's text when
+  `emailHtml.js` isn't there (it's a script of its own), so it has its own copies of the cutting, the ends, the
+  `<wbr>`s and the count of what its words cost, and a test holds the two to each other.
+- **The box's stylesheet is made by the page, from its text on the page**, not linked, so that Chromium lays a box out
+  once (*How it works*). The host reads `media/emailHtml.css` when it writes the tab's page; a failed read is logged,
+  and the boxes link the file then, as they do where the page can't make one.
+
+### Known limits
+
+- **Where a web picture's address points is not looked up** before it is fetched: a public name whose address is
+  this machine's or its network's is fetched, as only an address written as an IP is refused. Its redirects are
+  checked the same way.
+- **The look is the page's rebuilding, not Outlook's**: positioned layouts, background pictures, web fonts and
+  `@media` rules are left out, and a rule whose selector Chromium can't read gives nothing, nor does one past the
+  style blocks' budget or their 300 ms, one whose cost the page can't tell (`~`, `:empty`, `*=`, `:has(`…), or one
+  of over 500 characters.
+- **A picture sent with an email over 3 MB, or not found in 30 reads, stays a grey box**, as does one among its
+  unmarked pictures past their first 5 MB; **Open in Outlook** shows it. An unmarked attachment that isn't a picture
+  (`image/…`) isn't looked in.
+- **The pictures sent with a thread's emails have no limit across the tab**: each email's are read as its box comes
+  into view, 30 reads of 3 MB at most for each, its unmarked pictures 5 MB of them.
+- **Measured in one Chromium**: the slow paths were found, the limits set and the letters' costs taken in Chromium
+  159, Playwright's headless shell, on Linux with its fonts, on this machine. VS Code's Chromium is another version,
+  on another machine, and other fonts change where a text's characters fall back to another font, and what they
+  cost. The limits leave room under Sean's 2 s, but a slow path may be slower, or found only, elsewhere.
+- **The layout limits know only the slow paths found** (*How it works*): one not among them isn't counted, and laying
+  out such an email can still hold the tab. At the limits, the slowest emails found take the page 1.24 s, and the
+  slowest read 1.56 s, in a tab 220 px wide: a Tamil text cut at its 1.2 s, then another cut at what was left.
+- **The limits count what an email holds, not the time it takes, so some emails Chromium would lay out in time show
+  as text**: more than 64 inline elements nested in one block, or 1,000 quotations, however short; on the host, over
+  60,000 elements in its tree, however quickly laid out (70,000 `<br>`); and what its words cost, counted as if its
+  box were a letter wide: a report of 12,000 rows (36,000 cells, 680 KB), which Chromium lays out in 0.3 s, shows as
+  text, its elements counted at what a numbered list item took; and so does an email of 10,000 Myanmar letters in
+  long words (30 KB), however wide its box. One tag with tens of thousands of attributes holds parse5 past the 2 s
+  deadline, as may a big email on a very slow machine: it shows as text.
+- **A long thread may show its older emails as text, or leave them out**: a read lays out what one and a quarter
+  emails may cost, and a big newsletter or a long text near its own most leaves little for the emails before it, so
+  their boxes show as text and their texts are cut, or left out with the line that says the older emails are in
+  Outlook, though Chromium would lay them out in time. A thread of 300 newsletters (the 29 public templates in turn),
+  the newest 100 with HTML, shows its newest 151, 90 of them as written. An email whose build needs more than what
+  the newer emails' boxes leave of each read, and less than 1.2 s, is stopped at the first and left out with the
+  emails before it; from the next read it shows as text, with theirs, unless a read can give it a quarter more time
+  or the whole 1.2 s, so one that needs a little more than each read leaves stays text, though it would be built.
+- **A long text is cut where a wider tab would lay it out whole**: what its words cost is counted for a tab 220 px
+  wide, the narrowest VS Code makes. 85,000 Myanmar letters in words of 1,000 show; a megabyte of Latin words shows
+  whole.
+- **An end or a `<wbr>` can show a little**: at a seam between two letters, a kerning pair is drawn apart by a
+  fraction of a pixel; at a joint (*My calls*), more, but a joint is taken only where 2,000 characters have gone with
+  no seam.
+- **`test/emailLayout.test.js` takes about 12 s**: its emails are each at a limit's edge, of up to 270,000 characters,
+  built in jsdom.
+- **The page shows parse5's tree**, the HTML standard's as parse5 7.3.0 has it. Where Chromium's parser has changed
+  since, an email shows as parse5 reads it: the one change found, what a `<select>` holds, is inside a form field,
+  which is left out with all it holds anyway.
+- **An email shown as text for its size or cost has no way to show as HTML** in the tab; **Open in Outlook** shows it.
+- **A web picture that couldn't be fetched stays a grey box** until the tab is opened again: the host keeps the
+  failure for the tab, and the page asks for each address once. So does one past an email's first 100, or past the
+  tab's 300 addresses or 50 MB.
+- **An email shown as text** (Junk, over a megabyte, past the newest 100, its HTML not read, too big or too slow to
+  go through, too costly to build or lay out, or past what a post may carry) has the text form's limits: a link of
+  several words shows only its last word as the link (*Known limits*, above).
+- **A thread's first open waits for both reads**, the text and the HTML, and for each new email's tree (about
+  15 ms for 300 KB, the first 70 ms, 2 s at most in all), before it shows: a thread whose newest email holds parse5
+  to the deadline shows at 2.0 s.
+- **A read can hold the tab up to about 1.7 s** (the seventh review's and its re-reviews', under Sean's 2 s): the
+  page builds and lays out 1.25 emails' worth, 1.5 s, and its copy of the post, which the host keeps to about 0.2 s,
+  comes before it. A thread of nightly reports of 12,000 rows, each built and then shown as text, takes it 1.3 to
+  1.5 s at the post that first carries their trees, at 220 and 1,280 px, whether it holds 15 of them or 60, and 0.8
+  to 1.4 s at later reads, whose posts carry none; 38 emails of 47,000 empty paragraphs 1.64 s, 1.68 s with the
+  frame's second copy, and 0.29 s at later reads; a read that ends at a costly selector, after builds that took its
+  time, with the post's copy near its cap, 1.38 to 1.63 s, 1.41 to 1.67 s with the frame's copy.
+- **A selector's time is foretold from its cost, at a little over the most a unit of it took here** (2.5 ms a
+  million; 2.36 found): one slower than that, on another machine or of a shape not found, can take a build past its
+  time by what it takes over its cost (*Styles*), and a build that so runs 1.2 s shows its email as text from then on.
+  And as most shapes take a third of that or less, a build near the end of its time may stop before a selector that
+  would have ended in it: a crafted email with a selector near the budget's most shows as text, or waits for a read
+  that can give it more. One with a short `:is()` list above 58,500 elements, 495 million, held the tab 1.2 to 1.5 s
+  at 2 ms a million; at 2.5 its selector is never begun, and it shows as text in 0.06 s. One of 440 million is begun
+  and takes 0.95 to 0.97 s, and its build then stops at its 1.2 s: alone, the email shows as text in 1.22 to 1.23 s.
+  After newer emails, a read takes up to 1.56 s (1.58 s with the frame's copy), and the email shows as text then,
+  or, in 7 of 10 runs, is left out till the next read, which shows its text in 4 to 78 ms, or, when its build had
+  stopped short of 1.2 s, builds it again for 1.20 to 1.28 s.
+- **An email whose tree waits out its time in the worker shows as text till the next read**: when a check reads two
+  tabs and the first's newest email runs to the 2 s deadline, the second's emails show as text at 2.0 s, and as
+  written at a later read, the slow one as text. A tab opened while the one it closes is having a slow tree made
+  shows in 30 ms when its emails are ordinary, as that tree is stopped; one that stays open, as it holds a draft,
+  keeps the worker till its tree's 2 s are up, and the new tab's trees wait for it within their own 2 s. And an
+  email slow on its own, asked for while another tree was in the worker, however briefly, is counted late rather
+  than too long, so its tree is made again at the next read, 2 s of the worker each time, till a read asks for it
+  alone; it shows as text meanwhile.
+- **A post carries 64 MiB of trees at most, and what the tab copies in about 0.2 s**: a thread of emails whose trees
+  come to more shows its older ones as text (84 of 100 emails of 3.8 MB trees, and all but six nightly reports of
+  12,000 rows). The post that first carries them holds the host's thread up to about 0.28 s, for VS Code's JSON, the
+  window's 0.1 to 0.2 s, and the tab up to about 0.23 s for its copy; a later one carries only new or changed emails'
+  trees, and holds the host's thread about 0.11 s for sixty reports' text.
+- **The page keeps the trees it was sent till their boxes are built**, while each post names their emails by them:
+  as much as one post may carry, two while a post is handled. With a newest text that takes each read's time, so
+  the trees before it are never built, the page's heap was 67 MB with 16 trees of 4 million characters, 54 MB with
+  four of attributes and 34 MB with six nightly reports, against 3 MB with none (the second re-review's, after a
+  collection). Before, a post's trees were let go once it was handled.
+- **A text is gone through whole before it's cut**: a line of 8 MB of Myanmar letters takes the page 1.0 s in a tab
+  220 px wide (1 MB 0.91 s), cut at its 1.2 s.
+
+### How it was checked
+
+- **Tests**, in the part's suite and `make test`, reaching no network: the tree and its worker
+  (`test/htmlTree.test.js`, `test/htmlTreeWorker.test.js`); the building, in jsdom (`test/emailHtml.test.js`: what is
+  kept and left out; nothing runs, loads or submits; the styles, the cascade and the style blocks; links; pictures;
+  the pieces and the stretches' ends); the layout limits, the load and what words cost (`test/emailLayout.test.js`);
+  the page's boxes, their stylesheet, their pictures, Show pictures, the text's blocks and its cut, and a read's
+  budget (`test/threadPage.test.js`); the reads (`test/mail.test.js`); which web pictures may be fetched, the
+  fetch, and an email's pictures from its tree (`test/pictures.test.js`); the host's trees, pictures, web pictures
+  and policy (`test/thread.test.js`).
+- **Each check broken in turn**: 28 in the rebuilding, 18 in the page and 38 in the host, each caught by a test.
+- **A fresh review** of the branch, by an agent that hadn't built it, found nothing critical and 17 things to fix: 15
+  in the code (among them an attribute named `constructor` that blanked the thread, style blocks with no budget, Show
+  pictures with no limits, `localhost.`, and reads of attachments the email doesn't show), each fixed with a test
+  that failed before the fix, and 2 in this note's wording.
+- **A second review**, of those fixes only, by another agent that hadn't built them, found 12 of the 17 fixed and 5
+  in part, and 6 new things, one important and none critical. Each is fixed here with a test that failed before the
+  fix, and each fix was then taken out in turn and caught by a test:
+  - the style blocks: a block read once for each semicolon in it (300 KB of `a;` took 8.1 s), `:has(` written with
+    a CSS escape, and, found while fixing them, a selector of 60,000 escaped brackets whose specificity took 4 s;
+  - an address with two dots at its end (`https://127.0.0.1../`), and the IPv6 forms that hide an IPv4 out of reach;
+  - Show pictures' limits stopped what was kept, not what was fetched, and the 300 refused pictures already taken;
+  - one tab's many pictures on their way kept every other tab's waiting;
+  - a second picture coming within a frame of the first left a reader above the bottom;
+  - a read overtaken by a newer one kept its own HTML, so an email only the newer one saw got no pictures; and
+    `<image>`, which the page shows as a picture, wasn't one to the host;
+  - a picture missing from an email had every photo sent with it read to look for it;
+  - the HTML of more than the newest 100 emails was kept, and the pictures of an email that left were never let go.
+  One more, a named character reference in an address, is a known limit (above).
+- **A third review**, of the second review's fixes only, by another agent that hadn't built them, found 6 of the 9
+  things it checked fixed and 3 in part, and 5 new small ones. Each is fixed here with a test that failed before the
+  fix, and each fix was then taken out in turn: 13 ways in the style rules, 13 in reading an address and 12 in the
+  host's keeping, each caught by a test but one, the full tab's shortcut for a new picture, which the queue then
+  answers the same way, later. The fourth review took out three more ways that no test caught; each has a test now
+  (below):
+  - the style blocks' budget counted rules, selectors and declarations, not what matching them costs: a selector
+    with combinators in nested brackets, `:is(:is(x ~ b) ~ b) ~ b`, took 4.7 s over 400 elements, from 2.8 KB of
+    style. Measured in Chromium, what can cost the email's size squared is a combinator or an `of` inside brackets,
+    a `~`, and `:lang(`. Those are passed over now, as `:has(` is, each of a list in brackets counts as a selector,
+    and the rest are matched within a budget of what they cost (*Styles*, above);
+  - an email that came back into the newest 100 stayed text, and what left them was let go only when a new email
+    came;
+  - a picture already on its way when 50 MB was passed was still shown, and that check, and the one that keeps
+    HTML to the newest 100, had no test;
+  - `<image-x>` was taken for an `<image>` tag, and so was a tag whose name runs on past a no-break space; and
+    other spellings of a reference in an address were read otherwise than the page reads them: a number without
+    its `;`, or of 0 or a surrogate, a name in capitals the standard doesn't have (`&Amp;`), and `&amp` without its
+    `;`;
+  - the tests used real DNS services' addresses; they use ones kept for documentation now (`203.0.113.7`,
+    `2001:db8::`);
+  - and this note claimed more than the code did: that the styles cost the page in step with their size, that a
+    reply's photos aren't read, that numeric references were read alike, and that reading every name took the
+    whole table. Found while fixing them: its picture of the Teams email named a real person; it names Ben Carter.
+- **Merged with main**, at `3fafd3a1`, in a scratch clone: main's tap on a message changes the same page (its
+  `thread.js`, `thread.css` and their tests), and git merges the two on its own. `make test` on that merge passed.
+  Found while checking it: an email's class names were kept. They are left out now, with a test that failed first.
+  This note said the tab's rules for its own classes (`table.body`, `td.header`, `img.avatar`) reached an email's;
+  they don't, as the box is a shadow root. The check that seemed to show them reaching drew the email outside the
+  box, as the fourth review found (below). Leaving class names out stays: the email's rules for them are on its
+  elements already, and one named as the box's own would take the box's rules.
+- **A fourth review**, of the third review's fixes, by another agent that hadn't built them, found 8 of the 12 things
+  it checked fixed, 3 in part and 1 not, and 6 new ones, two of them important. Each is fixed here, and each fix was
+  then taken out in turn and caught by a test: 38 ways in the host's reading of tags, 12 in its references, 4 in the
+  tab's keeping, and 28 in the page's style rules and its building:
+  - **The extension host could be frozen.** Its pattern for an `img` tag took 162 s on a megabyte of `<img "`, from
+    the page asking for an email's pictures. It now reads tags by the HTML tokenizer's own steps, each character
+    once: that megabyte takes under 50 ms, and a megabyte of real `img` tags 31 ms. Run in Chromium against the
+    parser over 6,000 pieces of HTML and tag soup, it finds the pictures the parser makes, no more and no fewer, but
+    in SVG and MathML (*Known limits*). HTML over a megabyte, which shows as text, isn't gone through for pictures.
+  - **The style budget could be got past.** Chromium's checks walk comments, words, siblings and whole values, which
+    the budget didn't count: `div:first-of-type br` took 12.4 s on 543 KB, and the page froze for 2.0 to 7.0 s. Only
+    selectors whose cost the page can tell reach the engine now, the email's comments taken out and its words made
+    one text first, its class names and attributes counted, with a clock (*Styles*, above). Each email the review
+    built to break it now takes the page 150 ms at most, the parse with it, but one of nested `dir="auto"`: 1.8 s,
+    nearly all Chromium's parse (below).
+  - The reason given for leaving class names out wasn't true (above).
+  - Three fixes had no test that caught them taken out: a bracket left open at a selector's end, the newest 100 that
+    a read's keeping covers, and a failed read letting go of what left them.
+  - The host takes Content-IDs from parts the page leaves out (*Known limits*).
+  - Nested `dir="auto"` took Chromium 11.6 s to parse at 357 KB, and the page as long again to build. The page now
+    gives such an element its attributes once its children are in, so its own work is in step with its size; the
+    parse is a known limit, and is slow in more cases than nesting (*Known limits*).
+  - This note claimed more than the code did: that no email's style block could hold up the tab, 561 ms for the
+    costliest email the budget lets through, numbers from 128 to 159 read as written, that a quote in a value out of
+    quotes only left a picture grey (it was what froze the host), that the host took pictures from the HTML as the
+    page takes them, and that only one way of taking out the third review's fixes was missed.
+- **A fifth review**, of the fourth review's fixes, by another agent that hadn't built them, found the host's side
+  correct and linear, and four important things, two minor, and six claims of this note beyond the code. Each is
+  fixed here, and each fix was then taken out in turn: 22 of 23 ways caught by a test, the one left (a property's name
+  with a digit or a capital let through) changing nothing, as names are made small first and none has a digit:
+  - **A `+` froze the page.** It makes Chromium look at the element before each one on the way to the top, which the
+    budget didn't count, and the clock can't stop a selector already running: `:is([z0],…) + div > b` kept the page
+    busy 26 s at 234 KB and 75 s at 351 KB. The element before each one is counted now, with its class names or
+    attributes, and a `+` right after a `+` is passed over: those emails take the page 68 and 90 ms, and
+    `[y] + div > b` over 930 KB 306 ms (5.5 s before).
+  - **One element of many attributes froze the page**, with no style block: 60,000 took 9.2 s (305 KB), and
+    190,000 135 s (1 MB), as the page went through them all. Only the names it may keep are read now: 19 and 66 ms.
+  - **Custom properties froze the page**: 40,000 in a style attribute (350 KB) took 3.7 s, and 80,000 in a rule
+    19.4 s. They're passed over as they're read now: 17 and 36 ms.
+  - **Chromium's parse of `dir="auto"` was left as a known limit**, against the build's aim that no email can freeze
+    the tab: a `<bdi>` around 50,000 line breaks took 10.6 s. It was counted then, with the parser's other slow
+    paths, and an email past a limit showed as text; since the sixth review, the page parses no email (below).
+  - The host missed every picture after an SVG part's `style` (or `script`, `title`…) left open (gone with the
+    tree, below), and
+    six edge cases had no test: end tags followed by a form feed or a `/`, an attribute's name ending at a `/`, one of
+    the Windows-1252 numbers, a megabyte to the character, and a `+` counted as looking at the element only.
+  - This note claimed more than the code did: that the style budget counted all a selector costs, that matching
+    stops at 300 ms (the clock is read between selectors), that the costliest selector the budget lets through took
+    410 ms, where the host misses pictures in SVG and MathML and which parts' pictures it takes that the page leaves
+    out, and that 50,000 line breaks in a `dir="auto"` took 11 to 13 s, which is so when it's left open, or in a
+    `<bdi>`, or closed inside a cell, a `<span>` or a `<blockquote>`; closed in the body, it takes 4 ms.
+- **The count of what an email costs the page's parser**, built for the fifth review's `dir="auto"`, and replaced by
+  the tree after the sixth review (below), was checked against Chromium 159's own parse of 72 emails (`DOMParser`, in
+  Playwright's headless shell):
+  - Each email the count passes over took Chromium 0 to 30 ms: 29 public templates (Cerberus, Foundation,
+    Mailchimp's, Postmark's, Mailgun's, SendGrid's, Colorlib's, Antwort, and one of Lee Munroe's) among them, each
+    10 ms at most, and a 307 KB email of the things emails are made of (cells with fonts left open, a reply quoted in
+    a `dir="auto"`, links, tables 30 deep).
+  - Each it calls too costly took Chromium 103 ms to 34 s, but four (*Known limits*): two past 60,000 elements (5
+    and 19 ms), 20,000 words while a `<b>` waits 3,000 deep (11 ms), and a long reply in a `<body dir="auto">` with
+    no `dir="ltr"` divs (15 ms). Among them: 300 formatting elements rebuilt in 300 paragraphs (2.9 s), 20,000
+    nested divs and 20,000 `<p></p>` (1.8 s), 20,000 `<a><div>x</a>y` (7.5 s), 20,000 nodes in each kind of element
+    whose words decide its direction (0.7 to 1.7 s), 30,000 `<body>` tags each with an attribute of its own (1.8 s),
+    and a second `<body dir="auto">` before 20,000 line breaks (1.7 s).
+  - Found while building it, and by a check from the session that merges: parse5's own slow steps, which no count
+    sees, held the host's thread: one tag of 80,000 attributes 9.4 s, and 30,000 `<body>` tags 28.5 s. So the count
+    runs in a worker, with a deadline; the host's timers ran on while it counted for 1.3 s. The worker's own test
+    found that it kept the host running: a listener for its answers holds it again after it's let go, so it's let
+    go after them.
+  - Each check of the count, its worker and the tab's use of it was taken out in turn: 45 of 51 ways caught by a
+    test. The 6 left: the start tag's share, which the node it puts in counts anyway; two of a `dir` a second tag
+    gives, which count the same nodes either way; and three in the worker that only a crash or a race reaches: an
+    error and an exit, each of which ends the count when the other doesn't, and an answer from a stopped worker.
+- **A real Chromium** (Playwright's headless shell) ran the page and the rebuilding under a policy like the tab's,
+  with a Teams-like email. The box, the band's colours, a picture sent with it, Show pictures and a link all worked,
+  with no breach of the policy. Run again after the review's fixes, in real time over its DevTools pipe (in headless
+  Chromium's virtual time, frames stop, and no `ResizeObserver` fires): a long address broke within the box, a box
+  that grew 400 px as its picture came kept the thread at its bottom, and a reader who had scrolled up stayed there.
+  After the second review's fixes: 300 KB of semicolons in a style block took 14 ms (8.1 s before), 20,000 elements
+  with an escaped `:has(` 33 ms (about 1.5 s before), and a selector of 60,000 escaped brackets 6 ms. With two
+  pictures 0, 1 or 4 ms apart, the reader stayed at the bottom; before, he was left 300 px above it. After the
+  third review's fixes, through the page's rebuilding: `:is(:is(x ~ b) ~ b) ~ b` over 400 elements took 2 ms (4.7 s
+  before), `:is(x ~ b) ~ b` over 2,000 5 ms (5.7 s), `:is(.a, .x) ~ b` over 40,000 52 ms (12.6 s), `:lang(xx) b`
+  over 20,000 elements 500 deep 140 ms (4.1 s), and 200 rules of `:empty b` over the same 253 ms (11.1 s). After the
+  fourth review's fixes, the review's own emails through the page: `:empty br` (781 KB) 66 ms (9.6 s before),
+  `div:first-of-type br` (543 KB) 81 ms (12.4 s), `div:only-child br` 85 ms (12.8 s), `:nth-of-type(2)` over 40,000
+  tags of different names 55 ms (6.1 s), 1,000 `[title*="…" i]` 15 ms (11.6 s), and 5 rules of `:not(:only-of-type)`
+  23 ms (3.3 s); on the real page, its three 63, 93 and 30 ms (2.0, 7.0 and 3.1 s). Its nested `dir="auto"` took
+  1.8 s (3.8 s), nearly all Chromium's parse. Elements with directions of every kind, `dir="auto"` and `<bdi>` among
+  them, nested or not, each get in the page's copy the direction the parse gives them.
+- **A sixth review**, of the fifth review's fixes and the count, by another agent that hadn't built them, ran the
+  count against Chromium and got past it four ways, each an email the host passed whose parse held Chromium:
+  - tags the count didn't know were slow: 59,000 `<video>` (864 KB) took Chromium's parse 29.5 s, 59,000 `<audio>`
+    4.7 s, and 50,000 `<base>` 9.7 s;
+  - what a `<noscript>` holds, which the count read as text and Chromium, with scripts off, reads as tags: emails the
+    count stopped took Chromium as long inside one (3.0, 10.5, 1.8 and 31.3 s);
+  - what a `<select>` holds, which Chromium 159 reads as tags and parse5 7.3.0 leaves out: 10.6 and 30.3 s;
+  - `dir="auto"` around more than 510 nested elements, deeper than Chromium's parser nests: 2.7 s at 97 KB.
+
+  It found the count's worker holding threads back too: three emails that each ran to the 2 s deadline held a
+  thread's first open 6 s, five held it 10 s and the next thread's behind them, and a stop left the counts asked for
+  before it running. 7 of 20 ways of breaking the count went uncaught. And the pictures the host read by the
+  tokenizer's steps still differed from the page's: it took those in parts the page leaves out (a `select`, an
+  `object`, a `video`, a `canvas`…), and missed those after an SVG part's `style`, `title`, `textarea`, `template`
+  or `plaintext` left open. So the page now parses no email (*How it works*): the host makes its tree with parse5,
+  and the page builds from it and the host reads its pictures from it; a read goes through its emails for 5 s at
+  most (2 s since Sean's rule for the seventh review), outside the mailbox's queue, a stale read makes no more trees,
+  and Email stopping ends those asked for before it. Each is tested.
+- **The tree, against the page's own parse**: 45 ordinary emails were built in Chromium from the host's tree, and by
+  the page as it was before from Chromium's own parse, each written out element by element: the fifth review's 29
+  public templates, 8 forwards of four of them in a `dir="auto"`, a report of 12,000 rows, two newsletters 10 and 20
+  times over, and five like Outlook's, Gmail's and Apple Mail's. Each had the same elements, attributes, styles and
+  words, its texts' pieces put together again, and the same pictures; none had an end or a `<wbr>`. A report of
+  20,000 rows (60,000 cells) has no tree and shows as text. The first run found one difference: an old email in
+  quirks mode, whose class rules Chromium matches in any case, lost a colour; its matching document is now in quirks
+  mode too.
+- **Chromium's layout, hunted**: with the tree, the page's own time is in step with an email's size, and the hunt
+  moved to Chromium's style, layout and paint of what it builds, where each slow path of *How it works* was found,
+  with the times there. At each limit's edge, the slowest email found took the page 0.26 s; past it, the page showed
+  the email's text within 0.16 s; and the text view's slowest, 250,000 "aא" on one line, 0.75 s.
+- **The pieces and the stretches' ends, in Chromium**: 88 emails and texts of words in one or more scripts, in boxes
+  from 1 px wide to the tab's width, took the page 0.9 s at most, in step with their size: 900,000 letters 1 px wide,
+  broken anywhere, 0.91 s; 200,000 "a中" 1 px wide 0.87 s; and 150,000 Korean words 1 px wide 0.73 s (2.3 s before
+  the ends). That is with the seams, the joints and the `<wbr>`s, as are these:
+  - long words with no space, of ten scripts and marks, 100 KB and 900 KB of each, in a paragraph, as an email's
+    text and in a box 1 px wide: 300,000 Myanmar letters took the page 0.57 s in a paragraph and as text (40 s before
+    the `<wbr>`s), 300,000 Thai letters 0.09 s (13.4 s), and 150,000 Thai letters with a vowel sign each 0.09 s
+    (4.6 s). In a box 1 px wide, 34,000 Myanmar letters took 2.5 s (36.7 s), as many Thai letters 0.33 s (10.4 s),
+    and 300,000 Myanmar letters 23 s (over 60 s; *Known limits*); the rest, 0.35 s at most;
+  - letters of the scripts that join beside a stop, a comma, a digit, a Latin letter, an emoji or a mark, 150,000
+    and 300,000 of each pair, in a paragraph, 1 px wide and as text: 1.5 s at most, for 300,000 "م😀", which took
+    45 s for 150,000 while nothing ended a stretch next to an emoji. Arabic letters with digits or Latin letters show
+    as text, past the right-to-left limit;
+  - where an end or a `<wbr>` changes what's drawn: a line of each of 18 scripts and kinds of text, in five font
+    settings (two fonts on that machine), with one at each seam and then at each joint, against none. At seams, Han
+    drew the same in each, and Thai, Myanmar, Khmer, Lao, Hindi and Korean the same or within 0.03 px; Latin, Greek
+    and Cyrillic letters moved by their kerning, 6 to 22 px in all over 39 to 69 seams, Hebrew 2 px over 37 and
+    Japanese 1 px over 19. At joints, a Chinese stop's space moved 16 px, a Japanese one's 22 px, a Tamil letter
+    after its virama 6 to 7 px, an Arabic lam and alef 2 px, and digits 1 px over 20;
+  - the earlier rounds' 131 attacks took the page 0.75 s at most, the text view's 250,000 "aא" on one line.
+- **Sean's rule for the seventh review**, 2026-12-15: "Stopping rule for the seventh review: a time limit of 2 s, the
+  same as the per-email limit. An email that holds the tab or the extension for under 2 s goes in Known limits, not a
+  finding. Only something over 2 s counts as a finding." Before the review, the page was held to it in Chromium 159
+  (Playwright's headless shell), with the box's stylesheet as it ships, and each email made to be at its limits by
+  the page's own count (a load of 0.99), the page's time being its build, Chromium's layout and the next frame:
+  - each slow script, in words of 50 to 2,000 and in one run, in a box 1 px wide (46 emails): 1.24 s at most, for
+    Arabic in the Nastaliq font in words of 200; Myanmar 0.85 to 0.87 s, Syriac 0.57 s, Thai 0.5 s, Chinese 0.35 s;
+  - several paths at once, each email at a load of 0.99 (24 emails): 1.24 s at most, Arabic in the Nastaliq font in
+    64 nested spans with a border; 59,999 list items, as many as the host's tree may hold, 0.71 s;
+  - Latin letters that kern ("AV" in two fonts, "11", "Yo" in Noto Serif), at the Latin limit: 0.84 to 1.11 s;
+  - words with a format character between each two letters, at their limit (12 kinds): 0.92 s at most;
+  - texts in a tab 220 px wide, each cut at its 1.2 s (23): 1.25 s at most, for Tamil letters with a vowel sign in
+    one run; and texts of many links (8), 240,000 links of a word each among them: 1.02 s at most;
+  - reads, at 220 and 1,280 px (13 threads): 1.56 s at most, a Tamil text cut and another cut at what was left; six
+    Nastaliq emails of a load of 0.2 each 1.3 s; the 29 public templates 0.15 s; 300 newsletters, the newest 100 with
+    HTML, 0.31 s.
+
+  Each of these was over 2 s, found by those checks, and is fixed with a test that failed first:
+  - the box's stylesheet, linked in it, came after Chromium's first layout of the box, which it then laid all out
+    again: Arabic in the Nastaliq font near its limits took 2.5 s. The page makes the stylesheet now (*How it works*);
+  - Latin letters that kern were counted at 2 µs each: 475,000 "AV", "11" or "Yo", at the Latin limit then, took 4.5
+    to 6 s. They're counted up to 14 µs now;
+  - a word with a format character between each two letters, in which the page can put no `<wbr>`, wasn't counted
+    as growing with its square: 40,000 characters in a box 1 px wide took 1.5 s at a twelfth of the limit, and
+    400,000 characters of Chinese 13.5 s as text;
+  - links in an email's text weren't counted: 240,000 took 2.2 s;
+  - and, earlier in the round: an email near several limits at once added their times (now its load); a long word of
+    Myanmar letters in a box 1 px wide took 7.7 s, and 23 s for 300,000 (the `words` path); a long text took as long
+    as text (its cut); and a thread of several emails, each near its limits, added theirs (a read's budget).
+
+  Found by my own checks, under 2 s, and fixed with a test that failed first: a box built for a read but past its
+  budget was watched and asked for its pictures; a read with a sliver left showed an email as its "rest" line alone,
+  with none of its words, a space or a link's own cost included; and that line had no style of its own.
+- **Each check broken in turn, this round**, the part's tests run against each:
+  - the tree, its worker and the page's building from it: 93 of 103 ways caught by a test, and 3 more once tests
+    were written for them. The 7 left: two that change nothing (only a style's first text taken, as parse5 makes a
+    style's words one text; an element of another namespace kept, when its `svg` or `math` goes with all it holds);
+    four in the worker that only a crash or a race reaches (no heap limit, a stopped worker's answer taken, and an
+    error or an exit not an end, each of which ends it when the other doesn't); and one in code since replaced;
+  - the seams and joints: 28 of 38, and the 10 left once tests were written for them;
+  - the 2 s rule's checks (the load and its reason, what words, elements, kerned letters and a word the page can't
+    break cost, a read's budget and order, the text's cut, its links, an email with none of its words to show, a box
+    shown, the stylesheet the page makes, the host's text of it and a read's 2 s): 28 of 31 once a test was written
+    for the boxes before one past a read. The 3 left change nothing: an email left out and the loop going on to
+    older ones, which a read with nothing left leaves out too; and the stylesheet's text with its `&` or `<` not
+    escaped, which the stylesheet as it ships has none of.
+- **A seventh review**, of the branch against Sean's 2 s rule, by an agent that hadn't built it, ran the host, its
+  worker and the page in Chromium 159 (Playwright's headless shell), with VS Code's work for a post replayed on Node.
+  It found two important things and three minor ones. Each is fixed here with a test that failed first, and timed
+  again after the fix with the review's own scripts:
+  - **The page's build of an email wasn't counted to the read.** A box with nothing to show, or past its limits, was
+    built in full and then shown as text, its build free: twelve nightly reports of 12,000 rows took the tab 2.2 to
+    2.3 s at the thread's open, fifteen 2.7 to 3.0 s, eight emails of 47,000 empty paragraphs 2.5 s, again at each
+    read, as an email with nothing to show was built each time, and seven emails of 448,000 attributes, shown, 2.9 s.
+    Each build is timed now (*How it works*): those take 1.6 to 1.8 s, 1.7 s and 1.3 to 1.4 s, and the next read 1.0
+    to 1.5 s.
+  - **Reads waited for each other's trees in the one worker**, each with 2 s from when the worker began it, and a
+    read gone stale went on making its tree. Two tabs read by one check, each with an email that holds parse5 to the
+    deadline, showed at 2.0 and 4.0 s, and three at 2, 4 and 6 s; a tab whose open a check's refresh overtook, at
+    4.0 s; and a thread opened while the tab it closed had a slow tree made, 3.7 s after its open, or 1.7 s when its
+    own emails were ordinary. Now each shows at 2.0 s, and the ordinary thread in 30 ms.
+  - Every post carried every tree: a thread of 100 emails whose trees came to 382 MB held the host's thread 1.75 s
+    for VS Code's JSON, the window 1.28 s and the tab 1.01 s; and one of twenty whose trees were of control
+    characters passed V8's longest string, so the tab never had the thread, and nothing was logged. A post carries
+    64 MiB of trees at most now: that thread's post holds the host's thread 0.27 s and the tab 0.27 s, and the
+    twenty's goes, 53 MB in 0.21 s. A post that fails is logged.
+  - Style blocks for print, for a width or of another type were applied: one for print hid an email's header, and
+    one for screens under 100 px its words. They're left out now, and the four cases show as Chromium shows them.
+  - A comment in `media/thread.js` gave a letter's costs from before they were raised.
+  - And, recommended: the tree's walk spread an element's children into a call, whose arguments 140,000 comments in
+    a paragraph passed the stack with on the host's thread. It goes through them one by one now.
+
+  Under 2 s, and in *Known limits*: a read of long emails up to about 1.8 s in the threads it tried (the re-review,
+  below, found longer ones), a thread with a slow email at its 2.0 s deadline, a long line of Myanmar letters 1.0 s,
+  and a post of 64 MiB of trees. Its strengths, timed again: nothing loads before Show pictures and no style leaves
+  its box; an ordinary email shows in 17 ms; the host's thread is held 23 ms at most while trees arrive; and the
+  build's clock costs it 3 to 8% (47,000 styled paragraphs 326 and 328 ms, were 307 to 329; 59,990 plain ones 102
+  and 108, were 92 to 100). Each fix was then taken out in turn, the
+  part's tests run against each: 48 of 52 ways caught by a test. The 4 left change nothing seen: a build stopped
+  sooner, and one that took what was left of the read, each not left out by its own check, as the other check
+  catches it (a build stopped sooner has taken what was left); an old box not let go when its email's new HTML isn't
+  built, which holds memory till the next build; and a tree whose wait took all its time made anyway, as its timer,
+  of no time, ends it at once as late.
+- **A re-review of the seventh review's fixes**, by an agent that hadn't built them, with the same harness and Sean's
+  2 s rule, found each of its findings fixed, and three things more. Each is fixed here with a test that failed
+  first, and timed again with the re-review's scripts:
+  - **The tab's copy of a post wasn't counted**, and it grows with the arrays and strings in a post more than with
+    its characters, so the 64 MiB cap let about 70 nightly reports' trees through, and each read posted them again.
+    Fifteen reports held the tab 1.6 s at the first read, 30 2.1 s, 46 2.6 s and 60 3.0 s, and 38 emails of 47,000
+    empty paragraphs 2.7 s; those posts held the host's thread up to 0.98 s and the window's 1.6 s. Each tree goes
+    once now, and a post's trees are counted as the tab's copy takes them (*My calls*): at the post that first
+    carries them, those threads take the tab 1.30 to 1.44 s at 1,280 px and 1.46 to 1.49 s at 220 (60 reports 1.48
+    and 1.53 s with the frame's second copy), and the empty paragraphs 1.64 s (1.68 s); at later posts 0.8 to 1.4 s,
+    and 0.29 s. Their first post holds the host's thread 0.1 to 0.24 s, and the window's 0.15 to 0.2 s.
+  - **An email whose build was stopped as the read's time ran out was given the same time at each read**, as the
+    boxes built before it cost no building, so it was stopped each time and left out with the emails before it: a
+    thread of three showed one at every read. One that can't have a quarter more time, or the whole 1.2 s, shows as
+    text now, and that thread shows all three from its second read on.
+  - **A style block in MathML was applied**, which Chromium doesn't do. Only HTML's and SVG's are now, and the six
+    cases tried in Chromium match it.
+
+  The seventh review's scripts, run again, found nothing slower: its threads of nine to fifteen nightly reports show
+  9 or 10 emails in 1.39 to 1.47 s (were 8, in 1.53 to 1.71 s), eight of empty paragraphs take 1.64 s (were 1.71),
+  seven of 448,000 attributes 1.22 s (were 1.38), and the rest as before. Each new fix was then taken out in turn,
+  the part's tests run against each: 34 of 36 ways caught by a test. The 2 left only keep a tree in memory longer:
+  one whose email's text shows for good, and one whose box is built. Not findings: a media attribute with a comment
+  in it drops its block, where Chromium applies it (the safe way, and rare); and an email slow on its own, asked for
+  while another tree was in the worker, is made again at each read (*Known limits*).
+- **A second re-review**, of those fixes, by another agent that hadn't built them, found the three fixed, and the
+  sending once right in each case it could build with the real host and page wired as VS Code wires them: the page
+  loaded again, with a post made before its 'ready'; junk and back; the copy's cap moving; a read overtaken. It found
+  one thread over 2 s, which those fixes hadn't caused, fixed here with a test that failed first:
+  - **A read that took its whole time, then a costly selector at its end, with the post's copy near its cap.** The
+    clock was read before each selector, but a selector, once begun, ran to its end: a build given the read's last
+    50 ms began the 0.41 s one, and the two known limits, the read's and the selector's, added up, to 2.01 to 2.07 s
+    with the frame's copy (1.97 to 2.01 s before those fixes). Looking for a costlier selector found the list of
+    one-letter names (*Styles*), 0.72 s, which at a read's end took the tab 2.22 to 2.29 s (2.25 to 2.33 s). A
+    selector is begun now only when its cost, at 2 ms a million (2.5 since the third re-review), would end within
+    its build's time: the review's
+    thread takes 1.55 to 1.60 s (1.59 to 1.64 s), at 1,280 and 220 px, and the one with the 0.72 s selector 1.53 to
+    1.56 s (1.57 to 1.60 s). The seventh review's emails with style rules show as before, in 13 to 184 ms.
+
+  Its other points, now in this note: figures that the logs didn't bear out (later reads, 60 reports at 220 px, the
+  host's thread for a later post, the reads after the first of 46 reports); the trees the page keeps (*Known
+  limits*); and an email whose HTML changes under its id, which is sent again, as the host did, but which no test
+  held: one does now. Of its 11 ways of breaking the fixes, 9 were caught, that one wasn't, and one broke the read.
+  Not a finding: a post that failed while the host had made another would leave that one's emails as text till the
+  next post, but nothing makes two posts for one tab in one turn.
+- **A third re-review**, of those fixes, by another agent that hadn't built them, timed them in Chromium 159 with the
+  real host and page: the second re-review's threads took 1.53 to 1.57 s (1.57 to 1.61 s with the frame's copy). It
+  found one email over 2 s, there on 7c8ad9c3 too, and one minor point, both fixed here with tests that failed first:
+  - **A selector of `:nth-child()` checks on elements that each came after 32 others.** Chromium finds an element's
+    place by walking its siblings, and keeps a parent's places only once a walk passes 32, so each check walked 32,
+    which the count left out: such selectors took 3.4 to 5.1 ms a million. An email of 18,600 empty elements 50 divs
+    deep, 142 KB, counted 497 million and held the tab 2.55 s (a list of such checks 2.18 s), and threads with it 2.86
+    to 2.96 s, and 2.5 s again at the next read, as its build, stopped once it had run past its time, was tried
+    again. The count takes in those walks now (*Styles*), and a build that ran 1.2 s, whatever it was given, isn't
+    tried again. Those threads take 0.10 to 0.60 s, at 1,280 and 220 px: the email's build passes over the costly
+    rule and runs to its end, and as the email has nothing to show, its text shows.
+  - **The look-ahead came before the 300 ms clock**, so a selector after 300 ms of matching, which the clock would
+    have passed over, stopped the build instead: an email of an `:nth-child()` rule and a list of 229 names showed
+    as text, where 7c8ad9c3 built it as HTML. The clock comes first again, and a test holds the order.
+
+  Its other points, now in this note: the 245 names' figures (a 13.5 KB email, 1.65 ms a million; the 1.86 was
+  another shape's), the most a unit took (a short `:is()` list, so the page reckons 2.5), the heap the trees held,
+  and the second re-review's 1.93 to 1.97 s, which left out the frame's copy. Its four ways of breaking the code
+  found the order untested; I broke these fixes ten ways, and the tests caught all ten. Timed again after them: the
+  second re-review's threads 1.53 to 1.62 s (1.57 to 1.66 s), the email of 229 names 0.92 s as HTML (its
+  `:nth-child()` rule now past the budget, so it no longer turns on the order), the short `:is()` list's 0.06 s as
+  text, and the seventh review's emails with style rules as before.
+- **A fourth re-review**, of those fixes, by another agent that hadn't built them, found the three addressed and
+  nothing over 2 s: the second re-review's threads 1.38 to 1.63 s (1.41 to 1.67 s), at 1,280 and 220 px; the third's
+  0.10 to 0.61 s; the most a unit took 2.36 ms a million, 6% under the page's rate. It showed the order in Chromium
+  with an email of ten short lists, which take matching past 300 ms, then the 245 names: as HTML in 8 of 8 runs, and
+  as text in 4 of 8 with the two lines swapped. Its two minor points are fixed here. A test now holds an
+  `:nth-child()` in a list (`:where()` of 35 of them), whose walks, left out, a change every test let through, held
+  the tab 2.05 to 2.38 s. And figures of mine it corrected: the costliest selector begun (a short `:is()` list,
+  0.97 s, *Styles*), the most a unit took (2.36, not 2.23), the third re-review's email of empty elements, which
+  shows its text, and where Chromium keeps a parent's places (once a walk passes 32, not past 32 children).
+- **A fifth re-review**, of those fixes, by another agent, found both addressed (the new case fails when a check in a
+  list isn't counted, and each figure matches its log), and two more passages of mine wrong, fixed here: the email
+  of the costliest selector begun doesn't always show as text at a read with newer emails, as this note said, but is
+  often left to the next (*Known limits*); and the list of 100 names' 0.41 s had moved beside a figure of another
+  shape (*Styles*).
+- **Node's own fetch** gives a redirect back to `fetchWebPicture` with its address, as its checks need.
+
+**Still to check, live:** the Teams email of *Why*, an ordinary email with a signature, a newsletter with Show
+pictures, and a junk email as text, in VS Code against his mailbox.

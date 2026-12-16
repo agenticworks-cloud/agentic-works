@@ -154,7 +154,7 @@ function activate(context, deps = {}) {
   const badgeView = vscode.window.createTreeView('pigeon.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
   const sidebar = new EmailSidebar(context.extensionUri, { faces, photosDir, handlers });
   subs.push(
-    vscode.window.registerWebviewViewProvider('pigeon.list', sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.window.registerWebviewViewProvider('pigeon.list', toldSideBar(context, 'pigeon.list', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
     sidebar,
     badgeView,
   );
@@ -623,5 +623,8 @@ function deactivate() { if (current) current.dispose(); current = null; }
 // Asked by a host that switches Email off while the window stays open, just before it does: Email never says no, and
 // the stop then closes its tabs, keeping them to open again.
 async function confirmStop() { if (current) current.switchOff(); return true; }
+
+// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, deactivate, confirmStop };

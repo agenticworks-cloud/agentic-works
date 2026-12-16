@@ -755,7 +755,7 @@ function activate(context, deps = {}) {
   // other parts' sign-in (note 117); a context without services (Teams' own tests) offers nothing
   if (context.services) context.subscriptions.push(context.services.offer('microsoftSignIn', signInService));
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('chirp.sidebar', sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.window.registerWebviewViewProvider('chirp.sidebar', toldSideBar(context, 'chirp.sidebar', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conversations.onFocus(); } }),
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel, state) => conversations.restore(panel, state) }),
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -940,5 +940,8 @@ async function confirmStop() {
   if (current) current.switchOff();
   return true;
 }
+
+// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, deactivate, confirmStop, CHAT_LIST_MS };

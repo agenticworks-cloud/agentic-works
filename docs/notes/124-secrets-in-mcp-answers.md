@@ -214,6 +214,10 @@ at run time: a window holds that server's filter, running, for the agent's sessi
 Claude Code, and the config files don't name the server unfiltered *(build ruling; the agent's own Claude Code since
 Ruling 41's fix)* ([Settled for the build](#settled)).
 
+*Gone with [note 126](126-one-way-to-hide-mcp-answers.md) (2026-12-15), with the proof: with the check on, an MCP
+server's answer is hidden as the filter hides one, ids kept, so an answer the filter hid passes the check unchanged,
+and nothing is left to the filter.*
+
 **The placeholder** is note 123's: `[secret hidden: <rule>, handle <h>]`, or `[secret hidden: <rule>]` when no window
 holds the value ([The window's part](#window)). Every other whole occurrence of a hidden value in the answer is hidden
 too, as in a copy, and so is a value the window holds already (from a copy, or an earlier answer), wherever it stands
@@ -252,6 +256,13 @@ them with the rules, the user's exceptions and its handles, looks for the values
 under that holder, and sends back the texts hidden and the notice. So one place applies the rules, the exceptions and
 the handles, for the copies and the answers alike; the filter sends text, gets text back, and has no key. It is the
 only request that adds values to a window; `any`, `holds`, `look` and `value` stay as they are.
+
+*Gone with [note 126](126-one-way-to-hide-mcp-answers.md) (2026-12-15), with the proof: the four members the next two
+paragraphs add to a `hide` (`name`, `session`, `parent`, `tab`) and the `filteredFor` request. A `hide` names the texts,
+their fields, the holder, where they came from and, from a terminal's hook program, the look's finds; any other member
+isn't read, and the window answers `filteredFor` `{}`, as any request it doesn't know. It holds under
+`process:<pid>:<start>`, a terminal's Claude Code's as a filter's, and reads that process at the key's first `hide`
+only, so a gone holder's values wait for the sweep (How long, below). The two paragraphs are kept as they were built.*
 
 Built, a `hide` carries two members more *(build ruling)*: `name`, the server's name as the filter was given it
 (`--name`), and `session`, the Claude Code session that started the filter (`CLAUDE_CODE_SESSION_ID`, which Claude
@@ -341,6 +352,10 @@ in):
    [the session ends: the filter exits, and the window drops its values within the minute]
 ```
 
+*Since [note 126](126-one-way-to-hide-mcp-answers.md), the `hide` carries no `name`, `session`, `parent` or `tab`, and
+the check, when on, asks no window about the filter: it hides the answer as the filter did, which takes nothing from
+it.*
+
 **An answer it can't check** (the failure that matters most: an answer must never pass unhidden):
 
 ```
@@ -394,7 +409,9 @@ Sean's:
 - A flag on a server in the company file puts the filter in front of it; Connect your tools writes the filtered
   entry (2026-12-14, taking my recommendation, after the builder check: [In front of the server](#front)).
 - With the check on, it leaves a filtered server's answers to the filter, so the ids the filter keeps stay kept
-  (2026-12-14, taking my recommendation, after the builder check: [What an answer hides](#hides)).
+  (2026-12-14, taking my recommendation, after the builder check: [What an answer hides](#hides)). *Gone with
+  [note 126](126-one-way-to-hide-mcp-answers.md): the check hides an MCP answer as the filter does, ids kept, and
+  leaves none to it.*
 
 Mine, marked *(my call)* above:
 
@@ -421,7 +438,8 @@ Settled for the build ([below](#settled)):
 - bounds on what a filter holds and on a `hide` request;
 - the company file's flag: its name, how Connect your tools makes the filtered entry and finds the shim, and how the
   uninstall puts the server's own back;
-- how the check knows a server is filtered, in a tab and in the terminal program;
+- how the check knows a server is filtered, in a tab and in the terminal program *(gone with
+  [note 126](126-one-way-to-hide-mcp-answers.md))*;
 - the wording of the notice, the error result, the ask and `aw-secret`'s line; the items skill's sentence;
 - the tests. At least: a stand-in server sending a key pair, through the filter, with a window and without one, and
   with a window that answers `{}`; an id field kept; an answer the hiding fails on, withheld; a call writing a
@@ -483,23 +501,27 @@ marked *(build ruling)*:
   request names it (a `hide`, its own holder; a `filteredFor` request, the holders it matches) and at a sweep every
   60 s, which reads all the holders' starts at once, one `ps` on macOS *(build ruling)*. Where a value was:
   `<server>'s <tool>` (the prompt's name, or the resource's URI) and the time it was hidden, `HH:MM`. The held values
-  looked for in an answer are those the look finds: 12 characters or more, or 8 with a letter and a digit.
+  looked for in an answer are those the look finds: 12 characters or more, or 8 with a letter and a digit. *Since
+  [note 126](126-one-way-to-hide-mcp-answers.md), it keeps nothing of a filter but its values, knows a holder by the
+  key `process:<pid>:<start>`, and reads it at that key's first `hide` only; the sweep drops a gone one.*
 - **5 s** is the time for all the windows together. A request a window never answers is given up then, whatever it
   does, so an answer never waits longer for the windows *(build ruling: the answers after it would wait too)*.
 - **Ending:** when the client closes stdin, the server has 5 s to exit, then gets SIGTERM. SIGTERM, SIGINT and SIGHUP
   are passed to it, and the filter exits with its code (128 + the signal's number for a signal). The server's
   environment is the filter's but for `ELECTRON_RUN_AS_NODE` and `AW_SECRET_SOCKET_DIR`, which the shim sets.
-- **The check** leaves a server's answers to the filter only on proof at run time *(build ruling: Claude Code keeps
-  the servers it loaded when a session started, and a reconnect reuses them, so the config files as they are now
-  can't say what a running session runs)*. With the hook's `session_id`, it asks every window at once, within 1.5 s,
-  whether it holds a live filter that hid under the server's name for that session, started by the Claude Code that
-  asks (the `filteredFor` request, [The window's part](#window)); only a window's true counts. The proof is that Claude
-  Code's *(build ruling, approved by Sean: Ruling 41's fix)*: the terminal program asks with its own parent, its
-  Claude Code, and a tab with the id it gave its Claude Code and its window's process id. Only what a tool returns is
-  left to the filter: what a call sends is checked as before (note 112's Sends). With no window, no session id,
-  another session (one started before the entry moved, or after a `/clear`), another Claude Code, or no `hide` yet
-  from this session's filter, the check runs. A session resumed in another process keeps its id, but that process's
-  filter proves nothing for the first one, whose answers the check still checks.
+- **The check** *(gone with [note 126](126-one-way-to-hide-mcp-answers.md), all of this bullet: with the check on, an
+  MCP answer is hidden as the filter hides one, and none is left to the filter)* leaves a server's answers to the filter
+  only on proof at run time *(build ruling: Claude Code keeps the servers it loaded when a session started, and a
+  reconnect reuses them, so the config files as they are now can't say what a running session runs)*. With the hook's
+  `session_id`, it asks every window at once, within 1.5 s, whether it holds a live filter that hid under the server's
+  name for that session, started by the Claude Code that asks (the `filteredFor` request, [The window's part](#window));
+  only a window's true counts. The proof is that Claude Code's *(build ruling, approved by Sean: Ruling 41's fix)*: the
+  terminal program asks with its own parent, its Claude Code, and a tab with the id it gave its Claude Code and its
+  window's process id. Only what a tool returns is left to the filter: what a call sends is checked as before (note
+  112's Sends). With no window, no session id, another session (one started before the entry moved, or after a
+  `/clear`), another Claude Code, or no `hide` yet from this session's filter, the check runs. A session resumed in
+  another process keeps its id, but that process's filter proves nothing for the first one, whose answers the check
+  still checks.
   - The config files can only say no *(build ruling)*: an entry of the server's name that isn't the filter's, in any
     of them, makes the answer no, as do none of the filter's and a filter entry whose `--name` isn't its key.
     Names compare as Claude Code's tool prefix makes them. The files are Claude Code's config (`.claude.json` in
@@ -521,11 +543,11 @@ marked *(build ruling)*:
     no)*.
 - **`AW_SECRET_WINDOW`** is set in a tab's Claude Code and Codex, and in terminals through VS Code's environment
   variable collection, not kept across restarts.
-- **`AW_SECRET_TAB`** is set in a Claude tab's Claude Code only, whether the check is on or not: an id of 32
-  lowercase hex characters, new for each Claude Code the tab starts (`ClaudeAgent`'s `secretTab`), never one from the
-  window's own environment. Claude Code passes it on to the filter with the rest of its environment; the filter reads
-  it there and sends it with each `hide`, and the tab's check asks with it *(build ruling, approved by Sean: Ruling
-  41's fix)*.
+- **`AW_SECRET_TAB`** *(gone with [note 126](126-one-way-to-hide-mcp-answers.md), with the proof)* is set in a Claude
+  tab's Claude Code only, whether the check is on or not: an id of 32 lowercase hex characters, new for each Claude Code
+  the tab starts (`ClaudeAgent`'s `secretTab`), never one from the window's own environment. Claude Code passes it on to
+  the filter with the rest of its environment; the filter reads it there and sends it with each `hide`, and the tab's
+  check asks with it *(build ruling, approved by Sean: Ruling 41's fix)*.
 - **The refusal's words** are note 112's for a send (`placeholderSendDeny`): every call the filter refuses is a change.
 - **The explorer** shows a filtered server's own command, then "(its answers' secrets hidden by Agentic Works)".
 - **`aw-secret`'s line:** "aw-secret: no window holds <h>; open the chat (or email, ticket, page, PR) in VS Code, or
@@ -540,6 +562,17 @@ then the final review's fixes, `803dde50` to `2ea05899`, and their docs: the pro
 under it, resources lists and member names read, an answer that can't be made into JSON withheld, the window's
 sweep, and a flagged row's reason with the Agents part off. The calls made while building that change the design are
 in the sections above, each marked *(build ruling)*; what they cost a user is in [Known limits](#limits).
+
+*Gone with [note 126](126-one-way-to-hide-mcp-answers.md) (2026-12-15), with the proof: of the bullets below, the
+filter's parent and a tab's id, and the server's name and the session each `hide` sent (`aw-mcp-filter.js`,
+`windowHider`); the window's keeping of them, and `filteredFor`; `AW_SECRET_TAB`; and all that The check lists but
+`placeholderRefusal` and a tab's config, which loses `filtered`: `filterRunning` and `askerOf`, `filteredServer` and
+`managedFolder`, `leftToFilter` and `filterServerOf`, the terminal program's folders and proof (`filteringFor`,
+`filesAllow`), a tab's proof (`secretTab`), and `mcpFiltered.js` copied with the program. The filter reads its own
+process only, and the window hides with note 126's one hide, for the filter, a terminal's hook program and a tab. The
+Agents part's README and note 112 say the check hides an MCP answer as the filter does, and the end-to-end leg with the
+check on, which no longer gives the program a home or a managed settings folder, gives the agent the filter's answer as
+it came, in any session and from any Claude Code. The bullets are kept as they were built.*
 
 - **The filter.** `parts/agents/bin/aw-mcp-filter.js` is the program: its arguments, the server it starts and that
   server's environment, the signals passed on, and the end; its own process and its parent, read once, and a tab's
@@ -623,8 +656,9 @@ Expected from the design:
   them at once, and the sweep every minute drops the rest *(build ruling)*.
 - **A window that closes or reloads drops what it held for a filter:** the handles the agent was given stop working
   until it reads the item again, which gives the same handles back. The filter's next answer goes to another window.
-- **With the check on, other servers' ids are hidden by it,** as today: only the answers of a server whose filter is
-  proven to run for the session, started by the agent's own Claude Code, are left to the filter.
+- **With the check on, other servers' ids are hidden by it** *(gone with [note 126](126-one-way-to-hide-mcp-answers.md):
+  with the check on, other servers' answers keep their ids too)*, as today: only the answers of a server whose filter
+  is proven to run for the session, started by the agent's own Claude Code, are left to the filter.
 - **Between an update and a window's next start,** the filter's shim may name a VS Code or an Agentic Works that is
   gone. The server then fails to start, and Claude Code says so: it fails closed.
 - **A program of the user's can hold values of its own in a window** through `hide`. It gains nothing it didn't have;
@@ -643,9 +677,10 @@ Found while building:
 - **A message nested thousands of levels deep** can't be checked. An answer so deep is withheld *(build ruling)*. A
   client's call so deep is dropped, and so is a server's batch that has to be written anew around an element so deep:
   a call whose request or answer is dropped so gets no answer until the client's own timeout.
-- **A session cookie can pass as an id.** The filter keeps a random-looking value after a name it takes for an id's,
-  as in `JSESSIONID=`, `PHPSESSID=` or `sessionId:`, or under a field so named, even when the same answer holds a
-  named find.
+- **A session cookie can pass as an id** *(narrowed by [note 126](126-one-way-to-hide-mcp-answers.md): a name holding
+  `session`, `sessid` or `cookie` is no id's, so those below are hidden now; a cookie under another name still passes)*.
+  The filter keeps a random-looking value after a name it takes for an id's, as in `JSESSIONID=`, `PHPSESSID=` or
+  `sessionId:`, or under a field so named, even when the same answer holds a named find.
 - **A server that ignores SIGTERM is waited for.** Once the client closes the filter's input, the server has 5 s and
   then gets SIGTERM, and nothing stronger: one that goes on running keeps the filter running too. A signal the filter
   gets goes to the server the same way, and the filter ends only when the server does.
@@ -672,25 +707,26 @@ Found while building:
   own entry and puts the company's form back, at each window start and at the row's next check: with no flag, the
   server's own *(build ruling)*. The README says so: wrap by hand only a server no company file lists, and otherwise
   ask the company for the flag.
-- **The proof trusts a filter's `--name`.** The check can't read every place Claude Code takes a server from (managed
-  settings given by MDM or remote settings, `--mcp-config`, an agent's frontmatter, the servers a tab gives its
-  Claude Code through the SDK), and needs no file for them: a server given unfiltered there has no live filter in the
-  session, so the check runs *(build ruling)*. But a filter entry there whose `--name` isn't its key proves that other
-  name filtered for its session: if Claude Code also runs a server of that other name unfiltered from such a place,
-  the check leaves its answers to a filter that isn't in front of it. In a file the check reads, such an entry says
-  no.
-- **With the check on, a filtered server's answers are checked again where it can't be proven,** and its ids hidden
-  again; nothing leaks *(build ruling)*. With no window, or none answering within 1.5 s; with no session id; in a
-  session whose id changed after the filter started (a `/clear`, say); before the filter has sent a window anything
-  (an answer with nothing to hide, or one it hid by itself); where a file the check reads names the server
-  unfiltered, even one Claude Code wouldn't use (a project's above the folder, a `.mcp.json`, managed settings); with
-  a relative `CLAUDE_CONFIG_DIR`; and for a tool whose name could be split at a later `__`. Since Ruling 41's fix,
-  also in a Claude Code that isn't the filter's parent (the same session resumed in another process, say); where a
-  process stands between Claude Code and the filter, or between Claude Code and the hook program (a wrapper that
-  doesn't `exec` what it starts); and in a tab whose Claude Code isn't the window's own child (an
-  `agents.claude.executable` that is a script which doesn't `exec` its program). After an update, also through a
-  filter started before it (it gives no parent) until its session starts again, and through a window not reloaded
-  since then (it answers `{}`) until it reloads.
-- **On macOS, a terminal's proof costs up to six `ps`** *(build ruling)*. For a filter whose name, session and parent
-  match, the window reads the filter's process and then its parent, each with three `ps`, on the extension host; one
-  `ps` for both would do, and is left for later.
+- **The proof trusts a filter's `--name`** *(gone with [note 126](126-one-way-to-hide-mcp-answers.md), with the proof)*.
+  The check can't read every place Claude Code takes a server from (managed settings given by MDM or remote settings,
+  `--mcp-config`, an agent's frontmatter, the servers a tab gives its Claude Code through the SDK), and needs no file
+  for them: a server given unfiltered there has no live filter in the session, so the check runs *(build ruling)*. But a
+  filter entry there whose `--name` isn't its key proves that other name filtered for its session: if Claude Code also
+  runs a server of that other name unfiltered from such a place, the check leaves its answers to a filter that isn't in
+  front of it. In a file the check reads, such an entry says no.
+- **With the check on, a filtered server's answers are checked again where it can't be proven** *(gone with
+  [note 126](126-one-way-to-hide-mcp-answers.md): the check takes nothing from an answer the filter hid)*, and its ids
+  hidden again; nothing leaks *(build ruling)*. With no window, or none answering within 1.5 s; with no session id; in a
+  session whose id changed after the filter started (a `/clear`, say); before the filter has sent a window anything (an
+  answer with nothing to hide, or one it hid by itself); where a file the check reads names the server unfiltered, even
+  one Claude Code wouldn't use (a project's above the folder, a `.mcp.json`, managed settings); with a relative
+  `CLAUDE_CONFIG_DIR`; and for a tool whose name could be split at a later `__`. Since Ruling 41's fix, also in a Claude
+  Code that isn't the filter's parent (the same session resumed in another process, say); where a process stands between
+  Claude Code and the filter, or between Claude Code and the hook program (a wrapper that doesn't `exec` what it
+  starts); and in a tab whose Claude Code isn't the window's own child (an `agents.claude.executable` that is a script
+  which doesn't `exec` its program). After an update, also through a filter started before it (it gives no parent) until
+  its session starts again, and through a window not reloaded since then (it answers `{}`) until it reloads.
+- **On macOS, a terminal's proof costs up to six `ps`** *(build ruling; gone with
+  [note 126](126-one-way-to-hide-mcp-answers.md), with the proof)*. For a filter whose name, session and parent match,
+  the window reads the filter's process and then its parent, each with three `ps`, on the extension host; one `ps` for
+  both would do, and is left for later.

@@ -57,7 +57,6 @@ const Handoff = require('./handoff');
 const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for the list that takes Not a secret back (note 110)
 const { startSecretValues, askText: secretAskText } = require('./secretServer');   // the values the copies hid, and their ask (note 123)
-const { filteredServer } = require('./mcpFiltered');   // a server with aw-mcp-filter in front: its answers are the filter's (note 124)
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
@@ -537,6 +536,8 @@ function headlessSettingsArgs(settings) { return ['--settings', JSON.stringify(O
  * session resumed in a terminal keeps it. Undefined when it can't be told (no home folder): the tab then marks nothing.
  */
 function secretCheckDir() { try { return require('./secretHookInstall').paths().dir; } catch (_) { return undefined; } }
+/** The key a Claude tab's check holds what it hid in MCP answers under, in this window's secret values (note 126). */
+function claudeTabKey(id) { return 'claude-tab:' + id; }
 const PR_NONE_TTL_MS = 10 * 60000;   // findPrSession: a PR no session was found for is looked for again after this long
 const AT_LIST_MS = 30000;   // the @ list: a folder's files are listed again after this long
 // the machine's codebase search service (note 206): a window's file is written again, and the service looked for, this
@@ -1597,7 +1598,18 @@ class Session {
         ...launch,
         pluginSettings: claudeSettings(this.runPack, this.view.installedFor('claude', this.profile)),
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
-        toolCheck: { config: () => this.view.toolCheckConfig(this), dir: secretCheckDir() },   // the secret check on this tab's tools (note 112)
+        // the secret check on this tab's tools (note 112). An MCP answer is hidden by this window's one hide (note 126),
+        // which holds what it hid under this tab until it closes: none when the window has no such service (standalone,
+        // Windows), nor once the tab has closed, its key let go (a hook still awaiting the look then). Its exceptions are
+        // the user's, as the window's are
+        toolCheck: {
+          config: () => this.view.toolCheckConfig(this), dir: secretCheckDir(),
+          hide: (texts, o) => {
+            const service = secretValues && secretValues.service;
+            return !this.disposed && service && typeof service.hideAnswer === 'function' ? service.hideAnswer(claudeTabKey(this.id), texts, o) : null;
+          },
+          exceptions: () => { const { ignore, allowed } = this.view.secretConfig(); return { ignore, allowed }; },
+        },
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
@@ -2534,6 +2546,7 @@ class Session {
     if (this.agent) { this.agent.dispose(); this.agent = null; }
     for (const r of this.pending.values()) r({ decision: 'deny', message: 'session closed' });
     this.pending.clear();
+    if (secretValues) secretValues.service.release(claudeTabKey(this.id));   // what its check hid in MCP answers, let go (note 126)
   }
 
   toTab() {
@@ -6279,20 +6292,10 @@ class PerchView {
     }
     return ok;
   }
-  /**
-   * What the program that checks tool output needs for a tab: its folder's values, as the page's check has them, and
-   * whether the config files let a server's answers be aw-mcp-filter's (note 124; the tab's hooks also ask the windows
-   * for a live filter of the session), as the tab's own Claude Code reads its config: in the folder the tab works in,
-   * with the environment it runs with. That is this process's, with the tab's launch env over it, as ClaudeAgent reads
-   * CLAUDE_CONFIG_DIR: a profile's folder of its own may hold a server unfiltered that the window's config has
-   * filtered. With no process yet, this process's. The managed settings are the system's (PERCH_CLAUDE_MANAGED_DIR in
-   * the tests).
-   */
+  /** What the program that checks tool output needs for a tab: its folder's values, as the page's check has them. */
   toolCheckConfig(s) {
     const { enabled, ignore, commands, allowed } = this.secretConfig(this.sessionFolder(s));
-    const filtered = (server) => filteredServer(server, { cwd: s.workdir(), env: Object.assign({}, process.env, (s.agent && s.agent.opts && s.agent.opts.env) || {}),
-      managedDir: process.env.PERCH_CLAUDE_MANAGED_DIR || undefined });
-    return { enabled, ignore, commands, allowed, filtered };
+    return { enabled, ignore, commands, allowed };
   }
   /**
    * The ask (note 123): an agent's command asks for values the copies kept from the agent. A modal names each value and
@@ -7475,7 +7478,7 @@ function activate(context) {
   const tg = vscode.window.tabGroups;
   if (tg && tg.onDidChangeTabs) context.subscriptions.push(tg.onDidChangeTabs((e) => perch.tabsChanged(e)));
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('perch.main', perch, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.window.registerWebviewViewProvider('perch.main', toldSideBar(context, 'perch.main', perch), { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewPanelSerializer(PANEL_TYPE, perch),
     vscode.commands.registerCommand('perch.new', () => perch.pickNew()),
     vscode.commands.registerCommand('perch.newInSidebar', () => perch.pickNewInSidebar()),
@@ -7647,5 +7650,8 @@ function deactivate() {
   current = null; secretValues = null;
   lastFile = null; front = null; frontFile = null; frontLabel = null; shownFile = null;
 }
+
+// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, deactivate, confirmStop };

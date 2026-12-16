@@ -31,10 +31,17 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   links, with **More…**, read again as an open folder is while they show; there is one search at a time. The box's ✕,
   or Escape, closes the search and goes back to where you were, and so does picking a folder. Microsoft gives at most
   1,000 emails for one search.
-- **A thread's tab** shows its newest 300 messages as text, with no pictures or remote content (a picture that is a
-  link shows as a link named Picture); **Open in Outlook** shows the original. Messages in Deleted Items are marked
-  "Deleted", and those in Junk Email "Junk", with their links as text; the reply box never answers a deleted one.
-  **Ask**, in the footer and on each message, opens the thread's Claude chat. The reply box answers the newest email
+- **A thread's tab** shows its newest 300 messages, each as it's written, in a light box of its own: its tables,
+  colours and the pictures sent with it, with nothing in it that runs. Its pictures on the web load only when you
+  press its **Show pictures**, for that time only, since the sender may learn you opened it. Links show by their
+  words, and only https ones open. An email in Junk Email shows as text, with no pictures and its links as text, as
+  Outlook turns them off; so does one over a megabyte, one that would keep the tab too long to build or lay out as
+  written, an older one when the thread's HTML is too much to send the tab at once, or one past the thread's newest
+  100, where a picture that is a link shows as a link named Picture. A text
+  too long to lay out in time is cut, with a line saying the rest is in Outlook, and a thread whose newer emails take
+  a read's time leaves its older ones to Outlook. **Open in Outlook** shows the original. Messages in Deleted Items
+  are marked "Deleted", and those in Junk Email "Junk"; the reply box never answers a deleted one. **Ask**, in the
+  footer and on each message, opens the thread's Claude chat. The reply box answers the newest email
   from a person, Reply all or Reply: Ctrl+Enter (Cmd+Enter on a Mac) sends, and Enter is a new line. A send whose
   outcome is unknown is looked for on the thread before **Retry** sends it again.
 - **Email never changes your mailbox**, but by sending a reply: it marks nothing read, and moves or deletes nothing.

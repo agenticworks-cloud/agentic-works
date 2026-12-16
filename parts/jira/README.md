@@ -15,7 +15,8 @@ jay is not made by or affiliated with Atlassian.
   search box, a project picker and a period picker, then the tree. The
   badge counts what needs you (see "Needs you").
 - **Ticket tabs:** the path, title, fields, description and comments,
-  all editable in place. Nothing is sent to Jira until you act.
+  all editable in place, and the ticket's sub-tasks (an epic's child
+  issues) to open. Nothing is sent to Jira until you act.
 
 ## Install
 
@@ -48,7 +49,17 @@ jay works with Jira Cloud only. There are three ways to sign in:
 
 ## The sidebar
 
-- **Search:** typing filters the tree by key or title. After 3
+- **The tree** shows one level at a time, without indentation. The
+  epics come first; the › before a ticket with children goes down into
+  it, and a row above them shows the way back:
+  `All › 12 › 14 Build the widget` (or `Mine › …`). Click
+  All or Mine for the epics again, a key for that level, or the last
+  title to open that ticket. Clicking any row opens its ticket. The
+  sidebar stays where you left it across refreshes and reloads, or goes
+  to the nearest level still there.
+- **Search:** typing lists every ticket in the tree whose key or title
+  matches, wherever it is, each after its path (`12 › 14 ›`);
+  click the path to go there. After 3
   characters, jay also searches all of Jira and lists other matches
   under "Jira results". A full key, such as `DEMO-123`, offers "Open
   DEMO-123".
@@ -56,7 +67,9 @@ jay works with Jira Cloud only. There are three ways to sign in:
   you viewed most recently, in VS Code or in Jira in the browser (Jira's
   own history), with how long ago. On the Confluence side the same box
   lists pages. Up and Down move, Enter or a click opens the item as a
-  click in the tree does; typing, Esc or clicking away closes it. If
+  click in the tree does. Typing, Esc, the × beside "Recent", a click
+  or tap anywhere outside the box and the list, or leaving the sidebar
+  closes it; clicking the box opens it again. If
   Jira can't be read, it lists the tickets opened in VS Code, and says
   so (for pages, nothing: jay records no page views). The Confluence
   list has no times, because its search doesn't give when a page was

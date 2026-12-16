@@ -1,0 +1,128 @@
+'use strict';
+// The side bar's view at a start (docs/notes/101, 2026-12-15): which of Agentic Works' side bar views showed last, and
+// opening it again at a start, when VS Code opened the Explorer instead.
+const assert = require('node:assert');
+const { SideBarMemory, KEY, CONTAINERS } = require('../src/sideBar');
+
+function memento(init = {}) {
+  const m = new Map(Object.entries(init));
+  return { get: (k) => m.get(k), update: async (k, v) => { m.set(k, v); }, map: m };
+}
+function timers() {
+  const t = { list: [], set: (fn, ms) => { const h = { fn, ms, live: true }; t.list.push(h); return h; }, clear: (h) => { if (h) h.live = false; } };
+  t.run = () => { const due = t.list.filter((h) => h.live); t.list = []; for (const h of due) { h.live = false; h.fn(); } };
+  return t;
+}
+function make(o = {}) {
+  const state = o.state || memento(o.init);
+  const t = timers(); const ran = []; const logs = [];
+  const mem = new SideBarMemory({ state, setTimer: t.set, clearTimer: t.clear, log: (l) => logs.push(l),
+    run: async (id) => { ran.push(id); if (o.fail) throw new Error('no such command'); },
+    isOn: o.isOn || (() => true), editorActive: o.editorActive || (() => false) });
+  return { mem, state, t, ran, logs };
+}
+const last = (s) => s.state.get(KEY);
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+test('the five views, by their containers', () => {
+  assert.deepStrictEqual(CONTAINERS, { 'perch.main': 'perch', 'pigeon.list': 'pigeon', 'jay.sidebar': 'jay', 'gannet.main': 'gannet', 'chirp.sidebar': 'chirp' });
+});
+
+test('a view shown is recorded at once; one replacing another leaves no none between', () => {
+  const s = make();
+  s.mem.shown('perch.main', true);
+  assert.strictEqual(last(s), 'perch');
+  s.mem.shown('perch.main', false);
+  s.mem.shown('chirp.sidebar', true);
+  s.t.run();
+  assert.strictEqual(last(s), 'chirp');
+  s.mem.shown('chirp.sidebar', true);   // told again: no change
+  s.mem.shown('chirp.sidebar', false);   // hidden first, then the other shown, within the second
+  s.mem.shown('pigeon.list', true);
+  s.t.run();
+  assert.strictEqual(last(s), 'pigeon');
+});
+
+test('none of the five visible for a second records none; a view shown within it cancels', () => {
+  const s = make();
+  s.mem.shown('jay.sidebar', true);
+  s.mem.shown('jay.sidebar', false);
+  assert.strictEqual(s.t.list.at(-1).ms, 1000);
+  assert.strictEqual(last(s), 'jay', 'not before the second');
+  s.t.run();
+  assert.strictEqual(last(s), 'none', 'the side bar on another view, or closed');
+  s.mem.shown('jay.sidebar', true);
+  s.mem.shown('jay.sidebar', false);
+  s.mem.shown('jay.sidebar', true);
+  s.t.run();
+  assert.strictEqual(last(s), 'jay');
+});
+
+test('another view than the five, and a bad call, change nothing', () => {
+  const s = make({ init: { [KEY]: 'perch' } });
+  s.mem.shown('kestrel.prs', true); s.mem.shown('kestrel.prs', false); s.mem.shown(undefined, true);
+  s.t.run();
+  assert.strictEqual(last(s), 'perch');
+});
+
+test('disposed (a window closing) during the wait: none is not written, and nothing after', () => {
+  const s = make();
+  s.mem.shown('perch.main', true);
+  s.mem.shown('perch.main', false);
+  s.mem.dispose();
+  s.t.run();
+  assert.strictEqual(last(s), 'perch');
+  s.mem.shown('chirp.sidebar', true);
+  assert.strictEqual(last(s), 'perch', 'disposed: no more records');
+});
+
+test('at a start: the last view, not shown within a second, is opened; the focus goes back to an active editor', async () => {
+  const s = make({ init: { [KEY]: 'chirp' }, editorActive: () => true });
+  const done = s.mem.restore();
+  assert.strictEqual(s.t.list.at(-1).ms, 1000, 'a second for VS Code to show it itself');
+  s.t.run(); await done;
+  assert.deepStrictEqual(s.ran, ['workbench.view.extension.chirp', 'workbench.action.focusActiveEditorGroup']);
+  const n = make({ init: { [KEY]: 'perch' } });
+  const d2 = n.mem.restore(); n.t.run(); await d2;
+  assert.deepStrictEqual(n.ran, ['workbench.view.extension.perch'], 'no editor active: the view keeps the focus');
+});
+
+test('at a start: nothing when the view showed by itself (a reload), and what is shown meanwhile stays the record', async () => {
+  const s = make({ init: { [KEY]: 'pigeon' } });
+  const done = s.mem.restore();
+  s.mem.shown('pigeon.list', true);
+  s.t.run(); await done;
+  assert.deepStrictEqual(s.ran, []);
+  const o = make({ init: { [KEY]: 'pigeon' } });
+  const d2 = o.mem.restore();
+  o.mem.shown('jay.sidebar', true);   // another of ours, shown before the second ends: he picked it
+  o.t.run(); await d2;
+  assert.deepStrictEqual([o.ran, last(o)], [[], 'jay']);
+});
+
+test('at a start: nothing for none, no record, a part off, an unknown id, a skip (the first start opened Perch), or after dispose', async () => {
+  for (const [init, opts, why] of [
+    [{ [KEY]: 'none' }, {}, 'none'], [{}, {}, 'no record'], [{ [KEY]: 'gannet' }, { isOn: (c) => c !== 'gannet' }, 'its part off'],
+    [{ [KEY]: 'kestrel' }, {}, 'not one of the five'], [{ [KEY]: 'jay' }, { skip: true }, 'skip'], [{ [KEY]: 'jay' }, { dispose: true }, 'disposed'],
+  ]) {
+    const s = make({ init, ...opts });
+    if (opts.dispose) s.mem.dispose();
+    const done = s.mem.restore({ skip: !!opts.skip }); s.t.run(); await done;
+    assert.deepStrictEqual(s.ran, [], why);
+  }
+});
+
+test('at a start: a command that fails is logged, and nothing throws', async () => {
+  const s = make({ init: { [KEY]: 'perch' }, fail: true });
+  const done = s.mem.restore(); s.t.run(); await done;
+  assert.ok(s.logs.some((l) => /could not reopen the side bar's view: .*no such command/.test(l)), s.logs.join('\n'));
+});
+
+(async () => {
+  for (const [name, fn] of tests) {
+    try { await fn(); } catch (err) { console.error(`sideBar.test.js FAILED: ${name}\n${err.stack}`); process.exit(1); }
+  }
+  console.log('sideBar.test.js passed');
+})();

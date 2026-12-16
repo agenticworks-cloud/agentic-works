@@ -3,7 +3,7 @@
 // Repos, Pull requests and Agents parts (parts never require each other); edit it only in parts/teams/src and copy it.
 // It uses secretCheck.js, copied beside it from parts/agents/src. The Agents part also uses it to hide the texts of an
 // MCP answer, for aw-mcp-filter (note 124).
-const { findSecrets, sha256Hex, RULES } = require('./secretCheck');
+const { findSecrets, ignoreTest, sha256Hex, RULES } = require('./secretCheck');
 
 const RANDOM = 'random';
 const SECRET_WORDS = new Set(['secret', 'password', 'passwd', 'pwd', 'token', 'key', 'credential', 'credentials', 'apikey']);
@@ -219,17 +219,21 @@ const ID_BEFORE = /(?:^|[^A-Za-z0-9_])(id|[A-Za-z0-9_]*(?:Id|_id|ID))["']?[ \t]*
 const ID_OWN = /^(id|[A-Za-z0-9_]*(?:Id|_id|ID))=/;
 const ID_NAME = /^(?:id|[A-Za-z0-9_]*(?:Id|_id|ID))$/;
 
-/** Is `name` an id's name, one that holds no secret word (`accessKeyId` and `AWS_ACCESS_KEY_ID` do)? */
+/**
+ * Is `name` an id's name, one that holds no secret word (`accessKeyId` and `AWS_ACCESS_KEY_ID` do) and is no session
+ * or cookie (`JSESSIONID`, `sessionId`, `cookie_id`)?
+ */
 function isIdName(name) {
-  if (!ID_NAME.test(name)) return false;
+  if (!ID_NAME.test(name) || /session|sessid|cookie/i.test(name)) return false;
   return !name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split('_').some((w) => SECRET_WORDS.has(w));
 }
 
 /**
  * The texts of one answer hidden as one unit: a named find in any text lets the random ones in all of them be hidden.
- * Every other whole occurrence of a hidden value, and of a `known` one, is hidden too. With `keepIds`, a random find
- * that is an id's value stays: after `id:` or `fooId=` on its line, or the whole text under an id's `fields` name.
- * No notice is added.
+ * Every other whole occurrence of a hidden value, and of a `known` one, is hidden too. A value the exceptions cover (its
+ * SHA-256 in `allowed`, or an `ignore` expression matching it in full) is never hidden, a `known` one no more than a
+ * find. With `keepIds`, a random find that is an id's value stays: after `id:` or `fooId=` on its line, or the whole
+ * text under an id's `fields` name. No notice is added.
  * @param {string[]} texts
  * @param {{ exceptions?: { ignore?: string[], allowed?: string[] }, handleOf?: ((value: string) => string)|null,
  *   keepIds?: boolean, fields?: Array<string|null>, known?: Array<{ value: string, rule: string, handle: string|null }> }} [opts]
@@ -248,7 +252,10 @@ function hideTexts(texts, { exceptions, handleOf, keepIds, fields, known } = {})
     const field = fields && fields[i];
     return f.start === 0 && f.end === text.length && typeof field === 'string' && isIdName(field);
   };
-  const knownBy = new Map((known || []).map((x) => [x.value, x]));
+  // a known value the exceptions cover is left out, as findSecrets and hiddenFinds leave out a find they cover
+  const ignored = ignoreTest(ignore), allowed = new Set((exceptions && exceptions.allowed) || []);
+  known = (known || []).filter((x) => !ignored(x.value) && !(allowed.size && allowed.has(sha256Hex(x.value))));
+  const knownBy = new Map(known.map((x) => [x.value, x]));
   // a value the window already holds keeps its handle; the find's rule stands
   const handleFor = (v) => (knownBy.has(v) ? knownBy.get(v).handle : handleOf ? handleOf(v) : null);
   const heldBy = new Map();   // value -> held, one per distinct value
@@ -267,7 +274,7 @@ function hideTexts(texts, { exceptions, handleOf, keepIds, fields, known } = {})
   found.forEach((finds, i) => { for (const f of finds) if (heldBy.has(f.value) && !inOrder.has(f.value)) inOrder.set(f.value, heldBy.get(f.value)); });
   const held = [...inOrder.values()];
   const values = [...held];
-  for (const x of known || []) if (!inOrder.has(x.value)) values.push({ handle: x.handle, value: x.value, rule: x.rule });
+  for (const x of known) if (!inOrder.has(x.value)) values.push({ handle: x.handle, value: x.value, rule: x.rule });
   const extra = new Map();
   const result = out.map((text) => hideWholeValues(text, values, (x) => { if (!inOrder.has(x.value) && !extra.has(x.value)) extra.set(x.value, x); }));
   return { texts: result, held: [...held, ...extra.values()] };

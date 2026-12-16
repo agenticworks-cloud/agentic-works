@@ -523,6 +523,34 @@ test('waiting for sign-in shows a note with no Reload; the render hides it', () 
   assert.strictEqual(banner.hidden, true);
 });
 
+// 2026-12-15, Sean: "i don't think we show subtask list in the main window tab"
+test('sub-tasks: listed after the description with key, summary, status and assignee; a click opens one; none, no section', () => {
+  const x = page();
+  x.send(render());
+  const sec = () => x.d.querySelector('.children-section');
+  assert.strictEqual(sec().hidden, true, 'no children: no section');
+  const kids = [
+    { key: 'DEMO-7', summary: '<b>Draft</b> the list', type: 'Sub-task', status: { name: 'In Progress', category: 'indeterminate' }, assignee: 'Alex Kim' },
+    { key: 'DEMO-8', summary: 'Review it', type: 'Sub-task', status: { name: 'Done', category: 'done' }, assignee: null },
+  ];
+  x.send({ ...render(), children: kids });
+  assert.strictEqual(sec().querySelector('h2').textContent, 'Sub-tasks (2)');
+  const all = [...x.d.body.children];
+  assert.ok(all.indexOf(x.d.querySelector('.description')) < all.indexOf(sec()) && all.indexOf(sec()) < all.indexOf(x.d.querySelector('.comments')), 'after the description, before the comments');
+  const rows = [...sec().querySelectorAll('.child')];
+  assert.deepStrictEqual(rows.map((r) => [r.querySelector('.child-key').textContent, r.querySelector('.child-summary').textContent, r.querySelector('.child-status').textContent, r.querySelector('.child-assignee').textContent]),
+    [['DEMO-7', '<b>Draft</b> the list', 'In Progress', 'Alex Kim'], ['DEMO-8', 'Review it', 'Done', 'Unassigned']]);
+  assert.strictEqual(sec().querySelector('b'), null, 'text, never markup');
+  assert.ok(rows[1].classList.contains('done'), 'a done one is marked');
+  x.click(rows[1]);
+  assert.deepStrictEqual(x.of('open').at(-1), { type: 'open', key: 'DEMO-8' });
+  // an epic's are its child issues
+  x.send({ ...render({ issue: { type: 'Epic', isEpic: true, parentKey: null } }), children: [{ key: 'DEMO-9', summary: 'A task', type: 'Task', status: { name: 'Open', category: 'new' }, assignee: null }] });
+  assert.strictEqual(sec().querySelector('h2').textContent, 'Child issues (1)');
+  x.send(render());
+  assert.strictEqual(sec().hidden, true, 'a render without children removes the list');
+});
+
 test('Confluence pages: listed under their heading with textContent; a click posts openPage with the url; none, no heading', () => {
   const x = page();
   x.send(render());

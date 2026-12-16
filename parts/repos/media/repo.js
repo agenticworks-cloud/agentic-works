@@ -1,8 +1,8 @@
 // The repo tab's page (note 106, "The buttons and the panel", "The PR list", "The PR page"; note 109, "The links"): a
-// header, the row of links with the tab's branch, then the open PRs into it or one PR's page. The host sends what to
-// draw; the page says what was clicked, never which PR to act on. Everything from GitHub is escaped here except PR
-// text, which the host has cleaned (src/clean.js) and which is drawn as given. Under Node (tests) it only exports its
-// pure parts.
+// header, the row of links and under it the tab's branch, then the open PRs into it or one PR's page. The host sends
+// what to draw; the page says what was clicked, never which PR to act on. Everything from GitHub is escaped here
+// except PR text, which the host has cleaned (src/clean.js) and which is drawn as given. Under Node (tests) it only
+// exports its pure parts.
 (function () {
   'use strict';
 
@@ -60,8 +60,9 @@
   }
 
   /**
-   * Under the header: what the tab shows, then at the right the branch it is shown for, and a chooser of the branches
-   * the tab offers, each with the open PRs into it; the branch shown reads as its name alone. With no branch, no chooser.
+   * Under the header: what the tab shows, then on a line of its own the branch it is shown for (Sean, 2026-12-15: "show
+   * the into and the dropdown branch name as the next line"), a chooser of the branches the tab offers, each with the
+   * open PRs into it; the branch shown reads as its name alone. With no branch, no chooser.
    */
   function linksHtml(links) {
     const l = links || {};
@@ -71,7 +72,7 @@
     const view = (on, label, act) => (on ? `<span class="on">${label}</span>` : button(`data-act="${act}"`, label));
     const row = `${view(!commits && !permissions && !search, 'PRs', 'list')}<span class="sep">·</span>${view(commits, 'Commits', 'commits')}`
       + (l.permissions === true ? `<span class="sep">·</span>${view(permissions, 'Permissions', 'permissions')}` : '')
-      + (l.search === true ? `<span class="sep">·</span>${view(search, 'Search', 'search')}` : '') + '<span class="fill"></span>';
+      + (l.search === true ? `<span class="sep">·</span>${view(search, 'Search', 'search')}` : '');
     if (permissions || search || typeof l.branch !== 'string' || !l.branch) return `<nav class="links">${row}</nav>`;
     const options = (Array.isArray(l.choices) ? l.choices : []).filter((c) => c && typeof c.name === 'string').map((c) => {
       const shown = c.name === l.branch;
@@ -79,8 +80,9 @@
       const label = shown || !n ? esc(c.name) : `${esc(c.name)} · ${plural(n, 'PR', 'PRs')}`;
       return `<option value="${esc(c.name)}"${shown ? ' selected' : ''}>${label}</option>`;
     });
-    return `<nav class="links">${row}${commits ? 'on' : 'into'} <select class="branch" data-act="branch">${options.join('')}`
-      + '<option value="">Another branch…</option></select></nav>';
+    return `<nav class="links">${row}</nav>`
+      + `<div class="branchline">${commits ? 'on' : 'into'} <select class="branch" data-act="branch">${options.join('')}`
+      + '<option value="">Another branch…</option></select></div>';
   }
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

@@ -98,6 +98,13 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .page-links { list-style: none; margin: 0; padding: 0; }
 .page-link { background: none; color: var(--vscode-textLink-foreground); padding: 0; }
 .page-link:hover { text-decoration: underline; background: none; }
+.child-list { list-style: none; margin: 0; padding: 0; }
+.child { display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left; padding: 3px 6px; border-radius: 3px; background: none; color: var(--vscode-foreground); }
+.child:hover { background: var(--vscode-list-hoverBackground); }
+.child-key { flex: none; color: var(--vscode-textLink-foreground); }
+.child-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.child-status, .child-assignee { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.child.done .child-summary { text-decoration: line-through; opacity: 0.7; }
 .footer { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: baseline; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background); padding: 2px 8px; margin-top: 12px; }
 .footer .fill { flex: 1; }
 .footer[hidden], .chatnote[hidden] { display: none; }

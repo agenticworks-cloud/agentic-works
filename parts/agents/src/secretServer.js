@@ -11,10 +11,11 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { readProc: procOf, readStarts: startsOf, readAgentShell, namesHandle, MAX_COMMAND } = require('./agentCommand');
-const { socketDir, privateFolder, askerOf } = require('./secretWindows');
+const { socketDir, privateFolder } = require('./secretWindows');
 const { hideTexts } = require('./secretHide');
 const { answerNotice } = require('./mcpAnswers');
-const { FILTER_NAME, toolPrefixName } = require('./mcpFiltered');
+const { knownOf } = require('./mcpOutput');
+const { FILTER_NAME } = require('./mcpFiltered');
 
 const KEY_FILE = 'handles.key';
 const KEY_BYTES = 32;
@@ -22,9 +23,8 @@ const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 const MAX_HITS = 100;
 const MAX_REQUEST = 32 * 1024 * 1024;   // characters before a request's newline; a look's texts are 2,000,000 at most
 const MAX_HIDE_CHARS = 2000000;         // the texts of one hide request, in all
-const MAX_HOLDER_VALUES = 1000;         // the newest values a filter holds
-const MAX_TAB_ID = 64;                  // characters of a tab's id a filter's hide may give (a ClaudeAgent's has 32)
-const SWEEP_MS = 60000;                 // how often the holders of filters that have gone are dropped
+const MAX_HOLDER_VALUES = 1000;         // the newest values an MCP answer's hide holds under one key (a process's, a tab's)
+const SWEEP_MS = 60000;                 // how often the holders whose process has gone are dropped
 const WAIT_MS = 90000;                  // how long an ask waits for the user (aw-secret waits 5 s more)
 
 /**
@@ -70,6 +70,8 @@ function lookedFor(value) {
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+// the characters secretHide.js's hiding also finds written as HTML's entities (&amp; and the like)
+const AS_HTML = /[&<>"']/;
 
 /**
  * The values this window's copies hid, by the key a part holds them under (a tab's copy, say): `hold` replaces what a key
@@ -111,14 +113,20 @@ function createHeldValues() {
       for (const list of byKey.values()) for (const x of list) if (!seen.has(x.value)) seen.set(x.value, { handle: x.handle, value: x.value, rule: x.rule });
       return [...seen.values()];
     },
-    /** Where held values are in texts, as a whole: [{ index (which text), start, end, rule, handle }], at most 100. */
+    /**
+     * Where held values are in texts, as a whole: [{ index (which text), start, end, rule, handle }], one per value (where
+     * it first stands), at most 100: the hide needs each value once.
+     */
     look(texts) {
       const hits = [];
       const { re, byValue } = searchNow();
       if (!re || !Array.isArray(texts)) return hits;
+      const seen = new Set();
       for (let index = 0; index < texts.length && hits.length < MAX_HITS; index++) {
         if (typeof texts[index] !== 'string') continue;
         for (const m of texts[index].matchAll(re)) {
+          if (seen.has(m[0])) continue;
+          seen.add(m[0]);
           const x = byValue.get(m[0]);
           hits.push({ index, start: m.index, end: m.index + m[0].length, rule: x.rule, handle: x.handle });
           if (hits.length >= MAX_HITS) break;
@@ -138,12 +146,50 @@ function whereOf(w) {
 }
 
 /**
+ * The window's one hide of an MCP answer (note 126): the socket's `hide`, for a filter or a terminal's hook program,
+ * and `service.hideAnswer`, for a tab, in this process. The texts are hidden as one unit, ids kept, with the user's
+ * exceptions and the handles (`hiding`), and what was hidden is held under `key`, with where it came from and when, the
+ * newest 1,000. A value known to be held is hidden wherever it stands whole, unless the exceptions cover it: one the
+ * look found in another window (each of `hits` that fits its text, with this window's handle for it, never the hit's),
+ * and one this window holds and looks for that some text holds, or that has a character HTML writes as an entity, with
+ * its held handle. Fields of another length, or not strings and nulls, count as none; an item that is no string is '',
+ * and one over 200 characters is cut.
+ * @param {{ held: object, hiding: { exceptions: () => object, handleOf: (value: string) => string, shim: string|null },
+ *   now?: () => Date }} o
+ * @returns {(key: string, texts: string[], o?: { fields?: Array<string|null>, where?: { item?: string }, hits?: * }) =>
+ *   { texts: string[], notice: string|null, held: Array<{ handle: string, value: string, rule: string }> }}
+ */
+function answerHider({ held, hiding, now = () => new Date() }) {
+  return (key, texts, { fields, where, hits } = {}) => {
+    const given = Array.isArray(fields) && fields.length === texts.length && fields.every((f) => f === null || typeof f === 'string') ? fields : undefined;
+    const item = (where && typeof where === 'object' && typeof where.item === 'string' ? where.item : '').slice(0, 200);
+    // of the values held, those the texts may hold: one some text holds as it is, or one with a character HTML writes
+    // as an entity, which the hiding also finds so written. The hiding's cost is the values it is given times the texts
+    const mine = held.values().filter((x) => lookedFor(x.value) && (AS_HTML.test(x.value) || texts.some((t) => String(t).includes(x.value))));
+    const holds = new Set(mine.map((x) => x.value));
+    // a value this window holds keeps its held handle, a hit naming it or not: hideTexts takes the last of a value the
+    // rules find, but the first of one only `known` names
+    const known = [...knownOf(texts, hits, hiding.handleOf).filter((x) => !holds.has(x.value)), ...mine];
+    const out = hideTexts(texts, { exceptions: hiding.exceptions(), handleOf: hiding.handleOf, keepIds: true, fields: given, known });
+    if (out.held.length) {
+      const d = now();
+      const time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      const merged = held.list(key);
+      const have = new Set(merged.map((x) => x.value));
+      for (const x of out.held) if (!have.has(x.value)) merged.push({ handle: x.handle, value: x.value, rule: x.rule, where: { item, time } });
+      held.hold(key, merged.slice(-MAX_HOLDER_VALUES));
+    }
+    return { texts: out.texts, notice: out.held.length ? answerNotice({ shim: hiding.shim }) : null, held: out.held };
+  };
+}
+
+/**
  * This window's server, on <dir>/window-<pid>.sock (0600, the folder made 0700). One request a connection, one JSON line
  * back: `any` → { any }, `holds` (a handle) → { holds }, `look` (texts) → { hits }, `value` → { value } or { refused },
- * `hide` (a filter's texts, with `hiding`) → { texts, notice } or { refused }, `filteredFor` (a server's name, a
- * session and the Claude Code asking) → { filtered }, anything else → {}: `filtered`, its name before Ruling 41's fix,
- * included (Ruling 48). `ask({ values, command })` asks the user, true for Allow; `readProc` reads one process, and
- * `readStarts` the starts of many at once, for the timer's sweep, as agentCommand's do.
+ * `hide` (an MCP answer's texts, a filter's or a terminal's hook program's, with `hiding`) → { texts, notice } or
+ * { refused }, anything else → {}. `ask({ values, command })` asks the user, true for Allow; `readProc` reads one
+ * process (a hide's holder at its key's first hide only, note 126), and `readStarts` the starts of many at once, for
+ * the timer's sweep, as agentCommand's do.
  * @returns {Promise<{ path: string, close: () => Promise<void> }>}
  */
 function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = startsOf, waitMs = WAIT_MS, pid = process.pid, hiding, now = () => new Date(),
@@ -233,23 +279,24 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
     if (a && a.state === 'denied') return refused('no');
     return wait(a || newAsk(found, key), handle, c);        // a pending ask is shared
   }
-  // the filters that have asked for a hide, by their holder's key 'filter:<pid>:<start>': what its last hide gave (note
-  // 124), which `filteredFor` answers on: the server's name, the Claude Code session, and the Claude Code that started
-  // the filter, as its parent and as the tab's id it was given (Ruling 41's fix). They go with the holder's values
-  const filters = new Map();   // key -> { pid, start, name, session, parent: { pid, start, ppid }|null, tab }
+  // the holders' keys whose process a hide has read running: a holder is read at its key's first hide only (note 126),
+  // and again once its key is dropped
+  const read = new Set();
+  const hideAnswer = answerHider({ held, hiding, now });
   /** Whether the process with this pid runs, with the start it had. */
   const runs = (pid, start) => { const p = readProc(pid); return !!p && p.start === start; };
-  /** A holder whose process has gone: its values dropped, and what its filter's last hide gave. */
-  function drop(key) { held.release(key); filters.delete(key); }
+  /** A holder whose process has gone: its values dropped, and its read. */
+  function drop(key) { held.release(key); read.delete(key); }
   /**
-   * The timer's sweep: drops what the filters that have gone held, and what their hides gave. The key is
-   * 'filter:<pid>:<start>', its process no longer there; all the holders' starts are read at once (one ps on macOS).
-   * A request reads only the holder it names (Ruling 35), so a gone one's values stay up to a sweep longer.
+   * The timer's sweep: drops what the holders that have gone held, and their reads, a holder that holds nothing among
+   * them. The key is 'process:<pid>:<start>', its process no longer there; all the holders' starts are read at once
+   * (one ps on macOS). A hide reads its holder at the key's first hide only (note 126), so a gone holder's values stay
+   * up to a sweep longer.
    */
   function sweepHolders() {
     const holders = [];
-    for (const key of new Set([...held.keys(), ...filters.keys()])) {
-      const m = /^filter:(\d+):(.*)$/s.exec(key);
+    for (const key of new Set([...held.keys(), ...read])) {
+      const m = /^process:(\d+):(.*)$/s.exec(key);
       if (m) holders.push({ key, pid: Number(m[1]), start: m[2] });
     }
     if (!holders.length) return;
@@ -258,11 +305,12 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
     for (const h of holders) if (starts.get(h.pid) !== h.start) drop(h.key);
   }
   /**
-   * { op: 'hide', texts, fields, holder: { pid, start }, where: { item }, name, session, parent: { pid, start, ppid },
-   * tab }: the texts hidden, and held while the holder runs. The holder's filter is kept as standing in front of the
-   * server `name`, for the Claude Code session `session` (null when it has none), started by the Claude Code `parent`
-   * (the filter's parent: its pid, its start and its own parent's pid) and given the tab's id `tab` (Ruling 41's fix).
-   * A parent or a tab that isn't well formed is kept as null, which proves nothing; the texts are hidden all the same.
+   * { op: 'hide', texts, fields, holder: { pid, start }, where: { item }, hits }: the texts hidden by the window's one
+   * hide (answerHider), given the first 100 hits (as many as a look gives), and held under the holder's key
+   * 'process:<pid>:<start>' while its process runs: a filter's, or the Claude Code a terminal's hook program runs under.
+   * That process is read at the key's first hide only (note 126): one not running then is refused, and what was held
+   * under its key dropped; one that goes later is left to the sweep, and its hides are answered until then. Any other
+   * member is not read.
    */
   function hide(msg) {
     const texts = msg.texts;
@@ -270,55 +318,13 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
     if (!Array.isArray(texts) || !texts.every((t) => typeof t === 'string')) return refused('bad-request');
     if (!Number.isInteger(h.pid) || h.pid <= 0 || typeof h.start !== 'string' || !h.start) return refused('bad-request');
     if (texts.reduce((n, t) => n + t.length, 0) > MAX_HIDE_CHARS) return refused('too-long');
-    const key = 'filter:' + h.pid + ':' + h.start;
-    if (!runs(h.pid, h.start)) { drop(key); return refused('not-running'); }
-    const named = (v) => (typeof v === 'string' && v ? v : null);
-    const p = msg.parent;
-    const parent = p !== null && typeof p === 'object' && Number.isInteger(p.pid) && p.pid > 0 && typeof p.start === 'string' && p.start !== ''
-      && Number.isInteger(p.ppid) && p.ppid >= 0 ? { pid: p.pid, start: p.start, ppid: p.ppid } : null;
-    const tab = typeof msg.tab === 'string' && msg.tab !== '' && msg.tab.length <= MAX_TAB_ID ? msg.tab : null;
-    filters.set(key, { pid: h.pid, start: h.start, name: named(msg.name), session: named(msg.session), parent, tab });
-    const fields = Array.isArray(msg.fields) && msg.fields.length === texts.length && msg.fields.every((f) => f === null || typeof f === 'string') ? msg.fields : undefined;
-    let item = msg.where && typeof msg.where === 'object' && typeof msg.where.item === 'string' ? msg.where.item : '';
-    item = item.slice(0, 200);
-    const known = held.values().filter((x) => lookedFor(x.value));
-    const out = hideTexts(texts, { exceptions: hiding.exceptions(), handleOf: hiding.handleOf, keepIds: true, fields, known });
-    if (out.held.length) {
-      const d = now();
-      const time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-      const merged = held.list(key);
-      const have = new Set(merged.map((x) => x.value));
-      for (const x of out.held) if (!have.has(x.value)) merged.push({ handle: x.handle, value: x.value, rule: x.rule, where: { item, time } });
-      held.hold(key, merged.slice(-MAX_HOLDER_VALUES));
+    const key = 'process:' + h.pid + ':' + h.start;
+    if (!read.has(key)) {
+      if (!runs(h.pid, h.start)) { drop(key); return refused('not-running'); }
+      read.add(key);
     }
-    return { texts: out.texts, notice: out.held.length ? answerNotice({ shim: hiding.shim }) : null };
-  }
-  /**
-   * { op: 'filteredFor', name, session, agent } or { op: 'filteredFor', name, session, tab, window }: { filtered: true }
-   * when a filter whose process runs now gave a hide for that session (the same string, not empty) under that name,
-   * both names as Claude Code's tool prefix makes them, and was started by the Claude Code asking (Ruling 41's fix).
-   * `agent` (a terminal's hook names its parent): the filter's parent has that pid, and the process with it runs now
-   * with the start it had, not another given its pid since. `tab` and `window` (a Claude tab names its id and its
-   * window): the filter was given that id, and its parent is a child of that window. Else { filtered: false }: a
-   * request in neither form or both, or a malformed one (askerOf), a filter that kept no parent, or no tab for a tab's.
-   * The holders it matches are read now; a gone one is dropped. Named anew with the fix (Ruling 48): a window from
-   * before it answered `filtered` on the name and session alone, and answers {} to this name, as this window does to
-   * that one, so neither proves anything to a program of the other's build.
-   */
-  function filteredFor(msg) {
-    const given = (v) => typeof v === 'string' && v !== '';
-    const asker = askerOf(msg);
-    if (!given(msg.name) || !given(msg.session) || !asker) return { filtered: false };
-    const name = toolPrefixName(msg.name);
-    const byAgent = asker.agent !== undefined;
-    /** Whether the asker's Claude Code started the filter, as far as its hide said. */
-    const asksFor = (f) => f.parent !== null && (byAgent ? f.parent.pid === asker.agent : f.tab === asker.tab && f.parent.ppid === asker.window);
-    for (const [key, f] of [...filters]) {
-      if (f.session !== msg.session || f.name === null || toolPrefixName(f.name) !== name || !asksFor(f)) continue;
-      if (!runs(f.pid, f.start)) { drop(key); continue; }
-      if (!byAgent || runs(f.parent.pid, f.parent.start)) return { filtered: true };
-    }
-    return { filtered: false };
+    const out = hideAnswer(key, texts, { fields: msg.fields, where: msg.where, hits: Array.isArray(msg.hits) ? msg.hits.slice(0, MAX_HITS) : msg.hits });
+    return { texts: out.texts, notice: out.notice };
   }
   function answer(msg, c) {
     const op = msg && typeof msg === 'object' ? msg.op : undefined;
@@ -327,7 +333,6 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
     if (op === 'look') return { hits: held.look(msg.texts) };
     if (op === 'value') return value(msg, c);
     if (op === 'hide' && hiding) return hide(msg);
-    if (op === 'filteredFor') return filteredFor(msg);
     return {};
   }
   function serve(conn) {
@@ -442,11 +447,13 @@ function writeShim({ dir, execPath, script, socketDir: sockets, name = 'aw-secre
 
 /**
  * The secretValues service the other parts use, and this window's server for it. service: the shim's path, the handle
- * function (under the user's key), the user's exceptions, and hold/release for what a copy hid. On Windows, or when
- * the key or the shims cannot be written, no shim and no handles, and nothing is held: the copies get the short
- * placeholder. `ready` settles once the server listens, and rejects, saying why, when there is no server. The server
- * hides an MCP answer's texts for aw-mcp-filter (note 124), whose shim, beside aw-secret's, is `filterShim` (null when
- * there is none).
+ * function (under the user's key), the user's exceptions, hold/release for what a copy hid, and hideAnswer for a tab's
+ * MCP answer (note 126): the window's one hide (answerHider), what it hid held under the key given until that key is
+ * released, null once the service is disposed. On Windows, or when the key or the shims cannot be written, no shim, no
+ * handles and no hideAnswer, and nothing is held: the copies get the short placeholder. `ready` settles once the server
+ * listens, and rejects, saying why, when there is no server. The server hides an MCP answer's texts with the same hide
+ * for aw-mcp-filter (note 124), whose shim, beside aw-secret's, is `filterShim` (null when there is none), and for a
+ * terminal's hook program.
  */
 function startSecretValues({ globalStorage, extensionPath, execPath, exceptions, ask, platform = process.platform, home = os.homedir() }) {
   const off = { shim: null, handleOf: null, exceptions, hold() {}, release() {} };
@@ -468,15 +475,18 @@ function startSecretValues({ globalStorage, extensionPath, execPath, exceptions,
   const held = createHeldValues();
   const keys = new Set();
   let server = null, disposed = false;
+  // an MCP answer is hidden as a copy is: the user's exceptions, the handles, and a notice naming aw-secret. One hide
+  // (answerHider) for a tab's, here, and for a filter's or a terminal's hook program's, on the socket
+  const hiding = { exceptions: exceptions || (() => ({})), handleOf: (value) => handleOf(key, value), shim };
+  const hideAnswer = answerHider({ held, hiding });
   const service = {
     shim,
-    handleOf: (value) => handleOf(key, value),
+    handleOf: hiding.handleOf,
     exceptions,
     hold: (k, list) => { if (disposed) return; keys.add(k); held.hold(k, list); },
     release: (k) => { keys.delete(k); held.release(k); },
+    hideAnswer: (k, texts, o) => { if (disposed) return null; keys.add(k); return hideAnswer(k, texts, o); },
   };
-  // a filter's answer is hidden as a copy is: the user's exceptions, the handles, and a notice naming aw-secret
-  const hiding = { exceptions: exceptions || (() => ({})), handleOf: service.handleOf, shim };
   const ready = startSecretServer({ dir: sockets, held, ask, hiding }).then(
     (s) => { if (disposed) return s.close(); server = s; return undefined; },
     (e) => { throw new Error(`this window's secret server did not start: ${(e && e.message) || e}`); });

@@ -247,11 +247,11 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   a repo that is not checked out; at the right, a refresh button and **Open on GitHub ↗**, which opens the repo. On
   a PR's page the header has no **Open on GitHub ↗**, since the PR's own row has one *(builder's call)*.
 - **The links** under the header: **PRs**, **Commits** and **Settings** *(Sean)*. Every repo's tab has the row,
-  checked out or not, with a branch at its right; Settings joins it on a repo that is checked out in stage 2. This
-  replaces "a repo that is not checked out has no row of links" (note [109](109-repo-branch-and-commits.md),
-  "The links" and "The tab's branch"). Since 2026-12-06 **Permissions** joins them after Commits, on a repo with a
-  copy here while the Agents part is on: the chosen copy's switches (note 108, [In the repo's
-  tab](108-permissions.md#repotab)). Where Settings goes when stage 2 brings it is open there.
+  checked out or not, with a branch on a line of its own under it, at the row's right until 2026-12-15; Settings joins
+  it on a repo that is checked out in stage 2. This replaces "a repo that is not checked out has no row of links"
+  (note [109](109-repo-branch-and-commits.md), "The links" and "The tab's branch"). Since 2026-12-06 **Permissions**
+  joins them after Commits, on a repo with a copy here while the Agents part is on: the chosen copy's switches (note
+  108, [In the repo's tab](108-permissions.md#repotab)). Where Settings goes when stage 2 brings it is open there.
 - **A repo checked out more than once** gets a small chooser in the header of which copy the path, the branch and
   the settings are for *(Sean, mockup)*, and since 2026-12-06 the permissions; from then on it also stays on its
   copy while that copy is still the repo's (note 108, [In the repo's tab](108-permissions.md#repotab)). It stands in

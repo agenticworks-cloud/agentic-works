@@ -1,7 +1,7 @@
 # 109 — A repo tab's branch, and its commits
 
 A design, 2026-11-29, on the works2 branch. Sean approved it the same day, and it is built. It adds to the repo's tab
-of note [106](106-repo-panel.md): a branch on the tab's row of links decides which PRs (those into it) and which
+of note [106](106-repo-panel.md): a branch under the tab's row of links decides which PRs (those into it) and which
 commits (its own, from GitHub) the tab shows, and is kept per repo; a second link, **Commits**, lists the branch's
 commits, each with a page like a PR's; and a PR's page or a commit's page is what a chat is told you are looking at,
 so a chat can be asked what it is about. None of it touches the folder a repo is checked out in.
@@ -166,12 +166,16 @@ The code as it was before this build:
  acme/widgets                                                          ⟳   Open on GitHub ↗
  /git/widgets ▾ · fix-token-cache
  ──────────────────────────────────────────────────────────────────────────────────────────
- PRs · Commits                                                              into develop ▾
+ PRs · Commits
+ into develop ▾
 ```
 
-- **At the right of the row of links** *(Sean, "A")*: `into develop ▾` while the PRs are shown, `on develop ▾` while
-  the commits are. It sits apart from the header's second line, which is the folder's: here the folder is on
-  fix-token-cache, and the tab shows develop.
+- **On a line of its own under the row of links:** `into develop ▾` while the PRs are shown, `on develop ▾` while the
+  commits are, at the line's left, whatever the tab's width (call 43). It sits apart from the header's second line,
+  which is the folder's: here the folder is on fix-token-cache, and the tab shows develop. Until 2026-12-15 it stood
+  at the row's right *(Sean, "A")*; then Sean, seeing it squeezed there in a narrow tab: "PRs or Commits, maybe it
+  makes sense to show the into and the dropdown branch name as the next line?" *(built on works3, merged locally into
+  main in `e1298ea1` and included in 1.1.45)*.
 - **It decides which PRs and commits the tab shows, and nothing else** *(Sean)*. Picking one never touches the
   folder, and the header's line changes only as the folder does.
 - **The same on every repo,** checked out or not *(Sean)*.
@@ -235,7 +239,8 @@ The code as it was before this build:
  acme/widgets                                                          ⟳   Open on GitHub ↗
  /git/widgets ▾ · fix-token-cache
  ──────────────────────────────────────────────────────────────────────────────────────────
- PRs · Commits                                                                on develop ▾
+ PRs · Commits
+ on develop ▾
  4e2f9a1   Cache the token per account (#47)                           lee · 2 hours ago
  9f8e7d6   Read the gears once (#44)                                   mina · yesterday
  5c4b3a2   Bump the cache size                                         you · 3 days ago
@@ -573,7 +578,7 @@ Made during the build, for the same check:
 27. **The Repos part's files go under the `home` its activation is given,** which is the user's home by default:
     `.config/agentic-works/repo-branches.json` and `.cache/agentic-works/repo-pages`. Its tests pass a home of their
     own and so never touch the real one.
-28. **A pick draws "reading…" at once,** with the new branch in the row of links, before it reads. Otherwise the old
+28. **A pick draws "reading…" at once,** with the new branch in the chooser, before it reads. Otherwise the old
     branch's list would stand under the new branch's name, which is this note's failure "a tab that names one branch
     and shows another's PRs". The cost is a brief "reading…" on each pick. Since 2026-12-15 the list kept for the new
     branch, when there is one, stands in its place, with when it was read (note 106, [The PR
@@ -642,3 +647,10 @@ Made in the review of the whole branch, for the same check:
     until the list closes, or a control of our own, is beyond this build and could break picking with the mouse. The
     cost is that a keyboard user arrowing through the closed chooser picks each branch in turn and loses the focus
     after the first, and that arrowing onto **Another branch…** opens its quick pick.
+
+Made on 2026-12-15, moving the branch under the row:
+
+43. **The branch's line stands under the row of links at every width, at its left.** Sean asked for it from a
+    narrow tab. Moving it there only when the row runs out of room would put the chooser in two places, by the tab's
+    width; the header's path and branch have had a line of their own at every width since 2026-11-29 (Sean: side by
+    side "looks very cramped"). The cost is one more line above the list on a wide tab.

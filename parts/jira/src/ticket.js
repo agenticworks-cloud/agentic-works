@@ -28,6 +28,12 @@ const OP_OF = {
 const WAITING = 'Waiting for sign-in…';
 const CHAT_TRIES = 12;
 const crumb = (i) => ({ key: i.key, summary: i.summary });
+const keyNum = (k) => Number(String(k).split('-').pop()) || 0;
+// the ticket tab's Sub-tasks (an epic's Child issues), by key number (2026-12-15)
+const childRows = (list) => (list || []).map((i) => ({
+  key: i.key, summary: i.summary, type: i.type, status: i.status,
+  assignee: i.assignee ? i.assignee.displayName : null,
+})).sort((a, b) => keyNum(a.key) - keyNum(b.key));
 
 class TicketTab {
   /** @param shell { webview, onDidDispose, onDidChangeViewState, reveal, isActive(), isVisible(), dispose() } */
@@ -83,7 +89,7 @@ class TicketTab {
     const { issue, chain } = got;
     this.issue = issue; this.comments = got.comments; this.total = got.total;
     this.loaded = true; this.reread = false;
-    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key), chat });
+    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, children: got.children || [], path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key), chat });
     this.watchChat();
     const file = this.owner.mirrorTicket(got);
     // opening counts as seen; new content later only while Sean can see it: the tab visible in the focused window
@@ -230,12 +236,16 @@ function createTickets(o) {
       if (!prioritiesP) prioritiesP = o.api.priorities().catch((e) => { owner.log(e); prioritiesP = null; return []; });
       return prioritiesP;
     },
-    /** The chain from the loader's index, filled in with extra reads where the index doesn't have it. */
-    async chainFor(issue) {
+    /**
+     * The chain from the loader's index, filled in with extra reads where the index doesn't have it. kids: the ticket's
+     * children when the caller has read them already (null: that read failed), so `parent = KEY` is not read twice.
+     */
+    async chainFor(issue, kids) {
       const index = (o.getIndex && o.getIndex()) || new Map();
       const map = new Map(index);
       const known = index.has(issue.key);
       map.set(issue.key, issue);
+      for (const i of kids || []) map.set(i.key, i);
       const tolerate = async (fn) => { try { return await fn(); } catch (e) { owner.log(e); return null; } };
       for (let p = issue.parentKey, n = 0; p && n < MAX_PARENTS; n++) {
         if (!map.has(p)) { const got = await tolerate(() => o.api.issue(p)); if (!got) break; map.set(p, got); }
@@ -243,7 +253,7 @@ function createTickets(o) {
       }
       if (!known) {
         const add = (list) => { for (const i of list || []) if (!map.has(i.key)) map.set(i.key, i); };
-        const kids = await tolerate(() => o.api.search(`parent = ${issue.key}`));
+        if (kids === undefined) kids = await tolerate(() => o.api.search(`parent = ${issue.key}`));
         add(kids);
         if (issue.isEpic && kids && kids.length) add(await tolerate(() => o.api.search(`parent in (${kids.map((k) => k.key).join(', ')})`)));
         if (issue.parentKey) add(await tolerate(() => o.api.search(`parent = ${issue.parentKey}`)));
@@ -256,9 +266,12 @@ function createTickets(o) {
       const { comments, total } = await o.api.comments(key);
       const cs = comments || [];
       if (o.onComments) { try { o.onComments(issue, cs); } catch (e) { owner.log(e); } }
-      const chain = await owner.chainFor(issue);
+      // its children, read every time: the loader's index may know the ticket but not all of them (2026-12-15)
+      let kids = null;
+      try { kids = await o.api.search(`parent = ${issue.key}`); } catch (e) { owner.log(e); }
+      const chain = await owner.chainFor(issue, kids);
       const pages = await owner.pagesFor(issue, cs);
-      return { issue, comments: cs, total: total == null ? cs.length : total, chain, pages };
+      return { issue, comments: cs, total: total == null ? cs.length : total, chain, pages, children: childRows(kids || []) };
     },
     /**
      * The Confluence pages the ticket references, [{ url, title }]: links in the description and the loaded comments, then

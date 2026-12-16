@@ -8,7 +8,7 @@ const path = require('path');
 const child_process = require('child_process');
 const crypto = require('crypto');
 const { FILES, paths, entryCommand, entries, installProgram, installEntries, uninstall, writeCheck } = require('../src/secretHookInstall');
-const { filterEntry } = require('../src/mcpFiltered');
+const { answerNotice } = require('../src/mcpAnswers');
 const { shortTmp } = require('./shortTmp');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-install-'));
@@ -162,15 +162,21 @@ assert.ok(!fs.existsSync(dir), 'the folder goes even then');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// installProgram: the five files, the program last, so a copy cut short never has a new program without the files it
-// needs; a file that is the same already is not written again. The copy answers a harmless PreToolUse with nothing.
+// installProgram: the files of FILES in its order, each after what it needs, the program last, so a copy cut short never
+// has a new program without the files it needs; a file that is the same already is not written again. Each needs only
+// Node's own modules and the files before it. The copy answers a harmless PreToolUse with nothing.
 const srcDir = path.join(__dirname, '..', 'src');
+const builtin = new Set(require('module').builtinModules);
+FILES.forEach((f, i) => {
+  for (const [, m] of fs.readFileSync(path.join(srcDir, f), 'utf8').matchAll(/require\('([^']+)'\)/g)) {
+    assert.ok(builtin.has(m.replace(/^node:/, '')) || FILES.slice(0, i).includes(m.replace(/^\.\//, '') + '.js'), `${f} needs ${m}`);
+  }
+});
 const renamed = [], rename0 = fs.renameSync;
 const install = () => { renamed.length = 0; fs.renameSync = (from, to) => { renamed.push(path.basename(to)); return rename0(from, to); }; try { installProgram({ dir, srcDir }); } finally { fs.renameSync = rename0; } };
 install();
-assert.deepStrictEqual(renamed, ['secretCheck.js', 'toolSecrets.js', 'secretWindows.js', 'mcpFiltered.js', 'secretHook.js'], 'the program last');
-assert.ok(FILES.includes('secretWindows.js') && fs.existsSync(path.join(dir, 'secretWindows.js')), 'secretWindows.js beside secretHook.js');
-assert.ok(FILES.includes('mcpFiltered.js') && fs.existsSync(path.join(dir, 'mcpFiltered.js')), 'mcpFiltered.js beside secretHook.js');
+assert.deepStrictEqual([renamed, FILES[FILES.length - 1]], [FILES, 'secretHook.js'], 'in the order of FILES, the program last');
+for (const f of ['secretWindows.js', 'mcpOutput.js', 'agentCommand.js']) assert.ok(FILES.includes(f) && fs.existsSync(path.join(dir, f)), `${f} beside secretHook.js`);
 assert.deepStrictEqual(FILES.filter((f) => fs.existsSync(path.join(dir, f))), FILES);
 assert.deepStrictEqual(fs.readdirSync(dir).sort(), [...FILES].sort(), 'no temp files left');
 install();
@@ -184,36 +190,43 @@ const runCopy = (input) => child_process.spawnSync(process.execPath, [path.join(
 const hookInput = (ev) => JSON.stringify({ hook_event_name: ev, session_id: 's', cwd: tmp, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'u', tool_response: { stdout: 'x', stderr: '' }, error: 'x' });
 const r = runCopy(hookInput('PreToolUse'));
 assert.deepStrictEqual([r.status, r.stdout, r.stderr], [0, '', '']);
-// the copy leaves a filtered server's answers to aw-mcp-filter (note 124) when Claude Code's config in its home allows
-// it and a window holds a live filter of the session: here a stand-in window, in a process of its own, that holds one
-// in front of ms365 for the session s alone. Another session, no window, or a copy without mcpFiltered.js (one cut
-// short): checked, as before. A home and a managed settings folder of its own
+// the copy, run as this test's child, so its parent is no Claude Code that could hold the values, given an MCP answer
+// holding a key (note 126): it hides the answer itself, without handles, the turn going on, and asks no window: here a
+// stand-in, in a process of its own, that writes down each request it gets and answers {}. A copy without mcpOutput.js
+// (one cut short) says an MCP answer wasn't checked, and still withholds a command's output holding a key, its look at
+// the windows asked. A home of its own
 {
-  const fhome = shortTmp('hookinstall-home-'), socks = path.join(fhome, 'w'), sock = path.join(socks, 'window-1.sock');
+  const fhome = shortTmp('hookinstall-home-'), socks = path.join(fhome, 'w'), sock = path.join(socks, 'window-1.sock'), got = path.join(fhome, 'got');
   fs.mkdirSync(socks, { mode: 0o700 });
-  fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: filterEntry({ command: 'node', args: ['/s.js'] }, { name: 'ms365', shim: '/gs/aw-mcp-filter' }) } }));
-  const fenv = { ...env, HOME: fhome, AW_SECRET_SOCKET_DIR: socks, PERCH_CLAUDE_MANAGED_DIR: path.join(fhome, 'managed') };
-  delete fenv.CLAUDE_CONFIG_DIR; delete fenv.CLAUDE_PROJECT_DIR;
-  const stand = `const net = require('net'); net.createServer((c) => { let b = ''; c.on('error', () => {}); c.on('data', (d) => {
-    b += d; const nl = b.indexOf('\\n'); if (nl < 0) return; const m = JSON.parse(b.slice(0, nl));
-    c.end(JSON.stringify(m.op === 'filteredFor' ? { filtered: m.name === 'ms365' && m.session === 's' } : m.op === 'any' ? { any: false } : {}) + '\\n');
+  const transcript = path.join(fhome, 'session.jsonl');   // a Claude Code that takes a replacement
+  fs.writeFileSync(transcript, '{"type":"assistant","version":"2.1.333"}\n');
+  const fenv = { ...env, HOME: fhome, AW_SECRET_SOCKET_DIR: socks, AW_SECRET_WINDOW: '1' };
+  const stand = `const fs = require('fs'); require('net').createServer((c) => { let b = ''; c.on('error', () => {}); c.on('data', (d) => {
+    b += d; const nl = b.indexOf('\\n'); if (nl < 0) return; fs.appendFileSync(process.argv[2], b.slice(0, nl) + '\\n'); c.end('{}\\n');
   }); }).listen(process.argv[1]);`;
-  const win = child_process.spawn(process.execPath, ['-e', stand, sock], { stdio: 'ignore' });
+  const win = child_process.spawn(process.execPath, ['-e', stand, sock, got], { stdio: 'ignore' });
   try {
     for (const end = Date.now() + 10000; !fs.existsSync(sock) && Date.now() < end;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     const key = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');   // AWS's published example key, joined at run time
-    const answer = (session) => JSON.stringify({ hook_event_name: 'PostToolUse', session_id: session, cwd: fhome, tool_name: 'mcp__ms365__list-chat-messages',
-      tool_input: { chatId: 'c' }, tool_use_id: 'u', tool_response: [{ type: 'text', text: 'x ' + key }] });
-    const runIn = (session = 's', more = {}) => child_process.spawnSync(process.execPath, [path.join(dir, 'secretHook.js')], { input: answer(session), env: { ...fenv, ...more }, encoding: 'utf8' });
-    const checked = (p) => [p.status, p.stderr, /AWS access key/.test(JSON.parse(p.stdout).systemMessage)];
-    let p = runIn();
-    assert.deepStrictEqual([p.status, p.stdout, p.stderr], [0, '', ''], 'left to the filter');
-    assert.deepStrictEqual(checked(runIn('t')), [0, '', true], 'another session: checked');
-    assert.deepStrictEqual(checked(runIn('s', { AW_SECRET_SOCKET_DIR: path.join(fhome, 'no-windows') })), [0, '', true], 'no window: checked');
-    fs.renameSync(path.join(dir, 'mcpFiltered.js'), path.join(tmp, 'mcpFiltered.js.away'));
-    p = runIn();
-    assert.deepStrictEqual(checked(p), [0, '', true], 'no mcpFiltered.js: checked');
-    fs.renameSync(path.join(tmp, 'mcpFiltered.js.away'), path.join(dir, 'mcpFiltered.js'));
+    const LIST = 'mcp__ms365__list-chat-messages';
+    const call = (tool, input, response) => JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's', cwd: fhome, transcript_path: transcript,
+      tool_name: tool, tool_input: input, tool_use_id: 'u', tool_response: response });
+    const answer = call(LIST, { chatId: 'c' }, [{ type: 'text', text: 'x ' + key }]);
+    const runIn = (input) => child_process.spawnSync(process.execPath, [path.join(dir, 'secretHook.js')], { input, env: fenv, encoding: 'utf8' });
+    let p = runIn(answer);
+    assert.deepStrictEqual([p.status, p.stderr], [0, '']);
+    const r = JSON.parse(p.stdout), given = r.hookSpecificOutput.updatedToolOutput[0].text;
+    assert.ok(given.startsWith(answerNotice({ shim: null })) && given.includes('[secret ' + 'hidden: AWS access key]') && !given.includes(key), given);
+    assert.deepStrictEqual([r.continue, r.systemMessage], [undefined, 'Hidden from the agent: an AWS access key, in the output of mcp__ms365__list-chat-messages.']);
+    fs.renameSync(path.join(dir, 'mcpOutput.js'), path.join(tmp, 'mcpOutput.js.away'));
+    p = runIn(answer);
+    assert.deepStrictEqual([p.status, p.stderr, JSON.parse(p.stdout)], [0, '', { systemMessage: 'The secret check could not check the output of mcp__ms365__list-chat-messages: the check failed.' }],
+      'no mcpOutput.js: not checked');
+    assert.ok(!fs.existsSync(got), 'no window asked for an MCP answer');
+    p = runIn(call('Bash', { command: 'cat x' }, { stdout: 'x ' + key, stderr: '' }));
+    assert.deepStrictEqual([p.status, p.stderr, JSON.parse(p.stdout).continue], [0, '', false], 'a command\'s output: withheld all the same');
+    assert.deepStrictEqual(fs.readFileSync(got, 'utf8').trim().split('\n').map((l) => JSON.parse(l).op), ['any'], 'the stand-in heard the look');
+    fs.renameSync(path.join(tmp, 'mcpOutput.js.away'), path.join(dir, 'mcpOutput.js'));
   } finally {
     win.kill();
     fs.rmSync(fhome, { recursive: true, force: true });

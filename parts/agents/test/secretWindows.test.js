@@ -1,11 +1,12 @@
 'use strict';
-// Asking each VS Code window about the values it holds (note 123), over fake windows on sockets in temp folders.
+// Asking each VS Code window about the values it holds (note 123), and asking one to hide an MCP answer (note 126), over
+// fake windows on sockets in temp folders.
 const assert = require('assert');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { socketDir, privateFolder, listSockets, request, lookForHeld, filterRunning } = require('../src/secretWindows');
+const { socketDir, privateFolder, listSockets, request, lookForHeld, hideInWindows } = require('../src/secretWindows');
 const { shortTmp } = require('./shortTmp');
 
 assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/d' } }), '/d');
@@ -109,22 +110,34 @@ process.env.AW_SECRET_SOCKET_DIR = nowhere;
   const a = await fake(d4, 1, (m) => (m.op === 'any' ? { any: true } : { hits: [hit(0, 'aaaaaa')] }));
   const b = await fake(d4, 2, (m) => (m.op === 'any' ? { any: true } : { hits: [hit(1, 'bbbbbb')] }));
   const none = await fake(d4, 3, () => ({ any: false }));
-  const hits = await lookForHeld(['t0', 't1'], { dir: d4 });
+  const hits = await lookForHeld(['t00', 't11'], { dir: d4 });
   assert.deepStrictEqual(hits.map((h) => h.handle).sort(), ['aaaaaa', 'bbbbbb']);
-  assert.deepStrictEqual(a.got, [{ op: 'any' }, { op: 'look', texts: ['t0', 't1'] }]);
+  assert.deepStrictEqual(a.got, [{ op: 'any' }, { op: 'look', texts: ['t00', 't11'] }]);
   assert.deepStrictEqual(b.ops(), ['any', 'look']);
   assert.deepStrictEqual(none.ops(), ['any']);
   // the same windows in a folder open to others: not one is sent anything
   fs.chmodSync(d4, 0o755);
-  assert.deepStrictEqual(await lookForHeld(['t0', 't1'], { dir: d4 }), []);
+  assert.deepStrictEqual(await lookForHeld(['t00', 't11'], { dir: d4 }), []);
   assert.deepStrictEqual([a.ops(), b.ops(), none.ops()], [['any', 'look'], ['any', 'look'], ['any']], 'nothing sent');
   fs.chmodSync(d4, 0o700);
 
   // at most 100 hits
   const d5 = tmp();
-  await fake(d5, 1, (m) => (m.op === 'any' ? { any: true } : { hits: Array.from({ length: 80 }, (_, i) => hit(0, 'h' + i)) }));
-  await fake(d5, 2, (m) => (m.op === 'any' ? { any: true } : { hits: Array.from({ length: 80 }, (_, i) => hit(0, 'g' + i)) }));
-  assert.strictEqual((await lookForHeld(['o'], { dir: d5 })).length, 100);
+  const t160 = Array.from({ length: 160 }, (_, i) => String(i).padStart(3, '0'));
+  await fake(d5, 1, (m) => (m.op === 'any' ? { any: true } : { hits: Array.from({ length: 80 }, (_, i) => hit(i, 'h' + i)) }));
+  await fake(d5, 2, (m) => (m.op === 'any' ? { any: true } : { hits: Array.from({ length: 80 }, (_, i) => hit(80 + i, 'g' + i)) }));
+  assert.strictEqual((await lookForHeld(t160, { dir: d5 })).length, 100);
+
+  // one hit per value the hits cover, the first in the windows' order, before the 100: a value repeated 101 times, then
+  // another, leaves the other its hit, though a window gives a hit for each place the first stands. A hit that covers
+  // no text (it doesn't fit) is left out, as the hide and the check leave it out
+  const d7 = tmp();
+  const X = 'held-value-x', Y = 'held-value-y', rep = Array(101).fill(X).join(' ') + ' ' + Y;
+  const each = Array.from({ length: 100 }, (_, i) => ({ index: 0, start: i * (X.length + 1), end: i * (X.length + 1) + X.length, rule: 'r', handle: 'xxxxxx' }));
+  await fake(d7, 1, (m) => (m.op === 'any' ? { any: true } : { hits: each }));
+  await fake(d7, 2, (m) => (m.op === 'any' ? { any: true } : { hits: [{ ...each[0], handle: 'x2x2x2' },
+    { index: 0, start: rep.length - Y.length, end: rep.length, rule: 'r', handle: 'yyyyyy' }, { index: 1, start: 0, end: 1, rule: 'r', handle: 'zzzzzz' }] }));
+  assert.deepStrictEqual((await lookForHeld([rep], { dir: d7 })).map((h) => [rep.slice(h.start, h.end), h.handle]), [[X, 'xxxxxx'], [Y, 'yyyyyy']]);
 
   // a window that does not answer within timeoutMs gives no hits and does not hold up the others; a bad hits reply too
   const d6 = tmp();
@@ -132,67 +145,65 @@ process.env.AW_SECRET_SOCKET_DIR = nowhere;
   await fake(d6, 2, (m) => (m.op === 'any' ? { any: true } : { hits: 'no' }));
   await fake(d6, 3, (m) => (m.op === 'any' ? { any: true } : { hits: [hit(0, 'cccccc')] }));
   const t0 = Date.now();
-  assert.deepStrictEqual((await lookForHeld(['o'], { dir: d6, timeoutMs: 100 })).map((h) => h.handle), ['cccccc']);
+  assert.deepStrictEqual((await lookForHeld(['out'], { dir: d6, timeoutMs: 100 })).map((h) => h.handle), ['cccccc']);
   assert.ok(Date.now() - t0 < 1000, 'windows are asked at once');
 
   // no folder, no windows: nothing
   assert.deepStrictEqual(await lookForHeld(['o'], { dir: path.join(d6, 'none') }), []);
 
-  // filterRunning (note 124): every window is asked at once whether a live aw-mcp-filter in front of the server has
-  // hidden an answer for the session, started by the Claude Code asking (Ruling 41's fix), which the request names in
-  // one of two forms, with those members alone: a terminal's hook its parent ({ agent }), a tab its id and its window
-  // ({ tab, window }). The request is filteredFor (Ruling 48). Only a reply of { filtered: true } is a yes
-  const d7 = tmp();
-  const TAB = ['7d3f9a2c', '1e8b4f60', 'a5c2d97e', '3b0f6a18'].join('');   // a tab's id, made up
-  const BY_PID = { agent: 4321 }, BY_TAB = { tab: TAB, window: 4242 };
-  const no = await fake(d7, 1, () => ({ filtered: false }));
-  const notTrue = await fake(d7, 2, () => ({ filtered: 'yes' }));
-  const old = await fake(d7, 3, () => ({}));   // a window from before the request
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_PID, { dir: d7 }), false);
-  const byPid = { op: 'filteredFor', name: 'ms365', session: 'sess-1', agent: 4321 };
-  assert.deepStrictEqual([no.got, notTrue.got, old.got], [[byPid], [byPid], [byPid]], 'every window asked, with the agent alone');
-  // an asker's other members are not sent
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', { ...BY_TAB, also: 'x' }, { dir: d7 }), false);
-  assert.deepStrictEqual(no.got[1], { op: 'filteredFor', name: 'ms365', session: 'sess-1', tab: TAB, window: 4242 }, "a tab's: its id and window alone");
-  const yes = await fake(d7, 4, (m) => (m.op === 'filteredFor' ? { filtered: m.name === 'ms365' && m.session === 'sess-1' && (m.agent === 4321 || (m.tab === TAB && m.window === 4242)) } : {}));
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_PID, { dir: d7 }), true);
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_TAB, { dir: d7 }), true);
-  assert.deepStrictEqual([no.got.length, notTrue.got.length, old.got.length], [4, 4, 4], 'every window asked each time');
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', { agent: 4322 }, { dir: d7 }), false, 'another Claude Code');
-  assert.strictEqual(await filterRunning('ms365', 'sess-2', BY_PID, { dir: d7 }), false);
-  assert.strictEqual(await filterRunning('jira', 'sess-1', BY_PID, { dir: d7 }), false);
-  // a window from a build before Ruling 41's fix: it answers `filtered`, the request's old name, on the name and session
-  // alone, and knows no filteredFor, which it answers {}. Asked as it is now, it proves nothing (Ruling 48)
-  const d8 = tmp();
-  const older = await fake(d8, 1, (m) => (m.op === 'filtered' ? { filtered: m.name === 'ms365' && m.session === 'sess-1' } : {}));
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_PID, { dir: d8 }), false, 'a window from before the fix: no');
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_TAB, { dir: d8 }), false, 'asked by a tab: no');
-  assert.deepStrictEqual(older.got.map((m) => m.op), ['filteredFor', 'filteredFor'], 'asked by the new name');
-  // a window that does not answer in time doesn't hold up the one that says yes
-  await fake(d7, 5, () => undefined);
-  const t1 = Date.now();
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_PID, { dir: d7, timeoutMs: 100 }), true);
-  assert.ok(Date.now() - t1 < 1000, 'windows are asked at once');
-  // no name or no session (an empty one, or not a string), or an asker that isn't exactly one well-formed form (none,
-  // both, an agent that isn't a positive integer, a tab's id that isn't a non-empty string, a window that isn't a
-  // positive integer): no, and no window is asked
-  const before = yes.got.length;
-  for (const [n, s] of [['', 'sess-1'], ['ms365', ''], [null, 'sess-1'], ['ms365', null], ['ms365', undefined], ['ms365', 7]]) {
-    assert.strictEqual(await filterRunning(n, s, BY_PID, { dir: d7 }), false, `${n}, ${s}`);
+  // hideInWindows (note 126): an MCP answer's texts sent to the windows' hide request, with their holder and where they
+  // came from. The window AW_SECRET_WINDOW names is asked first, when it is listed, then the others listed, one at a
+  // time, until a reply is one: an object with as many strings as were sent, and a notice that is null or a string
+  const d9 = tmp();
+  {
+    const asked = [], H = { pid: 4242, start: 's1' };
+    const replies = { 'window-1.sock': { refused: 'not-running' }, 'window-2.sock': {}, 'window-3.sock': { texts: ['h'], notice: null } };
+    const opts = { env: { AW_SECRET_WINDOW: '2' }, socketDir: () => '/d', listSockets: () => ['/d/window-1.sock', '/d/window-2.sock', '/d/window-3.sock'],
+      request: async (sock, msg) => { asked.push([path.basename(sock), msg]); return replies[path.basename(sock)]; } };
+    assert.deepStrictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, opts), { texts: ['h'], notice: null });
+    assert.deepStrictEqual(asked.map((a) => a[0]), ['window-2.sock', 'window-1.sock', 'window-3.sock']);
+    assert.deepStrictEqual(asked[0][1], { op: 'hide', texts: ['t'], fields: [null], holder: H, where: { item: 'i' } }, 'no hits given: none sent');
+    // the look's hits, given, are sent
+    const found = [hit(0, 'aaaaaa')];
+    asked.length = 0;
+    assert.deepStrictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' }, hits: found }, opts), { texts: ['h'], notice: null });
+    assert.deepStrictEqual(asked.map((a) => a[1]), Array(3).fill({ op: 'hide', texts: ['t'], fields: [null], holder: H, where: { item: 'i' }, hits: found }));
+    // a reply that isn't one is none, and the next window is asked: too many texts (and no notice), a notice that isn't
+    // a string, nothing, a rejection, a throw. All of them none: null
+    const none = [{ texts: ['a', 'b'] }, { texts: ['a'], notice: 3 }, null, new Error('gone'), new Error('bad state')];
+    const socks = none.map((_, i) => `/d/window-${i + 1}.sock`), tried = [];
+    const ask = (sock) => {
+      const i = socks.indexOf(sock);
+      tried.push(i);
+      if (i === 3) return Promise.reject(none[i]);
+      if (i === 4) throw none[i];
+      return Promise.resolve(none[i]);
+    };
+    assert.strictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } },
+      { env: {}, socketDir: () => '/d', listSockets: () => socks, request: ask }), null);
+    assert.deepStrictEqual(tried, [0, 1, 2, 3, 4], 'each asked in turn');
+    // a request that never settles: null within timeoutMs, given no more than it (raced, so that a hide that never
+    // settles fails here rather than hanging)
+    const given = [];
+    const t0 = Date.now();
+    const hung = new Promise((resolve) => setTimeout(resolve, 1000, 'not settled').unref());
+    assert.strictEqual(await Promise.race([hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, { env: {}, timeoutMs: 50,
+      socketDir: () => '/d', listSockets: () => ['/d/window-1.sock', '/d/window-2.sock'],
+      request: (sock, msg, o) => { given.push(o.timeoutMs); return new Promise(() => {}); } }), hung]), null);
+    assert.ok(Date.now() - t0 < 1000, `null after ${Date.now() - t0} ms`);
+    assert.ok(given.length >= 1 && given.every((ms) => ms > 0 && ms <= 50), JSON.stringify(given));
+    // no socket listed: null, with nothing asked
+    asked.length = 0;
+    assert.strictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, { ...opts, listSockets: () => [] }), null);
+    assert.deepStrictEqual(asked, [], 'nothing asked');
+    // by default, this module's own: the sockets in the folder the env names, asked on them
+    const w9 = await fake(d9, 1, (m) => ({ texts: m.texts.map((t) => t.toUpperCase()), notice: 'N' }));
+    assert.deepStrictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, { env: { AW_SECRET_SOCKET_DIR: d9 } }),
+      { texts: ['T'], notice: 'N' });
+    assert.deepStrictEqual(w9.got, [{ op: 'hide', texts: ['t'], fields: [null], holder: H, where: { item: 'i' } }]);
   }
-  for (const asker of [undefined, null, {}, 'agent', 4321, [4321], { ...BY_PID, ...BY_TAB }, { agent: 4321, window: 4242 }, { agent: 4321, tab: TAB },
-    { agent: '4321' }, { agent: 0 }, { agent: -4321 }, { agent: 4321.5 }, { agent: null }, { tab: TAB }, { window: 4242 }, { tab: '', window: 4242 },
-    { tab: 7, window: 4242 }, { tab: TAB, window: '4242' }, { tab: TAB, window: 0 }, { tab: TAB, window: null }]) {
-    assert.strictEqual(await filterRunning('ms365', 'sess-1', asker, { dir: d7 }), false, JSON.stringify(asker));
-  }
-  assert.strictEqual(yes.got.length, before, 'none asked');
-  // the folder open to others, or none: no
-  fs.chmodSync(d7, 0o755);
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_PID, { dir: d7 }), false);
-  fs.chmodSync(d7, 0o700);
-  assert.strictEqual(await filterRunning('ms365', 'sess-1', BY_PID, { dir: path.join(d7, 'none') }), false);
 
   await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
-  for (const d of [nowhere, d0, dl, d1, d2, d3, d4, d5, d6, d7, d8]) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of [nowhere, d0, dl, d1, d2, d3, d4, d5, d6, d7, d9]) fs.rmSync(d, { recursive: true, force: true });
   console.log('secretWindows tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

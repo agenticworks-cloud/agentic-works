@@ -20,9 +20,9 @@ function vscodeOpens(w) {
   return opened;
 }
 
-function page() {
+function page(saved0) {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
-  const w = dom.window, posted = []; let saved;
+  const w = dom.window, posted = []; let saved = saved0;
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   const timers = new Map(); let tn = 0, clock = 0;   // a clock the tests drive: advance(ms) runs what falls due
@@ -31,7 +31,7 @@ function page() {
   const advance = (ms) => { clock += ms; for (const [id, t] of [...timers]) if (t.at <= clock) { timers.delete(id); t.fn(); } };
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
-  return { w, d: w.document, posted, send, advance, opened };
+  return { w, d: w.document, posted, send, advance, opened, saved: () => saved };
 }
 const node = (key, summary, o) => Object.assign({ key, summary, who: 'Ann', status: 'To Do', done: false, mine: false, kind: 'task', children: [] }, o);
 const tree = () => [{ id: 'g', title: 'Epics', nodes: [
@@ -44,24 +44,32 @@ const state = (o) => Object.assign({ type: 'state', signedIn: true, account: 'Si
 const rows = (p) => [...p.d.querySelectorAll('.tree .row')];
 const keys = (p) => rows(p).map((r) => r.dataset.key);
 const search = (p, text) => { const i = p.d.querySelector('input.search'); i.value = text; i.dispatchEvent(new p.w.Event('input', { bubbles: true })); };
+// the tree shows one path at a time: a twisty goes down into its ticket, the path row above goes back up
+const drill = (p, ...ks) => { for (const k of ks) p.d.querySelector(`.row[data-key="${k}"] .twisty`).click(); };
+const crumbs = (p) => p.d.querySelector('.tree .crumbs');
+const crumbText = (p) => [...crumbs(p).children].map((c) => (c.classList.contains('here') ? [...c.children].map((x) => x.textContent).join(' ') : c.textContent)).join('');
 
 test('asks for state when ready', () => { assert.deepStrictEqual(page().posted[0], { type: 'ready' }); });
 
 test('state renders groups with mine and other classes', () => {
   const p = page(); p.send(state({ columns: ['key', 'summary', 'assignee', 'status'] }));
-  // Mine mode: epic DEMO-1 holds a mine item, so it is open down to the sub-task; Beta stays collapsed
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-3', 'DEMO-4', 'DEMO-5']);
+  // the top level: the epics only, Mine as All
+  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']);
   const by = (k) => p.d.querySelector(`.row[data-key="${k}"]`);
+  drill(p, 'DEMO-1', 'DEMO-2');
+  assert.deepStrictEqual(keys(p), ['DEMO-3']);
   assert.ok(by('DEMO-3').classList.contains('mine'));
-  assert.ok(by('DEMO-2').classList.contains('other'));
-  assert.ok(by('DEMO-4').classList.contains('done'));
   assert.strictEqual(by('DEMO-3').querySelector('.col-assignee').textContent, 'me');
   assert.ok(by('DEMO-3').querySelector('.col-assignee').classList.contains('me'));
+  assert.strictEqual(by('DEMO-3').querySelector('.col-summary').textContent, 'Wire the flange');
+  p.d.querySelector('.crumbs [data-up="1"]').click();
+  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4']);
+  assert.ok(by('DEMO-2').classList.contains('other'));
+  assert.ok(by('DEMO-4').classList.contains('done'));
   assert.strictEqual(by('DEMO-2').querySelector('.col-assignee').textContent, 'Ann');
   assert.ok(!by('DEMO-2').querySelector('.col-assignee').classList.contains('me'));
   assert.strictEqual(by('DEMO-2').querySelector('.col-status').textContent, '', 'To Do shows no status');
   assert.strictEqual(by('DEMO-4').querySelector('.col-status').textContent, 'Done');
-  assert.strictEqual(by('DEMO-3').querySelector('.col-summary').textContent, 'Wire the flange');
   assert.ok(/descriptionForeground/.test(CSS));
 });
 
@@ -107,25 +115,114 @@ test('account line: signed out or Signing in shows no Mine/All', () => {
   assert.strictEqual(acct(p).textContent, 'Signing in…'); assert.strictEqual(acct(p).querySelector('.mode-other'), null);
 });
 
-test('clicking a row opens its key; clicking the twisty toggles instead', () => {
+test('clicking a row opens its key; clicking the twisty goes down into it instead', () => {
   const p = page(); p.send(state());
-  p.d.querySelector('.row[data-key="DEMO-2"] .col-summary').click();
-  assert.deepStrictEqual(p.posted.pop(), { type: 'open', key: 'DEMO-2' });
+  p.d.querySelector('.row[data-key="DEMO-1"] .col-summary').click();
+  assert.deepStrictEqual(p.posted.pop(), { type: 'open', key: 'DEMO-1' });
   const n = p.posted.length;
-  p.d.querySelector('.row[data-key="DEMO-5"] .twisty').click();
+  drill(p, 'DEMO-5');
   assert.strictEqual(p.posted.length, n);
-  assert.deepStrictEqual(keys(p).slice(-2), ['DEMO-5', 'DEMO-6']);
+  assert.deepStrictEqual(keys(p), ['DEMO-6']);
 });
 
-test('search keeps ancestors of matches', () => {
-  const p = page(); p.send(state({ mode: 'all' }));
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']);
+// Sean, 2026-12-15, quoted in full in jay note 101 ("One path at a time"): "the jira tree for jira sidebar looks very
+// ugly. … so no indentation, and always show one path to the child leaves", and then "why do we need < there?"
+test('one path at a time: a row above the children names it, Mine or All first, then the keys, the last with its title', () => {
+  const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary'] }));
+  assert.strictEqual(crumbs(p), null, 'no path row at the top');
+  drill(p, 'DEMO-1');
+  assert.strictEqual(crumbText(p), 'All › 1 Alpha epic');
+  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4'], 'the other epics are gone, the children shown');
+  drill(p, 'DEMO-2');
+  assert.strictEqual(crumbText(p), 'All › 1 › 2 Build the widget');
+  assert.deepStrictEqual(keys(p), ['DEMO-3']);
+  assert.ok(rows(p).every((r) => r.classList.contains('depth0')), 'no indentation');
+  assert.strictEqual(p.d.querySelector('.tree').firstChild, crumbs(p), 'the path row comes first');
+  p.send(state({ columns: ['key', 'summary'] }));
+  assert.strictEqual(crumbText(p), 'Mine › 1 › 2 Build the widget', 'it starts with the view it is in');
+});
+
+test('the path row: a key goes back to it, the first word to the top, the last title opens its ticket', () => {
+  const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
+  const n = p.posted.length;
+  p.d.querySelector('.crumbs [data-up="1"]').click();
+  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4']); assert.strictEqual(crumbText(p), 'All › 1 Alpha epic');
+  p.d.querySelector('.crumbs .here').click();
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-1' }]);
+  p.d.querySelector('.crumbs [data-up="0"]').click();
+  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']); assert.strictEqual(crumbs(p), null);
+  for (const b of [...p.d.querySelectorAll('.crumbs button')]) assert.strictEqual(b.type, 'button');
+});
+
+test('the path is kept across updates; a ticket gone from it leaves the nearest one still there', () => {
+  const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
+  p.send(state({ mode: 'all' }));
+  assert.deepStrictEqual(keys(p), ['DEMO-3'], 'kept across an update');
+  const p2 = page(p.saved()); p2.send(state({ mode: 'all' }));
+  assert.deepStrictEqual(keys(p2), ['DEMO-3'], 'and across a reload, from the saved state');
+  const g = tree(); g[0].nodes[0].children[0].children = [];   // DEMO-2 has no sub-tasks now
+  p.send(state({ mode: 'all', groups: g }));
+  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4']); assert.strictEqual(crumbText(p), 'All › 1 Alpha epic');
+  p.send(state({ mode: 'all', groups: [{ id: 'g', title: 'Epics', nodes: [node('DEMO-5', 'Beta epic', { kind: 'epic', children: [node('DEMO-6', 'Other work')] })] }] }));
+  assert.deepStrictEqual(keys(p), ['DEMO-5'], 'the epic is gone: the top');
+  assert.strictEqual(crumbs(p), null);
+});
+
+test('a ticket gone from deeper in the path leaves the level above it, not the top', () => {
+  const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
+  const g = tree(); g[0].nodes[0].children.splice(0, 1);   // DEMO-2 is gone from Alpha epic
+  p.send(state({ mode: 'all', groups: g }));
+  assert.deepStrictEqual(keys(p), ['DEMO-4']); assert.strictEqual(crumbText(p), 'All › 1 Alpha epic');
+});
+
+test('the rows under a path show no path of their own: the path row above names it once', () => {
+  const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
+  assert.deepStrictEqual(keys(p), ['DEMO-3']);
+  assert.strictEqual(p.d.querySelector('.tree .row .path'), null);
+});
+
+test("the path row's last title drops the label it shares with the ticket above it, as a row's title does", () => {
+  const g = [{ id: 'g', title: 'Epics', nodes: [node('DEMO-7', 'Widgets: the launch', { kind: 'epic', children: [
+    node('DEMO-8', 'Widgets: build the frame', { children: [node('DEMO-9', 'Widgets: weld it')] })] })] }];
+  const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary'], groups: g }));
+  drill(p, 'DEMO-7');
+  assert.strictEqual(crumbText(p), 'All › 7 Widgets: the launch', 'an epic, first in the path, keeps its whole title');
+  drill(p, 'DEMO-8');
+  assert.strictEqual(crumbText(p), 'All › 7 › 8 build the frame');
+});
+
+test('inside an epic the group headings go; at the top they show', () => {
+  const two = [{ id: 'u', title: 'Unclaimed', nodes: [tree()[0].nodes[0]] }, { id: 'c', title: 'Claimed', nodes: [tree()[0].nodes[1]] }];
+  const p = page(); p.send(state({ mode: 'all', groups: two }));
+  assert.deepStrictEqual([...p.d.querySelectorAll('.tree .section')].map((s) => s.textContent), ['Unclaimed', 'Claimed']);
+  drill(p, 'DEMO-5');
+  assert.strictEqual(p.d.querySelector('.tree .section'), null);
+  assert.deepStrictEqual(keys(p), ['DEMO-6']);
+});
+
+test('search lists every match flat, each after its path, and the path goes there', () => {
+  const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary'] }));
+  drill(p, 'DEMO-5');
   search(p, 'flange');
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-3']);
-  search(p, 'demo-6');
-  assert.deepStrictEqual(keys(p), ['DEMO-5', 'DEMO-6']);
+  assert.deepStrictEqual(keys(p), ['DEMO-3'], 'the whole tree is searched, not only the path shown');
+  assert.strictEqual(crumbs(p), null);
+  const pathOf = (k) => p.d.querySelector(`.row[data-key="${k}"] .path`);
+  assert.strictEqual(pathOf('DEMO-3').textContent, '1 › 2 ›');
+  search(p, 'i');   // all but Other work, in tree order
+  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-3', 'DEMO-4', 'DEMO-5']);
+  assert.strictEqual(pathOf('DEMO-1'), null, 'an epic has no path');
+  assert.ok(rows(p).every((r) => r.classList.contains('depth0')));
   search(p, '');
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5'], 'saved toggles untouched by search');
+  assert.deepStrictEqual(keys(p), ['DEMO-6'], 'cleared: back on the path');
+  search(p, 'flange');
+  const n = p.posted.length;
+  pathOf('DEMO-3').click();
+  assert.strictEqual(p.posted.length, n, 'the path opens no ticket');
+  assert.strictEqual(p.d.querySelector('input.search').value, '');
+  assert.deepStrictEqual(keys(p), ['DEMO-3']); assert.strictEqual(crumbText(p), 'All › 1 › 2 Build the widget');
+  search(p, 'widget'); drill(p, 'DEMO-2');
+  assert.strictEqual(p.d.querySelector('input.search').value, '', 'a match\'s twisty goes into it too');
+  assert.deepStrictEqual(keys(p), ['DEMO-3']);
 });
 
 test('unknown key offers Open KEY', () => {
@@ -147,20 +244,6 @@ test('a summary with markup renders as text', () => {
   assert.strictEqual(p.d.querySelector('.tree img'), null);
   assert.strictEqual(p.d.querySelector('.tree b'), null);
   assert.ok(!/innerHTML|insertAdjacentHTML/.test(SCRIPT));
-});
-
-test('expand state survives an update', () => {
-  const p = page(); p.send(state({ mode: 'all' }));
-  p.d.querySelector('.row[data-key="DEMO-1"] .twisty').click();
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-4', 'DEMO-5']);
-  p.send(state({ mode: 'all' }));
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-4', 'DEMO-5']);
-  // a user collapse of a default-open epic also sticks
-  p.send(state());
-  assert.ok(keys(p).includes('DEMO-3'));
-  p.d.querySelector('.row[data-key="DEMO-1"] .twisty').click();
-  p.send(state());
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']);
 });
 
 test('pulse and bold classes from events', () => {
@@ -231,7 +314,7 @@ test('the form: Enter submits once, the button is busy until the answer, errors 
   assert.strictEqual(fld(p, 'token').value, '');
   p.send(state());
   assert.ok(p.d.querySelector('form.signin-form').hidden, 'signed in: the tree, no form');
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-3', 'DEMO-4', 'DEMO-5']);
+  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']);
 });
 
 // 2026-12-05, after the same in a Teams tab: the host opened the page too, with openExternal, which asks first for a
@@ -309,10 +392,10 @@ test('under 3 characters sends nothing and clears the results', () => {
 test('results show under a heading as flat rows, text only, minus keys already in the tree', () => {
   const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary', 'assignee', 'status'] }));
   search(p, 'widget'); p.advance(400);
-  results(p, 1, [item('DEMO-1', 'Alpha epic'), item('OTH-7', '<img src=x onerror=alert(1)><b>hi</b>', { mine: true }), item('OTH-8', 'Plain', { who: '-', status: null })]);
+  results(p, 1, [item('DEMO-2', 'Build the widget'), item('OTH-7', '<img src=x onerror=alert(1)><b>hi</b>', { mine: true }), item('OTH-8', 'Plain', { who: '-', status: null })]);
   assert.strictEqual(p.d.querySelector('.tree .section').textContent, 'Jira results');
   const rs = jiraRows(p);
-  assert.deepStrictEqual(rs.map((r) => r.dataset.key), ['OTH-7', 'OTH-8'], 'DEMO-1 is already in the tree');
+  assert.deepStrictEqual(rs.map((r) => r.dataset.key), ['OTH-7', 'OTH-8'], 'DEMO-2 is already in the list');
   assert.strictEqual(rs[0].querySelector('.col-summary').textContent, '<img src=x onerror=alert(1)><b>hi</b>');
   assert.strictEqual(p.d.querySelector('.tree img'), null);
   assert.strictEqual(p.d.querySelector('.tree b'), null);
@@ -592,14 +675,15 @@ test('css colors the key by owner: mine green, someone else\'s purple, unassigne
 });
 
 test('clicking a row with a short key still posts the full key', () => {
-  const p = page(); p.send(state());
+  const p = page(); p.send(state()); drill(p, 'DEMO-1');
   p.d.querySelector('.row[data-key="DEMO-2"] .col-summary').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
   assert.deepStrictEqual(p.posted.filter((m) => m.type === 'open'), [{ type: 'open', key: 'DEMO-2' }]);
 });
 
-test('the CSS indents 8px per tree level', () => {
-  assert.ok(/\.row\.depth1\s*\{[^}]*padding-left:\s*8px/.test(CSS));
-  assert.ok(/\.row\.depth2\s*\{[^}]*padding-left:\s*16px/.test(CSS));
+test('the CSS: the path row stays at the top of the list as it scrolls, its title cut short; a path reads quieter', () => {
+  assert.match(CSS, /\.crumbs \{[^}]*position: sticky;[^}]*top: 0;[^}]*background: var\(--vscode-sideBar-background\)/);
+  assert.match(CSS, /\.crumbs \.title \{[^}]*text-overflow: ellipsis/);
+  assert.match(CSS, /\.row \.path \{[^}]*color: var\(--vscode-descriptionForeground\)/);
 });
 
 // shared title labels
@@ -610,30 +694,36 @@ const labelPage = (nodes) => { const p = page(); p.send(state({ columns: ['key',
 test('a child whose title starts with the parent label shows the rest; tooltip keeps the full title', () => {
   const p = labelPage([node('DEMO-1', 'Acme Portal: GA', { kind: 'epic', children: [node('DEMO-2', 'Acme Portal: threat model', { mine: true })] })]);
   assert.strictEqual(sumOf(p, 'DEMO-1'), 'Acme Portal: GA');
+  drill(p, 'DEMO-1');
   assert.strictEqual(sumOf(p, 'DEMO-2'), 'threat model');
   assert.ok(p.d.querySelector('.row[data-key="DEMO-2"]').getAttribute('title').includes('Acme Portal: threat model'));
 });
 
 test('label match is case-insensitive and ignores whitespace after the colon', () => {
   const p = labelPage([node('DEMO-1', 'Acme Portal:  GA', { kind: 'epic', children: [node('DEMO-2', 'ACME portal:threat model', { mine: true })] })]);
+  drill(p, 'DEMO-1');
   assert.strictEqual(sumOf(p, 'DEMO-2'), 'threat model');
 });
 
 test('a non-matching label is untouched', () => {
   const p = labelPage([node('DEMO-1', 'Acme Portal: GA', { kind: 'epic', children: [node('DEMO-2', 'Other Thing: x', { mine: true })] })]);
+  drill(p, 'DEMO-1');
   assert.strictEqual(sumOf(p, 'DEMO-2'), 'Other Thing: x');
 });
 
 test('a sub-task compares with its task full title, not the stripped one', () => {
   const p = labelPage([node('DEMO-1', 'Acme Portal: GA', { kind: 'epic', children: [
     node('DEMO-2', 'Acme Portal: Review: docs', { children: [node('DEMO-3', 'Review: docs: fix', { kind: 'subtask', mine: true }), node('DEMO-4', 'Acme Portal: Review: docs: other', { kind: 'subtask', mine: true })] })] })]);
+  drill(p, 'DEMO-1');
   assert.strictEqual(sumOf(p, 'DEMO-2'), 'Review: docs');
+  drill(p, 'DEMO-2');
   assert.strictEqual(sumOf(p, 'DEMO-3'), 'Review: docs: fix', 'parent label is "Acme Portal:", not "Review:"');
   assert.strictEqual(sumOf(p, 'DEMO-4'), 'Review: docs: other');
 });
 
 test('an empty remainder keeps the full title', () => {
   const p = labelPage([node('DEMO-1', 'Acme Portal: GA', { kind: 'epic', children: [node('DEMO-2', 'Acme Portal:', { mine: true })] })]);
+  drill(p, 'DEMO-1');
   assert.strictEqual(sumOf(p, 'DEMO-2'), 'Acme Portal:');
 });
 
@@ -688,7 +778,7 @@ test('switch: hidden with Confluence off, and the Jira side shows even when side
   const p = page(); p.send(cstate({}, { confluenceEnabled: false }));
   const sw = p.d.querySelector('.side-switch');
   assert.ok(!sw || sw.hidden);
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-3', 'DEMO-4', 'DEMO-5']);
+  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']);
   assert.ok(!ctree(p) || ctree(p).hidden);
 });
 
@@ -934,12 +1024,12 @@ test('while the space tree or My pages loads, its section header says so, even w
 });
 
 test('twisties share one fixed-width box: open is a class, the glyph is the same, a leaf is an empty box', () => {
-  const p = page(); p.send(state({ columns: ['key', 'summary'] }));
+  const p = page(); p.send(state({ columns: ['key', 'summary'] })); drill(p, 'DEMO-1');
   const tw = (k) => p.d.querySelector(`.row[data-key="${k}"] .twisty`);
-  const open = tw('DEMO-1'), shut = tw('DEMO-5'), leaf = tw('DEMO-4');
-  assert.ok(open.classList.contains('open')); assert.ok(!shut.classList.contains('open')); assert.ok(!leaf.classList.contains('open'));
-  assert.strictEqual(open.textContent, shut.textContent); assert.strictEqual(leaf.textContent, '');
-  for (const t of [open, shut, leaf]) assert.strictEqual(t.className.split(' ')[0], 'twisty');
+  const shut = tw('DEMO-2'), leaf = tw('DEMO-4');
+  assert.ok(!shut.classList.contains('open'), 'on the Jira side a twisty only ever goes down'); assert.ok(!leaf.classList.contains('open'));
+  assert.strictEqual(shut.textContent, '›'); assert.strictEqual(leaf.textContent, '');
+  for (const t of [shut, leaf]) assert.strictEqual(t.className.split(' ')[0], 'twisty');
   assert.match(CSS, /^\.twisty \{[^}]*width: 8px;[^}]*flex: none;/m);
   assert.match(CSS, /^\.twisty\.open \{ transform: rotate\(90deg\); \}/m);
   assert.doesNotMatch(CSS, /\.twisty[^{]*\{[^}]*\bwidth: (?!8px)/);
@@ -1086,6 +1176,39 @@ test('recent: Esc, typing and blur close it; typing then searches as before', ()
   r.box.focus(); r.reply({ items: [jt('DEMO-9')] });
   r.box.blur();
   assert.ok(!r.list() || r.list().hidden, 'blur not into the list closes it');
+});
+
+// 2026-12-15, Sean: "there's no way to hide the recent list other than pressing esc" (and a tablet has no Esc)
+test('recent: a tap or click outside the box and the list closes it; one inside does not', () => {
+  for (const side of ['jira', 'confluence']) {
+    const r = recentP(side);
+    const list = r.box.parentNode.querySelector('.recent');   // this box's own list (the helper's is the first on the page)
+    r.box.focus(); r.reply({ items: [jt('DEMO-9')] });
+    const down = (target) => target.dispatchEvent(new r.p.w.Event('pointerdown', { bubbles: true }));
+    down(list); down(r.box);
+    assert.ok(!list.hidden, side + ': a tap on the list or the box leaves it open');
+    down(r.p.d.body);
+    assert.ok(list.hidden, side + ': a tap elsewhere closes it');
+    r.box.click(); r.reply({ items: [jt('DEMO-9')] });
+    assert.ok(!list.hidden, side + ': the box tapped again opens it again');
+  }
+});
+
+test('recent: its × closes it, posting nothing; the sidebar losing focus closes it too', () => {
+  const r = recentP('jira');
+  r.box.focus(); r.reply({ items: [jt('DEMO-9')] });
+  const x = r.p.d.querySelector('.recent .close');
+  assert.ok(x, 'a close button by the Recent heading');
+  assert.strictEqual(x.getAttribute('aria-label'), 'Close Recent');
+  const before = r.p.posted.length;
+  x.dispatchEvent(new r.p.w.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  x.click();
+  assert.ok(r.list().hidden);
+  assert.strictEqual(r.p.posted.length, before, 'nothing opened or asked');
+  r.box.click(); r.reply({ items: [jt('DEMO-9')] });
+  assert.ok(!r.list().hidden);
+  r.p.w.dispatchEvent(new r.p.w.Event('blur'));
+  assert.ok(r.list().hidden, 'the sidebar lost focus (a click in the editor, say)');
 });
 
 test('recent: titles and keys are text, never markup', () => {

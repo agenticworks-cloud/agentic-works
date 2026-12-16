@@ -108,6 +108,8 @@
   const descSec = el('section', 'description');
   const commentsSec = el('section', 'comments');
   const pagesSec = el('section', 'pages-section'); pagesSec.hidden = true;
+  // the ticket's sub-tasks (an epic's child issues), after the description (Sean, 2026-12-15)
+  const childrenSec = el('section', 'children-section'); childrenSec.hidden = true;
   // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 111) ----
   const chatLink = el('a', 'link pill', 'Ask');   // Sean, 2026-12-01: "Ask", pinned to the bottom
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
@@ -123,7 +125,7 @@
   const showChat = (on) => { chatFooter.hidden = !on; };
   /** What the host said of the chat, beside the link, until the next render. */
   const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
-  document.body.append(banner, header, fields, descSec, pagesSec, commentsSec, chatFooter);
+  document.body.append(banner, header, fields, descSec, childrenSec, pagesSec, commentsSec, chatFooter);
 
   function showBanner(text, reload) {
     clear(banner);
@@ -437,6 +439,24 @@
     pagesSec.appendChild(ul);
   }
 
+  // ---- Sub-tasks / Child issues (host sends { key, summary, status, assignee }; text only; read-only) ----
+  function drawChildren(list, isEpic) {
+    clear(childrenSec);
+    childrenSec.hidden = !(list && list.length);
+    if (childrenSec.hidden) return;
+    childrenSec.appendChild(el('h2', '', `${isEpic ? 'Child issues' : 'Sub-tasks'} (${list.length})`));
+    const ul = el('ul', 'child-list');
+    for (const c of list) {
+      const st = c.status || {};
+      const row = button('child' + (st.category === 'done' ? ' done' : ''), '', () => post({ type: 'open', key: c.key }));
+      row.title = `Open ${c.key}`;
+      row.append(el('span', 'child-key', String(c.key)), el('span', 'child-summary', String(c.summary || '')),
+        el('span', 'child-status', String(st.name || '')), el('span', 'child-assignee', c.assignee ? String(c.assignee) : 'Unassigned'));
+      const li = el('li'); li.appendChild(row); ul.appendChild(li);
+    }
+    childrenSec.appendChild(ul);
+  }
+
   // ---- render ----
   function drawPath(path) {
     clear(pathNav);
@@ -479,6 +499,7 @@
       h.theirs.show(h.show(v));
       say(h.msg(), "Reloaded. Your draft is kept; Jira's current version is shown with it. Save to apply your draft.");
     }
+    drawChildren(m.children, !!issue.isEpic);
     drawPages(m.pages);
     drawComments();
     post({ type: 'getTransitions' });

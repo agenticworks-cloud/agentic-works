@@ -1048,14 +1048,18 @@ for Insiders, and
 for code-server. A server the company file lists is put back in the
 company's form at each window start: wrap only a server no company file
 lists, and otherwise ask the company for the flag. Uninstalling Agentic
-Works puts each server's own entry back. While the check is on, it
-leaves a server's answers to the filter, which has hidden them already
-and kept the ids the agent passes back, when a window holds that
-server's filter, running, for the agent's session and started by the
-agent's own Claude Code, and no Claude Code config file names the
-server unfiltered; otherwise it checks them again. Not on Windows. The
-design and what was built are in
+Works puts each server's own entry back. Not on Windows. The design and
+what was built are in
 [note 124](../../docs/notes/124-secrets-in-mcp-answers.md).
+
+While the check is on, it hides an MCP server's answer as the filter
+does, in a tab and in a terminal: the same rules, ids kept, each value
+held by a window with a handle, the notice first, and the turn goes on.
+So an answer the filter hid passes the check unchanged. The answers of
+`codebase` and `ide`, which come from your own machine, are checked as
+a command's output is. On Windows a tab and a terminal hide an MCP
+answer without handles. The design and what was built are in
+[note 126](../../docs/notes/126-one-way-to-hide-mcp-answers.md).
 
 Not included: Codex's microphone. A webview cannot open the microphone;
 Codex does it with a companion extension that records natively. perch could

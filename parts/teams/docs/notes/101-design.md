@@ -1375,3 +1375,11 @@ section at the top of the sidebar, with a star on any chat or channel to
 add or remove it, saved in the extension's global state. It wouldn't be
 synced with Teams and couldn't hold the self-chat. Revisit if Graph adds
 pinned chats or access to the notes thread.
+
+## The side bar's view at a start (2026-12-15)
+
+`chirp.sidebar` is registered through `toldSideBar` (`src/sideBarTell.js`,
+Agentic Works' own copied byte for byte), so it tells Agentic Works when
+it shows or hides, and a start that opens the Explorer opens it again
+(Agentic Works' note 101, *The side bar's view at a start*). On its own,
+without that service, the provider is registered as it is.

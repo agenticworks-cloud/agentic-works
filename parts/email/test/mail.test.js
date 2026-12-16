@@ -363,6 +363,99 @@ test("a thread's attachments leave out the inline ones, the pictures in a messag
   assert.strictEqual(m2.attachments, undefined, 'a message without attachments is left as it is');
 });
 
+test("a thread's HTML: its newest 100 emails' own part, by id, 25 to a page, as Outlook keeps it rather than as text", async () => {
+  const page = (hi, count) => emails(hi - count + 1, count).reverse().map((m) => ({ id: m.id, uniqueBody: { contentType: 'html', content: `<p>${m.id}</p>` } }));
+  const p1 = page(130, 25); p1[1].uniqueBody = { contentType: 'text', content: 'plain' }; p1[2].uniqueBody = null;
+  const { fetch, mail } = mailOver([mailbox([
+    { value: p1, '@odata.nextLink': `${B}/h2` }, { value: page(105, 25), '@odata.nextLink': `${B}/h3` },
+    { value: page(80, 25), '@odata.nextLink': `${B}/h4` }, { value: page(55, 25), '@odata.nextLink': `${B}/h5` },
+  ])]);
+  const html = await mail.htmlOf("conv'1");
+  assert.strictEqual(html.get('m130'), '<p>m130</p>');
+  assert.strictEqual(html.get('m31'), '<p>m31</p>');
+  assert.deepStrictEqual([html.has('m129'), html.has('m128')], [false, false], 'a body that is text, or none, is no HTML');
+  assert.strictEqual(html.size, 98);
+  assert.deepStrictEqual(urls(fetch).slice(1), [`${B}/h2`, `${B}/h3`, `${B}/h4`], 'the fifth page is not read');
+  const filter = "$filter=receivedDateTime ge 1900-01-01T00:00:00Z and conversationId eq 'conv''1'";
+  assert.ok(urls(fetch)[0].endsWith(`/me/messages?${filter}&$orderby=receivedDateTime desc&$select=id,uniqueBody&$top=25`), urls(fetch)[0]);
+  assert.ok(fetch.calls.every((c) => c.init.headers.Prefer === 'IdType="ImmutableId"'), 'HTML, as Outlook keeps it: no text asked for');
+});
+
+test("a thread's HTML for the emails it wants: its pages read only until each has been, the cap of 100 still holding", async () => {
+  const page = (hi, count) => emails(hi - count + 1, count).reverse().map((m) => ({ id: m.id, uniqueBody: { contentType: 'html', content: `<p>${m.id}</p>` } }));
+  const pages = () => [{ value: page(130, 25), '@odata.nextLink': `${B}/h2` }, { value: page(105, 25), '@odata.nextLink': `${B}/h3` },
+    { value: page(80, 25), '@odata.nextLink': `${B}/h4` }, { value: page(55, 25), '@odata.nextLink': `${B}/h5` }, { value: page(30, 25) }];
+  const read = async (want) => {
+    const { fetch, mail } = mailOver([mailbox(pages())]);
+    const html = await mail.htmlOf('c1', { want: new Set(want) });
+    return { pages: fetch.calls.length, size: html.size };
+  };
+  assert.deepStrictEqual(await read(['m129']), { pages: 1, size: 25 });
+  assert.deepStrictEqual(await read(['m129', 'm100']), { pages: 2, size: 50 }, 'until each has been read');
+  assert.deepStrictEqual(await read(['m1']), { pages: 4, size: 100 }, 'one never found: no further than the newest 100');
+});
+
+// an email's attachments as Graph lists them, and each as it reads it: a file's bytes, an email sent with it none
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const FILE = '#microsoft.graph.fileAttachment', ITEM = '#microsoft.graph.itemAttachment';
+function attachmentsFetch(list, cids) {
+  return countingFetch((u) => {
+    if (/\/attachments\?/.test(u)) return json(200, { value: list });
+    const id = u.match(/attachments\/(\w+)$/)[1];
+    const a = list.find((x) => x.id === id);
+    if (a['@odata.type'] === ITEM) return json(200, { '@odata.type': ITEM, id });
+    return json(200, { '@odata.type': FILE, id, contentId: cids[id] || `${id}@x`, contentBytes: PNG_BYTES.toString('base64') });
+  });
+}
+const ATTACHED = [
+  { '@odata.type': FILE, id: 'a1', isInline: true, size: 500, contentType: 'image/png' },
+  { '@odata.type': FILE, id: 'a2', isInline: false, size: 900, contentType: 'application/pdf' },
+  { '@odata.type': FILE, id: 'a3', isInline: true, size: 3 * 1024 * 1024 + 1, contentType: 'image/png' },
+  { '@odata.type': FILE, id: 'a4', isInline: true, size: 800, contentType: 'image/png' },
+  { '@odata.type': ITEM, id: 'a5', isInline: true, size: 100, contentType: 'message/rfc822' },
+  { '@odata.type': FILE, id: 'a6', isInline: false, size: 100, contentType: 'image/png' },
+  { '@odata.type': FILE, id: 'a7', isInline: true, size: 100, contentType: 'image/gif' },
+  { '@odata.type': FILE, id: 'a8', isInline: false, size: 100, contentType: 'image/jpeg' },
+];
+const LIST = `${B}/me/messages/m/1/attachments?$select=id,isInline,size,contentType`;
+const READ = (...ids) => ids.map((a) => `${B}/me/messages/m/1/attachments/${a}`);
+
+test("the pictures sent with an email that its HTML shows: inline ones first, then its other pictures, one after another until all are found", async () => {
+  const fetch = attachmentsFetch(ATTACHED, { a1: '<Ana@Teams>', a6: 'photo@x' });
+  const mail = createMail({ graph: createGraph({ tokens: tokens(), fetch }) });
+  const got = await mail.inlinePictures('m/1', { want: new Set(['ana@teams', 'photo@x']) });
+  assert.deepStrictEqual(got.map((p) => [p.contentId, p.bytes.equals(PNG_BYTES)]), [['Ana@Teams', true], ['photo@x', true]], 'by Content-ID, in any case');
+  assert.deepStrictEqual(urls(fetch), [LIST, ...READ('a1', 'a4', 'a7', 'a6')],
+    'the inline ones, but the big one and the email sent with it; then a picture not marked inline; all found, no more');
+  assert.strictEqual(fetch.most, 1, 'no request starts before the one before it has ended');
+});
+
+test("an email's pictures not marked inline are read smallest first, 5 MB of them at most: a missing picture isn't looked for in every photo", async () => {
+  // a reply from a phone: photos sent with it, and a signature picture that isn't
+  const photos = [
+    { '@odata.type': FILE, id: 'p1', isInline: false, size: 2500000, contentType: 'image/jpeg' },
+    { '@odata.type': FILE, id: 'p2', isInline: false, size: 2000000, contentType: 'image/jpeg' },
+    { '@odata.type': FILE, id: 'p3', isInline: false, size: 3000000, contentType: 'image/jpeg' },
+    { '@odata.type': FILE, id: 'p4', isInline: false, size: 40000, contentType: 'image/png' },
+    { '@odata.type': FILE, id: 'p5', isInline: false, size: 2900000, contentType: 'image/jpeg' },
+  ];
+  const fetch = attachmentsFetch(photos, {});
+  const mail = createMail({ graph: createGraph({ tokens: tokens(), fetch }) });
+  assert.deepStrictEqual(await mail.inlinePictures('m/1', { want: new Set(['signature@x']) }), []);
+  assert.deepStrictEqual(urls(fetch), [LIST, ...READ('p4', 'p2', 'p1')], 'smallest first, until the next would pass 5 MB');
+});
+
+test("an email's pictures: so many read at most; none read when its HTML shows none", async () => {
+  const fetch = attachmentsFetch(ATTACHED, { a8: 'late@x' });
+  const mail = createMail({ graph: createGraph({ tokens: tokens(), fetch }) });
+  assert.deepStrictEqual(await mail.inlinePictures('m/1', { want: new Set(['late@x']), most: 3 }), []);
+  assert.deepStrictEqual(urls(fetch), [LIST, ...READ('a1', 'a4', 'a7')], 'three at most');
+  fetch.calls.length = 0;
+  assert.deepStrictEqual(await mail.inlinePictures('m/1', { want: new Set() }), []);
+  assert.deepStrictEqual(await mail.inlinePictures('m/1'), []);
+  assert.strictEqual(fetch.calls.length, 0);
+});
+
 test('reply posts the HTML as the comment of replyAll or reply', async () => {
   const { fetch, mail } = mailOver([new Response(null, { status: 202 })]);
   assert.strictEqual(await mail.reply('m/1', { all: true, html: '<p>Hi</p>' }), undefined);

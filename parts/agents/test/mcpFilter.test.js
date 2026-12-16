@@ -1,8 +1,9 @@
 'use strict';
 // aw-mcp-filter's relay (src/mcpFilter.js, note 124): lines split from chunks; what passes between the client and the
 // server as it is; answers hidden, in the server's order; a call that would write a placeholder refused; an answer that
-// couldn't be checked withheld; batches; a cancelled call. Then windowHider, the relay's hide: the windows asked in
-// turn, over fakes, else the filter hiding alone. The values and the placeholders are joined from pieces.
+// couldn't be checked withheld; batches; a cancelled call. Then windowHider, the relay's hide: the hide request, with
+// the filter as the holder, to the windows in turn, over fakes, else the filter hiding alone (hideHere). The values and
+// the placeholders are joined from pieces.
 // a run that stops before it prints 'mcpFilter tests passed' fails
 process.exitCode = 1;
 const assert = require('assert');
@@ -10,7 +11,7 @@ const path = require('path');
 const { splitLines, createRelay, windowHider } = require('../src/mcpFilter');
 const { withheldAnswer, refusedCall, answerNotice } = require('../src/mcpAnswers');
 const { text } = require('../src/toolSecrets');
-const { hideTexts } = require('../src/secretHide');
+const { hideHere } = require('../src/mcpOutput');
 const { MAX_HIDE_CHARS } = require('../src/secretServer');
 
 const j = (...p) => p.join('');
@@ -615,23 +616,22 @@ function rig({ hide = hideK, toClient } = {}) {
     assert.deepStrictEqual(r.client.map(textsIn), [['N', 'late [h]']]);
   }
 
-  // ---- windowHider: the relay's hide. The windows are asked in turn, the one AW_SECRET_WINDOW names first, until one
-  // gives a reply that is one; else the filter hides the texts itself, by the rules alone: no handles, nothing held
+  // ---- windowHider: the relay's hide, on hideInWindows (secretWindows.js). The windows are asked in turn, the one
+  // AW_SECRET_WINDOW names first, until one gives a reply that is one; else the filter hides the texts itself
+  // (hideHere): no handles, nothing held
   const holder = { pid: 77, start: 's77' };
-  const parent = { pid: 66, start: 's66', ppid: 4242 };          // the filter's Claude Code, as main read it
-  const TAB = ['9c2e7a41', '0d5b3f86', 'e1a4c7d2', '6b9f0e35'].join('');   // the id a tab gave it, made up
   const sockOf = (pid) => path.join('/s', `window-${pid}.sock`);
   const W = (m) => ({ texts: m.texts.map((t) => t.split(K).join('[w]')), notice: 'W' });   // a window's reply
   const never = () => new Promise(() => {});
   /**
    * A windowHider over fake windows in /s, listed in the order given as [pid, reply]: a reply is a value, or a function
-   * of the request giving one. `asked` keeps each request, its socket and the time it was given.
+   * of the request giving one. `asked` keeps each request, its socket and the time it was given. The filter's
+   * environment has a Claude Code session's id, which no request names.
    */
-  const hider = (windows, { env = { AW_SECRET_WINDOW: '4242', CLAUDE_CODE_SESSION_ID: 'sess-1' }, holder: h = holder, parent: p = parent, tab = TAB,
-    timeoutMs } = {}) => {
+  const hider = (windows, { env = { AW_SECRET_WINDOW: '4242', CLAUDE_CODE_SESSION_ID: 'sess-1' }, holder: h = holder, timeoutMs } = {}) => {
     const asked = [];
     const hide = windowHider({
-      env, holder: h, parent: p, tab, name: 'ms365', timeoutMs,
+      env, holder: h, timeoutMs,
       socketDir: (o) => { assert.strictEqual(o.env, env); return '/s'; },
       listSockets: (dir) => { assert.strictEqual(dir, '/s'); return windows.map(([pid]) => sockOf(pid)); },
       request: (sock, msg, o) => {
@@ -644,33 +644,16 @@ function rig({ hide = hideK, toClient } = {}) {
   };
   const T = [`key ${K}`, 'text'], O = { fields: [null, 'type'], where: { item: "ms365's list-chat-messages" } };
   const BY_W = { texts: ['key [w]', 'text'], notice: 'W' };
-  /** What the filter gives hiding alone. */
-  const alone = (texts, fields) => {
-    const out = hideTexts(texts, { keepIds: true, fields });
-    return { texts: out.texts, notice: out.held.length ? answerNotice({ shim: null }) : null };
-  };
-  // the window AW_SECRET_WINDOW names is asked first, and alone when its reply is one: the hide request, given 5 s. It
-  // names the server, the Claude Code session that started the filter (CLAUDE_CODE_SESSION_ID), and that Claude Code,
-  // as its parent and as the tab's id it gave the filter, which the window keeps with the holder for the check's proof
-  // (note 124, Ruling 41's fix)
+  /** What the filter gives hiding alone: hideHere's texts and notice. */
+  const alone = (texts, fields) => { const out = hideHere(texts, { fields }); return { texts: out.texts, notice: out.notice }; };
+  // the window AW_SECRET_WINDOW names is asked first, and alone when its reply is one: the hide request, given 5 s,
+  // naming exactly the texts, their fields, the holder and where they came from: no server, session, parent or tab
   {
     const { hide, asked } = hider([[1, W], [4242, W], [9, W]]);
     assert.deepStrictEqual(await hide(T, O), BY_W);
     assert.deepStrictEqual(asked.map((a) => a.sock), [sockOf(4242)]);
-    assert.deepStrictEqual(asked[0].msg, { op: 'hide', texts: T, fields: O.fields, holder, where: O.where, name: 'ms365', session: 'sess-1', parent, tab: TAB });
+    assert.deepStrictEqual(asked[0].msg, { op: 'hide', texts: T, fields: O.fields, holder, where: O.where });
     assert.ok(asked[0].timeoutMs > 4000 && asked[0].timeoutMs <= 5000, `given ${asked[0].timeoutMs} ms`);
-  }
-  // no parent (main couldn't read it) and no tab (not a tab's Claude Code): each sent as null
-  {
-    const { hide, asked } = hider([[4242, W]], { parent: null, tab: null });
-    assert.deepStrictEqual(await hide(T, O), BY_W);
-    assert.deepStrictEqual(asked[0].msg, { op: 'hide', texts: T, fields: O.fields, holder, where: O.where, name: 'ms365', session: 'sess-1', parent: null, tab: null });
-  }
-  // no session id in the filter's environment, or an empty one: the session is null
-  for (const env of [{ AW_SECRET_WINDOW: '4242' }, { AW_SECRET_WINDOW: '4242', CLAUDE_CODE_SESSION_ID: '' }]) {
-    const { hide, asked } = hider([[4242, W]], { env });
-    assert.deepStrictEqual(await hide(T, O), BY_W);
-    assert.deepStrictEqual([asked[0].msg.name, asked[0].msg.session], ['ms365', null], JSON.stringify(env));
   }
   // one it names that isn't listed, or none named: the windows in the order listed
   for (const env of [{ AW_SECRET_WINDOW: '5' }, {}]) {
@@ -698,14 +681,14 @@ function rig({ hide = hideK, toClient } = {}) {
     assert.deepStrictEqual(await hide(T, O), { texts: T, notice: null });
     assert.strictEqual(asked.length, 1);
   }
-  // no reply that is one, or no window: the filter hides alone, with keepIds and the fields, as the window's hide does,
-  // but with no handles; its notice says the values can't be used. Nothing hidden: no notice
+  // no reply that is one, or no window: the filter hides alone (hideHere), with keepIds and the fields, as the window's
+  // hide does, but with no handles; its notice says the values can't be used. Nothing hidden: no notice
   for (const windows of [[[4242, {}], [1, { refused: 'too-long' }]], []]) {
     const { hide } = hider(windows);
     const texts = [`key ${K}`, S2], fields = [null, 'chatId'];
     const got = await hide(texts, { fields, where: { item: 'ms365' } });
     assert.deepStrictEqual(got, { texts: [`key ${PH('AWS access key')}`, S2], notice: answerNotice({ shim: null }) }, 'the id kept');
-    assert.deepStrictEqual(got.texts, hideTexts(texts, { keepIds: true, fields }).texts);
+    assert.deepStrictEqual(got, alone(texts, fields), "hideHere's texts and notice");
     assert.deepStrictEqual(await hide(['hello'], { fields: [null], where: {} }), { texts: ['hello'], notice: null });
   }
   // no holder (the filter's own start couldn't be read): no window is asked

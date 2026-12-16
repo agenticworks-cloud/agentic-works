@@ -17,12 +17,13 @@ body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); 
 .head .name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .head .repo { font-weight: 600; font-size: 1.1em; overflow-wrap: anywhere; }
 .head .place { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
-select.copy, .links select { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
+select.copy, select.branch { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
   border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 0 2px; }
 
-/* the row of links: what the tab shows, and at the right the branch it is shown for */
+/* the row of links: what the tab shows; under it, on a line of its own, the branch it is shown for */
 .links { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 4px; }
 .links .on { font-weight: 600; }
+.branchline { padding: 2px 0 4px; }
 
 /* the list */
 .empty { padding: 12px 0; color: var(--vscode-descriptionForeground); }

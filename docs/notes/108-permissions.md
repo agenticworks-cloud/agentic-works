@@ -816,8 +816,8 @@ Only the buttons this section is about are drawn; the pins, Check Out and the bi
   note [109](109-repo-branch-and-commits.md)'s "The links" has them. Permissions is there on a repo with a copy here
   while the Agents part's switch is on, as the button's title says *(my call)*. A switch never set counts as on, so
   the link shows also when the Agents part failed to start, and its page then says so.
-- **The branch** at the row's right is the one PRs go into and commits are read on (note 109, "The tab's branch");
-  on Permissions it is not drawn *(my call)*.
+- **The branch**, on a line of its own under the row since 2026-12-15, is the one PRs go into and commits are read on
+  (note 109, "The tab's branch"); on Permissions it is not drawn *(my call)*.
 - **The page** is the copy's as its own tab had it ([A copy's tab](#copytab)): the five per-folder
   rows; `from /git`, or `this copy` with **Back to**; `no workspace` for a copy outside every workspace; places with
   `~`; and the line linking the central tab. Its first line drops the repo's name, which the header has *(my call)*.

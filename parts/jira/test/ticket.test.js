@@ -101,6 +101,57 @@ test('open fetches, renders, writes the file, records seen and sets current when
   assert.strictEqual(s.tickets.frontFile(), file);
 });
 
+// 2026-12-15, Sean: "i don't think we show subtask list in the main window tab"
+test("render carries the ticket's children, read once, also when the loader's index knows the ticket", async () => {
+  const task = iss('DEMO-5', { summary: 'The task' });
+  const kids = [iss('DEMO-10', { parentKey: 'DEMO-5', type: 'Sub-task', isSubtask: true, assignee: { accountId: 'acc-alex', displayName: 'Alex Kim' } }),
+    iss('DEMO-8', { parentKey: 'DEMO-5', type: 'Sub-task', isSubtask: true, status: { name: 'Done', category: 'done' } })];
+  // the index knows the task but none of its sub-tasks (the loader keeps what it needs for the tree)
+  const s = setup({ issues: [task, ...kids], index: new Map([['DEMO-5', task]]) });
+  const panel = await opened(s, 'DEMO-5');
+  const [r] = posted(panel, 'render');
+  assert.deepStrictEqual(r.children, [
+    { key: 'DEMO-8', summary: 'Summary DEMO-8', type: 'Sub-task', status: { name: 'Done', category: 'done' }, assignee: null },
+    { key: 'DEMO-10', summary: 'Summary DEMO-10', type: 'Sub-task', status: { name: 'Open', category: 'new' }, assignee: 'Alex Kim' },
+  ], 'by key number');
+  assert.strictEqual(s.f.calls.filter((c) => c[0] === 'search' && c[1] === 'parent = DEMO-5').length, 1, 'read once');
+});
+
+test('children that cannot be read leave the ticket shown without them', async () => {
+  const s = setup({ issues: [iss('DEMO-1')] });
+  s.f.api.search = async () => { throw new Error('search down'); };
+  const panel = await opened(s);
+  const [r] = posted(panel, 'render');
+  assert.deepStrictEqual(r.children, []);
+  assert.ok(s.logs.some((l) => /search down/.test(l)));
+});
+
+// The chain reuses the one children read (2026-12-15, after the merge session's mutations of chainFor)
+const parentReads = (s, key) => s.f.calls.filter((c) => c[0] === 'search' && c[1] === `parent = ${key}`).length;
+
+test("a ticket the loader's index doesn't know: its children are read once, the chain reusing that read", async () => {
+  const s = setup({ issues: [iss('DEMO-5'), iss('DEMO-8', { parentKey: 'DEMO-5', type: 'Sub-task', isSubtask: true })] });
+  const panel = await opened(s, 'DEMO-5');
+  assert.deepStrictEqual(posted(panel, 'render')[0].children.map((c) => c.key), ['DEMO-8']);
+  assert.strictEqual(parentReads(s, 'DEMO-5'), 1, 'read once');
+});
+
+test('a failed children read is not tried again by the chain', async () => {
+  const s = setup({ issues: [iss('DEMO-1')] });
+  const reads = [];
+  s.f.api.search = async (jql) => { reads.push(jql); throw new Error('search down'); };
+  await opened(s);
+  assert.deepStrictEqual(reads.filter((q) => q === 'parent = DEMO-1'), ['parent = DEMO-1'], 'one read, none after it failed');
+});
+
+test("children the index lacks stay in the chain when the index knows the ticket", async () => {
+  const task = iss('DEMO-5');
+  const s = setup({ issues: [task, iss('DEMO-8', { parentKey: 'DEMO-5', type: 'Sub-task', isSubtask: true })], index: new Map([['DEMO-5', task]]) });
+  await opened(s, 'DEMO-5');
+  const text = fs.readFileSync(path.join(s.dir, 'issues', 'DEMO-5.jira'), 'utf8');
+  assert.match(text, /^Child +DEMO-8 /m, "the mirrored chain lists the child the index didn't have");
+});
+
 test('open of a missing key shows error and records no seen', async () => {
   const s = setup({ issues: [] });
   const panel = await opened(s, 'DEMO-404');

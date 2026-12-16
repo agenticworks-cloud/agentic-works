@@ -1753,3 +1753,9 @@ Checking out, with the failures that matter most:
 - How the tree is split into modules, and the tests' shape (offline stubs of `vscode`, `gh` and GitHub; one live
   test per flow above).
 - README and Marketplace listing.
+
+## The side bar's view at a start (2026-12-15)
+
+`gannet.main` is registered through `toldSideBar` (`src/sideBarTell.js`, Agentic Works' own copied byte for byte), so
+it tells Agentic Works when it shows or hides, and a start that opens the Explorer opens it again (Agentic Works' note
+101, *The side bar's view at a start*). On its own, without that service, the provider is registered as it is.

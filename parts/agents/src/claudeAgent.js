@@ -3,23 +3,22 @@
 // callbacks. Streaming-input mode keeps one CLI process per session so every
 // turn shares the same prompt cache and context.
 
-const { randomUUID, randomBytes } = require('crypto');
+const { randomUUID } = require('crypto');
 const os = require('os');
 const path = require('path');
 const { Relay } = require('./relay');
 const { gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, ownBackendSettings } = require('./gateway');
 const { probeBaseUrls } = require('./gatewayCheck');
 const { EDIT_TOOLS } = require('./permissions');
-const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, filterServerOf, ASK_MATCHER, text: secretText } = require('./toolSecrets');
+const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, mcpAnswer, named, ASK_MATCHER, MAX_CHECK_CHARS, text: secretText } = require('./toolSecrets');
+const { answerParts, hideHere, foundOf, answerWhere, itemOf } = require('./mcpOutput');
 const { markOutside, outsideOf } = require('./secretHook');
 // the look for held values (note 123), in the windows' sockets. A module that fails to load, or has no look, leaves the
-// check to its rules; each tab says so, and why (secretHooks), as nothing else would show it. With it, the proof that a
-// live aw-mcp-filter stands in front of a session's server (note 124): none, and every server's answers are checked
-let lookForHeld = null, filterRunning = null, lookMissing = '';
+// check to its rules; each tab says so, and why (secretHooks), as nothing else would show it
+let lookForHeld = null, lookMissing = '';
 try {
-  ({ lookForHeld, filterRunning } = require('./secretWindows'));
+  ({ lookForHeld } = require('./secretWindows'));
   if (typeof lookForHeld !== 'function') { lookForHeld = null; lookMissing = 'secretWindows.js has no lookForHeld'; }
-  if (typeof filterRunning !== 'function') filterRunning = null;
 } catch (e) { lookMissing = String((e && e.message) || e).split('\n')[0]; }
 
 class AsyncQueue {
@@ -70,9 +69,13 @@ class AsyncQueue {
  *   throw, asks as usual. Given the path Claude Code says the call is held up on, when it says one, and where the tab's environment
  *   puts Claude Code's own folder (CLAUDE_CONFIG_DIR, as set: unset, empty or relative included). Never asked of a question, nor of an
  *   ask Claude Code routes to a person (personOnly), nor while Claude Code says it is in plan.
- * @param {{config: () => import('./toolSecrets').CheckConfig, dir?: string}} [opts.toolCheck]  the secret check on tools (note 112), as
+ * @param {{config: () => import('./toolSecrets').CheckConfig, dir?: string, hide?: (texts: string[], o: object) => object|null,
+ *   exceptions?: () => {ignore: string[], allowed: string[]}}} [opts.toolCheck]  the secret check on tools (note 112), as
  *   this tab's own hooks (secretHooks), with the settings `config()` gives on each call: events of kind `secretFound` say what it found,
- *   by rule, never a value. `dir`, the program's folder, keeps the session's mark (Sends); with none, nothing is marked
+ *   by rule, never a value. `dir`, the program's folder, keeps the session's mark (Sends); with none, nothing is marked. `hide`, the
+ *   window's hide of an MCP answer's texts (`{ fields, where: { item }, hits }`), which holds what it hid under this tab and replies
+ *   `{ texts, notice, held }`, or a promise of that; null, or none, when it can't (note 126). `exceptions`, the user's Not a secret
+ *   and ignore, by which the tab hides an MCP answer itself; with none, the config's own
  * @param {object} [opts.sdk]                         stands in for the Agent SDK (the tests', which start no claude)
  */
 class ClaudeAgent {
@@ -93,9 +96,6 @@ class ClaudeAgent {
     this.pendingAsks = new Set();    // the secret check (secretHooks): the calls it asked about, until the user answers the card
     this.asked = new Set();          // those the user said yes to: their output passes
     this.replaced = new Map();       // the outputs it replaced, by call: the values found, and a test for them, until Claude Code passes the result on
-    // the id this tab gives the Claude Code it starts (AW_SECRET_TAB, note 124): its aw-mcp-filter sends it with each
-    // hide, and the secret check asks with it, so a window takes a filter as this Claude Code's (Ruling 41's fix)
-    this.secretTab = randomBytes(16).toString('hex');
     this.abort = new AbortController();
     this.done = this._run();
   }
@@ -110,11 +110,9 @@ class ClaudeAgent {
     const env = Object.assign(processEnv(this.opts), { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });
     // the secret check runs here, as the tab's own hooks: the program the user's settings run on each tool call steps aside
     // for a Claude Code whose parent is this process (secretHook.js)
-    // the window this tab belongs to: the aw-mcp-filter its agent runs asks it first (note 124); and this tab's id, which
-    // that filter sends with each hide, for the check to prove the filter this Claude Code's (Ruling 41's fix). Both set
-    // whether the check is on or not, as the filter runs either way; an id from the window's own environment never passes
+    // the window this tab belongs to: the aw-mcp-filter its agent runs asks it first (note 124). Set whether the check is
+    // on or not, as the filter runs either way
     env.AW_SECRET_WINDOW = String(process.pid);
-    env.AW_SECRET_TAB = this.secretTab;
     if (this.opts.toolCheck) env.PERCH_SECRET_CHECK_HOST = String(process.pid);
     if (this.opts.gateway) {
       // through the relay, which forwards to the gateway and reads which model each response came from
@@ -641,6 +639,25 @@ function valuesAndLines(found) {
 }
 
 /**
+ * Those of `values` no string of `texts` holds: each text read once when none does (holdsAnyOf), else each half of the
+ * values the same way, so a few values still held cost a few readings more.
+ */
+function heldByNone(values, texts) {
+  if (!values.length || !texts.some(holdsAnyOf(values))) return values;
+  if (values.length === 1) return [];
+  const half = values.length >> 1;
+  return [...heldByNone(values.slice(0, half), texts), ...heldByNone(values.slice(half), texts)];
+}
+
+/** Whether `r` is a window's reply to a hide of `count` texts: as many strings, a notice (null or a string), what it held. */
+function hideReply(r, count) {
+  return !!r && typeof r === 'object'
+    && Array.isArray(r.texts) && r.texts.length === count && r.texts.every((t) => typeof t === 'string')
+    && (r.notice === null || typeof r.notice === 'string')
+    && Array.isArray(r.held) && r.held.every((x) => !!x && typeof x === 'object' && typeof x.value === 'string' && typeof x.rule === 'string');
+}
+
+/**
  * The secret check in a tab's own Claude Code (note 112): hooks the Agent SDK calls in this process. Each call reads the
  * tab's settings (`opts.toolCheck.config()`).
  * - Before Bash, Read and the write tools: a call that reads a secret store or a credential file, or that matches one of
@@ -651,23 +668,33 @@ function valuesAndLines(found) {
  *   has read someone else's text, as an MCP tool's answer, a WebFetch, a WebSearch or a Read or Grep of the copies marks it
  *   (in `opts.toolCheck.dir`, the program's folder, so a terminal resuming the session has the mark too). Its yes lets
  *   no output through: the yes is for what goes out.
- * - After any tool: a named rule's value has the output withheld and the turn end at that call (`continue: false`, so
- *   background tasks go on); random-looking strings alone are hidden where they are. A failed tool's error is checked
- *   as an output is (but for a write's, which repeats the agent's own input). It cannot be replaced, nor can any output
- *   of a Claude Code too old to take a replacement (`ccVersion`, from its start message): a named value interrupts the
- *   turn instead (`heldBack`), and random-looking strings pass, said so (`unhidden`). An MCP server's answers are left
- *   to aw-mcp-filter (note 124) when the files allow it and a live filter of the session, started by this tab's own
- *   Claude Code (`secretTab`), is proven in front of it.
+ * - After any tool but an MCP server's answer: a named rule's value has the output withheld and the turn end at that
+ *   call (`continue: false`, so background tasks go on); random-looking strings alone are hidden where they are. A
+ *   failed tool's error is checked as an output is (but for a write's, which repeats the agent's own input). It cannot
+ *   be replaced, nor can any output of a Claude Code too old to take a replacement (`ccVersion`, from its start
+ *   message): a named value interrupts the turn instead (`heldBack`), and random-looking strings pass, said so
+ *   (`unhidden`).
+ * - After an MCP server's answer (mcpAnswer, note 126): hidden as aw-mcp-filter hides one, and the turn goes on. Its
+ *   strings (answerParts) go to the look, then to the window's hide (`opts.toolCheck.hide`), with each string's field,
+ *   the item they came from and the look's finds: the window hides them as one unit, ids kept, each value with its
+ *   handle, and holds what it hid under this tab. Its reply goes back in the output's own shape, its notice first.
+ *   With no reply that is one, the tab hides them itself (hideHere), without handles, by the user's exceptions
+ *   (`opts.toolCheck.exceptions`, else the config's own) and the look's finds. A failed call's error, and any answer of
+ *   a Claude Code too old to take a replacement, cannot be replaced: what the tab would hide decides, neither the look
+ *   nor the window asked, a named value interrupting the turn (`heldBack`) and random-looking strings passing, said so
+ *   (`unhidden`). An answer past MAX_CHECK_CHARS in all is said not checked, and passes.
  * - A replaced output's values are kept (`replaced`), with a test for them that reads a text once (holdsAnyOf), until
  *   Claude Code passes its result on, for `_onMessage` to tell whether Claude Code took the replacement. A value over
- *   several lines counts by each of its lines too.
+ *   several lines counts by each of its lines too; one the replacement itself still holds (an MCP answer's value
+ *   inside a longer word, where it is left) does not.
  * Each finding is an event of kind `secretFound`, told to the tab if it can be: the replacement, the values kept and the
  * stop never wait on it. Once Claude Code has stopped waiting for the hook (`signal`), the original output has passed on:
- * nothing is replaced, a value it would withhold is said as one the agent may have seen (`mayHaveSeen`, why `time`),
- * naming its rules, and random-looking strings as not hidden. A held-back call is stopped either way, as the stop is the
- * protection there; the signal is read just before the stop, for the words only, since the stop has Claude Code cancel
- * the hook, which aborts the signal too. The signal is read once what Claude Code sent meanwhile has been read; a cancel
- * that comes later is not seen, and `notReplaced` remains the backstop, as the result passed on then still holds a value. A hook never throws: a failure says the output could not be checked, and
+ * nothing is replaced, an output with more than random-looking strings found is said as one the agent may have seen
+ * (`mayHaveSeen`, why `time`), naming its rules, and random-looking strings alone as not hidden. A held-back call is
+ * stopped either way, as the stop is the protection there; the signal is read just before the stop, for the words only,
+ * since the stop has Claude Code cancel the hook, which aborts the signal too. The signal is read once what Claude Code
+ * sent meanwhile has been read; a cancel that comes later is not seen, and `notReplaced` remains the backstop, as the
+ * result passed on then still holds a value. A hook never throws: a failure says the output could not be checked, and
  * lets the call through.
  * @param {ClaudeAgent} agent
  */
@@ -711,52 +738,78 @@ function secretHooks(agent) {
       if (cfg && cfg.enabled) markOutside(dir(), sessionOf(input), label);
     } catch (_) { /* not marked */ }
   };
-  // an MCP server's answers are aw-mcp-filter's to hide (note 124) only on proof at run time: the files allow it
-  // (cfg.filtered), and a window holds a live filter of that name that hid an answer for the hook's session_id, started
-  // by this tab's own Claude Code: the filter's hide gave this tab's id (AW_SECRET_TAB), and its parent is a child of
-  // this window's process (Ruling 41's fix; a session resumed in another process keeps its id, and proves nothing
-  // here). Every window is asked (`toolCheck.running`, else secretWindows' filterRunning), as the look asks them: the
-  // filter may have been answered by another window than this one. Anything else, a throw included, leaves the check on
-  const proven = async (cfg, tool, input) => {
-    const server = filterServerOf(tool), session = input.session_id, running = agent.opts.toolCheck.running || filterRunning;
-    let yes = false;
-    try {
-      yes = server !== null && typeof session === 'string' && session !== '' && typeof running === 'function'
-        && typeof cfg.filtered === 'function' && cfg.filtered(server) === true
-        && (await running(server, session, { tab: agent.secretTab, window: process.pid })) === true;
-    } catch (_) { yes = false; }
-    return Object.assign({}, cfg, { filtered: (s) => yes && s === server });
+  // what the windows hold, looked for in an output's strings: the tab's own look, else the windows'; a failed look finds
+  // nothing
+  const lookIn = async (strings) => {
+    const look = agent.opts.toolCheck.held || lookForHeld;
+    if (!look) return [];
+    try { const got = await look(strings); return Array.isArray(got) ? got : []; } catch (_) { return []; }
+  };
+  // a named value in an output that can't be replaced: the turn is stopped. The signal is read before the stop: Claude
+  // Code cancels the hooks it waits for when the turn is interrupted, this one too, so after the stop it is aborted
+  // whatever came before. The stop, the protection here, is made whatever the signal says, and before the hook returns,
+  // which Claude Code, while it waits, waits for; the signal only chooses the words.
+  const holdBack = async (tool, found, where, late) => {
+    const gone = await late();
+    await agent._stop();
+    if (gone) say('mayHaveSeen', tool, found, where, 'time'); else say('heldBack', tool, found, where);
+    return {};
+  };
+  // the window's hide of an MCP answer's texts (`toolCheck.hide`): its reply when it is one; null for none, a throw, a
+  // rejection or another reply
+  const hideByWindow = async (texts, o) => {
+    const hide = agent.opts.toolCheck.hide;
+    if (typeof hide !== 'function') return null;
+    try { const r = await hide(texts, o); return hideReply(r, texts.length) ? r : null; } catch (_) { return null; }
+  };
+  // an MCP server's answer (note 126), hidden as aw-mcp-filter hides one: by the window, else by the tab itself
+  const answered = async (event, tool, toolInput, id, response, cfg, late) => {
+    const parts = answerParts(response), texts = parts.texts, fields = parts.fields;
+    if (texts.reduce((n, t) => n + t.length, 0) > MAX_CHECK_CHARS) { say('unchecked', tool, [], [], 'size'); return {}; }
+    // the user's exceptions, as the window has them; asked only when the tab hides
+    const exceptions = () => (typeof agent.opts.toolCheck.exceptions === 'function'
+      ? agent.opts.toolCheck.exceptions() : { ignore: cfg.ignore, allowed: cfg.allowed });
+    if (event !== 'PostToolUse' || !canHide(agent.ccVersion)) {
+      // nothing can be replaced: what the tab would hide decides, nothing asked or held
+      const { held } = hideHere(texts, { fields, exceptions: exceptions() });
+      if (!held.length) return {};
+      const found = foundOf(held), where = answerWhere(texts, held);
+      if (!named(found)) { say('unhidden', tool, found, where); return {}; }
+      return holdBack(tool, found, where, late);
+    }
+    const hits = await lookIn(texts);
+    const { texts: hidden, notice, held } = (await hideByWindow(texts, { fields, where: { item: itemOf(tool, toolInput) }, hits }))
+      || hideHere(texts, { fields, exceptions: exceptions(), hits });
+    if (!held.length) return {};
+    const found = foundOf(held), where = answerWhere(texts, held);
+    // a replacement stands only while Claude Code still waits for it
+    if (await late()) { if (named(found)) say('mayHaveSeen', tool, found, where, 'time'); else say('unhidden', tool, found, where); return {}; }
+    // the test for the values, built here beside the hiding, so the result Claude Code passes on is read once
+    // (_onMessage): of the values the replacement no longer holds
+    if (id) agent.replaced.set(id, { tool, found, where, holds: holdsAnyOf(heldByNone(valuesAndLines(found), hidden)) });
+    say('hidden', tool, found, where);
+    return { hookSpecificOutput: { hookEventName: event, updatedToolOutput: parts.put(hidden, notice) } };
   };
   const after = (event) => guarded(async (input, id, signal) => {
     if (event === 'PostToolUse') mark(input);
     if (id) { agent.pendingAsks.delete(id); if (agent.asked.delete(id)) return {}; }   // asked, and the user said yes on the card
-    const given = agent.opts.toolCheck.config(), tool = toolOf(input);
-    if (!given || !given.enabled) return {};
-    const cfg = await proven(given, tool, input);
+    const cfg = agent.opts.toolCheck.config(), tool = toolOf(input);
+    if (!cfg || !cfg.enabled) return {};
     // a failed call's error is checked as an output is: not that of a write (its error repeats the agent's own input),
     // not past the size, each value once
     const response = event === 'PostToolUseFailure' ? (typeof input.error === 'string' ? input.error : '') : input.tool_response;
-    // what the windows hold, looked for in the same strings; a failed look finds nothing
+    // whether Claude Code has stopped waiting for this hook, so the original output has gone on to the agent
+    const late = async () => { if (signal) await polled(); return !!(signal && signal.aborted); };
+    if (mcpAnswer(tool, input.tool_input)) return answered(event, tool, input.tool_input, id, response, cfg, late);
+    // what the windows hold, looked for in the same strings
     const strings = outputStrings(tool, response, cfg);
-    let hits = [];
-    const look = agent.opts.toolCheck.held || lookForHeld;
-    if (strings && look) { try { const got = await look(strings); if (Array.isArray(got)) hits = got; } catch (_) { hits = []; } }
-    const c = checkOutput(tool, response, cfg, hits);
+    const c = checkOutput(tool, response, cfg, strings ? await lookIn(strings) : []);
     if (c.kind === 'none') return {};
     if (c.kind === 'unchecked') { say('unchecked', tool, [], [], c.why); return {}; }
     const found = c.found, withhold = c.kind === 'withhold';
-    // whether Claude Code has stopped waiting for this hook, so the original output has gone on to the agent
-    const late = async () => { if (signal) await polled(); return !!(signal && signal.aborted); };
     if (event !== 'PostToolUse' || !canHide(agent.ccVersion)) {
       if (!withhold) { say('unhidden', tool, found, c.where); return {}; }
-      // the signal is read before the stop: Claude Code cancels the hooks it waits for when the turn is interrupted, this
-      // one too, so after the stop it is aborted whatever came before. The stop, the protection here, is made whatever the
-      // signal says, and before the hook returns, which Claude Code, while it waits, waits for; the signal only chooses the
-      // words.
-      const gone = await late();
-      await agent._stop();
-      if (gone) say('mayHaveSeen', tool, found, c.where, 'time'); else say('heldBack', tool, found, c.where);
-      return {};
+      return holdBack(tool, found, c.where, late);
     }
     // a replacement stands only while Claude Code still waits for it
     if (await late()) { if (withhold) say('mayHaveSeen', tool, found, c.where, 'time'); else say('unhidden', tool, found, c.where); return {}; }

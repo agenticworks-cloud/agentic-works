@@ -15,7 +15,6 @@ const { splitLines, createRelay, windowHider } = require('../src/mcpFilter');
 const USAGE = 'aw-mcp-filter: usage: aw-mcp-filter --name <name> -- <command> [<args>…]';
 const GRACE_MS = 5000;   // what a server has to exit once the client's input has ended; then SIGTERM
 const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];   // passed on to the server
-const TAB_ID = /^[0-9a-f]{32}$/;   // the id a tab gives its Claude Code in AW_SECRET_TAB, as claudeAgent.js makes it
 const reasonOf = (e) => (e && e.message) || String(e);
 /** Whether an error is a pipe's other end gone (EPIPE), or a write after that: no error to report. */
 const gone = (e) => !!e && (e.code === 'EPIPE' || e.code === 'ERR_STREAM_DESTROYED');
@@ -52,20 +51,13 @@ async function main({ argv = [], env = process.env, spawn = childProcess.spawn, 
   const log = (line) => { try { stderr.write(line + '\n'); } catch { /* nowhere to say it */ } };
   const couldNotStart = (e) => log(`aw-mcp-filter: ${name}: ${command} could not start: ${reasonOf(e)}`);
 
-  // the filter's own process, as the holder of the values a window hides for it; then its parent, the Claude Code that
-  // started it (Claude Code starts a stdio server itself, and the shim execs Node), which a window keeps beside the
-  // holder for the check's proof (Ruling 41's fix); each read once. No holder: no window is asked. No parent (its own
-  // read or the parent's failed, or the parent has no start): the proof is lost, never the hiding
-  let holder = null, parent = null;
+  // the filter's own process, read once, as the holder of the values a window hides for it. No holder (the read failed,
+  // or gave no start): no window is asked, and the filter hides alone
+  let holder = null;
   try {
     const self = readProc(process.pid);
     if (self && typeof self.start === 'string' && self.start) holder = { pid: process.pid, start: self.start };
-    const up = self ? readProc(self.ppid) : null;
-    if (up && typeof up.start === 'string' && up.start) parent = { pid: self.ppid, start: up.start, ppid: up.ppid };
-  } catch { /* what couldn't be read stays null */ }
-  // the id a Claude tab gave the Claude Code it started, passed on to its servers with the rest of its environment:
-  // kept only when it is one; none in a terminal's
-  const tab = typeof env.AW_SECRET_TAB === 'string' && TAB_ID.test(env.AW_SECRET_TAB) ? env.AW_SECRET_TAB : null;
+  } catch { /* no holder */ }
 
   let server;
   try {
@@ -81,7 +73,7 @@ async function main({ argv = [], env = process.env, spawn = childProcess.spawn, 
     toClient: (text) => new Promise((resolve, reject) => {
       stdout.write(text + '\n', (e) => (e && !gone(e) ? reject(e) : resolve()));
     }),
-    hide: windowHider({ env, holder, parent, tab, name, request, listSockets, socketDir }),
+    hide: windowHider({ env, holder, request, listSockets, socketDir }),
     log,
   });
   /** One line to the relay. A line it can't check (it throws, or rejects) is dropped and said; the filter goes on. */

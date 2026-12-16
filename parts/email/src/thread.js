@@ -2,8 +2,12 @@
 // The thread tabs: one webview panel for each email thread, read from the mailbox when it opens and again after every
 // check, kept in workspaceState so that tabs come back (savedTabs.js). The page (media/thread.js) draws what is posted
 // here; bodies, names and subjects are other people's words, so nothing here turns them into markup, and a link opens
-// only when it is https. The reply box under the messages sends through reply.js. Ask (ask.js) opens the thread's Claude
-// chat through the Agents part, from the footer and from a message.
+// only when it is https. An email is shown as it's written (note 117): its HTML is made a tree here, in a worker
+// (htmlTreeWorker.js), and the page builds the email from that tree with only what can't run or load
+// (media/emailHtml.js), parsing nothing; its pictures come from here as data, those sent with it from the mailbox, those
+// on the web after his Show pictures (pictures.js); a junk email's never, and it shows as text. The reply
+// box under the messages sends through reply.js. Ask (ask.js) opens the thread's Claude chat through the Agents part,
+// from the footer and from a message.
 //
 // A reply is never posted twice, in one window or in several on one store folder (note 117). Each thread has one record
 // of its reply in the store, changed only under its lock (store.update): `pendingId` names the reply (the page's id for
@@ -14,12 +18,16 @@
 // never guesses: after every look, and on every store change, it answers from the record, and with no sign-in it keeps
 // what it shows.
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const vscode = require('vscode');
 const { cleanSubject, fromHim } = require('./rules');
 const { dayClock } = require('./time');
 const { segments } = require('./text');
 const { replyTarget, recipients, replyLine, createReplier, LOOK_FOR_MS, COULD_NOT_CHECK } = require('./reply');
 const { sameText } = require('./html');
+const { dataUri, webPicturesOf, cidsOf, fetchWebPicture, createLimit } = require('./pictures');
+const { HTML_MOST } = require('./mail');
+const { htmlTreeOf, stopHtmlTrees, DEADLINE_MS } = require('./htmlTreeWorker');
 const ask = require('./ask');
 
 const VIEW_TYPE = 'pigeon.thread';
@@ -39,6 +47,41 @@ const LOCK_TRIES = 5;
 const LOCK_APART_MS = 20;
 const blockFor = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const TAB_TITLE = 'Email';   // one tab per kind, so the tab's label names the kind; the page's header shows the subject
+const HTML_MAX = 1024 * 1024;   // an email whose HTML is longer shows as text
+const showsAsHtml = (h) => typeof h === 'string' && h.length <= HTML_MAX;
+// the most a post's trees may come to as JSON: VS Code makes a post's JSON on the host's thread, in time that grows with
+// it (382 MB took 1.75 s), and throws past half a gigabyte; the older emails' trees past it aren't sent (_postable)
+const POST_MOST = 64 * 1024 * 1024;
+// and the most they may cost the tab to copy, in characters' worth: VS Code's webview frame takes the post and gives the
+// page a copy of it, on the tab's thread, before the page's read begins, in time that grows with the arrays and strings
+// in it more than with its characters. A tree's JSON characters count one each, its arrays 120 and its strings 17
+// (htmlTree's arrays and strings), as the tab's copy takes: 128 million is about 0.2 s, six reports of 12,000 rows. A
+// tree goes to the page once (_postView), and those past it aren't sent (_postable)
+const COPY_MOST = 128e6;
+const ARRAY_COPY = 120;
+const STRING_COPY = 17;
+// a read goes through its emails' HTML for as long as the worker gives one tree at most, its first tree that long and
+// each after it what's left: the emails it hasn't reached by then, or whose tree that cut short (or the worker's wait
+// for other reads' trees), show as text till the next read; and a read that overtakes another has what's left of that
+// one's time. So a thread shows in 2 s whatever its emails' HTML, and whatever else is read (note 117)
+const READ_MS = DEADLINE_MS;
+/** Why an email's HTML has no tree, as the log says it (htmlTree's `over`): the email shows as text. */
+const noTree = (over) => (over === 'time' ? `An email's HTML took too long to go through (over ${DEADLINE_MS / 1000} s): it shows as text`
+  : typeof over === 'string' && over !== 'failed' ? `An email's HTML is too big to show as written (${over}): it shows as text`
+    : "An email's HTML couldn't be gone through: it shows as text");
+// why the page shows an email as text, its layout costing Chromium too long (emailHtml.js's over), as the log says it;
+// a word the host doesn't know isn't logged
+const TOO_LONG = new Map([['rtl', 'its right-to-left lines'], ['boxes', 'its boxes'], ['painted', 'its rounded or see-through boxes'],
+  ['inline', 'its nested inline elements'], ['inline-blocks', 'its nested inline-blocks'],
+  ['isolates', 'its words set apart for their direction'], ['underlines', 'its underlined or struck-through words'],
+  ['quotes', 'its quotations'], ['numbers', 'its numbered list items'], ['small-caps', 'its small capitals'], ['words', 'its words']]);
+/** Text for a page's attribute, in double quotes. */
+const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+// web pictures, after Show pictures: so many fetched at a time for all the tabs, and for one tab so many addresses and
+// so much of their data URIs, past which the rest are answered as failed
+const WEB_AT_ONCE = 4;
+const WEB_TAB_MOST = 300;
+const WEB_TAB_BYTES = 50 * 1024 * 1024;
 const isHttps = (url) => typeof url === 'string' && /^https:\/\//i.test(url);
 const nameOf = (r) => (r && r.emailAddress && (r.emailAddress.name || r.emailAddress.address)) || '';
 const namesOf = (list) => (Array.isArray(list) ? list : []).map(nameOf).filter(Boolean);
@@ -74,12 +117,17 @@ class Threads {
    * @param o.frontChanged() the thread in front, or its copy, changed: the Agents part asks again; optional
    * @param o.chatEveryMs   the wait between looks for the Agents part's command; optional, 5 s
    * @param o.sleep(ms)     the wait between looks for a reply, for tests; optional
+   * @param o.serial        the mailbox's queue (serial.js): its reads go one after another; optional
+   * @param o.fetchWeb      the fetch of a web picture, for tests; optional, the global fetch
+   * @param o.htmlTree(html) an email's tree, for tests; optional, made in the worker (htmlTreeWorker.js)
+   * @param o.readClock()   the clock a read's time is told by, in ms, for tests; optional, performance.now
    * @param o.log(line)
    */
   constructor(o) {
     Object.assign(this, o);
     this.tabs = new Map();   // conversationId -> tab
     this.frontTab = null;
+    this._webLimit = createLimit(WEB_AT_ONCE);   // the web pictures being fetched, for all the tabs
     this._faceV = 0;       // bumped when a photo arrives: the src then differs, so the page loads the replaced file again
     this._faceTimer = null;
     // a photo arrived: each open thread is posted again with the new srcs (photos come in bursts: one post for them)
@@ -90,10 +138,11 @@ class Threads {
     }) : null;
   }
 
-  /** What stops the photo re-posts. */
+  /** What stops the photo re-posts, and the worker that makes the emails' trees. */
   dispose() {
     if (this._offFaces) { const o = this._offFaces; this._offFaces = null; (o.dispose || o)(); }
     if (this._faceTimer) { clearTimeout(this._faceTimer); this._faceTimer = null; }
+    stopHtmlTrees();
   }
 
   /** The webview may read the media folder and, for the photos, the cache folder. */
@@ -120,7 +169,7 @@ class Threads {
       if (!tab.view || !tab.thread) continue;
       const byId = new Map(tab.thread.messages.map((m) => [m.id, m]));
       tab.view = { ...tab.view, messages: tab.view.messages.map((v) => ({ ...v, ...this._facesOf(tab, byId.get(v.id) || {}) })) };
-      this._post(tab, tab.view);
+      this._postView(tab);
     }
   }
 
@@ -166,9 +215,9 @@ class Threads {
 
   /** After each check: every open tab reads its thread again (a tab that never read it tries again). */
   async refresh() {
-    // with a serial the reads go one after another (all queued now), so a check never has many reads in flight
-    const read = (tab) => (this.serial ? this.serial.run(() => this._read(tab)) : this._read(tab));
-    await Promise.all([...this.tabs.values()].map(read));
+    // with a serial each read's calls to the mailbox take their turns in its queue, with the other reads' and the
+    // check's, so a check never has many in flight; what a read makes of what it read (its emails' trees) is outside it
+    await Promise.all([...this.tabs.values()].map((tab) => this._read(tab, this.serial)));
   }
 
   /** The store changed (a clear or a reply in another window, a check): each tab shows whether its thread still counts,
@@ -233,6 +282,9 @@ class Threads {
       dirty: false,   // the page has a typed, unsent draft: one-tab-per-kind keeps it open (a sent/failed reply is on record)
       chat: false, chatTimer: null, chatTries: 0,   // whether the Agents part's command is there; the watch for it
       active: panel.active, toFront: panel.active,   // brought to the front, and its copy not yet made current.email
+      trees: null, due: null,   // what stops its newest read's trees; when a read going through its HTML shows it by
+      sent: new Map(),   // id -> the key of the tree its page was sent for it, since the page was loaded (_postView)
+      leftOut: 0,   // the emails whose trees the last read's view couldn't carry, as the log last said (_postable)
     };
     this.tabs.set(id, tab);
     panel.title = TAB_TITLE;   // restore brings the panel back with its last label (a subject, from before this): reset it
@@ -249,6 +301,7 @@ class Threads {
     });
     panel.onDidDispose(() => {
       tab.closed = true;   // its looks end; a POST in flight still settles the record
+      if (tab.trees) tab.trees.abort();   // the tree its read is making is stopped
       clearInterval(tab.chatTimer); tab.chatTimer = null;
       this.tabs.delete(id);
       // the copy goes with its last tab, in any window; never let a failure here keep the rest from running
@@ -265,16 +318,27 @@ class Threads {
     const media = this._media();
     const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'thread.css'));
     const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'thread.js'));
+    // an email's box: its cleaner, before the page, and its stylesheet, which the page puts inside the box: named, and
+    // as its text, of which the page makes one stylesheet that is there before Chromium lays a box out (a stylesheet
+    // linked in the box comes after, and the box is all laid out again then: twice the time, note 117)
+    const emailJs = webview.asWebviewUri(vscode.Uri.joinPath(media, 'emailHtml.js'));
+    const emailCss = webview.asWebviewUri(vscode.Uri.joinPath(media, 'emailHtml.css'));
+    let emailStyle = '';
+    try { emailStyle = fs.readFileSync(vscode.Uri.joinPath(media, 'emailHtml.css').fsPath, 'utf8'); } catch (e) {
+      this.log(`Reading the email box's stylesheet failed: ${(e && e.message) || e}`);
+    }
     const csp = webview.cspSource;
+    // a picture is the webview's own (a photo) or data the host gave (an email's): nothing is loaded from the web
     return `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp}; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; script-src 'nonce-${nonce}';">
+<link rel="stylesheet" href="${css}"></head><body data-email-css="${emailCss}" data-email-style="${attr(emailStyle)}"><script nonce="${nonce}" src="${emailJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
   }
 
   _receive(tab, m) {
     if (!m) return;
     if (m.type === 'ready') {
-      if (tab.view) this._post(tab, tab.view); else this._read(tab);
+      tab.sent = new Map();   // a page loaded again has none of the trees
+      if (tab.view) this._postView(tab); else this._read(tab);
       this._ready(tab, outOf(m.out));
       this._bg(this._lookForChat(tab));
       return;
@@ -285,6 +349,13 @@ class Threads {
     if (m.type === 'send') { this._bg(this._send(tab, m)); return; }
     if (m.type === 'retry') { this._bg(this._retry(tab, m)); return; }
     if (m.type === 'openLink') { if (isHttps(m.url)) this._open(m.url); return; }
+    if (m.type === 'pictures') { this._bg(this._pictures(tab, m)); return; }
+    if (m.type === 'webPicture') { this._bg(this._webPicture(tab, m)); return; }
+    if (m.type === 'asText') {
+      if (TOO_LONG.has(m.why)) this.log(`An email would take too long to lay out as written (${TOO_LONG.get(m.why)}): it shows as text`);
+      else if (m.why === 'build') this.log('An email would take the page too long to build as written: it shows as text');
+      return;
+    }
     if (m.type === 'openOutlook') {
       const newest = tab.thread && tab.thread.messages[tab.thread.messages.length - 1];
       if (newest && isHttps(newest.webLink)) this._open(newest.webLink);
@@ -769,8 +840,31 @@ class Threads {
    *  an email, once Outlook's Safe Links has wrapped it) and turns a %2B into a +. */
   _open(url) { Promise.resolve(vscode.env.openExternal(url)).catch((e) => this.log(e)); }
 
-  _post(tab, message) {
-    try { Promise.resolve(tab.panel.webview.postMessage(message)).catch(() => { /* the tab closed */ }); } catch (e) { /* the tab closed */ }
+  /** A message to a tab's page. One that can't be sent (VS Code throws for a post it can't make into JSON) is logged,
+   *  unless the tab has closed, and then `onFailed` is called. */
+  _post(tab, message, onFailed) {
+    const failed = (e) => {
+      if (!tab.closed) this.log(`Sending a thread's tab a message failed (${message && message.type}): ${(e && e.name) || 'Error'}: ${(e && e.message) || e}`);
+      if (onFailed) onFailed();
+    };
+    try { Promise.resolve(tab.panel.webview.postMessage(message)).catch(failed); } catch (e) { failed(e); }
+  }
+
+  /** The tab's view, to its page: each email's tree once (tab.sent), since the page was loaded, which keeps it till it's
+   *  built (media/thread.js). A later post names it by its key alone, while each post names it: one that doesn't (the
+   *  email shows as text) lets it go, and its tree is sent again. A post that couldn't be sent leaves them all to be. */
+  _postView(tab) {
+    const sent = new Map();
+    const messages = tab.view.messages.map((v) => {
+      if (typeof v.key !== 'string') return v;
+      const had = tab.sent.get(v.id) === v.key;
+      sent.set(v.id, v.key);
+      if (!had) return v;
+      const { tree, ...named } = v;
+      return named;
+    });
+    tab.sent = sent;
+    this._post(tab, { ...tab.view, messages }, () => { tab.sent = new Map(); });
   }
 
   _counting(id) {
@@ -783,19 +877,20 @@ class Threads {
     for (const tab of this.tabs.values()) {
       if (!tab.view) continue;
       const counting = this._counting(tab.id);
-      if (counting !== tab.view.counting) { tab.view.counting = counting; this._post(tab, tab.view); }
+      if (counting !== tab.view.counting) { tab.view.counting = counting; this._postView(tab); }
     }
   }
 
   /** What the box shows: the email it answers, the line for Reply all and for Reply, and whether that email is a newer one
-   *  than the page showed before. null when no email from a person is left (the page offers Open in Outlook). */
-  async _replyOf(tab, sign, messages, mine, now) {
+   *  than the page showed before. null when no email from a person is left (the page offers Open in Outlook). Its calls
+   *  to the mailbox go through graph (_read). */
+  async _replyOf(tab, sign, messages, mine, now, graph = (fn) => fn()) {
     const shown = tab.view && tab.view.reply;
     const before = tab.noBaseline ? null : shown;
     let target;
     try {
       target = await replyTarget(messages, async (id) => {
-        if (!tab.headers.has(id)) tab.headers.set(id, await sign.mail.headers(id));
+        if (!tab.headers.has(id)) tab.headers.set(id, await graph(() => sign.mail.headers(id)));
         return tab.headers.get(id);
       }, mine);
     } catch (e) {
@@ -811,21 +906,211 @@ class Threads {
     return { answering: target.id, all: line(true), one: own ? null : line(false), newer };
   }
 
+  /**
+   * The trees of the thread's emails, the page's to build them from: { byId, keep }, byId each one's { tree, key }.
+   * Only the newest 100 emails' HTML is read: read again only when one of them is an email the last read didn't go
+   * through, and then only for those, or for all when the sign-in changed. What has left them (gone from the thread, or
+   * pushed out by newer ones) is let go at each read, whether it reads or not, and read again if it comes back.
+   *
+   * Each email's tree is made in a worker (htmlTreeWorker; this.htmlTree stands in for it in tests), off the host's
+   * thread and outside the mailbox's queue, one after another, newest first, until the read has spent READ_MS on them:
+   * those it hasn't reached by then show as text, and the next read goes through them. A read that overtook one still
+   * going through the tab's HTML has only what was left of that one's time (tab.due): the tab shows by when it would
+   * have. One with no tree shows as text: its HTML over a megabyte, or, as the log says, too big to show as written, too
+   * long to go through, or failed. A read that is stale (overtaken, its tab closed, another sign-in) makes no more
+   * trees, and the one it's making is stopped once it's overtaken or its tab closes (signal, _read).
+   *
+   * keep is what the tab keeps once the read is its newest (_read), or null when the read failed: that is logged, and
+   * leaves what was read before, the rest of the emails as text. Its calls to the mailbox go through graph (_read).
+   */
+  async _htmlOf(tab, sign, messages, { graph, stale, signal }) {
+    const had = tab.html && tab.html.sign === sign ? tab.html : null;
+    const ids = new Set(messages.slice(-HTML_MOST).map((m) => m.id));
+    const kept = () => new Map(had ? [...had.byId].filter(([id]) => ids.has(id)) : []);
+    const fresh = had ? [...ids].filter((id) => !had.ids.has(id)) : null;
+    if (had && !fresh.length) { const byId = kept(); return { byId, keep: { sign, ids, byId } }; }
+    let read;
+    try {
+      read = await graph(() => sign.mail.htmlOf(tab.id, fresh ? { want: new Set(fresh) } : {}));
+    } catch (e) {
+      this.log(`Reading a thread's HTML failed: ${(e && e.name) || 'Error'}${e && e.status ? ' ' + e.status : ''}: ${(e && e.message) || e}`);
+      return { byId: kept(), keep: null };
+    }
+    const byId = kept();
+    const gone = new Set(ids);   // the emails this read has gone through: the next reads those not among them
+    const todo = fresh ? new Set(fresh) : ids;   // a draft, or one past the newest 100, isn't gone through
+    const clock = this.readClock || (() => performance.now());
+    const begun = clock();
+    const owed = tab.due > begun;   // a read it overtook was going through the tab's HTML, and had time left
+    const until = owed ? tab.due : begun + READ_MS;
+    tab.due = until;
+    let late = 0, first = !owed;
+    for (const id of [...ids].reverse()) {   // newest first
+      const h = todo.has(id) ? read.get(id) : undefined;
+      if (!showsAsHtml(h)) continue;   // none (it is text), or over a megabyte: it shows as text
+      if (stale()) return { byId, keep: null };
+      const left = until - clock();
+      if (!first && left <= 0) { gone.delete(id); late++; continue; }
+      // the first tree has the worker's whole deadline, though the read's clock has moved since it began; one after it,
+      // what's left of the read's time: one stopped then is cut short, not too long, and the next read goes through it,
+      // as it does one the worker says is late (its wait for others' trees took some of its time)
+      const deadline = first ? DEADLINE_MS : Math.min(DEADLINE_MS, left);
+      first = false;
+      const made = await (this.htmlTree || htmlTreeOf)(h, { deadline, signal });
+      if (stale()) return { byId, keep: null };
+      if (made && made.tree) byId.set(id, { tree: made.tree, key: made.key, size: made.size, arrays: made.arrays, strings: made.strings });
+      else if (made && (made.over === 'late' || (made.over === 'time' && deadline < DEADLINE_MS))) { gone.delete(id); late++; }
+      else this.log(noTree(made && made.over));
+    }
+    if (late) this.log(`Going through a thread's HTML took over ${READ_MS / 1000} s: ${late} ${late === 1 ? 'email shows' : 'emails show'} as text till the next read`);
+    return { byId, keep: { sign, ids: gone, byId } };
+  }
+
+  /** The tab keeps the trees of its newest read, and lets go of the pictures of the emails whose tree it no longer has. */
+  _keepHtml(tab, keep) {
+    tab.html = keep;
+    for (const kept of [tab.pictures, tab.webOf]) if (kept) for (const id of kept.keys()) if (!keep.byId.has(id)) kept.delete(id);
+  }
+
+  /** What the page is given of an email's HTML: the tree it builds the email from, and the tree's key, which names its
+   *  HTML; none of a junk email's, nor of one with no tree (_htmlOf), or past what a post may carry (_postable): it shows
+   *  as text. */
+  _htmlFor(m, byId) {
+    const t = m.folder === 'junk' ? null : byId.get(m.id);
+    return t ? { tree: t.tree, key: t.key } : {};
+  }
+
+  /** The trees the thread's page may have, newest first, while what they come to as JSON is POST_MOST at most, and what
+   *  they cost the tab to copy COPY_MOST: the emails before the one that would pass either show as text, and the log
+   *  says so, once for the tab while as many are (tab.leftOut: a check reads each open tab every two minutes). */
+  _postable(tab, messages, byId) {
+    const out = new Map();
+    let size = 0, copy = 0, left = 0;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      const t = m.folder === 'junk' ? null : byId.get(m.id);
+      if (!t) continue;
+      size += t.size || 0;
+      copy += (t.size || 0) + ARRAY_COPY * (t.arrays || 0) + STRING_COPY * (t.strings || 0);
+      if (size > POST_MOST || copy > COPY_MOST) left++; else out.set(m.id, t);
+    }
+    if (left && left !== tab.leftOut) this.log(`A thread's HTML is too much to send its tab at once: ${left} ${left === 1 ? 'email shows' : 'emails show'} as text`);
+    tab.leftOut = left;
+    return out;
+  }
+
+  /** One of the thread's emails the page names, unless it is junk: its pictures are never fetched. */
+  _shown(tab, id) {
+    const m = typeof id === 'string' && tab.thread ? tab.thread.messages.find((x) => x.id === id) : null;
+    return m && m.folder !== 'junk' ? m : null;
+  }
+
+  /** The tree of one of the thread's emails the page names, if the page is given one: none of a junk email's, nor of
+   *  one that shows as text, which has no pictures to read and isn't gone through for them. */
+  _ownTree(tab, id) {
+    const own = this._shown(tab, id) && tab.html && tab.html.byId.get(id);
+    return own ? own.tree : null;
+  }
+
+  /** The pictures sent with an email, for its box: those its tree shows, read once for the tab, through the mailbox's
+   *  queue, and answered as data URIs by Content-ID, those that are pictures. An email whose tree shows none, or that
+   *  shows as text, is answered with none, unread. A read that fails, or can't be made for want of a sign-in, is
+   *  answered as failed, so the page asks again at its next read; a failure is logged, and the next ask reads again. */
+  async _pictures(tab, m) {
+    if (!this._shown(tab, m.id)) return;
+    const own = this._ownTree(tab, m.id);
+    const want = own ? cidsOf(own) : new Set();
+    if (!want.size) { this._post(tab, { type: 'pictures', id: m.id, pictures: {} }); return; }
+    const failed = { type: 'pictures', id: m.id, failed: true };
+    const sign = this.signIn();
+    if (!sign) { this._post(tab, failed); return; }
+    if (!tab.pictures) tab.pictures = new Map();
+    let got = tab.pictures.get(m.id);
+    if (!got) {
+      // its turn in the queue may come after the tab has closed: then nothing is read
+      const read = () => (tab.closed ? [] : sign.mail.inlinePictures(m.id, { want }));
+      got = (this.serial ? this.serial.run(read) : read()).then((list) => Object.fromEntries(list.map((p) => [p.contentId, dataUri(p.bytes)]).filter((p) => p[1])));
+      tab.pictures.set(m.id, got);
+    }
+    try {
+      const pictures = await got;
+      if (!tab.closed) this._post(tab, { type: 'pictures', id: m.id, pictures });
+    } catch (e) {
+      if (tab.pictures.get(m.id) === got) tab.pictures.delete(m.id);
+      this.log(`Reading an email's pictures failed: ${(e && e.name) || 'Error'}${e && e.status ? ' ' + e.status : ''}: ${(e && e.message) || e}`);
+      if (!tab.closed) this._post(tab, failed);
+    }
+  }
+
+  /** The web pictures of one of the thread's emails the page names, none of a junk email's: the https addresses its tree
+   *  gives its pictures, worked out once for that tree. */
+  _webOf(tab, id) {
+    const own = this._ownTree(tab, id);
+    if (own === null) return null;
+    if (!tab.webOf) tab.webOf = new Map();
+    const had = tab.webOf.get(id);
+    if (had && had.tree === own) return had.urls;
+    const urls = webPicturesOf(own);
+    tab.webOf.set(id, { tree: own, urls });
+    return urls;
+  }
+
+  /** A picture on the web, after his Show pictures: only one the email's tree shows, fetched once for the tab
+   *  (pictures.js), four at a time for all the tabs, the tabs taking turns, none whose tab has closed by its turn, and
+   *  answered as a data URI, or as failed. A tab takes 300 addresses: one past them is answered as failed, unfetched,
+   *  and those taken are still fetched. Once its pictures come to 50 MB, the one that passed it is answered as failed,
+   *  and so is every one still on its way: one already being fetched when it comes, one waiting its turn unfetched.
+   *  What it fetched is kept for the tab, until it closes, so no address is fetched twice. */
+  async _webPicture(tab, m) {
+    const own = typeof m.url === 'string' ? this._webOf(tab, m.id) : null;
+    if (!own || !own.has(m.url)) return;
+    if (!tab.web) { tab.web = new Map(); tab.webBytes = 0; }
+    const answer = (src) => {
+      if (!tab.closed) this._post(tab, src ? { type: 'webPicture', id: m.id, url: m.url, src } : { type: 'webPicture', id: m.id, url: m.url, failed: true });
+    };
+    let got = tab.web.get(m.url);
+    if (!got) {
+      if (tab.webFull || tab.web.size >= WEB_TAB_MOST) { this._webLimitReached(tab); answer(null); return; }
+      got = this._webLimit.run(() => (tab.closed || tab.webFull ? null : fetchWebPicture(m.url, { fetch: this.fetchWeb || globalThis.fetch })), tab).then((src) => {
+        if (!src || tab.webFull) return null;
+        if (tab.webBytes + src.length > WEB_TAB_BYTES) { tab.webFull = true; this._webLimitReached(tab); return null; }
+        tab.webBytes += src.length;
+        return src;
+      }, (e) => {
+        this.log(`Fetching a web picture failed: ${(e && e.message) || e}`);
+        return null;
+      });
+      tab.web.set(m.url, got);
+    }
+    answer(await got);
+  }
+
+  /** A tab's web pictures reached a limit, its 300 addresses or its 50 MB: logged once for the tab. */
+  _webLimitReached(tab) {
+    if (tab.webLimitSaid) return;
+    tab.webLimitSaid = true;
+    this.log(`A thread's web pictures reached their limit (${WEB_TAB_MOST} pictures, ${WEB_TAB_BYTES / 1024 / 1024} MB): no more are fetched in its tab`);
+  }
+
   /** Reads the thread and shows it. A failed first read says so in the tab; a failed later one keeps what is shown.
    *  With no sign-in yet (a tab brought back after a reload, before it is back) there is nothing to read with: the tab
-   *  waits, saying nothing, and reads with the next refresh, which a sign-in brings. */
-  async _read(tab) {
+   *  waits, saying nothing, and reads with the next refresh, which a sign-in brings. With `serial` (the mailbox's
+   *  queue), each of its calls to the mailbox takes its turn in it. */
+  async _read(tab, serial) {
     const read = ++tab.reads;   // a read that another has overtaken changes nothing
+    if (tab.trees) tab.trees.abort();   // and the tree it's making is stopped (htmlTreeWorker)
+    const trees = tab.trees = new AbortController();
     const sign = this.signIn();
     if (!sign) return;
     // nor does one begun under an earlier sign-in: its messages are of that account's mailbox
     const stale = () => read !== tab.reads || this.tabs.get(tab.id) !== tab || this.signIn() !== sign;
+    const graph = serial ? (fn) => serial.run(fn) : (fn) => fn();
     try {
-      const [{ messages, older }, addresses] = await Promise.all([sign.mail.threadOf(tab.id), sign.addresses()]);
+      const [{ messages, older }, addresses] = await Promise.all([graph(() => sign.mail.threadOf(tab.id)), graph(() => sign.addresses())]);
       if (stale()) return;
       const mine = new Set(addresses.map((a) => String(a).toLowerCase()));
       const now = this.now();
-      const reply = await this._replyOf(tab, sign, messages.filter((m) => m.folder !== 'deleted'), mine, now);
+      const reply = await this._replyOf(tab, sign, messages.filter((m) => m.folder !== 'deleted'), mine, now, graph);
       if (stale()) return;
       tab.mine = mine;
       if (tab.owed && this.store()) {
@@ -836,21 +1121,27 @@ class Threads {
         const aside = out && tab.reply && tab.reply.pendingId !== out.pendingId && this._busyWith(tab, tab.reply.pendingId);
         this._bg(aside ? this._lookOut(tab, out) : out ? this._answerOut(tab, out) : this._fromRecord(tab, { look: true }));
       }
+      const { byId: html, keep } = await this._htmlOf(tab, sign, messages, { graph, stale, signal: trees.signal });
+      if (stale()) return;   // an overtaken read keeps none of its trees: the newer one's stay
+      tab.due = null;   // the tab shows: the next read has its own time
+      if (keep) this._keepHtml(tab, keep);
       const subject = cleanSubject(messages.length ? messages[messages.length - 1].subject : '');
       tab.thread = { conversationId: tab.id, subject, messages };
       this._copy(tab);
+      const sent = this._postable(tab, messages, html);
       tab.view = {
         type: 'thread', conversationId: tab.id, account: this._account(), subject, counting: this._counting(tab.id), reply,
         ...(older ? { older: true } : {}),
         messages: messages.map((m) => ({
           id: m.id, from: nameOf(m.from), to: namesOf(m.toRecipients), cc: namesOf(m.ccRecipients), ...this._facesOf(tab, m),
           when: dayClock(m.receivedDateTime || m.sentDateTime, now), segments: pageSegments(m),
+          ...this._htmlFor(m, sent),
           attachments: (m.attachments || []).map((a) => ({ name: a.name, size: a.size })), mine: fromHim(m, mine),
           ...(MARKS[m.folder] ? { mark: MARKS[m.folder] } : {}),
         })),
       };
       // the tab's label stays the kind (TAB_TITLE, set at attach); the subject rides tab.view to the page's header
-      this._post(tab, tab.view);
+      this._postView(tab);
     } catch (e) {
       if (stale()) return;
       this.log(`Reading a thread failed: ${(e && e.name) || 'Error'}${e && e.status ? ' ' + e.status : ''}: ${(e && e.message) || e}`);

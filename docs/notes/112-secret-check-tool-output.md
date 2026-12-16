@@ -121,10 +121,11 @@ would see the secret is the moment to say "pipe it into the script, don't print 
 
 Every tool's output is checked *(Sean)*, except output that only repeats what the agent wrote (Non-goals) and the output
 of a command the user allowed above. The check is the composer's (`findSecrets`), with the same `ignore` expressions and
-the same **Not a secret** hashes *(my call: one list of exceptions for both)*. An MCP server's answers are left to
-`aw-mcp-filter` when a VS Code window holds that server's filter, running, for the agent's session and started by the
-agent's own Claude Code, and no config file names the server unfiltered: it has hidden them already
-([note 124](124-secrets-in-mcp-answers.md)).
+the same **Not a secret** hashes *(my call: one list of exceptions for both)*. An MCP server's answer is hidden as
+`aw-mcp-filter` ([note 124](124-secrets-in-mcp-answers.md)) hides one: the same rules, the answer as one unit, ids
+kept, each value held by a window with a handle, the filter's notice first, and the turn goes on. So an answer the
+filter has hidden comes out unchanged ([note 126](126-one-way-to-hide-mcp-answers.md)). The answers of the servers on
+the user's own machine (`codebase`, `ide`) are checked as below, as every other output is.
 
 The "Secret assignment" rule learns the names it misses today *(my call; the composer gains them too)*: camelCase
 (`accessToken`, `clientSecret`, `refreshToken`, `sessionToken`), `api-key`, and names that run on past the word

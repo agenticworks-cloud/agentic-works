@@ -11,6 +11,7 @@ const { createStore, accountIn } = require('../src/store');
 const { createSavedTabs } = require('../src/savedTabs');
 const { createGraph } = require('../src/graph');
 const { createMail } = require('../src/mail');
+const { treeOf } = require('../src/htmlTree');
 const ext = require('../src/extension');
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -40,17 +41,35 @@ const msg = (id, over = {}) => Object.assign({
   webLink: 'https://example.com/m/' + id, parentFolderId: 'inbox', attachments: [],
 }, over);
 
-/** A fake mail: `threads[conversationId]` is what thread() answers, `fail` makes it throw; the calls are counted. */
+/** A fake mail: `threads[conversationId]` is what thread() answers, `fail` makes it throw; the calls are counted. The
+ *  HTML of a thread's emails is `html[conversationId]` ({ id: html }; `htmlFail` makes its read throw), and the pictures
+ *  sent with an email `pictures[id]` ([{ contentId, bytes }]), the Content-IDs each read wanted in `wanted`. */
 function fakeMail() {
-  const mail = { threads: { 'conv-1': [msg('m1')] }, fail: null, calls: 0 };
+  const mail = { threads: { 'conv-1': [msg('m1')] }, fail: null, calls: 0, html: {}, htmlFail: null, htmlCalls: 0, htmlWants: [], pictures: {}, pictureCalls: 0, wanted: [] };
   mail.thread = async (id) => { mail.calls++; if (mail.fail) throw mail.fail; return mail.threads[id] || []; };
   mail.threadOf = async (id) => ({ messages: await mail.thread(id), older: !!mail.older });
+  mail.htmlOf = async (id, o) => {
+    mail.htmlCalls++;
+    const want = o && o.want;
+    mail.htmlWants.push(want ? [...want] : null);
+    if (mail.htmlFail) throw mail.htmlFail;
+    return new Map(Object.entries(mail.html[id] || {}).filter(([k]) => !want || want.has(k)));
+  };
+  mail.inlinePictures = async (id, o) => {
+    mail.pictureCalls++;
+    mail.wanted.push([...((o && o.want) || [])]);
+    if (mail.picturesFail) { const e = mail.picturesFail; mail.picturesFail = null; throw e; }
+    return mail.pictures[id] || [];
+  };
   mail.me = async () => ['ben.carter@example.com'];
   mail.headers = async () => [];
   return mail;
 }
 
-/** Threads with a fake mail and the real store; `world.signIn` is null while nobody is signed in. */
+/** Threads with a fake mail and the real store; `world.signIn` is null while nobody is signed in. An email's tree is
+ *  made on the test's thread (htmlTree's treeOf), so what the host does with it is let run in a few ticks; with
+ *  o.worker, in the worker, as in Agentic Works. o.htmlTree stands in for either, and o.readClock for the clock a read's
+ *  time is told by. */
 function make(o = {}) {
   ui.panels.length = 0; ui.opened = []; ui.out = [];
   const dir = tmp();
@@ -63,7 +82,8 @@ function make(o = {}) {
   const saved = createSavedTabs({ state, key: 'pigeon.openTabs.v1', viewType: 'pigeon.thread', tabGroups: vscode.window.tabGroups, graceMs: 1 });
   const threads = new Threads({
     extensionUri: MEDIA, now: () => T0, signIn: () => world.signIn, store: () => store, saved, account: () => accountIn(path.join(dir, 'email')),
-    faces: o.faces, photosDir: o.photosDir, faceRepaintMs: o.faceRepaintMs, onCleared: () => { world.cleared++; }, chatEveryMs: o.chatEveryMs, serial: o.serial, log: (l) => world.logs.push(String(l)),
+    faces: o.faces, photosDir: o.photosDir, faceRepaintMs: o.faceRepaintMs, onCleared: () => { world.cleared++; }, chatEveryMs: o.chatEveryMs, serial: o.serial, fetchWeb: o.fetchWeb, log: (l) => world.logs.push(String(l)),
+    ...(o.worker ? {} : { htmlTree: o.htmlTree || ((h) => treeOf(h)) }), readClock: o.readClock,
   });
   return Object.assign(world, { threads, store, saved, state, panels: () => ui.panels.filter((p) => p.viewType === 'pigeon.thread') });
 }
@@ -73,7 +93,28 @@ const counting = (id, conv = 'conv-1') => ({
 });
 /** The page of a tab says it is ready, and what the host does about it is let run. */
 async function ready(panel) { panel.webview._receive({ type: 'ready' }); await settle(); }
-const lastThread = (panel) => [...panel.webview.posted].reverse().find((m) => m.type === 'thread');
+/** The last view posted to a tab's page, each email's tree as the page has it: posted with it, or with a post before it
+ *  since the page was last loaded, each post since naming that email by that key (the host sends each tree once). An
+ *  email the page has no tree for has its key and no tree. */
+function lastThread(panel) {
+  const { posted, loads } = panel.webview;
+  let has = new Map(), last;
+  posted.forEach((v, i) => {
+    if (loads.includes(i)) has = new Map();
+    if (v.type !== 'thread') return;
+    const now = new Map();
+    for (const x of v.messages) {
+      if (typeof x.key !== 'string') continue;
+      if (x.tree !== undefined) now.set(x.id, { key: x.key, tree: x.tree });
+      else if (has.has(x.id) && has.get(x.id).key === x.key) now.set(x.id, has.get(x.id));
+    }
+    has = now;
+    last = v;
+  });
+  return last && { ...last, messages: last.messages.map((x) => (typeof x.key === 'string' ? { ...x, tree: (has.get(x.id) || {}).tree } : x)) };
+}
+/** The views posted to a tab's page, as they were sent. */
+const threadPosts = (panel) => panel.webview.posted.filter((m) => m.type === 'thread');
 
 test('one tab per thread, labelled by kind; the header subject drops its prefixes; a second open shows it', async () => {
   const w = make();
@@ -128,7 +169,7 @@ test('opening a thread also closes an Email tab VS Code brought back but has not
   w.saved.opened('conv-3', { conversationId: 'conv-3' }, 'Email');
   const waiting = ui.openTab({ label: 'Email', viewType: 'pigeon.thread' });
   const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
-  w.threads.open('conv-1'); await settle();
+  w.threads.open('conv-1'); await settleTimers();   // the close runs in a timer, a tick after the open
   assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [other], 'the waiting Email tab is closed; no other tab is');
   assert.ok(!w.saved.entries().some((e) => e.id === 'conv-3'), 'and does not come back');
   assert.ok(!w.threads.tabs.get('conv-1').panel.disposed, 'the thread opened stays');
@@ -325,6 +366,32 @@ test('only https links open, and only through the editor', async () => {
   assert.deepStrictEqual(ui.opened, ['https://filter.example.com/?u=1']);
 });
 
+test("the page's word that an email shows as text, its layout or its build too costly, is logged by its reason; one the host doesn't know isn't", async () => {
+  const w = make();
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (const why of ['rtl', 'boxes', 'painted', 'inline', 'inline-blocks', 'isolates', 'underlines', 'quotes', 'numbers', 'small-caps',
+    'words', 'build', 'breaks', 'constructor', 'evil\nline', 42, undefined]) {
+    panel.webview._receive({ type: 'asText', why });
+  }
+  await settle();
+  assert.deepStrictEqual(w.logs.filter((l) => /lay out|to build/.test(l)), [
+    'An email would take too long to lay out as written (its right-to-left lines): it shows as text',
+    'An email would take too long to lay out as written (its boxes): it shows as text',
+    'An email would take too long to lay out as written (its rounded or see-through boxes): it shows as text',
+    'An email would take too long to lay out as written (its nested inline elements): it shows as text',
+    'An email would take too long to lay out as written (its nested inline-blocks): it shows as text',
+    'An email would take too long to lay out as written (its words set apart for their direction): it shows as text',
+    'An email would take too long to lay out as written (its underlined or struck-through words): it shows as text',
+    'An email would take too long to lay out as written (its quotations): it shows as text',
+    'An email would take too long to lay out as written (its numbered list items): it shows as text',
+    'An email would take too long to lay out as written (its small capitals): it shows as text',
+    'An email would take too long to lay out as written (its words): it shows as text',
+    'An email would take the page too long to build as written: it shows as text',
+  ]);
+});
+
 test("a link, and Open in Outlook, open just as the email has them: an address inside one isn't encoded again",
   async () => {
     // Outlook's Safe Links writes each link in an email as an address inside its own, encoded once; Outlook's own
@@ -373,14 +440,875 @@ test('a restored tab reads its thread again', async () => {
   assert.strictEqual(panel.disposed, false);
 });
 
-test('the page is set with a nonce policy that allows no remote content', () => {
+test('the page is set with a nonce policy that allows no remote content: a picture is the webview\'s, or data the host gives', () => {
   const w = make();
   w.threads.open('conv-1');
   const html = w.panels()[0].webview.html;
   const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
-  assert.ok(html.includes(`<script nonce="${nonce}" src=`));
-  assert.ok(html.includes("default-src 'none'; style-src vscode-resource:; img-src vscode-resource:; script-src 'nonce-" + nonce + "';"));
+  assert.ok(html.includes("default-src 'none'; style-src vscode-resource:; img-src vscode-resource: data:; script-src 'nonce-" + nonce + "';"));
+  // the email's cleaner, then the page, each with the nonce; the email box's stylesheet on the body for the page, named
+  // and as its text, which the page makes the box's stylesheet of, there before the box is laid out (note 117)
+  const scripts = [...html.matchAll(/<script nonce="([^"]+)" src="([^"]+)"><\/script>/g)].map((s) => [s[1], s[2].replace(/.*\//, '')]);
+  assert.deepStrictEqual(scripts, [[nonce, 'emailHtml.js'], [nonce, 'thread.js']]);
+  const body = /<body data-email-css="[^"]*\/emailHtml\.css" data-email-style="([^"]*)">/.exec(html);
+  assert.ok(body, html);
+  const text = body[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+  assert.strictEqual(text, fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.css'), 'utf8'));
+  assert.ok(text.includes('"Segoe UI"') && body[1].includes('&quot;Segoe UI&quot;'), 'its quotes kept in the attribute');
   assert.ok(!/https?:\/\/[^"']*"/.test(html.replace(/<script[^>]*>|<link[^>]*>/g, '')), 'no remote address in the page');
+});
+
+// ---- as it's written (note 117): an email's HTML, and its pictures
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const PNG_URI = 'data:image/png;base64,' + PNG.toString('base64');
+/** An email's HTML as a view carries it: the tree and key htmlTree makes of it ({} for an email that shows as text). */
+const written = (html) => { const t = treeOf(html); return { tree: t.tree, key: t.key }; };
+const asWritten = (...htmls) => htmls.map((h) => (h === undefined ? {} : written(h)));
+/** What a posted view's email carries of its HTML: its tree and key, or {} when it shows as text. */
+const carried = (m) => (m.tree === undefined && m.key === undefined ? {} : { tree: m.tree, key: m.key });
+
+test("an email's HTML rides with its view as the tree the page builds it from, but a junk email's, or one over a megabyte", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2', { folder: 'junk' }), msg('m3'), msg('m4')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>Win <a href="https://x.example">now</a></p>', m3: '<p>' + 'x'.repeat(1024 * 1024) + '</p>' };
+  w.threads.open('conv-1');
+  await ready(w.panels()[0]);
+  const v = lastThread(w.panels()[0]).messages;
+  assert.deepStrictEqual(v.map(carried), asWritten('<p>Hi</p>', undefined, undefined, undefined));
+  assert.ok(!v.some((m) => 'html' in m), 'its HTML stays with the host: the page never parses an email');
+  assert.deepStrictEqual(v[0].segments, ['The job failed.'], 'its text rides too, for when the HTML has nothing to show');
+  assert.strictEqual(v[1].mark, 'Junk');
+});
+
+test("an email whose HTML is too big to show as written shows as text, gone through once, and the log says why; its pictures aren't read", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  // 60,001 line breaks (240 KB): more elements than the page is given (htmlTree's LIMITS)
+  const big = '<br>'.repeat(60001) + '<img src="cid:ana@teams">';
+  w.mail.html['conv-1'] = { m1: big, m2: '<p>Hi</p><img src="cid:ana@teams">' };
+  w.mail.pictures = { m1: [{ contentId: 'ana@teams', bytes: PNG }], m2: [{ contentId: 'ana@teams', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten(undefined, '<p>Hi</p><img src="cid:ana@teams">'));
+  panel.webview._receive({ type: 'pictures', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures'), [{ type: 'pictures', id: 'm1', pictures: {} }]);
+  assert.deepStrictEqual(w.mail.wanted, [], 'none of its pictures is read');
+  const said = () => w.logs.filter((l) => /HTML/.test(l));
+  assert.deepStrictEqual(said(), ["An email's HTML is too big to show as written (elements): it shows as text"]);
+  await w.threads.refresh();
+  assert.strictEqual(said().length, 1, 'gone through once');
+});
+
+test("an email's tree is made off the host's thread: the host goes on with its other work meanwhile", async () => {
+  const w = make({ worker: true });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  // one tag with 30,000 attributes (200 KB): parse5 looks for each among those before it, about a second in one step
+  let html = '<p';
+  for (let i = 0; i < 30000; i++) html += ` a${i}`;
+  w.mail.html['conv-1'] = { m1: html + '>Hi</p>' };
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 10);
+  const t = performance.now();
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (let i = 0; i < 500 && !lastThread(panel); i++) await new Promise((r) => setTimeout(r, 10));
+  const ms = performance.now() - t;
+  clearInterval(timer);
+  assert.ok(lastThread(panel), 'the thread is shown');
+  assert.ok(ms > 300, `gone through for ${ms} ms`);
+  assert.ok(ticks >= ms / 10 / 3, `the host's timers ran ${ticks} times in ${ms} ms`);
+  w.threads.dispose();
+});
+
+test("Email stopping stops the tree being made in the worker: the email shows as text, and the log says so", async () => {
+  const w = make({ worker: true });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  let html = '<p';   // a second's work, as above
+  for (let i = 0; i < 30000; i++) html += ` a${i}`;
+  w.mail.html['conv-1'] = { m1: html + '>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);   // its tree has been asked of the worker
+  const t = performance.now();
+  w.threads.dispose();
+  for (let i = 0; i < 100 && !lastThread(panel); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(performance.now() - t < 500, 'stopped, not gone through to its end');
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), ["An email's HTML couldn't be gone through: it shows as text"]);
+  assert.deepStrictEqual(carried(lastThread(panel).messages[0]), {});
+});
+
+test("an email's HTML that couldn't be gone through shows as text, and the log says so", async () => {
+  const w = make({ htmlTree: () => ({ tree: null, over: 'failed' }) });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(carried(lastThread(panel).messages[0]), {});
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), ["An email's HTML couldn't be gone through: it shows as text"]);
+});
+
+test("an email whose tree took too long to make shows as text, and the log says so; it isn't gone through again", async () => {
+  let asked = 0;
+  const w = make({ htmlTree: () => { asked++; return { tree: null, over: 'time' }; } });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(carried(lastThread(panel).messages[0]), {});
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), ["An email's HTML took too long to go through (over 2 s): it shows as text"]);
+  await w.threads.refresh();
+  assert.strictEqual(asked, 1);
+});
+
+test("an email's HTML of a megabyte to the character rides with its view; one character more and it shows as text", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  const html = (n) => '<p>' + 'x'.repeat(n - 7) + '</p>';   // n characters long
+  w.mail.html['conv-1'] = { m1: html(1024 * 1024), m2: html(1024 * 1024 + 1) };
+  w.threads.open('conv-1');
+  await ready(w.panels()[0]);
+  assert.deepStrictEqual(lastThread(w.panels()[0]).messages.map(carried), asWritten(html(1024 * 1024), undefined));
+});
+
+test("a thread's HTML is read again only for an email it hasn't read, or another sign-in; a failed read leaves text", async () => {
+  const w = make();
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  await w.threads.refresh();
+  assert.strictEqual(w.mail.htmlCalls, 1, 'nothing new: not read again');
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>New</p>' };
+  await w.threads.refresh();
+  assert.strictEqual(w.mail.htmlCalls, 2);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>Hi</p>', '<p>New</p>'));
+  w.signIn = { ...w.signIn };   // another sign-in
+  await w.threads.refresh();
+  assert.strictEqual(w.mail.htmlCalls, 3);
+  w.mail.htmlFail = Object.assign(new Error('Too many requests'), { name: 'GraphError', status: 429 });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3')];
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>Hi</p>', '<p>New</p>', undefined), 'what it read stays; the rest is text');
+  assert.ok(w.logs.some((l) => l === "Reading a thread's HTML failed: GraphError 429: Too many requests"), w.logs.join('\n'));
+});
+
+test("a new email: only the HTML of the emails new since the last read is asked for, and what was read before stays", async () => {
+  const w = make();
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>New</p>' };   // m3 is text
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>Hi</p>', '<p>New</p>', undefined));
+  w.mail.threads['conv-1'] = [msg('m2'), msg('m3'), msg('m4')];   // m1 gone from the thread
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>New</p>', m4: '<p>Newer</p>' };
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>New</p>', undefined, '<p>Newer</p>'));
+  assert.deepStrictEqual([...w.threads.tabs.get('conv-1').html.byId.keys()].sort(), ['m2', 'm4'], 'what left the thread is let go');
+  w.signIn = { ...w.signIn };   // another sign-in: all read again
+  await w.threads.refresh();
+  assert.deepStrictEqual(w.mail.htmlWants, [null, ['m2', 'm3'], ['m4'], null]);
+});
+
+test("a read overtaken by a newer one keeps none of its HTML: an email only the newer read saw still has its pictures", async () => {
+  const w = make({ fetchWeb: async () => new Response(PNG, { status: 200 }) });
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  // m2 comes, and the read that sees it is slow to read its HTML; then m3 comes, and the next read ends first
+  const slow = deferred();
+  const htmlOf = w.mail.htmlOf;
+  w.mail.htmlOf = async (id, o) => { const r = await htmlOf(id, o); if (o.want && !o.want.has('m3')) await slow.p; return r; };
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>Two</p>' };
+  const older = w.threads.refresh();
+  await settle();
+  const three = '<img src="cid:ana@teams"><img src="https://p.example/a.png">';
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>Two</p>', m3: three };
+  w.mail.pictures = { m3: [{ contentId: 'ana@teams', bytes: PNG }] };
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>Hi</p>', '<p>Two</p>', three));
+  slow.resolve();
+  await older;
+  panel.webview._receive({ type: 'pictures', id: 'm3' }); await settle();
+  panel.webview._receive({ type: 'webPicture', id: 'm3', url: 'https://p.example/a.png' }); await settle(); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures' || m.type === 'webPicture'), [
+    { type: 'pictures', id: 'm3', pictures: { 'ana@teams': PNG_URI } },
+    { type: 'webPicture', id: 'm3', url: 'https://p.example/a.png', src: PNG_URI },
+  ]);
+});
+
+test("an email's tree is made once: a read given its HTML again, with a new email's, doesn't make it again", async () => {
+  const made = [];
+  const w = make({ htmlTree: (h) => { made.push(h); return treeOf(h); } });
+  // the mailbox gives the HTML of every email on the pages it reads, not only of those asked for (mail.js)
+  w.mail.htmlOf = async (id) => new Map(Object.entries(w.mail.html[id] || {}));
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>New</p>' };
+  await w.threads.refresh();
+  assert.deepStrictEqual(made, ['<p>Hi</p>', '<p>New</p>']);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>Hi</p>', '<p>New</p>'));
+});
+
+test("a read whose tab has closed makes no more trees: they would keep the trees of a thread opened after it waiting", async () => {
+  const asked = [];
+  const held = deferred();
+  const w = make({ htmlTree: async (h) => { asked.push(h); await held.p; return treeOf(h); } });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>2</p>', m3: '<p>3</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(asked, ['<p>3</p>'], 'newest first, one after another');
+  panel.dispose();
+  held.resolve();
+  await settle();
+  assert.deepStrictEqual(asked, ['<p>3</p>'], 'none once its tab has closed');
+});
+
+/** A stand-in for the worker's tree that ends only when its read goes stale, as the worker's does (htmlTreeWorker). */
+const untilStale = (o) => new Promise((r) => o.signal.addEventListener('abort', () => r({ tree: null, over: 'stale' })));
+
+test("a read another overtakes, or whose tab closes, stops the tree it's making: one made for nothing would keep the next read's waiting", async () => {
+  // an open overtaken 0.3 s in by a refresh showed at 4 s: the refresh's tree waited for the open's (the seventh review)
+  const signals = [];
+  const w = make({ htmlTree: (h, o) => { signals.push(o.signal); return untilStale(o); } });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(signals.map((s) => s.aborted), [false]);
+  const refreshing = w.threads.refresh();
+  assert.strictEqual(signals[0].aborted, true, "the open's tree is stopped as the refresh's read begins");
+  await settle();
+  assert.deepStrictEqual(signals.map((s) => s.aborted), [true, false], "the refresh's read asks for it again");
+  panel.dispose();
+  assert.deepStrictEqual(signals.map((s) => s.aborted), [true, true], 'and its tree is stopped as its tab closes');
+  await refreshing;
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), [], 'a stale read says nothing of its trees');
+  assert.strictEqual(lastThread(panel), undefined);
+});
+
+test("a read that overtakes one going through the tab's HTML keeps its time: the tab shows by when that one would have", async () => {
+  let now = 0, slow = true;
+  const deadlines = [];
+  // the open's tree is being made till its read is overtaken; each after it is stopped at its deadline, while slow
+  const w = make({ readClock: () => now, htmlTree: (h, o) => {
+    deadlines.push(Math.round(o.deadline));
+    if (deadlines.length === 1) return untilStale(o);
+    if (!slow) return treeOf(h);
+    now += o.deadline;
+    return { tree: null, over: 'time' };
+  } });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  now = 300;
+  await w.threads.refresh();
+  // the open's read began at 0 s: the refresh's, begun at 0.3 s, has till 2 s, and its first tree what's left, 1.7 s
+  assert.deepStrictEqual(deadlines, [2000, 1700]);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten(undefined));
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), ["Going through a thread's HTML took over 2 s: 1 email shows as text till the next read"]);
+  // once the tab shows, a read has its own 2 s, even one begun before the last read's time would have run out
+  slow = false;
+  now = 5000;
+  await w.threads.refresh();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>2</p>' };
+  now = 5500;
+  await w.threads.refresh();
+  assert.deepStrictEqual(deadlines, [2000, 1700, 2000, 2000]);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>1</p>', '<p>2</p>'));
+});
+
+test("an email whose tree the worker says is late, its wait for other reads' trees taking its time, shows as text till the next read, which makes it", async () => {
+  let late = true;
+  const w = make({ htmlTree: (h) => (late ? { tree: null, over: 'late' } : treeOf(h)) });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten(undefined));
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), ["Going through a thread's HTML took over 2 s: 1 email shows as text till the next read"]);
+  late = false;
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>1</p>'));
+});
+
+test("the trees a post gives the page come to 64 MiB of JSON at most, newest first: the older emails show as text, and the log says so", async () => {
+  // VS Code makes a post's JSON on the host's thread, in time that grows with it, and throws past half a gigabyte: twenty
+  // emails of titles of control characters held the host 1.6 s, and their tab never showed (the seventh review)
+  const big = 40 * 1024 * 1024;
+  const w = make({ htmlTree: (h) => ({ ...treeOf(h), size: h === '<p>small</p>' ? 100 : big }) });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3'), msg('m4'), msg('m5', { folder: 'junk' })];
+  w.mail.html['conv-1'] = { m1: '<p>small</p>', m2: '<p>2</p>', m3: '<p>small</p>', m4: '<p>4</p>', m5: '<p>5</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  // a junk email's tree isn't sent, and counts for nothing; m4 and m3 come to 40 MiB and a little; m2 would take them
+  // past 64 MiB, and the emails before it show as text too
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten(undefined, undefined, '<p>small</p>', '<p>4</p>', undefined));
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), ["A thread's HTML is too much to send its tab at once: 2 emails show as text"]);
+});
+
+test("the trees a post gives the page are what the tab copies in about 0.2 s at most, counted by their arrays and strings as well as their characters, newest first: the older emails show as text, and the log says so", async () => {
+  // the tab copies a post before its page reads it, in time that grows with the arrays and strings in it more than with
+  // its characters: thirty reports of 12,000 rows, 27 MiB, held it 2.1 s (the re-review of the seventh review)
+  const MANY = { '<p>4</p>': { arrays: 500000 }, '<p>3</p>': { strings: 3960000 }, '<p>2</p>': { size: 1000000 } };
+  const w = make({ htmlTree: (h) => ({ ...treeOf(h), ...MANY[h] }) });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3'), msg('m4')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>2</p>', m3: '<p>3</p>', m4: '<p>4</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  // m4's 500,000 arrays are 60 million characters' worth to copy, m3's 3,960,000 strings 67.3 million: with their
+  // characters, under 128 million; m2's million characters take them past it, and the emails before it show as text
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten(undefined, undefined, '<p>3</p>', '<p>4</p>'));
+  const said = () => w.logs.filter((l) => /HTML/.test(l));
+  assert.deepStrictEqual(said(), ["A thread's HTML is too much to send its tab at once: 2 emails show as text"]);
+  // the log says so once for the tab, while as many are left out (a check reads each open tab every two minutes)
+  await w.threads.refresh();
+  assert.strictEqual(said().length, 1);
+  MANY['<p>5</p>'] = { arrays: 10000 };   // a newer email of 1.2 million: m3 is left out too
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3'), msg('m4'), msg('m5')];
+  w.mail.html['conv-1'].m5 = '<p>5</p>';
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten(undefined, undefined, undefined, '<p>4</p>', '<p>5</p>'));
+  assert.deepStrictEqual(said().slice(1), ["A thread's HTML is too much to send its tab at once: 3 emails show as text"]);
+});
+
+test("each email's tree goes to its page once: a later post names it by its key alone, and a page loaded again is sent them all again", async () => {
+  // a thread's trees in every post held the tab to copy them again at each read (the re-review of the seventh review)
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>2</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  const sent = () => threadPosts(panel).at(-1).messages.map((m) => [m.id, m.tree !== undefined, m.key]);
+  const key = (id) => written(w.mail.html['conv-1'][id]).key;
+  assert.deepStrictEqual(sent(), [['m1', true, key('m1')], ['m2', true, key('m2')]]);
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>2</p>', m3: '<p>3</p>' };
+  await w.threads.refresh();
+  assert.deepStrictEqual(sent(), [['m1', false, key('m1')], ['m2', false, key('m2')], ['m3', true, key('m3')]], 'only the new one goes');
+  // a re-post (here, the thread's counting as the view had it changing) carries none again
+  const posts = threadPosts(panel).length;
+  w.threads.tabs.get('conv-1').view.counting = !w.threads.tabs.get('conv-1').view.counting;
+  w.threads._showCounting();
+  assert.strictEqual(threadPosts(panel).length, posts + 1);
+  assert.deepStrictEqual(sent().map((s) => s[1]), [false, false, false]);
+  // the page loads again (it has none of them): each goes again, once
+  await ready(panel);
+  assert.deepStrictEqual(sent().map((s) => s[1]), [true, true, true]);
+  await w.threads.refresh();
+  assert.deepStrictEqual(sent().map((s) => s[1]), [false, false, false]);
+  // an email junked (no tree is given) and back is sent again: the page let it go
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2', { folder: 'junk' }), msg('m3')];
+  await w.threads.refresh();
+  assert.deepStrictEqual(sent().map((s) => s[1]), [false, false, false]);
+  assert.strictEqual(threadPosts(panel).at(-1).messages[1].key, undefined);
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3')];
+  await w.threads.refresh();
+  assert.deepStrictEqual(sent().map((s) => s[1]), [false, true, false]);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>1</p>', '<p>2</p>', '<p>3</p>'));
+  // another sign-in reads the HTML again: an email whose HTML changed (its key another) is sent again, the rest aren't
+  w.signIn = { ...w.signIn };
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>two</p>', m3: '<p>3</p>' };
+  await w.threads.refresh();
+  assert.deepStrictEqual(sent(), [['m1', false, key('m1')], ['m2', true, key('m2')], ['m3', false, key('m3')]]);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>1</p>', '<p>two</p>', '<p>3</p>'));
+});
+
+test("a post the tab couldn't be sent leaves its trees unsent: the next post sends them", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  const post = panel.webview.postMessage;
+  panel.webview.postMessage = () => Promise.reject(new Error('Could not post'));
+  await ready(panel);
+  await settle();
+  panel.webview.postMessage = post;
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>1</p>'));
+  assert.notStrictEqual(threadPosts(panel).at(-1).messages[0].tree, undefined);
+});
+
+test("a post the tab can't be sent is logged, whether it throws or fails later; one to a closed tab isn't", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  panel.webview.postMessage = () => { throw new RangeError('Invalid string length'); };
+  await ready(panel);
+  panel.webview.postMessage = () => Promise.reject(new Error('Could not post'));
+  await w.threads.refresh();
+  await settle();
+  const said = () => w.logs.filter((l) => /\(thread\)/.test(l));
+  assert.deepStrictEqual(said(), [
+    "Sending a thread's tab a message failed (thread): RangeError: Invalid string length",
+    "Sending a thread's tab a message failed (thread): Error: Could not post",
+  ]);
+  const tab = w.threads.tabs.get('conv-1');
+  panel.dispose();
+  w.threads._post(tab, { type: 'thread' });
+  await settle();
+  assert.strictEqual(said().length, 2, 'a post racing its tab closing says nothing');
+});
+
+test("a read goes through its emails' HTML newest first for 2 s at most, each tree in what's left of them: those it didn't reach, or whose tree that cut short, show as text, and the next read goes through them", async () => {
+  let now = 0;
+  const deadlines = [];
+  // each tree takes 0.8 s, and is stopped at its deadline
+  const w = make({ readClock: () => now, htmlTree: (h, o) => {
+    deadlines.push(o.deadline);
+    now += Math.min(800, o.deadline);
+    return o.deadline < 800 ? { tree: null, over: 'time' } : treeOf(h);
+  } });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3'), msg('m4')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>2</p>', m3: '<p>3</p>', m4: '<p>4</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  // m4's tree begun at 0 s with the worker's whole deadline, m3's at 0.8 s with 1.2 s left, m2's at 1.6 s with 0.4 s
+  // left, which stops it; at 2 s the read's time has gone by, and m1 isn't begun
+  assert.deepStrictEqual(deadlines, [2000, 1200, 400]);
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten(undefined, undefined, '<p>3</p>', '<p>4</p>'));
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), ["Going through a thread's HTML took over 2 s: 2 emails show as text till the next read"]);
+  await w.threads.refresh();
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>1</p>', '<p>2</p>', '<p>3</p>', '<p>4</p>'));
+  assert.deepStrictEqual(w.mail.htmlWants, [null, ['m1', 'm2']], 'only the emails it didn\'t reach, or cut short, are read again');
+  assert.deepStrictEqual(deadlines.slice(3), [2000, 1200]);
+});
+
+test("a read's first tree has the worker's whole deadline, though the read has no more time than that: one it stops is too long, not cut short", async () => {
+  let now = 0, asked = 0;
+  // the clock moves a millisecond each time it's read, so the read has less than the deadline left at its first tree
+  const w = make({ readClock: () => ++now, htmlTree: (h, o) => { asked++; now += o.deadline; return { tree: null, over: 'time' }; } });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<p>1</p>', m2: '<p>2</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(w.logs.filter((l) => /HTML/.test(l)), [
+    "An email's HTML took too long to go through (over 2 s): it shows as text",
+    "Going through a thread's HTML took over 2 s: 1 email shows as text till the next read",
+  ]);
+  await w.threads.refresh();
+  assert.deepStrictEqual(w.mail.htmlWants, [null, ['m1']], 'the one too long is not gone through again');
+  assert.strictEqual(asked, 2);
+});
+
+test("an email's tree is made outside the mailbox's queue: the mailbox's other reads go on meanwhile", async () => {
+  const { createSerial } = require('../src/serial');
+  const serial = createSerial();
+  let held = null, asked = 0;
+  const w = make({ serial, htmlTree: async (h) => { asked++; if (held) await held.p; return treeOf(h); } });
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>', m2: '<p>New</p>' };
+  held = deferred();
+  const refreshing = w.threads.refresh();
+  for (let i = 0; i < 50 && asked < 2; i++) await tick();
+  assert.strictEqual(asked, 2, "m2's tree is being made");
+  const turn = await Promise.race([serial.run(() => 'its turn'), new Promise((r) => setTimeout(() => r('still waiting'), 300))]);
+  assert.strictEqual(turn, 'its turn');
+  held.resolve();
+  await refreshing;
+  assert.deepStrictEqual(lastThread(panel).messages.map(carried), asWritten('<p>Hi</p>', '<p>New</p>'));
+});
+
+test("only the newest 100 emails show as HTML, however many reads their HTML came from; what is let go takes its pictures with it", async () => {
+  const w = make({ fetchWeb: async () => new Response(PNG, { status: 200 }) });
+  const ids = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `m${from + i}`);
+  w.mail.threads['conv-1'] = ids(1, 100).map((id) => msg(id));
+  w.mail.html['conv-1'] = Object.fromEntries(ids(1, 100).map((id) => [id, `<img src="cid:${id}@x"><img src="https://p.example/${id}.png">`]));
+  w.mail.pictures = { m1: [{ contentId: 'm1@x', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.strictEqual(lastThread(panel).messages.filter((m) => m.tree).length, 100);
+  panel.webview._receive({ type: 'pictures', id: 'm1' }); await settle();
+  panel.webview._receive({ type: 'webPicture', id: 'm1', url: 'https://p.example/m1.png' }); await settle(); await settle();
+  // m101 comes: m1 is no longer one of the newest 100
+  w.mail.threads['conv-1'] = ids(1, 101).map((id) => msg(id));
+  w.mail.html['conv-1'].m101 = '<p>Newest</p>';
+  await w.threads.refresh();
+  const v = lastThread(panel).messages;
+  assert.deepStrictEqual([carried(v[0]), v.filter((m) => m.tree).length, carried(v[100])], [{}, 100, written('<p>Newest</p>')], 'm1 shows as text');
+  const tab = w.threads.tabs.get('conv-1');
+  assert.ok(!tab.html.byId.has('m1') && !tab.pictures.has('m1') && !tab.webOf.has('m1'), 'its HTML and its pictures are let go');
+});
+
+test("an email that comes back into the newest 100 shows as HTML again, its HTML read then; one past them is never read for", async () => {
+  const w = make();
+  const ids = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `m${from + i}`);
+  w.mail.threads['conv-1'] = ids(1, 101).map((id) => msg(id));
+  w.mail.html['conv-1'] = Object.fromEntries(ids(1, 101).map((id) => [id, `<p>${id}</p>`]));   // a read that gives all 101
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(lastThread(panel).messages.slice(0, 2).map(carried), asWritten(undefined, '<p>m2</p>'), 'm1 is past the newest 100');
+  await w.threads.refresh();
+  assert.strictEqual(w.mail.htmlCalls, 1, 'm1, past them, is not read for');
+  w.mail.threads['conv-1'] = ids(1, 100).map((id) => msg(id));   // m101 deleted: m1 is one of the newest 100 again
+  await w.threads.refresh();
+  assert.deepStrictEqual(carried(lastThread(panel).messages[0]), written('<p>m1</p>'));
+  assert.deepStrictEqual(w.mail.htmlWants, [null, ['m1']], 'only m1 is read');
+});
+
+test("an email that comes back into the newest 100 at the very next read is read for then: the read before covered the newest 100, not every email", async () => {
+  const w = make();
+  const ids = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `m${from + i}`);
+  w.mail.threads['conv-1'] = ids(1, 101).map((id) => msg(id));
+  w.mail.html['conv-1'] = Object.fromEntries(ids(1, 101).map((id) => [id, `<p>${id}</p>`]));
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  w.mail.threads['conv-1'] = ids(1, 100).map((id) => msg(id));   // m101 deleted, with no read in between
+  await w.threads.refresh();
+  assert.deepStrictEqual(carried(lastThread(panel).messages[0]), written('<p>m1</p>'));
+  assert.deepStrictEqual(w.mail.htmlWants, [null, ['m1']]);
+});
+
+test("a read that fails lets go of the HTML of an email that has left the newest 100 too: it shows as text", async () => {
+  const w = make();
+  const ids = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `m${from + i}`);
+  w.mail.threads['conv-1'] = ids(1, 100).map((id) => msg(id));
+  w.mail.html['conv-1'] = Object.fromEntries(ids(1, 100).map((id) => [id, `<p>${id}</p>`]));
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  assert.deepStrictEqual(carried(lastThread(panel).messages[0]), written('<p>m1</p>'));
+  // m101 comes, and reading its HTML fails: m1 is no longer one of the newest 100
+  w.mail.threads['conv-1'] = ids(1, 101).map((id) => msg(id));
+  w.mail.htmlFail = Object.assign(new Error('Too many requests'), { name: 'GraphError', status: 429 });
+  await w.threads.refresh();
+  const v = lastThread(panel).messages;
+  assert.deepStrictEqual([v[0], v[1], v[100]].map(carried), asWritten(undefined, '<p>m2</p>', undefined));
+});
+
+test("an email gone from the thread lets go of its HTML and its pictures at the next read, with nothing new to read", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  w.mail.html['conv-1'] = { m1: '<img src="cid:a@x">', m2: '<p>Two</p>' };
+  w.mail.pictures = { m1: [{ contentId: 'a@x', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  panel.webview._receive({ type: 'pictures', id: 'm1' }); await settle();
+  const tab = w.threads.tabs.get('conv-1');
+  assert.ok(tab.pictures.has('m1'));
+  w.mail.threads['conv-1'] = [msg('m2')];   // m1 deleted
+  await w.threads.refresh();
+  assert.ok(!tab.html.byId.has('m1') && !tab.pictures.has('m1'), 'its HTML and its pictures are let go');
+  assert.strictEqual(w.mail.htmlCalls, 1, 'with no read');
+});
+
+test("the pictures sent with an email: read once for the tab, in the mailbox's queue, as data URIs by Content-ID, pictures only; none of a junk email's", async () => {
+  const queue = { runs: 0, run(fn) { this.runs++; return Promise.resolve().then(fn); } };
+  const w = make({ serial: queue });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2', { folder: 'junk' })];
+  w.mail.html['conv-1'] = { m1: '<img src="cid:ana@teams"><img src="cid:doc@x">', m2: '<img src="cid:win@x">' };
+  w.mail.pictures = { m1: [{ contentId: 'ana@teams', bytes: PNG }, { contentId: 'doc@x', bytes: Buffer.from('%PDF-1.4') }], m2: [{ contentId: 'win@x', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  const runs = queue.runs;
+  for (const id of ['m1', 'm1', 'm2', 'nope', 42]) { panel.webview._receive({ type: 'pictures', id }); await settle(); }
+  const answer = { type: 'pictures', id: 'm1', pictures: { 'ana@teams': PNG_URI } };
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures'), [answer, answer]);
+  assert.strictEqual(w.mail.pictureCalls, 1, 'read once for the tab');
+  assert.strictEqual(queue.runs, runs + 1, "in the mailbox's queue, one read after another");
+});
+
+test("an email's pictures are read for the Content-IDs its own HTML shows; one whose HTML shows none is answered with none, unread", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3')];
+  w.mail.html['conv-1'] = { m1: '<img src="CID:Ana@Teams"><img src="cid:kim%40teams"><img src="https://p.example/x.png">', m2: '<p>none</p>' };
+  w.mail.pictures = { m1: [{ contentId: 'Ana@Teams', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (const id of ['m1', 'm2', 'm3']) { panel.webview._receive({ type: 'pictures', id }); await settle(); }
+  assert.deepStrictEqual(w.mail.wanted, [['ana@teams', 'kim@teams']]);
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures'), [
+    { type: 'pictures', id: 'm1', pictures: { 'Ana@Teams': PNG_URI } },
+    { type: 'pictures', id: 'm2', pictures: {} }, { type: 'pictures', id: 'm3', pictures: {} },
+  ]);
+});
+
+test("a read of an email's pictures that fails is logged and answered as failed, and the next ask reads them again", async () => {
+  const w = make();
+  w.mail.html['conv-1'] = { m1: '<img src="cid:ana@teams">' };
+  w.mail.pictures = { m1: [{ contentId: 'ana@teams', bytes: PNG }] };
+  w.mail.picturesFail = Object.assign(new Error('Too many requests'), { name: 'GraphError', status: 429 });
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  const failed = { type: 'pictures', id: 'm1', failed: true };
+  panel.webview._receive({ type: 'pictures', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures'), [failed], 'the page may ask again');
+  assert.ok(w.logs.includes("Reading an email's pictures failed: GraphError 429: Too many requests"), w.logs.join('\n'));
+  panel.webview._receive({ type: 'pictures', id: 'm1' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures'), [failed, { type: 'pictures', id: 'm1', pictures: { 'ana@teams': PNG_URI } }]);
+  assert.strictEqual(w.mail.pictureCalls, 2);
+});
+
+test("with no sign-in, an email's pictures are answered as failed, unread; a junk email's get no answer", async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2', { folder: 'junk' })];
+  w.mail.html['conv-1'] = { m1: '<img src="cid:ana@teams">', m2: '<img src="cid:win@x">' };
+  w.mail.pictures = { m1: [{ contentId: 'ana@teams', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  w.signIn = null;   // lost since the thread was read
+  for (const id of ['m1', 'm2']) { panel.webview._receive({ type: 'pictures', id }); await settle(); }
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures'), [{ type: 'pictures', id: 'm1', failed: true }]);
+  assert.strictEqual(w.mail.pictureCalls, 0);
+});
+
+test("an email whose HTML is over a megabyte shows as text: none of its pictures are read or fetched, nor its HTML gone through for them", async () => {
+  const fetched = [];
+  const fetchWeb = async (url) => { fetched.push(url); return new Response(PNG, { status: 200 }); };
+  const w = make({ fetchWeb });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];
+  const pictures = '<img src="cid:ana@teams"><img src="https://p.example/logo.png">';
+  w.mail.html['conv-1'] = { m1: pictures + '<p>' + 'x'.repeat(1024 * 1024) + '</p>', m2: pictures };
+  w.mail.pictures = { m1: [{ contentId: 'ana@teams', bytes: PNG }], m2: [{ contentId: 'ana@teams', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (const id of ['m1', 'm2']) {
+    panel.webview._receive({ type: 'pictures', id }); await settle();
+    panel.webview._receive({ type: 'webPicture', id, url: 'https://p.example/logo.png' }); await settle(); await settle();
+  }
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'pictures' || m.type === 'webPicture'), [
+    { type: 'pictures', id: 'm1', pictures: {} },
+    { type: 'pictures', id: 'm2', pictures: { 'ana@teams': PNG_URI } },
+    { type: 'webPicture', id: 'm2', url: 'https://p.example/logo.png', src: PNG_URI },
+  ]);
+  assert.deepStrictEqual(w.mail.wanted, [['ana@teams']], 'only the email shown as HTML has its pictures read');
+  assert.deepStrictEqual(fetched, ['https://p.example/logo.png']);
+});
+
+test("a web picture: only one of that email's own HTML, fetched once for the tab; one that fails says so; none of a junk email's", async () => {
+  const fetched = [];
+  const fetchWeb = async (url) => { fetched.push(url); return url.includes('broken') ? new Response('nope', { status: 500 }) : new Response(PNG, { status: 200 }); };
+  const w = make({ fetchWeb });
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2', { folder: 'junk' })];
+  w.mail.html['conv-1'] = { m1: '<img src="https://p.example/logo.png"><img src="https://p.example/broken.png"><a href="https://p.example/link">l</a>', m2: '<img src="https://p.example/win.png">' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  const ask = async (id, url) => { panel.webview._receive({ type: 'webPicture', id, url }); await settle(); await settle(); };
+  await ask('m1', 'https://p.example/logo.png');
+  await ask('m1', 'https://p.example/logo.png');
+  await ask('m1', 'https://p.example/broken.png');
+  await ask('m1', 'https://p.example/link');   // in the email, but not one of its pictures
+  await ask('m1', 'https://elsewhere.example/x.png');
+  await ask('m2', 'https://p.example/win.png');
+  const logo = { type: 'webPicture', id: 'm1', url: 'https://p.example/logo.png', src: PNG_URI };
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'webPicture'), [logo, logo, { type: 'webPicture', id: 'm1', url: 'https://p.example/broken.png', failed: true }]);
+  assert.deepStrictEqual(fetched, ['https://p.example/logo.png', 'https://p.example/broken.png'], 'each fetched once');
+  assert.ok(w.logs.some((l) => /^Fetching a web picture failed: .*500/.test(l)), w.logs.join('\n'));
+});
+
+test("an email's own web pictures follow its HTML when that is read again", async () => {
+  const fetched = [];
+  const w = make({ fetchWeb: async (url) => { fetched.push(url); return new Response(PNG, { status: 200 }); } });
+  w.mail.html['conv-1'] = { m1: '<img src="https://p.example/old.png">' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  const ask = async (url) => { panel.webview._receive({ type: 'webPicture', id: 'm1', url }); await settle(); };
+  await ask('https://p.example/old.png');
+  w.signIn = { ...w.signIn };   // another sign-in: the HTML is read again, m1's changed
+  w.mail.html['conv-1'] = { m1: '<img src="https://p.example/new.png">' };
+  await w.threads.refresh();
+  await ask('https://p.example/old.png');
+  await ask('https://p.example/new.png');
+  assert.deepStrictEqual(fetched, ['https://p.example/old.png', 'https://p.example/new.png']);
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'webPicture').map((m) => m.url), ['https://p.example/old.png', 'https://p.example/new.png'],
+    'the old picture is no longer one of its own');
+});
+
+test('web pictures are fetched four at a time for all the thread tabs; one whose tab has closed by its turn is not fetched', async () => {
+  const fetched = [], ends = [];
+  const fetchWeb = (url) => { fetched.push(url); return new Promise((ok) => ends.push(() => ok(new Response(PNG, { status: 200 })))); };
+  const w = make({ fetchWeb });
+  const urls = (n, at) => Array.from({ length: n }, (_, i) => `https://${at}.example/${i}.png`);
+  const imgs = (list) => list.map((u) => `<img src="${u}">`).join('');
+  w.mail.threads['conv-2'] = [msg('m9', { conversationId: 'conv-2' })];
+  w.mail.html['conv-1'] = { m1: imgs(urls(5, 'a')) };
+  w.mail.html['conv-2'] = { m9: imgs(urls(1, 'b')) };
+  const t1 = w.threads.open('conv-1');
+  await ready(t1.panel);
+  t1.panel.webview._receive({ type: 'dirty', on: true });   // kept open when the next thread opens
+  const t2 = w.threads.open('conv-2');
+  await ready(t2.panel);
+  for (const url of urls(5, 'a')) t1.panel.webview._receive({ type: 'webPicture', id: 'm1', url });
+  t2.panel.webview._receive({ type: 'webPicture', id: 'm9', url: urls(1, 'b')[0] });
+  await settle();
+  assert.deepStrictEqual(fetched, urls(4, 'a'), 'four at a time');
+  t2.panel.dispose();
+  ends.shift()(); await settle();
+  assert.deepStrictEqual(fetched, urls(5, 'a'), "the closed tab's turn came first: not fetched, and the next is the other tab's");
+  while (ends.length) { ends.shift()(); await settle(); }
+  assert.strictEqual(t1.panel.webview.posted.filter((m) => m.type === 'webPicture' && m.src === PNG_URI).length, 5);
+  assert.deepStrictEqual(t2.panel.webview.posted.filter((m) => m.type === 'webPicture'), []);
+});
+
+test("a tab with many web pictures on their way keeps no other tab waiting for them all: the tabs take turns", async () => {
+  const fetched = [], ends = [];
+  const fetchWeb = (url) => { fetched.push(url); return new Promise((ok) => ends.push(() => ok(new Response(PNG, { status: 200 })))); };
+  const w = make({ fetchWeb });
+  const urls = (n, at) => Array.from({ length: n }, (_, i) => `https://${at}.example/${i}.png`);
+  const imgs = (list) => list.map((u) => `<img src="${u}">`).join('');
+  w.mail.threads['conv-2'] = [msg('m9', { conversationId: 'conv-2' })];
+  w.mail.html['conv-1'] = { m1: imgs(urls(10, 'a')) };
+  w.mail.html['conv-2'] = { m9: imgs(urls(1, 'b')) };
+  const t1 = w.threads.open('conv-1');
+  await ready(t1.panel);
+  t1.panel.webview._receive({ type: 'dirty', on: true });   // kept open when the next thread opens
+  const t2 = w.threads.open('conv-2');
+  await ready(t2.panel);
+  for (const url of urls(10, 'a')) t1.panel.webview._receive({ type: 'webPicture', id: 'm1', url });
+  t2.panel.webview._receive({ type: 'webPicture', id: 'm9', url: urls(1, 'b')[0] });
+  await settle();
+  ends.shift()(); await settle();
+  assert.deepStrictEqual(fetched, [...urls(4, 'a'), urls(1, 'b')[0]], "the other tab's as the first of these ends, not after all ten");
+  while (ends.length) { ends.shift()(); await settle(); }
+  assert.strictEqual(t2.panel.webview.posted.filter((m) => m.type === 'webPicture' && m.src === PNG_URI).length, 1);
+});
+
+test("an email's pictures whose tab has closed by their turn in the mailbox's queue are not read", async () => {
+  const held = [];
+  const queue = { run(fn) { return new Promise((ok, no) => held.push(() => Promise.resolve().then(fn).then(ok, no))); } };
+  const w = make({ serial: queue });
+  w.mail.html['conv-1'] = { m1: '<img src="cid:ana@teams">' };
+  w.mail.pictures = { m1: [{ contentId: 'ana@teams', bytes: PNG }] };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  panel.webview._receive({ type: 'pictures', id: 'm1' }); await settle();
+  assert.strictEqual(held.length, 1, 'its read waits its turn');
+  panel.dispose();
+  while (held.length) { held.shift()(); await settle(); }
+  assert.strictEqual(w.mail.pictureCalls, 0);
+});
+
+test("a tab's web pictures stop at 300 addresses: the rest are answered as failed, unfetched, and that is logged once", async () => {
+  const fetched = [];
+  const w = make({ fetchWeb: async (url) => { fetched.push(url); return new Response(PNG, { status: 200 }); } });
+  const urls = Array.from({ length: 302 }, (_, i) => `https://p.example/${i}.png`);
+  w.mail.html['conv-1'] = { m1: urls.map((u) => `<img src="${u}">`).join('') };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (const url of [...urls, urls[0]]) { panel.webview._receive({ type: 'webPicture', id: 'm1', url }); await settle(); }
+  assert.deepStrictEqual(fetched, urls.slice(0, 300));
+  const answers = panel.webview.posted.filter((m) => m.type === 'webPicture');
+  assert.deepStrictEqual(answers.slice(300), [
+    { type: 'webPicture', id: 'm1', url: urls[300], failed: true }, { type: 'webPicture', id: 'm1', url: urls[301], failed: true },
+    { type: 'webPicture', id: 'm1', url: urls[0], src: PNG_URI },
+  ], 'one fetched already is still answered');
+  assert.strictEqual(w.logs.filter((l) => /web pictures reached their limit/.test(l)).length, 1, w.logs.join('\n'));
+});
+
+test("a tab's web pictures stop at 50 MB: one that would pass it is answered as failed, and the rest aren't fetched", async () => {
+  const fetched = [];
+  const BIG = Buffer.concat([PNG, Buffer.alloc(4.5 * 1024 * 1024)]);   // a data URI of about 6 MB: 8 fit
+  const w = make({ fetchWeb: async (url) => { fetched.push(url); return new Response(BIG, { status: 200 }); } });
+  const urls = Array.from({ length: 10 }, (_, i) => `https://p.example/${i}.png`);
+  w.mail.html['conv-1'] = { m1: urls.map((u) => `<img src="${u}">`).join('') };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (const url of [...urls, urls[0]]) { panel.webview._receive({ type: 'webPicture', id: 'm1', url }); await settle(); }
+  assert.deepStrictEqual(fetched, urls.slice(0, 9), 'the ninth is fetched and is too much; the tenth is not fetched');
+  const answers = panel.webview.posted.filter((m) => m.type === 'webPicture');
+  assert.deepStrictEqual(answers.map((m) => (m.failed ? 'failed' : 'src')), [...Array(8).fill('src'), 'failed', 'failed', 'src']);
+  assert.strictEqual(w.logs.filter((l) => /web pictures reached their limit/.test(l)).length, 1, w.logs.join('\n'));
+});
+
+// as Show pictures sends them: an email's asks all at once, before any is fetched
+test("asked for all at once, the 300 addresses a tab takes are still fetched and shown: only the ones past them are refused", async () => {
+  const fetched = [];
+  const w = make({ fetchWeb: async (url) => { fetched.push(url); return new Response(PNG, { status: 200 }); } });
+  const urls = Array.from({ length: 301 }, (_, i) => `https://p.example/${i}.png`);
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2'), msg('m3'), msg('m4')];
+  w.mail.html['conv-1'] = Object.fromEntries(['m1', 'm2', 'm3', 'm4'].map((id, k) => [id, urls.slice(k * 100, k * 100 + 100).map((u) => `<img src="${u}">`).join('')]));
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  urls.forEach((url, i) => panel.webview._receive({ type: 'webPicture', id: `m${Math.floor(i / 100) + 1}`, url }));
+  for (let i = 0; i < 40; i++) await settle();
+  assert.deepStrictEqual(fetched, urls.slice(0, 300));
+  const answers = panel.webview.posted.filter((m) => m.type === 'webPicture');
+  assert.deepStrictEqual([answers.filter((m) => m.src === PNG_URI).length, answers.filter((m) => m.failed).map((m) => m.url)], [300, [urls[300]]]);
+  assert.strictEqual(w.logs.filter((l) => /web pictures reached their limit/.test(l)).length, 1, w.logs.join('\n'));
+});
+
+test('asked for all at once, past 50 MB the pictures still waiting their turn are answered as failed, unfetched', async () => {
+  const fetched = [], ends = [];
+  const BIG = Buffer.concat([PNG, Buffer.alloc(4.5 * 1024 * 1024)]);   // a data URI of about 6 MB: 8 fit
+  const w = make({ fetchWeb: (url) => { fetched.push(url); return new Promise((ok) => ends.push(() => ok(new Response(BIG, { status: 200 })))); } });
+  const urls = Array.from({ length: 20 }, (_, i) => `https://p.example/${i}.png`);
+  w.mail.html['conv-1'] = { m1: urls.map((u) => `<img src="${u}">`).join('') };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (const url of urls) panel.webview._receive({ type: 'webPicture', id: 'm1', url });
+  await settle();
+  while (ends.length) { ends.shift()(); for (let i = 0; i < 6; i++) await settle(); }
+  assert.deepStrictEqual(fetched, urls.slice(0, 12), 'the ninth passes 50 MB while three more are on their way; the rest wait, and are never fetched');
+  const answers = panel.webview.posted.filter((m) => m.type === 'webPicture');
+  assert.deepStrictEqual([answers.filter((m) => m.src).length, answers.filter((m) => m.failed).length], [8, 12]);
+});
+
+test('past 50 MB, a picture already on its way when the limit was passed is answered as failed, however small', async () => {
+  const fetched = [], ends = [];
+  const BIG = Buffer.concat([PNG, Buffer.alloc(4.5 * 1024 * 1024)]);   // a data URI of about 6 MB: 8 fit, the ninth passes
+  const urls = Array.from({ length: 12 }, (_, i) => `https://p.example/${i}.png`);
+  const w = make({ fetchWeb: (url) => {
+    fetched.push(url);
+    const body = urls.indexOf(url) < 9 ? BIG : PNG;   // the last three are small: they'd fit, but the limit was passed
+    return new Promise((ok) => ends.push(() => ok(new Response(body, { status: 200 }))));
+  } });
+  w.mail.html['conv-1'] = { m1: urls.map((u) => `<img src="${u}">`).join('') };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (const url of urls) panel.webview._receive({ type: 'webPicture', id: 'm1', url });
+  await settle();
+  while (ends.length) { ends.shift()(); for (let i = 0; i < 6; i++) await settle(); }
+  assert.deepStrictEqual(fetched, urls, 'the last three were on their way when the ninth passed 50 MB');
+  const answers = panel.webview.posted.filter((m) => m.type === 'webPicture');
+  assert.deepStrictEqual(answers.map((m) => (m.src ? 'src' : 'failed')), [...Array(8).fill('src'), ...Array(4).fill('failed')]);
 });
 
 test('the thread is read again after each check while its tab is open', async () => {
@@ -1441,18 +2369,44 @@ test('after a check, open tabs read their threads one at a time', async () => {
   assert.strictEqual(most, 1);
 });
 
-test('photos: the view carries each person\'s face src, the cache dir is a resource root, the CSP is unchanged, a change re-posts a busted src', async () => {
+test("after a check, every call the open tabs make to the mailbox takes its turn in its queue: one at a time", async () => {
+  const { createSerial } = require('../src/serial');
+  const w = make({ serial: createSerial() });
+  w.mail.threads['conv-2'] = [msg('n1', { conversationId: 'conv-2' })];
+  w.mail.html = { 'conv-1': { m1: '<p>1</p>' }, 'conv-2': { n1: '<p>2</p>' } };
+  w.threads.open('conv-1').panel.webview._receive({ type: 'dirty', on: true });   // kept so conv-2 opens alongside it
+  w.threads.open('conv-2');
+  for (const p of w.panels()) await ready(p);
+  let live = 0, most = 0;
+  const calls = [];
+  const slow = (name, fn) => async (...a) => {
+    live++; most = Math.max(most, live); calls.push(name);
+    try { await settle(); return await fn(...a); } finally { live--; }
+  };
+  for (const name of ['threadOf', 'headers', 'htmlOf']) w.mail[name] = slow(name, w.mail[name]);
+  w.signIn = { mail: w.mail, addresses: slow('addresses', w.signIn.addresses) };   // another sign-in: the HTML is read again
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2')];   // a new email in each: its headers are read
+  w.mail.threads['conv-2'] = [msg('n1', { conversationId: 'conv-2' }), msg('n2', { conversationId: 'conv-2' })];
+  await w.threads.refresh();
+  assert.deepStrictEqual([...new Set(calls)].sort(), ['addresses', 'headers', 'htmlOf', 'threadOf']);
+  assert.strictEqual(calls.filter((c) => c === 'htmlOf').length, 2);
+  assert.strictEqual(most, 1);
+});
+
+test('photos: the view carries each person\'s face src, the cache dir is a resource root, the CSP lets in no web address, a change re-posts a busted src', async () => {
   const photos = path.join(tmp(), 'photos');
   const listeners = [];
   const faces = { uriFor: (key, name) => path.join(photos, key + '.svg'), onChanged: (fn) => { listeners.push(fn); return { dispose() { listeners.splice(listeners.indexOf(fn), 1); } }; } };
   const w = make({ faces, photosDir: photos, faceRepaintMs: 0 });
   w.mail.threads['conv-1'] = [msg('m1', { toRecipients: [ME, KIM], ccRecipients: [ANA] })];
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
   w.threads.open('conv-1');
   const panel = w.panels()[0];
   const roots = (o) => o.localResourceRoots.map((u) => u.fsPath);
   assert.deepStrictEqual(roots(panel.options), [path.join(__dirname, '..', 'media'), photos]);
   assert.deepStrictEqual(roots(panel.webview.options), [path.join(__dirname, '..', 'media'), photos]);
-  assert.ok(panel.webview.html.includes("img-src vscode-resource:; script-src"));
+  // a photo is a resource of the webview; the only other pictures are the data an email's are given as (note 117)
+  assert.ok(panel.webview.html.includes("img-src vscode-resource: data:; script-src"));
   await ready(panel);
   const t1 = lastThread(panel);
   const src = (v) => (a) => path.join(photos, a + '.svg') + (v ? '?v=' + v : '');
@@ -1467,6 +2421,9 @@ test('photos: the view carries each person\'s face src, the cache dir is a resou
   assert.ok(panel.webview.posted.length > before);
   const t2 = lastThread(panel);
   assert.ok(str(t2.messages[0].fromFace).endsWith('ana.silva@example.com.svg?v=1'), str(t2.messages[0].fromFace));
+  // the re-post names the email's tree by its key alone: the page was sent it
+  assert.deepStrictEqual([threadPosts(panel).at(-2).messages[0].tree !== undefined, threadPosts(panel).at(-1).messages[0].tree], [true, undefined]);
+  assert.deepStrictEqual(carried(t2.messages[0]), written('<p>Hi</p>'));
   w.threads.dispose();
   assert.strictEqual(listeners.length, 0);
 });

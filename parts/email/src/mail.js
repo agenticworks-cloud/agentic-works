@@ -15,6 +15,14 @@ const ATTACHMENT_FIELDS = 'name,size,isInline';
 const WELL_KNOWN = ['inbox', 'sentitems', 'drafts', 'archive', 'deleteditems', 'junkemail'];
 const THREAD_MAX = 300;
 const THREAD_PAGE = 100;
+// an email's HTML, as it's written (note 117): read for a thread's newest 100, 25 to a page, as a page of HTML bodies is
+// larger than one of text; the pictures sent with an email, each of at most 3 MB, 30 at most, those not marked inline
+// 5 MB in all
+const HTML_MOST = 100;
+const HTML_PAGE = 25;
+const INLINE_MAX = 3 * 1024 * 1024;
+const INLINE_MOST = 30;
+const OTHER_PICTURES_MAX = 5 * 1024 * 1024;
 const ROWS_PAGE = 50;
 /** How long the folders inside Deleted Items and Junk Email are kept. */
 const KINDS_FRESH_MS = 120000;
@@ -111,13 +119,16 @@ function createMail({ graph, now = Date.now }) {
     return (kinds = { at: now(), deleted, junk: junked, drafts: drafts ? drafts.id : null });
   }
 
+  // A conversation's emails, newest first. Microsoft refuses an $orderby whose property isn't first in $filter, hence the
+  // always-true first term.
+  const newestOf = (conversationId) => `/me/messages?$filter=${enc('receivedDateTime ge 1900-01-01T00:00:00Z and conversationId eq \'')}${lit(conversationId)}${enc("'")}&$orderby=${enc('receivedDateTime desc')}`;
+
   // An inline attachment is a picture in the message's body (a logo, a signature), not a file sent with it: it is left out.
-  // Microsoft refuses an $orderby whose property isn't first in $filter, hence the always-true first term.
   /** The newest 300 emails of a conversation outside Drafts, oldest first; `older` when there are more. */
   async function threadOf(conversationId) {
     const k = await folderKinds();
     const kept = [];
-    let next = `/me/messages?$filter=${enc('receivedDateTime ge 1900-01-01T00:00:00Z and conversationId eq \'')}${lit(conversationId)}${enc("'")}&$orderby=${enc('receivedDateTime desc')}&$select=${THREAD_FIELDS}&$expand=attachments($select=${ATTACHMENT_FIELDS})&$top=${THREAD_PAGE}`;
+    let next = `${newestOf(conversationId)}&$select=${THREAD_FIELDS}&$expand=attachments($select=${ATTACHMENT_FIELDS})&$top=${THREAD_PAGE}`;
     while (next && kept.length <= THREAD_MAX) {
       const page = await graph.get(next, { text: true });
       for (const m of (page && page.value) || []) if (m.parentFolderId !== k.drafts) kept.push(m);
@@ -134,6 +145,53 @@ function createMail({ graph, now = Date.now }) {
   }
   const thread = async (conversationId) => (await threadOf(conversationId)).messages;
 
+  /** The HTML of a conversation's newest 100 emails, as each is written: its own part (uniqueBody, without the emails it
+   *  quotes), by id; with `want` (ids), its pages are read only until each of those has been. Drafts are among them, and
+   *  go unused. */
+  async function htmlOf(conversationId, { want } = {}) {
+    const left = want ? new Set(want) : null;
+    const byId = new Map();
+    let next = `${newestOf(conversationId)}&$select=id,uniqueBody&$top=${HTML_PAGE}`;
+    let read = 0;
+    while (next && read < HTML_MOST && !(left && !left.size)) {
+      const page = await graph.get(next);
+      for (const m of (page && page.value) || []) {
+        read++;
+        if (left && m) left.delete(m.id);
+        const b = m && m.uniqueBody;
+        if (b && typeof b.content === 'string' && String(b.contentType).toLowerCase() === 'html') byId.set(m.id, b.content);
+      }
+      next = page && page['@odata.nextLink'];
+    }
+    return byId;
+  }
+
+  /** The pictures sent with an email that its HTML shows, as { contentId, bytes }: those of the Content-IDs in `want`
+   *  (lower case; the list says none of an attachment's, so each is read to learn its own). Its inline attachments are
+   *  read first, then its other pictures (some mail apps don't mark a picture their HTML shows as inline), smallest
+   *  first, until they come to 5 MB (so no more than 5 MB of the photos sent with it are read to look for a picture
+   *  it doesn't carry),
+   *  each of at most `max` bytes, one after another, `most` at most, until all are found. None is read when `want` is
+   *  empty. */
+  async function inlinePictures(id, { want = new Set(), max = INLINE_MAX, most = INLINE_MOST } = {}) {
+    const left = new Set([...want].map((c) => String(c).toLowerCase()));
+    if (!left.size) return [];
+    const all = (await graph.getAll(`/me/messages/${enc(id)}/attachments?$select=id,isInline,size,contentType`)).filter((a) => a
+      && typeof a.size === 'number' && a.size <= max && (!a['@odata.type'] || a['@odata.type'] === '#microsoft.graph.fileAttachment'));
+    let othersSize = 0;
+    const others = all.filter((a) => !a.isInline && /^image\//i.test(String(a.contentType || '')))
+      .sort((a, b) => a.size - b.size).filter((a) => (othersSize += a.size) <= OTHER_PICTURES_MAX);
+    const candidates = [...all.filter((a) => a.isInline), ...others];
+    const out = [];
+    for (const a of candidates.slice(0, most)) {
+      if (!left.size) break;
+      const f = await graph.get(`/me/messages/${enc(id)}/attachments/${enc(a.id)}`);
+      const cid = f && typeof f.contentId === 'string' ? f.contentId.replace(/^<|>$/g, '') : '';
+      if (cid && typeof f.contentBytes === 'string' && left.delete(cid.toLowerCase())) out.push({ contentId: cid, bytes: Buffer.from(f.contentBytes, 'base64') });
+    }
+    return out;
+  }
+
   /** `beforePost()` runs just before the POST leaves (graph.js): false, and nothing is posted. */
   async function reply(id, { all, html, beforePost }) {
     await graph.post(`/me/messages/${enc(id)}/${all ? 'replyAll' : 'reply'}`, { comment: html }, { beforePost });
@@ -145,7 +203,7 @@ function createMail({ graph, now = Date.now }) {
     return [...new Set([p.mail, p.userPrincipalName, ...own].filter(Boolean).map((a) => a.toLowerCase()))];
   }
 
-  return { me, inboxDelta, headers, sentSince, wellKnown, topFolders, childFolders, folderName, folderPage, searchPage, threadOf, thread, reply };
+  return { me, inboxDelta, headers, sentSince, wellKnown, topFolders, childFolders, folderName, folderPage, searchPage, threadOf, thread, htmlOf, inlinePictures, reply };
 }
 
-module.exports = { createMail, DeltaExpired, DELTA_FIELDS, SENT_FIELDS, THREAD_FIELDS, ROW_FIELDS, WELL_KNOWN };
+module.exports = { createMail, DeltaExpired, DELTA_FIELDS, SENT_FIELDS, THREAD_FIELDS, ROW_FIELDS, WELL_KNOWN, HTML_MOST };

@@ -554,6 +554,31 @@ included in 1.1.41. It reads the PR's lockfiles, not its text, and the Merge job
   log, where the runner would take it for a command *(my call)*.
 - **The backlog.** On 2026-12-12 main had 26: the root's lockfile 3 (1 critical, 2 high) and `parts/agents`'s 23 (1
   critical, 7 high, 12 moderate, 3 low); the other seven none.
+- **The backlog cleared (2026-12-15).** Sean, seeing the public repo's Dependabot alerts: "i thought we added
+  dependabot github action to PR, no? if we did, why do we still have these?". The audit fails only what a PR adds,
+  and no commit had changed either lockfile since, so main still had the same 26. Asked whether to clear them with
+  `npm audit fix` on works2, Sean said "yes". Run in the root and in `parts/agents`, it moved only the 11 packages
+  npm counted (26 advisories), to minor or patch versions their parents' ranges already allow: `cross-spawn` 7.1.2 in
+  both; in `parts/agents`, `@modelcontextprotocol/sdk` 1.32.2 and `zod` 4.6.7 (both through
+  `@anthropic-ai/claude-agent-sdk`), `body-parser` 2.4.0, `ws` 8.23.2, `hono` 4.13.27, `@hono/node-server` 2.1.13,
+  `fast-uri` 3.1.9, `ip-address` 10.7.7 and `qs` 6.17.2. No `package.json` changed, and all nine lockfiles audit
+  clean. The public repo's alerts close when Publish next carries these lockfiles there. What shipped was the root's
+  `cross-spawn` alone: the .vsix leaves out `parts/*/node_modules`, so the extension runs on the root's packages,
+  where the SDK and `zod` were already fixed; `parts/agents`'s lockfile is its tests' and its development's. Done on
+  works2 (`d17d5e5e`), merged locally into main in `68c610a6` and included in 1.1.45.
+- **A fix's versions: a week old where it runs for real** *(my suggestion; Sean: "do as you suggest")*. When
+  `npm audit fix` picks a version less than a week old in the root's lockfile, whose packages the .vsix carries, the
+  fix takes the newest fixed version at least a week old instead: `npm audit fix --before=<the date a week ago>`
+  picks it, and `npm view <package> time` gives a version's date. If no fixed version is a week old yet, the advisory
+  stays; what to do then isn't settled. The same goes for `.github/security-review`'s lockfile, whose packages run
+  in the review's job beside its secrets *(my call)*. The other lockfiles, the parts' tests and development, take
+  what the fix picks. On 2026-12-15 it picked `hono` 4.13.27, published the day before, and `@hono/node-server`
+  2.1.13, published that day, both in `parts/agents`'s lockfile alone, and they stayed: neither has an install
+  script, and nothing loads either (only the MCP SDK's HTTP server does, which neither our code nor the Claude Agent
+  SDK uses), while the root keeps `hono` 4.13.21 and `@hono/node-server` 2.1.11, both fixed. The same day, on that
+  lockfile as it was before the fix, `--before=2026-12-08` took `hono` 4.13.23 and `@hono/node-server` 2.1.11
+  instead, nothing newer than 2026-11-29, and npm audit then found nothing. Done on works2 (`1011e3d0`), merged locally
+  into main in `55c4dd42` and included in 1.1.45.
 - **main's ruleset.** It still requires TruffleHog alone; adding "npm audit" is Sean's call *(Sean)*. Until then a PR
   the review passes merges by itself even when the audit fails. Once it is required, a failing audit makes GitHub
   refuse the Merge job's merge, and the note in the comment says only that the merge failed.
@@ -786,3 +811,6 @@ Settled with the build, all *(my calls)*:
   already has with it passes.
 - The advisories are the registry's when the job runs: a new one on a package a PR adds can fail a run again of a PR
   that passed.
+- The extension runs on the root's packages, and `parts/agents`'s tests on its own: on 2026-12-15 the root had the
+  Claude Agent SDK 0.3.330 and `parts/agents` 0.3.321, so the tests don't run on the SDK that ships. Each lockfile is
+  resolved on its own, within the same ranges; not settled.

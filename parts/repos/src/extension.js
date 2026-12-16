@@ -646,7 +646,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   };
 
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(GannetSidebar.viewType, sidebar),
+    vscode.window.registerWebviewViewProvider(GannetSidebar.viewType, toldSideBar(context, GannetSidebar.viewType, sidebar)),
     sidebar,
     git,
     vscode.workspace.registerFileSystemProvider('gannet', gfs, { isReadonly: true, isCaseSensitive: true }),
@@ -688,5 +688,8 @@ async function confirmStop() {
   if (state && state.panels) state.panels.switchOff();
   return true;
 }
+
+// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, activateWith, deactivate, confirmStop, _state: () => state };

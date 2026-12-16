@@ -1,7 +1,8 @@
 'use strict';
 // The window's secret values (src/secretServer.js, note 123): the handles' key, the values held and looked for, the
 // window's socket and its value op with the ask, the ask's words, the shims (aw-secret's, and aw-mcp-filter's, note
-// 124), the service the parts use, and the window's hide for a filter.
+// 124), the service the parts use, and the window's one hide of an MCP answer (note 126): on the socket, for a filter
+// or a terminal's hook program, and in this process, for a tab.
 // a run that stops before it prints 'secretServer tests passed' fails
 process.exitCode = 1;
 delete process.env.AW_SECRET_SOCKET_DIR;   // each test says where its sockets go
@@ -109,8 +110,17 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(lv.look(['abcdefghijkl']).map((h) => h.handle), ['dddddd'], 'twelve characters: looked for');
     assert.deepStrictEqual(lv.look(['(' + RX + ')']).map((h) => [h.start, h.handle]), [[1, 'eeeeee']], 'taken as it is');
     assert.deepStrictEqual(lv.look(['nothing here', 'x ' + S, 42]).map((h) => [h.index, h.start]), [[1, 2]], 'index: which text');
-    assert.strictEqual(lv.look([Array(150).fill(S).join(' ')]).length, 100, 'at most 100 hits');
-    assert.deepStrictEqual(lv.look(Array(150).fill(S)).map((h) => h.index).slice(-2), [98, 99], 'in all the texts');
+    // one hit per value, its first: an answer that repeats a value 101 times, then holds another, has a hit for each
+    const rep = Array(101).fill(S).join(' ') + ' pw ' + j('hunter', '22');
+    assert.deepStrictEqual(lv.look([rep]).map((h) => [h.start, h.handle]), [[0, 'k7q2xm'], [rep.length - 8, 'cccccc']], 'one per value, its first');
+    assert.deepStrictEqual(lv.look([...Array(101).fill(S), 'pw ' + j('hunter', '22')]).map((h) => [h.index, h.start, h.handle]),
+      [[0, 0, 'k7q2xm'], [101, 3, 'cccccc']], 'in all the texts');
+    // at most 100 hits, of as many values, in all the texts
+    const many = Array.from({ length: 150 }, (_, i) => 'value-' + String(i).padStart(6, '0'));
+    const mv = createHeldValues();
+    mv.hold('k', many.map((v) => entry(v, 'mmmmmm')));
+    assert.strictEqual(mv.look([many.join(' ')]).length, 100, 'at most 100 hits');
+    assert.deepStrictEqual(mv.look(many).map((h) => h.index).slice(-2), [98, 99], 'in all the texts');
     const big = 'ab '.repeat(666660) + S;   // 2,000,020 characters
     const t0 = Date.now();
     assert.deepStrictEqual(lv.look([big]).map((h) => h.start), [big.length - 40]);
@@ -146,6 +156,7 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(await call({ op: 'look', texts: ['out', 'x ' + S] }), { hits: [{ index: 1, start: 2, end: 42, rule: 'AWS access key', handle: 'k7q2xm' }] });
     assert.deepStrictEqual(await call({ op: 'look' }), { hits: [] });
     assert.deepStrictEqual(await call({ op: 'what' }), {});
+    assert.deepStrictEqual(await call(null), {}, 'not a request');
     assert.strictEqual(await raw(server.path, 'not json\n'), '{}\n');
     assert.strictEqual(await raw(server.path, '{"op":"any"}\n{"op":"what"}\n'), '{"any":true}\n', 'one request a connection');
 
@@ -349,6 +360,7 @@ const namesZ = shell(naming('zzzzzz'));
     services.push(win);
     await win.ready;
     assert.deepStrictEqual([win.service.shim, win.service.handleOf, win.service.exceptions], [null, null, ex]);
+    assert.ok(!('hideAnswer' in win.service), "no hide of a tab's MCP answer: no window holds values on Windows");
     assert.ok(!fs.existsSync(path.join(g, 'aw-secret')), 'no shim on Windows');
     assert.strictEqual(win.filterShim, null);
     assert.ok(!fs.existsSync(path.join(g, 'aw-mcp-filter')), "nor the filter's");
@@ -361,7 +373,7 @@ const namesZ = shell(naming('zzzzzz'));
     const sv = startSecretValues({ ...base, globalStorage: g, platform: 'linux', home });
     services.push(sv);
     await sv.ready;
-    assert.deepStrictEqual(Object.keys(sv.service).sort(), ['exceptions', 'handleOf', 'hold', 'release', 'shim']);
+    assert.deepStrictEqual(Object.keys(sv.service).sort(), ['exceptions', 'handleOf', 'hideAnswer', 'hold', 'release', 'shim']);
     assert.strictEqual(sv.service.shim, path.join(g, 'aw-secret'));
     assert.ok(fs.readFileSync(sv.service.shim, 'utf8').endsWith(`AW_SECRET_SOCKET_DIR='${wdir}' ELECTRON_RUN_AS_NODE=1 exec '/x/code' '/ext/agents/bin/aw-secret.js' "$@"\n`));
     // ... and aw-mcp-filter's beside it (note 124): this VS Code's Node running bin/aw-mcp-filter.js, told the sockets
@@ -380,12 +392,22 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(await request(ws, { op: 'holds', handle: 'k7q2xm' }), { holds: true });
     sv.service.release('teams:x');
     assert.deepStrictEqual(await request(ws, { op: 'any' }), { any: false });
+    // a tab's MCP answer, hidden in this process by the window's one hide (note 126): the handle under the user's key,
+    // the notice naming aw-secret, what was hidden, and its values held under the tab's key until it is released
+    const hk = sv.service.handleOf(K);
+    const r = sv.service.hideAnswer('claude-tab:t1', [`key ${K}`], { fields: [null], where: { item: "jira's get_issue" } });
+    assert.deepStrictEqual(r, { texts: [`key [secret hidden: AWS access key, handle ${hk}]`], notice: answerNotice({ shim: sv.service.shim }),
+      held: [{ handle: hk, value: K, rule: 'AWS access key' }] });
+    assert.deepStrictEqual(await request(ws, { op: 'holds', handle: hk }), { holds: true });
+    sv.service.release('claude-tab:t1');
+    assert.deepStrictEqual(await request(ws, { op: 'holds', handle: hk }), { holds: false });
     // the window hides for a filter (note 124): the handle under the user's key, the notice naming aw-secret
     const me = { pid: process.pid, start: readProc(process.pid).start };   // a filter, as the window reads one
     assert.deepStrictEqual(await request(ws, { op: 'hide', texts: [`key ${K}`], fields: [null], holder: me, where: { item: "ms365's list-chat-messages" } }),
       { texts: [`key [secret hidden: AWS access key, handle ${sv.service.handleOf(K)}]`], notice: answerNotice({ shim: sv.service.shim }) });
     sv.service.hold('teams:x', [entry(S, 'k7q2xm')]);
     sv.dispose(); sv.dispose();
+    assert.strictEqual(sv.service.hideAnswer('claude-tab:t1', ['a'], {}), null, 'none once disposed');
     await until(() => !fs.existsSync(ws), 'the socket to go');
 
     // the window hides for a filter with the user's exceptions: a value they allowed stays; given no exceptions, it
@@ -482,7 +504,8 @@ const namesZ = shell(naming('zzzzzz'));
     lk.release('a');
     assert.deepStrictEqual([lk.keys(), lk.list('a')], [['b'], []]);
 
-    // ---- hide: an answer's texts hidden and held for the filter that asked, while its process runs
+    // ---- hide: an answer's texts hidden and held for the holder that asked (a filter, or a terminal's Claude Code),
+    // while its process runs, under 'process:<pid>:<start>'
     const R = j('Mn3xQ8vL', 'p2Ws7ZkT', 'b9YcR4hJ', 'f6GdE1uA');
     const hdir = path.join(tmp('aw-hide-'), 'w');
     const hheld = createHeldValues();
@@ -503,29 +526,116 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(first.texts, ['key [secret hidden: AWS access key, handle kkkkkk]',
       'secret: [secret hidden: Secret assignment, handle ssssss]', `| id: ${S2}`]);
     assert.deepStrictEqual(hheld.byHandle('kkkkkk'), { handle: 'kkkkkk', value: K, rule: 'AWS access key', where: { item: "ms365's list-chat-messages", time: '10:42' } });
-    assert.deepStrictEqual(hheld.keys(), ['filter:777:s1']);
+    assert.deepStrictEqual(hheld.keys(), ['process:777:s1']);
     // a text with nothing to hide: no notice
     assert.deepStrictEqual(await hide(['nothing here']), { texts: ['nothing here'], notice: null });
+    // the proof's request is gone (note 126): it is answered {}, as any request the window doesn't know; and a hide
+    // that still names a server, a session, a parent or a tab is answered as one without them
+    assert.deepStrictEqual(await request(hs.path, { op: 'filteredFor', name: 'ms365', session: 's', agent: 1 }), {});
+    const proof = { name: 'ms365', session: 's', parent: { pid: 66, start: 's66', ppid: 1 }, tab: j('9c2e7a41', '0d5b3f86', 'e1a4c7d2', '6b9f0e35') };
+    const HK = { texts: ['key [secret hidden: AWS access key, handle kkkkkk]', `| id: ${S2}`], notice: answerNotice({ shim: '/g/aw-secret' }) };
+    assert.deepStrictEqual([await hide([`key ${K}`, `| id: ${S2}`]), await hide([`key ${K}`, `| id: ${S2}`], proof)], [HK, HK]);
+    assert.deepStrictEqual([await hide(['nothing here']), await hide(['nothing here'], proof)], Array(2).fill({ texts: ['nothing here'], notice: null }));
     // fields of another length count as none; an item that is no string is '', and one over 200 characters is cut
     assert.deepStrictEqual((await hide([`key ${K}`], { fields: [null, null] })).texts, ['key [secret hidden: AWS access key, handle kkkkkk]']);
-    hheld.release('filter:777:s1');
+    hheld.release('process:777:s1');
     await hide([`token ${R}`], { where: { item: 7 } });
-    assert.strictEqual(hheld.list('filter:777:s1').find((x) => x.value === R).where.item, '');
+    assert.strictEqual(hheld.list('process:777:s1').find((x) => x.value === R).where.item, '');
     await hide([`token ${R}`], { where: { item: 'x'.repeat(300) } });
-    assert.strictEqual(hheld.list('filter:777:s1').find((x) => x.value === R).where.item, '', 'a value held keeps its entry');
-    hheld.release('filter:777:s1');
+    assert.strictEqual(hheld.list('process:777:s1').find((x) => x.value === R).where.item, '', 'a value held keeps its entry');
+    hheld.release('process:777:s1');
     await hide([`token ${R}`], { where: { item: 'x'.repeat(300) } });
-    assert.strictEqual(hheld.list('filter:777:s1').find((x) => x.value === R).where.item.length, 200);
-    hheld.release('filter:777:s1');
+    assert.strictEqual(hheld.list('process:777:s1').find((x) => x.value === R).where.item.length, 200);
+    hheld.release('process:777:s1');
 
     // known values: a value another key holds takes its handle, and stays held after that key lets go
     hheld.hold('tab:1', [{ handle: 'cccccc', value: S3, rule: 'Random-looking string', where: {} }]);
     assert.deepStrictEqual((await hide([`see ${S3}`])).texts, ['see [secret hidden: Random-looking string, handle cccccc]']);
     hheld.release('tab:1');
     assert.strictEqual(hheld.byHandle('cccccc').value, S3, 'the holder holds it');
-    hheld.release('filter:777:s1');
+    hheld.release('process:777:s1');
 
-    // the cap: the newest 1,000 values of a filter
+    // the look's hits: a value only another window holds is hidden with this window's handle for it, never the hit's
+    const hit = { index: 0, start: 4, end: 4 + R.length, rule: 'Random-looking string', handle: 'zzzzzz' };
+    assert.deepStrictEqual(await hide(['see ' + R], { hits: [hit] }),
+      { texts: ['see [secret hidden: Random-looking string, handle ssssss]'], notice: answerNotice({ shim: '/g/aw-secret' }) });
+    assert.strictEqual(hheld.byHandle('ssssss').value, R, 'held under the holder');
+    hheld.release('process:777:s1');
+    // hits that don't fit: left out, nothing refused; beside one that fits, that one hidden
+    for (const bad of [{ ...hit, index: 3 }, { ...hit, end: 99 }, { ...hit, end: 4 }, { ...hit, rule: 7 }]) {
+      assert.deepStrictEqual(await hide(['see ' + R], { hits: [bad] }), { texts: ['see ' + R], notice: null }, JSON.stringify(bad));
+      assert.deepStrictEqual((await hide(['see ' + R], { hits: [bad, hit] })).texts, ['see [secret hidden: Random-looking string, handle ssssss]']);
+      hheld.release('process:777:s1');   // or the next round finds R held
+    }
+    assert.deepStrictEqual(await hide(['see ' + R], { hits: 'no list' }), { texts: ['see ' + R], notice: null });
+    // a value this window holds that a hit names too (the look asks this window with the others): its held handle, as
+    // without the hit, never this window's handle made for the hit
+    hheld.hold('tab:1', [{ handle: 'cccccc', value: S3, rule: 'Random-looking string', where: {} }]);
+    assert.deepStrictEqual((await hide([`see ${S3}`], { hits: [{ ...hit, end: 4 + S3.length }] })).texts, ['see [secret hidden: Random-looking string, handle cccccc]']);
+    assert.deepStrictEqual(hheld.list('process:777:s1').map((x) => x.handle), ['cccccc'], 'held under its held handle');
+    hheld.release('tab:1');
+    hheld.release('process:777:s1');
+
+    // Not a secret: a value hidden, and so held, then marked by the user, is kept in the next answer though the window
+    // still holds it, and though the look found it. Through the socket's hide, and through service.hideAnswer (a tab's)
+    {
+      const allowed = [];
+      const exceptions = () => ({ ignore: [], allowed });
+      const answer = [`key ${K}\n${R}`];
+      const aheld = createHeldValues();
+      const as = await startSecretServer({ dir: path.join(tmp('aw-allow-'), 'w'), held: aheld, ask: () => false, readProc: hproc, pid: 5157,
+        hiding: { ...hiding, exceptions } });
+      servers.push(as);
+      const ahide = (texts, o = {}) => request(as.path, { op: 'hide', texts, fields: texts.map(() => null), holder, where: {}, ...o });
+      assert.deepStrictEqual((await ahide(answer)).texts, ['key [secret hidden: AWS access key, handle kkkkkk]\n[secret hidden: Random-looking string, handle ssssss]']);
+      assert.strictEqual(aheld.byHandle('ssssss').value, R, 'held');
+      allowed.push(sha256Hex(R));
+      assert.deepStrictEqual((await ahide(answer)).texts, [`key [secret hidden: AWS access key, handle kkkkkk]\n${R}`], 'kept, though held');
+      assert.deepStrictEqual(await ahide([`see ${R}`], { hits: [{ ...hit, end: 4 + R.length }] }), { texts: [`see ${R}`], notice: null }, 'kept, though the look found it');
+      await as.close();
+      allowed.length = 0;
+      const v = startSecretValues({ ...base, exceptions, globalStorage: tmp('aw-gs-'), platform: 'linux', home: tmp('aw-home-') });
+      services.push(v);
+      await v.ready;
+      const tabHide = () => v.service.hideAnswer('claude-tab:t2', answer, { fields: [null], where: { item: "jira's get_issue" } });
+      const hk = v.service.handleOf(K);
+      assert.deepStrictEqual(tabHide().held.map((x) => x.value), [K, R]);
+      allowed.push(sha256Hex(R));
+      const again = tabHide();
+      assert.deepStrictEqual([again.texts, again.held.map((x) => x.value)], [[`key [secret hidden: AWS access key, handle ${hk}]\n${R}`], [K]], "the tab's: kept, though held");
+      v.dispose();
+    }
+
+    // of the values this window holds, the hiding is given those the answer may hold (its cost is as many values as it
+    // is given, for each text): one some text holds, and one with a character HTML writes as an entity, hidden where the
+    // answer holds it so written. A value the answer doesn't hold joins neither the reply's held values nor the holder's
+    {
+      const AMP = j('pa&ss', '99wo', 'rd');
+      hheld.hold('tab:1', [{ handle: 'aaaaaa', value: AMP, rule: 'Secret assignment', where: {} }, { handle: 'cccccc', value: S3, rule: 'Random-looking string', where: {} }]);
+      assert.deepStrictEqual((await hide([`see <code>${AMP.replace('&', '&amp;')}</code>`])).texts, ['see <code>[secret hidden: Secret assignment, handle aaaaaa]</code>'], 'as HTML writes it');
+      hheld.release('process:777:s1');
+      await hide([`key ${K}`]);
+      await hide([`and ${K}`]);
+      assert.deepStrictEqual(hheld.list('process:777:s1').map((x) => x.value), [K], "the holder's: what the answers held");
+      hheld.release('tab:1');
+      hheld.release('process:777:s1');
+      const v = startSecretValues({ ...base, globalStorage: tmp('aw-gs-'), platform: 'linux', home: tmp('aw-home-') });
+      services.push(v);
+      await v.ready;
+      v.service.hold('teams:x', [entry(S3, 'cccccc')]);
+      assert.deepStrictEqual(v.service.hideAnswer('claude-tab:t3', [`key ${K}`], { fields: [null], where: {} }).held.map((x) => x.value), [K], "the reply's");
+      v.dispose();
+    }
+    // the hits a hide is given: the first 100, as many as a look gives; the rest are left out
+    {
+      const t = `see ${R} and ${S2}`, at = t.indexOf(S2);
+      const many = [...Array(100).fill(hit), { index: 0, start: at, end: at + S2.length, rule: 'Random-looking string', handle: 'zzzzzz' }];
+      assert.deepStrictEqual((await hide([t], { hits: many })).texts, [`see [secret hidden: Random-looking string, handle ssssss] and ${S2}`]);
+      assert.deepStrictEqual((await hide([t], { hits: many.slice(-1) })).texts, [`see [secret hidden: Random-looking string, handle ssssss] and [secret hidden: Random-looking string, handle ssssss]`]);
+      hheld.release('process:777:s1');
+    }
+
+    // the cap: the newest 1,000 values of a holder
     const { findSecrets } = require('../src/secretCheck');
     const lines = [];
     while (lines.length < 999) {
@@ -534,14 +644,14 @@ const namesZ = shell(naming('zzzzzz'));
       if (f.length === 1 && f[0].rule === 'random' && f[0].start === 0 && f[0].end === 32 && !lines.includes(v)) lines.push(v);
     }
     await hide([`key ${K}\n` + lines.join('\n')]);
-    assert.strictEqual(hheld.list('filter:777:s1').length, 1000);
+    assert.strictEqual(hheld.list('process:777:s1').length, 1000);
     assert.ok(hheld.byHandle('kkkkkk'));
     await hide([`token ${R}`]);
-    const capped = hheld.list('filter:777:s1');
+    const capped = hheld.list('process:777:s1');
     assert.strictEqual(capped.length, 1000);
     assert.strictEqual(capped[999].value, R, 'the newest kept');
     assert.strictEqual(hheld.byHandle('kkkkkk'), null, 'the oldest gone');
-    hheld.release('filter:777:s1');
+    hheld.release('process:777:s1');
 
     // refusals
     assert.deepStrictEqual(await hide(['a'.repeat(2000001)]), { refused: 'too-long' });
@@ -558,186 +668,44 @@ const namesZ = shell(naming('zzzzzz'));
     const plain = await startSecretServer({ dir: path.join(tmp('aw-plain-'), 'w'), held: createHeldValues(), ask: () => false, readProc: hproc, pid: 5152 });
     servers.push(plain);
     assert.deepStrictEqual(await request(plain.path, { op: 'hide', texts: ['a'], holder, where: {} }), {});
-    assert.deepStrictEqual(await request(plain.path, { op: 'filteredFor', name: 'ms365', session: 'sess-1', agent: 701 }), { filtered: false }, 'no hide: none');
 
-    // ---- filteredFor (note 124's proof at run time): the name and session a hide gives are kept with its holder, and
-    // so are the filter's parent, the Claude Code that started it, and the tab's id it was given (Ruling 41's fix).
-    // { filtered: true } goes only to a request naming them while the holder's process runs: the same name as Claude
-    // Code's tool prefix makes it (each character outside A-Z, a-z, 0-9, _ and - an _), the same session, not empty,
-    // and the asker's own Claude Code, in one of two forms. A terminal's hook names its parent (agent): the filter's
-    // parent, running now with the start it had. A tab names its id and its window: the id the filter was given, and
-    // the window whose child the filter's parent is
-    {
-      const fheld = createHeldValues();
-      // three filters, and two Claude Codes: 701, a child of the window 601, and 702, of the window 602
-      const live = new Map([[801, 'f1'], [802, 'f2'], [803, 'f3'], [701, 'c1'], [702, 'c2']]);
-      const fproc = (pid) => (live.has(pid) ? { pid, start: live.get(pid) } : null);
-      const fsrv = await startSecretServer({ dir: path.join(tmp('aw-filtered-'), 'w'), held: fheld, ask: () => false, readProc: fproc, pid: 5154, hiding });
-      servers.push(fsrv);
-      const T1 = j('0a1b2c3d', '4e5f6071', '8293a4b5', 'c6d7e8f9'), T2 = j('f9e8d7c6', 'b5a49382', '7160f5e4', 'd3c2b1a0');   // two tabs' ids
-      const CC1 = { pid: 701, start: 'c1', ppid: 601 }, CC2 = { pid: 702, start: 'c2', ppid: 602 };
-      const BY_PID = { agent: 701 }, BY_TAB = { tab: T1, window: 601 };   // CC1, as a terminal's hook and as a tab name it
-      const isOn = (name, session, asker = BY_PID) => request(fsrv.path, { op: 'filteredFor', name, session, ...asker });
-      const hideAs = (pid, start, more, texts = ['nothing here']) => request(fsrv.path,
-        { op: 'hide', texts, fields: Array.isArray(texts) ? texts.map(() => null) : [], holder: { pid, start }, where: {}, parent: CC1, tab: T1, ...more });
-      assert.deepStrictEqual(await isOn('ms365', 'sess-1'), { filtered: false }, 'no hide yet');
-      // a hide that hid nothing counts: the filter is in front all the same
-      assert.deepStrictEqual(await hideAs(801, 'f1', { name: 'ms365', session: 'sess-1' }), { texts: ['nothing here'], notice: null });
-      assert.deepStrictEqual([await isOn('ms365', 'sess-1'), await isOn('ms365', 'sess-1', BY_TAB)], [{ filtered: true }, { filtered: true }],
-        'its Claude Code, by its pid or by its tab');
-      // the request's old name, `filtered`, which a build before Ruling 41's fix answered on the name and session alone,
-      // is one this window doesn't know (Ruling 48): {}, though the filter is live and the asker its own Claude Code. A
-      // hook program from before the fix, asking with neither form, proves nothing either
-      for (const asker of [BY_PID, BY_TAB, {}]) {
-        assert.deepStrictEqual(await request(fsrv.path, { op: 'filtered', name: 'ms365', session: 'sess-1', ...asker }), {}, `the old name: ${JSON.stringify(asker)}`);
-      }
-      assert.deepStrictEqual(await isOn('ms365', 'sess-2'), { filtered: false }, 'another session');
-      assert.deepStrictEqual(await isOn('jira', 'sess-1'), { filtered: false }, 'another server');
-      for (const s of ['SESS-1', 'sess-1 ', 'sess']) assert.deepStrictEqual(await isOn('ms365', s), { filtered: false }, `the session exactly: ${s}`);
-      // another Claude Code in the same session (Ruling 41's case: a resume keeps a session's id): a terminal's hook whose
-      // parent isn't the filter's; a tab with another id, or in another window
-      assert.deepStrictEqual(await isOn('ms365', 'sess-1', { agent: 702 }), { filtered: false }, 'another pid');
-      assert.deepStrictEqual(await isOn('ms365', 'sess-1', { tab: T2, window: 601 }), { filtered: false }, "another tab's id");
-      assert.deepStrictEqual(await isOn('ms365', 'sess-1', { tab: T1, window: 602 }), { filtered: false }, 'another window');
-      // the parent's pid used again: the process with it now has another start, so it isn't the filter's Claude Code
-      live.set(701, 'c1-again');
-      assert.deepStrictEqual(await isOn('ms365', 'sess-1'), { filtered: false }, "its parent's pid used again");
-      live.set(701, 'c1');
-      assert.deepStrictEqual(await isOn('ms365', 'sess-1'), { filtered: true }, 'the parent as it was');
-      // names as the tool prefix makes them: ms.365 and ms_365 are one name, ms-365 another
-      await hideAs(802, 'f2', { name: 'ms.365', session: 'sess-3' });
-      assert.deepStrictEqual([await isOn('ms_365', 'sess-3'), await isOn('ms.365', 'sess-3'), await isOn('ms-365', 'sess-3')],
-        [{ filtered: true }, { filtered: true }, { filtered: false }]);
-      // a malformed request: false
-      for (const bad of [{}, { name: 'ms365' }, { session: 'sess-1' }, { name: 'ms365', session: '' }, { name: '', session: 'sess-1' },
-        { name: ['ms365'], session: 'sess-1' }, { name: 'ms365', session: 1 }, { name: 'ms365', session: null }, { name: 'ms365', session: ['sess-1'] }]) {
-        assert.deepStrictEqual(await request(fsrv.path, { op: 'filteredFor', ...BY_PID, ...bad }), { filtered: false }, JSON.stringify(bad));
-      }
-      assert.deepStrictEqual(await request(fsrv.path, null), {}, 'not a request');
-      // a request in neither form (an older program's, as it asked before Ruling 41's fix), in both, or in a malformed
-      // one (an agent that isn't a positive integer; a tab that isn't a non-empty string, or a window that isn't a
-      // positive integer): false, though the filter's Claude Code would be proven in either form alone
-      const asks = (asker) => request(fsrv.path, { op: 'filteredFor', name: 'ms365', session: 'sess-1', ...asker });
-      assert.deepStrictEqual(await asks({}), { filtered: false }, "neither form: an older program's request");
-      assert.deepStrictEqual(await asks({ ...BY_PID, ...BY_TAB }), { filtered: false }, 'both forms');
-      for (const bad of [{ agent: '701' }, { agent: 0 }, { agent: -701 }, { agent: 701.5 }, { agent: null }, { agent: [701] },
-        { tab: T1 }, { window: 601 }, { tab: '', window: 601 }, { tab: 7, window: 601 }, { tab: [T1], window: 601 }, { tab: null, window: 601 },
-        { tab: T1, window: '601' }, { tab: T1, window: 0 }, { tab: T1, window: 601.5 }, { tab: T1, window: null },
-        { agent: 701, tab: T1 }, { agent: 701, window: 601 }]) {
-        assert.deepStrictEqual(await asks(bad), { filtered: false }, JSON.stringify(bad));
-      }
-      // a hide with no parent, or a malformed one (a pid that isn't a positive integer, a start that isn't a non-empty
-      // string, a ppid that isn't a non-negative integer), keeps none: its texts are hidden as ever, and it proves
-      // nothing in either form. One with no tab, or a malformed one (not a non-empty string of at most 64 characters),
-      // keeps none: the tab's form never matches it, the parent's still does
-      const HID = { texts: ['key [secret hidden: AWS access key, handle kkkkkk]'], notice: answerNotice({ shim: '/g/aw-secret' }) };
-      for (const parent of [undefined, null, 'c1', [701], { pid: '701', start: 'c1', ppid: 601 }, { pid: 0, start: 'c1', ppid: 601 },
-        { pid: 701.5, start: 'c1', ppid: 601 }, { pid: 701, start: '', ppid: 601 }, { pid: 701, start: 7, ppid: 601 },
-        { pid: 701, start: 'c1', ppid: -1 }, { pid: 701, start: 'c1', ppid: '601' }, { pid: 701, start: 'c1' }]) {
-        assert.deepStrictEqual(await hideAs(803, 'f3', { name: 'jira', session: 'sess-8', parent }, [`key ${K}`]), HID, `hidden: ${JSON.stringify(parent)}`);
-        assert.deepStrictEqual([await isOn('jira', 'sess-8'), await isOn('jira', 'sess-8', BY_TAB)], [{ filtered: false }, { filtered: false }],
-          `no parent kept: ${JSON.stringify(parent)}`);
-      }
-      // a ppid of 0 is one (a process whose parent is outside its pid namespace has it), though no window has that pid
-      await hideAs(803, 'f3', { name: 'jira', session: 'sess-8', parent: { ...CC1, ppid: 0 } });
-      assert.deepStrictEqual([await isOn('jira', 'sess-8'), await isOn('jira', 'sess-8', BY_TAB)], [{ filtered: true }, { filtered: false }], 'ppid 0');
-      for (const tab of [undefined, null, '', 7, [T1], 'x'.repeat(65)]) {
-        assert.deepStrictEqual(await hideAs(803, 'f3', { name: 'jira', session: 'sess-8', tab }, [`key ${K}`]), HID, `hidden: ${JSON.stringify(tab)}`);
-        assert.deepStrictEqual([await isOn('jira', 'sess-8'), await isOn('jira', 'sess-8', { tab: String(tab), window: 601 })],
-          [{ filtered: true }, { filtered: false }], `no tab kept: ${JSON.stringify(tab)}`);
-      }
-      await hideAs(803, 'f3', { name: 'jira', session: 'sess-8', tab: 'x'.repeat(64) });
-      assert.deepStrictEqual(await isOn('jira', 'sess-8', { tab: 'x'.repeat(64), window: 601 }), { filtered: true }, 'a tab of 64 characters is kept');
-      // a hide with an empty session, none (a filter Claude Code gave no session id), or one that isn't a string: no
-      // session is proven by it
-      for (const session of ['', null, undefined, 7]) {
-        await hideAs(803, 'f3', { name: 'jira', session });
-        assert.deepStrictEqual(await isOn('jira', ''), { filtered: false }, String(session));
-        assert.deepStrictEqual(await isOn('jira', 'null'), { filtered: false }, String(session));
-        assert.deepStrictEqual(await isOn('jira', String(session)), { filtered: false }, String(session));
-      }
-      // a hide with no name, or one that isn't a string: none proven
-      for (const name of [undefined, null, '', 365]) {
-        await hideAs(803, 'f3', { name, session: 'sess-5' });
-        assert.deepStrictEqual(await isOn(String(name), 'sess-5'), { filtered: false }, String(name));
-      }
-      // a refused hide keeps nothing: a bad request, texts over the limit
-      await hideAs(803, 'f3', { name: 'jira', session: 'sess-6' }, 'x');
-      await hideAs(803, 'f3', { name: 'jira', session: 'sess-6' }, ['a'.repeat(2000001)]);
-      assert.deepStrictEqual(await isOn('jira', 'sess-6'), { filtered: false }, 'refused');
-      // the last hide of a holder says its name, session, parent and tab
-      await hideAs(803, 'f3', { name: 'jira', session: 'sess-7', parent: CC2, tab: T2 }, [`key ${K}`]);
-      assert.deepStrictEqual([await isOn('jira', 'sess-7', { agent: 702 }), await isOn('jira', 'sess-7', { tab: T2, window: 602 }),
-        await isOn('jira', 'sess-7'), await isOn('jira', 'sess-7', BY_TAB), await isOn('jira', 'sess-5', { agent: 702 })],
-      [{ filtered: true }, { filtered: true }, { filtered: false }, { filtered: false }, { filtered: false }]);
-      // a dead holder: false, and what it held goes with it
-      assert.deepStrictEqual(fheld.keys(), ['filter:803:f3']);
-      live.delete(803);
-      assert.deepStrictEqual(await isOn('jira', 'sess-7', { agent: 702 }), { filtered: false }, 'a dead holder');
-      assert.deepStrictEqual(fheld.keys(), [], 'its values dropped');
-      // another process with its pid (another start) is a dead holder too, asked in either form; the others stand
-      live.set(801, 'f1b');
-      assert.deepStrictEqual([await isOn('ms365', 'sess-1', BY_TAB), await isOn('ms_365', 'sess-3', BY_TAB), await isOn('ms_365', 'sess-3')],
-        [{ filtered: false }, { filtered: true }, { filtered: true }], 'another start');
-      // two filters of one session under two Claude Codes (Ruling 41's case: the session was resumed in a second
-      // process): each Claude Code is proven by its own filter alone. The first unfiltered, the second's filter proves
-      // nothing for it; with both filtered, each is proven; the first's filter gone, the first isn't
-      live.set(811, 'g1'); live.set(812, 'g2');
-      const proofs = () => Promise.all([{ agent: 701 }, { agent: 702 }, BY_TAB, { tab: T2, window: 602 }, { tab: T1, window: 602 }, { tab: T2, window: 601 }]
-        .map(async (asker) => (await isOn('ms365', 'sess-r', asker)).filtered));
-      await hideAs(812, 'g2', { name: 'ms365', session: 'sess-r', parent: CC2, tab: T2 });
-      assert.deepStrictEqual(await proofs(), [false, true, false, true, false, false], 'the second filtered alone');
-      await hideAs(811, 'g1', { name: 'ms365', session: 'sess-r', parent: CC1, tab: T1 });
-      assert.deepStrictEqual(await proofs(), [true, true, true, true, false, false], 'both filtered');
-      live.delete(811);
-      assert.deepStrictEqual(await proofs(), [false, true, false, true, false, false], "the first's filter gone");
-    }
-
-    // a request reads only the holder it names (Ruling 35): a hide, its own; a filteredFor request, those it matches, at
-    // that moment, then, a terminal's, the parent it names; any other request, none. A holder whose process has gone
-    // stays held until a request names it, or the timer sweeps (below)
+    // a request reads only the holder it names (Ruling 35): a hide, its own, at its key's first hide only (note 126);
+    // any other request, none. A holder whose process has gone stays held, and a hide from it is answered, until the
+    // timer sweeps (below)
     {
       const cheld = createHeldValues();
-      const live = new Map([[901, 'u1'], [902, 'u2'], [903, 'u3'], [951, 'p1'], [952, 'p2']]), reads = [];
+      const live = new Map([[901, 'u1'], [902, 'u2'], [903, 'u3']]), reads = [];
       const cproc = (pid) => { reads.push(pid); return live.has(pid) ? { pid, start: live.get(pid) } : null; };
       const cs = await startSecretServer({ dir: path.join(tmp('aw-count-'), 'w'), held: cheld, ask: () => false, readProc: cproc, pid: 5155, hiding });
       servers.push(cs);
-      const T = j('5b4a3928', '17f6e5d4', 'c3b2a190', '8f7e6d5c'), P1 = { pid: 951, start: 'p1', ppid: 650 }, P2 = { pid: 952, start: 'p2', ppid: 650 };
-      const hideAs = (pid, start, more = {}) => request(cs.path, { op: 'hide', texts: [`key ${K}`], fields: [null], holder: { pid, start }, where: {}, ...more });
-      await hideAs(901, 'u1', { name: 'ms365', session: 'a', parent: P1, tab: T });
-      await hideAs(902, 'u2', { name: 'ms365', session: 'b', parent: P2, tab: T });
-      await hideAs(903, 'u3', { name: 'jira', session: 'a', parent: P1, tab: T });
-      assert.deepStrictEqual(reads, [901, 902, 903], 'a hide reads its own holder alone, not its parent');
+      const hideAs = (pid, start) => request(cs.path, { op: 'hide', texts: [`key ${K}`], fields: [null], holder: { pid, start }, where: {} });
+      const HID = { texts: ['key [secret hidden: AWS access key, handle kkkkkk]'], notice: answerNotice({ shim: '/g/aw-secret' }) };
+      const hides = [[901, 'u1'], [902, 'u2'], [903, 'u3']];
+      for (const h of hides) await hideAs(...h);
+      assert.deepStrictEqual(reads, [901, 902, 903], 'a hide reads its own holder alone');
+      for (const h of hides) assert.deepStrictEqual(await hideAs(...h), HID);
+      assert.deepStrictEqual(reads, [901, 902, 903], "at its key's first hide only");
       cheld.hold('tab:3', [entry(S, 'k7q2xm')]);
       reads.length = 0;
       for (const msg of [{ op: 'any' }, { op: 'holds', handle: 'kkkkkk' }, { op: 'look', texts: [`key ${K}`] }, { op: 'other' }, null]) await request(cs.path, msg);
       assert.deepStrictEqual(reads, [], 'any other request reads none');
-      assert.deepStrictEqual(await request(cs.path, { op: 'filteredFor', name: 'ms365', session: 'b', agent: 952 }), { filtered: true });
-      assert.deepStrictEqual(reads, [902, 952], 'a filteredFor request reads the holders it matches, then the parent it names');
-      reads.length = 0;
-      assert.deepStrictEqual(await request(cs.path, { op: 'filteredFor', name: 'ms365', session: 'b', tab: T, window: 650 }), { filtered: true });
-      assert.deepStrictEqual(reads, [902], "a tab's: the holders it matches alone");
-      reads.length = 0;
-      for (const msg of [{ name: 'other', session: 'a', agent: 951 }, { name: 'ms365', session: 'b', agent: 951 }, { name: 'ms365', session: 'b' }]) {
-        assert.deepStrictEqual(await request(cs.path, { op: 'filteredFor', ...msg }), { filtered: false }, JSON.stringify(msg));
-      }
-      assert.deepStrictEqual(reads, [], "none matched (another server, another Claude Code's, no asker): none read");
       live.delete(902);
       assert.deepStrictEqual(await request(cs.path, { op: 'any' }), { any: true });
-      assert.ok(cheld.keys().includes('filter:902:u2'), 'a gone holder is still held');
-      assert.deepStrictEqual(await request(cs.path, { op: 'filteredFor', name: 'ms365', session: 'b', agent: 952 }), { filtered: false });
-      assert.ok(!cheld.keys().includes('filter:902:u2'), 'dropped once a request named it');
+      assert.ok(cheld.keys().includes('process:902:u2'), 'a gone holder is still held');
       live.delete(901);
-      assert.deepStrictEqual(await hideAs(901, 'u1'), { refused: 'not-running' });
-      assert.deepStrictEqual(cheld.keys().sort(), ['filter:903:u3', 'tab:3'], 'a hide for a gone holder: refused, its values dropped');
-      // another process with the pid (another start) is a gone holder too
-      cheld.hold('filter:903:u0', [entry(S, 'k7q2xm')]);
+      assert.deepStrictEqual(await hideAs(901, 'u1'), HID, 'a hide from a holder whose process has gone: answered');
+      assert.deepStrictEqual(reads, [], 'not read again');
+      assert.deepStrictEqual(cheld.keys().sort(), ['process:901:u1', 'process:902:u2', 'process:903:u3', 'tab:3'], 'their values kept until the sweep');
+      // another process with the pid (another start) is a key of its own: read at its first hide, gone, and refused, what
+      // was held under it dropped
+      cheld.hold('process:903:u0', [entry(S, 'k7q2xm')]);
       assert.deepStrictEqual(await hideAs(903, 'u0'), { refused: 'not-running' });
-      assert.deepStrictEqual(cheld.keys().sort(), ['filter:903:u3', 'tab:3']);
+      assert.deepStrictEqual(reads, [903], 'read');
+      assert.deepStrictEqual(cheld.keys().sort(), ['process:901:u1', 'process:902:u2', 'process:903:u3', 'tab:3']);
     }
 
-    // the timer sweeps every holder, its values and its filter's name and session, with one read of all their starts
-    // (readStarts: one ps for them all on macOS) and none of readProc; unref'd, and stopped at close()
+    // the timer sweeps every holder, its values and its read, with one read of all their starts (readStarts: one ps for
+    // them all on macOS) and none of readProc; unref'd, and stopped at close()
     const theld = createHeldValues();
     let talive = true, tgone = false, tfails = false, tprocs = 0;
     const sweeps = [];
@@ -751,31 +719,62 @@ const namesZ = shell(naming('zzzzzz'));
     } finally { global.setInterval = realSetInterval; }
     servers.push(ts);
     assert.strictEqual(timer.hasRef(), false, 'unref\'d');
-    theld.hold('filter:778:s2', [entry(S, 'k7q2xm')]);   // a filter that runs until tgone
-    theld.hold('filter:777:s0', [entry(S2, 'zzzzzz')]);  // another process that had 777's pid: gone
-    theld.hold('tab:4', [entry(S3, 'cccccc')]);           // not a filter's
-    await request(ts.path, { op: 'hide', texts: [`key ${K}`], holder, where: {}, name: 'ms365', session: 'sess-t', parent: { pid: 779, start: 'p9', ppid: 600 } });
+    theld.hold('process:778:s2', [entry(S, 'k7q2xm')]);   // a holder that runs until tgone
+    theld.hold('process:777:s0', [entry(S2, 'zzzzzz')]);  // another process that had 777's pid: gone
+    theld.hold('tab:4', [entry(S3, 'cccccc')]);            // not a process's
+    const thide = () => request(ts.path, { op: 'hide', texts: [`key ${K}`], holder, where: {} });
+    await thide();
     assert.strictEqual(tprocs, 1, 'the hide read its holder');
+    assert.deepStrictEqual((await thide()).texts, ['key [secret hidden: AWS access key, handle kkkkkk]']);
+    assert.strictEqual(tprocs, 1, 'a second hide reads it no more');
     const before = sweeps.length;
     tgone = true;
-    await until(() => !theld.keys().includes('filter:778:s2'), 'the gone one swept');
+    await until(() => !theld.keys().includes('process:778:s2'), 'the gone one swept');
     assert.deepStrictEqual(sweeps[before], [777, 778], 'one read for all the holders');
-    assert.deepStrictEqual(theld.keys().sort(), ['filter:777:s1', 'tab:4'], 'another start swept too');
+    assert.deepStrictEqual(theld.keys().sort(), ['process:777:s1', 'tab:4'], 'another start swept too');
     tfails = true;   // a read that fails drops nothing
     const failing = sweeps.length;
     await until(() => sweeps.length > failing + 1, 'a sweep whose read fails');
-    assert.deepStrictEqual(theld.keys().sort(), ['filter:777:s1', 'tab:4'], 'a failed read drops nothing');
+    assert.deepStrictEqual(theld.keys().sort(), ['process:777:s1', 'tab:4'], 'a failed read drops nothing');
     tfails = false;
     talive = false;
     await until(() => theld.keys().length === 1, 'the timer to sweep');
     assert.deepStrictEqual(theld.keys(), ['tab:4'], 'others\' keys left');
-    assert.deepStrictEqual(await request(ts.path, { op: 'filteredFor', name: 'ms365', session: 'sess-t', agent: 779 }), { filtered: false });
-    assert.strictEqual(tprocs, 1, 'its name, session and parent swept too: none read, the sweep read none');
+    assert.strictEqual(tprocs, 1, 'the sweep read none through readProc');
+    // swept, its key is read again at its next hide: gone, refused
+    assert.deepStrictEqual(await thide(), { refused: 'not-running' });
+    assert.strictEqual(tprocs, 2, 'read again once swept');
     await ts.close();
-    theld.hold('filter:777:s1', [entry(K, 'kkkkkk')]);
+    theld.hold('process:777:s1', [entry(K, 'kkkkkk')]);
     const count = sweeps.length;
     await sleep(100);
-    assert.deepStrictEqual([theld.keys().sort(), sweeps.length], [['filter:777:s1', 'tab:4'], count], 'no sweep after close');
+    assert.deepStrictEqual([theld.keys().sort(), sweeps.length], [['process:777:s1', 'tab:4'], count], 'no sweep after close');
+
+    // the sweep covers every holder a hide has read, one that holds nothing too: a hide that hid nothing, its process
+    // gone, then the sweep; its next hide reads it again, and is refused. The sweep is the timer's own, called here
+    {
+      let up = true, reads = 0, sweepNow = null;
+      const asked = [], nheld = createHeldValues();
+      global.setInterval = (fn, ...a) => { sweepNow = fn; return realSetInterval(fn, ...a); };
+      let ns;
+      try {
+        ns = await startSecretServer({ dir: path.join(tmp('aw-nil-'), 'w'), held: nheld, ask: () => false, pid: 5156, hiding,
+          readProc: (pid) => { reads++; return pid === 781 && up ? { pid: 781, start: 'n1' } : null; },
+          readStarts: (pids) => { asked.push([...pids]); return new Map(up && pids.includes(781) ? [[781, 'n1']] : []); } });
+      } finally { global.setInterval = realSetInterval; }
+      servers.push(ns);
+      const nhide = () => request(ns.path, { op: 'hide', texts: ['nothing here'], fields: [null], holder: { pid: 781, start: 'n1' }, where: {} });
+      const NONE = { texts: ['nothing here'], notice: null };
+      assert.deepStrictEqual([await nhide(), reads, nheld.keys()], [NONE, 1, []], 'read at its first hide; nothing hidden, nothing held');
+      sweepNow();
+      assert.deepStrictEqual([await nhide(), reads], [NONE, 1], 'swept while it runs: its read kept');
+      up = false;
+      assert.deepStrictEqual([await nhide(), reads], [NONE, 1], 'gone, not swept yet: answered, not read');
+      sweepNow();
+      assert.deepStrictEqual([await nhide(), reads], [{ refused: 'not-running' }, 2], 'swept: read again, and refused');
+      assert.deepStrictEqual(asked, [[781], [781]], 'each sweep read it');
+      await ns.close();
+    }
 
     process.exitCode = 0;
     console.log('secretServer tests passed');

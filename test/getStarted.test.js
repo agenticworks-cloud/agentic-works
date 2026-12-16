@@ -448,6 +448,76 @@ test('the last step done on the page records the walkthrough finished on this ma
   }
 });
 
+// The side bar's view at a start (docs/notes/101, 2026-12-15): VS Code opens the Explorer on a start that isn't a
+// reload, so Agentic Works opens the last of its own side bar views again, which its parts' views tell it of through
+// the sideBarViews service; a view that shows by itself (a reload), the first start's Perch, or its part off, wins
+test("a start reopens the side bar's last view of Agentic Works', unless it shows by itself, its part is off, or Get started opens Perch", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  fs.writeFileSync(file, JSON.stringify({ finished: new Date(0).toISOString() }));
+  // `editor`: an editor tab is active at the start; `stopEarly`: Agentic Works stops within the start's second
+  const begin = async ({ last, finished = true, config = {}, showsItself = false, editor = false, stopEarly = false }) => {
+    if (finished) process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file; else process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = path.join(dir, 'not-finished');
+    const env = firstStartSetup(config);
+    env.store.map.set('agenticWorks.firstStart.done', true);
+    env.ws = memento(last ? { 'agenticWorks.sideBar.last': last } : {});
+    env.base.workspaceState = env.ws;
+    env.ui.commands['workbench.view.extension.chirp'] = () => { env.order.push('chirp'); };
+    env.ui.commands['workbench.action.focusActiveEditorGroup'] = () => { env.order.push('editor'); };
+    env.ui.vscode.window.tabGroups = { activeTabGroup: { activeTab: editor ? { label: 'notes.md' } : undefined } };
+    // the Teams part's view: told visible as VS Code resolves it on a reload
+    fake.parts.teams = { activate: (context) => {
+      env.views = context.services.use('sideBarViews');
+      if (showsItself) env.views.value.shown('chirp.sidebar', true);
+    } };
+    const r = await env.extension.start(env.base, { ghLogins: async () => [] });
+    if (stopEarly) { await r.firstStarted; await env.extension.deactivate(); }
+    await r.sideBarRestored;
+    return env;
+  };
+  try {
+    let env = await begin({ last: 'chirp' });
+    assert.deepStrictEqual(env.order, ['chirp'], 'left on Teams: Teams again, and no editor to go back to');
+    await env.extension.deactivate();
+    env = await begin({ last: 'chirp', editor: true });
+    assert.deepStrictEqual(env.order, ['chirp', 'editor'], 'with an editor active: Teams, then the focus back in the editor');
+    await env.extension.deactivate();
+    env = await begin({ last: 'chirp', stopEarly: true });
+    assert.deepStrictEqual(env.order, [], 'stopped within the start\'s second: nothing opened');
+    env = await begin({ last: 'chirp' });
+    // what the views tell is recorded: another shown, then none of them for a second
+    env.views.value.shown('chirp.sidebar', true); env.views.value.shown('chirp.sidebar', false); env.views.value.shown('perch.main', true);
+    assert.strictEqual(env.ws.get('agenticWorks.sideBar.last'), 'perch');
+    env.views.value.shown('perch.main', false);
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.strictEqual(env.ws.get('agenticWorks.sideBar.last'), 'none', 'on a view not ours, or closed');
+    await env.extension.deactivate();
+    env = await begin({ last: 'chirp', showsItself: true });
+    assert.deepStrictEqual(env.order, [], 'a reload: VS Code showed it; nothing opened');
+    // a window closing: its views hide as Agentic Works stops; the "none" pending from the hide is never written,
+    // nor one from a hide told after the stop (the service held from before it)
+    const told = env.views.value;
+    told.shown('chirp.sidebar', false);
+    await env.extension.deactivate();
+    told.shown('chirp.sidebar', false);
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.strictEqual(env.ws.get('agenticWorks.sideBar.last'), 'chirp', 'a window closing records nothing');
+    env = await begin({ last: 'chirp', config: { 'agenticWorks.teams.enabled': false } });
+    assert.deepStrictEqual(env.order, [], 'Teams off: nothing');
+    await env.extension.deactivate();
+    env = await begin({ last: 'none' });
+    assert.deepStrictEqual(env.order, [], 'left on a view not ours: as VS Code starts');
+    await env.extension.deactivate();
+    env = await begin({ last: 'chirp', finished: false });
+    assert.deepStrictEqual(env.order.slice(-1), ['perch'], 'Get started unfinished: its page and the Perch view, last');
+    assert.ok(!env.order.includes('chirp'), 'and not Teams after it');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
 // the other way round: Choose your parts done first, the last step is another, and it records the finish then
 test('the last step, done after Choose your parts, records the walkthrough finished then, not at the next start', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));

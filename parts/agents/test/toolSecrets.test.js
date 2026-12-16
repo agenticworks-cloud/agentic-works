@@ -407,50 +407,20 @@ assert.deepStrictEqual(Object.keys(T.askFor('Bash', { command: 'op read op://v/i
   assert.strictEqual(T.text.why({ rules: ['held'] }), 'Value hidden in a copy: a value Agentic Works hid in a copy of an item open in a tab, found in this output as it is.');
 }
 
-// aw-mcp-filter in front of a server (note 124): its answers are the filter's to hide, with handles, so the output check
-// leaves them as they are; another server's are checked as before. Only what a tool returns is left: a send through it
-// still asks, and a placeholder written back is still refused
+// walk tells each string its field; mcpAnswer says whose answer the secret check hides as the filter does
 {
-  const S = j('8kZ2/vQx7Lm', 'R4tYp9+Wn3J', 'c6Hb1Fd5Ga0', 'Ue7sXy2');   // a made-up secret, in the shape of the key's own
-  const pair = [{ type: 'text', text: `Can you configure the cluster with these keys?\n${AKIA}\n${S}` }];
-  const LIST = 'mcp__ms365__list-chat-messages', cfg = w({ filtered: (s) => s === 'ms365' });
-  assert.deepStrictEqual(T.checkOutput(LIST, pair, cfg), { kind: 'none' }, 'left to the filter');
-  assert.strictEqual(T.outputStrings(LIST, pair, cfg), null, 'nothing for the windows to look in either');
-  assert.deepStrictEqual(T.checkOutput(LIST, 'Error: ' + AKIA, cfg), { kind: 'none' }, 'a failed call\'s error too');
-  const other = T.checkOutput('mcp__other__read-x', pair, cfg);
-  assert.deepStrictEqual([other.kind, JSON.stringify(other.output).includes(AKIA)], ['withhold', false], 'another server: checked');
-  assert.deepStrictEqual(T.outputStrings('mcp__other__read-x', pair, cfg), ['text', pair[0].text]);
-  assert.strictEqual(T.checkOutput(LIST, pair, on).kind, 'withhold', 'no word on what is filtered: checked');
-  // only true from the function counts: a throw, or anything else, and the check runs
-  for (const filtered of [() => { throw new Error('no config'); }, () => 'yes', () => 1, true, 'ms365'])
-    assert.strictEqual(T.checkOutput(LIST, pair, w({ filtered })).kind, 'withhold', String(filtered));
-  // asked of an MCP tool only, by its server's name
-  const asked = [], counting = w({ filtered: (s) => { asked.push(s); return true; } });
-  assert.strictEqual(T.checkOutput('Bash', bash('x ' + AKIA), counting).kind, 'withhold');
-  assert.deepStrictEqual(T.outputStrings('Bash', bash('a'), counting), ['a', '']);
-  assert.deepStrictEqual(T.checkOutput('mcp__jira__jira_get_issue', pair, counting), { kind: 'none' });
-  assert.deepStrictEqual(asked, ['jira']);
-  // a name whose tool part holds another `__` (mcp__a__b__c: server a, or a__b), or starts with one more `_`
-  // (mcp__a___b: a, or a_), could be another server's: which one can't be told, so it is checked, and the function
-  // isn't asked. A tool ending in `__` is one too
-  for (const tool of ['mcp__ms365__list__x', 'mcp__ms365___x', 'mcp__ms365__a__b__c', 'mcp__ms365__x__', 'mcp__ms365___']) {
-    assert.strictEqual(T.checkOutput(tool, pair, cfg).kind, 'withhold', tool);
-    assert.deepStrictEqual(T.outputStrings(tool, pair, cfg), ['text', pair[0].text], tool);
-    assert.strictEqual(T.checkOutput(tool, pair, counting).kind, 'withhold', tool);
-    assert.strictEqual(T.filterServerOf(tool), null, tool);
+  const seen = [];
+  T.walk({ a: ['x', { b: 'y' }], c: 'z' }, (s, key, field) => { seen.push([s, key, field]); return s; });
+  assert.deepStrictEqual(seen, [['x', 0, 'a'], ['y', 'b', 'b'], ['z', 'c', 'c']]);
+  const top = [];
+  T.walk('s', (s, key, field) => { top.push(field); return s; });
+  assert.deepStrictEqual(top, [null]);
+  for (const [tool, input, want] of [['mcp__jira__get_issue', {}, true], ['mcp__codebase__codebase_search', {}, false],
+    ['mcp__ide__getDiagnostics', {}, false], ['ReadMcpResourceTool', { server: 'jira', uri: 'u' }, true],
+    ['ReadMcpResourceTool', { server: 'ide', uri: 'u' }, false], ['ListMcpResourcesTool', {}, true],
+    ['ListMcpResourcesTool', { server: 'codebase' }, false], ['Bash', {}, false], ['mcp__x', {}, false]]) {
+    assert.strictEqual(T.mcpAnswer(tool, input), want, tool + ' ' + JSON.stringify(input));
   }
-  assert.deepStrictEqual(asked, ['jira'], 'not asked of an ambiguous name');
-  // one split only: a server's name of `_`s, a tool ending in one `_`
-  assert.deepStrictEqual(T.checkOutput('mcp____x__list', pair, w({ filtered: (s) => s === '__x' })), { kind: 'none' }, 'the server __x');
-  assert.deepStrictEqual(T.checkOutput('mcp__ms365__x_', pair, cfg), { kind: 'none' }, 'the tool x_');
-  // filterServerOf: the server an MCP tool's output is from, when that can be told; null for any other tool
-  assert.deepStrictEqual(['mcp__ms365__list-chat-messages', 'mcp____x__list', 'mcp__ms365__x_', 'Bash', 'mcp__x', 'mcp____', '', null, 7].map(T.filterServerOf),
-    ['ms365', '__x', 'ms365', null, null, null, null, null, null]);
-  // before a call, as before
-  const all = w({ filtered: () => true });
-  assert.strictEqual(T.askFor('mcp__ms365__send-chat-message', { chatId: 'c1', message: 'k ' + AKIA }, all).decision, 'ask', 'a send carrying a key asks');
-  assert.deepStrictEqual(T.askFor('mcp__ms365__send-chat-message', { chatId: 'c1', message: 'see ' + PH('AWS access key') }, all),
-    { decision: 'deny', reason: sendDeny }, 'a placeholder written back is refused');
 }
 
 console.log('toolSecrets OK');

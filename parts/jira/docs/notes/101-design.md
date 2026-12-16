@@ -97,10 +97,10 @@ The mockups used real data and stay out of git.
 | Activity | jay sidebar          | ticket tab (editor)        | Claude      |
 |   bar    | [search…]  [DEMO▾]  [Q3 FY27▾]                    | chat        |
 |   ◆ jay  | alex@example.com · Mine | All                     |             |
-|          | ▾ ◆ DEMO-12          | ◆ DEMO-12 › DEMO-14 › DEMO-31            |
-|          |   ▾ DEMO-14 (mine)   | Title                      |             |
-|          |       DEMO-31 ◀ open | Status ▾ Assignee ▾ …      |             |
-|          |       DEMO-30 (grey) | Description (editable)     |             |
+|          | Mine › 12 › 14 Title | ◆ DEMO-12 › DEMO-14 › DEMO-31            |
+|          | 31 Sub-task ◀ open   | Title                      |             |
+|          | 30 Sub-task (grey)   | Status ▾ Assignee ▾ …      |             |
+|          |                      | Description (editable)     |             |
 |          |                      | Comments + [new comment]   |             |
 ```
 
@@ -142,8 +142,9 @@ first, 2026-11-19):
   default), the next quarter, the previous four, and "Any quarter"
   *(builder's call)*. "Current" follows the fiscal-year setting (see
   "Quarters"). For sprints and fix versions, see "Periods".
-- **Search box.** It filters the loaded tree by key or title as Sean
-  types. A full ticket key that isn't in the tree (for example
+- **Search box.** It lists the loaded tree's tickets whose key or title
+  matches as Sean types, flat, each after its path (see "One path at a
+  time"). A full ticket key that isn't in the tree (for example
   `DEMO-123`) offers "Open DEMO-123" *(builder's call)*.
 
   It also searches all of Jira, as Jira's own search box does (Sean,
@@ -169,12 +170,55 @@ first, 2026-11-19):
     failed". It never touches the sign-in state or the pollers.
   - **Load on Jira:** only typing triggers it, so there's no polling.
 
+  **Closing the Recent list (2026-12-15).** *("there's no way to hide
+  the recent list other than pressing esc. what do we do on a
+  table?")* The list under the empty box (README, "Recent") closes as a
+  drop-down does: a click or tap anywhere outside the box and the list,
+  the sidebar losing focus, a × at the right of the "Recent" heading, or
+  Esc. Clicking the box opens it again. The same for the Confluence
+  box. Before, a tap on the sidebar's empty space left the box focused,
+  so only Esc closed it. Built on works6b, merged locally into main in
+  `dd4968c3` and included in 1.1.45.
+
 The choices are remembered across reloads *(builder's call)*.
 
 **The tree** has three levels: epic → task (any standard issue type:
 Task, Story, Bug) → sub-task. Jira Cloud's standard hierarchy ends
 there, since sub-tasks can't have children. A level above epics, where
 a site has one, isn't shown.
+
+**One path at a time (2026-12-15).** *("the jira tree for jira sidebar
+looks very ugly. Can we do something like 12 > 14 Build the widget...
+15 16 look? so no indentation, and always show one path to the child
+leaves", then "why do we need < there? and we dont want to do
+All › 12 › 14 Build the widget…?"; the keys and title are made up)*
+The tree shows one level at a time, with no indentation:
+
+- **At the top:** the epics, under their group headings, as before.
+- **Going down:** the › before a ticket with children (an epic, or a
+  task with sub-tasks) shows its children instead, under a path row:
+  `All › 12 › 14 Build the widget`. It starts with
+  the view's name, All or Mine *(builder's call: in Mine it reads
+  Mine)*, then each key above, the last one with its title (the shared
+  label stripped, as in the rows). The other epics, and the group
+  headings, are hidden until Sean goes back up.
+- **Going back:** All or Mine goes to the top, a key to that level.
+  The last title opens its ticket, as the row did. Clicking any row
+  still opens its ticket; only the › goes down.
+- **The path row** stays at the top of the list as it scrolls, and its
+  title is cut short to fit *(builder's call)*.
+- **Kept:** the path is saved in the view's state, so it survives
+  refreshes, Mine | All and reloads. When a ticket on it is gone, or
+  has no children left, the view goes to the nearest level still there.
+- **Search** lists every match in the tree, wherever it is, flat and
+  in tree order, each after its path in grey (`12 › 14 ›`).
+  Clicking the path, or a match's ›, clears the search and goes there.
+  Clearing the search goes back to the path shown before.
+
+Before, every level was indented 8 px, Mine opened every branch that
+held one of Sean's tickets, and several branches could be open at once.
+Built on works8, from local main at `058ebb66`, merged locally into main
+in `e79658d2` and included in 1.1.45.
 
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and
@@ -191,9 +235,10 @@ ignored, and `summary` is always shown.
   A ticket assigned to Sean shows `me`, in green (the theme's
   `charts.green`), in the tree and in the Jira results (Sean, 2026-11-19).
 - Status shows only when it isn't To Do *(builder's call)*.
-- **Width matters** (Sean, 2026-11-19, during the live check). Each tree
-  level is indented 8 px. A ticket in the selected project shows only
-  its number in the key column (`16324`). Tickets from other projects
+- **Width matters** (Sean, 2026-11-19, during the live check). The tree
+  isn't indented (see "One path at a time"; it was 8 px a level). A
+  ticket in the selected project shows only its number in the key
+  column (`14`). Tickets from other projects
   (for example in Jira results) keep their full key.
 - **Shared title labels are stripped** (Sean, 2026-11-20). When a
   parent's title starts with a label ending in a colon (for example
@@ -369,6 +414,20 @@ and dark themes (`media/ticket-tab-light.svg`,
   then the key, type and title; and an "Open in Jira" link.
 - **Fields:** status, assignee, priority, due date and labels.
 - **Description,** rendered from ADF.
+- **Sub-tasks** (2026-12-15) *("i don't think we show subtask list in
+  the main window tab")*: after the description, before the comments,
+  "Sub-tasks (n)", or "Child issues (n)" for an epic. Each row shows the
+  key, summary, status and assignee ("Unassigned"), by key number; a
+  done one is struck through; a click opens it in its tab. No section
+  when there are none. Read-only *(my call)*: adding or reordering
+  sub-tasks stays in Jira. The host reads `parent = KEY` once per load,
+  also when the loader's index knows the ticket (it may hold only some
+  of its children), and the chain reuses that read. A failed read
+  leaves the ticket shown without the section, and is logged. Built on
+  works6b, merged locally into main in `dd4968c3` and included
+  in 1.1.45. Tests for the one read (no second read, none after a failed
+  one, the index's missing children kept), merged locally into main in
+  `4b198996` and included in 1.1.45.
 - **Comments,** oldest first, with author and time, plus a new-comment
   box at the bottom.
 
@@ -1182,3 +1241,9 @@ Questions that came up while building, and how they were settled:
 - Focusing a tab, or new content in the visible tab, counts as seen.
 - Failure handling for writes, 401s and the refresh command.
 - The perch change is in scope; Sean adds the CLAUDE.md line himself.
+
+## The side bar's view at a start (2026-12-15)
+
+`jay.sidebar` is registered through `toldSideBar` (`src/sideBarTell.js`, Agentic Works' own copied byte for byte), so
+it tells Agentic Works when it shows or hides, and a start that opens the Explorer opens it again (Agentic Works' note
+101, *The side bar's view at a start*). On its own, without that service, the provider is registered as it is.

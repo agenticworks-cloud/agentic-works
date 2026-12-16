@@ -54,8 +54,8 @@ REPOS                                [+ account] [⟳]
   checkout is pinned, and a repo with no copy here comes back when you open or check it out in Gannet. A copy's
   pin is kept for this machine.
 - **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window. A row of
-  links, **PRs** and **Commits**, has the tab's branch at its right: the PRs into it, the one changed last first,
-  or its commits as GitHub has them. The branch is the one most open PRs go into until you pick another, with
+  links, **PRs** and **Commits**, has the tab's branch on a line under it: the PRs into it, the one changed last
+  first, or its commits as GitHub has them. The branch is the one most open PRs go into until you pick another, with
   **Another branch…** for any of the repo's, and the pick is kept for the repo in
   `~/.config/agentic-works/repo-branches.json`; it never touches the folder. The PRs show at once as last read,
   under a grey "as of 09:12 · checking…", while they are read again; the lists are kept per account, repo and branch

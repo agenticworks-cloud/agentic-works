@@ -3,8 +3,10 @@
   'use strict';
   const vscode = acquireVsCodeApi();
   const d = document;
-  const saved = vscode.getState() || { expanded: {} };
-  if (!saved.expanded) saved.expanded = {};
+  const saved = vscode.getState() || {};
+  // the tree shows one path at a time: the keys from an epic down to the ticket whose children are shown
+  if (!Array.isArray(saved.path)) saved.path = [];
+  delete saved.expanded;   // the branches opened before there was a path
   let state = { groups: [], events: {}, projects: [], quarters: [] };
 
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -199,10 +201,20 @@
     sel.value = value || '';
   }
 
-  const hasMine = (n) => n.children.some((c) => c.mine || hasMine(c));
-  const isOpen = (n) => (n.key in saved.expanded ? saved.expanded[n.key] : state.mode === 'mine' && hasMine(n));
   const matches = (n, q) => n.key.toLowerCase().includes(q) || String(n.summary).toLowerCase().includes(q);
-  const subtreeHas = (n, q) => matches(n, q) || n.children.some((c) => subtreeHas(c, q));
+  // The saved path's tickets as they are in the tree now: it stops before the first one gone, or with no children left,
+  // so the view is the nearest one still there.
+  function pathNodes() {
+    const out = [];
+    let level = (state.groups || []).flatMap((g) => g.nodes);
+    for (const key of saved.path) {
+      const n = level.find((x) => x.key === key);
+      if (!n || !n.children.length) break;
+      out.push(n); level = n.children;
+    }
+    return out;
+  }
+  function goTo(keys) { saved.path = keys; vscode.setState(saved); render(); }
 
   function allKeys(nodes, out) { for (const n of nodes) { out.add(n.key.toLowerCase()); allKeys(n.children, out); } return out; }
 
@@ -265,18 +277,38 @@
   function setTwisty(tw, has, open) { tw.textContent = has ? '›' : ''; tw.classList.toggle('open', !!(has && open)); }
   function twistyEl(has, open) { const tw = el('span', 'twisty', ''); setTwisty(tw, has, open); return tw; }
 
-  function walk(nodes, depth, q, out, parentTitle) {
+  const shortKey = (k) => (state.project && k.startsWith(state.project + '-') ? k.slice(state.project.length + 1) : k);
+  // A ticket's row, never indented. Its twisty, where it has children, goes down into it: ancestors are the tickets
+  // above it. In search the row also shows them, quietly, before its key, and they go there too.
+  function treeRow(n, parentTitle, ancestors, showPath) {
+    const row = rowFor(n, 0, parentTitle);
+    const tw = row.querySelector('.twisty'), up = ancestors.map((a) => a.key);
+    setTwisty(tw, n.children.length > 0, false);
+    tw.dataset.toggle = n.children.length ? [...up, n.key].join(',') : '';
+    if (showPath && up.length) { const p = el('span', 'path', up.map(shortKey).join(' › ') + ' ›'); p.dataset.path = up.join(','); tw.after(p); }
+    return row;
+  }
+  // every match anywhere in the tree, in tree order
+  function searchRows(nodes, q, ancestors, parentTitle, out) {
     for (const n of nodes) {
-      if (q && !subtreeHas(n, q)) continue;
-      const row = rowFor(n, depth, parentTitle);
-      const kids = n.children.length > 0;
-      const forced = !!q && n.children.some((c) => subtreeHas(c, q));   // search opens the ancestors of matches only
-      const open = kids && (forced || isOpen(n));
-      setTwisty(row.querySelector('.twisty'), kids, open);
-      if (!kids) row.querySelector('.twisty').dataset.toggle = '';
-      out.push(row);
-      if (open) walk(n.children, depth + 1, q, out, n.summary);
+      if (matches(n, q)) out.push(treeRow(n, parentTitle, ancestors, true));
+      searchRows(n.children, q, [...ancestors, n], n.summary, out);
     }
+  }
+  // The path row above the children shown (Sean, 2026-12-15; jay note 101): "All › 12 › 14 Build the widget".
+  // The first word, the view's own name, goes back to the top, a key back to it, and the last title opens its ticket.
+  function crumbRow(path) {
+    const r = el('div', 'crumbs'); r.setAttribute('role', 'navigation'); r.setAttribute('aria-label', 'Path');
+    const btn = (cls, text, up) => { const b = el('button', cls, text); b.type = 'button'; if (up !== undefined) b.dataset.up = String(up); return b; };
+    r.append(btn('crumb', state.mode === 'mine' ? 'Mine' : 'All', 0));
+    path.forEach((n, i) => {
+      r.append(el('span', 'sep', ' › '));
+      if (i < path.length - 1) { r.append(btn('crumb', shortKey(n.key), i + 1)); return; }
+      const here = btn('here'); here.dataset.key = n.key; here.title = tooltip(n);
+      here.append(el('span', 'key', shortKey(n.key)), el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)));
+      r.append(here);
+    });
+    return r;
   }
 
   function render() {
@@ -309,11 +341,18 @@
     if (!state.project) rows.push(el('div', 'empty', 'Pick a project'));
     else {
       const items = [];
-      for (const g of state.groups || []) {
-        const sub = [];
-        walk(g.nodes, 0, q, sub);
-        const titled = g.title && ((state.groups || []).length > 1 || g.id === 'noepic');
-        if (sub.length) { if (titled) items.push(el('div', 'section', g.title)); items.push(...sub); }
+      const path = q ? [] : pathNodes();
+      if (path.length) {
+        const last = path[path.length - 1];
+        items.push(crumbRow(path), ...last.children.map((c) => treeRow(c, last.summary, path, false)));
+      } else {
+        for (const g of state.groups || []) {
+          const sub = [];
+          if (q) searchRows(g.nodes, q, [], undefined, sub);
+          else for (const n of g.nodes) sub.push(treeRow(n, undefined, [], false));
+          const titled = g.title && ((state.groups || []).length > 1 || g.id === 'noepic');
+          if (sub.length) { if (titled) items.push(el('div', 'section', g.title)); items.push(...sub); }
+        }
       }
       rows.push(...items);
       if (!items.length) rows.push(el('div', 'empty', q ? 'No matches' : state.loading ? 'Loading…' : state.treeLoading ? 'Loading tickets…' : 'Nothing here'));
@@ -338,21 +377,21 @@
 
   tree.addEventListener('click', (e) => {
     const t = e.target;
-    if (t.dataset && t.dataset.toggle) {
-      const n = findNode(t.dataset.toggle);
-      if (n) { saved.expanded[n.key] = !isOpen(n); vscode.setState(saved); render(); }
-      return;
-    }
-    const row = t.closest && t.closest('.row');
+    const at = (sel) => (t.closest ? t.closest(sel) : null);
+    // going down a twisty or a search row's path leaves the search, to show where it went
+    const leaveSearch = () => { if (searchBox.value) { searchBox.value = ''; jiraSearch.input(); } };
+    if (t.dataset && t.dataset.toggle) { leaveSearch(); goTo(t.dataset.toggle.split(',')); return; }
+    const path = at('.row .path');
+    if (path) { leaveSearch(); goTo(path.dataset.path.split(',')); return; }
+    const up = at('.crumbs [data-up]');
+    if (up) { goTo(pathNodes().slice(0, Number(up.dataset.up)).map((n) => n.key)); return; }
+    const here = at('.crumbs .here');
+    if (here) { post({ type: 'open', key: here.dataset.key }); return; }
+    const row = at('.row');
     if (!row) return;
     const key = row.dataset.open || row.dataset.key;
     if (key) post({ type: 'open', key });
   });
-  function findNode(key) {
-    const stack = (state.groups || []).flatMap((g) => g.nodes);
-    while (stack.length) { const n = stack.pop(); if (n.key === key) return n; stack.push(...n.children); }
-    return null;
-  }
 
   searchBox.addEventListener('input', () => { jiraSearch.input(); render(); });
   d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target === searchBox) { searchBox.value = ''; jiraSearch.input(); render(); } });
@@ -624,7 +663,11 @@
     box.parentNode.append(list);
     const r = { items: null, fallback: false, reqId: 0, active: -1, shown: false };
     const paintList = () => {
-      const kids = [el('div', 'section', 'Recent')];
+      // its heading, with a × that closes it: a tablet has no Esc (2026-12-15)
+      const head = el('div', 'section', 'Recent');
+      const x = el('button', 'close', '×'); x.type = 'button'; x.title = 'Close'; x.setAttribute('aria-label', 'Close Recent');
+      head.append(x);
+      const kids = [head];
       if (r.fallback) kids.push(el('div', 'recent-note', 'From VS Code only: ' + source + " couldn't be read."));
       if (r.items === null) kids.push(el('div', 'empty', 'Loading…'));
       else if (!r.items.length) kids.push(el('div', 'empty', 'Nothing yet'));
@@ -656,8 +699,15 @@
         paintList();
       } else if (e.key === 'Enter' && r.active >= 0) { e.preventDefault(); pick(r.items[r.active]); }
     });
+    // closed too by a tap or click anywhere but the box and the list, and by the sidebar losing focus: Esc isn't the only
+    // way out, and a tablet has none (2026-12-15)
+    d.addEventListener('pointerdown', (e) => {
+      if (r.shown && !(e.target && (box.contains(e.target) || list.contains(e.target)))) hide();
+    });
+    window.addEventListener('blur', () => { if (r.shown) hide(); });
     list.addEventListener('mousedown', (e) => e.preventDefault());
     list.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('.close')) { hide(); return; }
       const x = e.target.closest && e.target.closest('.recent-row');
       if (x && r.items && r.items[Number(x.dataset.n)]) pick(r.items[Number(x.dataset.n)]);
     });

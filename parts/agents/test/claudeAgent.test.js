@@ -380,7 +380,6 @@ const refusals = (async () => {
     const j = (...p) => p.join('');
     const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
     const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), A2 = j('ASIA', 'Y34FZKBOKMUTVV7A'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
-    const TAB = j('a1b2c3d4', 'e5f60718', '293a4b5c', '6d7e8f90');   // the id this tab gave its Claude Code, made up
     const on = { enabled: true, ignore: [], commands: [], allowed: [] };
     const bash = (out, err = '') => ({ stdout: out, stderr: err, interrupted: false, isImage: false });
     const seen = [], stops = [], looks = [], signal = new AbortController().signal;
@@ -388,7 +387,7 @@ const refusals = (async () => {
     let answer = { decision: 'allow' };   // the user's answer on a card
     // waiting and _taken: what _onMessage reads of every message, before its type
     const a = { opts: { toolCheck: { config: () => on, held: async (strings) => { looks.push(strings); return nextHeld; } }, askPermission: async () => answer }, emit: (ev) => seen.push(ev), _stop: async () => { stops.push('stop'); }, ccVersion: '2.1.333',
-      secretTab: TAB, pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
+      pendingAsks: new Set(), asked: new Set(), replaced: new Map(), waiting: [], _taken: P._taken };
     const h = secretHooks(a);
     // the card Claude Code shows for the secret check's ask (canUseTool, from the hook's ask), with the call's id beside it
     const R = 'This reads a secret store (op read). If you allow it, the agent will see the secret.';
@@ -496,55 +495,143 @@ const refusals = (async () => {
     assert.deepStrictEqual([looks.length, r], [0, {}], 'past the size: no look');
     nextHeld = []; stops.length = stopsBefore;   // the failed call above stopped the turn; later counts are of their own
 
-    // an MCP server with aw-mcp-filter in front of it (note 124): its output is left to the filter only when the files
-    // allow it (the config's `filtered`) and a live filter of the session, started by this tab's own Claude Code, is
-    // proven: every window asked with the hook's session_id, the id the tab gave its Claude Code and the window's pid,
-    // its parent's (`toolCheck.running` here; secretWindows' filterRunning in a tab; Ruling 41's fix). A session
-    // started before its entry moved has no live filter, and its output is checked; so is one whose filter another
-    // Claude Code of the session started (a resume elsewhere keeps the session's id)
+    // an MCP server's answer (note 126): hidden as aw-mcp-filter hides one, and the turn goes on. Its strings
+    // (answerParts) go to the look, then to the window's hide (`toolCheck.hide`; in a tab, the window's service), with
+    // each string's field, the item they came from and the look's finds; the reply goes back in the output's own shape,
+    // its notice first. With no reply that is one, the tab hides them itself, without handles, by the user's exceptions
+    // (`toolCheck.exceptions`, else the config's own): a named find has the random-looking strings beside it hidden too,
+    // an id's value is kept, and a random-looking string alone passes. Where nothing can be replaced (a failed call, a
+    // Claude Code too old) neither the look nor the hide is asked
     {
-      const LIST = 'mcp__ms365__list-chat-messages', asked = [], ASKER = { tab: TAB, window: process.pid };
-      const OTHER_TAB = j('0f1e2d3c', '4b5a6978', '8796a5b4', 'c3d2e1f0');   // another tab's, made up
-      let proves = (server, session, asker) => server === 'ms365' && session === 'tab-1' && asker.tab === TAB && asker.window === process.pid;
-      a.opts.toolCheck.config = () => Object.assign({}, on, { filtered: (s) => s === 'ms365' });
-      a.opts.toolCheck.running = async (server, session, asker) => { asked.push([server, session, asker]); return proves(server, session, asker); };
-      const mcp = (tool, x, event = 'PostToolUse') => h[event][0].hooks[0](Object.assign({ hook_event_name: event, session_id: 'tab-1', tool_name: tool,
-        tool_input: { chatId: 'c1' }, tool_response: [{ type: 'text', text: `x ${AKIA}` }], error: `x ${AKIA}`, tool_use_id: 'm1' }, x), 'm1', { signal });
-      looks.length = 0;
-      assert.deepStrictEqual(await mcp(LIST), {}, 'a live filter of the session, this tab\'s Claude Code\'s: left to the filter');
-      assert.deepStrictEqual([asked, looks], [[['ms365', 'tab-1', ASKER]], []], 'asked with its session, the tab\'s id and the window; nothing looked for');
-      assert.deepStrictEqual(await mcp(LIST, {}, 'PostToolUseFailure'), {}, 'a failed call\'s error too');
-      stops.length = stopsBefore;
-      asked.length = 0;
-      r = await mcp(LIST, { session_id: 'tab-0' });
-      assert.deepStrictEqual([r.continue, asked, looks.length], [false, [['ms365', 'tab-0', ASKER]], 1], 'no live filter of the session (one started before its entry moved): checked');
-      // a live filter of the session, but another Claude Code's: another tab's id, or another window: checked
-      for (const [label, other] of [['another tab', { tab: OTHER_TAB, window: process.pid }], ['another window', { tab: TAB, window: process.ppid }]]) {
-        proves = (server, session, asker) => server === 'ms365' && session === 'tab-1' && asker.tab === other.tab && asker.window === other.window;
-        asked.length = 0;
-        r = await mcp(LIST);
-        assert.deepStrictEqual([r.continue, asked], [false, [['ms365', 'tab-1', ASKER]]], `${label}'s Claude Code's filter: checked`);
-        stops.length = stopsBefore;
+      const { answerNotice } = require('../src/mcpAnswers');
+      const K = AKIA, S = RAND, ID = j('Hw7mXk5Bd9', 'TyFj6sGa1K', 'e5RuLp0QvN', '2kLp4Rt8Zq');   // one more random-looking string, an id's value here
+      const LIST = 'mcp__ms365__list-chat-messages', RANDOM = 'Random-looking string';
+      const PHH = (n, handle) => PH(n + ', handle ' + handle);
+      const OUT = [{ type: 'text', text: `key ${K}\n${S}\nmessageId: ${ID}` }];
+      const ALONE = answerNotice({ shim: null }) + '\n\n';   // the notice of a hiding with no window, then a blank line
+      const TAB_HID = [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') + '\n' + PH(RANDOM) + '\nmessageId: ' + ID }];
+      // a hide standing in for the window's (service.hideAnswer): what it is given, and its reply
+      const hides = [];
+      const byWindow = (reply) => (texts, o) => { hides.push([texts, o]); return reply(texts, o); };
+      const handled = (texts) => ({ texts: texts.map((t) => t.replace(K, PHH('AWS access key', 'abcdef')).replace(S, PHH(RANDOM, 'ghijkl'))), notice: 'N',
+        held: [{ handle: 'abcdef', value: K, rule: 'AWS access key' }, { handle: 'ghijkl', value: S, rule: RANDOM }] });
+      const nothingHeld = (texts) => ({ texts, notice: null, held: [] });
+      let n = 0, at;
+      const mcp = (tool, response, { event = 'PostToolUse', input = { chatId: 'c1' }, id = 'mcp-' + (++n), sig = signal } = {}) => h[event][0].hooks[0](
+        Object.assign({ hook_event_name: event, session_id: 'tab-1', tool_name: tool, tool_input: input, tool_use_id: id },
+          event === 'PostToolUse' ? { tool_response: response } : { error: response }), id, { signal: sig });
+      const outcomes = () => seen.filter((e) => e.kind === 'secretFound').length;
+
+      // the window's reply: its texts and notice in the output's place, no line for the agent, nothing stopped
+      a.opts.toolCheck.hide = byWindow(handled); looks.length = 0; at = stops.length;
+      r = await mcp(LIST, OUT, { id: 'w1' });
+      assert.deepStrictEqual(r, { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: [{ type: 'text',
+        text: 'N\n\nkey ' + PHH('AWS access key', 'abcdef') + '\n' + PHH(RANDOM, 'ghijkl') + '\nmessageId: ' + ID }] } }, 'the window\'s reply, in the output\'s shape');
+      assert.deepStrictEqual(hides, [[['text', OUT[0].text], { fields: ['type', 'text'], where: { item: "ms365's list-chat-messages" }, hits: [] }]],
+        'the window given the strings, each one\'s field, the item and the look\'s finds');
+      assert.deepStrictEqual(looks, [['text', OUT[0].text]], 'the look asked about the same strings');
+      assert.deepStrictEqual(last(seen), { kind: 'secretFound', outcome: 'hidden', tool: LIST, rules: ['aws-key', 'random'], names: ['AWS access key', RANDOM],
+        where: ['key [AWS access key, 20 characters]', '[Random-looking string, 40 characters]'], allow: [{ hash: sha(K), rule: 'aws-key', length: 20 }, { hash: sha(S), rule: 'random', length: 40 }] });
+      assert.deepStrictEqual([stops.length, a.replaced.has('w1')], [at, true], 'the turn goes on; the values kept until the result is passed on');
+      a.opts.toolCheck.hide = async (texts) => handled(texts);
+      assert.ok((await mcp(LIST, OUT)).hookSpecificOutput.updatedToolOutput[0].text.startsWith('N\n\nkey ' + PHH('AWS access key', 'abcdef')), 'a promise of a reply');
+      // no reply that is one: the tab hides the answer itself, without handles, the id kept, the notice for no window first
+      for (const [label, hide] of [['none', undefined], ['null', () => null], ['a throw', () => { throw new Error('no window'); }],
+        ['a rejection', async () => { throw new Error('gone'); }], ['{}', () => ({})], ["{ texts: ['x'] }", () => ({ texts: ['x'] })],
+        ['no list of what it holds', (texts) => ({ texts, notice: null })]]) {
+        if (hide === undefined) delete a.opts.toolCheck.hide; else a.opts.toolCheck.hide = hide;
+        assert.deepStrictEqual(await mcp(LIST, OUT), { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: TAB_HID } }, label);
+        assert.deepStrictEqual([last(seen).outcome, last(seen).rules], ['hidden', ['aws-key', 'random']], label);
       }
-      proves = (server, session, asker) => server === 'ms365' && session === 'tab-1' && asker.tab === TAB && asker.window === process.pid;
-      // no session id, the files saying no, a tool whose server can't be told: none asked, checked
-      asked.length = 0;
-      assert.strictEqual((await mcp(LIST, { session_id: undefined })).continue, false, 'no session id');
-      assert.strictEqual((await mcp(LIST, { session_id: '' })).continue, false, 'an empty one');
-      assert.strictEqual((await mcp('mcp__jira__jira_get_issue')).continue, false, 'the files say no');
-      assert.strictEqual((await mcp('mcp__ms365__a__b')).continue, false, 'a server that can\'t be told');
-      assert.deepStrictEqual(asked, [], 'none asked');
-      // only true from the windows counts: anything else, a throw, a rejection, and it is checked
-      for (const p of [() => 'yes', () => 1, () => { throw new Error('no window'); }, () => Promise.reject(new Error('gone'))]) {
-        proves = p;
-        assert.strictEqual((await mcp(LIST)).continue, false, String(p));
-      }
-      // proven, but the files say no (its own entry somewhere): checked, as the files can only make it false
-      proves = () => true;
-      a.opts.toolCheck.config = () => Object.assign({}, on, { filtered: () => false });
-      assert.strictEqual((await mcp(LIST)).continue, false, 'the files say no');
+      // the look's finds join the hiding: a value a window holds is hidden wherever it stands whole, an id's value too,
+      // and never with the find's own handle
+      delete a.opts.toolCheck.hide;
+      nextHeld = [{ index: 1, start: OUT[0].text.indexOf(ID), end: OUT[0].text.indexOf(ID) + ID.length, rule: RANDOM, handle: 'rrrrrr' }];
+      r = await mcp(LIST, OUT);
+      assert.deepStrictEqual(r.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') + '\n' + PH(RANDOM) + '\nmessageId: ' + PH(RANDOM) }], 'the tab hiding');
+      a.opts.toolCheck.hide = byWindow(handled); hides.length = 0;
+      await mcp(LIST, OUT);
+      assert.deepStrictEqual(hides.map(([, o]) => o.hits), [nextHeld], 'given to the window');
+      nextHeld = [];
+      // nothing to hide: a random-looking string alone passes, and so does an answer the filter hid (its placeholders, the
+      // id it kept), whether the tab hides or the window
+      delete a.opts.toolCheck.hide;
+      const said = outcomes();
+      assert.deepStrictEqual(await mcp(LIST, [{ type: 'text', text: `build ${S}` }]), {}, 'a random-looking string alone');
+      const FILTERED = [{ type: 'text', text: answerNotice({ shim: '/g/aw-secret' }) + '\n\nkey ' + PHH('AWS access key', 'abcdef') + '\nmessageId: ' + ID }];
+      assert.deepStrictEqual(await mcp(LIST, FILTERED), {}, 'the filter\'s answer, the tab hiding');
+      a.opts.toolCheck.hide = byWindow(nothingHeld);
+      assert.deepStrictEqual(await mcp(LIST, FILTERED), {}, 'the filter\'s answer, the window holding nothing more');
+      assert.strictEqual(outcomes(), said, 'nothing said');
+
+      // nothing can be replaced: a failed call's error, and any output of a Claude Code too old to take a replacement.
+      // Neither the look nor the window is asked, and nothing is held; a named find stops the turn, said kept back, and
+      // random-looking strings pass, said so. Which count is the filter's rule: an id's value is never reported
+      a.opts.toolCheck.hide = byWindow(handled); hides.length = 0; looks.length = 0; at = stops.length;
+      r = await mcp(LIST, `denied: key ${K} for id: ${S}`, { event: 'PostToolUseFailure' });
+      assert.deepStrictEqual([r, stops.slice(at), last(seen).outcome, last(seen).rules, last(seen).where], [{}, ['stop'], 'heldBack', ['aws-key'], ['denied: key [AWS access key, 20 characters]']], 'a failed call');
+      a.ccVersion = '2.1.119'; at = stops.length;
+      r = await mcp(LIST, OUT);
+      assert.deepStrictEqual([r, stops.slice(at), last(seen).outcome, last(seen).rules], [{}, ['stop'], 'heldBack', ['aws-key', 'random']], 'too old');
+      at = stops.length;
+      r = await mcp(LIST, [{ type: 'text', text: `token ${S}` }]);
+      assert.deepStrictEqual([r, stops.slice(at), last(seen).outcome, last(seen).rules], [{}, [], 'unhidden', ['random']], 'a random-looking string after a secret word');
+      a.ccVersion = '2.1.333';
+      assert.deepStrictEqual([hides.length, looks.length], [0, 0], 'neither asked');
+      // too long to check, in all its strings: said, and passed as it came, none asked; at the limit, checked
+      r = await mcp(LIST, [{ type: 'text', text: 'y'.repeat(MAX_CHECK_CHARS - 3) }]);   // with its type, 2,000,001 characters
+      assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, hides.length, looks.length], [{}, 'unchecked', 'size', 0, 0], 'too long');
+      a.opts.toolCheck.hide = byWindow(nothingHeld);
+      assert.deepStrictEqual([await mcp(LIST, [{ type: 'text', text: 'y'.repeat(MAX_CHECK_CHARS - 4) }]), hides.length], [{}, 1], 'at the limit: asked');
+      // Claude Code stopped waiting: nothing replaced or kept, nothing stopped; a named find is said as one the agent may
+      // have seen, a random-looking string as not hidden
+      const gone = new AbortController(); gone.abort();
+      a.opts.toolCheck.hide = byWindow(handled); at = stops.length;
+      r = await mcp(LIST, OUT, { id: 'g1', sig: gone.signal });
+      assert.deepStrictEqual([r, last(seen).outcome, last(seen).why, last(seen).rules, a.replaced.has('g1'), stops.slice(at)], [{}, 'mayHaveSeen', 'time', ['aws-key', 'random'], false, []]);
+      delete a.opts.toolCheck.hide;
+      r = await mcp(LIST, [{ type: 'text', text: `token ${S}` }], { id: 'g2', sig: gone.signal });
+      assert.deepStrictEqual([r, last(seen).outcome, 'why' in last(seen), a.replaced.has('g2')], [{}, 'unhidden', false, false]);
+
+      // the user's own servers (Review Focus 5): the codebase search's answer, and a resource read from the editor's
+      // server, are checked as a Read is, a key withholding the output and ending the turn. Another server's resource is
+      // an MCP answer
+      a.opts.toolCheck.hide = byWindow(handled); hides.length = 0;
+      r = await mcp('mcp__codebase__codebase_search', [{ type: 'text', text: `key ${K}` }], { input: { query: 'aws keys' } });
+      assert.deepStrictEqual([r.continue, last(seen).outcome], [false, 'withheld'], 'the codebase search');
+      const resource = (uri) => ({ contents: [{ uri, mimeType: 'text/plain', text: `key ${K}` }] });
+      r = await mcp('ReadMcpResourceTool', resource('file:///w/.env'), { input: { server: 'ide', uri: 'file:///w/.env' } });
+      assert.deepStrictEqual([r.continue, last(seen).outcome, hides.length], [false, 'withheld', 0], 'a resource of the editor\'s server');
+      r = await mcp('ReadMcpResourceTool', resource('jira://A-1'), { input: { server: 'jira', uri: 'jira://A-1' } });
+      assert.deepStrictEqual([r.continue, hides.map(([, o]) => o.where)], [undefined, [{ item: "jira's jira://A-1" }]], 'another server\'s resource: the window asked');
+      // the exceptions are the user's (`toolCheck.exceptions`; a tab's are the window's), not the folder's own: a value only
+      // the folder's ignore excuses is hidden, and one the user marked Not a secret is kept. With none given, the config's own
+      delete a.opts.toolCheck.hide;
+      a.opts.toolCheck.config = () => Object.assign({}, on, { ignore: [S] });
+      a.opts.toolCheck.exceptions = () => ({ ignore: [], allowed: [] });
+      assert.deepStrictEqual((await mcp(LIST, OUT)).hookSpecificOutput.updatedToolOutput, TAB_HID, 'the folder\'s own ignore: hidden');
+      const sKept = [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') + '\n' + S + '\nmessageId: ' + ID }];
+      a.opts.toolCheck.exceptions = () => ({ ignore: [], allowed: [sha(S)] });
+      assert.deepStrictEqual((await mcp(LIST, OUT)).hookSpecificOutput.updatedToolOutput, sKept, 'Not a secret: kept');
+      delete a.opts.toolCheck.exceptions;
+      assert.deepStrictEqual((await mcp(LIST, OUT)).hookSpecificOutput.updatedToolOutput, sKept, 'none given: the config\'s own ignore');
       a.opts.toolCheck.config = () => on;
-      delete a.opts.toolCheck.running;
+      // an output in another shape (Review Focus 1): a structured one keeps its keys, the notice inside its first text,
+      // and an id under its own key
+      r = await mcp(LIST, { content: [{ type: 'text', text: 'key ' + K }], structuredContent: { driveId: ID } });
+      assert.deepStrictEqual(r.hookSpecificOutput.updatedToolOutput, { content: [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') }], structuredContent: { driveId: ID } });
+      // a value also inside a longer word (Review Focus 3): hidden where it stands whole and left in the word, as the filter
+      // leaves it. The replacement passed on still holds it there, and is not said seen; the output passed on as it came is
+      const passOn = (id, content) => {   // the result Claude Code passes on, as _onMessage reads it: what is said of it
+        const told = [];
+        P._onMessage.call(Object.assign({}, a, { emit: (ev) => told.push(ev) }), { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+        return told.filter((e) => e.kind === 'secretFound').map((e) => e.outcome);
+      };
+      const sent = (await mcp(LIST, [{ type: 'text', text: `key ${K} and x${K}` }], { id: 'rf1' })).hookSpecificOutput.updatedToolOutput;
+      assert.ok(sent[0].text === ALONE + 'key ' + PH('AWS access key') + ' and x' + K, 'hidden where it stands whole, left in the word');
+      assert.deepStrictEqual([passOn('rf1', sent), a.replaced.has('rf1')], [[], false], 'the replacement taken: nothing said');
+      await mcp(LIST, [{ type: 'text', text: `key ${K}` }], { id: 'rf2' });
+      assert.deepStrictEqual(passOn('rf2', [{ type: 'text', text: `key ${K}` }]), ['notReplaced'], 'passed on as it came: said seen');
       stops.length = stopsBefore;
     }
 
@@ -722,6 +809,8 @@ const refusals = (async () => {
     const markOf = (s) => path.join(dir, 'read', s + '.txt');
     const AFTER = (src) => `Earlier in this session the agent got text from outside (${src}), and text like that can tell it what to do. Allow this only if you asked for it.`;
     const keySend = (x) => send(Object.assign({ tool_input: { chatId: '19:abc', message: `key ${AKIA}` } }, x));
+    // an MCP answer holding a key (note 126): whether the turn stops there, and whether the key is hidden where it stood
+    const keyHidden = (r) => [r.continue, r.hookSpecificOutput.updatedToolOutput[0].text.includes('[secret ' + 'hidden: AWS access key]')];
     try {
       assert.deepStrictEqual(await send({}), {}, 'nothing read yet: a send goes ahead');
       assert.deepStrictEqual(await answer('mcp__jira__jira_get_issue', 'a ticket', {}), {});
@@ -733,7 +822,7 @@ const refusals = (async () => {
       await P._ask.call(a, SEND, msg, { decisionReasonType: 'hook', decisionReason: AFTER('jira: jira_get_issue'), toolUseID: 's1' });
       assert.deepStrictEqual([seen.filter((e) => e.kind === 'permission').map((e) => e.reason), seen.some((e) => e.kind === 'allowed'), a.asked.has('s1')],
         [[AFTER('jira: jira_get_issue')], false, false]);
-      assert.strictEqual((await answer(SEND, `x ${AKIA}`, { tool_use_id: 's1' })).continue, false, 'the send\'s answer is checked');
+      assert.deepStrictEqual(keyHidden(await answer(SEND, `x ${AKIA}`, { tool_use_id: 's1' })), [undefined, true], 'the send\'s answer is checked: its key hidden, the turn going on');
       // a change carrying a named rule's value asks, in a session that read nothing
       r = await keySend({ session_id: 't2' });
       assert.strictEqual(r.hookSpecificOutput.permissionDecisionReason, 'This sends what looks like an AWS access key (ms365: send-chat-message). If you allow it, whoever gets it will have it.');
@@ -761,7 +850,7 @@ const refusals = (async () => {
       for (const where of [markOf('t1'), undefined]) {
         a.opts.toolCheck.dir = where;
         r = await answer('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 't7', tool_use_id: 'm-' + where });
-        assert.strictEqual(r.continue, false, String(where));
+        assert.deepStrictEqual(keyHidden(r), [undefined, true], String(where));
         assert.deepStrictEqual(await send({ session_id: 't7' }), {}, String(where));
         assert.strictEqual((await keySend({ session_id: 't7' })).hookSpecificOutput.permissionDecision, 'ask', String(where));
       }
@@ -874,7 +963,7 @@ const refusals = (async () => {
       await a.done;
       await loadClaudeModels({ cwd: '/w', settings: launchSettings(opts), env: opts.env, unset: opts.unset, sdk: sdkSeeing(seen) });
       const h = headlessLaunch(opts);
-      assert(same(seen[0].env, Object.assign({}, h.env, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AW_SECRET_WINDOW: String(process.pid), AW_SECRET_TAB: a.secretTab })) && same(seen[0].settings, h.settings), `${p.way}: the tab's process is given the same environment and settings`);
+      assert(same(seen[0].env, Object.assign({}, h.env, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AW_SECRET_WINDOW: String(process.pid) })) && same(seen[0].settings, h.settings), `${p.way}: the tab's process is given the same environment and settings`);
       assert(same(seen[1].env, h.env) && same(seen[1].settings, h.settings), `${p.way}: its model list is loaded with the same environment and settings`);
       assert.deepStrictEqual([seen[0].env.CLAUDE_CODE_USE_VERTEX, seen[1].env.CLAUDE_CODE_USE_VERTEX], ['0', '0'], `${p.way}: Vertex off`);
     }
@@ -913,23 +1002,6 @@ const refusals = (async () => {
     assert.strictEqual(r.options.env.AW_SECRET_WINDOW, String(process.pid));
     r = await run({}, [init('s')]);
     assert.strictEqual(r.options.env.AW_SECRET_WINDOW, String(process.pid), 'whatever the options');
-    // and the id the tab gives its Claude Code, which its filters send with their hides and the tab's check asks with,
-    // for the proof to be this Claude Code's (Ruling 41's fix): 32 lowercase hex characters, made once for each agent,
-    // with the check on or off, as the filter runs either way
-    const tabs = [r.agent.secretTab];
-    assert.match(r.agent.secretTab, /^[0-9a-f]{32}$/);
-    assert.strictEqual(r.options.env.AW_SECRET_TAB, r.agent.secretTab, 'the check off: set all the same');
-    const checkOn = { toolCheck: { config: () => ({ enabled: true, ignore: [], commands: [], allowed: [] }), held: async () => [] } };
-    r = await run(checkOn, [init('s')]);
-    assert.match(r.agent.secretTab, /^[0-9a-f]{32}$/);
-    assert.strictEqual(r.options.env.AW_SECRET_TAB, r.agent.secretTab, 'the check on');
-    tabs.push(r.agent.secretTab);
-    assert.notStrictEqual(tabs[0], tabs[1], 'each agent its own');
-    const hadTab = process.env.AW_SECRET_TAB;
-    process.env.AW_SECRET_TAB = ['0123abcd', '4567ef01', '89ab23cd', '45ef6789'].join('');   // a window started from a tab's terminal
-    r = await run({}, [init('s')]);
-    assert.strictEqual(r.options.env.AW_SECRET_TAB, r.agent.secretTab, 'another tab\'s id is not passed on');
-    if (hadTab === undefined) delete process.env.AW_SECRET_TAB; else process.env.AW_SECRET_TAB = hadTab;
     r = await run({}, [init('s')]);
     assert.strictEqual('AGENTIC_WORKS_TOPIC_RULE' in r.options.env, process.env.AGENTIC_WORKS_TOPIC_RULE !== undefined, 'none named: none added');
     process.env.AGENTIC_WORKS_TOPIC_RULE = '/the/window/s.md';   // a window started from such a tab's terminal

@@ -12,6 +12,7 @@ const { randomBytes } = require('node:crypto');
 const vscode = require('vscode');
 const { readParts, partContext } = require('./parts');
 const { Services } = require('./services');
+const { SideBarMemory } = require('./sideBar');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
 const skills = require('./skills');
 const skillChoices = require('./skillChoices');
@@ -60,6 +61,10 @@ function claimGetStartedRequest() {
 const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.gatewayAnswered', 'perch.claudeConnected', 'perch.messageSent', 'perch.skillPackChosen', 'chirp.signedIn', 'jay.signedIn',
   'perch.sessionOpen', 'chirp.signInCodeWaiting', ...CONNECTION_KEYS];
 const PRS_VIEW_COMMAND = 'workbench.view.extension.kestrel';   // kestrel's panel view container id
+// each side bar container, by the part that shows it (src/sideBar.js)
+const SIDE_BAR_PARTS = { perch: 'agents', pigeon: 'email', jay: 'jira', gannet: 'repos', chirp: 'teams' };
+// a workspaceState stand-in where VS Code gives none (tests' bare contexts): kept for the window only
+const memoryState = () => { const m = new Map(); return { get: (k) => m.get(k), update: async (k, v) => { m.set(k, v); } }; };
 const AGENTS_VIEW_COMMAND = 'workbench.view.extension.perch';  // Perch's activity-bar container id: opens the side bar on it
 const isEnabled = (id) => vscode.workspace.getConfiguration('agenticWorks').get(`${id}.enabled`, true);
 const errorText = (e) => (e && e.stack) || String(e);
@@ -648,7 +653,10 @@ class AgenticWorks {
     if (requested || !finished) await open('its Get started page', () => this.getStarted.open());
     if (requested) this.getStarted.firstRun();   // a chat tab on the company gateway, once its key is known to work
     // last: opened first, the side bar ended on Explorer in a fresh window (installer run, 2026-11-24)
-    if (on('agents')) await open('the Perch view', () => vscode.commands.executeCommand(AGENTS_VIEW_COMMAND));
+    if (on('agents')) {
+      this.openedPerch = true;   // the side bar's last view isn't opened after it (SideBarMemory.restore)
+      await open('the Perch view', () => vscode.commands.executeCommand(AGENTS_VIEW_COMMAND));
+    }
     if (!first) return;
     try {
       await this.base.globalState.update(FIRST_START_KEY, true);
@@ -839,6 +847,17 @@ function start(context, options = {}) {
     }
   }
   const companyKeys = r.setCompanyContexts();
+  // the side bar's view at a start (docs/notes/101, 2026-12-15): the parts' side bar views say when they show or hide,
+  // through a service offered before they start; once the first start is done, the last one is opened again if VS Code
+  // opened the Explorer instead
+  r.sideBar = new SideBarMemory({
+    state: context.workspaceState || memoryState(),
+    run: (id) => vscode.commands.executeCommand(id),
+    isOn: (container) => { const id = SIDE_BAR_PARTS[container]; return r.parts.has(id) && r.state(id) === 'on'; },
+    editorActive: () => { try { return !!vscode.window.tabGroups.activeTabGroup.activeTab; } catch (_) { return false; } },
+    log: (l) => r.log(l),
+  });
+  context.subscriptions.push(r.services.offer('agenticWorks', 'sideBarViews', { shown: (viewId, visible) => r.sideBar.shown(viewId, visible) }));
   // not awaited: Agentic Works is active at once, whatever its parts do; `ready` is for tests
   const started = r.startAll();
   // made once startAll has begun: the watch on the parts' context keys (r.contexts) is in place from its first line
@@ -847,6 +866,9 @@ function start(context, options = {}) {
   r.ready = Promise.all([companyKeys, started]).then(() => undefined).catch((err) => r.log(`Agentic Works could not start its parts: ${errorText(err)}`));
   // after the parts have started, and not awaited here: activation does not wait for it
   r.firstStarted = r.ready.then(() => r.firstStart()).catch((err) => r.log(`Agentic Works first start failed: ${errorText(err)}`));
+  // then the side bar's last view; the first start's own opening of the Perch view wins. Not awaited; for tests
+  r.sideBarRestored = r.firstStarted.then(() => r.sideBar.restore({ skip: !!r.openedPerch }))
+    .catch((err) => r.log(`Agentic Works could not reopen the side bar's view: ${errorText(err)}`));
   // git set from an address saved before (src/getStarted.js), once; not awaited either, and `gitApplied` is for tests
   r.gitApplied = r.ready.then(() => r.getStarted.applySavedGitAddress()).catch((err) => r.log(`Agentic Works could not set git from the saved address: ${errorText(err)}`));
   // Connect your tools' entries moved to the form due now, once the parts have started; not awaited either, and
@@ -866,6 +888,7 @@ async function deactivate() {
   if (!agenticWorks) return;
   const r = agenticWorks;
   agenticWorks = null;
+  if (r.sideBar) r.sideBar.dispose();   // first: the parts' views hiding as the window closes record nothing
   await r.stopAll();
 }
 

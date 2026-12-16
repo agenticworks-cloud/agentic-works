@@ -262,6 +262,14 @@ test('hideTexts: ids stay, with keepIds', () => {
   assert.strictEqual(hideTexts(['| id: ' + K], { keepIds: true }).texts[0], '| id: ' + PH('AWS access key'));
 });
 
+test('hideTexts: a session or a cookie is not an id', () => {
+  const values = [S, S2, S3, S4];
+  const r = hideTexts(['key ' + K, 'JSESSIONID=' + S, 'PHPSESSID=' + S2, 'sessionId: ' + S3, 'cookie_id: ' + S4], { keepIds: true });
+  values.forEach((v, i) => assert.ok(!r.texts[i + 1].includes(v), r.texts[i + 1]));
+  assert.strictEqual(hideTexts(['key ' + K, S], { keepIds: true, fields: [null, 'sessionId'] }).texts[1], PH(RANDOM));
+  assert.strictEqual(hideTexts(['key ' + K, 'messageId: ' + S], { keepIds: true }).texts[1], 'messageId: ' + S);
+});
+
 test("hideTexts: a field's own value", () => {
   const r = hideTexts(['key ' + K, S, S2], { keepIds: true, fields: [null, 'id', 'secretId'] });
   assert.deepStrictEqual(r.texts, ['key ' + PH('AWS access key'), S, PH(RANDOM)]);
@@ -293,4 +301,17 @@ test('hideTexts: a placeholder read back stays', () => {
 test('hideTexts: handles and exceptions', () => {
   const r = hideTexts(['key ' + K, 'and ' + S], { handleOf: (v) => (v === K ? 'kkkkkk' : 'ssssss'), exceptions: { allowed: [sha256Hex(S)] } });
   assert.deepStrictEqual(r.texts, ['key ' + PHH('AWS access key', 'kkkkkk'), 'and ' + S]);
+});
+
+test("hideTexts: a known value the user's exceptions cover stays, as a find they cover does", () => {
+  const known = [{ value: S2, rule: RANDOM, handle: 'abcdef' }];
+  // Not a secret (its SHA-256 in allowed), and an ignore expression matching it in full
+  for (const exceptions of [{ ignore: [], allowed: [sha256Hex(S2)] }, { ignore: [S2], allowed: [] }]) {
+    assert.deepStrictEqual(hideTexts(['see ' + S2], { known, exceptions }), { texts: ['see ' + S2], held: [] }, JSON.stringify(exceptions));
+    const r = hideTexts(['key ' + K, 'and ' + S2], { known, exceptions });
+    assert.deepStrictEqual(r.texts, ['key ' + PH('AWS access key'), 'and ' + S2], JSON.stringify(exceptions));
+    assert.deepStrictEqual(r.held.map((x) => x.value), [K]);
+  }
+  // another value's exceptions change nothing
+  assert.strictEqual(hideTexts(['see ' + S2], { known, exceptions: { ignore: [S], allowed: [sha256Hex(S)] } }).texts[0], 'see ' + PHH(RANDOM, 'abcdef'));
 });

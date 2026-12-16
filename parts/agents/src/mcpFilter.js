@@ -7,13 +7,14 @@
 // is windowHider's: a window's, else the filter's own. No I/O: the program, bin/aw-mcp-filter.js, gives it the two
 // sides, the windows' sockets and the log.
 
-const path = require('path');
 const { StringDecoder } = require('string_decoder');
-const { textsOf, namesOf, withheldAnswer, refusedCall, answerNotice, PASS_METHODS } = require('./mcpAnswers');
+const { textsOf, namesOf, withheldAnswer, refusedCall, PASS_METHODS } = require('./mcpAnswers');
 const { placeholderRefusal } = require('./toolSecrets');
 const { hideTexts } = require('./secretHide');
 const { findSecrets } = require('./secretCheck');
 const { MAX_HIDE_CHARS } = require('./secretServer');
+const { hideInWindows } = require('./secretWindows');
+const { hideHere } = require('./mcpOutput');
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** Whether `a` is `n` strings (a hole is none). */
@@ -232,63 +233,26 @@ function createRelay({ name, toServer, toClient, hide, log }) {
   };
 }
 
-/** What `ask` gives, or null when it throws, rejects, or hasn't settled within `ms`. */
-function within(ms, ask) {
-  let timer;
-  const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, null); });
-  const asked = new Promise((resolve) => resolve(ask())).catch(() => null);
-  return Promise.race([asked, late]).finally(() => clearTimeout(timer));
-}
-
 /**
- * The relay's hide: an answer's texts sent to a window's `hide` request, with the filter as their holder. The window
- * named by AW_SECRET_WINDOW is asked first, when its socket is listed, then the others listed, one at a time, until one
- * gives a reply that is one: as many strings as were sent, and a notice that is a string or null. Anything else counts
- * as none: {} from a window from before the request, a refusal, nothing, a rejection, a throw. All of them have
- * `timeoutMs` from the start, each request what is left of it. With no reply that is one, no holder, or texts over
- * the window's limit (asking no window then), the filter hides them itself, by the rules alone: no handles, nothing
- * held, and the notice saying the values can't be used. That hiding failing rejects, and the relay withholds. Each
- * request names the server, the Claude Code session that started the filter (CLAUDE_CODE_SESSION_ID, null when there
- * is none), and the Claude Code that started it, as its parent and as the tab's id it gave the filter: the window
- * keeps them with the holder, and the check asks it whether a filter that the asking Claude Code started stands in
- * front of a session's server (note 124, Ruling 41's fix).
- * @param {{ env: object, holder: { pid: number, start: string }|null, parent: { pid: number, start: string,
- *   ppid: number }|null, tab: string|null, name: string, request: Function, listSockets: Function,
+ * The relay's hide: an answer's texts hidden by a window (hideInWindows), with the filter as their holder: the hide
+ * request names the texts, their fields, the holder and where they came from, and nothing more. With no reply that is
+ * one, no holder, or texts over the window's limit (asking no window then), the filter hides them itself (hideHere):
+ * ids kept, no handles, nothing held, and the notice saying the values can't be used. That hiding failing rejects, and
+ * the relay withholds.
+ * @param {{ env: object, holder: { pid: number, start: string }|null, request: Function, listSockets: Function,
  *   socketDir: Function, timeoutMs?: number }} opts  holder: the filter's own process, or null when it couldn't be
- *   read; parent: the filter's parent, the Claude Code that started it (its pid, its start and its own parent's pid),
- *   or null when it couldn't be read; tab: the id a Claude tab gave its Claude Code (AW_SECRET_TAB), or null; both
- *   sent as given; name: the server's (--name); request, listSockets and socketDir as secretWindows' are
+ *   read; env, timeoutMs (for all the windows), request, listSockets and socketDir as hideInWindows takes them
  * @returns {(texts: string[], opts: { fields: Array<string|null>, where: { item: string } }) =>
  *   Promise<{ texts: string[], notice: string|null }>}
  */
-function windowHider({ env, holder, parent, tab, name, request, listSockets, socketDir, timeoutMs = 5000 }) {
-  const session = typeof env.CLAUDE_CODE_SESSION_ID === 'string' && env.CLAUDE_CODE_SESSION_ID ? env.CLAUDE_CODE_SESSION_ID : null;
-  /** The windows' sockets, in the order they are asked. */
-  function windows() {
-    const dir = socketDir({ env });
-    const listed = listSockets(dir);
-    const named = path.join(dir, `window-${env.AW_SECRET_WINDOW}.sock`);
-    return listed.includes(named) ? [named, ...listed.filter((s) => s !== named)] : listed;
-  }
-  /** The first reply that is one, or null. */
-  async function fromWindows(texts, fields, where) {
-    const deadline = Date.now() + timeoutMs;
-    for (const sock of windows()) {
-      const left = deadline - Date.now();
-      if (left <= 0) break;
-      const r = await within(left, () => request(sock, { op: 'hide', texts, fields, holder, where, name, session, parent, tab }, { timeoutMs: left }));
-      if (isObj(r) && strings(r.texts, texts.length) && (r.notice === null || typeof r.notice === 'string')) {
-        return { texts: r.texts, notice: r.notice };
-      }
-    }
-    return null;
-  }
+function windowHider({ env, holder, request, listSockets, socketDir, timeoutMs = 5000 }) {
   return async (texts, { fields, where } = {}) => {
     const size = texts.reduce((n, t) => n + t.length, 0);
-    const got = holder && size <= MAX_HIDE_CHARS ? await fromWindows(texts, fields, where).catch(() => null) : null;
+    const got = holder && size <= MAX_HIDE_CHARS
+      ? await hideInWindows(texts, { fields, holder, where }, { env, timeoutMs, request, listSockets, socketDir }) : null;
     if (got) return got;
-    const out = hideTexts(texts, { keepIds: true, fields });
-    return { texts: out.texts, notice: out.held.length ? answerNotice({ shim: null }) : null };
+    const out = hideHere(texts, { fields });
+    return { texts: out.texts, notice: out.notice };
   };
 }
 

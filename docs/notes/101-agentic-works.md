@@ -262,6 +262,74 @@ works and clears it when signed out; jay sets `jay.signedIn` while it runs with 
 with `onCommand:` the Teams step was ticked although the Microsoft sign-in had been abandoned.)* The pages say what
 each sign-in does, for a first-time user. The step for Choose your parts has no `when`.
 
+### The side bar's view at a start (2026-12-15)
+
+Sean, 2026-12-15, after File > Exit and a start of 1.1.44: "why is the explorer icon back on the activity bar after
+restarting?", then "but can we build it not to do that?", and "go" to works' proposal, which this writes out; "yes" to
+this design the same day. Built on works7, from local main at `bf651fd3`, and merged locally into main in `ff97ede5`
+and included in 1.1.45: `src/sideBar.js` (the record and the start), `src/sideBarTell.js` (a view's telling, copied
+byte for byte into the five parts), wired in `src/extension.js`.
+
+**Why it happens** (measured by works, on VS Code 1.148): VS Code reopens the side bar's last view only after Reload
+Window. On any other start of a release build it opens the Explorer, whatever view the side bar was left on (the
+folder's saved `workbench.sidebar.activeviewletid` is kept only on a reload, in a development window, or when it is
+the default container); there is no setting for it. And VS Code draws the open container's icon on the activity bar
+even when it is hidden, so a hidden Explorer's icon shows until another icon is picked. Agentic Works activated about
+half a second after the window's first log line.
+
+**What changes:**
+
+- **Agentic Works remembers which of its own side bar views the side bar showed last**, per window and folder, and at
+  a start, when the side bar isn't showing that view, opens it. After Reload Window VS Code has already reopened it,
+  so nothing happens. *(Sean: "go")*
+- **Only Agentic Works' own views come back**: AI (Perch), Email, Jira and Confluence, Repos and Teams. An extension
+  isn't told when the Explorer, Search or Extensions is open, so a side bar left on one of those, or closed, starts
+  on the Explorer as today. The PRs view is in the bottom panel, which VS Code restores itself; it is left out.
+- **For every Agentic Works**, with a company file or without *(works' suggestion, in what Sean said go to)*. No
+  setting.
+- **The Explorer still shows for a moment** before the view opens: Agentic Works can act only once it has started.
+
+**How** *(my calls, unless marked)*:
+
+- **Telling which view shows.** Each of the five views is a webview view its part registers. The root offers its
+  parts a service, `sideBarViews` (the Services registry, note 117), with one call, `shown(viewId, visible)`. Each
+  part's view calls it when it is resolved, on each change of its visibility, and (hidden) when it is disposed. A
+  part on its own, without the service, calls nothing. Each part registers its view through `toldSideBar(context,
+  viewId, provider)` (`src/sideBarTell.js`, the same file in each part, as `company.js` is): `perch.main` (Agents),
+  `pigeon.list` (Email), `jay.sidebar` (Jira), `gannet.main` (Repos) and `chirp.sidebar` (Teams) *(in the build: a
+  shared file rather than five inline copies)*.
+- **The record**, in Agentic Works' `workspaceState`, key `agenticWorks.sideBar.last`: the view container's id
+  (`perch`, `pigeon`, `jay`, `gannet`, `chirp`) as soon as one of the five becomes visible; `none` once none of the
+  five has been visible for 1 second, which is what the side bar moved to another extension's or VS Code's view, or
+  closed, looks like. The second's wait lets one view of ours replace another without a `none` between, and a
+  window closing, if VS Code hides the views as it goes, writes nothing: deactivating Agentic Works cancels the
+  pending wait. VS Code's own saved value (in its private `state.vscdb`) would name any view, but it isn't an API, so
+  it isn't read.
+- **At a start**, after the parts have started and the first start's own openings (*First start*, above) are done:
+  if the record names a container whose part is on, and none of its views has said it is visible within 1 second,
+  Agentic Works runs `workbench.view.extension.<id>`. If the first start has just opened the Perch view (the first
+  start, or Get started unfinished), that wins and nothing more is opened. A record of `none`, or none at all (a
+  folder never opened since this ships, an empty window whose state isn't kept), does nothing.
+- **Focus.** Opening a container focuses it. If an editor tab was active before (a Claude tab, a file), the focus
+  goes back to its group (`workbench.action.focusActiveEditorGroup`), so a start doesn't take the cursor from where
+  VS Code put it.
+- **A part that's off or failed**, or switched off since: its record is ignored. **The side bar hidden at exit**:
+  the record says `none`, and it stays hidden.
+
+**Tests:** `test/sideBar.test.js`, the record and the start (each case above: a view shown, one replacing another,
+none for a second, disposal during the wait, a start with the record's view already visible, with its part off, after
+the first start's Perch, with an editor active, a failing command); `test/getStarted.test.js`, a real start with
+fake parts (Teams reopened, then the focus back in an active editor, a stop within the start's second, a reload's own
+view, Teams off, `none`, Get started unfinished, and a window closing with a hide pending, so the stop's disposal is
+what keeps the record; added 2026-12-16, after works' mutations E1, M6 and E7 passed unseen, and merged locally into
+main in `b06e4783` and included in 1.1.45); `test/sideBarTell.test.js`, what a view tells, nothing without the
+service, the five copies byte for byte, and each part's view registered through it *(in the build: one root test of
+the five registrations, rather than one test in each part's harness)*.
+
+**For Sean to check, live:** File > Exit and start, with the side bar on AI, and again on Teams; Reload Window; a side
+bar left on Search (starts on the Explorer); the side bar closed at exit; that a closing window doesn't record
+`none` (if it does, the record at exit always says `none`, and the fix is to keep the last visible view as well).
+
 ### Links between parts, for now
 
 The existing links keep working unchanged, because the commands and files keep their names. Where a part calls
@@ -317,6 +385,22 @@ Adding a part: its folder with `part.json` under `parts/`, then `make manifest` 
 Perch uses. Agentic Works starts at version 0.1.0. `make deps` runs `npm ci` against the checked-in root lockfile, then in
 each part. The package test (`make test-package`, which packages first) is outside `make test`, which must not need
 a built artifact.
+
+**Every test's report reaches the runner (2026-12-15)** *(Sean, to the works session's recommendation: "do as you
+recommend")*. Email, Jira, PRs and Teams run their files under `node --test --test-force-exit`, which ends a file's
+process with `process.exit()` once its last report is handed to stdout. What the pipe to the runner hasn't taken by
+then is still in the process, and goes with it: when the runner read slowly the count came out short and the run
+still passed (Jira once reported 747 of its 769 tests, and on 2026-12-15 two runs of three reported 768). A failing
+file still fails, as it exits non-zero, though its reports could be cut the same way. The flag stays *(my call)*:
+without it Email's and Teams' `host.test.js` and Teams' `needsCheck.test.js` time out on handles they leave open, and
+Jira's files take twice as long to end; PRs' would end, and keep it too, so the four run alike. Instead each test
+script loads its part's `test/blockingOutput.js` (`--require`, which the runner passes on to each file's process),
+which makes stdout and stderr blocking: every report is in the pipe before the next line runs, and a file waits for
+a slow runner rather than leave reports behind. It calls `_handle.setBlocking`, which Node itself uses for terminals
+and for Windows pipes, not a public API. `test/partsTestReports.test.js` runs, with the options of each part whose
+test script is `node --test`, a test file that stops the runner (SIGSTOP), fills the pipe and has 12 tests reported;
+the runner must hear of all 12. It skips on Windows. Checked on Linux with Node v23.6.1. Done on works2b (`9072e573`),
+merged locally into main in `9954d4c3` and included in 1.1.45.
 
 vsce reads only the root `.vscodeignore`, so Perch's exclusions moved there: the agents' platform programs (the
 Claude Agent SDK's and Codex's per-platform packages, hundreds of megabytes; Perch runs the ones inside the
@@ -2310,8 +2394,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   from local main at `12137309`)*. A small MCP server of Agentic Works' stands in front of the Microsoft 365 one under
   its name, passes every call through, and hides what note 123's rules find in each answer before the agent's client
   reads it, whatever the check's switch says. A hidden value gets a handle, held by a window while the agent's session
-  runs, and is used through `aw-secret` as a copy's is. A flag in the company file puts it in front of a server, and
-  with the check on, the check leaves that server's answers to it.
+  runs, and is used through `aw-secret` as a copy's is. A flag in the company file puts it in front of a server. With
+  the check on, an MCP answer is now hidden as the filter hides one ([note 126](126-one-way-to-hide-mcp-answers.md)), so
+  the filter's answer comes out of the check unchanged.
 - **Email: a Gmail beside Outlook — Designed, not yet approved** *(Sean, 2026-12-12: "i want to support adding a
   personal gmail to works", then, 2026-12-13: "i just want to provide it for people who wishes to use it in works";
   [note 125](125-gmail.md), works2)*. Anyone who wants it adds their personal Gmail to the Email part, as a second
@@ -2319,6 +2404,24 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   reply box. Each person makes their own Google app in Google's Personal mode, which Email opens filled in and takes
   the downloaded file from; every Gmail read and reply goes through Google's Gmail MCP server, as Google's new AI terms
   ask of a tool that runs AI agents.
+- **Secrets in MCP answers: one way to hide them — Built on check-hides-like-filter, merged locally into main in
+  `5cf65adc` and included in 1.1.45** *(Sean, 2026-12-15, asking whether the MCP filter and Agentic Works now do the
+  same work twice, then "yes" to writing up how to stop it, and "yes" to the design;
+  [note 126](126-one-way-to-hide-mcp-answers.md); built on works4's branch check-hides-like-filter, from local main at
+  `001c4bf2`)*. With the check on, an MCP tool's output is hidden as note 124's filter hides an answer: the same rules,
+  ids kept, a handle for each value, and the turn going on. An answer the filter has hidden then comes out of the check
+  unchanged, so the check's proof that a filter is in front, and all that served only it, is taken out.
+- **Email: each email as it's written — Built on email-as-written, merged locally into main in `e791e154` and included
+  in 1.1.45** *(Sean, 2026-12-14, with screenshots of one Teams notification email in Outlook and in the thread tab: "in
+  outlook, it looks like the first one. however, in works email, it looks like the second one. can we make it look
+  better?", then "suggest" and "yes"; [note 117](117-email.md), *As it's written (2026-12-14)*)*. A thread tab shows
+  each email as it's written, in a light box of its own: its HTML, made a tree by the host, rebuilt with nothing that
+  runs or loads, the pictures sent with it, and its links by their words. Its pictures on the web load only after its
+  **Show pictures**, for that time only, fetched by Agentic Works from public https addresses. An email in Junk, and one
+  too big, too long to build or lay out, an older one when its thread's HTML is too much to send the tab at once, or
+  past its thread's newest 100, still shows as text; a text too long to lay out in time is cut, its rest in Outlook; and
+  the copies agents read stay text. Built on email-as-written, from local main at `30e8e214`; merged locally into main
+  in `e791e154` and included in 1.1.45.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

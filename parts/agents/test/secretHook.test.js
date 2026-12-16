@@ -7,10 +7,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { respond, heldFor, filteringFor, answer, configFor, versionOf, markOutside } = require('../src/secretHook');
-const { MAX_CHECK_CHARS } = require('../src/toolSecrets');
+const { respond, heldFor, answer, configFor, versionOf, markOutside } = require('../src/secretHook');
+const { MAX_CHECK_CHARS, text } = require('../src/toolSecrets');
 const { writeCheck, folderFile } = require('../src/secretHookInstall');
-const { filterEntry } = require('../src/mcpFiltered');
+const { answerNotice } = require('../src/mcpAnswers');
 const { shortTmp } = require('./shortTmp');
 const j = (...p) => p.join('');
 
@@ -18,12 +18,6 @@ const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
 const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-'));
-// a home of its own for Claude Code's config (.claude.json), which the check reads to know a server with aw-mcp-filter
-// in front of it (note 124): each call that reads it is given this one (o.home), never the user's, and a managed
-// settings folder of its own (o.managedDir, its files missing; PERCH_CLAUDE_MANAGED_DIR for the program), never the
-// system's
-const home = shortTmp('secrethook-home-'), managedDir = path.join(home, 'managed'), managed = path.join(managedDir, 'managed-mcp.json');
-fs.mkdirSync(managedDir);
 const putCheck = (obj) => fs.writeFileSync(path.join(dir, 'check.json'), typeof obj === 'string' ? obj : JSON.stringify(obj));
 const tr = path.join(dir, 'new.jsonl'), oldTr = path.join(dir, 'old.jsonl');
 fs.writeFileSync(tr, '{"type":"user","version":"2.1.300"}\n{"type":"assistant","version":"2.1.333"}\n');
@@ -32,7 +26,9 @@ fs.writeFileSync(oldTr, '{"type":"assistant","version":"2.1.300"}\n');
 const pre = (cmd, x) => Object.assign({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: cmd }, tool_use_id: 'u1', transcript_path: tr }, x);
 const post = (out, x) => Object.assign({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'u2', transcript_path: tr, tool_response: { stdout: out, stderr: '', interrupted: false, isImage: false } }, x);
 const fail = (err, x) => Object.assign({ hook_event_name: 'PostToolUseFailure', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'u3', transcript_path: tr, error: err }, x);
-const o = { dir, env: {}, home, managedDir };
+const mcpPost = (tool, out, x) => post('', Object.assign({ tool_name: tool, tool_input: { issue_key: 'A-1' }, tool_response: [{ type: 'text', text: out }] }, x));
+const send = (x) => pre('', Object.assign({ tool_name: 'mcp__ms365__send-chat-message', tool_input: { chatId: '19:abc', message: 'hello' } }, x));
+const o = { dir, env: {} };
 
 try {
   let r = respond(pre('gcloud secrets versions access latest --secret X'), o);
@@ -167,10 +163,9 @@ try {
 
   // Sends (note 112): an MCP tool's answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the session
   // (read/<session>.txt, mode 600, where the text first came from); an MCP change after it asks, and so does one that
-  // carries a named rule's value. Neither ask is remembered: the call's output is checked whatever the user said
-  const H = { dir, env: { HOME: '/h' }, home, managedDir };
-  const mcpPost = (tool, out, x) => post('', Object.assign({ tool_name: tool, tool_input: { issue_key: 'A-1' }, tool_response: [{ type: 'text', text: out }] }, x));
-  const send = (x) => pre('', Object.assign({ tool_name: 'mcp__ms365__send-chat-message', tool_input: { chatId: '19:abc', message: 'hello' } }, x));
+  // carries a named rule's value. Neither ask is remembered: the call's output is checked whatever the user said (an MCP
+  // answer's, through answer, below)
+  const H = { dir, env: { HOME: '/h' } };
   const markOf = (s) => path.join(dir, 'read', s + '.txt');
   const AFTER = (src) => `Earlier in this session the agent got text from outside (${src}), and text like that can tell it what to do. Allow this only if you asked for it.`;
   const SENDS = 'This sends what looks like an AWS access key (ms365: send-chat-message). If you allow it, whoever gets it will have it.';
@@ -182,7 +177,6 @@ try {
   assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: AFTER('jira: jira_get_issue') });
   assert.strictEqual(respond(send({ session_id: 'r2' }), H), null, 'another session read nothing');
   assert.strictEqual(respond(pre('', { session_id: 'r1', tool_name: 'mcp__jira__jira_search', tool_input: { jql: 'x' } }), H), null, 'a read never asks');
-  assert.strictEqual(respond(mcpPost('mcp__ms365__send-chat-message', `x ${AKIA}`, { session_id: 'r1', tool_use_id: 's-1' }), H).continue, false, 'a send\'s answer is checked');
   assert.ok(!fs.existsSync(path.join(dir, 'asked', 'r1.txt')), 'a send\'s ask is not remembered');
   // the first source is kept; a later one renews the file's time
   const sixDays = new Date(Date.now() - 6 * 24 * 3600 * 1000);
@@ -240,12 +234,6 @@ try {
   const keySend = (x) => send(Object.assign({ tool_input: { chatId: '19:abc', message: `key ${AKIA}` } }, x));
   assert.strictEqual(respond(keySend({ session_id: 'r2' }), H).hookSpecificOutput.permissionDecisionReason, SENDS);
   assert.strictEqual(respond(keySend({ session_id: 'r1' }), H).hookSpecificOutput.permissionDecisionReason, SENDS + ' ' + AFTER('jira: jira_get_issue'));
-  // a read/ that can't be written loses nothing: the output is still checked, and nothing is marked
-  const noMarks = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
-  fs.writeFileSync(path.join(noMarks, 'read'), 'a file, not a folder');
-  assert.strictEqual(respond(mcpPost('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 'b1' }), { dir: noMarks, env: H.env, home, managedDir }).continue, false);
-  assert.strictEqual(respond(send({ session_id: 'b1' }), { dir: noMarks, env: H.env, home, managedDir }), null);
-  fs.rmSync(noMarks, { recursive: true, force: true });
   // off: nothing marked, nothing asked
   putCheck({ enabled: false });
   respond(mcpPost('mcp__jira__jira_get_issue', 't', { session_id: 'r10' }), H);
@@ -253,70 +241,10 @@ try {
   assert.strictEqual(respond(keySend({ session_id: 'r1' }), H), null);
   fs.unlinkSync(path.join(dir, 'check.json'));
 
-  // aw-mcp-filter in front of a server (note 124): its answers are the filter's to hide, so a filtered server's output
-  // gets no answer, whatever it holds, when a live filter of the session is proven in front of it (o.filtering, which
-  // filteringFor finds, below) and the files allow it; else it is checked as before. What is read is the call's config:
-  // .claude.json in the home (o.home here; the program's own in main), and each .mcp.json from the call's cwd up
-  const fwork = path.join(home, 'w', 'a'), fother = path.join(home, 'w', 'b');   // folders a call works in
-  for (const d of [fwork, fother]) fs.mkdirSync(d, { recursive: true });
-  const own = { type: 'stdio', command: 'node', args: ['/s.js'] }, wrapped = filterEntry(own, { name: 'ms365', shim: '/gs/aw-mcp-filter' });
-  const userConfig = (servers) => fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: servers }));
-  const list = (x) => mcpPost('mcp__ms365__list-chat-messages', `x ${AKIA}`, Object.assign({ cwd: fwork, session_id: 'f1' }, x));
-  const KEPT = "[Output withheld by Agentic Works' secret check: it held an AWS access key.]";
-  const of = Object.assign({}, o, { filtering: 'ms365' });   // a live filter of the session, in front of ms365
-  userConfig({ ms365: wrapped });
-  assert.strictEqual(respond(list(), of), null, 'filtered, and proven: left to the filter');
-  assert.strictEqual(respond(fail(`x ${AKIA}`, { tool_name: 'mcp__ms365__list-chat-messages', cwd: fwork }), of), null, 'a failed call\'s error too');
-  // the files say filtered, but no live filter is proven for the session (one started before its entry moved): checked
-  r = respond(list(), o);
-  assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [false, KEPT], 'not proven: checked');
-  assert.strictEqual(respond(list(), Object.assign({}, o, { filtering: 'jira' })).continue, false, 'proven for another server: checked');
-  r = respond(list({ tool_name: 'mcp__jira__jira_get_issue' }), of);
-  assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [false, KEPT], 'another server: checked');
-  r = respond(send({ session_id: 'f1', tool_input: { chatId: '19:abc', message: `key ${AKIA}` } }), of);
-  assert.strictEqual(r.hookSpecificOutput.permissionDecision, 'ask', 'a send through the filter still asks');
-  userConfig({ ms365: own });
-  r = respond(list(), of);
-  assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [false, KEPT], 'proven, but its own entry: checked as before');
-  // the cwd's config: the filter in its .mcp.json, nothing at user scope; in another folder, no entry
-  userConfig({});
-  fs.writeFileSync(path.join(fwork, '.mcp.json'), JSON.stringify({ mcpServers: { ms365: wrapped } }));
-  assert.strictEqual(respond(list(), of), null, 'the filter in the cwd\'s .mcp.json');
-  assert.strictEqual(respond(list({ cwd: fother }), of).continue, false, 'another cwd: checked');
-  userConfig({ ms365: own });
-  assert.strictEqual(respond(list(), of).continue, false, 'its own entry at user scope too: checked');
-  fs.rmSync(path.join(fwork, '.mcp.json'));
-  // the folder Claude Code loaded its servers for (CLAUDE_PROJECT_DIR, which Claude Code gives a hook) is asked about
-  // too: the call's cwd moves with the agent's cd, into a folder below with a project of its own, or out of the project
-  const P = path.join(home, 'p'), psub = path.join(P, 'sub'), pout = path.join(home, 'out');
-  for (const d of [psub, pout]) fs.mkdirSync(d, { recursive: true });
-  const projectConfig = (servers) => fs.writeFileSync(path.join(home, '.claude.json'),
-    JSON.stringify({ mcpServers: { ms365: wrapped }, projects: { [P]: { mcpServers: servers }, [psub]: { allowedTools: [] } } }));
-  const op = Object.assign({}, of, { env: { CLAUDE_PROJECT_DIR: P } });
-  projectConfig({ ms365: own });
-  for (const cwd of [psub, pout]) {
-    r = respond(list({ cwd }), op);
-    assert.ok(r && r.continue === false, `the project runs it as itself: checked, from ${cwd}`);
-  }
-  projectConfig({});
-  for (const cwd of [psub, pout]) assert.strictEqual(respond(list({ cwd }), op), null, `no own entry: left to the filter, from ${cwd}`);
-  // the managed settings folder it is given (o.managedDir; the system's in main): its entries count too
-  userConfig({ ms365: wrapped });
-  fs.writeFileSync(managed, JSON.stringify({ mcpServers: { ms365: own } }));
-  r = respond(list(), of);
-  assert.ok(r && r.continue === false, 'the managed file runs it as itself: checked');
-  fs.rmSync(managed);
-  fs.mkdirSync(path.join(managedDir, 'managed-settings.d'));
-  fs.writeFileSync(path.join(managedDir, 'managed-settings.d', '50-mcp.json'), JSON.stringify({ managedMcpServers: { ms365: own } }));
-  assert.strictEqual(respond(list(), of).continue, false, 'a managed-settings.d file runs it as itself: checked');
-  fs.rmSync(path.join(managedDir, 'managed-settings.d'), { recursive: true });
-  assert.strictEqual(respond(list(), of), null, 'no managed entry: left to the filter');
-
   // through the real program (PERCH_SECRET_CHECK_DIR=dir): the ask's JSON on stdout, exit 0; garbage in: nothing out, exit 0.
-  // Its HOME and managed settings folder are the test's, and there is no CLAUDE_CONFIG_DIR or CLAUDE_PROJECT_DIR
-  const env = Object.assign({}, process.env, { PERCH_SECRET_CHECK_DIR: dir, AW_SECRET_SOCKET_DIR: path.join(dir, 'no-windows'), HOME: home,
-    PERCH_CLAUDE_MANAGED_DIR: managedDir });
-  delete env.PERCH_SECRET_CHECK_HOST; delete env.CLAUDE_CONFIG_DIR; delete env.CLAUDE_PROJECT_DIR;
+  // Its HOME is the test's folder
+  const env = Object.assign({}, process.env, { PERCH_SECRET_CHECK_DIR: dir, AW_SECRET_SOCKET_DIR: path.join(dir, 'no-windows'), HOME: dir });
+  delete env.PERCH_SECRET_CHECK_HOST;
   const run = (input, more) => spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], { input, env: Object.assign({}, env, more), encoding: 'utf8' });
   let p = run(JSON.stringify(pre('vault read secret/x', { session_id: 's6' })));
   assert.strictEqual(p.status, 0);
@@ -332,12 +260,11 @@ try {
   p = run(JSON.stringify(send({ session_id: 'p1' })));
   assert.strictEqual(p.status, 0);
   assert.strictEqual(JSON.parse(p.stdout).hookSpecificOutput.permissionDecisionReason, AFTER('jira: jira_get_issue'));
-  // a filtered server, the files saying so, and no window to prove a live filter of the session: checked. The program
-  // with a window that proves one is below (this process must answer it)
-  userConfig({ ms365: wrapped });
-  p = run(JSON.stringify(list({ session_id: 'p2' })));
-  assert.deepStrictEqual([p.status, JSON.parse(p.stdout).continue, p.stderr], [0, false, ''], 'no window: checked');
-  fs.rmSync(path.join(home, '.claude.json'));
+  // an MCP answer holding a key (note 126): hidden by the program itself, as its parent, this process, is no Claude Code
+  // to hold the values: no handles, and the turn goes on
+  p = run(JSON.stringify(mcpPost('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 'p2' })));
+  assert.deepStrictEqual([p.status, p.stderr, JSON.parse(p.stdout)], [0, '', { systemMessage: 'Hidden from the agent: an AWS access key, in the output of mcp__jira__jira_get_issue.',
+    hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: [{ type: 'text', text: answerNotice({ shim: null }) + '\n\nx ' + PH('AWS access key') }] } }]);
   // eight copies marking one session at once (parallel tool calls): one mark, one source, mode 600; each exits 0, silent
   const together = `const { spawn } = require('child_process'); const [prog, ...inputs] = process.argv.slice(1); const out = [];
     for (const input of inputs) { const c = spawn(process.execPath, [prog]); let o = '', e = '';
@@ -353,34 +280,29 @@ try {
   assert.strictEqual(fs.statSync(markOf('c1')).mode & 0o777, 0o600);
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
-  fs.rmSync(home, { recursive: true, force: true });
 }
 console.log('secretHook OK');
 
-// a value a window holds (note 123): respond takes the hits given; heldFor asks the windows, and only when the output is looked at
+// a value a window holds (note 123): respond takes the hits given; heldFor asks the windows, and only when the output is
+// looked at. Then an MCP server's answer (note 126), through answer
 (async () => {
   const net = require('net');
   const S = j('Zq8vN2kLp4', 'Rt');
   // the windows' folder short, as a socket's path must be, whatever TMPDIR is (shortTmp.js)
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-held-')), socks = require('./shortTmp').shortTmp('secrethook-win-');
-  const got = [], asked = [], tr = path.join(d, 'new.jsonl');   // the ops the window got; its filteredFor requests whole
+  const got = [], tr = path.join(d, 'new.jsonl');   // the ops the window got
   fs.writeFileSync(tr, '{"type":"assistant","version":"2.1.333"}\n');
   const hit = { index: 0, start: 2, end: 2 + S.length, rule: 'AWS access key', handle: 'k7q2xm' };
-  // the Claude Code whose filter is in front of ms365 for the session f9: a made-up pid, then, for the program, this
-  // process, its parent
-  let filterParent = 4321;
   const server = net.createServer((c) => {
     let buf = '';
     c.on('error', () => {});
     c.on('data', (x) => {
       buf += x; const nl = buf.indexOf('\n'); if (nl < 0) return;
       const msg = JSON.parse(buf.slice(0, nl)); buf = ''; got.push(msg.op);
-      if (msg.op === 'filteredFor') asked.push(msg);
-      // a live filter in front of ms365 for the session f9 alone, started by filterParent (note 124, Ruling 41's fix)
-      const filtered = { filtered: msg.name === 'ms365' && msg.session === 'f9' && msg.agent === filterParent };
-      c.end(JSON.stringify(msg.op === 'any' ? { any: true } : msg.op === 'filteredFor' ? filtered : { hits: [hit] }) + '\n');
+      c.end(JSON.stringify(msg.op === 'any' ? { any: true } : { hits: [hit] }) + '\n');
     });
   });
+  const closing = [];   // what the MCP answers' tests start: closed, or removed, at the end
   try {
     await new Promise((res) => server.listen(path.join(socks, 'window-1.sock'), res));
     const env = { AW_SECRET_SOCKET_DIR: socks }, oo = { dir: d, env };
@@ -402,132 +324,263 @@ console.log('secretHook OK');
     fs.writeFileSync(path.join(d, 'asked', 's1.txt'), 'asked1\n');
     assert.deepStrictEqual(await heldFor(post('x ' + S, { tool_use_id: 'asked1' }), oo), [], 'a call that was asked');
     assert.deepStrictEqual(got, [], 'nothing was sent to a window');
-    // a filtered server's output (note 124), a live filter of the session proven (o.filtering): the filter looks for
-    // what the windows hold itself. Not proven, the windows are asked, as for any output
-    const fhome = path.join(d, 'home'), fmanaged = path.join(d, 'managed'), fwork = path.join(fhome, 'w');
-    const fown = { command: 'node', args: ['/s.js'] }, fwrapped = filterEntry(fown, { name: 'ms365', shim: '/gs/aw-mcp-filter' });
-    fs.mkdirSync(fwork, { recursive: true });
-    fs.mkdirSync(fmanaged);
-    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fwrapped } }));
-    const fo = Object.assign({ home: fhome, managedDir: fmanaged, ppid: 4321 }, oo);   // the hook's parent: the filter's
-    const LIST = 'mcp__ms365__list-chat-messages';
-    const fpost = (tool, x) => post('', Object.assign({ tool_name: tool, cwd: fwork, session_id: 'f9', tool_input: { chatId: 'c' }, tool_response: [{ type: 'text', text: 'x ' + S }] }, x));
-    assert.deepStrictEqual(await heldFor(fpost(LIST), Object.assign({ filtering: 'ms365' }, fo)), [], 'a filtered server, proven: nothing looked for');
-    assert.deepStrictEqual(got, [], 'no window asked');
-    assert.deepStrictEqual(await heldFor(fpost(LIST), fo), [hit], 'not proven: looked for');
-    got.length = 0;
-    assert.deepStrictEqual(await heldFor(fpost('mcp__jira__jira_get_issue'), Object.assign({ filtering: 'ms365' }, fo)), [hit], 'another server: looked for');
-    got.length = 0;
     assert.deepStrictEqual(await heldFor(post('x ' + S), { dir: d, env: { AW_SECRET_SOCKET_DIR: path.join(socks, 'none') } }), [], 'no window');
-
-    // filteringFor (note 124's proof at run time): when the files allow it, every window is asked about the hook's
-    // session_id and its own Claude Code, the hook program's parent (o.ppid; Ruling 41's fix); the one here holds a live
-    // filter in front of ms365 for the session f9 alone, started by the Claude Code 4321
-    assert.strictEqual(await filteringFor(fpost(LIST), fo), 'ms365', "a live filter of the session, its Claude Code's");
-    assert.strictEqual(await filteringFor(fail('x', { tool_name: LIST, cwd: fwork, session_id: 'f9' }), fo), 'ms365', 'a failed call\'s too');
-    assert.deepStrictEqual(got, ['filteredFor', 'filteredFor']);
-    assert.deepStrictEqual(asked, [1, 2].map(() => ({ op: 'filteredFor', name: 'ms365', session: 'f9', agent: 4321 })), "asked with the hook's parent");
-    got.length = 0; asked.length = 0;
-    // a session started before its entry moved, or one after a /clear, has another id, and no live filter holds it. No
-    // session id: no window asked
-    assert.strictEqual(await filteringFor(fpost(LIST, { session_id: 'f8' }), fo), null, 'another session');
-    for (const s of [undefined, '', 7]) assert.strictEqual(await filteringFor(fpost(LIST, { session_id: s }), fo), null, `session ${s}`);
-    assert.deepStrictEqual(got, ['filteredFor'], 'asked about f8 alone');
-    got.length = 0; asked.length = 0;
-    // a resumed session keeps its id (Ruling 41's case), and the filter's parent tells the two processes apart: the
-    // session in another Claude Code, whose hooks' parent is another, isn't proven by this one's filter. With no parent
-    // known (none, or not a positive integer), null, and no window asked
-    assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { ppid: 4322 })), null, 'another Claude Code');
-    assert.deepStrictEqual(asked.map((m) => m.agent), [4322]);
-    got.length = 0; asked.length = 0;
-    for (const ppid of [undefined, null, 0, -4321, 4321.5, '4321']) {
-      assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { ppid })), null, `ppid ${ppid}`);
-    }
-    assert.deepStrictEqual(got, [], 'none asked with no parent');
-    // nor is filterRunning called: the hook asks nothing without its parent, whatever filterRunning would make of such
-    // an asker (it refuses one too). A stand-in here, on the module the hook calls it through, that would say yes
-    {
-      const Wm = require('../src/secretWindows'), real = Wm.filterRunning, calls = [];
-      Wm.filterRunning = async (...a) => { calls.push(a); return true; };
-      try {
-        for (const ppid of [undefined, null, 0, -4321, 4321.5, '4321']) {
-          assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { ppid })), null, `ppid ${ppid}, filterRunning stood in for`);
-        }
-        assert.deepStrictEqual(calls, [], 'filterRunning not called with no parent');
-        assert.strictEqual(await filteringFor(fpost(LIST), fo), 'ms365', 'with its parent, the stand-in is asked');
-        assert.deepStrictEqual(calls.map((a) => a.slice(0, 3)), [['ms365', 'f9', { agent: 4321 }]]);
-      } finally {
-        Wm.filterRunning = real;
-      }
-    }
-    // the files say no (its own entry, another server, a name whose server can't be told), not an output, the check
-    // off: no window asked
-    assert.strictEqual(await filteringFor(fpost('mcp__jira__jira_get_issue'), fo), null, 'another server');
-    assert.strictEqual(await filteringFor(fpost('mcp__ms365__a__b'), fo), null, 'a server that can\'t be told');
-    assert.strictEqual(await filteringFor(pre('ls', { session_id: 'f9' }), fo), null, 'not an output');
-    fs.writeFileSync(path.join(d, 'check.json'), JSON.stringify({ enabled: false }));
-    assert.strictEqual(await filteringFor(fpost(LIST), fo), null, 'the check off');
-    fs.rmSync(path.join(d, 'check.json'));
-    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fown } }));
-    assert.strictEqual(await filteringFor(fpost(LIST), fo), null, 'its own entry');
-    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fwrapped } }));
-    assert.deepStrictEqual(got, [], 'none asked');
-    assert.strictEqual(await filteringFor(fpost(LIST), Object.assign({}, fo, { env: { AW_SECRET_SOCKET_DIR: path.join(socks, 'none') } })), null, 'no window');
-
-    // answer, as the program gives it: a live filter of the session, its own Claude Code's, left to the filter; another
-    // session (one started before its entry moved), or the session in another Claude Code, checked, the windows' values
-    // looked for as well
-    const KEY = 'x ' + AKIA, keyPost = (x) => fpost(LIST, Object.assign({ transcript_path: tr, tool_response: [{ type: 'text', text: KEY }] }, x));
-    assert.strictEqual(await answer(keyPost(), Object.assign({}, fo)), null, 'left to the filter');
-    got.length = 0;
-    r = await answer(keyPost({ session_id: 'f8' }), Object.assign({}, fo));
-    assert.strictEqual(r.continue, false, 'another session: checked');
-    assert.deepStrictEqual(got, ['filteredFor', 'any', 'look']);
-    got.length = 0;
-    r = await answer(keyPost(), Object.assign({}, fo, { ppid: 4322 }));
-    assert.strictEqual(r.continue, false, 'another Claude Code: checked');
-    assert.deepStrictEqual(got, ['filteredFor', 'any', 'look']);
-    // as a program, in a home and with a managed settings folder of its own: the same, its parent (process.ppid, this
-    // process) the Claude Code it asks for, and the CLAUDE_CONFIG_DIR and the CLAUDE_PROJECT_DIR Claude Code gives it
-    // are read (spawned, not spawnSync: this process is the window and must answer)
-    const program = (input, more) => new Promise((res) => {
+    // as a program, in a home of its own (spawned, not spawnSync: this process is the window and must answer): the
+    // windows' answer reaches Claude Code
+    const program = (input) => new Promise((res) => {
       const c = require('child_process').spawn(process.execPath, [path.join(__dirname, '..', 'src', 'secretHook.js')], {
-        env: Object.assign({ PATH: process.env.PATH, HOME: fhome, AW_SECRET_SOCKET_DIR: socks, PERCH_SECRET_CHECK_DIR: d, PERCH_CLAUDE_MANAGED_DIR: fmanaged }, more) });
+        env: { PATH: process.env.PATH, HOME: d, AW_SECRET_SOCKET_DIR: socks, PERCH_SECRET_CHECK_DIR: d } });
       let o = '', e = '';
       c.stdout.on('data', (x) => { o += x; }); c.stderr.on('data', (x) => { e += x; });
       c.on('close', (code) => res({ code, o, e }));
       c.stdin.end(JSON.stringify(input));
     });
-    let pr = await program(keyPost());
-    assert.deepStrictEqual([pr.code, JSON.parse(pr.o).continue, pr.e], [0, false, ''], "the program, the filter another Claude Code's: checked");
-    filterParent = process.pid;   // the filter's parent is the program's
-    asked.length = 0;
-    pr = await program(keyPost());
-    assert.deepStrictEqual([pr.code, pr.o, pr.e], [0, '', ''], 'the program: left to the filter');
-    assert.deepStrictEqual(asked.map((m) => m.agent), [process.pid], "the program asks with its parent");
-    pr = await program(keyPost({ session_id: 'f8' }));
-    assert.deepStrictEqual([pr.code, JSON.parse(pr.o).continue, pr.e], [0, false, ''], 'the program, another session: checked');
-    const cc = path.join(d, 'cc');
-    fs.mkdirSync(cc); fs.writeFileSync(path.join(cc, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fown } }));
-    pr = await program(keyPost(), { CLAUDE_CONFIG_DIR: cc });
-    assert.deepStrictEqual([pr.code, JSON.parse(pr.o).continue], [0, false], 'its CLAUDE_CONFIG_DIR runs it as itself: checked');
-    const P = path.join(d, 'p'), pout = path.join(d, 'out');
-    for (const x of [P, pout]) fs.mkdirSync(x);
-    fs.writeFileSync(path.join(fhome, '.claude.json'), JSON.stringify({ mcpServers: { ms365: fwrapped }, projects: { [P]: { mcpServers: { ms365: fown } } } }));
-    pr = await program(keyPost({ cwd: pout }), { CLAUDE_PROJECT_DIR: P });
-    assert.deepStrictEqual([pr.code, pr.o && JSON.parse(pr.o).continue], [0, false], 'CLAUDE_PROJECT_DIR\'s project runs it as itself: checked');
-    pr = await program(keyPost({ cwd: pout }));
-    assert.deepStrictEqual([pr.code, pr.o], [0, ''], 'without it, nothing names the project');
-    fs.mkdirSync(path.join(fmanaged, 'managed-settings.d'));
-    fs.writeFileSync(path.join(fmanaged, 'managed-settings.d', '50-mcp.json'), JSON.stringify({ managedMcpServers: { ms365: fown } }));
-    pr = await program(keyPost({ cwd: pout }));
-    assert.deepStrictEqual([pr.code, pr.o && JSON.parse(pr.o).continue], [0, false], 'PERCH_CLAUDE_MANAGED_DIR\'s managed-settings.d runs it as itself: checked');
-    // as a program: the windows' answer reaches Claude Code
     const out = await program(post('x ' + S, { transcript_path: tr }));
     assert.deepStrictEqual([out.code, out.e], [0, '']);
     assert.strictEqual(JSON.parse(out.o).hookSpecificOutput.updatedToolOutput.stdout, withheld);
+
+    // an MCP server's answer (note 126), through answer: hidden as aw-mcp-filter hides one, as one unit, ids kept, the
+    // notice first, and the turn goes on. A window hides it (the one AW_SECRET_WINDOW names first; here in a socket
+    // folder of the answers' own) and holds its values for the hook's parent, the Claude Code that runs the hook, each
+    // under its handle. With no window, none that answers in time, a reply that isn't one, or a parent that isn't
+    // Claude Code, the program hides it itself, without handles, by the user's exceptions (check.json's). Where nothing
+    // can be replaced, no window is asked
+    {
+      const { startSecretServer, createHeldValues } = require('../src/secretServer');
+      const { sha256Hex } = require('../src/secretCheck');
+      const K = AKIA, S = RAND, R = j('Hw7mXk5Bd9', 'TyFj6sGa1K', 'e5RuLp0QvN', '2kLp4Rt8Zq');   // R: an id's value here
+      const LIST = 'mcp__ms365__list-chat-messages', RANDOM = 'Random-looking string', ITEM = "ms365's list-chat-messages";
+      const PHH = (n, handle) => PH(n + ', handle ' + handle);
+      const OUT = [{ type: 'text', text: `key ${K}\n${S}\nmessageId: ${R}` }];
+      const BOTH = 'Hidden from the agent: an AWS access key and a random-looking string, in the output of mcp__ms365__list-chat-messages.';
+      // the program hiding it itself: the notice for no window and a blank line first, no handles, the id kept
+      const ALONE = answerNotice({ shim: null }) + '\n\n';
+      const BY_ITSELF = { systemMessage: BOTH, hookSpecificOutput: { hookEventName: 'PostToolUse',
+        updatedToolOutput: [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') + '\n' + PH(RANDOM) + '\nmessageId: ' + R }] } };
+      const list = (response, x) => post('', Object.assign({ tool_name: LIST, tool_input: { chatId: 'c1' }, tool_response: response, transcript_path: tr }, x));
+      // the window, in this process, as secretServer.test.js's: 4242 at s1 runs; its handles are kkkkkk for K and ssssss
+      // for any other value
+      const msocks = shortTmp('secrethook-mcp-'), winPid = 5151, winHeld = createHeldValues(), HOLDER = 'process:4242:s1';
+      closing.push(async () => fs.rmSync(msocks, { recursive: true, force: true }));
+      const hiding = { exceptions: () => ({ ignore: [], allowed: [] }), handleOf: (v) => (v === K ? 'kkkkkk' : 'ssssss'), shim: '/g/aw-secret' };
+      const win = await startSecretServer({ dir: msocks, held: winHeld, ask: () => false, pid: winPid, hiding,
+        readProc: (pid) => (pid === 4242 ? { pid: 4242, start: 's1' } : null) });
+      closing.unshift(() => win.close());
+      // the hook's parent, Claude Code, as the hook reads it. Each call has an o of its own: answer reads the settings
+      // into the one it is given
+      const claude = { pid: 4242, ppid: 1, start: 's1', exe: '/usr/local/bin/claude', argv: ['claude'] };
+      const readProc = (pid) => (pid === 4242 ? claude : null);
+      const mo = (socketDir = msocks, more) => Object.assign({ dir: d, env: { AW_SECRET_SOCKET_DIR: socketDir, AW_SECRET_WINDOW: String(winPid) },
+        ppid: 4242, readProc }, more);
+      // a stand-in window, in a socket folder of its own: the requests it gets, and its reply to each, or none (it takes
+      // the connection and says nothing)
+      const standIn = async (reply) => {
+        const folder = shortTmp('secrethook-sw-'), requests = [], conns = new Set();
+        const srv = net.createServer((c) => {
+          conns.add(c); c.on('close', () => conns.delete(c)); c.on('error', () => {});
+          let buf = '';
+          c.on('data', (x) => {
+            buf += x; const nl = buf.indexOf('\n'); if (nl < 0) return;
+            const msg = JSON.parse(buf.slice(0, nl)); requests.push(msg);
+            const r = reply(msg);
+            if (r !== undefined) c.end(JSON.stringify(r) + '\n');
+          });
+        });
+        await new Promise((res) => srv.listen(path.join(folder, 'window-7.sock'), res));
+        let closed = null;
+        const close = () => closed || (closed = new Promise((res) => {
+          for (const c of conns) c.destroy();
+          srv.close(() => { fs.rmSync(folder, { recursive: true, force: true }); res(); });
+        }));
+        closing.push(close);
+        return { folder, requests, close };
+      };
+      const empty = shortTmp('secrethook-none-');   // a socket folder with no window in it
+      closing.push(async () => fs.rmSync(empty, { recursive: true, force: true }));
+
+      // the window: each value with its handle, the id kept, its notice first; no continue, no additionalContext. It
+      // holds what it hid for the hook's Claude Code, with where it came from
+      let r = await answer(list(OUT), mo());
+      assert.deepStrictEqual(r, { systemMessage: BOTH, hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: [{ type: 'text',
+        text: answerNotice({ shim: '/g/aw-secret' }) + '\n\nkey ' + PHH('AWS access key', 'kkkkkk') + '\n' + PHH(RANDOM, 'ssssss') + '\nmessageId: ' + R }] } }, 'the window');
+      assert.deepStrictEqual(winHeld.list(HOLDER).map((x) => [x.handle, x.rule, x.where.item]), [['kkkkkk', 'AWS access key', ITEM], ['ssssss', RANDOM, ITEM]]);
+      assert.strictEqual(winHeld.byHandle('kkkkkk').value, K, 'the window holds the key for 4242');
+      winHeld.release(HOLDER);
+
+      // no window, one that answers {} (as a window from before the hide does), one that refuses: the program hides it
+      // itself, and says the same. Each window is asked the look's `any`, then the hide: the texts, each one's field, the
+      // holder, where they came from and the look's finds
+      const answersNothing = await standIn(() => ({})), refuses = await standIn(() => ({ refused: 'not-running' }));
+      for (const [label, socketDir] of [['no window', empty], ['{}', answersNothing.folder], ['a refusal', refuses.folder]]) {
+        assert.deepStrictEqual(await answer(list(OUT), mo(socketDir)), BY_ITSELF, label);
+      }
+      const HIDE = { op: 'hide', texts: ['text', OUT[0].text], fields: ['type', 'text'], holder: { pid: 4242, start: 's1' }, where: { item: ITEM }, hits: [] };
+      assert.deepStrictEqual([answersNothing.requests, refuses.requests], [[{ op: 'any' }, HIDE], [{ op: 'any' }, HIDE]]);
+      // Review Focus 2: a window that takes the connection and says nothing, to the look or to the hide alone: the
+      // program hides it itself once windowsMs is spent, well inside Claude Code's 10 s. What it was asked first: the
+      // look's `any`, and then, given an answer to it, the hide
+      for (const [label, reply, ops] of [['silent', () => undefined, ['any']], ['silent to the hide', (m) => (m.op === 'any' ? { any: false } : undefined), ['any', 'hide']]]) {
+        const silent = await standIn(reply), start = Date.now();
+        assert.deepStrictEqual(await answer(list(OUT), mo(silent.folder, { windowsMs: 300 })), BY_ITSELF, label);
+        const took = Date.now() - start;
+        assert.ok(took < 2000, `${label}: settled in ${took} ms`);
+        assert.deepStrictEqual(silent.requests.map((m) => m.op).slice(0, ops.length), ops, label);
+        await silent.close();
+      }
+      // a parent that isn't Claude Code (a shell that didn't exec the program would exit at once, and its values with
+      // it), one that can't be read, or one with no start: no holder, and no window asked at all, not even for the look
+      const recorder = await standIn(() => ({}));
+      for (const [label, proc] of [['a shell', { ...claude, exe: '/bin/sh', argv: ['sh'] }], ['unread', null], ['no start', { ...claude, start: '' }]]) {
+        assert.deepStrictEqual(await answer(list(OUT), mo(recorder.folder, { readProc: () => proc })), BY_ITSELF, label);
+      }
+      assert.deepStrictEqual(recorder.requests, [], 'no request');
+
+      // the look's finds join the hide: R, which only another window holds (B, its handle rrrrrr), is hidden by the one
+      // AW_SECRET_WINDOW names with its own handle for it, never B's, and held by it after
+      const bHeld = createHeldValues();
+      bHeld.hold('tab:b', [{ handle: 'rrrrrr', value: R, rule: RANDOM, where: {} }]);
+      const b = await startSecretServer({ dir: msocks, held: bHeld, ask: () => false, pid: 5252 });
+      closing.unshift(() => b.close());
+      r = await answer(list([{ type: 'text', text: `see ${R}` }]), mo());
+      await b.close();
+      assert.deepStrictEqual(r, { systemMessage: 'Hidden from the agent: a random-looking string, in the output of mcp__ms365__list-chat-messages.',
+        hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: [{ type: 'text', text: answerNotice({ shim: '/g/aw-secret' }) + '\n\nsee ' + PHH(RANDOM, 'ssssss') }] } }, 'the look\'s find');
+      assert.strictEqual(winHeld.byHandle('ssssss').value, R, 'held by the window that hid it');
+      winHeld.release(HOLDER);
+
+      // a window's reply that still holds, whole, a value the look found (one the exceptions don't cover) is no reply,
+      // and the program hides the answer itself with the look's finds, without handles: a window on an extension from
+      // before those finds joined the hide hides the rules' finds alone. A reply in which the value stands only inside
+      // a longer word is one, as the hiding leaves it there. R, held by B alone, is an id's value here: the rules keep it
+      {
+        const { hideTexts } = require('../src/secretHide');
+        const IDS = [{ type: 'text', text: `key ${K}\nmessageId: ${R}` }];
+        // the older window, named by AW_SECRET_WINDOW: it holds nothing, and hides the rules' finds with its handles
+        const older = await standIn((m) => (m.op === 'any' ? { any: false } : m.op === 'hide'
+          ? { texts: hideTexts(m.texts, { keepIds: true, fields: m.fields, handleOf: () => 'oooooo' }).texts, notice: answerNotice({ shim: '/old/aw-secret' }) } : {}));
+        const holdsR = createHeldValues();
+        holdsR.hold('tab:b', [{ handle: 'rrrrrr', value: R, rule: RANDOM, where: {} }]);
+        const b2 = await startSecretServer({ dir: older.folder, held: holdsR, ask: () => false, pid: 5252 });
+        closing.unshift(() => b2.close());
+        const skewed = (env) => mo(older.folder, { env: { AW_SECRET_SOCKET_DIR: older.folder, ...env } });
+        r = await answer(list(IDS), skewed({ AW_SECRET_WINDOW: '7' }));
+        assert.deepStrictEqual(r, { systemMessage: BOTH, hookSpecificOutput: { hookEventName: 'PostToolUse',
+          updatedToolOutput: [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') + '\nmessageId: ' + PH(RANDOM) }] } }, 'an older window: hidden by the program');
+        assert.strictEqual(older.requests.filter((m) => m.op === 'hide').length, 1, 'the older window was asked');
+        // this branch's window, beside them and named: its reply, with its handles
+        const current = await startSecretServer({ dir: older.folder, held: createHeldValues(), ask: () => false, pid: 5555, hiding,
+          readProc: (pid) => (pid === 4242 ? { pid: 4242, start: 's1' } : null) });
+        closing.unshift(() => current.close());
+        const BY_WINDOW = answerNotice({ shim: '/g/aw-secret' }) + '\n\nkey ' + PHH('AWS access key', 'kkkkkk') + '\nmessageId: ' + PHH(RANDOM, 'ssssss');
+        r = await answer(list(IDS), skewed({ AW_SECRET_WINDOW: '5555' }));
+        assert.deepStrictEqual(r.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: BY_WINDOW }], "this branch's window: its reply");
+        // (no named find here: beside one, the longer word would be a random-looking find of its own, and hidden)
+        r = await answer(list([{ type: 'text', text: `see ${R}\nand x${R}y` }]), skewed({ AW_SECRET_WINDOW: '5555' }));
+        assert.deepStrictEqual(r.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: answerNotice({ shim: '/g/aw-secret' }) + '\n\nsee ' + PHH(RANDOM, 'ssssss')
+          + `\nand x${R}y` }], 'R also inside a longer word: its reply');
+        await current.close();
+        await b2.close();
+        await older.close();
+      }
+
+      // nothing can be replaced, and no window is asked: a failed call's error (a key there has been seen; the id's value
+      // is never reported), and any output of a Claude Code too old to take a replacement, or whose version can't be read
+      // (a key may have been seen). Random-looking strings alone are said not hidden; nothing found, nothing said
+      r = await answer(fail(`denied: key ${K} for id: ${S}`, { tool_name: LIST, tool_input: { chatId: 'c1' } }), mo(recorder.folder));
+      assert.deepStrictEqual(r, { systemMessage: 'The agent has seen an AWS access key, in the output of mcp__ms365__list-chat-messages, which failed. Treat it as exposed: rotate it.',
+        hookSpecificOutput: { hookEventName: 'PostToolUseFailure', additionalContext: text.agentSeen({ found: [{ rule: 'aws-key' }] }) } }, 'a failed call');
+      const oldTr = path.join(d, 'old.jsonl');
+      fs.writeFileSync(oldTr, '{"type":"assistant","version":"2.1.119"}\n');
+      const found = [{ rule: 'aws-key' }, { rule: 'random' }];
+      for (const [why, transcript] of [['version', oldTr], ['unknown', undefined]]) {
+        assert.deepStrictEqual(await answer(list(OUT, { transcript_path: transcript }), mo(recorder.folder)), { systemMessage: text.mayHaveSeen({ found, tool: LIST, why }),
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text.agentSeen({ found }) } }, why);
+      }
+      assert.deepStrictEqual(await answer(list([{ type: 'text', text: `token ${S}` }], { transcript_path: oldTr }), mo(recorder.folder)),
+        { systemMessage: 'The output of mcp__ms365__list-chat-messages held a random-looking string that the secret check could not hide; if it is a key, treat it as exposed.' }, 'unhidden');
+      assert.strictEqual(await answer(list([{ type: 'text', text: `build ${S}` }], { transcript_path: oldTr }), mo(recorder.folder)), null, 'nothing found');
+      // ... and there too the user's exceptions count (check.json's): a key its ignore covers, or one marked Not a
+      // secret, is not reported, in a failed call's error or in an old Claude Code's answer
+      const excusing = [['ignore', { ignore: [K], allowed: [] }], ['Not a secret', { ignore: [], allowed: [sha256Hex(K)] }]];
+      for (const [name, exceptions] of excusing) {
+        fs.writeFileSync(path.join(d, 'check.json'), JSON.stringify({ enabled: true, commands: [], ...exceptions }));
+        const failedCall = fail(`denied: key ${K}`, { tool_name: LIST, tool_input: { chatId: 'c1' } });
+        assert.strictEqual(await answer(failedCall, mo(recorder.folder)), null, 'a failed call, ' + name);
+        const oldAnswer = list([{ type: 'text', text: `key ${K}` }], { transcript_path: oldTr });
+        assert.strictEqual(await answer(oldAnswer, mo(recorder.folder)), null, 'an old Claude Code, ' + name);
+      }
+      fs.rmSync(path.join(d, 'check.json'));
+      assert.deepStrictEqual(recorder.requests, [], 'no request');
+
+      // the exceptions are the user's, check.json's top level, not a folder's own (the window's are its own: the user's,
+      // secretServer.test.js). With no window, a value marked Not a secret is kept, and one only the folder's ignore
+      // excuses is hidden; that ignore still counts for a command's output
+      fs.writeFileSync(path.join(d, 'check.json'), JSON.stringify({ enabled: true, ignore: [], commands: [], allowed: [sha256Hex(S)] }));
+      assert.deepStrictEqual(await answer(list(OUT), mo(empty)), { systemMessage: 'Hidden from the agent: an AWS access key, in the output of mcp__ms365__list-chat-messages.',
+        hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') + '\n' + S + '\nmessageId: ' + R }] } }, 'Not a secret');
+      // ... and kept while a window holds S: through that window's hide (its exceptions the user's, as check.json's), and
+      // through the program's own, given the look's find of S by a window that answers the hide {}
+      {
+        const okSocks = shortTmp('secrethook-ok-'), byHit = shortTmp('secrethook-hit-');
+        closing.push(async () => { fs.rmSync(okSocks, { recursive: true, force: true }); fs.rmSync(byHit, { recursive: true, force: true }); });
+        const holding = () => { const h = createHeldValues(); h.hold('tab:a', [{ handle: 'ssssss', value: S, rule: RANDOM, where: {} }]); return h; };
+        const ok = await startSecretServer({ dir: okSocks, held: holding(), ask: () => false, pid: 5353, readProc: (pid) => (pid === 4242 ? { pid: 4242, start: 's1' } : null),
+          hiding: { ...hiding, exceptions: () => ({ ignore: [], allowed: [sha256Hex(S)] }) } });
+        closing.unshift(() => ok.close());
+        const old = await startSecretServer({ dir: byHit, held: holding(), ask: () => false, pid: 5454 });
+        closing.unshift(() => old.close());
+        r = await answer(list(OUT), mo(okSocks, { env: { AW_SECRET_SOCKET_DIR: okSocks, AW_SECRET_WINDOW: '5353' } }));
+        assert.deepStrictEqual(r.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: answerNotice({ shim: '/g/aw-secret' }) + '\n\nkey ' + PHH('AWS access key', 'kkkkkk')
+          + '\n' + S + '\nmessageId: ' + R }], 'Not a secret, through the window that holds it');
+        r = await answer(list(OUT), mo(byHit, { env: { AW_SECRET_SOCKET_DIR: byHit, AW_SECRET_WINDOW: '5454' } }));
+        assert.deepStrictEqual(r.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: ALONE + 'key ' + PH('AWS access key') + '\n' + S + '\nmessageId: ' + R }],
+          'Not a secret, through the program, given the look\'s find');
+        await ok.close();
+        await old.close();
+      }
+      fs.rmSync(path.join(d, 'check.json'));
+      fs.mkdirSync(path.join(d, 'folders'));
+      fs.writeFileSync(folderFile(d, '/w/a'), JSON.stringify({ path: '/w/a', ignore: [S] }));
+      assert.deepStrictEqual(await answer(list(OUT), mo(empty)), BY_ITSELF, 'the folder\'s own ignore');
+      assert.strictEqual(await answer(post(`b ${S}`, { transcript_path: tr }), mo(empty)), null, 'a command\'s output: the folder\'s ignore counts');
+      fs.rmSync(path.join(d, 'folders'), { recursive: true });
+
+      // Review Focus 5: the user's own servers are checked as Read is: a key in the codebase search's output withholds
+      // it and stops the turn
+      r = await answer(list([{ type: 'text', text: `key ${K}` }], { tool_name: 'mcp__codebase__codebase_search', tool_input: { query: 'aws keys' } }), mo());
+      assert.deepStrictEqual([r.continue, r.systemMessage], [false, 'Kept from the agent: an AWS access key, in the output of mcp__codebase__codebase_search.']);
+      // an answer that can't be read (a getter that throws): said not checked, no window asked
+      const unread = list([{ type: 'text', text: 'x' }]);
+      Object.defineProperty(unread.tool_response[0], 'text', { enumerable: true, get() { throw new Error('boom'); } });
+      assert.deepStrictEqual(await answer(unread, mo(recorder.folder)), { systemMessage: 'The secret check could not check the output of mcp__ms365__list-chat-messages: the check failed.' });
+      // too long to check, in all its strings: said, passed as it came, no window asked. A random-looking string alone,
+      // with the window: nothing hidden, nothing said
+      r = await answer(list([{ type: 'text', text: 'y'.repeat(MAX_CHECK_CHARS - 3) }]), mo(recorder.folder));   // with its type, 2,000,001 characters
+      assert.deepStrictEqual([r, recorder.requests], [{ systemMessage: 'The secret check could not check the output of mcp__ms365__list-chat-messages: it is over 2,000,000 characters.' }, []]);
+      assert.strictEqual(await answer(list([{ type: 'text', text: `build ${S}` }]), mo()), null, 'a random-looking string alone');
+      assert.deepStrictEqual(winHeld.keys(), [], 'nothing held');
+
+      // respond, given an MCP answer, only marks the session (Sends): answer hides it
+      assert.strictEqual(respond(list(OUT, { session_id: 'm1' }), mo()), null);
+      assert.strictEqual(fs.readFileSync(path.join(d, 'read', 'm1.txt'), 'utf8'), 'ms365: list-chat-messages\n');
+      // a send's answer, after its ask (which is not remembered), and an answer whose session can't be marked (read/ a
+      // file, not a folder): hidden, the turn going on. Nothing was marked then: a send after it asks nothing
+      assert.strictEqual(respond(send({ session_id: 'm2', tool_use_id: 's-1', tool_input: { chatId: '19:abc', message: `key ${K}` } }), mo())
+        .hookSpecificOutput.permissionDecision, 'ask');
+      r = await answer(mcpPost('mcp__ms365__send-chat-message', `x ${K}`, { session_id: 'm2', tool_use_id: 's-1', transcript_path: tr }), mo(empty));
+      assert.deepStrictEqual(r, { systemMessage: 'Hidden from the agent: an AWS access key, in the output of mcp__ms365__send-chat-message.',
+        hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: [{ type: 'text', text: ALONE + 'x ' + PH('AWS access key') }] } }, 'a send\'s answer');
+      const noMarks = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
+      closing.push(async () => fs.rmSync(noMarks, { recursive: true, force: true }));
+      fs.writeFileSync(path.join(noMarks, 'read'), 'a file, not a folder');
+      r = await answer(mcpPost('mcp__jira__jira_get_issue', `x ${K}`, { session_id: 'b1', transcript_path: tr }), { dir: noMarks, env: { AW_SECRET_SOCKET_DIR: empty } });
+      assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [undefined, ALONE + 'x ' + PH('AWS access key')], 'its session not marked');
+      assert.strictEqual(respond(send({ session_id: 'b1' }), { dir: noMarks, env: {} }), null, 'nothing marked');
+    }
   } finally {
-    server.close(); fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(socks, { recursive: true, force: true });
+    server.close();
+    for (const close of closing) await close();
+    fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(socks, { recursive: true, force: true });
   }
   console.log('secretHook held OK');
 })().catch((e) => { console.error(e); process.exit(1); });
