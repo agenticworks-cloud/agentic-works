@@ -22,6 +22,10 @@ const { hideCopy, hideText, holderFor } = require('./secretHide');
 const { timeLine, timeLineOf, withTime } = require('./frontTime');
 const { pickColumn } = require('./column');   // where a repo's tab opens, and the Agents part's Permissions tab
 const repoBranch = require('./repoBranch');
+const { NO_RULES, ASK_EVERY_MS, ASK_SOON_MS, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
+
+// which links are the Jira part's (note 130): this file's source is written into the page, which gets `self.jiraLinks`
+const LINKS_SOURCE = fs.readFileSync(nodePath.join(__dirname, 'jiraLinks.js'), 'utf8');
 
 const VIEW_TYPE = 'gannet.repo';
 const KEY = 'gannet.repoTabs.v1';   // { [repo in lower case]: account }, for the tabs that come back after a reload
@@ -107,6 +111,17 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
   const tabs = new Map();   // repo in lower case → its tab
   let stopped = false;
+  // the Jira part's link rules (its site, whether it shows pages, its projects): asked at the start, 2, 5, 15 and 45 s after
+  // it (ASK_SOON_MS: the Jira part, starting with the window, signs in and checks Confluence), every ASK_EVERY_MS and when a
+  // tab comes into view; the tabs are told when they change, a tab when it is ready (note 130)
+  let linkRules = NO_RULES;
+  async function refreshLinkRules() {
+    const next = await askJira(vscode);
+    if (stopped || sameRules(next, linkRules)) return;
+    linkRules = next;
+    for (const tab of tabs.values()) tab.panel.webview.postMessage({ type: 'linkRules', rules: next });
+  }
+  const askRules = () => refreshLinkRules().catch((e) => log(e));
   // what the secret rules find is hidden in a page and in the commit Ask's first sentence (note 123); a window with no
   // list of the copies it shows (a test of its own) is the only one
   const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
@@ -654,7 +669,19 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     if (stopped || tab.disposed || !m || typeof m !== 'object') return;
     try {
       switch (m.type) {
-        case 'ready': if (tab.view) draw(tab, tab.view.body); else await read(tab, tab.want); return;
+        case 'ready':
+          tab.panel.webview.postMessage({ type: 'linkRules', rules: linkRules });
+          if (tab.view) draw(tab, tab.view.body); else await read(tab, tab.want);
+          return;
+        // a link or key the page took a click on: the Jira part's when it is, else the browser. A link's address is used
+        // only when it is https; anything else is ignored. The browser is given the address as a string, which VS Code
+        // opens as it is: a Uri's query it decodes and encodes again (note 117)
+        case 'openTicket':
+          if (m.url === undefined) { if (typeof m.key === 'string') await openKey(vscode, m.key); return; }
+          // falls through
+        case 'openPage':
+          if (typeof m.url === 'string' && /^https:\/\//i.test(m.url)) await openThroughJira(vscode, m.url, (u) => vscode.env.openExternal(u));
+          return;
         case 'refresh': await read(tab, tab.want, { settle: true }); return;   // on Permissions: the switches
         // a click from a page drawn while Permissions was offered, and no longer is, does nothing (note 108)
         case 'permissions': if (offered(tab)) await read(tab, PERMISSIONS); return;
@@ -739,7 +766,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 <link rel="stylesheet" href="${file('switches.css')}">
 <link rel="stylesheet" href="${file('repo.css')}">
 </head>
-<body><script nonce="${nonce}" src="${file('switches.js')}"></script><script nonce="${nonce}" src="${file('repo.js')}"></script></body>
+<body><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${file('switches.js')}"></script><script nonce="${nonce}" src="${file('repo.js')}"></script></body>
 </html>`;
   }
 
@@ -774,7 +801,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       // made active before its page is there: the page is picked, so copied once written, as a ticket's tab is
       if (made && !tab.pageFile && (tab.want.kind === 'pull' || tab.want.kind === 'commit')) tab.picked = { ...tab.want };
       tell(made, false, made);
-      if (panel.visible) refreshIfStale(tab);
+      if (panel.visible) { askRules(); refreshIfStale(tab); }
     });
     panel.onDidDispose(() => {
       tab.disposed = true;
@@ -933,6 +960,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 
   const poll = setInterval(() => { for (const tab of tabs.values()) refreshIfStale(tab); }, pollMs);
   if (poll.unref) poll.unref();
+  const askTimer = setInterval(askRules, ASK_EVERY_MS);
+  if (askTimer.unref) askTimer.unref();
+  const askSoon = ASK_SOON_MS.map((ms) => { const t = setTimeout(askRules, ms); if (t.unref) t.unref(); return t; });
+  askRules();
 
   let switchingOff = false;
   return {
@@ -957,6 +988,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       if (switchingOff) for (const tab of [...tabs.values()]) tab.panel.dispose();
       stopped = true;
       clearInterval(poll);
+      clearInterval(askTimer); for (const t of askSoon) clearTimeout(t);
       for (const tab of tabs.values()) clearTimeout(tab.settleTimer);
       registration.dispose();
       if (watch) watch.dispose();

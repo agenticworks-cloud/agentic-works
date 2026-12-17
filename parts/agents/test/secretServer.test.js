@@ -42,6 +42,12 @@ const S = j('wJalrXUtnFEMI', '/K7MDENG/', 'bPxRfiCYEXAMPLEKEY');
 const S2 = j('Zq8vL2nW', 'r5Tx9KpB', '3mYc7HdF', 'j6Gs4QeA', '1uVo0XiN');
 const S3 = j('Hy4bN7cQ', '2wEr6TzU', '9iOp1AsD');
 const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');   // an AWS access key's shape
+// a run of n characters the random rule finds whole, made up here: SHA-256 chained from a seed, in base64url
+const runOf = (n, seed) => {
+  let s = '', x = seed;
+  while (s.length < n) { x = crypto.createHash('sha256').update(x).digest('base64url'); s += x; }
+  return s.slice(0, n);
+};
 const entry = (value, handle, rule = 'Secret assignment', where = { item: 'Build chat' }) => ({ handle, value, rule, where });
 
 // a fake process table, as in agentCommand.test.js: the agent's shell is pid 30, started by Claude Code (pid 20)
@@ -504,6 +510,110 @@ const namesZ = shell(naming('zzzzzz'));
     lk.release('a');
     assert.deepStrictEqual([lk.keys(), lk.list('a')], [['b'], []]);
 
+    // ---- what a window keeps in memory (note 123, How much a window holds): each string a copy of its own; no value over
+    // 4,096 characters; at most 10,000 values, of 524,288 characters in all (1 MiB at two bytes each), under all the
+    // keys, the oldest going first
+    {
+      // a value, or where it was, cut from a long text keeps none of the text alive: a child with --expose-gc holds 20
+      // cuts from texts of 2,000,000 characters (40 MB in all), drops the texts, and says how much its heap grew
+      const grew = (what) => {
+        const kept = what === 'value' ? "{ handle: 'aaaaaa', value: piece, rule: 'Secret assignment', where: {} }"
+          : "{ handle: 'aaaaaa', value: cut, rule: 'Secret assignment', where: { item: piece } }";
+        const src = [
+          `const { createHeldValues } = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'secretServer.js'))});`,
+          'const held = createHeldValues();',
+          'const settle = async () => { for (let k = 0; k < 4; k++) { global.gc(); await new Promise((r) => setImmediate(r)); } };',
+          "const filler = 'ab '.repeat(333333);",
+          '(async () => {',
+          '  await settle();',
+          '  const before = process.memoryUsage().heapUsed;',
+          '  for (let i = 0; i < 20; i++) {',
+          "    const cut = 'value-' + String(i).padStart(14, '0');",
+          "    let text = filler + ' ' + cut + ' ' + filler;",
+          '    const at = filler.length + 1, piece = text.slice(at, at + cut.length);   // the text made flat, the piece a pointer into it',
+          `    held.hold('k' + i, [${kept}]);`,
+          '    text = null;',
+          '  }',
+          '  await settle();',
+          '  console.log(Math.round((process.memoryUsage().heapUsed - before) / 1048576));',
+          '})();',
+        ].join('\n');
+        const r = spawnSync(process.execPath, ['--expose-gc', '-e', src], { encoding: 'utf8' });
+        assert.strictEqual(r.status, 0, r.stderr);
+        return Number(r.stdout.trim());
+      };
+      for (const what of ['value', 'item']) {
+        const mb = grew(what);
+        assert.ok(mb < 8, `a held ${what} cut from a long text kept it alive: the heap grew ${mb} MB`);
+      }
+      // the copy is exact: a lone surrogate stays as it is
+      const odd = j('ab', String.fromCharCode(0xd800), 'cd-', '\u{1F511}', 'é', 'x'.repeat(10));
+      const ov = createHeldValues();
+      ov.hold('k', [entry(odd, 'oooooo')]);
+      assert.strictEqual(ov.byHandle('oooooo').value, odd);
+
+      // no value over 4,096 characters is held
+      const lg = createHeldValues();
+      lg.hold('k', [entry('v'.repeat(4097), 'llllll'), entry('w'.repeat(4096), 'mmmmmm')]);
+      assert.deepStrictEqual([lg.list('k').map((x) => x.value.length), lg.byHandle('llllll')], [[4096], null]);
+      lg.hold('k', [entry('v'.repeat(4097), 'llllll')]);
+      assert.deepStrictEqual([lg.keys(), lg.any()], [[], false], 'a key left with none holds nothing');
+
+      // the budget, made small here: the oldest value under any key goes first. A value keeps the age it was first held
+      // at under its key, held again or not
+      const e = (v, hd) => entry(v, hd, 'Secret assignment', {});
+      const vals = (hv, key) => hv.list(key).map((x) => x.value);
+      const bv = createHeldValues({ maxValues: 3 });
+      bv.hold('a', [e('value-a1', 'aaaaa2'), e('value-a2', 'aaaaa3')]);
+      bv.hold('b', [e('value-b1', 'bbbbb2')]);
+      assert.deepStrictEqual([vals(bv, 'a'), vals(bv, 'b')], [['value-a1', 'value-a2'], ['value-b1']], 'within it: all kept');
+      bv.hold('a', [e('value-a1', 'aaaaa2'), e('value-a2', 'aaaaa3'), e('value-a3', 'aaaaa4')]);
+      assert.deepStrictEqual([vals(bv, 'a'), vals(bv, 'b')], [['value-a2', 'value-a3'], ['value-b1']], 'a1 goes, held first, though its key was held last');
+      assert.deepStrictEqual([bv.byHandle('aaaaa2'), bv.look(['see value-a1']), bv.look(['see value-a2']).map((x) => x.handle)], [null, [], ['aaaaa3']],
+        'gone: not given, not looked for');
+      bv.hold('a', [e('value-a1', 'aaaaa2'), e('value-a2', 'aaaaa3'), e('value-a3', 'aaaaa4')]);
+      assert.deepStrictEqual([vals(bv, 'a'), vals(bv, 'b')], [['value-a1', 'value-a3'], ['value-b1']], 'held again once gone: the newest; a2 goes');
+      bv.hold('n', [e('value-n1', 'nnnnn2'), e('value-n2', 'nnnnn3'), e('value-n3', 'nnnnn4')]);
+      assert.deepStrictEqual([bv.keys(), vals(bv, 'n')], [['n'], ['value-n1', 'value-n2', 'value-n3']], 'a key whose values all go is gone');
+      bv.hold('d', [1, 2, 3, 4, 5].map((i) => e('value-d' + i, 'ddddd' + (i + 1))));
+      assert.deepStrictEqual([bv.keys(), vals(bv, 'd')], [['d'], ['value-d3', 'value-d4', 'value-d5']], 'one hold past it: its last kept');
+      bv.release('d');
+      bv.hold('e', [e('value-e1', 'eeeee2')]);
+      assert.deepStrictEqual([bv.keys(), vals(bv, 'e')], [['e'], ['value-e1']], 'a release makes room');
+      // a key let go: its values no longer looked for
+      const sv = createHeldValues();
+      sv.hold('k', [e('value-s1', 'sssss2')]);
+      assert.deepStrictEqual(sv.look(['see value-s1']).map((x) => x.handle), ['sssss2'], 'held: looked for');
+      sv.release('k');
+      assert.deepStrictEqual(sv.look(['see value-s1']), [], 'let go: not looked for');
+      // characters: the values' own, not their handle's, rule's or where they were
+      const cv = createHeldValues({ maxChars: 100 });
+      const c = (v) => ({ handle: 'hhhhhh', value: v, rule: 'Random-looking string', where: { item: "jira's get_issue", time: '10:42' } });
+      cv.hold('a', [c('x'.repeat(50))]);
+      cv.hold('b', [c('y'.repeat(50))]);
+      assert.deepStrictEqual(cv.keys(), ['a', 'b'], '100 characters: within it');
+      cv.hold('c', [c('z'.repeat(10))]);
+      assert.deepStrictEqual(cv.keys(), ['b', 'c'], '110: the oldest goes');
+      // a key held again counts its characters once, however often it is held
+      const rv = createHeldValues({ maxChars: 100 });
+      rv.hold('a', [c('x'.repeat(40))]);
+      rv.hold('b', [c('y'.repeat(40))]);
+      for (let i = 0; i < 5; i++) rv.hold('a', [c('x'.repeat(40))]);
+      assert.deepStrictEqual(rv.keys(), ['a', 'b'], 'held again: 80 characters, within it');
+
+      // the budget as it is: 10,000 values ...
+      const dv = createHeldValues();
+      dv.hold('a', Array.from({ length: 10001 }, (_, i) => e('value-' + i, 'h' + i)));
+      const da = dv.list('a');
+      assert.deepStrictEqual([da.length, da[0].value, da[9999].value], [10000, 'value-1', 'value-10000']);
+      dv.release('a');
+      // ... and 524,288 characters: 128 values of 4,096
+      const big = (i) => e(String(i).padStart(4096, 'v'), 'hhhhhh');
+      dv.hold('b', Array.from({ length: 129 }, (_, i) => big(i)));
+      const db = dv.list('b');
+      assert.deepStrictEqual([db.length, db[0].value === big(1).value, db[127].value === big(128).value], [128, true, true]);
+    }
+
     // ---- hide: an answer's texts hidden and held for the holder that asked (a filter, or a terminal's Claude Code),
     // while its process runs, under 'process:<pid>:<start>'
     const R = j('Mn3xQ8vL', 'p2Ws7ZkT', 'b9YcR4hJ', 'f6GdE1uA');
@@ -652,6 +762,34 @@ const namesZ = shell(naming('zzzzzz'));
     assert.strictEqual(capped[999].value, R, 'the newest kept');
     assert.strictEqual(hheld.byHandle('kkkkkk'), null, 'the oldest gone');
     hheld.release('process:777:s1');
+
+    // a value over 4,096 characters: hidden with no handle and not held, the notice given all the same; one of 4,096
+    // held with its handle. Through the socket's hide, and through service.hideAnswer (a tab's), whose reply still
+    // names it among the values hidden, for the tab's note
+    {
+      const AT = runOf(4096, 'at'), OVER = runOf(4097, 'over');
+      const NOTE = answerNotice({ shim: '/g/aw-secret' });
+      assert.deepStrictEqual(await hide([`token ${OVER}`]), { texts: ['token [secret hidden: Random-looking string]'], notice: NOTE });
+      assert.deepStrictEqual(hheld.keys(), [], 'not held');
+      // nor does it take one of a key's 1,000 places
+      hheld.hold('process:777:s1', Array.from({ length: 1000 }, (_, i) => entry('value-' + i, 'h' + i)));
+      await hide([`token ${OVER}`]);
+      const kept = hheld.list('process:777:s1');
+      assert.deepStrictEqual([kept.length, kept[0].value], [1000, 'value-0'], 'a long value takes none of the 1,000 places');
+      hheld.release('process:777:s1');
+      assert.deepStrictEqual(await hide([`token ${AT}`]), { texts: ['token [secret hidden: Random-looking string, handle ssssss]'], notice: NOTE });
+      assert.deepStrictEqual(hheld.list('process:777:s1').map((x) => x.value.length), [4096]);
+      hheld.release('process:777:s1');
+      const v = startSecretValues({ ...base, globalStorage: tmp('aw-gs-'), platform: 'linux', home: tmp('aw-home-') });
+      services.push(v);
+      await v.ready;
+      const r = v.service.hideAnswer('claude-tab:t5', [`token ${OVER}`], { fields: [null], where: {} });
+      assert.deepStrictEqual([r.texts, r.notice === null, r.held.map((x) => [x.value === OVER, x.handle])],
+        [['token [secret hidden: Random-looking string]'], false, [[true, null]]]);
+      assert.strictEqual(v.service.hideAnswer('claude-tab:t5', [`see ${OVER}`], { fields: [null], where: {} }).texts[0] === `see ${OVER}`, true,
+        'not held: a later answer with it alone keeps it');
+      v.dispose();
+    }
 
     // refusals
     assert.deepStrictEqual(await hide(['a'.repeat(2000001)]), { refused: 'too-long' });

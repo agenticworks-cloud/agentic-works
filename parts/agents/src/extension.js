@@ -7,6 +7,7 @@ const { ClaudeAgent, headlessLaunch, launchSettings, processEnv, isOwnerRefusal 
 const { ensureSheet: ensurePstackSheet, writtenLine: pstackWrittenLine } = require('./pstackModels');
 const { CodexAgent, codexEnv } = require('./codexAgent');
 const { getHtml } = require('./webview');
+const { NO_RULES, ASK_EVERY_MS, ASK_SOON_MS, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
 const { getGatewayFormHtml } = require('./gatewayForm');
 const { getConnectClaudeHtml } = require('./connectClaude');
 const Connections = require('./claudeConnections');
@@ -408,14 +409,6 @@ let frontAnswer = null, asks = 0;
 let shownFile = null;
 /** The file on disk a tab shows in a custom editor (its input has the file's uri and the editor's viewType), or null. */
 const customFile = (t) => { const i = t && t.input; return i && typeof i.viewType === 'string' && i.uri && i.uri.scheme === 'file' && i.uri.fsPath ? i.uri.fsPath : null; };
-// jay's Jira ticket keys, which the pages make links of: a project, and a key in it (note 108)
-const TICKET_PROJECT = /^[A-Z][A-Z0-9_]+$/;
-const TICKET_KEY = /^([A-Z][A-Z0-9_]+)-\d+$/;
-const TICKET_PROJECTS_MS = 5 * 60 * 1000;
-/** The Confluence site jay is signed in to, as an origin: https only, anything else is no site. */
-function siteOrigin(v) {
-  try { const u = new URL(String(v)); return typeof v === 'string' && u.protocol === 'https:' && !u.username && !u.password ? u.origin : null; } catch (e) { return null; }
-}
 function watchEditors(context) {
   const note = (ed) => { if (ed && ed.document && ed.document.uri.scheme === 'file') { lastFile = ed.document.uri.fsPath; front = null; frontFile = null; frontLabel = null; shownFile = null; } };
   note(vscode.window.activeTextEditor);
@@ -2694,9 +2687,9 @@ class PerchView {
     this.gatewayLists = new Map();      // profile id -> a gateway profile's models, as a page last asked for them (askModels)
     this.loading = null;
     this.commands = { claude: [], codex: [] };                 // slash commands, from the agent
-    this.ticketProjects = [];        // the Jira projects jay knows, whose ticket keys the pages link (note 108)
-    this.ticketTimer = null;
-    this.confluenceSite = null;      // the Confluence site jay is signed in to (an origin), whose /wiki/ links open in jay (note 108)
+    this.linkRules = NO_RULES;       // which links are the Jira part's: its site, whether it shows pages, its projects (note 130)
+    this.linkTimer = null;
+    this.linkSoon = [];              // the asks of the window's first minute (ASK_SOON_MS), until they run
     this.closing = false;
     this.settledClaims = new Map();  // Open chat's claims that name their session for a while (itemSession), and their timers
     this.openTimer = null;           // the open-tabs file's rewrite every minute (publishOpen)
@@ -2818,39 +2811,15 @@ class PerchView {
     return this.claudeSignIn(w.email, w.p, { unlisted: !w.listed });
   }
   /**
-   * Ask jay (a separate extension) which Jira projects it knows, and tell every page when that changes. Without jay the
-   * command is not found, which is no projects: the pages then link nothing.
+   * Ask the Jira part which links are its own (its site, whether it shows pages, its projects), and tell every page when
+   * that changes. Without the part the command is not found, which is no rules: the pages then take no link.
    */
-  refreshTicketProjects() {
-    this.refreshConfluenceSite();
-    return Promise.resolve().then(() => vscode.commands.executeCommand('jay.projectKeys')).then((v) => v, () => null).then((v) => {
-      const next = Array.isArray(v) ? [...new Set(v.filter((k) => typeof k === 'string' && TICKET_PROJECT.test(k)))].sort() : [];
-      if (JSON.stringify(next) === JSON.stringify(this.ticketProjects)) return;
-      this.ticketProjects = next;
-      this.raw({ type: 'ticketProjects', projects: next });
+  refreshLinkRules() {
+    return askJira(vscode).then((next) => {
+      if (sameRules(next, this.linkRules)) return;
+      this.linkRules = next;
+      this.raw({ type: 'linkRules', rules: next });
     });
-  }
-  /** Ask jay for its Confluence site (null when it is not signed in, or not installed) and tell every page when that changes. */
-  refreshConfluenceSite() {
-    return Promise.resolve().then(() => vscode.commands.executeCommand('jay.siteUrl')).then((v) => v, () => null).then((v) => {
-      const next = siteOrigin(v);
-      if (next === this.confluenceSite) return;
-      this.confluenceSite = next;
-      this.raw({ type: 'confluenceSite', url: next });
-    });
-  }
-  /** A page link the page asks to open: only a https /wiki/ page of jay's site, through jay, and in the browser when jay cannot. */
-  openPage(url) {
-    const site = this.confluenceSite;
-    if (!site || typeof url !== 'string' || !url.startsWith(site + '/wiki/') || siteOrigin(url) !== site) return;
-    const browser = () => { vscode.env.openExternal(vscode.Uri.parse(url)); };
-    Promise.resolve().then(() => vscode.commands.executeCommand('jay.openPage', url)).then((ok) => { if (ok !== true) browser(); }, browser);
-  }
-  /** A key the page asks to open: only one of a project jay knows, and only through jay; what jay makes of it is its own. */
-  openTicket(key) {
-    const m = TICKET_KEY.exec(String(key === undefined || key === null ? '' : key));
-    if (!m || !this.ticketProjects.includes(m[1])) return;
-    Promise.resolve().then(() => vscode.commands.executeCommand('jay.openTicket', m[0])).catch(() => { /* jay could not, or is gone */ });
   }
   setCommands(kind, list) {
     const next = normalizeCommands(list);
@@ -6143,7 +6112,7 @@ class PerchView {
     webviewView.onDidDispose(() => { if (this.sidebar.view === webviewView) this.sidebar = { view: null, ready: false }; });
     // in view again: the list of past sessions it shows when it holds no tab may have changed meanwhile; in view or not:
     // the gateway budget's reader is told (note 204)
-    if (webviewView.onDidChangeVisibility) webviewView.onDidChangeVisibility(() => { if (webviewView.visible !== false) { this.sendPast(); this.refreshTicketProjects(); } this.syncBudget(); });
+    if (webviewView.onDidChangeVisibility) webviewView.onDidChangeVisibility(() => { if (webviewView.visible !== false) { this.sendPast(); this.refreshLinkRules(); } this.syncBudget(); });
   }
 
   /**
@@ -6245,7 +6214,7 @@ class PerchView {
     const icon = this.panelIcon(s, entry); if (icon) panel.iconPath = icon;
     this.mount(panel.webview);
     panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg, s.id));
-    panel.onDidChangeViewState(() => { if (panel.active) { this.lockGroup(panel); this.lastFocus = s.id; this.sendRules(); if (s.kind === 'claude') { this.lastClaude = s.id; this.permissionsTab.follow(); } } if (panel.visible) this.refreshTicketProjects(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } this.syncBudget(); });
+    panel.onDidChangeViewState(() => { if (panel.active) { this.lockGroup(panel); this.lastFocus = s.id; this.sendRules(); if (s.kind === 'claude') { this.lastClaude = s.id; this.permissionsTab.follow(); } } if (panel.visible) this.refreshLinkRules(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } this.syncBudget(); });
     if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(panel); });
     // closing the editor tab closes the session, unless the tab is going away for another reason (a move, or shutdown)
     panel.onDidDispose(() => {
@@ -6636,8 +6605,7 @@ class PerchView {
         to.postMessage(this.meterMessage(this.meter.state(), this.meter.codexState()));
         to.postMessage({ type: 'budget', budget: this.budgetView() });   // the gateway budget, for a gateway tab's footer (note 204)
         for (const k of Object.keys(this.commands)) if (this.commands[k].length) to.postMessage({ type: 'commands', kind: k, list: this.commands[k] });
-        if (this.ticketProjects.length) to.postMessage({ type: 'ticketProjects', projects: this.ticketProjects });
-        if (this.confluenceSite) to.postMessage({ type: 'confluenceSite', url: this.confluenceSite });
+        to.postMessage({ type: 'linkRules', rules: this.linkRules });
         if (this.connectionsPageShown) to.postMessage({ type: 'connectionsPage', has: true });   // the footer list's plug (syncConnectionsContext)
         to.postMessage(this.secretMessage());
         this.loadCatalogs();
@@ -6728,8 +6696,16 @@ class PerchView {
       case 'setTopic': if (s && typeof msg.topic === 'string') this.putTopic(s, msg.topic); return;   // typed where the topic shows
       case 'open': this.openTarget(msg.target); return;
       case 'copy': vscode.env.clipboard.writeText(String(msg.text || '')); return;
-      case 'openPage': this.openPage(msg.url); return;   // a link to a page of jay's Confluence site
-      case 'openTicket': this.openTicket(msg.key); return;   // a Jira ticket key in a message, a link for a project jay knows
+      case 'openPage': case 'openTicket': {
+        // a link to a ticket or page (a url), or a ticket key in a message: the Jira part's when it is, else the browser,
+        // given the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again, and a Safe
+        // Links wrapper's inner "?" would come out "%253F" (note 130; Agentic Works' note 117)
+        const browser = (u) => vscode.env.openExternal(u);
+        if (msg.type === 'openTicket' && msg.url === undefined) { openKey(vscode, msg.key).catch(() => { /* the Jira part could not, or is gone */ }); return; }
+        if (typeof msg.url !== 'string' || !/^https:\/\//i.test(msg.url)) return;
+        openThroughJira(vscode, msg.url, browser).catch(() => { /* the browser could not */ });
+        return;
+      }
       case 'noteAction':             // a button under a note: the gateway file, or this tab off the gateway. Old notes keep their buttons, so each is safe to press again
         if (typeof msg.action === 'string' && /^secret(NotSecret|Show):/.test(msg.action)) this.secretAction(s, msg.action).catch((e) => this.trace(`secret note: ${(e && e.message) || e}`));   // the secret check's notes (note 112); Why? is the page's
         // a held message's way in, for its profile (R16): its Sign In, and its gateway's file (the profile's id after the colon)
@@ -7428,7 +7404,7 @@ class PerchView {
     if (this.gatewayPanel) { try { this.gatewayPanel.dispose(); } catch (_) { /* gone */ } }
     if (this.connectPanel) { try { this.connectPanel.dispose(); } catch (_) { /* gone */ } }
     clearTimeout(this.unlockTimer);
-    clearInterval(this.ticketTimer);
+    clearInterval(this.linkTimer); for (const t of this.linkSoon) clearTimeout(t);
     for (const s of this.sessions) s.dispose();
     this.workingIcons.dropAll();     // the drawing's copy, while tabs still work: VS Code's restored tabs get a new one
     this.meter.dispose();
@@ -7614,10 +7590,12 @@ function activate(context) {
   // an installer's first start: after the wait for restored tabs, so a tab VS Code brings back counts as open
   perch.firstStartTimer = setTimeout(() => { perch.firstStartTimer = null; perch.firstStart().catch((e) => perch.trace(`first start: ${(e && e.message) || e}`)).then(() => perch.settle()); }, RESTORE_GRACE_MS);
   if (perch.firstStartTimer.unref) perch.firstStartTimer.unref();
-  // jay's Jira projects: now, and again every few minutes, as jay learns of more (and as a page comes into view)
-  perch.refreshTicketProjects();
-  perch.ticketTimer = setInterval(() => perch.refreshTicketProjects(), TICKET_PROJECTS_MS);
-  if (perch.ticketTimer.unref) perch.ticketTimer.unref();
+  // the Jira part's link rules: now; again 2, 5, 15 and 45 s on, as the Jira part, starting with this window, signs in and
+  // checks Confluence (note 130); then every few minutes, as it learns of more (and as a page comes into view)
+  perch.refreshLinkRules();
+  perch.linkSoon = ASK_SOON_MS.map((ms) => { const t = setTimeout(() => perch.refreshLinkRules(), ms); if (t.unref) t.unref(); return t; });
+  perch.linkTimer = setInterval(() => perch.refreshLinkRules(), ASK_EVERY_MS);
+  if (perch.linkTimer.unref) perch.linkTimer.unref();
   // Agentic Works Audio, installed where only Perch Audio, the extension it replaces, answers: once, a while after the
   // window starts (note 115)
   perch.voice.bringInLater();

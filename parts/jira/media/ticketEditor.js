@@ -15,6 +15,7 @@
   const { splitListItem, liftListItem, sinkListItem } = PM.schemaList;
   const { inputRules, wrappingInputRule, textblockTypeInputRule } = PM.inputrules;
   const MEDIA = new Set(['media', 'mediaSingle', 'mediaGroup', 'mediaInline']);
+  const CARDS = new Set(['inlineCard', 'blockCard', 'embedCard']);
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -70,13 +71,20 @@
   /** A chip (inline) or box (block) labeling an atom; media gets an "Open in Jira" button (openLabel: another product).
    *  A table is drawn instead (tableDom). `opts`: renderAdf's, for what is drawn in a table's cells. */
   function atomDom(adf, inline, opts = {}) {
-    const { onOpenJira, openLabel } = opts;
+    const { onOpenJira, openLabel, linkRules } = opts;
     const type = typeOf(adf);
     const dom = el(inline ? 'span' : 'div', 'jay-atom ' + (inline ? 'jay-atom-inline' : 'jay-atom-block'));
     dom.setAttribute('data-type', type);
     dom.setAttribute('contenteditable', 'false');
     const grid = type === 'table' && !inline ? tableDom(adf, opts) : null;
-    if (grid) {
+    const url = linkRules && CARDS.has(type) && adf.attrs && typeof adf.attrs.url === 'string' && /^https:\/\//i.test(adf.attrs.url) ? adf.attrs.url : null;
+    if (url) {
+      // a card is a link where the tab reads (the reading view gives linkRules; an editor's chip stays a chip, so saving keeps the card)
+      const found = self.jiraLinks.classify(url, linkRules);
+      const a = el('a', 'jay-card', found && found.kind === 'ticket' ? found.key : url);
+      a.setAttribute('href', url);
+      dom.appendChild(a);
+    } else if (grid) {
       dom.classList.add('jay-atom-table');
       dom.appendChild(grid);
     } else if (MEDIA.has(type)) {
@@ -101,13 +109,13 @@
 
   // ---- read-only rendering ----
   /** ADF as DOM, through ProseMirror's serializer; never an HTML string. */
-  function renderAdf(adf, { meId, onOpenJira, openLabel } = {}) {
+  function renderAdf(adf, { meId, onOpenJira, openLabel, linkRules } = {}) {
     let doc;
     try { doc = fromAdf(adf); } catch (_) { return el('div', 'jay-unreadable', `[content jay cannot show: ${openLabel || 'Open in Jira'}]`); }
     const base = DOMSerializer.fromSchema(schema);
     const nodes = Object.assign({}, base.nodes, {
-      atomBlock: (n) => atomDom(n.attrs.adf, false, { meId, onOpenJira, openLabel }),
-      atomInline: (n) => atomDom(n.attrs.adf, true, { meId, onOpenJira, openLabel }),
+      atomBlock: (n) => atomDom(n.attrs.adf, false, { meId, onOpenJira, openLabel, linkRules }),
+      atomInline: (n) => atomDom(n.attrs.adf, true, { meId, onOpenJira, openLabel, linkRules }),
       mention: (n) => mentionDom(n, meId),
     });
     const ser = new DOMSerializer(nodes, base.marks);

@@ -189,6 +189,16 @@ results" and on "Open KEY".
   kept exactly as it is. You can move or delete it, but not edit
   inside it. A table is shown as a table, and the plain-text copy has
   it as a Markdown table; the rest shows as a label.
+- **Links:** a click on a link to a ticket of jay's site, or on a
+  ticket key of a project jay knows, opens that ticket here, as a click
+  on a sub-task does; one to a Confluence page of the site opens it in
+  a page tab, or in the browser if jay doesn't show it. Jira's smart
+  links (cards) are links too, by the ticket's key or the address,
+  except in an editor, where they stay labels, so saving keeps them.
+  Ctrl/Cmd-click on a link, and any other link, open in the browser. A
+  Confluence page tab does the same, but opens a ticket as a click in
+  the tree does
+  ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)).
 - **Conflicts:** before saving, jay re-reads the field. If it changed
   in Jira since you opened it, jay doesn't save; it keeps your draft and
   offers Reload.
@@ -275,9 +285,15 @@ files:
   → User Rules.
 - **perch** picks up the ticket in front automatically, through the
   `jay.activeIssueFile` command.
-- Other extensions can call the hidden `jay.openTicket` (key) and
-  `jay.projectKeys` commands; perch uses them to link ticket keys in
-  Claude's replies.
+- Other extensions can call the hidden `jay.openTicket` (key),
+  `jay.openPage` (address), `jay.linkRules` and `jay.projectKeys`
+  commands. `jay.linkRules` says which links are jay's: its site,
+  whether a Confluence page opens in jay now, and the projects it knows.
+  Agentic Works' Agents, Teams, Email and Repos parts ask it, and open
+  through `jay.openTicket` and `jay.openPage` a link to a ticket or a
+  page of the site, and a ticket key of those projects, in the words
+  their tabs show
+  ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)).
 
 ## What jay writes to disk
 

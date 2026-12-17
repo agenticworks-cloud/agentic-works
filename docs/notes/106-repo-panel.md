@@ -280,17 +280,28 @@ A click on the panel's button opens the repo's panel as a tab in the main window
 ## The PR list
 
 ```
- acme/widgets   /git/widgets · main                                   ⟳   Open on GitHub ↗
- PRs   Settings
+ acme/widgets                                                          ⟳   Open on GitHub ↗
+ /git/widgets · main
  ──────────────────────────────────────────────────────────────────────────────────────────
- checks 3/5          #48  Retry the upload when the bucket answers 503     mina · 2 hours ago
- changes requested   #45  Cache the token per account                      you · 3 hours ago
- can merge           #41  docs: which images a release run scans           you · 4 days ago
- draft               #39  Try the new parser                               lee · last week
+ PRs · Commits
+ into main ▾
+ ◌ Retry the upload when the bucket answers 503
+   #48 · mina · updated 2 hours ago · checks 3/5
+ ● Cache the token per account
+   #45 · you · updated 3 hours ago · changes requested
+ ● docs: which images a release run scans
+   #41 · you · updated 4 days ago · can merge
+ ● Try the new parser
+   #39 · lee · updated last week · draft
 ```
 
 - The repo's **open** PRs, anyone's, the one changed last first *(Sean, mockup)*.
-- A line: the state, the number, the title, who opened it, when it last changed.
+- **A PR as GitHub lists it** *(Sean, 2026-12-16, after the titles had no room in a narrow tab: "the github's shape",
+  with GitHub's own list of PRs; "looks good" to the mockup; built on works3, merged locally into main in `d873650e`
+  and included in 1.1.46)*: the state's dot, then the title, in bold; under it a grey line with the number, who opened
+  it, when it last changed and the state, `#45 · you · updated 3 hours ago · changes requested`. It is the same at
+  every width (calls 57 to 60). Until then a line was the state, the number, the title, who and when, in columns
+  *(Sean, mockup)*; a narrow tab squeezed the title to nothing and pushed who and when off its right edge.
 - **The state is in the words the PRs panel uses** *(Sean, mockup)*, from the same table of rules, in the same
   colours. One word differs: the panel's `merge` is a link there and reads `can merge` here, where nothing on a line
   is a link.
@@ -395,7 +406,11 @@ a comment, Revert.
   so with the Agents part not running there is no such link.
 - **Open on GitHub ↗**, for everything left out. On this page it opens the PR.
 
-Links inside the description and the comments open in the browser.
+Links inside the description and the comments open in the browser. Since 2026-12-17 a plain click on a link to a ticket
+or a Confluence page of the Jira part's site opens it in the Jira part instead, the browser getting it when the Jira
+part can't, and a ticket key of a project the Jira part knows is a link to the ticket, in the title, the description
+and the comments, and in a commit's title and message, whose `<pre>` is given to the key pass as its own root
+([note 130](130-links-to-jira-open-in-jira.md); built on links-to-jira).
 
 **The rest is the builder's call:**
 
@@ -424,12 +439,17 @@ and never markup the page trusts:
 - GitHub's rendered description and comments go through a list of allowed tags and attributes before any of it
   becomes part of the page; nothing from GitHub is put into the page as raw HTML. The Repos part does this, since
   the page is its own *(builder's call)*. The PRs part hands the text over as data and promises nothing about it.
-- The page's content policy allows no inline script and no script from anywhere but the page's own file.
+- The page's content policy runs only the scripts with the page's nonce: the page's own files and, since 2026-12-17,
+  the Jira link rules (`src/jiraLinks.js`), written in as source ([note 130](130-links-to-jira-open-in-jira.md)). No
+  other inline script runs, and no script from anywhere else.
 - A link keeps its address only when it is an `https:` address, and VS Code opens it, as it does any link clicked in
   a webview, and in a trusted workspace without asking. The page used to send a click on one to the host too,
   which opened it with `openExternal`: so it opened twice, and for a domain VS Code doesn't trust it asked first
-  (2026-12-05, after the same in a Teams tab). The host now opens no link the page names. Built on works4, merged
-  locally into main in 591114f (2026-12-05) and included in 1.1.38.
+  (2026-12-05, after the same in a Teams tab). The host now opens no link the page names, but one to the Jira part's
+  site. Built on works4, merged locally into main in 591114f (2026-12-05) and included in 1.1.38. Since 2026-12-17 the
+  page takes a plain click on a link to a ticket or a page of that site, stops it at the document, so VS Code doesn't
+  open it too, and sends it to the host, which takes only an `https:` address, asks the Jira part for its site again,
+  and opens the link there, or in the browser when the Jira part can't ([note 130](130-links-to-jira-open-in-jira.md)).
 - The page tells the host what was clicked and never which PR to act on. The host acts on the PR it last drew in
   that tab, and only while it is drawn: the reason link and **Open its chat** are for that one, and a click while
   "reading…" shows does nothing *(builder's call)*. What a tab that comes back after a reload may take from its page
@@ -1033,6 +1053,18 @@ list](#list).
 56. **Only the list** gets it: Commits, Permissions and Search say "reading…" as before, and a PR's page is read each
     time it opens.
 
+Calls 57 to 60 were made on 2026-12-16 for GitHub's shape of a PR, in [The PR list](#list).
+
+57. **The same shape at every width,** as GitHub has it, not only in a narrow tab: one shape, nothing that changes
+    with the width. The cost is two lines per PR in a wide tab, where there was one.
+58. **"you · updated 3 hours ago", not GitHub's "opened 3 hours ago" nor "you updated 3 hours ago".** The tab has who
+    opened a PR and when it last changed, by anyone, not when it was opened, so the time stands apart from the name.
+    The mockup Sean approved read "bcarter updated 3 days ago"; the dot between was put in after, while building.
+59. **The dot stays at the left,** where GitHub has its PR icon, so the states still run down the left edge. A title
+    or a grey line too long for the tab wraps rather than being cut, so nothing runs off the right edge. Titles are in
+    bold and thin lines part the PRs, as on GitHub; there are no comment counts, which the tab does not read.
+60. **Commits take GitHub's shape too** (note [109](109-repo-branch-and-commits.md), "Commits").
+
 <a id="builder"></a>
 
 ## Left to the builder
@@ -1137,6 +1169,15 @@ built. The plan of each stage names its tests; this is what they have to cover.
     the settling ends; a settling that finds no branch; Commits and a PR's page say "reading…", never the list; and
     the part keeping its lists in its storage folder. The four checks that a mutation check of the merged change
     found missing were added on 2026-12-15 on works3, merged locally into main in `a2453637` and included in 1.1.44.
+  - **GitHub's shape** (2026-12-16, `test/repoPage.test.js`). A PR: the dot, the title, then the grey line in that
+    order, with "you" for the tab's account; no "updated" without a time, no " · " without state words, "on" before
+    a date, and the state's words escaped. A commit: its message's first line, then who and when, then the short
+    hash; no "committed" without a time, "on" before a date. The grey line is grey. The look was checked in a headless
+    browser, narrow and wide, with the page's own code and stylesheet. Nothing lays the page out in the tests, so they
+    read the rules in `media/repo.css` that give it: the text column may be narrower than its longest word, the title
+    and the grey line wrap and no rule keeps either to one line, the title is bold, the grey line is under the title
+    and a commit's title across its line, and a thin line parts two lines. A mutation check of the merged change
+    found these untested; they were added on main on 2026-12-16, after the merge.
 - **Stage 2.** The section for a folder of the window, for a checkout inside one, for a checkout outside it, and
   with search not installed; the switch writes the right folder's own setting; **Build again** runs the index for
   that folder alone.

@@ -38,8 +38,13 @@
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   }
-  const renderOpts = () => ({ meId: meId(), onOpenJira: openConfluence, openLabel: OPEN });
-  const bodyOf = (adf) => (adf ? E.renderAdf(adf, renderOpts()) : el('p', 'none', "This page's body can't be shown in jay"));
+  // What a link to the Jira site, or a ticket's key, does in the text drawn here (note 130): the host's rules ride on the render
+  const rules = () => (data && data.linkRules) || self.jiraLinks.NO_RULES;
+  const openKey = (key) => post({ type: 'open', key });
+  /** Read-only text: cards are links, and the keys of known projects in it are links. An editor's DOM is never given this. */
+  const drawAdf = (adf) => self.jiraLinks.linkTicketKeys(
+    E.renderAdf(adf, { meId: meId(), onOpenJira: openConfluence, openLabel: OPEN, linkRules: data && data.linkRules }), rules().projects, document, openKey);
+  const bodyOf = (adf) => (adf ? drawAdf(adf) : el('p', 'none', "This page's body can't be shown in jay"));
 
   /** Shows text (and an optional action button) in a .status-msg element. */
   function say(box, text, action) {
@@ -265,7 +270,7 @@
     else {
       if (mine && canComment()) head.appendChild(button('edit', 'Edit', () => startEdit(c)));
       const b = el('div', 'comment-body');
-      b.appendChild(c.adf ? E.renderAdf(c.adf, renderOpts()) : el('p', 'none', '(empty)'));
+      b.appendChild(c.adf ? drawAdf(c.adf) :el('p', 'none', '(empty)'));
       item.appendChild(b);
     }
     if (!reply && canComment()) {
@@ -284,7 +289,7 @@
       if (!now) continue;
       hh.base = now.version; hh.loaded = now.adf;
       clear(hh.theirs);
-      hh.theirs.append(el('summary', '', 'Confluence now has:'), now.adf ? E.renderAdf(now.adf, renderOpts()) : el('p', 'none', '(empty)'));
+      hh.theirs.append(el('summary', '', 'Confluence now has:'), now.adf ? drawAdf(now.adf) :el('p', 'none', '(empty)'));
       hh.theirs.hidden = false; hh.theirs.open = true;
       say(hh.msg, "Reloaded. Your draft is kept; Confluence's current version is shown with it. Save to apply your draft.");
     }
@@ -385,18 +390,13 @@
 
   // A link in rendered Confluence text (https, http or mailto only: adfPm's safeHref) is VS Code's to open: it opens any
   // link clicked in a webview, on the window, whether or not the page prevents the default, and in a trusted workspace
-  // without asking. The host opening it too, with openExternal, opened it twice and asked first (2026-12-05). A page on
-  // this site, which the render names (pageLinks), opens in jay instead, and a click on a link in an editor only places
-  // the cursor: both go no further than the document, where VS Code would see them.
+  // without asking. The host opening it too, with openExternal, opened it twice and asked first (2026-12-05). A ticket or
+  // page of the Jira site opens in the Jira part instead (takeJiraClicks, note 130), and a click on a link in an editor
+  // only places the cursor: both go no further than the document, where VS Code would see them.
+  self.jiraLinks.takeJiraClicks(document, rules, (m) => post(m.type === 'openTicket' ? { type: 'open', key: m.key } : { type: 'openPage', url: m.url }));
   document.addEventListener('click', (e) => {
     const a = e.target && e.target.closest && e.target.closest('a[href]');
-    if (!a) return;
-    const href = a.getAttribute('href');
-    const editing = !!a.closest('.ProseMirror[contenteditable="true"]');
-    const inJay = !editing && !!data && Array.isArray(data.pageLinks) && data.pageLinks.includes(href);
-    if (!editing && !inJay) return;
-    e.preventDefault(); e.stopPropagation();
-    if (inJay) post({ type: 'openPage', url: href });
+    if (a && a.closest('.ProseMirror[contenteditable="true"]')) { e.preventDefault(); e.stopPropagation(); }
   });
 
   window.addEventListener('message', (e) => {

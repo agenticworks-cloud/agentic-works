@@ -403,7 +403,9 @@ shares. Built on works7 and included in 1.1.41.
 [docs/notes/123-secrets-in-copies.md](docs/notes/123-secrets-in-copies.md): Secrets in the copies: what the secret
 check's rules find is hidden in the copies agents read and in what the sidebars keep, a copy is deleted with the last
 tab showing its item, and an agent uses a hidden value by its handle, fetched with `aw-secret` in its own command once
-you allow that command. Built on works4, merged locally into main in `49d0731e` and included in 1.1.42.
+you allow that command. Built on works4, merged locally into main in `49d0731e` and included in 1.1.42; what a window
+holds in memory, bounded for a window left open, on held-values-bounded, merged locally into main in `816f720b` and
+included in 1.1.46.
 
 [docs/notes/124-secrets-in-mcp-answers.md](docs/notes/124-secrets-in-mcp-answers.md): Secrets in an MCP server's
 answers: `aw-mcp-filter`, a small MCP server of Agentic Works' that stands in front of a server under its name, hides
@@ -416,3 +418,18 @@ MCP answer: with the secret check on, an MCP tool's output is hidden as `aw-mcp-
 each value held by a window with a handle, and the turn goes on, so an answer the filter hid comes out of the check
 unchanged and the check's proof that a filter is in front is taken out. Built on works4, merged locally into main in
 `5cf65adc` and included in 1.1.45.
+
+[docs/notes/127-key-from-a-chat-step-by-step.md](docs/notes/127-key-from-a-chat-step-by-step.md): Using a key sent in
+a chat, step by step: what happens when an agent is asked to use a colleague's AWS keys from a Teams chat and configure
+a cluster, from the chat it reads, through the keys hidden with handles in the copy or the MCP answer, to `aw-secret`'s
+ask and what is looked for after; in a tab, a terminal, with the check off, in Codex, and on Windows. Two UML sequence
+diagrams draw the whole path, a warm-up and one at a glance, and nine numbered ones its flows, each step said after its
+diagram. Written on works4, merged locally into main in `ff7c4b6e` and included in 1.1.46; the two diagrams of the
+whole path on flows-at-a-glance, merged locally into main in `fc5018be` and included in 1.1.46.
+
+[docs/notes/130-links-to-jira-open-in-jira.md](docs/notes/130-links-to-jira-open-in-jira.md): A link to Jira opens in
+the Jira part, wherever it's clicked: in a Claude or Codex answer, a Teams chat, an email, a Jira ticket or Confluence
+page, a pull request or a commit, a plain click on a link to a ticket or a Confluence page of the Jira part's site opens
+it in the Jira part, and the browser gets it only when the Jira part can't. Ticket keys of the projects it knows,
+written as plain text, are links too, and so are Jira's smart links in the Jira part's own tabs. Built on links-to-jira,
+merged locally into main in `94d6b754` and included in 1.1.46.

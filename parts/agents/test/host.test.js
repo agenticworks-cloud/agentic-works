@@ -7613,46 +7613,164 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
   }
 
-  // jay's Jira projects (note 108): asked for at activation and as a page comes into view, told to every page, and the
-  // only projects whose ticket keys the page may ask jay to open
+  // the Jira part's link rules (note 130): asked for at activation and as a page comes into view, told to every page only
+  // when they change, and what a page sends is opened through the Jira part, or the browser, after asking again
   {
-    const m = install(undefined, { config: { newTabs: 'editor' }, commandAnswers: { 'jay.projectKeys': () => ['PLAT', 'DEMO', 'PLAT', 'bad key', 7] } }); await flush();
+    const SITE = 'https://example.atlassian.net';
+    const answers = { 'jay.linkRules': () => ({ site: SITE, pages: true, projects: ['PLAT', 'DEMO', 'PLAT', 'bad key', 7] }), 'jay.openTicket': () => true, 'jay.openPage': () => true };
+    const m = install(undefined, { config: { newTabs: 'editor' }, commandAnswers: answers }); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
-    const told = (got) => got.filter((x) => x.type === 'ticketProjects').map((x) => x.projects);
-    assert.deepStrictEqual(told(v.got), [['DEMO', 'PLAT']], 'a page that becomes ready is told the projects jay knows, once each, in order');
-    const opened = () => m.ui.executedWith.filter(([id]) => id === 'jay.openTicket').map(([, k]) => k);
+    const told = (got) => got.filter((x) => x.type === 'linkRules').map((x) => x.rules);
+    const RULES = { site: SITE, pages: true, projects: ['DEMO', 'PLAT'] };
+    assert.deepStrictEqual(told(v.got), [RULES], 'a page that becomes ready is told the rules, checked, once');
+    const asked = () => m.ui.executedWith.filter(([id]) => id === 'jay.linkRules').length;
+    const ticket = () => m.ui.executedWith.filter(([id]) => id === 'jay.openTicket').map(([, k]) => k);
+    const page = () => m.ui.executedWith.filter(([id]) => id === 'jay.openPage').map(([, u]) => u);
+    // a key (a mention in what is said): only a known project's, after asking again
+    const before = asked();
     v.fire({ type: 'openTicket', key: 'DEMO-16542' }); await flush();
-    assert.deepStrictEqual(opened(), ['DEMO-16542'], 'a key of a known project opens through jay');
+    assert.deepStrictEqual([ticket(), asked() > before, m.ui.external], [['DEMO-16542'], true, []], 'a key of a known project opens through the Jira part, after asking again');
     for (const key of ['SEC-044', 'UTF-8', 'demo-1', 'DEMO-12 ', 'DEMO-', 'PLAT-1; rm', 42, undefined, null]) v.fire({ type: 'openTicket', key });
     await flush();
-    assert.deepStrictEqual(opened(), ['DEMO-16542'], 'an unknown project or anything not a key is not passed on');
-    m.ui.commandAnswers['jay.openTicket'] = () => { throw new Error('jay could not open it'); };
+    assert.deepStrictEqual([ticket(), m.ui.external], [['DEMO-16542'], []], 'an unknown project or anything not a key is not passed on, and not opened in the browser');
+    // a link: through the Jira part whatever its project, the browser when it cannot
+    const T = SITE + '/browse/SEC-9';
+    v.fire({ type: 'openTicket', key: 'SEC-9', url: T }); await flush();
+    assert.deepStrictEqual([ticket().pop(), m.ui.external], ['SEC-9', []], 'a link to a ticket of the site opens through the Jira part, whatever its project');
+    answers['jay.openTicket'] = () => false;
+    v.fire({ type: 'openTicket', key: 'SEC-9', url: T }); await flush();
+    assert.deepStrictEqual(m.ui.external, [T], 'false from the Jira part: the browser, with the address as written');
+    answers['jay.openTicket'] = () => { throw new Error('jay could not open it'); };
+    v.fire({ type: 'openTicket', key: 'SEC-9', url: T }); await flush();
+    assert.deepStrictEqual(m.ui.external, [T, T], 'a failure in the Jira part: the browser');
     v.fire({ type: 'openTicket', key: 'PLAT-3' }); await flush();
-    assert.deepStrictEqual(opened(), ['DEMO-16542', 'PLAT-3'], 'asked; a failure in jay is ignored');
-    // an editor tab is told too, and coming into view asks jay again; a list that has not changed is not sent again
+    assert.deepStrictEqual([m.ui.external.length, ticket().pop()], [2, 'PLAT-3'], 'a key that fails is ignored: no browser');
+    answers['jay.openTicket'] = () => true;
+    // ruling 5: a url that is not a string starting with https:// is ignored
+    const seen = m.ui.executedWith.length;
+    for (const url of ['http://example.atlassian.net/browse/DEMO-1', 'javascript:alert(1)', 'ftp://example.com/x', 42, {}, ['https://x.example.com']]) { v.fire({ type: 'openTicket', key: 'DEMO-1', url }); v.fire({ type: 'openPage', url }); }
+    v.fire({ type: 'openPage' }); v.fire({ type: 'openPage', url: null });
+    await flush();
+    assert.deepStrictEqual([m.ui.executedWith.length, m.ui.external.length], [seen, 2], 'anything but an https:// address is ignored: nothing asked, nothing opened');
+    // a page of the site
+    const URL1 = SITE + '/wiki/spaces/DEMO/pages/1001/Demo+plan';
+    v.fire({ type: 'openPage', url: URL1 }); await flush();
+    assert.deepStrictEqual([page(), m.ui.external.length], [[URL1], 2], 'a page of the site opens through the Jira part');
+    v.fire({ type: 'openPage', url: 'HTTPS://example.atlassian.net/wiki/spaces/DEMO' }); await flush();
+    assert.strictEqual(page().length, 2, 'https in any case is an https address');
+    for (const url of ['https://other.example.com/wiki/spaces/DEMO', 'https://example.atlassian.net.evil.example/wiki/x', 'https://example.atlassian.net@evil.example/wiki/x']) v.fire({ type: 'openPage', url });
+    await flush();
+    assert.deepStrictEqual([page().length, m.ui.external.slice(2)], [2, ['https://other.example.com/wiki/spaces/DEMO', 'https://example.atlassian.net.evil.example/wiki/x', 'https://example.atlassian.net@evil.example/wiki/x']], 'an address that is not the site\'s opens in the browser, as written');
+    answers['jay.openPage'] = () => false;
+    v.fire({ type: 'openPage', url: URL1 }); await flush();
+    assert.strictEqual(m.ui.external.pop(), URL1, 'false from the Jira part: the browser');
+    answers['jay.openPage'] = () => true;
+    // an editor tab is told too, and coming into view asks again; rules that have not changed are not sent again
     await m.commands['perch.newClaude']();
     const p1 = m.ui.panels[0]; p1.fire({ type: 'ready' }); await flush();
-    assert.deepStrictEqual(told(p1.got), [['DEMO', 'PLAT']], 'an editor tab is told when it is ready');
-    m.ui.commandAnswers['jay.projectKeys'] = () => ['PLAT'];
+    assert.deepStrictEqual(told(p1.got), [RULES], 'an editor tab is told when it is ready');
+    const n1 = asked();
+    v.reveal(); await flush();
+    assert.deepStrictEqual([asked() > n1, told(v.got).length, told(p1.got).length], [true, 1, 1], 'the same rules are not sent again');
+    answers['jay.linkRules'] = () => ({ site: SITE, pages: false, projects: ['PLAT'] });
     p1.show(false); p1.show(true, true); await flush();
-    assert.deepStrictEqual([told(p1.got).pop(), told(v.got).pop()], [['PLAT'], ['PLAT']], 'a tab coming into view asks again; every page is told the change');
-    v.reveal(); await flush();
-    assert.strictEqual(told(v.got).length, 2, 'the same list is not sent again');
+    const CHANGED = { site: SITE, pages: false, projects: ['PLAT'] };
+    assert.deepStrictEqual([told(p1.got).pop(), told(v.got).pop()], [CHANGED, CHANGED], 'a tab coming into view asks again; every page is told the change');
+    const ext = m.ui.external.length;
     v.fire({ type: 'openTicket', key: 'DEMO-1' }); await flush();
-    assert.deepStrictEqual(opened().slice(2), [], 'a project jay no longer knows is not opened');
-    // jay uninstalled: the command is not found, which is no projects
-    m.ui.commandAnswers['jay.projectKeys'] = () => { throw new Error("command 'jay.projectKeys' not found"); };
+    assert.deepStrictEqual([ticket().filter((k) => k === 'DEMO-1'), m.ui.external.length], [[], ext], 'a project the Jira part no longer knows is not opened');
+    v.fire({ type: 'openPage', url: URL1 }); await flush();
+    assert.deepStrictEqual([page().length, m.ui.external.pop()], [3, URL1], 'pages no longer shown by the Jira part: the browser');
+    // the Jira part uninstalled: the command is not found, which is no rules
+    answers['jay.linkRules'] = () => { throw new Error("command 'jay.linkRules' not found"); };
     v.reveal(); await flush();
-    assert.deepStrictEqual([told(v.got).pop(), told(p1.got).pop()], [[], []], 'no jay: no projects');
+    assert.deepStrictEqual([told(v.got).pop(), told(p1.got).pop()], [{ site: null, pages: false, projects: [] }, { site: null, pages: false, projects: [] }], 'no Jira part: no rules');
     v.fire({ type: 'openTicket', key: 'PLAT-3' }); await flush();
-    assert.deepStrictEqual(opened().slice(2), [], 'and nothing opens');
+    assert.strictEqual(ticket().filter((k) => k === 'PLAT-3').length, 1, 'and no key opens');
+    v.fire({ type: 'openTicket', key: 'PLAT-3', url: SITE + '/browse/PLAT-3' }); await flush();
+    assert.strictEqual(m.ui.external.pop(), SITE + '/browse/PLAT-3', 'a link opens in the browser');
     m.perch.dispose();
-    // jay not installed at activation: a page is told nothing, and nothing fails
-    const n = install(undefined, { commandAnswers: { 'jay.projectKeys': () => Promise.reject(new Error("command 'jay.projectKeys' not found")) } }); await flush();
+    // no Jira part at activation: a page is told no rules, and nothing fails
+    const n = install(undefined, { commandAnswers: { 'jay.linkRules': () => Promise.reject(new Error("command 'jay.linkRules' not found")) } }); await flush();
     const nv = fakeView(); n.registered['perch.main'].resolveWebviewView(nv.view); nv.fire({ type: 'ready' }); await flush();
-    assert.deepStrictEqual(told(nv.got), [], 'without jay a page is told nothing');
-    assert.deepStrictEqual(n.ui.executedWith.map(([id]) => id).filter((id) => id.startsWith('jay.')), ['jay.projectKeys'], 'jay was asked at activation');
+    assert.deepStrictEqual(told(nv.got), [{ site: null, pages: false, projects: [] }], 'without the Jira part a page is told there are no rules');
+    assert.strictEqual(n.ui.executedWith.filter(([id]) => id === 'jay.linkRules').length >= 1, true, 'the Jira part was asked at activation');
+    assert.deepStrictEqual(n.ui.executedWith.map(([id]) => id).filter((id) => id.startsWith('jay.') && id !== 'jay.linkRules'), [], 'and nothing else');
     n.perch.dispose();
+  }
+  // ruling 7 (note 130): when the Jira part can't open a link, the browser is given the address itself, a string, which
+  // VS Code opens as it is. Given a Uri, VS Code decodes its query and encodes it again, and the "?" of the address inside
+  // a Safe Links wrapper comes out "%253F" (note 117)
+  {
+    const SITE = 'https://example.atlassian.net', INNER = SITE + '/wiki/pages/viewpage.action?pageId=123';
+    const SAFE = 'https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.atlassian.net%2Fwiki%2Fpages%2Fviewpage.action%3FpageId%3D123&data=05%7C01%7C';
+    const m = install(undefined, { commandAnswers: { 'jay.linkRules': () => ({ site: SITE, pages: true, projects: [] }), 'jay.openPage': () => false } }); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const given = [], open = m.vscode.env.openExternal;
+    m.vscode.env.openExternal = (u) => { given.push(u); return open(u); };
+    v.fire({ type: 'openPage', url: SAFE }); await flush();
+    m.vscode.env.openExternal = open;
+    assert.deepStrictEqual(m.ui.executedWith.filter(([id]) => id === 'jay.openPage'), [['jay.openPage', INNER]], 'the Jira part is asked by the address inside');
+    assert.deepStrictEqual([given, m.ui.external], [[SAFE], [SAFE]], 'it answers false: the browser is given the Safe Links address, the same string');
+    m.perch.dispose();
+  }
+  // ruling 8 (note 130): the parts start together, and the Jira part has a site only once it has signed in, pages only
+  // once Confluence's check has passed; so the host asks again 2, 5, 15 and 45 seconds after its start, each change is
+  // told to every page, and the window going clears the asks still to come
+  {
+    const { ASK_SOON_MS } = require('../src/jiraLinks');
+    const SITE = 'https://example.atlassian.net';
+    let rules = null;   // the Jira part still signing in
+    const soon = [], realSet = global.setTimeout;
+    global.setTimeout = (fn, ms, ...a) => { if (!ASK_SOON_MS.includes(ms)) return realSet(fn, ms, ...a); const t = { ms, fn, unref() {} }; soon.push(t); return t; };
+    let m;
+    try { m = install(undefined, { commandAnswers: { 'jay.linkRules': () => rules } }); } finally { global.setTimeout = realSet; }
+    await flush();
+    assert.deepStrictEqual(soon.map((t) => t.ms), [2000, 5000, 15000, 45000], 'asked again 2, 5, 15 and 45 seconds after the start');
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const told = () => v.got.filter((x) => x.type === 'linkRules').map((x) => x.rules);
+    const asked = () => m.ui.executedWith.filter(([id]) => id === 'jay.linkRules').length;
+    const NONE = { site: null, pages: false, projects: [] };
+    const SIGNED_IN = { site: SITE, pages: false, projects: ['PLAT'] }, PAGES = { site: SITE, pages: true, projects: ['PLAT'] };
+    assert.deepStrictEqual(told(), [NONE], 'at the start, no site yet');
+    const answers = [null, SIGNED_IN, PAGES, PAGES];   // what the Jira part says at 2, 5, 15 and 45 s
+    for (const [i, t] of soon.entries()) {
+      rules = answers[i]; const n = asked();
+      t.fn(); await flush();
+      assert.strictEqual(asked(), n + 1, t.ms + ' ms: the Jira part is asked');
+    }
+    assert.deepStrictEqual(told(), [NONE, SIGNED_IN, PAGES], 'each change told to the page, once');
+    const cleared = [], realClear = global.clearTimeout;
+    global.clearTimeout = (t) => { cleared.push(t); return realClear(t); };
+    try { m.perch.dispose(); } finally { global.clearTimeout = realClear; }
+    assert.deepStrictEqual(soon.filter((t) => cleared.includes(t)).map((t) => t.ms), [2000, 5000, 15000, 45000], 'the window going clears them');
+  }
+  // and every 5 minutes after that (ASK_EVERY_MS), for a sign-in or a project that comes later; the window going clears it
+  {
+    const { ASK_SOON_MS, ASK_EVERY_MS } = require('../src/jiraLinks');
+    const SITE = 'https://example.atlassian.net';
+    let rules = { site: SITE, pages: false, projects: ['PLAT'] };
+    const every = [], realSet = global.setTimeout, realSetI = global.setInterval;
+    global.setTimeout = (fn, ms, ...a) => (ASK_SOON_MS.includes(ms) ? { ms, fn, unref() {} } : realSet(fn, ms, ...a));
+    global.setInterval = (fn, ms, ...a) => { if (ms !== ASK_EVERY_MS) return realSetI(fn, ms, ...a); const t = { ms, fn, unref() {} }; every.push(t); return t; };
+    let m;
+    // the meter polls every 7 minutes here, so the one 5-minute timer is the rules'
+    try { m = install(undefined, { config: { 'meter.pollMinutes': 7 }, commandAnswers: { 'jay.linkRules': () => rules } }); } finally { global.setTimeout = realSet; global.setInterval = realSetI; }
+    await flush();
+    assert.strictEqual(every.length, 1, 'one ask every 5 minutes');
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const told = () => v.got.filter((x) => x.type === 'linkRules').map((x) => x.rules);
+    const asked = () => m.ui.executedWith.filter(([id]) => id === 'jay.linkRules').length;
+    const LATER = { site: SITE, pages: false, projects: ['DEMO', 'PLAT'] };   // a project the Jira part has learnt since
+    rules = LATER;
+    const n = asked();
+    every[0].fn(); await flush();
+    assert.strictEqual(asked(), n + 1, '5 minutes on: the Jira part is asked again');
+    assert.deepStrictEqual(told().at(-1), LATER, 'and the change is told to the page');
+    const cleared = [], realClearI = global.clearInterval;
+    global.clearInterval = (t) => { cleared.push(t); return realClearI(t); };
+    try { m.perch.dispose(); } finally { global.clearInterval = realClearI; }
+    assert.ok(cleared.includes(every[0]), 'the window going clears it');
   }
 
   // a setting cannot be both a value and the parent of another: VS Code's settings tree drops the child ("Ignoring
@@ -7954,62 +8072,6 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       'The secret check skips an expression in agents.secretCheck.ignore that is not valid: "(a".',
       'The secret check skips an expression in agents.secretCheck.commands that is not valid: "(b".'], 'one sentence for each setting');
     m.perch.dispose();
-  }
-
-  // jay's Confluence site (note 108): asked for with the projects, told to every page when it changes, and the only site
-  // whose /wiki/ links the page may ask jay to open; a link jay cannot open goes to the browser
-  {
-    const answers = { 'jay.siteUrl': () => 'https://example.atlassian.net', 'jay.openPage': () => true };
-    const m = install(undefined, { config: { newTabs: 'editor' }, commandAnswers: answers }); await flush();
-    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
-    const told = (got) => got.filter((x) => x.type === 'confluenceSite').map((x) => x.url);
-    assert.deepStrictEqual(told(v.got), ['https://example.atlassian.net'], 'a page that becomes ready is told the site, once');
-    const URL1 = 'https://example.atlassian.net/wiki/spaces/DEMO/pages/1001/Demo+plan';
-    const opened = () => m.ui.executedWith.filter(([id]) => id === 'jay.openPage').map(([, u]) => u);
-    v.fire({ type: 'openPage', url: URL1 }); await flush();
-    assert.deepStrictEqual([opened(), m.ui.external.length], [[URL1], 0], 'a page of the site opens through jay, not the browser');
-    for (const url of ['https://example.atlassian.net/browse/DEMO-1', 'https://other.example.com/wiki/spaces/DEMO', 'https://example.atlassian.net.evil.example/wiki/x', 'https://example.atlassian.net@evil.example/wiki/x', 'http://example.atlassian.net/wiki/x', 'javascript:alert(1)', 'https://example.atlassian.net/wikis/x', 42, undefined, null]) v.fire({ type: 'openPage', url });
-    await flush();
-    assert.deepStrictEqual([opened(), m.ui.external.length], [[URL1], 0], 'another site, another path, another scheme, or not a URL: neither jay nor the browser');
-    // jay could not open it: the browser does
-    answers['jay.openPage'] = () => false;
-    v.fire({ type: 'openPage', url: URL1 }); await flush();
-    assert.deepStrictEqual(m.ui.external, [URL1], 'false from jay: the browser');
-    answers['jay.openPage'] = () => { throw new Error('jay broke'); };
-    v.fire({ type: 'openPage', url: URL1 }); await flush();
-    assert.strictEqual(m.ui.external.length, 2, 'an error from jay: the browser');
-    answers['jay.openPage'] = () => Promise.reject(new Error('rejected'));
-    v.fire({ type: 'openPage', url: URL1 }); await flush();
-    assert.strictEqual(m.ui.external.length, 3, 'a rejection from jay: the browser');
-    delete answers['jay.openPage'];
-    v.fire({ type: 'openPage', url: URL1 }); await flush();
-    assert.strictEqual(m.ui.external.length, 4, 'command not found: the browser');
-    // a changed site is told to every page, the same one is not told again, and the old site no longer opens
-    await m.commands['perch.newClaude']();
-    const p1 = m.ui.panels[0]; p1.fire({ type: 'ready' }); await flush();
-    assert.deepStrictEqual(told(p1.got), ['https://example.atlassian.net'], 'an editor tab is told when it is ready');
-    answers['jay.siteUrl'] = () => 'https://example.atlassian.net/';
-    v.reveal(); await flush();
-    assert.strictEqual(told(v.got).length, 1, 'the same site (a trailing slash aside) is not sent again');
-    answers['jay.siteUrl'] = () => 'https://demo.example.com';
-    p1.show(false); p1.show(true, true); await flush();
-    assert.deepStrictEqual([told(p1.got).pop(), told(v.got).pop()], ['https://demo.example.com', 'https://demo.example.com'], 'a tab coming into view asks again; every page is told');
-    v.fire({ type: 'openPage', url: URL1 }); await flush();
-    assert.strictEqual(m.ui.external.length, 4, 'the old site is not the site any more: nothing opens');
-    // jay signed out, or gone
-    answers['jay.siteUrl'] = () => null;
-    v.reveal(); await flush();
-    assert.deepStrictEqual([told(v.got).pop(), told(p1.got).pop()], [null, null], 'signed out: no site');
-    v.fire({ type: 'openPage', url: 'https://demo.example.com/wiki/x' }); await flush();
-    assert.strictEqual(m.ui.external.length, 4, 'and nothing opens');
-    answers['jay.siteUrl'] = () => 'ftp://nonsense';
-    v.reveal(); await flush();
-    assert.strictEqual(told(v.got).length, 3, 'a site that is not https is no site');
-    m.perch.dispose();
-    const n = install(undefined, {}); await flush();
-    const nv = fakeView(); n.registered['perch.main'].resolveWebviewView(nv.view); nv.fire({ type: 'ready' }); await flush();
-    assert.deepStrictEqual(told(nv.got), [], 'without jay a page is told nothing');
-    n.perch.dispose();
   }
 
   // ---- each Claude tab's workflow phase (note 203): from main-thread Skill calls whose result is ok, from the user's slash

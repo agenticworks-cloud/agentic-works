@@ -241,17 +241,25 @@ The code as it was before this build:
  ──────────────────────────────────────────────────────────────────────────────────────────
  PRs · Commits
  on develop ▾
- 4e2f9a1   Cache the token per account (#47)                           lee · 2 hours ago
- 9f8e7d6   Read the gears once (#44)                                   mina · yesterday
- 5c4b3a2   Bump the cache size                                         you · 3 days ago
- 0d1e2f3   Merge branch 'main' into develop                            lee · last week
+ Cache the token per account (#47)
+ lee committed 2 hours ago                                                          4e2f9a1
+ Read the gears once (#44)
+ mina committed yesterday                                                           9f8e7d6
+ Bump the cache size
+ you committed 3 days ago                                                           5c4b3a2
+ Merge branch 'main' into develop
+ lee committed last week                                                            0d1e2f3
  More commits on GitHub ↗
 ```
 
 - **For looking** *(Sean: "nothing much, i just want to be able to look at commits")*.
-- **The branch's commits as GitHub has them,** newest first *(Sean, "looks good")*. A line: the short hash, the
-  first line of the message, who, when; at most 30, as the PR list, with a last line that opens the branch's
-  commits on GitHub *(Sean, "looks good")*.
+- **The branch's commits as GitHub has them,** newest first *(Sean, "looks good")*: at most 30, as the PR list, with
+  a last line that opens the branch's commits on GitHub *(Sean, "looks good")*.
+- **A commit as GitHub lists it** *(Sean, 2026-12-16: "the github's shape", with GitHub's own list of PRs; "looks
+  good" to the mockup; built on works3, merged locally into main in `d873650e` and included in 1.1.46)*: the first line
+  of the message, in bold; under it a grey line with who and when, `lee committed 2 hours ago`, and the short hash at
+  its right. It is the same at every width, as a PR is in the PR list (note [106](106-repo-panel.md), calls 57 to 60).
+  Until then a line was the short hash, the message, who and when, in columns *(Sean, "looks good")*.
 - **A click anywhere on a line opens the commit's page** *(Sean: "click on a commit to go in the the commit page
   just like PR")*. To the keyboard a line is a button, as in the PR list.
 - **Who:** the author's GitHub login when GitHub knows it, else the name in the commit; "you" for the account the

@@ -8,6 +8,11 @@
   const ALLOWED = new Set(['p', 'br', 'b', 'i', 'u', 's', 'strong', 'em', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'a', 'span', 'div', 'at']);
   const DROP = new Set(['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript', 'svg', 'math']);
 
+  // the Jira part's link rules, from the host (note 130)
+  let linkRules = { site: null, pages: false, projects: [] };
+  const ticketed = (node) => jiraLinks.linkTicketKeys(node, linkRules.projects, d, (key) => vscode.postMessage({ type: 'openTicket', key }));
+  jiraLinks.takeJiraClicks(d, () => linkRules, (x) => vscode.postMessage(x));
+
   let info = null, more = false, loadingOlder = false;
   const byId = new Map();
 
@@ -109,7 +114,10 @@
     b.append(sanitize(m.html, m.images || []));
     // Its links, https only (sanitize), are VS Code's to open: it opens a link clicked in a webview, the page's
     // preventDefault or not, without asking in a trusted workspace. Asked to as well, the host opened it a second time,
-    // with openExternal, which asks first for a domain VS Code doesn't trust (2026-12-05)
+    // with openExternal, which asks first for a domain VS Code doesn't trust (2026-12-05). The exception is a link to the
+    // Jira part's site: takeJiraClicks (above) takes a plain click on it for the Jira part and stops it at the document,
+    // so VS Code never sees it. And its projects' ticket keys in the text become links, which open there (note 130).
+    ticketed(b);
     const lines = (b.textContent.match(/\n/g) || []).length + b.querySelectorAll('br, p, li, div').length;
     if (lines > CLAMP_LINES || b.textContent.length > 600) b.classList.add('clamped');
     return b;
@@ -364,7 +372,11 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'init') {
+    if (m.type === 'linkRules') {
+      const r = m.rules && typeof m.rules === 'object' ? m.rules : {};
+      linkRules = { site: typeof r.site === 'string' ? r.site : null, pages: r.pages === true, projects: Array.isArray(r.projects) ? r.projects : [] };
+      list.querySelectorAll('.body').forEach(ticketed);
+    } else if (m.type === 'init') {
       info = m;
       showChat(m.chat === true); sayChat(''); chatLink.title = askTip(m.kind);
       title.textContent = m.title;

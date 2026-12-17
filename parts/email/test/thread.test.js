@@ -458,6 +458,16 @@ test('the page is set with a nonce policy that allows no remote content: a pictu
   assert.ok(!/https?:\/\/[^"']*"/.test(html.replace(/<script[^>]*>|<link[^>]*>/g, '')), 'no remote address in the page');
 });
 
+test('the page runs the Jira link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', () => {
+  const w = make();
+  w.threads.open('conv-1');
+  const html = w.panels()[0].webview.html;
+  const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
+  const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
+  assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
+  assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+});
+
 // ---- as it's written (note 117): an email's HTML, and its pictures
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const PNG_URI = 'data:image/png;base64,' + PNG.toString('base64');
@@ -2426,4 +2436,127 @@ test('photos: the view carries each person\'s face src, the cache dir is a resou
   assert.deepStrictEqual(carried(t2.messages[0]), written('<p>Hi</p>'));
   w.threads.dispose();
   assert.strictEqual(listeners.length, 0);
+});
+
+// ---- links to Jira (note 130): the Jira part's commands are faked in ui.commands
+const SITE = 'https://example.atlassian.net';
+const RULES = { site: SITE, pages: true, projects: ['PLAT'] };
+const WRAPPED_PAGE = 'https://nam12.safelinks.protection.outlook.com/?url=' + encodeURIComponent(SITE + '/wiki/spaces/OPS/pages/1') + '&data=05';
+/** The Jira part's commands, answering `rules`; the calls of each are in `calls`. */
+function jiraPart(rules, answers = {}) {
+  const calls = [];
+  const made = { 'jay.linkRules': () => rules, 'jay.openTicket': () => true, 'jay.openPage': () => true, ...answers };
+  const ids = Object.keys(made);
+  for (const id of ids) ui.commands[id] = async (...a) => { calls.push([id, ...a]); return made[id](...a); };
+  return {
+    calls, ran: (id) => calls.filter((c) => c[0] === id),
+    answer: (v) => { rules = v; }, off: () => { for (const id of ids) delete ui.commands[id]; },
+  };
+}
+/** Runs fn with the Jira part faked, and a tab of conv-1 read. */
+async function withJira(rules, answers, fn) {
+  const jira = jiraPart(rules, answers);
+  try {
+    const w = make();
+    w.threads.open('conv-1');
+    const panel = w.panels()[0];
+    await ready(panel);
+    await fn({ w, panel, jira });
+  } finally { jira.off(); }
+}
+
+test('a plain click on a Safe Links address around a page of the site opens the page in the Jira part, by the inner address', async () => {
+  await withJira(RULES, {}, async ({ panel, jira }) => {
+    panel.webview._receive({ type: 'openLink', url: WRAPPED_PAGE, plain: true });
+    await settle();
+    assert.deepStrictEqual(jira.ran('jay.openPage'), [['jay.openPage', SITE + '/wiki/spaces/OPS/pages/1']]);
+    assert.deepStrictEqual(ui.opened, []);
+  });
+});
+
+test('a Safe Links link to another site opens wrapped', async () => {
+  await withJira(RULES, {}, async ({ panel, jira }) => {
+    const safe = 'https://nam12.safelinks.protection.outlook.com/?url=' + encodeURIComponent('https://forms.example.com/a?b=1') + '&data=05';
+    panel.webview._receive({ type: 'openLink', url: safe, plain: true });
+    await settle();
+    assert.deepStrictEqual(ui.opened, [safe]);
+    assert.deepStrictEqual(jira.ran('jay.openPage').concat(jira.ran('jay.openTicket')), []);
+  });
+});
+
+test('a click that is not plain goes to the browser, and the Jira part is not asked', async () => {
+  await withJira(RULES, {}, async ({ panel, jira }) => {
+    panel.webview._receive({ type: 'openLink', url: WRAPPED_PAGE, plain: false });
+    panel.webview._receive({ type: 'openLink', url: SITE + '/browse/PLAT-1' });
+    await settle();
+    assert.deepStrictEqual(ui.opened, [WRAPPED_PAGE, SITE + '/browse/PLAT-1']);
+    assert.deepStrictEqual(jira.calls, []);
+  });
+});
+
+test('a page the Jira part will not open opens in the browser, wrapper and all', async () => {
+  await withJira(RULES, { 'jay.openPage': () => false }, async ({ panel, jira }) => {
+    panel.webview._receive({ type: 'openLink', url: WRAPPED_PAGE, plain: true });
+    await settle();
+    assert.strictEqual(jira.ran('jay.openPage').length, 1);
+    assert.deepStrictEqual(ui.opened, [WRAPPED_PAGE]);
+  });
+});
+
+test('an openLink that is not https opens nothing even when plain', async () => {
+  await withJira(RULES, {}, async ({ panel, jira }) => {
+    panel.webview._receive({ type: 'openLink', url: 'http://example.atlassian.net/browse/PLAT-1', plain: true });
+    await settle();
+    assert.deepStrictEqual(ui.opened, []);
+    assert.deepStrictEqual(jira.calls, []);
+  });
+});
+
+test("a key's click opens it in the Jira part, only for a project it lists", async () => {
+  await withJira(RULES, {}, async ({ panel, jira }) => {
+    panel.webview._receive({ type: 'openTicket', key: 'PLAT-12' });
+    panel.webview._receive({ type: 'openTicket', key: 'OTHER-1' });
+    await settle();
+    assert.deepStrictEqual(jira.ran('jay.openTicket'), [['jay.openTicket', 'PLAT-12']]);
+    assert.deepStrictEqual(ui.opened, []);
+  });
+});
+
+test('the rules are posted to the open tabs when they change, and to a tab when it is ready', async () => {
+  await withJira(RULES, {}, async ({ w, panel, jira }) => {
+    const rulesPosts = () => panel.webview.posted.filter((p) => p.type === 'linkRules');
+    assert.deepStrictEqual(rulesPosts(), [], 'none to tell yet');
+    await w.threads.refreshLinkRules();
+    assert.deepStrictEqual(rulesPosts(), [{ type: 'linkRules', rules: RULES }]);
+    await w.threads.refreshLinkRules();
+    assert.strictEqual(rulesPosts().length, 1, 'the same answer is not posted again');
+    jira.answer({ ...RULES, projects: ['PLAT', 'OPS'] });
+    await w.threads.refreshLinkRules();
+    assert.deepStrictEqual(rulesPosts().at(-1).rules.projects, ['OPS', 'PLAT']);
+    await ready(panel);
+    assert.strictEqual(rulesPosts().length, 3, 'a page that loads again is told');
+    assert.deepStrictEqual(rulesPosts().at(-1).rules.projects, ['OPS', 'PLAT']);
+  });
+});
+
+test('a tab that comes to the front asks the Jira part again', async () => {
+  await withJira(RULES, {}, async ({ panel, jira }) => {
+    panel._setView(true, false);
+    await settle();
+    const before = jira.ran('jay.linkRules').length;
+    panel._setView(true, true);
+    await settle();
+    assert.strictEqual(jira.ran('jay.linkRules').length, before + 1);
+    assert.ok(panel.webview.posted.some((p) => p.type === 'linkRules'));
+  });
+});
+
+test('a junk email is marked junk for the page, another is not', async () => {
+  const w = make();
+  w.mail.threads['conv-1'] = [msg('m1'), msg('m2', { folder: 'junk' })];
+  w.threads.open('conv-1');
+  await ready(w.panels()[0]);
+  const [a, b] = lastThread(w.panels()[0]).messages;
+  assert.strictEqual(b.junk, true);
+  assert.ok(!('junk' in a));
 });

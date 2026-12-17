@@ -22,6 +22,7 @@ function fakeWebview() {
 function install() {
   const ui = { providers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [], extraCommands: [] };
   ui.treeViews = {};   // by id, the last made: the tests read a view's badge
+  ui.serializers = {};
   const configChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
   ui.session = () => undefined;
@@ -55,7 +56,8 @@ function install() {
       get state() { return { focused: ui.focused }; },
       onDidChangeWindowState: windowState.event,
       registerWebviewViewProvider: (id, provider) => { ui.providers[id] = provider; return { dispose() {} }; },
-      registerWebviewPanelSerializer: (id, s) => { ui.serializer = s; return { dispose() {} }; },
+      // ui.serializers: by view type; ui.serializer: the conversation tabs', as the tests before the Calendar tab read it
+      registerWebviewPanelSerializer: (id, s) => { ui.serializers[id] = s; if (id === 'chirp.conversation') ui.serializer = s; return { dispose() {} }; },
       createTreeView: (id, options) => { const view = { id, options, badge: undefined, dispose() {} }; ui.treeViews[id] = view; return view; },
       createWebviewPanel,
       tabGroups,
@@ -98,9 +100,11 @@ function install() {
   ui.fireExtensionsChange = () => extensionsChange.fire();
   ui.setFocus = (f) => { ui.focused = f; windowState.fire({ focused: f }); };
   ui.setConfig = (key, value) => { ui.config[key] = value; configChange.fire({ affectsConfiguration: (sec) => key === sec || key.startsWith(sec + '.') }); };
-  /** Shows the sidebar: resolves the registered view provider with a fake view. */
+  /** Shows the sidebar: resolves the registered view provider with a fake view. view._setVisible(v) hides or shows it. */
   ui.resolveSidebar = () => {
-    const view = { webview: fakeWebview(), badge: undefined, visible: true, show() {}, onDidChangeVisibility: () => ({ dispose() {} }), onDidDispose: () => ({ dispose() {} }) };
+    const visibility = new Emitter();
+    const view = { webview: fakeWebview(), badge: undefined, visible: true, show() {}, onDidChangeVisibility: visibility.event, onDidDispose: () => ({ dispose() {} }),
+      _setVisible(v) { this.visible = v; visibility.fire(); } };
     ui.providers['chirp.sidebar'].resolveWebviewView(view, {}, {});
     ui.view = view;
     return view;

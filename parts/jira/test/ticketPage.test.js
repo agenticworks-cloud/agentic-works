@@ -5,7 +5,8 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8');
-const SCRIPTS = ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'ticket.js'].map(read);
+const SCRIPTS = [fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8'), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'ticket.js'].map(read)];
+const RULES = { site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] };
 
 const doc = (...content) => ({ type: 'doc', version: 1, content });
 const p = (...content) => ({ type: 'paragraph', content });
@@ -162,6 +163,58 @@ test('a link in Jira text opens once, by VS Code; one in an editor not at all', 
   const before = x.posted.length;
   x.click(inEditor);
   assert.deepStrictEqual([x.opened.length, x.posted.slice(before)], [2, []], 'a click in the editor places the cursor; nothing opens');
+});
+
+test('links to the site: cards are links, a click opens in the Jira part, keys are linked, modified clicks are VS Code\'s', () => {
+  const x = page();
+  const PAGE = 'https://example.atlassian.net/wiki/spaces/OPS/pages/1';
+  const description = doc(
+    p({ type: 'inlineCard', attrs: { url: 'https://example.atlassian.net/browse/PLAT-2' } }),
+    { type: 'blockCard', attrs: { url: 'https://other.example.com/doc' } },
+    p({ type: 'text', text: 'a page', marks: [{ type: 'link', attrs: { href: PAGE } }] }),
+    p(t('see PLAT-7')));
+  x.send({ ...render({ issue: { description } }), linkRules: RULES });
+  const [card, block] = x.d.querySelectorAll('.description .body .jay-atom a');
+  assert.strictEqual(card.getAttribute('href'), 'https://example.atlassian.net/browse/PLAT-2');
+  assert.strictEqual(card.textContent, 'PLAT-2');
+  assert.strictEqual(block.textContent, 'https://other.example.com/doc');
+  assert.ok(block.closest('div.jay-atom'), 'a block card is the link inside a block');
+  const seen = []; x.w.addEventListener('click', () => seen.push(1));
+  x.click(card);
+  assert.deepStrictEqual([x.of('open'), seen, x.opened], [[{ type: 'open', key: 'PLAT-2' }], [], []]);
+  x.click(x.d.querySelector('.description .body p:nth-of-type(2) a'));
+  assert.deepStrictEqual(x.of('openPage'), [{ type: 'openPage', url: PAGE }]);
+  const key = x.d.querySelector('.description .body a.jira-key');
+  assert.strictEqual(key.textContent, 'PLAT-7');
+  x.click(key);
+  assert.deepStrictEqual(x.of('open').pop(), { type: 'open', key: 'PLAT-7' });
+  const before = x.posted.length;
+  card.dispatchEvent(new x.w.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+  assert.deepStrictEqual(x.posted.slice(before), [], 'a Ctrl-click posts nothing');
+  x.click(x.d.querySelector('.description .edit'));
+  const ed = x.d.querySelector('.description .ProseMirror');
+  assert.ok(ed.querySelector('[data-type="inlineCard"]'), 'a card is still a chip in the editor');
+  assert.strictEqual(ed.querySelector('a.jira-key'), null);
+  assert.strictEqual(ed.querySelector('.jay-atom a'), null);
+});
+
+test('a key in a comment is a link too, and its click opens the ticket in the Jira part', () => {
+  const x = page();
+  x.send({ ...render({ comments: [comment('10', ALEX, doc(p(t('see PLAT-7'))))] }), linkRules: RULES });
+  const key = x.d.querySelector('.comments .comment .body a.jira-key');
+  assert.ok(key, 'the key in the comment is a link');
+  assert.strictEqual(key.textContent, 'PLAT-7');
+  x.click(key);
+  assert.deepStrictEqual([x.of('open'), x.opened], [[{ type: 'open', key: 'PLAT-7' }], []]);
+});
+
+test('a card whose address is not https stays a chip, not a link', () => {
+  const x = page();
+  const description = doc(p({ type: 'inlineCard', attrs: { url: 'http://example.atlassian.net/browse/PLAT-2' } }));
+  x.send({ ...render({ issue: { description } }), linkRules: RULES });
+  const chip = x.d.querySelector('.description .body .jay-atom[data-type="inlineCard"]');
+  assert.ok(chip, 'the card is drawn');
+  assert.strictEqual(chip.querySelector('a'), null, 'an http card is no link');
 });
 
 test('edit description, Save posts save with ADF from the editor', () => {
@@ -469,6 +522,27 @@ test('Jira now has: goes away on Cancel', () => {
   assert.ok(jiraNow(x.d.querySelector('.description')));
   x.click(x.d.querySelector('.description .cancel'));
   assert.strictEqual(jiraNow(x.d.querySelector('.description')), null);
+});
+
+test('Jira now has: its keys are links, beside a kept description draft and a kept comment draft', () => {
+  const x = page(); x.send({ ...render(), linkRules: RULES });
+  x.click(x.d.querySelector('.description .edit'));
+  x.click(x.d.querySelector('.description .save'));
+  x.send({ type: 'result', op: 'description', result: conflict });
+  x.click(x.d.querySelector('.description .reload'));
+  x.send({ ...render({ issue: { description: doc(p(t('Theirs, see PLAT-7'))) } }), linkRules: RULES });
+  const desc = jiraNow(x.d.querySelector('.description'));
+  assert.ok(desc, 'Jira now has: shown with the description draft');
+  assert.strictEqual((desc.querySelector('a.jira-key') || {}).textContent, 'PLAT-7', 'a key in the description Jira has now');
+  const mine = () => x.d.querySelectorAll('.comments .comment')[1];
+  x.click(mine().querySelector('.edit'));
+  x.click(mine().querySelector('.save'));
+  x.send({ type: 'result', op: 'comment:11', result: conflict });
+  x.click(mine().querySelector('.reload'));
+  x.send({ ...render({ issue: { description: doc(p(t('Theirs, see PLAT-7'))) }, comments: [comment('10', ALEX, doc(p(t('From Alex')))), comment('11', ME, doc(p(t('Edited elsewhere, see PLAT-8'))))] }), linkRules: RULES });
+  const theirs = jiraNow(mine());
+  assert.ok(theirs, 'Jira now has: shown with the comment draft');
+  assert.strictEqual((theirs.querySelector('a.jira-key') || {}).textContent, 'PLAT-8', 'a key in the comment Jira has now');
 });
 
 test('the stale banner Reload and a loadError re-base nothing', () => {

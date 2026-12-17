@@ -20,6 +20,13 @@
     return requestId;
   }
   const openJira = () => post({ type: 'openExternal' });
+  // What a link to the Jira site, or a ticket's key, does in the text drawn here (note 130): the host's rules ride on the render
+  const rules = () => (data && data.linkRules) || self.jiraLinks.NO_RULES;
+  const openKey = (key) => post({ type: 'open', key });
+  /** Read-only text: cards are links, and the keys of known projects in it are links. An editor's DOM is never given this. */
+  const drawAdf = (adf) => self.jiraLinks.linkTicketKeys(
+    E.renderAdf(adf, { meId: meId(), onOpenJira: openJira, linkRules: data && data.linkRules }), rules().projects, document, openKey);
+  self.jiraLinks.takeJiraClicks(document, rules, (m) => post(m.type === 'openTicket' ? { type: 'open', key: m.key } : { type: 'openPage', url: m.url }));
   const reload = () => post({ type: 'reload' });
   /** A "Jira now has:" block, shown open beside a kept draft after a conflict Reload (Sean can fold it). */
   function theirsBlock() {
@@ -336,7 +343,7 @@
   function saveDesc() { if (desc.editor && !descH.busy) send(descH, { type: 'save', field: 'description', value: desc.editor.toAdf(), base: descH.base }); }
   const descH = { controls: () => [descSave, descCancel], msg: () => descMsg, ok: endDesc, retry: () => send(descH, descH.lastSent),
     theirs: descTheirs, editing: () => !!desc.editor, current: (m) => (m.issue.description == null ? null : m.issue.description),
-    show: (v) => (v ? E.renderAdf(v, { meId: meId(), onOpenJira: openJira }) : el('p', 'none', 'No description')) };
+    show: (v) => (v ? drawAdf(v) : el('p', 'none', 'No description')) };
   handlers.set('description', descH);
 
   // ---- comments ----
@@ -354,7 +361,7 @@
     const msg = el('div', 'status-msg'); msg.hidden = true;
     const theirs = theirsBlock();
     const h = {
-      theirs, editing: () => commentEdits.has(c.id), show: (v) => E.renderAdf(v, { meId: meId(), onOpenJira: openJira }),
+      theirs, editing: () => commentEdits.has(c.id), show: (v) => drawAdf(v),
       current: (m) => { const x = (m.comments || []).find((y) => y.id === c.id); return x ? x.body : undefined; },
       box, base: c.body, controls: () => [save, cancel], msg: () => msg, retry: () => send(h, h.lastSent), ok: () => end(),
       after: () => { save.disabled = h.editor.isEmpty(); },
@@ -385,7 +392,7 @@
     else {
       if (mine) head.appendChild(button('edit', 'Edit', () => startComment(c)));
       const body = el('div', 'body');
-      body.appendChild(E.renderAdf(c.body, { meId: meId(), onOpenJira: openJira }));
+      body.appendChild(drawAdf(c.body));
       item.appendChild(body);
     }
     return item;
@@ -481,7 +488,7 @@
     titleText.textContent = issue.summary || '';
     drawFields(issue);
     clear(descBody);
-    if (issue.description) descBody.appendChild(E.renderAdf(issue.description, { meId: meId(), onOpenJira: openJira }));
+    if (issue.description) descBody.appendChild(drawAdf(issue.description));
     else descBody.appendChild(el('p', 'none', 'No description'));
     if (!loadedOnce) {
       loadedOnce = true;

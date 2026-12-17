@@ -5,7 +5,8 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.js'), 'utf8');
-const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.css'), 'utf8');
+const LINKS = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');   // the host inlines it before the page script
+const CSS =fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.css'), 'utf8');
 
 // VS Code's own handling of a click in a webview, as 1.148 has it (webview/browser/pre/index.html, handleInnerClick): on
 // the page's window, after the page's own handlers, it opens any link clicked whose href isn't "#", whether or not the
@@ -25,7 +26,7 @@ function page() {
   const w = dom.window, posted = []; let saved;
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
-  w.eval(SCRIPT);
+  w.eval(LINKS); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send, saved: () => saved, opened };
 }
@@ -344,7 +345,7 @@ function emojiPage() {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, posted = [];
   w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(JSON.parse(JSON.stringify(x))), getState: () => undefined, setState: () => {} });
-  w.eval(EMOJI_DATA); w.eval(SCRIPT);
+  w.eval(LINKS); w.eval(EMOJI_DATA); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send };
 }
@@ -784,7 +785,7 @@ function pageWithIO() {
   io.showAll = () => { for (const n of [...io.watched]) if (n.isConnected) io.show(n); };
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(JSON.parse(JSON.stringify(x))), getState: () => undefined, setState: () => {} });
-  w.eval(SCRIPT);
+  w.eval(LINKS); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send, io, opened };
 }
@@ -792,7 +793,7 @@ const H1 = 'https://graph.microsoft.com/v1.0/chats/c1/messages/1/hostedContents/
 const H2 = 'https://graph.microsoft.com/v1.0/chats/c1/messages/1/hostedContents/h2/$value';
 const PNG_URI = 'data:image/png;base64,iVBORw0KGgo=';
 const asks = (p) => p.posted.filter((x) => x.type === 'media');
-const click = (p, n) => n.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }));
+const click = (p, n, o) => n.dispatchEvent(new p.w.MouseEvent('click', Object.assign({ bubbles: true, cancelable: true }, o)));
 
 test('a pasted image is asked for once it scrolls into view, and shows fitted, its alt as title; a click toggles full size', () => {
   const p = pageWithIO(); p.send(INIT);
@@ -985,4 +986,49 @@ test('your own message gets no avatar img even with a faceSrc', () => {
   const p = page(); p.send(INIT);
   p.send({ type: 'messages', reset: true, messages: [m('1', { mine: true, faceSrc: 'x/me.jpg' })] });
   assert.strictEqual(p.d.querySelector('.msg.mine img.avatar'), null);
+});
+
+// a link to the Jira part's site, or a key of its projects, opens there (design note 130)
+const SITE = 'https://example.atlassian.net';
+const RULES = { type: 'linkRules', rules: { site: SITE, pages: true, projects: ['PLAT'] } };
+const TICKET_URL = SITE + '/browse/PLAT-123456';
+
+test('a plain click on a ticket link opens it in the Jira part, and VS Code never sees it', () => {
+  const p = page(); p.send(INIT); p.send(RULES);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: `<p><a href="${TICKET_URL}">PLAT-123456</a> done, see PLAT-9</p>` })] });
+  const a = p.d.querySelector('.body a:not(.jira-key)');
+  click(p, a);
+  assert.deepStrictEqual(p.posted.filter((x) => x.type === 'openTicket'), [{ type: 'openTicket', key: 'PLAT-123456', url: TICKET_URL }]);
+  assert.deepStrictEqual(p.opened, [], 'VS Code did not see the click');
+  const k = p.d.querySelector('.body a.jira-key');
+  assert.strictEqual(k.textContent, 'PLAT-9');
+  click(p, k);
+  assert.deepStrictEqual(p.posted.filter((x) => x.type === 'openTicket').at(-1), { type: 'openTicket', key: 'PLAT-9' });
+  assert.deepStrictEqual(p.opened, []);
+});
+
+test('a Ctrl-click on a ticket link is VS Code\'s', () => {
+  const p = page(); p.send(INIT); p.send(RULES);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: `<p><a href="${TICKET_URL}">PLAT-123456</a></p>` })] });
+  click(p, p.d.querySelector('.body a'), { ctrlKey: true });
+  assert.deepStrictEqual(p.posted.filter((x) => x.type === 'openTicket' || x.type === 'openPage'), []);
+  assert.deepStrictEqual(p.opened, [TICKET_URL]);
+});
+
+test('rules arriving later link the messages already shown, and an empty list unlinks them', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: 'see PLAT-9' })] });
+  assert.strictEqual(p.d.querySelector('a.jira-key'), null);
+  p.send(RULES);
+  assert.strictEqual(p.d.querySelectorAll('.body a.jira-key').length, 1);
+  p.send({ type: 'linkRules', rules: { site: null, pages: false, projects: [] } });
+  assert.strictEqual(p.d.querySelector('a.jira-key'), null);
+  assert.strictEqual(p.d.querySelector('.body').textContent, 'see PLAT-9');
+});
+
+test('a quote card\'s text holds no ticket link', () => {
+  const p = page(); p.send(INIT); p.send(RULES);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: '<attachment id="9"></attachment><p>ok</p>', quote: { id: '9', from: 'Jordan Lee', time: null, text: 'is PLAT-9 done?' } })] });
+  assert.strictEqual(p.d.querySelector('.quote-text').textContent, 'is PLAT-9 done?');
+  assert.strictEqual(p.d.querySelector('.quote-text a'), null);
 });

@@ -191,6 +191,19 @@ Opening a chat that already has a tab focuses that tab.
   browser. Clicking such a link also says so in a notification: SharePoint
   downloads files it can't display (like `.html`) instead of showing them,
   and without the note that download goes unnoticed (found 2026-11-23).
+- **Jira links** (2026-12-17; Agentic Works'
+  [note 130](../../../../docs/notes/130-links-to-jira-open-in-jira.md)).
+  A plain click on a link in a message to a ticket of the Jira part's
+  site, or to a Confluence page of it while the Jira part shows pages,
+  opens it in the Jira part, and goes no further than the document, so
+  VS Code doesn't open it too. The host asks the Jira part for its site
+  and projects (`jay.linkRules`) at its start, 2, 5, 15 and 45 seconds
+  after it, every 5 minutes and as a tab comes into view, tells the tabs
+  when the answer changes and a tab when it is ready, and asks again at
+  the click; the browser gets the link when the Jira part can't open it.
+  A ticket key of a project the Jira part knows, in a message's body, is
+  a link that opens the ticket; a quote card's text stays text. Channel
+  tabs do the same. Built on links-to-jira.
 - Scrolling to the top loads older messages.
 - A message box at the bottom: Enter sends, Shift+Enter adds a newline.
 - **@mentions** (added 2026-11-18, Sean's request):
@@ -1229,7 +1242,8 @@ These were made while writing the v1 plan (2026-11-18). They all count as
     asking. The tab also had chirp open it, with `openExternal`, which VS
     Code checks against its trusted domains: so the page opened, and the
     "open the external website?" dialog asked to open it again. A body's
-    links are now VS Code's alone. Checked in the page tests, with a
+    links are now VS Code's alone, but for the Jira part's (2026-12-17,
+    "Jira links" under "A chat tab"). Checked in the page tests, with a
     stand-in for VS Code's handler. Not yet seen in VS Code.
   - **An attachment's link opens the same way (2026-12-05).** *("make
     attachment links open without the dialog too")* Its link was `#`, which
@@ -1383,3 +1397,16 @@ Agentic Works' own copied byte for byte), so it tells Agentic Works when
 it shows or hides, and a start that opens the Explorer opens it again
 (Agentic Works' note 101, *The side bar's view at a start*). On its own,
 without that service, the provider is registered as it is.
+
+## The calendar (2026-12-17)
+
+A **Today** section at the top of the sidebar lists today's meetings,
+with Join, and **Week ↗** opens a **Calendar** tab with the week or the
+month. It only reads, with `Calendars.Read`, asked for behind **Allow
+calendar** as Email's mail permission is, and only while the setting
+`teams.calendar.show` is on. The design, and the calls made planning and
+building it, are in
+[Agentic Works' note 128](../../../../docs/notes/128-teams-calendar.md);
+the code is `src/calendar.js` (the reads and the meetings' shape),
+`src/calendarTab.js` and `media/calendar.js` (the tab), the Today code in
+`media/sidebar.js`, and the wiring in `src/extension.js`.

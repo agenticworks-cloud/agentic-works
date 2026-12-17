@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.45",
+  "version": "1.1.46",
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
     "vscode": "^1.94.0"
@@ -31,7 +31,8 @@
     "onFileSystem:gannet",
     "onWebviewPanel:gannet.repo",
     "onWebviewPanel:gannet.permissions",
-    "onWebviewPanel:chirp.conversation"
+    "onWebviewPanel:chirp.conversation",
+    "onWebviewPanel:chirp.calendar"
   ],
   "contributes": {
     "viewsContainers": {
@@ -419,6 +420,10 @@
         "title": "Jira: Active Page File"
       },
       {
+        "command": "jay.linkRules",
+        "title": "Jira: Link Rules"
+      },
+      {
         "command": "kestrel.refresh",
         "title": "Pull Requests: Refresh",
         "icon": "$(refresh)"
@@ -619,6 +624,10 @@
       {
         "command": "chirp.signInCode",
         "title": "Teams: The Sign-in Code Waiting"
+      },
+      {
+        "command": "chirp.openCalendar",
+        "title": "Teams: Open Calendar"
       },
       {
         "command": "chirp.countEveryMessage",
@@ -941,6 +950,10 @@
           "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
         },
         {
+          "command": "jay.linkRules",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+        },
+        {
           "command": "jay.refresh",
           "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
         },
@@ -1091,6 +1104,10 @@
         {
           "command": "chirp.signInCode",
           "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+        },
+        {
+          "command": "chirp.openCalendar",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (config.teams.calendar.show)"
         },
         {
           "command": "chirp.countEveryMessage",
@@ -2202,6 +2219,11 @@
             "default": true,
             "scope": "application",
             "description": "In group chats, only messages that @mention you need you. Off: every new message does."
+          },
+          "teams.calendar.show": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show today's meetings in the Teams sidebar and the Calendar tab. Off, Teams never asks for calendar access."
           }
         }
       }

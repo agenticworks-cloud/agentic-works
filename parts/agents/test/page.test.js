@@ -2770,18 +2770,18 @@ window.close();
       const Node = pj.w.Node, was = Node.prototype.normalize; let merged = 0;
       Node.prototype.normalize = function () { merged++; return was.call(this); };
       const kids = [...ans.childNodes];   // the other tab is drawn to meanwhile, so the counts below stay this tab's
-      pj.host({ type: 'ticketProjects', projects: [] });
+      pj.host({ type: 'linkRules', rules: { site: null, pages: false, projects: [] } });
       ej({ kind: 'delta', text: 'still PLAT-1' }, 'b'); ej({ kind: 'text', text: 'still PLAT-1' }, 'b'); ej({ kind: 'user', text: 'PLAT-2' }, 'b');
       Node.prototype.normalize = was;
       assert.deepStrictEqual([merged, ans.innerHTML, kids.every((k, i) => ans.childNodes[i] === k)], [0, before, true], 'an empty list costs nothing and leaves the DOM as it was');
     }
-    pj.host({ type: 'ticketProjects', projects: ['DEMO', 'PLAT'] });
+    pj.host({ type: 'linkRules', rules: { site: null, pages: false, projects: ['DEMO', 'PLAT'] } });
     assert.deepStrictEqual(keys(ans), ['DEMO-16542', 'PLAT-7'], 'answers already drawn are linked when the list comes: whole keys of known projects, not in code or links');
     assert.deepStrictEqual(keys(pj.$$('.msg.assistant')[1]), ['PLAT-8'], 'in every tab of the page');
     assert.deepStrictEqual([ans.querySelector('p code').textContent, ans.querySelector('pre code').textContent], ['DEMO-1', 'DEMO-3'], 'code is left as it was');
     assert.deepStrictEqual([...ans.querySelectorAll('a:not(.jira-key)')].map((a) => a.textContent), ['the fix for DEMO-2', 'https://x.example/browse/DEMO-4'], 'links are left as they were');
     const a = ans.querySelector('a.jira-key');
-    assert.deepStrictEqual([a.title, a.getAttribute('href'), a.parentNode.nodeName], ['Open DEMO-16542 in jay', '#', 'P']);
+    assert.deepStrictEqual([a.title, a.getAttribute('href'), a.parentNode.nodeName], ['Open DEMO-16542 in Jira', '#', 'P']);
     assert.strictEqual(ans.querySelector('strong a.jira-key').textContent, 'PLAT-7', 'inside emphasis too');
     const click = new pj.w.MouseEvent('click', { bubbles: true, cancelable: true }); a.dispatchEvent(click);
     assert.deepStrictEqual([click.defaultPrevented, pj.out.pop()], [true, { type: 'openTicket', key: 'DEMO-16542' }], 'a click asks the host to open it through jay');
@@ -2794,21 +2794,23 @@ window.close();
     const u = [...pj.$$('.pane')[0].querySelectorAll('.msg.user')].pop();
     assert.deepStrictEqual([keys(u), u.textContent], [['DEMO-5'], 'and DEMO-5? <b>no</b>'], 'what the user wrote, still as written');
     // the list changes: every message follows it
-    pj.host({ type: 'ticketProjects', projects: ['DEMO'] });
-    assert.deepStrictEqual(all(), ['DEMO-16542', 'DEMO-5'], 'a project jay no longer knows is plain text again');
-    pj.host({ type: 'ticketProjects', projects: [] });
+    pj.host({ type: 'linkRules', rules: { site: null, pages: false, projects: ['DEMO'] } });
+    assert.deepStrictEqual(all(), ['DEMO-16542', 'DEMO-5'], 'a project the Jira part no longer knows is plain text again');
+    pj.host({ type: 'linkRules', rules: { site: null, pages: false, projects: [] } });
     assert.deepStrictEqual([all(), ans.innerHTML], [[], before], 'an empty list: the page as it was without jay');
     pj.w.close();
   }
-  // ---- a plain click on a link to jay's Confluence site (its /wiki/ pages) opens the page through jay (note 108)
+  // ---- a plain click on a link to the Jira part's site (a ticket, or a /wiki/ page while it shows pages) opens it there (note 130)
   {
+    const RULES = (pages, projects) => ({ type: 'linkRules', rules: { site: 'https://example.atlassian.net', pages, projects: projects || [] } });
     const pc = page(ICONS); pc.out.length = 0;
     pc.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' })], active: 'a' });
     const W = 'https://example.atlassian.net/wiki/spaces/DEMO/pages/1001/Demo+plan';
-    pc.host({ type: 'event', sid: 'a', ev: { kind: 'text', text: `Read [the plan](${W}), ${W}/edit, [a ticket](https://example.atlassian.net/browse/DEMO-1), [elsewhere](https://other.example.com/wiki/spaces/DEMO), [lookalike](https://example.atlassian.net.evil.example/wiki/x) and [a file](src/a.js).` } });
+    pc.host({ type: 'event', sid: 'a', ev: { kind: 'text', text: `Read [the plan](${W}), ${W}/edit, [a ticket](https://example.atlassian.net/browse/demo-3), [elsewhere](https://other.example.com/wiki/spaces/DEMO), [lookalike](https://example.atlassian.net.evil.example/wiki/x) and [a file](src/a.js).` } });
     const link = (t) => [...pc.d.querySelectorAll('a')].find((a) => a.textContent === t);
     const click = (a, init) => { const e = new pc.w.MouseEvent('click', Object.assign({ bubbles: true, cancelable: true, button: 0 }, init)); a.dispatchEvent(e); return e; };
-    const sent = () => pc.out.splice(0).filter((m) => m.type === 'openPage');
+    const sent = () => pc.out.splice(0).filter((m) => m.type === 'openPage' || m.type === 'openTicket');
+    const T = 'https://example.atlassian.net/browse/demo-3';
     // VS Code's own handling of a click in a webview, as 1.148 has it (webview/browser/pre/index.html, handleInnerClick):
     // on the page's window, after the page's own handlers, it opens any link clicked whose href isn't "#", whether or not
     // the page prevented the default. Its own preventDefault is left out here, so defaultPrevented below is the page's.
@@ -2816,23 +2818,29 @@ window.close();
     const opened = [];
     pc.w.addEventListener('click', (ev) => { for (const n of ev.composedPath()) if (n.tagName && n.tagName.toLowerCase() === 'a' && n.href) { if (n.getAttribute('href') !== '#') opened.push(n.href); return; } });
     click(link('the plan')); assert.deepStrictEqual([sent(), opened.splice(0)], [[], [W]], 'no site known: a link keeps its behaviour, VS Code opens it');
-    pc.host({ type: 'confluenceSite', url: 'https://example.atlassian.net' });
+    pc.host(RULES(false));
     let e = click(link('the plan'));
-    assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[{ type: 'openPage', url: W }], true, []], 'a plain click on a page of the site asks the host to open it through jay, and VS Code doesn\'t open it as well');
+    assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[], false, [W]], 'the Jira part shows no pages: a page of the site keeps its behaviour');
+    e = click(link('a ticket'));
+    assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[{ type: 'openTicket', key: 'DEMO-3', url: T }], true, []], 'a plain click on a ticket of the site asks the host to open it in the Jira part, and VS Code doesn\'t open it as well');
+    pc.host(RULES(true));
+    e = click(link('the plan'));
+    assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[{ type: 'openPage', url: W }], true, []], 'a plain click on a page of the site asks the host to open it in the Jira part, and VS Code doesn\'t open it as well');
     e = click(link(W + '/edit'));
     assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[{ type: 'openPage', url: W + '/edit' }], true, []], 'a bare URL too');
     pc.d.querySelector('#t-model').click(); assert(pc.d.querySelector('#menu'), 'a menu open');
     click(link('the plan'));
     assert.deepStrictEqual([sent(), opened.splice(0), pc.d.querySelector('#menu')], [[{ type: 'openPage', url: W }], [], null], 'the click still closes the menu, as any click does: it stops only short of the window');
-    for (const init of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }, { shiftKey: true }]) { e = click(link('the plan'), init); assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[], false, [W]], 'a modified click keeps its behaviour, the browser: ' + JSON.stringify(init)); }
-    for (const t of ['a ticket', 'elsewhere', 'lookalike', 'a file']) { e = click(link(t)); assert.deepStrictEqual([sent(), e.defaultPrevented && t !== 'a file', opened.splice(0).length], [[], false, t === 'a file' ? 0 : 1], t + ' is not a page of the site: VS Code opens it, but a file'); }
-    pc.host({ type: 'confluenceSite', url: 'https://example.atlassian.net/' });
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }, { shiftKey: true }, { altKey: true }]) {
+      for (const [t, url] of [['the plan', W], ['a ticket', T]]) { e = click(link(t), init); assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[], false, [url]], 'a modified click keeps its behaviour, the browser: ' + t + JSON.stringify(init)); }
+    }
+    for (const t of ['elsewhere', 'lookalike', 'a file']) { e = click(link(t)); assert.deepStrictEqual([sent(), e.defaultPrevented && t !== 'a file', opened.splice(0).length], [[], false, t === 'a file' ? 0 : 1], t + ' is not of the site: VS Code opens it, but a file'); }
+    pc.host({ type: 'linkRules', rules: { site: 'https://example.atlassian.net/', pages: true, projects: [] } });
     click(link('the plan')); assert.deepStrictEqual([sent().length, opened.splice(0)], [1, []], 'a trailing slash on the site is no matter');
-    pc.host({ type: 'confluenceSite', url: null });
-    click(link('the plan')); assert.deepStrictEqual([sent(), opened.splice(0)], [[], [W]], 'signed out of jay: a link keeps its behaviour');
+    pc.host({ type: 'linkRules', rules: { site: null, pages: false, projects: [] } });
+    click(link('the plan')); click(link('a ticket')); assert.deepStrictEqual([sent(), opened.splice(0)], [[], [W, T]], 'no Jira part: a link keeps its behaviour');
     // the user's own message: its web addresses are links too, opened the same way; ticket keys still link; text stays as typed
-    pc.host({ type: 'confluenceSite', url: 'https://example.atlassian.net' });
-    pc.host({ type: 'ticketProjects', projects: ['DEMO'] });
+    pc.host(RULES(true, ['DEMO']));
     pc.host({ type: 'event', sid: 'a', ev: { kind: 'user', text: `see ${W}, https://other.example.com/x. and DEMO-7 <b>no</b>` } });
     const u = [...pc.d.querySelectorAll('.msg.user')].pop();
     assert.deepStrictEqual([...u.querySelectorAll('a')].map((a) => [a.className, a.textContent]),

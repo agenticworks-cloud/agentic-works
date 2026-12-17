@@ -174,6 +174,14 @@ locally into main in `b4e58fa0` and included in 1.1.42.
   browser. Without jay, links behave as today (Sean). perch 0.7.35 did
   this for Claude's replies; 0.7.36 made the web addresses in Sean's own
   messages links too (Sean).
+- **In every tab that shows someone's words (2026-12-17)** *(Agentic
+  Works' [note 130](../../../../docs/notes/130-links-to-jira-open-in-jira.md))*:
+  the Claude and Codex tabs, Teams, Email, jay's ticket and page tabs,
+  and the Repos part's pull requests and commits. A plain click on a
+  link to a page of the jay site, while jay shows pages, opens it
+  through jay, and so does one to a ticket of the site, whatever its
+  project; a ticket key of a project jay knows is a link to the ticket.
+  The browser gets a link jay can't open.
 - **In Jira tickets:**
   - The ticket tab lists the Confluence pages the ticket references
     under "Confluence pages": links in its description and comments,
@@ -190,10 +198,23 @@ locally into main in `b4e58fa0` and included in 1.1.42.
   *(builder's call; following the redirect doesn't work on the OAuth
   sign-in)*.
 - **perch's contract** *(builder's call)*: jay adds `jay.siteUrl()` so
-  perch knows which links are jay's. `jay.openPage(url)` returns true
+  perch knows which links are jay's (since 2026-12-17 perch asks
+  `jay.linkRules()` instead, below). `jay.openPage(url)` returns true
   when jay opened it (including an error tab for 403/404), and false
   when it couldn't: signed out, Confluence turned off, or not a page.
   On false, perch opens the browser.
+- **`jay.linkRules()`** (2026-12-17, note 130) answers every part's
+  question of which links are jay's: `{ site, pages, projects }`, the
+  origin of the sign-in's site while jay runs (else null), whether a
+  page link opens in jay now (Confluence on, and the check of this
+  sign-in's access to it done and passed), and the keys
+  `jay.projectKeys()` gives. The Agents, Teams, Email and Repos parts
+  ask it at their start, 2, 5, 15 and 45 seconds after it, every 5
+  minutes and as one of their tabs comes into view or to the front, and
+  again at a click. Then a link of the site goes to `jay.openTicket` or
+  `jay.openPage`, and to the browser on false or a failure; a key goes
+  to `jay.openTicket`, only for a project jay knows. jay's own tabs get
+  the same answer with each render.
 - **Links to other sites** or non-page content open in the browser.
 - **In a page tab, each link opens once (2026-12-05).** VS Code opens a
   link clicked in a webview itself, whether or not the page prevents the
@@ -209,6 +230,18 @@ locally into main in `b4e58fa0` and included in 1.1.42.
   a button, which jay opens, so it can still ask first. Checked in the
   page and host tests. Not yet seen in VS Code. Built on works4, merged
   locally into main in 591114f (2026-12-05) and included in 1.1.38.
+  `pageLinks` went on 2026-12-17 (below).
+- **In a page tab, every link to the site (2026-12-17)** *(note 130)*.
+  The render names no links now: `pageLinks` went, with its test, and
+  the shared click rule takes a plain click on any page or ticket
+  address of the site. A page goes to the tab's `openPage`, which opens
+  it in a tab or hands it to the browser; a ticket's link, card or key
+  (a key of a project jay knows) goes to `jay.openTicket`, which opens
+  it as a click in the tree does. Cards are links in the reading view,
+  by the ticket's key or the address, and chips in an editor, so saving
+  keeps them; the "Confluence now has:" beside a kept draft is drawn as
+  the reading view is. The rest are VS Code's, and a click on a link in
+  an editor only places the cursor, as before. Built on links-to-jira.
 
 ## How the agent knows the page in front
 
@@ -336,7 +369,7 @@ Opening a Confluence link from a Claude reply:
   |-- click link ->|                 |                  |                          |                     |
   |                |   [ctrl/cmd-click: open browser; stop]                         |                     |
   |                |-- openPage(url) |                  |                          |                     |
-  |                |---------------->|  [not on jay.siteUrl(), or jay missing: open browser; stop]       |
+  |                |---------------->|  [not on jay.linkRules' site, or jay missing: open browser; stop] |
   |                |                 |-- jay.openPage ->|                          |                     |
   |                |                 |                  | [signed out / Confluence off / not a page: return false]
   |                |                 |<-- false --------|  → perch opens browser   |                     |

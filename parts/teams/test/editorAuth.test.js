@@ -1,8 +1,8 @@
 'use strict';
 // Sign-in through the editor's Microsoft provider, against a fake vscode.authentication.
 const test = require('node:test'); const assert = require('node:assert');
-const { createEditorAuth } = require('../src/editorAuth');
-const { SignInFailed, SignInCancelled, SignInNeeded, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES } = require('../src/auth');
+const { createEditorAuth, CAL } = require('../src/editorAuth');
+const { SignInFailed, SignInCancelled, SignInNeeded, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES } = require('../src/auth');
 
 const jwt = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
 const MINE = jwt({ appid: 'cid', oid: 'u1', tid: 't1', upn: 'alex@contoso.com', name: 'Alex' });
@@ -177,6 +177,52 @@ test('the silent request asks for mail only while a part wants it: with none, a 
   wanted = true;
   assert.strictEqual(a.hasMail(), true, 'the grant is remembered for when a part wants mail again');
   await assert.rejects(a.accessToken(), SignInNeeded, 'wanted again, mail is asked as before');
+});
+
+// ---- the calendar permission (note 128): asked as mail is
+test('with calendar, the session is asked for Calendars.Read, kept beside mail, and remembered', async () => {
+  const state = memento();
+  const authentication = fakeAuthentication(() => session(MINE));
+  const a = createEditorAuth({ authentication, clientId: 'cid', state });
+  assert.strictEqual(a.hasCalendar(), false);
+  await a.signIn({ calendar: true });
+  assert.deepStrictEqual(CALENDAR_SCOPES, ['Calendars.Read']);
+  assert.ok(authentication.calls[0].scopes.includes('Calendars.Read'));
+  assert.deepStrictEqual(authentication.calls[0].scopes.slice(2), [...CHAT_SCOPES, ...CALENDAR_SCOPES]);
+  assert.strictEqual(a.hasCalendar(), true);
+  assert.strictEqual(state.get(CAL), true);
+  assert.strictEqual(CAL, 'chirp.editorAuth.calendar');
+  await a.signIn({ channels: true, mail: true, calendar: true });
+  assert.deepStrictEqual(authentication.calls[1].scopes.slice(2), [...CHAT_SCOPES, ...CHANNEL_SCOPES, ...MAIL_SCOPES, ...CALENDAR_SCOPES]);
+  await a.signIn({ mail: true });
+  assert.strictEqual(a.hasCalendar(), false, 'a request without calendar drops it');
+  assert.strictEqual(a.hasMail(), true);
+});
+
+test('the silent request asks for calendar only while it is held and wanted', async () => {
+  const state = memento();
+  let wanted = true;
+  const authentication = fakeAuthentication(() => session(MINE));
+  const a = createEditorAuth({ authentication, clientId: 'cid', state, wantsCalendar: () => wanted });
+  await a.accessToken();
+  assert.ok(!authentication.calls.at(-1).scopes.includes('Calendars.Read'), 'never granted: not asked');
+  await a.signIn({ calendar: true });
+  await a.accessToken();
+  assert.deepStrictEqual(authentication.calls.at(-1).scopes.slice(2), [...CHAT_SCOPES, ...CALENDAR_SCOPES]);
+  wanted = false;
+  await a.accessToken();
+  assert.deepStrictEqual(authentication.calls.at(-1).scopes.slice(2), CHAT_SCOPES, 'the setting off: not asked');
+  assert.strictEqual(a.hasCalendar(), false);
+  wanted = true;
+  assert.strictEqual(a.hasCalendar(), true, 'remembered for when it is wanted again');
+});
+
+test('a company app asks .default only, and counts calendar as held', async () => {
+  const authentication = fakeAuthentication(() => session(MINE));
+  const a = createEditorAuth({ authentication, clientId: 'cid', state: memento(), granted: true });
+  await a.signIn({ calendar: true });
+  assert.deepStrictEqual(authentication.calls[0].scopes.slice(2), ['https://graph.microsoft.com/.default']);
+  assert.strictEqual(a.hasCalendar(), true);
 });
 
 test('a plain sign-in asks without mail, as it asks without channels', async () => {

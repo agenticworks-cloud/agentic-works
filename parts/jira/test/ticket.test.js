@@ -76,6 +76,21 @@ async function restored(s, key = 'DEMO-1') {
 const posted = (panel, type) => panel.webview.posted.filter((m) => m.type === type);
 const told = () => ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
 
+test('the render message carries the owner\'s linkRules', async () => {
+  const rules = { site: 'https://example.atlassian.net', pages: true, projects: ['DEMO'] };
+  const s = setup({ extra: { linkRules: () => rules } });
+  const [r] = posted(await opened(s), 'render');
+  assert.deepStrictEqual(r.linkRules, rules);
+});
+
+test('the page runs the link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', async () => {
+  const html = (await opened(setup())).webview.html;
+  const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
+  const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
+  assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
+  assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+});
+
 test('open fetches, renders, writes the file, records seen and sets current when focused', async () => {
   const epic = iss('DEMO-5', { type: 'Epic', isEpic: true, summary: 'The epic' });
   const s = setup({ issues: [iss('DEMO-1', { parentKey: 'DEMO-5', summary: 'Fix the <b>thing</b>' }), epic, iss('DEMO-2', { parentKey: 'DEMO-5' })] });
@@ -512,6 +527,38 @@ test('openPage: the host opens the page through openPage, and falls back to the 
   p2.webview._receive({ type: 'openPage', url: pageUrl('1002') });
   p2.webview._receive({ type: 'openPage', url: 'javascript:alert(1)' }); await settle();
   assert.deepStrictEqual(ui.opened, [pageUrl('1002')], 'only https, and only after openPage said false');
+});
+
+// ruling 7 (note 130): the browser is given the address the page sent, a string, which VS Code opens as it is; a Uri's
+// query VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+const SAFE = 'https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.atlassian.net%2Fwiki%2Fpages%2Fviewpage.action%3FpageId%3D123&data=05%7C01%7C';
+/** What vscode.env.openExternal is given while fn runs. */
+async function givenToBrowser(fn) {
+  const open = vscode.env.openExternal, given = [];
+  vscode.env.openExternal = (u) => { given.push(u); return open(u); };
+  try { await fn(); } finally { vscode.env.openExternal = open; }
+  return given;
+}
+
+test('openPage: when openPage says false, the browser is given the address the page sent, the same string', async () => {
+  const s = confSetup({ openResult: false });
+  const panel = await opened(s);
+  const given = await givenToBrowser(async () => { panel.webview._receive({ type: 'openPage', url: SAFE }); await settle(); });
+  assert.deepStrictEqual([given, ui.opened], [[SAFE], [SAFE]], 'Safe Links and all');
+});
+
+// a page of the site inside Safe Links, as the page takes it by the address inside (takeJiraClicks): jay is given that
+// address, and the browser, when jay can't, the wrapper
+test('openPage: a page of the site inside Safe Links goes to openPage by the address inside; on false the browser gets the wrapper', async () => {
+  const INNER = `${SITE}/wiki/pages/viewpage.action?pageId=123`;
+  const s = confSetup();
+  const panel = await opened(s);
+  panel.webview._receive({ type: 'openPage', url: SAFE }); await settle();
+  assert.deepStrictEqual([s.opened, ui.opened], [[INNER], []], 'opened in jay, by the address inside');
+  const f = confSetup({ openResult: false });
+  const p2 = await opened(f);
+  const given = await givenToBrowser(async () => { p2.webview._receive({ type: 'openPage', url: SAFE }); await settle(); });
+  assert.deepStrictEqual([f.opened, given], [[INNER], [SAFE]], 'jay can\'t: the browser, given the wrapper as it is');
 });
 
 test('open chat: render says whether Perch can; a late command is found by a re-check; the message opens it with the ticket spec', async () => {

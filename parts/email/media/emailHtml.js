@@ -740,7 +740,7 @@
    * load is what laying it out costs Chromium, as a share of what one email may (each slow path's share of its limit
    * above, summed); over is why it would cost more than one may ('inline-blocks', 'inline', past those two hard limits;
    * else, its load over 1, the path with the largest share: 'boxes', 'painted', 'rtl', 'isolates', 'underlines',
-   * 'small-caps', 'quotes', 'numbers', 'words'), or null. onLink(url) is a link's click. A tree it can't read shows
+   * 'small-caps', 'quotes', 'numbers', 'words'), or null. onLink(url, event) is a link's click. A tree it can't read shows
    * nothing. Given a time on the page's clock (until, from performance.now()), the build stops once the clock has passed
    * it, where it is, and gives { stopped: true } and no box: the clock is read every TICKS steps of the build (an element
    * or a text put in the box, or in the document its style rules are matched in, or a piece of a text), and before each
@@ -903,7 +903,7 @@
       a.setAttribute('href', '#');   // VS Code opens any other href itself, which would open the address a second time
       a.title = href;
       // a link inside another (through a table, which HTML allows) opens its own address, not the outer one's too
-      a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (onLink) onLink(href); });
+      a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (onLink) onLink(href, e); });
     }
     function picture(k) {
       const img = made(d.createElement('img'));

@@ -503,7 +503,10 @@ marked *(build ruling)*:
   `<server>'s <tool>` (the prompt's name, or the resource's URI) and the time it was hidden, `HH:MM`. The held values
   looked for in an answer are those the look finds: 12 characters or more, or 8 with a letter and a digit. *Since
   [note 126](126-one-way-to-hide-mcp-answers.md), it keeps nothing of a filter but its values, knows a holder by the
-  key `process:<pid>:<start>`, and reads it at that key's first `hide` only; the sweep drops a gone one.*
+  key `process:<pid>:<start>`, and reads it at that key's first `hide` only; the sweep drops a gone one. Since
+  [note 123's bounds](123-secrets-in-copies.md#memory) (2026-12-17), a filter's 1,000 are within the window's 10,000
+  values, of 1 MiB in all, the oldest under any key going first, and a value over 4,096 characters is hidden with no
+  handle and not held.*
 - **5 s** is the time for all the windows together. A request a window never answers is given up then, whatever it
   does, so an answer never waits longer for the windows *(build ruling: the answers after it would wait too)*.
 - **Ending:** when the client closes stdin, the server has 5 s to exit, then gets SIGTERM. SIGTERM, SIGINT and SIGHUP

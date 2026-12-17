@@ -8,6 +8,7 @@ const { treeOf } = require('../src/htmlTree');
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'thread.js'), 'utf8');
 const EMAIL_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.js'), 'utf8');
+const LINKS_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');
 
 /** An IntersectionObserver the test drives: what the page watches, under what options, and an element scrolled in. */
 function seeing(w) {
@@ -75,6 +76,7 @@ function page({ state, io, sizes, sheets, clock } = {}) {
   const sizing = sizes ? resizing(w) : null;
   const made = sheets ? makesSheets(w, sheets === 'empty') : null;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
+  w.eval(LINKS_SCRIPT);
   w.eval(EMAIL_SCRIPT);
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
@@ -131,8 +133,62 @@ test('a link shows by its text and opens through the host', () => {
   assert.strictEqual(a.textContent, 'Dashboard');
   assert.strictEqual(p.d.querySelector('.messages .body').textContent, 'See Dashboard now');
   a.click();
-  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'openLink', url }]);
+  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'openLink', url, plain: true }]);
   assert.deepStrictEqual(p.opened, [], 'VS Code opens nothing of its own: the link has no href of its own');
+});
+
+const SITE_RULES = { site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] };
+
+test("a link says whether its click was plain: a Ctrl-click is not, in the text and in an email's HTML", () => {
+  const p = page();
+  const url = 'https://example.com/a';
+  p.send(thread([m('1', { segments: [{ text: 'Text link', url }] }), m('2', { html: `<p><a href="${url}">HTML link</a></p>` })]));
+  const click = (a, init) => a.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true, composed: true, ...init }));
+  const [html, text] = [...p.d.querySelectorAll('.messages .msg .body')].map((b) => b.shadowRoot ? b.shadowRoot.querySelector('a') : b.querySelector('a'));
+  p.posted.length = 0;
+  for (const a of [text, html]) { click(a, {}); click(a, { ctrlKey: true }); click(a, { shiftKey: true }); click(a, { button: 1 }); }
+  assert.deepStrictEqual(p.posted.map((x) => x.plain), [true, false, false, false, true, false, false, false]);
+  assert.ok(p.posted.every((x) => x.type === 'openLink' && x.url === url));
+});
+
+test("a key of a known project in an email's HTML, in its shadow root, and in a text body is a link that posts openTicket", () => {
+  const p = page();
+  p.send({ type: 'linkRules', rules: SITE_RULES });
+  p.send(thread([m('1', { html: '<p>See PLAT-12 and UTF-8, <code>PLAT-3</code>.</p>' }), m('2', { segments: ['Fixed in PLAT-12 (and OTHER-4).'] })]));
+  const [html, text] = [...p.d.querySelectorAll('.messages .msg .body')];
+  const inHtml = [...html.shadowRoot.querySelectorAll('a.jira-key')], inText = [...text.querySelectorAll('a.jira-key')];
+  assert.deepStrictEqual([inHtml.map((a) => a.textContent), inText.map((a) => a.textContent)], [['PLAT-12'], ['PLAT-12']]);
+  assert.strictEqual(inHtml[0].title, 'Open PLAT-12 in Jira');
+  p.posted.length = 0;
+  inHtml[0].click(); inText[0].click();
+  assert.deepStrictEqual(p.posted, [{ type: 'openTicket', key: 'PLAT-12' }, { type: 'openTicket', key: 'PLAT-12' }]);
+  assert.deepStrictEqual(p.opened, []);
+});
+
+test('keys are linked when the rules come after the email, and unlinked when they go', () => {
+  const p = page();
+  p.send(thread([m('1', { html: '<p>See PLAT-12.</p>' }), m('2', { segments: ['See PLAT-12.'] })]));
+  const bodies2 = () => [...p.d.querySelectorAll('.messages .msg .body')];
+  assert.strictEqual(p.d.querySelectorAll('a.jira-key').length + bodies2()[0].shadowRoot.querySelectorAll('a.jira-key').length, 0);
+  p.send({ type: 'linkRules', rules: SITE_RULES });
+  assert.strictEqual(bodies2()[0].shadowRoot.querySelectorAll('a.jira-key').length, 1);
+  assert.strictEqual(bodies2()[1].querySelectorAll('a.jira-key').length, 1);
+  p.send({ type: 'linkRules', rules: { site: null, pages: false, projects: [] } });
+  assert.strictEqual(bodies2()[0].shadowRoot.querySelectorAll('a.jira-key').length + bodies2()[1].querySelectorAll('a.jira-key').length, 0);
+  assert.strictEqual(bodies2()[1].textContent, 'See PLAT-12.');
+});
+
+test("a junk email's body has no key links, and a message of rules that is not rules changes nothing", () => {
+  const p = page();
+  p.send({ type: 'linkRules', rules: SITE_RULES });
+  p.send(thread([m('1', { segments: ['Win PLAT-12 now'], mark: 'Junk', junk: true }), m('2', { segments: ['PLAT-13'] })]));
+  const [junk, other] = [...p.d.querySelectorAll('.messages .msg .body')];
+  assert.strictEqual(junk.querySelectorAll('a.jira-key').length, 0);
+  assert.strictEqual(other.querySelectorAll('a.jira-key').length, 1);
+  p.send({ type: 'linkRules', rules: SITE_RULES });
+  assert.strictEqual(junk.querySelectorAll('a.jira-key').length, 0, 'not by a later rules message either');
+  p.send({ type: 'linkRules' }); p.send({ type: 'linkRules', rules: { projects: 'PLAT' } });
+  assert.strictEqual(other.querySelectorAll('a.jira-key').length, 0, 'no projects, no links');
 });
 
 test('a link whose address is not https shows as text, with nothing to click', () => {
@@ -836,7 +892,7 @@ test('nothing in an email runs, and its links open through the host, once', () =
   const a = inside(p).querySelector('a');
   assert.strictEqual(a.textContent, 'Reply in Teams');
   a.querySelector('b').click();
-  assert.deepStrictEqual(asked(p, 'openLink'), [{ type: 'openLink', url }]);
+  assert.deepStrictEqual(asked(p, 'openLink'), [{ type: 'openLink', url, plain: true }]);
   assert.deepStrictEqual(p.opened, [], 'VS Code opens nothing of its own: the link has no href of its own');
 });
 
@@ -903,7 +959,7 @@ test("an email's text is laid out a hundred lines to a block: Chromium's time fo
   assert.strictEqual(body.textContent, `${text.slice(0, cut)}link after\n${text.slice(cut)}a\nb\nc\nd`);
   assert.ok(body.children[0].textContent.endsWith('\n') && body.children[1].textContent.endsWith('\n'), 'each block ends where a line does');
   body.querySelector('a').click();
-  assert.deepStrictEqual(asked(p, 'openLink'), [{ type: 'openLink', url }]);
+  assert.deepStrictEqual(asked(p, 'openLink'), [{ type: 'openLink', url, plain: true }]);
 });
 
 test("an email's text is laid out 500 runs of right-to-left words to a block at most, a line cut where one ends: Chromium's time for one block grows with the square of its runs too", () => {

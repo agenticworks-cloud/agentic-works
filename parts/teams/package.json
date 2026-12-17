@@ -17,7 +17,8 @@
   ],
   "activationEvents": [
     "onStartupFinished",
-    "onWebviewPanel:chirp.conversation"
+    "onWebviewPanel:chirp.conversation",
+    "onWebviewPanel:chirp.calendar"
   ],
   "main": "./src/extension.js",
   "contributes": {
@@ -93,6 +94,10 @@
         "title": "Teams: The Sign-in Code Waiting"
       },
       {
+        "command": "chirp.openCalendar",
+        "title": "Teams: Open Calendar"
+      },
+      {
         "command": "chirp.countEveryMessage",
         "title": "Count Every New Message",
         "category": "Teams"
@@ -116,6 +121,10 @@
         {
           "command": "chirp.signInCode",
           "when": "false"
+        },
+        {
+          "command": "chirp.openCalendar",
+          "when": "config.teams.calendar.show"
         },
         {
           "command": "chirp.countEveryMessage",
@@ -199,6 +208,11 @@
           "default": true,
           "scope": "application",
           "description": "In group chats, only messages that @mention you need you. Off: every new message does."
+        },
+        "teams.calendar.show": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show today's meetings in the Teams sidebar and the Calendar tab. Off, Teams never asks for calendar access."
         }
       }
     }

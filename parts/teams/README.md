@@ -50,6 +50,33 @@ chirp is not made by or affiliated with Microsoft.
   files need a login with file access (a token file whose login has
   `Files.Read.All` or `Sites.Read.All`); with chirp's own sign-in they
   stay links that open in the browser.
+- **Jira links:** in Agentic Works, a click on a link to a Jira ticket
+  or a Confluence page of the Jira part's site, in a chat or a channel,
+  opens it in the Jira part, or in the browser when the Jira part can't
+  (Ctrl/Cmd-click still opens the browser). A ticket key of a project
+  the Jira part knows, in a message, is a link to the ticket
+  ([Agentic Works' note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)).
+
+## The calendar
+
+chirp shows your Microsoft 365 calendar, read only.
+
+- **Today**, the first section of the sidebar, lists today's meetings in
+  time order, with **Join** on an online meeting. Clicking a meeting
+  opens its meeting chat, or the meeting in Outlook on the web when it
+  has no chat. Folded, the heading shows the next meeting, and hovering
+  it lists those still to come.
+- **The Calendar tab**, opened with **Week ↗** at Today's right or
+  **Teams: Open Calendar**, shows the week or the month, with a Week |
+  Month toggle.
+- It needs `Calendars.Read`. With chirp's own app, **Allow calendar** in
+  Today asks for it by name, as **Allow mail** asks for mail: the admin
+  link never asks your admin for it. A company's own app or a token file
+  has it if that login does; otherwise Today says so.
+- The setting `teams.calendar.show` (on by default) turns it off: no
+  Today section, no tab, no reads, and calendar access never asked for.
+
+The design: [note 128](../../docs/notes/128-teams-calendar.md).
 
 ## Signing in
 
@@ -138,6 +165,7 @@ Email part:
 | Signing in | `User.Read`, `Chat.ReadWrite`, `ChatMessage.Send`, `Chat.Create`, `User.ReadBasic.All`, `offline_access` | your profile; reading your chats, sending, marking read; starting a 1:1 with someone found by name; staying signed in | usually you, if your company lets users approve apps |
 | **Enable channels** (a button in the sidebar) | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All`, `ChannelMessage.Send` | your teams and channels, reading and posting in them, channel mentions | `ChannelMessage.Read.All` needs an admin |
 | **Allow mail** (the Email view) | `Mail.Read`, `Mail.Send` | reading your mail; sending your replies | usually you |
+| **Allow calendar** (Today, in the sidebar) | `Calendars.Read` | reading your calendar ([The calendar](#the-calendar)) | usually you |
 
 - If your company requires an admin to approve chirp, send them this link:
   `https://login.microsoftonline.com/organizations/adminconsent?client_id=5d0faf94-77bc-41c5-8c4f-73bacc2040ff`
@@ -210,7 +238,8 @@ Setup notes: [docs/notes/901-setup.md](docs/notes/901-setup.md).
 What chirp is for and the decisions behind it:
 [docs/notes/101-design.md](docs/notes/101-design.md), and sign-in in
 [docs/notes/201-sign-in.md](docs/notes/201-sign-in.md). Needs you and the
-badge: [note 121](../../docs/notes/121-teams-needs-you.md).
+badge: [note 121](../../docs/notes/121-teams-needs-you.md). The calendar:
+[note 128](../../docs/notes/128-teams-calendar.md).
 
 ## License
 

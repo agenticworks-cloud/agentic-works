@@ -340,7 +340,11 @@ nothing, as before. Built on works6 and merged locally into main in `ae202e86` a
   had wrapped came out with the `?` of the address inside it as `%253F`, and Microsoft answered "Bad Request" *(Sean,
   2026-12-09: "clicking the link shows bad reqeuest"; fixed the same day, merged locally into main in `e69c5ac` and
   included in 1.1.38)*. **Open in Outlook** and a draft's row open their links the same way, a `%2B` in an email's id
-  having come out a `+`.
+  having come out a `+`. Since 2026-12-17 a plain click on a link to a ticket or a Confluence page of the Jira part's
+  site, inside Safe Links or not, opens it in the Jira part instead, by the address inside the wrapper, and a ticket key
+  of a project the Jira part knows is a link in a body, as it's written or as text, but not in a junk email's. A
+  Ctrl/Cmd-click, any other link, and one the Jira part can't open go to the browser as above, wrapper and all
+  *(Sean, 2026-12-17: "every place"; [note 130](130-links-to-jira-open-in-jira.md); built on links-to-jira)*.
 - **A picture's address is left out** of an email shown as text *(Sean, 2026-12-10, of a tracking picture's
   `[https://…]` in an email: "what is this?", then "yes" to its being hidden, a picture that is a link keeping its
   link)*. Graph's text form writes a picture as its address in square brackets: `[https://…]`, `[http://…]`, or

@@ -75,6 +75,16 @@ function graph(world) {
       return new Response(null, { status: 302, headers: { location: dl } });
     }
     if (p === '/me') return ok(ME);
+    // the calendar (note 128): world.events overlapping the range asked (all-day ones always; the host picks the day's)
+    if (p.startsWith('/me/calendarView?')) {
+      const q = new URLSearchParams(u.search), from = Date.parse(q.get('startDateTime')), to = Date.parse(q.get('endDateTime'));
+      return ok({ value: (world.events || []).filter((ev) => ev.isAllDay || (Date.parse(ev.start.dateTime + 'Z') < to && Date.parse(ev.end.dateTime + 'Z') > from)) });
+    }
+    // his meeting chats, in pages of world.meetingPage (50 when unset)
+    if (p.startsWith('/me/chats?') && decodeURIComponent(u.search).includes("$filter=chatType eq 'meeting'")) {
+      const sk = /&\$skip=(\d+)$/.exec(p);
+      return ok(page(world.meetingChats || [], p.replace(/&\$skip=\d+$/, ''), world.meetingPage || 50, sk ? Number(sk[1]) : 0));
+    }
     // the chat list, in pages of world.chatPage (Graph's 50 when unset) with its next link
     if (p.startsWith('/me/chats')) { const sk = /&\$skip=(\d+)$/.exec(p); return ok(page(world.chats, p.replace(/&\$skip=\d+$/, ''), world.chatPage || 50, sk ? Number(sk[1]) : 0)); }
     let m = /^\/chats\/([^/]+)\/messages\?\$top=(\d+)(?:&\$skip=(\d+))?/.exec(p);
@@ -125,6 +135,9 @@ function graph(world) {
     // a post's replies, newest first; 404 for a post it doesn't have
     m = /^\/teams\/([^/]+)\/channels\/([^/]+)\/messages\/([^/]+)\/replies\?\$top=(\d+)$/.exec(p);
     if (m) { const post = ((world.posts || {})[m[2]] || []).find((y) => y.id === m[3]); return post ? ok({ value: (post.replies || []).slice(0, Number(m[4])) }) : new Response('{}', { status: 404 }); }
+    // one chat, from the list or the meeting chats; 404 for one it doesn't have
+    m = /^\/chats\/([^/?]+)$/.exec(p);
+    if (m && init.method === 'GET') { const c = (world.chats || []).concat(world.meetingChats || []).find((x) => x.id === m[1]); return c ? ok(c) : new Response('{}', { status: 404 }); }
     return new Response('{}', { status: 404 });
   };
   fetch.calls = calls;
@@ -150,7 +163,7 @@ function start(world, o = {}) {
   ui.config['teams.needsYou.mentionsOnly'] = o.mentionsOnly;
   const sec = o.secrets || secrets();
   const configDir = o.configDir || path.join(dir, 'config');
-  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, chatEveryMs: o.chatEveryMs, configDir, now: o.now });
+  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, chatEveryMs: o.chatEveryMs, configDir, now: o.now, setTimeout: o.timers && o.timers.set, clearTimeout: o.timers && o.timers.clear });
   const h = { api, fetch, dir, context, watched, world, secrets: sec, configDir };
   running.push(h);
   return h;
@@ -1072,6 +1085,18 @@ test('recent emoji and the skin tone are kept for every tab, and the page loads 
   again.dispose(); h.api.dispose();
 });
 
+test('the chat tab runs the Jira link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const html = panel.webview.html;
+  const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
+  const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
+  assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
+  assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+  panel.dispose(); h.api.dispose();
+});
+
 // ---- channels (Task 11)
 const TEAM = 'T1', CHAN = '19:Xq7TfGkL2mPz9RbW4nVhJ8sYd5KwA6uE1oNiBtF2xy0@thread.tacv2';
 function channelWorld() {
@@ -1929,7 +1954,7 @@ test('sign-in comes back even if the token file does not change again', async ()
   const view = ui.resolveSidebar(); await settle();
   assert.strictEqual(lastState(view).status.kind, 'signin');
   fs.writeFileSync(tokenFile, JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
-  await ticks[0](); await settle();
+  for (const tick of ticks.slice()) await tick(); await settle();   // the Jira link rules' timer is among them
   assert.strictEqual(lastState(view).status, null, 'the periodic check found a good login');
   assert.ok(fetch.calls.some((c) => c.path.startsWith('/me/chats')));
 });
@@ -2269,8 +2294,10 @@ test('sign out deletes chirp\'s files', async () => {
 });
 
 // ---- from the final review (sign-in)
+// every interval's run in `ticks`, its period in `every` (its handle is its place, from 1); the timeouts in `soon`, run by
+// hand; what dispose clears in `cleared`
 function startWithTicks(world, o = {}) {
-  const ticks = [];
+  const ticks = [], every = [], soon = [], cleared = [];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-host-'));
   const tokenFile = path.join(dir, 'token.json');
   fs.writeFileSync(tokenFile, JSON.stringify({ access_token: o.token || MY_TOKEN, refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
@@ -2283,8 +2310,11 @@ function startWithTicks(world, o = {}) {
   ui.config['teams.signIn.clientId'] = o.clientId || '';
   ui.config['teams.signIn.tenant'] = o.tenant || '';
   ui.config['teams.needsYou.mentionsOnly'] = undefined;
-  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {}, setInterval: (fn) => { ticks.push(fn); return ticks.length; }, clearInterval: () => {}, secrets: o.secrets || secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config') });
-  const h = { api, fetch, dir, context, world, ticks, tokenFile };
+  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {},
+    setInterval: (fn, ms) => { ticks.push(fn); every.push(ms); return ticks.length; }, clearInterval: (t) => { cleared.push(t); },
+    setTimeout: (fn, ms) => { const t = { fn, ms }; soon.push(t); return t; }, clearTimeout: (t) => { cleared.push(t); },
+    secrets: o.secrets || secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config') });
+  const h = { api, fetch, dir, context, world, ticks, every, soon, cleared, tokenFile };
   running.push(h);
   return h;
 }
@@ -3607,6 +3637,544 @@ test('a sign-in while signed in that drops mail and fails to ask again is heard 
   want.dispose();
 });
 
+// ---- the calendar permission (note 128, "Permission"): mail's rules, with calendar for mail
+const CAL_WANTED = 'chirp.calendarWanted';
+/** What the sidebar's Today is told from now on: its access as it changes, 'off' while it isn't shown. */
+const hearCalendar = (view) => {
+  const from = view.webview.posted.length;
+  const of = (m) => (m && m.calendar ? (m.calendar.show ? m.calendar.access : 'off') : undefined);
+  const before = of(lastState(view));
+  return () => {
+    const out = []; let last = before;
+    for (const m of view.webview.posted.slice(from)) if (m.type === 'state' && of(m) !== last) { last = of(m); out.push(last); }
+    return out;
+  };
+};
+
+test('calendar: Allow calendar asks once, with chats and mail kept; refused leaves chats as they were', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services }); const view0 = ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  const want = svc.wantMail();
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  assert.strictEqual(h.api.calendar.now(), 'notAsked');
+  const heard = hearCalendar(view0);
+  const n = codes(h).length;
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed'); await settle();
+  assert.strictEqual(codes(h).length, n + 1, 'one code');
+  const scope = codes(h).at(-1).scope;
+  assert.ok(/Chat\.ReadWrite/.test(scope) && /Mail\.Read/.test(scope) && / https:\/\/graph\.microsoft\.com\/Calendars\.Read$/.test(scope), scope);
+  assert.ok(!/Calendars\.ReadWrite/.test(scope), 'never ReadWrite');
+  assert.strictEqual(h.context.globalState.get(CAL_WANTED), true);
+  assert.strictEqual(h.api.calendar.now(), 'allowed');
+  assert.deepStrictEqual(heard(), ['allowed']);
+  assert.strictEqual(svc.state().mail, 'allowed', 'mail kept');
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed');
+  assert.strictEqual(codes(h).length, n + 1, 'already allowed: nothing asked');
+  want.dispose();
+
+  // refused: Teams stays signed in with its chats and channels, and nothing is remembered
+  const services2 = fakeServices(); const w = chatWorld();
+  const h2 = start(w, { method: 'deviceCode', services: services2 }); const view = ui.resolveSidebar(); await settle();
+  const svc2 = services2.offered.microsoftSignIn; await svc2.signIn(); await settle();
+  const channels = lastState(view).channels, status = lastState(view).status;
+  w.loginAnswers = [{ status: 400, body: { error: 'expired_token' } }];
+  assert.strictEqual(await h2.api.calendar.allow(), 'failed'); await settle();
+  assert.strictEqual(svc2.state().signedIn, true);
+  assert.strictEqual(h2.api.calendar.now(), 'notAsked');
+  assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), [PLAT]);
+  assert.strictEqual(lastState(view).channels, channels);
+  assert.deepStrictEqual(lastState(view).status, status);
+  assert.strictEqual(signInState(view), null);
+  assert.strictEqual(h2.context.globalState.get(CAL_WANTED), undefined);
+});
+
+test('calendar: Allow mail after Allow calendar keeps Calendars.Read in its request, and the calendar stays allowed', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed'); await settle();
+  const n = codes(h).length;
+  const want = svc.wantMail();
+  assert.strictEqual(await svc.allowMail(), 'allowed'); await settle();
+  assert.strictEqual(codes(h).length, n + 1, 'one code, for mail');
+  const scope = codes(h).at(-1).scope;
+  assert.ok(/Mail\.Read/.test(scope) && /Calendars\.Read/.test(scope), scope);
+  assert.strictEqual(h.api.calendar.now(), 'allowed', 'the calendar kept');
+  want.dispose();
+});
+
+test('calendar: a company app or token file asks nothing; its access is read from the token\'s scopes', async () => {
+  ui.focused = true;
+  const h = start(chatWorld(), { method: 'deviceCode', clientId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  const before = codes(h).length;
+  assert.strictEqual(h.api.calendar.now(), 'allowed', 'no scp: counted as held');
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed');
+  assert.strictEqual(codes(h).length, before, 'nothing asked');
+
+  const w = chatWorld(); w.loginToken = JWT({ appid: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite User.Read' });
+  const h2 = start(w, { method: 'deviceCode', clientId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(h2.api.calendar.now(), 'noAccess');
+
+  const f = start(chatWorld(), { accessToken: JWT({ oid: 'me', scp: 'Chat.ReadWrite Mail.Read' }) }); ui.resolveSidebar(); await settle();
+  assert.strictEqual(f.api.calendar.now(), 'noAccess');
+  assert.strictEqual(await f.api.calendar.allow(), 'allowed');
+  assert.strictEqual(codes(f).length, 0);
+});
+
+test('at a sign-in with channels, mail and calendar wanted, a sign-in code user gets at most two codes', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(channelWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+  const want = svc.wantMail();
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  assert.ok(!/Calendars\./.test(codes(h).at(-1).scope), 'calendar not granted yet, so mail asks none');
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed');
+  assert.ok(/ChannelMessage\.Read\.All/.test(codes(h).at(-1).scope) && /Mail\.Send/.test(codes(h).at(-1).scope), 'calendar keeps channels and mail');
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.ok(/Calendars\.Read/.test(codes(h).at(-1).scope), 'Enable channels keeps calendar in the token');
+  assert.strictEqual(await svc.allowMail(), 'allowed');
+  const n = codes(h).length;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(codes(h).length - n <= 2, 'at most two codes: ' + (codes(h).length - n));
+  const last = codes(h).at(-1).scope;
+  assert.ok(/Mail\.Read/.test(last) && /Calendars\.Read/.test(last), last);
+  assert.deepStrictEqual([svc.state().mail, h.api.calendar.now()], ['allowed', 'allowed']);
+  want.dispose();
+
+  // no channels: the plain sign-in, then one step for mail and calendar together
+  const services2 = fakeServices(); const mem = memento();
+  const h2 = start(chatWorld(), { method: 'deviceCode', services: services2, memento: mem }); ui.resolveSidebar(); await settle();
+  const svc2 = services2.offered.microsoftSignIn; await svc2.signIn(); await settle();
+  const want2 = svc2.wantMail();
+  assert.strictEqual(await svc2.allowMail(), 'allowed');
+  assert.strictEqual(await h2.api.calendar.allow(), 'allowed');
+  const m = codes(h2).length;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(codes(h2).length, m + 2, 'plain, then mail and calendar in one');
+  assert.ok(/Mail\.Read/.test(codes(h2).at(-1).scope) && /Calendars\.Read/.test(codes(h2).at(-1).scope));
+  want2.dispose();
+  // calendar alone wanted (no part wants mail): the step still runs, for calendar only
+  const k = codes(h2).length;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(codes(h2).length, k + 2);
+  assert.ok(/Calendars\.Read/.test(codes(h2).at(-1).scope) && !/Mail\./.test(codes(h2).at(-1).scope), codes(h2).at(-1).scope);
+  assert.strictEqual(h2.api.calendar.now(), 'allowed');
+});
+
+test('the setting off: no request ever carries Calendars.Read', async () => {
+  ui.focused = true;
+  try {
+    ui.config['teams.calendar.show'] = false;
+    const services = fakeServices(); const mem = memento();
+    await mem.update(CAL_WANTED, true);   // granted before the setting went off
+    const h = start(channelWorld(), { method: 'deviceCode', services, memento: mem }); const view = ui.resolveSidebar(); await settle();
+    const svc = services.offered.microsoftSignIn; await svc.signIn(); await settle();
+    const want = svc.wantMail();
+    assert.strictEqual(h.api.calendar.now(), 'off');
+    assert.strictEqual(h.api.calendar.shown(), false);
+    assert.strictEqual(await h.api.calendar.allow(), 'cancelled', 'nothing asked');
+    await ui.commands['chirp.enableChannels'](); await settle();
+    assert.strictEqual(await svc.allowMail(), 'allowed');
+    await ui.commands['chirp.signIn'](); await settle();
+    assert.ok(codes(h).length > 0);
+    assert.ok(!codes(h).some((c) => /Calendars\./.test(c.scope)), codes(h).map((c) => c.scope).join('\n'));
+    want.dispose();
+    // turned on, then off again: heard each time
+    const heard = hearCalendar(view);
+    ui.setConfig('teams.calendar.show', true); await settle();
+    ui.setConfig('teams.calendar.show', false); await settle();
+    assert.deepStrictEqual(heard(), ['notAsked', 'off']);
+  } finally { delete ui.config['teams.calendar.show']; }
+});
+
+test("the setting off: the editor's quiet token check asks no Calendars.Read, so a grant taken back can't sign Teams out", async () => {
+  ui.focused = true;
+  const granted = async () => { const m = memento(); await m.update('chirp.editorAuth.calendar', true); await m.update(CAL_WANTED, true); return m; };
+  const quiet = () => ui.sessions.filter((c) => c.options && c.options.silent).map((c) => c.scopes);
+  try {
+    // on: once granted, the quiet check carries it
+    ui.sessions.length = 0;
+    ui.session = () => ({ accessToken: MY_TOKEN, account: { label: 'sean' } });
+    start(chatWorld(), { method: 'editor', memento: await granted() }); ui.resolveSidebar(); await settle();
+    assert.ok(quiet().some((s) => s.includes('Calendars.Read')), quiet().join('\n'));
+    // off: the editor has no session with it (the grant was taken back), and Teams stays signed in, asking none
+    ui.sessions.length = 0;
+    ui.session = (scopes) => (scopes.includes('Calendars.Read') ? undefined : { accessToken: MY_TOKEN, account: { label: 'sean' } });
+    ui.config['teams.calendar.show'] = false;
+    start(chatWorld(), { method: 'editor', memento: await granted() }); const view = ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'editor' }, 'still signed in');
+    assert.ok(quiet().length > 0);
+    assert.ok(!ui.sessions.some((c) => c.scopes.includes('Calendars.Read')), ui.sessions.map((c) => c.scopes.join(' ')).join('\n'));
+  } finally { delete ui.config['teams.calendar.show']; ui.session = () => undefined; }
+});
+
+test('a grant in another window is heard at the next token read', async () => {
+  ui.focused = true;
+  const sec = secrets(); const mem = memento();
+  const s1 = fakeServices();
+  const h1 = start(chatWorld(), { method: 'deviceCode', secrets: sec, memento: mem, services: s1 }); ui.resolveSidebar(); await settle();
+  await s1.offered.microsoftSignIn.signIn(); await settle();
+  const h2 = start(chatWorld(), { method: 'deviceCode', secrets: sec, memento: mem }); const view2 = ui.resolveSidebar(); await settle(100);
+  assert.strictEqual(h2.api.calendar.now(), 'notAsked');
+  const heard = hearCalendar(view2);
+  assert.strictEqual(await h1.api.calendar.allow(), 'allowed'); await settle();
+  assert.deepStrictEqual(heard(), [], 'nothing read yet, nothing heard');
+  await h2.api.refresh(); await settle();
+  assert.deepStrictEqual(heard(), ['allowed']);
+  assert.strictEqual(h2.api.calendar.now(), 'allowed');
+  await h2.api.refresh(); await settle();
+  assert.deepStrictEqual(heard(), ['allowed'], 'a read that changes nothing says nothing');
+  const asked = codes(h2).length;
+  assert.strictEqual(await h2.api.calendar.allow(), 'allowed');
+  assert.strictEqual(codes(h2).length, asked, 'no code of its own');
+});
+
+test('sign out forgets the calendar was wanted', async () => {
+  ui.focused = true;
+  const services = fakeServices();
+  const h = start(chatWorld(), { method: 'deviceCode', services }); ui.resolveSidebar(); await settle();
+  await services.offered.microsoftSignIn.signIn(); await settle();
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed');
+  assert.strictEqual(h.context.globalState.get(CAL_WANTED), true);
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(h.context.globalState.get(CAL_WANTED), undefined);
+  assert.strictEqual(h.api.calendar.now(), 'notAsked');
+});
+
+// ---- Today (note 128, "The Today section"): the sidebar's read of today's meetings, and its clicks
+const { CALENDAR_MS } = require('../src/calendar');
+const local = (h, min = 0, day = 17) => new Date(2026, 11, day, h, min);   // the machine's zone: the tests run in any
+const CAL_NOW = local(10, 15).getTime();
+const graphTime = (d) => d.toISOString().slice(0, -1);   // Graph's form: UTC, no zone written
+const THREAD = '19:meeting_NzY4ZjE2YWNtZQ@thread.v2';
+const THREAD_JOIN = `https://teams.microsoft.com/l/meetup-join/${encodeURIComponent(THREAD)}/0?context=%7b%22Tid%22%3a%22tid%22%7d`;
+const SHORT_JOIN = 'https://teams.microsoft.com/meet/2345678901?p=AcmeSync';
+const MCHAT = '19:meeting_QWNtZVN5bmM@thread.v2';
+const webLinkOf = (id) => 'https://outlook.office365.com/owa/?itemid=' + id;
+function event(id, start, mins, o = {}) {
+  return Object.assign({ id, subject: 'Meeting ' + id, start: { dateTime: graphTime(start), timeZone: 'UTC' }, end: { dateTime: graphTime(new Date(start.getTime() + mins * 60000)), timeZone: 'UTC' },
+    isAllDay: false, isCancelled: false, isOnlineMeeting: false, onlineMeeting: null, location: { displayName: '' },
+    organizer: { emailAddress: { name: 'Ann Sample', address: 'ann@example.com' } }, responseStatus: { response: 'accepted' }, webLink: webLinkOf(id) }, o);
+}
+const online = (joinUrl, o) => Object.assign({ isOnlineMeeting: true, onlineMeeting: { joinUrl } }, o);
+const meetingChat = (id, joinWebUrl, topic) => chat(id, { chatType: 'meeting', topic: topic || 'Meeting chat', onlineMeetingInfo: { joinWebUrl } });
+function calWorld() {
+  const w = chatWorld();
+  w.events = [
+    event('okr', local(10), 30, online(THREAD_JOIN, { subject: 'OKR weekly review', location: { displayName: 'Room 4B' } })),
+    event('sync', local(14, 30), 30, online(SHORT_JOIN, { subject: 'Acme sync' })),
+    event('lunch', local(12), 60, { subject: 'Lunch with Bo Example' }),
+    event('gone', local(11), 30, { subject: 'Cancelled one', isCancelled: true }),
+    event('no', local(16), 30, { subject: 'Declined one', responseStatus: { response: 'declined' } }),
+    event('offsite', local(0), 0, { subject: 'Acme offsite', isAllDay: true, start: { dateTime: '2026-12-17T00:00:00.0000000', timeZone: 'UTC' }, end: { dateTime: '2026-12-18T00:00:00.0000000', timeZone: 'UTC' } }),
+    event('tomorrow', local(9, 0, 18), 30, { subject: 'Tomorrow standup' }),
+  ];
+  return w;
+}
+const today = (view) => lastState(view).calendar;
+const calReads = (h) => h.fetch.calls.filter((c) => c.path.startsWith('/me/calendarView?'));
+const chatReads = (h) => h.fetch.calls.filter((c) => /^\/chats\/[^/?]+$/.test(c.path)).map((c) => c.path.slice('/chats/'.length));
+const meetingPages = (h) => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats?') && decodeURIComponent(c.path).includes("chatType eq 'meeting'")).length;
+const clickMeeting = async (view, id, type = 'openMeeting') => { view.webview._receive({ type, id }); await settle(); };
+const refused = (status) => (p) => (p.startsWith('/me/calendarView') ? new Response('{}', { status, headers: status === 429 ? { 'retry-after': '7' } : {} }) : undefined);
+/** The timers the host arms (the pollers' and the midnight one), run only when a test says. */
+function fakeTimers() {
+  const pending = new Map(); let n = 0;
+  const match = (want, ms) => (typeof want === 'function' ? want(ms) : ms === want);
+  return {
+    set: (fn, ms) => { pending.set(++n, { fn, ms }); return n; },
+    clear: (id) => { pending.delete(id); },
+    /** The delay of a pending timer that `want` (a delay, or a test of one) matches, else undefined. */
+    find: (want) => { const t = [...pending.values()].find((x) => match(want, x.ms)); return t && t.ms; },
+    fire(want) { for (const [id, t] of [...pending]) if (match(want, t.ms)) { pending.delete(id); t.fn(); } },
+  };
+}
+/** A delay from `t` that ends just after the next local midnight. */
+const midnightAfter = (t) => (ms) => { const d = new Date(t), next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); return t + ms >= next && t + ms < next + 60000; };
+
+test("Today: the sidebar gets today's meetings, cancelled and declined left out", async () => {
+  ui.focused = true;
+  const h = start(calWorld(), { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  const c = today(view);
+  assert.deepStrictEqual([c.show, c.access, c.noAccess, c.error, c.day], [true, 'allowed', null, null, '2026-12-17']);
+  assert.deepStrictEqual(c.meetings.map((m) => m.id), ['offsite', 'okr', 'lunch', 'sync'], "all-day first, then by start; tomorrow's left out too");
+  assert.deepStrictEqual(c.meetings[1], { id: 'okr', title: 'OKR weekly review', start: local(10).getTime(), end: local(10, 30).getTime(), allDay: false, day: null,
+    place: 'Room 4B', online: true, organizer: 'Ann Sample', response: 'accepted', joinable: true }, 'no joinUrl or webLink: the host keeps them for the clicks');
+  assert.strictEqual(c.meetings[2].joinable, false);
+  const asked = new URLSearchParams(calReads(h)[0].path.split('?')[1]);
+  assert.deepStrictEqual([asked.get('startDateTime'), asked.get('endDateTime')], [local(0).toISOString(), local(0, 0, 18).toISOString()], "today's local day");
+});
+
+test("Today: none while signed out; a company app without calendar access says so and reads nothing", async () => {
+  ui.focused = true;
+  const w = calWorld(); w.loginToken = JWT({ appid: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite User.Read' });
+  const h = start(w, { method: 'deviceCode', clientId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(today(view).show, false, 'signed out: no Today section');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual([today(view).show, today(view).access, today(view).noAccess], [true, 'noAccess', "Your company's app doesn't include calendar access."]);
+  assert.strictEqual(calReads(h).length, 0);
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(today(view).show, false);
+  ui.setConfig('teams.calendar.show', true); await settle();   // a setting change while signed out
+  try { assert.strictEqual(today(view).show, false, 'still none'); } finally { delete ui.config['teams.calendar.show']; }
+});
+
+test('Today: read every 5 minutes, on Refresh, on window focus, and at midnight; the setting off reads nothing', async () => {
+  ui.focused = true;
+  const timers = fakeTimers();
+  const h = start(calWorld(), { now: () => CAL_NOW, timers }); const view = ui.resolveSidebar(); await settle();
+  const reads = () => calReads(h).length;
+  assert.strictEqual(reads(), 1, 'at the sign-in');
+  timers.fire(CALENDAR_MS); await settle();
+  assert.strictEqual(reads(), 2, 'every 5 minutes');
+  await ui.commands['chirp.refresh'](); await settle();
+  assert.strictEqual(reads(), 3, 'on Refresh');
+  ui.setFocus(true); await settle();
+  assert.strictEqual(reads(), 4, 'when the window comes forward');
+  assert.ok(timers.find(midnightAfter(CAL_NOW)), 'a timer for midnight');
+  timers.fire(midnightAfter(CAL_NOW)); await settle();
+  assert.strictEqual(reads(), 5, 'at midnight');
+  try {
+    ui.setConfig('teams.calendar.show', false); await settle();
+    assert.strictEqual(today(view).show, false);
+    timers.fire(CALENDAR_MS); await ui.commands['chirp.refresh'](); ui.setFocus(true); timers.fire(midnightAfter(CAL_NOW)); await settle();
+    assert.strictEqual(reads(), 5, 'off: nothing read');
+    ui.setConfig('teams.calendar.show', true); await settle();
+    assert.deepStrictEqual([today(view).show, reads()], [true, 6], 'on again: read at once');
+  } finally { delete ui.config['teams.calendar.show']; }
+  // off from the start: nothing read
+  ui.config['teams.calendar.show'] = false;
+  try {
+    const h2 = start(calWorld(), { now: () => CAL_NOW }); const view2 = ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual([today(view2).show, calReads(h2).length], [false, 0]);
+  } finally { delete ui.config['teams.calendar.show']; }
+});
+
+test('Today: read when the sidebar comes into sight, not while signed out or with the setting off', async () => {
+  ui.focused = true;
+  const timers = fakeTimers();
+  const h = start(calWorld(), { now: () => CAL_NOW, timers }); const view = ui.resolveSidebar(); await settle();
+  const reads = () => calReads(h).length;
+  assert.strictEqual(reads(), 1, 'at the sign-in');
+  view._setVisible(false); await settle();
+  assert.strictEqual(reads(), 1, 'hidden: nothing');
+  view._setVisible(true); await settle();
+  assert.strictEqual(reads(), 2, 'shown again: one read');
+  view.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(reads(), 3, 'its page loaded: one read');
+  try {
+    ui.setConfig('teams.calendar.show', false); await settle();
+    view._setVisible(false); view._setVisible(true); view.webview._receive({ type: 'ready' }); await settle();
+    assert.strictEqual(reads(), 3, 'the setting off: nothing');
+  } finally { ui.setConfig('teams.calendar.show', true); await settle(); delete ui.config['teams.calendar.show']; }
+  const n = reads();
+  await ui.commands['chirp.signOut'](); await settle();
+  view._setVisible(false); view._setVisible(true); view.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(reads(), n, 'signed out: nothing');
+});
+
+test('Today: a 403 shows the no-access line and stops reading until Refresh', async () => {
+  ui.focused = true;
+  const timers = fakeTimers();
+  const w = calWorld(); w.fail = refused(403);
+  const h = start(w, { now: () => CAL_NOW, timers }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([today(view).access, today(view).noAccess, today(view).error], ['noAccess', "The token file's sign-in doesn't include calendar access.", null]);
+  assert.strictEqual(calReads(h).length, 1);
+  assert.strictEqual(timers.find(CALENDAR_MS), undefined, 'not read again in 5 minutes');
+  ui.setFocus(true); await settle();
+  assert.strictEqual(calReads(h).length, 1, 'nor when the window comes forward');
+  delete w.fail;
+  await ui.commands['chirp.refresh'](); await settle();
+  assert.strictEqual(calReads(h).length, 2, 'Refresh reads again');
+  assert.deepStrictEqual([today(view).access, today(view).noAccess, today(view).meetings.length], ['allowed', null, 4]);
+  assert.strictEqual(timers.find(CALENDAR_MS), CALENDAR_MS, 'and every 5 minutes again');
+
+  // Agentic Works' own app: the grant was taken back, so the section offers Allow calendar again, and it asks
+  const services = fakeServices(); const w2 = calWorld();
+  const h2 = start(w2, { method: 'deviceCode', services, now: () => CAL_NOW }); const view2 = ui.resolveSidebar(); await settle();
+  await services.offered.microsoftSignIn.signIn(); await settle();
+  assert.deepStrictEqual([today(view2).access, calReads(h2).length], ['notAsked', 0], 'nothing read before it is allowed');
+  assert.strictEqual(await h2.api.calendar.allow(), 'allowed'); await settle();
+  assert.deepStrictEqual([today(view2).access, calReads(h2).length, today(view2).meetings.length], ['allowed', 1, 4], 'read once allowed');
+  w2.fail = refused(403);
+  await ui.commands['chirp.refresh'](); await settle();
+  assert.deepStrictEqual([today(view2).access, today(view2).noAccess], ['notAsked', null]);
+  delete w2.fail;
+  const n = codes(h2).length;
+  await clickMeeting(view2, undefined, 'allowCalendar');
+  assert.strictEqual(codes(h2).length, n + 1, 'Allow calendar asks again, though the token still lists it');
+  assert.deepStrictEqual([today(view2).access, today(view2).meetings.length], ['allowed', 4]);
+});
+
+test('Today: after a 403, a sign-in reads the calendar again', async () => {
+  ui.focused = true;
+  const timers = fakeTimers();
+  // a company app whose token lists no scopes: counted as having the calendar, so the sign-in leaves its state as it was
+  const w = calWorld();
+  const h = start(w, { method: 'deviceCode', clientId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', now: () => CAL_NOW, timers }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual([today(view).access, calReads(h).length], ['allowed', 1]);
+  w.fail = refused(403);
+  timers.fire(CALENDAR_MS); await settle();
+  assert.deepStrictEqual([today(view).access, calReads(h).length], ['noAccess', 2]);
+  delete w.fail;
+  timers.fire(CALENDAR_MS); await settle();
+  assert.strictEqual(calReads(h).length, 2, 'stopped');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual([today(view).access, calReads(h).length, today(view).meetings.length], ['allowed', 3, 4], 'the sign-in reads again');
+});
+
+test('Allow calendar in the sidebar: asking while it runs; refused says so; Try again allows; Cancel goes back', async () => {
+  ui.focused = true;
+  const services = fakeServices(); const w = calWorld();
+  const h = start(w, { method: 'deviceCode', services, now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  await services.offered.microsoftSignIn.signIn(); await settle();
+  const heard = hearCalendar(view);
+  w.loginAnswers = [{ status: 400, body: { error: 'expired_token' } }];
+  await clickMeeting(view, undefined, 'allowCalendar');
+  assert.deepStrictEqual(heard(), ['asking', 'refused']);
+  await clickMeeting(view, undefined, 'allowCalendar');
+  assert.deepStrictEqual(heard(), ['asking', 'refused', 'asking', 'allowed']);
+  assert.deepStrictEqual([today(view).meetings.length, calReads(h).length], [4, 1]);
+
+  const s2 = fakeServices(); const w2 = calWorld();
+  start(w2, { method: 'deviceCode', services: s2, sleep: () => new Promise((r) => setTimeout(r, 10)) }); const view2 = ui.resolveSidebar(); await settle();
+  await s2.offered.microsoftSignIn.signIn(); await settle();
+  const heard2 = hearCalendar(view2);
+  w2.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };   // the code is never entered
+  view2.webview._receive({ type: 'allowCalendar' }); await settle();
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+  assert.deepStrictEqual(heard2(), ['asking', 'notAsked']);
+});
+
+test("Today: a failed read keeps the meetings and says Couldn't refresh the calendar; the next read clears it", async () => {
+  ui.focused = true;
+  const timers = fakeTimers();
+  const w = calWorld();
+  start(w, { now: () => CAL_NOW, timers }); const view = ui.resolveSidebar(); await settle();
+  const shown = today(view).meetings;
+  w.fail = refused(500);
+  timers.fire(CALENDAR_MS); await settle();
+  assert.deepStrictEqual([today(view).error, today(view).access, today(view).meetings], ["Couldn't refresh the calendar", 'allowed', shown]);
+  assert.strictEqual(timers.find(CALENDAR_MS), CALENDAR_MS, 'still read every 5 minutes');
+  delete w.fail;
+  timers.fire(CALENDAR_MS); await settle();
+  assert.strictEqual(today(view).error, null);
+  // throttled: the poller's backoff (Retry-After), not this line
+  w.fail = refused(429);
+  timers.fire(CALENDAR_MS); await settle();
+  assert.strictEqual(today(view).error, null);
+  assert.strictEqual(timers.find(7000), 7000, 'tried again when Graph says');
+});
+
+test('a meeting click: the thread id from the join link opens its chat', async () => {
+  ui.focused = true; ui.opened.length = 0;
+  const w = calWorld(); w.chats.push(meetingChat(THREAD, THREAD_JOIN, 'OKR weekly review'));
+  const h = start(w, { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  await clickMeeting(view, 'okr');
+  assert.deepStrictEqual(chatReads(h), [THREAD]);
+  assert.strictEqual(meetingPages(h), 0, 'no search');
+  assert.ok(h.api.conversations.tabs.has('chat:' + THREAD));
+  assert.deepStrictEqual(ui.opened, []);
+});
+
+test('a meeting click: a short meet link finds the chat by joinWebUrl', async () => {
+  ui.focused = true; ui.opened.length = 0;
+  // among the chats loaded
+  const w = calWorld(); w.chats.push(meetingChat(MCHAT, SHORT_JOIN, 'Acme sync'));
+  const h = start(w, { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  await clickMeeting(view, 'sync');
+  assert.deepStrictEqual([chatReads(h), meetingPages(h)], [[MCHAT], 0]);
+  assert.ok(h.api.conversations.tabs.has('chat:' + MCHAT));
+  // not loaded: his meeting chats, a page at a time
+  const filler = (i) => meetingChat(`19:meeting_other${i}@thread.v2`, 'https://teams.microsoft.com/meet/99' + i);
+  const w2 = calWorld(); w2.meetingPage = 1; w2.meetingChats = [filler(1), meetingChat(MCHAT, SHORT_JOIN)];
+  const h2 = start(w2, { now: () => CAL_NOW }); const view2 = ui.resolveSidebar(); await settle();
+  await clickMeeting(view2, 'sync');
+  assert.deepStrictEqual([meetingPages(h2), chatReads(h2)], [2, [MCHAT]]);
+  assert.ok(h2.api.conversations.tabs.has('chat:' + MCHAT));
+  // up to 5 pages: one on the sixth isn't found, and the click opens the meeting in Outlook
+  const w3 = calWorld(); w3.meetingPage = 1; w3.meetingChats = [1, 2, 3, 4, 5].map(filler).concat([meetingChat(MCHAT, SHORT_JOIN)]);
+  const h3 = start(w3, { now: () => CAL_NOW }); const view3 = ui.resolveSidebar(); await settle();
+  await clickMeeting(view3, 'sync');
+  assert.deepStrictEqual([meetingPages(h3), chatReads(h3)], [5, []]);
+  assert.deepStrictEqual(ui.opened, [webLinkOf('sync')]);
+});
+
+test('a meeting click: no chat, or a 404, opens the webLink and is remembered', async () => {
+  ui.focused = true; ui.opened.length = 0;
+  const h = start(calWorld(), { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  const graphCalls = h.fetch.calls.length;
+  await clickMeeting(view, 'lunch');
+  assert.deepStrictEqual(ui.opened, [webLinkOf('lunch')], 'not online: Outlook');
+  assert.strictEqual(h.fetch.calls.length, graphCalls, 'with no Graph call');
+  await clickMeeting(view, 'okr');   // its chat answers 404
+  assert.deepStrictEqual([chatReads(h), ui.opened.at(-1)], [[THREAD], webLinkOf('okr')]);
+  await clickMeeting(view, 'okr');
+  assert.deepStrictEqual([chatReads(h), ui.opened.at(-1)], [[THREAD], webLinkOf('okr')], 'remembered: not asked again');
+  await clickMeeting(view, 'sync');   // a short link no chat has
+  const pages = meetingPages(h);
+  assert.deepStrictEqual([pages, ui.opened.at(-1)], [1, webLinkOf('sync')]);
+  await clickMeeting(view, 'sync');
+  assert.deepStrictEqual([meetingPages(h), ui.opened.at(-1)], [pages, webLinkOf('sync')], 'remembered');
+  // a 403 on the chat: the same
+  const w2 = calWorld(); w2.meetingChats = [meetingChat(THREAD, THREAD_JOIN)];
+  w2.fail = (p) => (p === '/chats/' + THREAD ? new Response('{}', { status: 403 }) : undefined);
+  const h2 = start(w2, { now: () => CAL_NOW }); const view2 = ui.resolveSidebar(); await settle();
+  await clickMeeting(view2, 'okr'); await clickMeeting(view2, 'okr');
+  assert.deepStrictEqual([chatReads(h2), ui.opened.slice(-2)], [[THREAD], [webLinkOf('okr'), webLinkOf('okr')]]);
+  assert.strictEqual(h2.api.conversations.tabs.size, 0);
+});
+
+test("a meeting click: a chat not in the sidebar's list opens", async () => {
+  ui.focused = true; ui.opened.length = 0;
+  const w = calWorld(); w.meetingChats = [meetingChat(THREAD, THREAD_JOIN, 'OKR weekly review')];
+  w.messages[THREAD] = [msg('k1', 'b', '2026-12-17T09:58:00Z', 'the agenda')];
+  const h = start(w, { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  assert.ok(!lastState(view).chats.some((r) => r.id === THREAD), 'not in the list');
+  await clickMeeting(view, 'okr');
+  const panel = ui.panels.at(-1);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.ok(h.api.conversations.tabs.has('chat:' + THREAD));
+  assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').title, 'OKR weekly review', 'named by the meeting');
+  assert.deepStrictEqual(panel.webview.posted.find((x) => x.type === 'messages').messages.map((x) => x.id), ['k1']);
+  assert.deepStrictEqual(ui.opened, []);
+});
+
+test('Join opens the join link outside VS Code', async () => {
+  ui.focused = true; ui.opened.length = 0;
+  const h = start(calWorld(), { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  const graphCalls = h.fetch.calls.length;
+  await clickMeeting(view, 'okr', 'joinMeeting');
+  await clickMeeting(view, 'sync', 'joinMeeting');
+  assert.deepStrictEqual(ui.opened, [THREAD_JOIN, SHORT_JOIN]);
+  assert.deepStrictEqual([h.fetch.calls.length, h.api.conversations.tabs.size], [graphCalls, 0]);
+  await clickMeeting(view, 'lunch', 'joinMeeting');
+  assert.deepStrictEqual(ui.opened, [THREAD_JOIN, SHORT_JOIN], 'no join link: nothing opens');
+});
+
+// Week ↗ opening the Calendar tab: test/calendarTab.test.js
+
+test('at midnight Today reads the new day', async () => {
+  ui.focused = true;
+  const timers = fakeTimers(); let t = CAL_NOW;
+  const h = start(calWorld(), { now: () => t, timers }); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(today(view).day, '2026-12-17');
+  const wait = timers.find(midnightAfter(CAL_NOW));
+  t = CAL_NOW + wait;
+  timers.fire(wait); await settle();
+  assert.deepStrictEqual([today(view).day, today(view).meetings.map((m) => m.id)], ['2026-12-18', ['tomorrow']]);
+  assert.strictEqual(new URLSearchParams(calReads(h).at(-1).path.split('?')[1]).get('startDateTime'), local(0, 0, 18).toISOString());
+  assert.ok(timers.find(midnightAfter(t)), 'armed again for the next midnight');
+});
+
 test('viewMessage carries the sender id and the face src of the sender, replies and quote', () => {
   const { viewMessage } = require('../src/conversation');
   const m = msg('m1', 'b', '2026-11-17T09:00:00Z', 'hi', { replies: [msg('r1', 'c', '2026-11-17T09:01:00Z', 'yo')] });
@@ -3738,4 +4306,138 @@ test('records from before are rewritten hidden, once; and the copies from before
   assert.ok(fs.existsSync(path.join(needsDir(cfg), '.hidden-1')));
   assert.ok(fs.existsSync(path.join(h.dir, '.chirp', '.hidden-1')));
   h.api.dispose();
+});
+
+// links to the Jira part's tickets and pages open there (design note 130)
+const JIRA_SITE = 'https://example.atlassian.net';
+const { ASK_EVERY_MS, ASK_SOON_MS } = require('../src/jiraLinks');
+function jiraPart(answers) {
+  const calls = [];
+  const rules = { site: JIRA_SITE, pages: true, projects: ['PLAT'] };
+  const cmds = { 'jay.linkRules': () => rules, 'jay.openTicket': () => true, 'jay.openPage': () => true };
+  for (const [id, fn] of Object.entries(Object.assign(cmds, answers))) ui.commands[id] = async (...a) => { calls.push([id, ...a]); return fn(...a); };
+  return { calls, rules, done: () => { for (const id of Object.keys(cmds)) delete ui.commands[id]; } };
+}
+const linkRulesPosted = (panel) => panel.webview.posted.filter((x) => x.type === 'linkRules').map((x) => x.rules);
+
+test('a tab is told the Jira part\'s link rules when it is ready, and every tab when they change', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const jira = jiraPart({});
+  try {
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    assert.ok(jira.calls.some(([id]) => id === 'jay.linkRules'), 'asked at start');
+    const panel = await openTab(h, PLAT);
+    assert.deepStrictEqual(linkRulesPosted(panel), [{ site: JIRA_SITE, pages: true, projects: ['PLAT'] }]);
+    jira.rules.projects = ['PLAT', 'DEMO'];
+    panel._setView(true, true); await settle();
+    assert.deepStrictEqual(linkRulesPosted(panel), [{ site: JIRA_SITE, pages: true, projects: ['PLAT'] }, { site: JIRA_SITE, pages: true, projects: ['DEMO', 'PLAT'] }], 'told when the tab came into view and it had changed');
+    panel._setView(true, true); await settle();
+    assert.strictEqual(linkRulesPosted(panel).length, 2, 'not again while nothing changed');
+    panel.dispose(); h.api.dispose();
+  } finally { jira.done(); }
+});
+
+test('without the Jira part a tab is told there are no rules', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual(linkRulesPosted(panel), [{ site: null, pages: false, projects: [] }]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('the rules are asked again every five minutes, and the timer stops with the part', async () => {
+  const jira = jiraPart({});
+  try {
+    const h = startWithTicks({ chats: [] });
+    await settle();
+    const asked = () => jira.calls.filter(([id]) => id === 'jay.linkRules').length;
+    const before = asked();
+    assert.ok(before >= 1);
+    const linkTimer = h.every.indexOf(ASK_EVERY_MS) + 1;   // the link rules' timer, by its period
+    assert.ok(linkTimer > 0, 'a timer every five minutes');
+    for (const t of h.ticks.slice()) t();
+    await settle();
+    assert.ok(asked() > before, 'a tick asks');
+    h.api.dispose();
+    assert.ok(h.cleared.includes(linkTimer), 'the part stopping clears the link rules\' timer');
+  } finally { jira.done(); }
+});
+
+// ruling 8 (note 130): the parts start together, and the Jira part has a site only once it has signed in, pages only once
+// Confluence's check has passed; so the host asks again 2, 5, 15 and 45 seconds after its start
+test('the rules are asked again 2, 5, 15 and 45 s after the start, each change told to the tabs; the part stopping clears those to come', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  let rules = null;   // the Jira part still signing in
+  const jira = jiraPart({ 'jay.linkRules': () => rules });
+  try {
+    const h = startWithTicks(chatWorld()); ui.resolveSidebar(); await settle();
+    // the asks: the timeouts that share one callback, at ASK_SOON_MS; the part's other timeouts (its pollers', main's
+    // Teams calendar's) may come through the same seam
+    const byFn = new Map();
+    for (const t of h.soon) byFn.set(t.fn, [...(byFn.get(t.fn) || []), t]);
+    const asks = [...byFn.values()].find((ts) => String(ts.map((t) => t.ms)) === String(ASK_SOON_MS)) || [];
+    assert.deepStrictEqual(asks.map((t) => t.ms), ASK_SOON_MS.slice(), 'asked again 2, 5, 15 and 45 seconds after the start');
+    const panel = await openTab(h, PLAT);
+    const NONE = { site: null, pages: false, projects: [] };
+    const SIGNED_IN = { site: JIRA_SITE, pages: false, projects: ['PLAT'] }, PAGES = { site: JIRA_SITE, pages: true, projects: ['PLAT'] };
+    assert.deepStrictEqual(linkRulesPosted(panel), [NONE], 'no site yet');
+    const asked = () => jira.calls.filter(([id]) => id === 'jay.linkRules').length;
+    const answers = [null, SIGNED_IN, PAGES, PAGES];   // what the Jira part says at 2, 5, 15 and 45 s
+    for (const [i, t] of asks.entries()) {
+      rules = answers[i]; const n = asked();
+      t.fn(); await settle();
+      assert.strictEqual(asked(), n + 1, t.ms + ' ms: the Jira part is asked');
+    }
+    assert.deepStrictEqual(linkRulesPosted(panel), [NONE, SIGNED_IN, PAGES], 'each change told to the tab, once');
+    h.api.dispose();
+    assert.deepStrictEqual(asks.filter((t) => h.cleared.includes(t)).map((t) => t.ms), ASK_SOON_MS.slice(), 'the part stopping clears them');
+  } finally { jira.done(); }
+});
+
+test('a ticket link or page link a tab sends opens in the Jira part, else in the browser', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.opened.length = 0;
+  const jira = jiraPart({});
+  try {
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT);
+    const sent = async (m) => { panel.webview._receive(m); await settle(); };
+    const ran = (id) => jira.calls.filter(([c]) => c === id).map(([, a]) => a);
+    await sent({ type: 'openTicket', key: 'PLAT-1', url: JIRA_SITE + '/browse/PLAT-1' });
+    assert.deepStrictEqual(ran('jay.openTicket'), ['PLAT-1'], 'a link to the site\'s ticket goes to the Jira part as its key');
+    await sent({ type: 'openPage', url: JIRA_SITE + '/wiki/spaces/ENG/pages/42/Plan' });
+    assert.strictEqual(ran('jay.openPage').length, 1);
+    await sent({ type: 'openTicket', key: 'PLAT-9' });
+    assert.deepStrictEqual(ran('jay.openTicket').at(-1), 'PLAT-9', 'a key, with no url, goes to the Jira part');
+    await sent({ type: 'openTicket', key: 'SEC-9' });
+    assert.strictEqual(ran('jay.openTicket').length, 2, 'a key of a project it does not list opens nowhere');
+    assert.deepStrictEqual(ui.opened, []);
+    // refused by the Jira part: the browser, with the address as given
+    ui.commands['jay.openTicket'] = async () => false;
+    await sent({ type: 'openTicket', key: 'PLAT-2', url: JIRA_SITE + '/browse/PLAT-2' });
+    assert.deepStrictEqual(ui.opened, [JIRA_SITE + '/browse/PLAT-2']);
+    // not https: ignored
+    for (const url of ['http://example.atlassian.net/browse/PLAT-3', 'javascript:alert(1)', 42, null]) await sent({ type: 'openTicket', key: 'PLAT-3', url });
+    await sent({ type: 'openPage', url: 'file:///etc/passwd' });
+    assert.strictEqual(ui.opened.length, 1);
+    panel.dispose(); h.api.dispose();
+  } finally { jira.done(); }
+});
+
+// ruling 7 (note 130): the browser is given the address itself, a string, which VS Code opens as it is; a Uri's query
+// VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+test('a Safe Links address the Jira part can\'t open reaches the browser as the same string', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.opened.length = 0;
+  const INNER = JIRA_SITE + '/wiki/pages/viewpage.action?pageId=123';
+  const SAFE = 'https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.atlassian.net%2Fwiki%2Fpages%2Fviewpage.action%3FpageId%3D123&data=05%7C01%7C';
+  const jira = jiraPart({ 'jay.openPage': () => false });
+  const vscode = require('vscode'), open = vscode.env.openExternal, given = [];
+  vscode.env.openExternal = (u) => { given.push(u); return open(u); };
+  try {
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT);
+    panel.webview._receive({ type: 'openPage', url: SAFE }); await settle();
+    assert.deepStrictEqual(jira.calls.filter(([id]) => id === 'jay.openPage'), [['jay.openPage', INNER]], 'the Jira part is asked by the address inside');
+    assert.deepStrictEqual([given, ui.opened], [[SAFE], [SAFE]], 'it answers false: the browser is given the Safe Links address, the same string');
+    panel.dispose(); h.api.dispose();
+  } finally { vscode.env.openExternal = open; jira.done(); }
 });

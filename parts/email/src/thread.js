@@ -19,6 +19,7 @@
 // what it shows.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const path = require('node:path');
 const vscode = require('vscode');
 const { cleanSubject, fromHim } = require('./rules');
 const { dayClock } = require('./time');
@@ -29,6 +30,10 @@ const { dataUri, webPicturesOf, cidsOf, fetchWebPicture, createLimit } = require
 const { HTML_MOST } = require('./mail');
 const { htmlTreeOf, stopHtmlTrees, DEADLINE_MS } = require('./htmlTreeWorker');
 const ask = require('./ask');
+const { NO_RULES, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
+
+// the page's rules for a link to the Jira part (note 130), written into it before its own scripts
+const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 
 const VIEW_TYPE = 'pigeon.thread';
 const UNCLEAR = 'Not sent: an earlier reply on this thread is still unclear.';
@@ -127,6 +132,7 @@ class Threads {
     Object.assign(this, o);
     this.tabs = new Map();   // conversationId -> tab
     this.frontTab = null;
+    this.linkRules = NO_RULES;   // the Jira part's: refreshLinkRules asks
     this._webLimit = createLimit(WEB_AT_ONCE);   // the web pictures being fetched, for all the tabs
     this._faceV = 0;       // bumped when a photo arrives: the src then differs, so the page loads the replaced file again
     this._faceTimer = null;
@@ -143,6 +149,15 @@ class Threads {
     if (this._offFaces) { const o = this._offFaces; this._offFaces = null; (o.dispose || o)(); }
     if (this._faceTimer) { clearTimeout(this._faceTimer); this._faceTimer = null; }
     stopHtmlTrees();
+  }
+
+  /** Asks the Jira part which links are its (jay.linkRules); when the answer changed, keeps it and tells every open tab.
+   *  Without the part there are no rules, and no link is taken. */
+  async refreshLinkRules() {
+    const next = await askJira(vscode);
+    if (sameRules(next, this.linkRules)) return;
+    this.linkRules = next;
+    for (const tab of this.tabs.values()) this._post(tab, { type: 'linkRules', rules: next });
   }
 
   /** The webview may read the media folder and, for the photos, the cache folder. */
@@ -296,6 +311,7 @@ class Threads {
       const was = tab.active;
       tab.active = panel.active;
       if (!panel.active) return;
+      if (!was) this._bg(this.refreshLinkRules());   // a tab coming to the front asks the Jira part again
       this.frontTab = tab;
       if (!was) { tab.toFront = true; this._copy(tab); }   // a thread not yet read is copied when it has been
     });
@@ -331,7 +347,7 @@ class Threads {
     // a picture is the webview's own (a photo) or data the host gave (an email's): nothing is loaded from the web
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body data-email-css="${emailCss}" data-email-style="${attr(emailStyle)}"><script nonce="${nonce}" src="${emailJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${css}"></head><body data-email-css="${emailCss}" data-email-style="${attr(emailStyle)}"><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${emailJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
   }
 
   _receive(tab, m) {
@@ -341,6 +357,7 @@ class Threads {
       if (tab.view) this._postView(tab); else this._read(tab);
       this._ready(tab, outOf(m.out));
       this._bg(this._lookForChat(tab));
+      if (this.linkRules !== NO_RULES) this._post(tab, { type: 'linkRules', rules: this.linkRules });   // none to tell before
       return;
     }
     if (m.type === 'dirty') { tab.dirty = !!m.on; if (this.saved && this.saved.dirtied) this.saved.dirtied(tab.id, tab.dirty); return; }
@@ -348,7 +365,13 @@ class Threads {
     if (m.type === 'askMessage') { this._bg(this._askMessage(tab, m)); return; }
     if (m.type === 'send') { this._bg(this._send(tab, m)); return; }
     if (m.type === 'retry') { this._bg(this._retry(tab, m)); return; }
-    if (m.type === 'openLink') { if (isHttps(m.url)) this._open(m.url); return; }
+    if (m.type === 'openLink') {
+      if (!isHttps(m.url)) return;
+      // a plain click on a ticket or page of the Jira part's site opens there; any other click, as today
+      if (m.plain === true) this._bg(openThroughJira(vscode, m.url, (u) => this._open(u))); else this._open(m.url);
+      return;
+    }
+    if (m.type === 'openTicket') { if (typeof m.key === 'string') this._bg(openKey(vscode, m.key)); return; }
     if (m.type === 'pictures') { this._bg(this._pictures(tab, m)); return; }
     if (m.type === 'webPicture') { this._bg(this._webPicture(tab, m)); return; }
     if (m.type === 'asText') {
@@ -1138,6 +1161,7 @@ class Threads {
           ...this._htmlFor(m, sent),
           attachments: (m.attachments || []).map((a) => ({ name: a.name, size: a.size })), mine: fromHim(m, mine),
           ...(MARKS[m.folder] ? { mark: MARKS[m.folder] } : {}),
+          ...(m.folder === 'junk' ? { junk: true } : {}),   // its words show as words: no key in them is a link
         })),
       };
       // the tab's label stays the kind (TAB_TITLE, set at attach); the subject rides tab.view to the page's header

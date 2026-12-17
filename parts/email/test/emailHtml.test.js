@@ -139,6 +139,17 @@ test('a link shows its words and opens through the host; only an https address i
   assert.strictEqual(r.root.textContent, 'Open the chat plain mail top');
 });
 
+test('a link hands the host its click event too, for the keys held', () => {
+  const w = page(), got = [];
+  w.eval(SCRIPT);
+  const r = w.pigeonEmailHtml.render(treeOf('<a href="https://example.com/x">x</a>').tree, { onLink: (url, e) => got.push([url, e]) });
+  w.document.body.append(r.root);
+  const a = r.root.querySelector('a');
+  a.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+  a.click();
+  assert.deepStrictEqual(got.map(([url, e]) => [url, e.type, e.ctrlKey]), [['https://example.com/x', 'click', true], ['https://example.com/x', 'click', false]]);
+});
+
 test('pictures: one sent with the email waits for the host, one on the web for Show pictures, one written in shows; no other loads', () => {
   const png = 'data:image/png;base64,iVBORw0KGgo=';
   const r = show('<img src="cid:ana%40teams" alt="Ana" width="32" height="32"><img src=" https://p.example/logo.png?a=1&amp;b=2 " alt="Logo">'

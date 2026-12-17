@@ -34,7 +34,11 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
 - **A thread's tab** shows its newest 300 messages, each as it's written, in a light box of its own: its tables,
   colours and the pictures sent with it, with nothing in it that runs. Its pictures on the web load only when you
   press its **Show pictures**, for that time only, since the sender may learn you opened it. Links show by their
-  words, and only https ones open. An email in Junk Email shows as text, with no pictures and its links as text, as
+  words, and only https ones open. A click on a link to a Jira ticket or a Confluence page of the Jira part's site,
+  inside Outlook's Safe Links or not, opens it in the Jira part, or in the browser when the Jira part can't
+  (Ctrl/Cmd-click still opens the browser), and a ticket key of a project the Jira part knows is a link to the ticket,
+  but not in Junk Email ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)). An email in Junk Email
+  shows as text, with no pictures and its links as text, as
   Outlook turns them off; so does one over a megabyte, one that would keep the tab too long to build or lay out as
   written, an older one when the thread's HTML is too much to send the tab at once, or one past the thread's newest
   100, where a picture that is a link shows as a link named Picture. A text

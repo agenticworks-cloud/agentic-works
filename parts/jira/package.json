@@ -97,6 +97,10 @@
       {
         "command": "jay.activePageFile",
         "title": "Jira: Active Page File"
+      },
+      {
+        "command": "jay.linkRules",
+        "title": "Jira: Link Rules"
       }
     ],
     "menus": {
@@ -127,6 +131,10 @@
         },
         {
           "command": "jay.activePageFile",
+          "when": "false"
+        },
+        {
+          "command": "jay.linkRules",
           "when": "false"
         }
       ],

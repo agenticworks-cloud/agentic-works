@@ -3,6 +3,7 @@
 // Email, Jira, Repos and Pull requests parts, with secretCheck.js beside it.
 const test = require('node:test');
 const assert = require('node:assert');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -231,6 +232,44 @@ test('a service with no shim (no global storage): the short placeholder and the 
   assert.deepStrictEqual(r.held.map((x) => x.handle), [null]);
   const md = hideCopy((hide) => '# Page\n\n' + hide('key ' + K), { ...holder.hiding(), markdown: true });
   assert.strictEqual(md.text, ['# Page', '', ...notice({ markdown: true }), '', 'key ' + PH('AWS access key')].join('\n'));
+});
+
+// A value over 4,096 characters is hidden with the short placeholder: no holder keeps one, neither the window nor a
+// part, so it gets no handle (note 123, How much a window holds). The runs are made up here: SHA-256 chained from a
+// seed, in base64url, which the random rule finds whole
+const run = (n, seed) => {
+  let s = '', x = seed;
+  while (s.length < n) { x = crypto.createHash('sha256').update(x).digest('base64url'); s += x; }
+  return s.slice(0, n);
+};
+const AT = run(4096, 'at'), OVER = run(4097, 'over');
+
+test('the long sample runs are ones the random rule finds whole', () => {
+  for (const v of [AT, OVER]) assert.deepStrictEqual(findSecrets('token ' + v).map((f) => [f.name, f.value === v]), [[RANDOM, true]]);
+});
+
+test('a value over 4,096 characters is hidden with no handle, wherever it stands', () => {
+  // still among the values hidden (a tab names them in its note), and hidden wherever else it stands whole
+  const r = hideTexts(['token ' + AT, 'token ' + OVER, 'and ' + OVER], { handleOf: h });
+  assert.deepStrictEqual(r.texts, ['token ' + PHH(RANDOM, 'k7q2xm'), 'token ' + PH(RANDOM), 'and ' + PH(RANDOM)]);
+  assert.deepStrictEqual(r.held.map((x) => [x.value.length, x.handle]), [[4096, 'k7q2xm'], [4097, null]]);
+  // a copy: the notice, since something was hidden
+  const c = hideCopy((hide) => '# Chat\n\n' + hide('token ' + OVER) + '\nagain ' + OVER, { handleOf: h, shim: '/s' });
+  assert.strictEqual(c.text, ['# Chat', ...notice({ shim: '/s' }), '', 'token ' + PH(RANDOM), 'again ' + PH(RANDOM)].join('\n'));
+  assert.deepStrictEqual(c.held.map((x) => [x.value === OVER, x.handle]), [[true, null]]);
+  assert.strictEqual(body(html('<p>token ' + OVER + '</p>')), '<p>token ' + PH(RANDOM) + '</p>');
+  assert.strictEqual(hideText('token ' + OVER, { handleOf: h }), 'token ' + PH(RANDOM));
+  assert.strictEqual(hideText('token ' + AT, { handleOf: h }), 'token ' + PHH(RANDOM, 'k7q2xm'));
+});
+
+test('holderFor keeps no value over 4,096 characters, and sends none', () => {
+  const calls = [];
+  let listener = null;
+  const service = { shim: null, handleOf: h, exceptions: () => ({}), hold: (key, items) => calls.push([key, items.map((x) => x.value.length)]), release() {} };
+  const holder = holderFor({ value: service, onDidChange: (fn) => { listener = fn; return { dispose() {} }; }, dispose() {} });
+  holder.hold('a', 'Chat', [{ handle: null, value: OVER, rule: RANDOM, where: {} }, { handle: 'k7q2xm', value: AT, rule: RANDOM, where: {} }]);
+  listener(service);   // the service again: each key sent again, from what the part keeps
+  assert.deepStrictEqual(calls, [['a', [4096]], ['a', [4096]]]);
 });
 
 test('the copies are byte for byte the same', () => {

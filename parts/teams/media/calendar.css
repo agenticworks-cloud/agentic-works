@@ -1,0 +1,56 @@
+/* The Calendar tab (note 128): the bar, then the week (hours down the left, a column a day) or the month (a grid of
+   Sunday-started weeks). Colours are the theme's. The week's hour is 48px (calendar.js's HOUR). */
+html, body { height: 100%; }
+body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); }
+[hidden] { display: none !important; }
+button { font: inherit; cursor: pointer; border: none; padding: 2px 8px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
+.bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
+.bar .range { margin-left: 8px; font-weight: 600; }
+.bar .error { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--vscode-errorForeground); }
+.bar .toggle { display: inline-flex; }
+.bar .toggle button[aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.signed-out { padding: 16px; color: var(--vscode-descriptionForeground); }
+
+/* the week */
+.week-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.week-head, .allday-row, .cols { display: flex; }
+.week-head .gutter, .allday-row .gutter, .hours { flex: none; width: 52px; }
+.day-head, .allday-cell, .col { flex: 1; min-width: 0; border-left: 1px solid var(--vscode-editorGroup-border, var(--vscode-widget-border, transparent)); }
+.day-head { padding: 4px 6px; color: var(--vscode-descriptionForeground); }
+.day-head.today { color: var(--vscode-foreground); font-weight: 700; border-top: 2px solid var(--vscode-focusBorder); }
+.allday-row { border-bottom: 1px solid var(--vscode-editorGroup-border, var(--vscode-widget-border, transparent)); }
+.allday-cell { padding: 2px; display: flex; flex-direction: column; gap: 2px; }
+.event.allday { padding: 1px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); border-left: 3px solid var(--vscode-focusBorder); }
+.week-body { flex: 1; min-height: 0; overflow-y: auto; }
+.cols { height: 1152px; }
+.hours { position: relative; }
+.hour-label { box-sizing: border-box; height: 48px; padding: 0 6px; text-align: right; font-size: 11px; color: var(--vscode-descriptionForeground); }
+/* a line each hour, drawn behind the blocks */
+.col { position: relative; background-image: linear-gradient(to bottom, var(--vscode-editorGroup-border, var(--vscode-widget-border, transparent)) 1px, transparent 1px); background-size: 100% 48px; }
+.col.today { background-color: var(--vscode-list-inactiveSelectionBackground); }
+.block { position: absolute; box-sizing: border-box; padding: 1px 4px; overflow: hidden; cursor: pointer; display: flex; align-items: flex-start; gap: 4px;
+  font-size: 12px; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-editor-background); border-left: 3px solid var(--vscode-focusBorder); }
+.block:hover, .event.allday:hover, .mline:hover { background: var(--vscode-list-hoverBackground); }
+.block .time { flex: none; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); }
+.block .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.block .join { flex: none; padding: 0 6px; font-size: 11px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.block .join:hover { background: var(--vscode-button-hoverBackground); }
+.block.tentative, .event.allday.tentative, .mline.tentative { font-style: italic; }
+.now-line { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--vscode-editorError-foreground, var(--vscode-errorForeground)); pointer-events: none; z-index: 1; }
+
+/* the month: a day is tall enough for its date and three lines (calendar.js's MONTH_LINES) */
+.month-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.month-head { display: flex; }
+.month-head span { flex: 1; padding: 4px 6px; color: var(--vscode-descriptionForeground); }
+.weeks { flex: 1; display: flex; flex-direction: column; }
+.mweek { flex: 1; display: flex; min-height: 88px; }
+.mday { flex: 1; min-width: 0; padding: 2px 4px; overflow: hidden; cursor: pointer; border-top: 1px solid var(--vscode-editorGroup-border, var(--vscode-widget-border, transparent)); border-left: 1px solid var(--vscode-editorGroup-border, var(--vscode-widget-border, transparent)); }
+.mday:hover { background: var(--vscode-list-hoverBackground); }
+.mday.other { color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground)); }
+.mday.today .date { font-weight: 700; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.mday .date { display: inline-block; padding: 0 4px; margin-bottom: 2px; }
+.mline { padding: 0 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.mday .more { padding: 0 4px; font-size: 12px; color: var(--vscode-textLink-foreground); }

@@ -8,6 +8,8 @@
   'use strict';
   const vscode = acquireVsCodeApi();
   const d = document;
+  const jiraLinks = self.jiraLinks;   // which links are the Jira part's (src/jiraLinks.js, written into the page by the host)
+  let linkProjects = [];              // the Jira part's projects, whose keys in a body are links
   const NO_TEXT = 'No text to show. Open in Outlook shows it.';
   const CANT_READ = "Couldn't read this thread.";
   const CHECKING = 'Checking whether it went…';
@@ -386,7 +388,7 @@
         if (!a.firstChild) break;   // cut before its words
         a.setAttribute('href', '#');
         a.title = s.url;
-        a.addEventListener('click', (e) => { e.preventDefault(); vscode.postMessage({ type: 'openLink', url: s.url }); });
+        a.addEventListener('click', (e) => { e.preventDefault(); vscode.postMessage({ type: 'openLink', url: s.url, plain: jiraLinks.isPlainClick(e) }); });
         put(a);
       } else text(s.text);
     }
@@ -466,7 +468,7 @@
     emails.delete(id);
     let r = null;
     const began = performance.now(), until = began + ms;
-    try { r = EMAIL.render(kept.tree, { onLink: (url) => vscode.postMessage({ type: 'openLink', url }), until }); } catch (_) { r = null; }
+    try { r = EMAIL.render(kept.tree, { onLink: (url, e) => vscode.postMessage({ type: 'openLink', url, plain: jiraLinks.isPlainClick(e) }), until }); } catch (_) { r = null; }
     const ran = performance.now() - began;   // one that ran what one email may cost would run so again
     if (r && r.stopped && ms < EMAIL_MS && ran < EMAIL_MS) { short.set(id, { key: m.key, ms }); return LATER; }
     short.delete(id);
@@ -590,11 +592,12 @@
       }
     }
     let shown;
-    if (x) { read.left -= x.load; shown = x.host; shows(x); } else {
+    if (x) { read.left -= x.load; shown = x.host; shows(x); linkKeys(x.root); } else {
       const b = body(m.segments, Math.min(1, read.left) * TEXT_MOST);
       if (b.full && !b.words) { read.left = 0; return null; }
       read.left = b.full ? 0 : read.left - b.spent / TEXT_MOST;
       shown = b.out;
+      if (m.junk === true) shown.dataset.junk = '1'; else linkKeys(shown);   // a junk email's words are only words
     }
     const e = el('div', 'msg' + (m.mine ? ' mine' : ''));
     e.dataset.id = String(m.id);
@@ -624,6 +627,18 @@
       e.append(box);
     }
     return e;
+  }
+
+  /** The keys of the Jira part's projects in a drawn body (an email's root, or a text body) become links that open the
+   *  ticket there; with no projects, the links made before are undone. */
+  function linkKeys(root) {
+    jiraLinks.linkTicketKeys(root, linkProjects, d, (key) => vscode.postMessage({ type: 'openTicket', key }));
+  }
+  /** The Jira part's rules, as the host gives them (the page keeps only its projects): every body drawn is linked again. */
+  function takeLinkRules(rules) {
+    linkProjects = rules && Array.isArray(rules.projects) ? rules.projects.filter((p) => typeof p === 'string') : [];
+    for (const x of emails.values()) linkKeys(x.root);
+    for (const b of d.querySelectorAll('.messages .msg > .body:not(.email)')) if (!b.dataset.junk) linkKeys(b);
   }
 
   /** The host's word under a message, for 8 s, one at a time: after a message's Ask whose line did not go in the box. */
@@ -683,7 +698,8 @@
       }
     } else if (t.type === 'failed') {
       if (typeof t.error === 'string') replyFailed(t); else showFailure(t);   // a reply that failed, or a thread that couldn't be read
-    } else if (t.type === 'chat') showChat(t.chat === true);
+    } else if (t.type === 'linkRules') takeLinkRules(t.rules);
+    else if (t.type === 'chat') showChat(t.chat === true);
     else if (t.type === 'chatNote') { if (typeof t.text === 'string') { chatNote.textContent = t.text; chatNote.hidden = !t.text; } }
     else if (t.type === 'notice') note(t.id, t.text);
     else if (t.type === 'checking') replyChecking(t);

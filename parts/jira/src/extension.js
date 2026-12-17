@@ -19,6 +19,7 @@ const { createFrontSignal } = require('./front');
 const { Sidebar } = require('./sidebar');
 const { createPoller } = require('./poller');
 const { createConfluenceSide } = require('./confluenceSide');
+const { siteOrigin } = require('./jiraLinks');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
@@ -235,14 +236,14 @@ function activate(context, deps = {}) {
     // a tab's read (its open, the tabs' 30-second poll) feeds Needs you as observe() does
     onComments: (issue, comments) => { if (me.accountId) needs.fromComments(issue, comments, me.accountId); },
     // Confluence is created below; these reach it lazily (design 102, "In Jira tickets")
-    confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u) });
+    confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u), linkRules: () => linkRules() });
   // jira.ticketView: the one way a click in the sidebar opens a ticket (design 101, "Which view opens a ticket")
   const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
   // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
   const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
-    ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q),
+    ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
     onWrote: (pageId) => needs.answered('conf', pageId, { comment: true }), onReady: () => needsPoller.kickAfter() });
 
@@ -336,6 +337,13 @@ function activate(context, deps = {}) {
   const lastSession = () => { const v = store.get(LAST_SESSION); return v && typeof v === 'object' ? v : null; };
   /** The remembered sign-in's project list. */
   const lastProjects = () => { const l = lastSession(); const r = l && l.projects; return Array.isArray(r) ? r.filter((p) => p && typeof p.key === 'string') : []; };
+  /** The project keys jay.projectKeys gives: the loaded list, else the remembered one; none when signed out. */
+  const projectKeys = () => (s.running ? (s.projectsLoaded ? s.projects : s.remembered ? lastProjects() : []).map((p) => p.key) : []);
+  /** What jay.linkRules answers, and the ticket and page tabs' render messages carry (note 130). */
+  const linkRules = () => {
+    const site = s.running ? siteOrigin(conf.siteUrl()) : null;
+    return { site, pages: !!site && conf.canShowPages(), projects: projectKeys() };
+  };
 
   /** The account this sign-in is. Someone else than before: what jay holds in memory was theirs (seen.json on disk is this machine's and stays). */
   function becomeAccount(accountId) {
@@ -873,7 +881,9 @@ function activate(context, deps = {}) {
       try { await atlassian.open(k); } catch (e) { log(e); }
       return true;
     }),
-    vscode.commands.registerCommand('jay.projectKeys', () => (s.running ? (s.projectsLoaded ? s.projects : s.remembered ? lastProjects() : []).map((p) => p.key) : [])),
+    vscode.commands.registerCommand('jay.projectKeys', projectKeys),
+    // for every part's links (note 130): the site's origin, whether page links open here, and the known projects
+    vscode.commands.registerCommand('jay.linkRules', linkRules),
     // for perch: open a Confluence link in jay (false: open the browser), which links are jay's, and the page in front's file
     vscode.commands.registerCommand('jay.openPage', (url) => conf.openPage(url)),
     vscode.commands.registerCommand('jay.siteUrl', () => conf.siteUrl()),

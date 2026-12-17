@@ -1,6 +1,6 @@
 'use strict';
 // Signing in (design 201). Every way to sign in returns the same Auth object, which the rest of chirp uses for tokens:
-//   { method, accessToken(), refresh(), tenantId(), account(), signIn(opts), hasChannels(), hasMail(), signOut() }
+//   { method, accessToken(), refresh(), tenantId(), account(), signIn(opts), hasChannels(), hasMail(), hasCalendar(), signOut() }
 const { createTokenStore, SignInNeeded, Offline } = require('./tokenStore');
 
 /** chirp's app registration in Microsoft Entra: multitenant, a public client. Not a secret. */
@@ -16,6 +16,8 @@ const CHANNEL_SCOPES = ['Team.ReadBasic.All', 'Channel.ReadBasic.All', 'ChannelM
 // Mail (note 117) is a step of its own, asked by name: the app's registration doesn't list it, so the admin approval
 // link never asks a company to approve it. Only Mail.Read and Mail.Send: nothing here changes a mailbox.
 const MAIL_SCOPES = ['Mail.Read', 'Mail.Send'];
+// The calendar (note 128) is asked as mail is, by name: Calendars.Read only, since nothing here changes a calendar.
+const CALENDAR_SCOPES = ['Calendars.Read'];
 
 class SignInCancelled extends Error { constructor() { super('Sign-in was cancelled'); this.name = 'SignInCancelled'; } }
 /** kind: 'expired' | 'declined' | 'consent' | 'personal' | 'misconfigured' | 'unusable' | 'storage' | 'other' */
@@ -64,9 +66,12 @@ function claims(token) {
   try {
     const p = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
     if (!p || typeof p !== 'object') return null;
-    return { appid: p.appid || p.azp || null, tid: p.tid || null, oid: p.oid || null, upn: p.upn || p.preferred_username || null, name: p.name || null };
+    const scopes = typeof p.scp === 'string' ? p.scp.split(' ').filter(Boolean) : [];
+    return { appid: p.appid || p.azp || null, tid: p.tid || null, oid: p.oid || null, upn: p.upn || p.preferred_username || null, name: p.name || null, scopes };
   } catch (_) { return null; }
 }
+/** Whether a token's scopes give calendar access: any Calendars.Read… or Calendars.ReadWrite…; null when it lists none. */
+const calendarIn = (scopes) => (!scopes || !scopes.length ? null : scopes.some((x) => /^Calendars\.Read/.test(x)));
 
 const accountOf = (token, tenant) => { const c = claims(token); return c && c.oid ? { id: c.oid, username: c.upn, name: c.name, tenantId: c.tid || tenant || null } : null; };
 
@@ -84,6 +89,8 @@ function createTokenFileAuth({ file, fetch }) {
     async signIn() { keep(await store.accessToken()); },
     hasChannels: () => true,   // whatever the other tool's token carries; a 403 turns channels off
     hasMail: () => true,   // likewise; Teams asks for nothing with this method
+    // the token says, when it lists its scopes; one that doesn't counts as having it until a 403 says otherwise
+    hasCalendar: () => calendarIn((claims(last) || {}).scopes) !== false,
     async signOut() { last = null; },   // never touches the file
   };
 }
@@ -150,8 +157,9 @@ function createAuth({ method = 'auto', tokenFile = '', preferCode = false, makeE
     account: () => (active ? active.account() : null),
     hasChannels: () => (active ? active.hasChannels() : false),
     hasMail: () => (active ? active.hasMail() : false),
+    hasCalendar: () => (active ? active.hasCalendar() : false),
     async signOut() { if (active) await active.signOut(); active = null; },
   };
 }
 
-module.exports = { GRANTED_SCOPE, CHIRP_CLIENT_ID, DEFAULT_TENANT, createAuth, FALLBACK_NOTE, CODE_FALLBACK_NOTE, AUTHORITY, authorityFor, adminConsentLink, signInApp, clientIdProblem, tenantProblem, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, graphScope, claims, accountOf, createTokenFileAuth, SignInNeeded, Offline, SignInCancelled, SignInFailed };
+module.exports = { GRANTED_SCOPE, CHIRP_CLIENT_ID, DEFAULT_TENANT, createAuth, FALLBACK_NOTE, CODE_FALLBACK_NOTE, AUTHORITY, authorityFor, adminConsentLink, signInApp, clientIdProblem, tenantProblem, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, graphScope, claims, calendarIn, accountOf, createTokenFileAuth, SignInNeeded, Offline, SignInCancelled, SignInFailed };

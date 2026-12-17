@@ -30,13 +30,20 @@ select.copy, select.branch { font: inherit; color: var(--vscode-dropdown-foregro
 /* over a list kept from an earlier read, until the new one replaces it: when it was read */
 .asof { padding: 6px 6px 0; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
 .list { padding-top: 6px; }
-.line { display: grid; grid-template-columns: 12em 3.5em minmax(0, 1fr) auto; gap: 12px; align-items: baseline;
-  padding: 3px 6px; border-radius: 3px; cursor: pointer; }
+/* a PR or a commit as GitHub lists it, at every width (Sean, 2026-12-16: "the github's shape"): the title, wrapping,
+   then a grey line under it; a PR's dot at the left, a commit's short hash at the right */
+.line { display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: baseline;
+  padding: 6px; cursor: pointer; }
+.line + .line { border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
 .line:hover { background: var(--vscode-list-hoverBackground); }
-.line .state, .line .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.line .num, .line .who { color: var(--vscode-descriptionForeground); white-space: nowrap; }
-.line.commit { grid-template-columns: 5em minmax(0, 1fr) auto; }
-.line .sha { font-family: var(--vscode-editor-font-family, monospace); color: var(--vscode-descriptionForeground); }
+.line > .dot { margin: 0; }
+.line .title { font-weight: 600; overflow-wrap: anywhere; }
+.line .meta { grid-column: 2; color: var(--vscode-descriptionForeground); font-size: 0.92em; overflow-wrap: anywhere; }
+.line.commit { grid-template-columns: minmax(0, 1fr) auto; }
+.line.commit .title { grid-column: 1 / -1; }
+.line.commit .meta { grid-column: 1; }
+.line .sha { font-family: var(--vscode-editor-font-family, monospace); color: var(--vscode-descriptionForeground);
+  font-size: 0.92em; }
 .line.more { display: block; color: var(--vscode-textLink-foreground); }
 
 /* the state's dot, in the PRs panel's colours */

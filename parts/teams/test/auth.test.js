@@ -19,7 +19,7 @@ test('graph scopes are prefixed, offline_access is not', () => {
 });
 
 test('claims reads appid, falling back to azp', () => {
-  assert.deepStrictEqual(A.claims(jwt({ appid: 'app', tid: 't', oid: 'o', upn: 'u@x.com', name: 'U' })), { appid: 'app', tid: 't', oid: 'o', upn: 'u@x.com', name: 'U' });
+  assert.deepStrictEqual(A.claims(jwt({ appid: 'app', tid: 't', oid: 'o', upn: 'u@x.com', name: 'U' })), { appid: 'app', tid: 't', oid: 'o', upn: 'u@x.com', name: 'U', scopes: [] });
   assert.strictEqual(A.claims(jwt({ azp: 'app2', tid: 't', oid: 'o', preferred_username: 'p@x.com' })).appid, 'app2');
   assert.strictEqual(A.claims(jwt({ azp: 'a', preferred_username: 'p@x.com' })).upn, 'p@x.com', 'upn falls back to preferred_username');
 });
@@ -50,6 +50,37 @@ test('token-file auth reads the account from the token', async () => {
   assert.deepStrictEqual(a.account(), { id: 'me', username: 'alex@contoso.com', name: 'Alex', tenantId: 'tid' });
   assert.strictEqual(a.hasChannels(), true);
   assert.strictEqual(a.tenantId(), 'tid');
+});
+
+// ---- the calendar permission (note 128, "Permission")
+test('claims lists the scopes the token carries; calendarIn reads calendar access from them', () => {
+  assert.deepStrictEqual(A.CALENDAR_SCOPES, ['Calendars.Read']);
+  assert.deepStrictEqual(A.claims(jwt({ oid: 'o', scp: 'Chat.ReadWrite Calendars.Read  User.Read' })).scopes, ['Chat.ReadWrite', 'Calendars.Read', 'User.Read']);
+  assert.deepStrictEqual(A.claims(jwt({ oid: 'o' })).scopes, [], 'no scp: none listed');
+  assert.strictEqual(A.calendarIn(['Calendars.ReadWrite']), true);
+  assert.strictEqual(A.calendarIn(['Chat.ReadWrite', 'Calendars.Read.Shared']), true);
+  assert.strictEqual(A.calendarIn(['Mail.Read']), false);
+  assert.strictEqual(A.calendarIn([]), null, 'a token that lists none: unknown');
+});
+
+test('a token file has calendar access unless its token lists scopes without it', async () => {
+  const none = A.createTokenFileAuth({ file: tokenFile({ oid: 'me', scp: 'Chat.ReadWrite Mail.Read' }), fetch: async () => null });
+  await none.signIn({});
+  assert.strictEqual(none.hasCalendar(), false);
+  const has = A.createTokenFileAuth({ file: tokenFile({ oid: 'me', scp: 'Chat.ReadWrite Calendars.Read' }), fetch: async () => null });
+  await has.signIn({});
+  assert.strictEqual(has.hasCalendar(), true);
+  const silent = A.createTokenFileAuth({ file: tokenFile({ oid: 'me' }), fetch: async () => null });
+  await silent.signIn({});
+  assert.strictEqual(silent.hasCalendar(), true, 'no scp: counted as held until a 403 says otherwise');
+});
+
+test('createAuth forwards hasCalendar, false before any method is in use', async () => {
+  const m = { method: 'tokenFile', signIn: async () => {}, accessToken: async () => 't', hasCalendar: () => true };
+  const a = A.createAuth({ method: 'tokenFile', tokenFile: '/x', makeTokenFile: () => m });
+  assert.strictEqual(a.hasCalendar(), false);
+  await a.signIn({});
+  assert.strictEqual(a.hasCalendar(), true);
 });
 
 test('token-file signIn without a file is SignInNeeded', async () => {

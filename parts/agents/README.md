@@ -328,7 +328,12 @@ a letter, C or X.
 
 Answers are drawn as Markdown: headings, lists, tables, code, links. A
 link to a file opens it in the editor, at its line if it names one; an
-image or a PDF opens as it does from the Explorer. Each
+image or a PDF opens as it does from the Explorer. A click on a link to
+a Jira ticket or a Confluence page of the Jira part's site opens it in
+the Jira part, or in the browser when the Jira part can't (Ctrl/Cmd-click
+still opens the browser), and a ticket key of a project the Jira part
+knows, in an answer or in your own message, is a link to the ticket
+([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)). Each
 code block, and each tool call's command, shows a copy button when the
 pointer is over it. The
 transcript keeps to its end as more arrives, until you scroll away to
@@ -1016,10 +1021,12 @@ value to that command, and anything else stops the command. While the
 check is on, a value a copy hid is looked for, as it is, in later tool
 output, and an output that holds one is withheld; a short or plain
 value is not looked for. Each window serves its values on a socket in
-`~/.local/share/perch/secret-windows/` that only you can open. On
-Windows a copy shows `[secret hidden: <rule>]`, with no handle: there is
-no `aw-secret` there. The design and what was built are in
-[note 123](../../docs/notes/123-secrets-in-copies.md).
+`~/.local/share/perch/secret-windows/` that only you can open. A window
+holds at most 10,000 values, of 1 MiB in all, the oldest going first,
+and none over 4,096 characters: a longer one is hidden all the same,
+with no handle. On Windows a copy shows `[secret hidden: <rule>]`, with
+no handle: there is no `aw-secret` there. The design and what was built
+are in [note 123](../../docs/notes/123-secrets-in-copies.md).
 
 An MCP server's answers can be hidden too, by `aw-mcp-filter`: a small
 MCP server of Agentic Works' that stands in front of another under its

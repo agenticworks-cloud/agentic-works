@@ -81,8 +81,8 @@ release and each deploy of a company's installer wait for Sean's go-ahead.
 All four are plain JavaScript with no build step, target VS Code `^1.90`, and prefix every setting, command,
 view and file with their own name, so **nothing collides**. They talk today through commands (kestrel →
 `perch.openPrSession`, `perch.findPrSession`, `perch.notePrMerged`, `perch.insertText`; Perch → `jay.activeIssueFile`,
-`jay.activePageFile`, `jay.projectKeys`, `jay.siteUrl`, `jay.openPage`, `jay.openTicket` and jay's page types) and
-through files in `~/.chirp` and `~/.jay`.
+`jay.activePageFile` and jay's page types; Perch, chirp and the Email and Repos parts → `jay.linkRules`, then
+`jay.openTicket` and `jay.openPage` for a link to Jira) and through files in `~/.chirp` and `~/.jay`.
 
 ## How it is made
 
@@ -2422,6 +2422,47 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   past its thread's newest 100, still shows as text; a text too long to lay out in time is cut, its rest in Outlook; and
   the copies agents read stay text. Built on email-as-written, from local main at `30e8e214`; merged locally into main
   in `e791e154` and included in 1.1.45.
+- **Using a key sent in a chat: what happens, step by step — Written on key-from-chat-steps, merged locally into main in
+  `ff7c4b6e` and included in 1.1.46** *(Sean, 2026-12-16, asking to be shown step by step what happens when he asks an
+  agent to use a colleague's keys and configure the cluster, then "document this in its entirety";
+  [note 127](127-key-from-a-chat-step-by-step.md); works4, from local main at `7465eb29`)*. One ask followed through
+  notes 112, 123, 124 and 126: which chat the agent reads, how the keys reach it as placeholders with handles, from the
+  copy or through the ms365 server, the command it writes, `aw-secret`'s ask, and what is looked for after; then a
+  terminal, the check off, Codex and Windows. Its flows are nine numbered UML sequence diagrams, each followed by a
+  numbered line for every step *(Sean, 2026-12-16: "each flow, number them, and, after the diagram, have numbered lines
+  with what the flow does")*, after two of the whole path with `aw-mcp-filter` in front of the ms365 server *(Sean,
+  2026-12-17: "in a single diagram, tldr style, not verbose")*: a warm-up, with the filter, the window and `aw-secret`
+  drawn as one lifeline *(Sean: "as a warm up diagram")*, then the same at a glance *(both written on flows-at-a-glance,
+  merged locally into main in `fc5018be` and included in 1.1.46)*. It found three gaps: a key pair split across messages
+  can't be used from a copy, the items skill has no step for a person's name, and note 123 still called the MCP path
+  raw, which this branch corrects there.
+- **Teams: today's calendar in the sidebar, the week and month in a tab — Built on works2** *(Sean, 2026-12-17: "put
+  in the teams sidebar. as the sidebar is narrow, maybe today's calendar, and a way to show week or month calendar in
+  the main window?"; [note 128](128-teams-calendar.md), approved the same day; built on works2, from local main at
+  `c26f2735`, merged locally into main in `32d0d1ff` and included in 1.1.46)*. A Today section at the top of the Teams
+  sidebar lists today's meetings with Join, and folded, its tooltip lists those still to come; a click on a meeting
+  opens its meeting chat, else the meeting in Outlook on the web. Week ↗ and "Teams: Open Calendar" open a Calendar
+  tab with a Week | Month toggle. It only reads, with `Calendars.Read`, asked behind **Allow calendar** as Email's
+  mail permission is, and the setting `teams.calendar.show` turns it all off.
+- **A link to Jira opens in the Jira part, wherever it's clicked — Built on links-to-jira** *(Sean, 2026-12-17: "when
+  i click a jira link on teams chat, it opens up in an external brower, it should show up in the jira tab instead,
+  right?", then "every place"; [note 130](130-links-to-jira-open-in-jira.md), approved the same day; built on works5's
+  branch links-to-jira, from local main at `cb8c14a7`, merged locally into main in `94d6b754` and included in 1.1.46)*.
+  A plain click on a link to a ticket or a Confluence page of the Jira part's site opens it in the Jira part, in every
+  tab that shows someone's words: the Claude and Codex tabs, Teams, Email, the Jira part's ticket and page tabs, and the
+  Repos part's pull requests and commits. Ticket keys of the projects it knows are links there too, and Jira's smart
+  links, drawn as `[inlineCard]` before, are links in its own tabs. An email's Safe Links wrapper is looked inside. The
+  browser gets a link the Jira part can't open, and every other link as before. The rules are one file, copied into each
+  part as `sideBarTell.js` is.
+- **Secrets in memory: what a window holds is bounded — Built on held-values-bounded** *(Sean, 2026-12-17: "let's
+  discuss on secrets in memory. do we do upper cap?", then "how many pile up, oom, as we now would support always-on",
+  and "yes" to the three bounds and to building them, then "1 MiB of values" for the budget;
+  [note 123](123-secrets-in-copies.md#memory); built on works4's branch held-values-bounded, from local main at
+  `f560b0b4`, merged locally into main in `816f720b` and included in 1.1.46)*. A held value was a pointer into the
+  answer it was found in, so 50 answers of 2 MB with a key each kept 101 MB; each value is now a copy of its own, and
+  the same 50 keep 5.8 MB. A window holds at most 10,000 values, of 1 MiB in all, under all its tabs, filters,
+  terminals and copies, the oldest going first, and no value over 4,096 characters, which is hidden all the same, with
+  no handle.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

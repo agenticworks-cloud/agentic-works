@@ -7,14 +7,21 @@ const { JSDOM } = require('jsdom');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'sidebar.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'sidebar.css'), 'utf8');
 
-function page() {
+// opts.now: the page's clock (epoch ms), moved with p.at(ms); opts.saved: the state a reload starts from. The page's
+// setInterval is recorded, never run: p.tick() runs the minute timers once.
+function page(opts = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
-  const w = dom.window, posted = []; let saved;
-  w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
+  const w = dom.window, posted = []; let saved = opts.saved;
+  w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = JSON.parse(JSON.stringify(s)); } });
+  const clock = { now: opts.now }, timers = [];
+  if (opts.now != null) w.Date.now = () => clock.now;
+  w.setInterval = (fn, ms) => timers.push({ fn, ms });
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const key = (k, target) => (target || w.document).dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
-  return { w, d: w.document, posted, send, key };
+  const at = (ms) => { clock.now = ms; };
+  const tick = () => { for (const t of timers) if (t.ms === 60000) t.fn(); };
+  return { w, d: w.document, posted, send, key, at, tick, timers, saved: () => saved };
 }
 const row = (o) => Object.assign({ kind: 'chat', id: 'c', name: 'Chat', preview: 'X: hi', unread: false, unreadCount: null, mention: false, time: null }, o);
 const state = (o) => Object.assign({ type: 'state', chats: [], teams: [], status: null, reduceMotion: false, meName: 'Sean Ahn' }, o);
@@ -490,7 +497,7 @@ const needs = (rows, o) => Object.assign({ rows, count: rows.length, mentionsOnl
 test('Needs you comes first, with its count and the switch on its line', () => {
   const p = page();
   p.send(state({ needs: needs([need(), need({ key: 'chat:g', ref: { kind: 'chat', id: 'g' }, name: 'Ops, Ana, Ben', mention: true, preview: 'Ana: @Sean Ahn the keys' })], { mentionsOnly: false }), chats: [row({ id: 'n1' })] }));
-  const heads = [...p.d.querySelectorAll('.section')];
+  const heads = [...p.d.querySelectorAll('.section:not([hidden])')];   // Today, above it, shows only with a calendar
   assert.ok(heads[0].textContent.includes('Needs you'));
   assert.strictEqual(heads[0].querySelector('.needs-line').textContent, '2 · every new message');
   const rows = [...p.d.querySelectorAll('.needs .row')];
@@ -635,4 +642,207 @@ test('no Needs you while signed out, or from a host that sends none', () => {
   const q = page();
   q.send(state({}));
   assert.deepStrictEqual([q.d.querySelector('.needs-head').hidden, q.d.querySelector('.list.needs').hidden], [true, true]);
+});
+
+// ---- Today (note 128): today's meetings above Needs you; times are the machine's, as the page shows them
+const T = (h, m) => new Date(2026, 11, 17, h, m).getTime();
+const meeting = (o) => Object.assign({ id: 'm', title: 'Meeting', start: T(9, 0), end: T(9, 30), allDay: false, day: null, place: '', online: false, joinable: false, organizer: 'Ann Sample', response: 'accepted' }, o);
+const MEETINGS = [
+  meeting({ id: 'stand', title: 'Standup', start: T(9, 0), end: T(9, 30), online: true, joinable: true }),
+  meeting({ id: 'okr', title: 'OKR weekly review', start: T(10, 0), end: T(10, 30), online: true, joinable: true, organizer: 'Bo Example' }),
+  meeting({ id: 'acme', title: 'Acme sync', start: T(11, 0), end: T(11, 30), place: 'Room 4B', response: 'tentative' }),
+  meeting({ id: 'off', title: 'Acme offsite', start: T(0, 0), end: T(24, 0), allDay: true, day: '2026-12-17' }),
+];
+const calendar = (o) => Object.assign({ show: true, access: 'allowed', noAccess: null, meetings: MEETINGS, error: null, day: '2026-12-17' }, o);
+const signedInWith = (cal, o) => state(Object.assign({ signIn: null, account: { username: 'ann@example.com', method: 'editor' }, calendar: cal }, o));
+const todayRows = (p) => [...p.d.querySelectorAll('.list.today .row')];
+const fold = (p) => click(p, p.d.querySelector('.today-head'));
+
+test('Today sits above Needs you; hidden when calendar.show is false or signed out', () => {
+  const p = page({ now: T(10, 10) });
+  p.send(signedInWith(calendar(), { needs: needs([need()]) }));
+  const head = p.d.querySelector('.section.today-head'), list = p.d.querySelector('.list.today');
+  assert.deepStrictEqual([head.hidden, list.hidden], [false, false]);
+  assert.strictEqual([...p.d.querySelectorAll('.section:not([hidden])')][0], head, 'the first section');
+  assert.ok(head.compareDocumentPosition(p.d.querySelector('.needs-head')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.strictEqual(list.nextElementSibling, p.d.querySelector('.needs-head'));
+  assert.deepStrictEqual([head.getAttribute('role'), head.tabIndex, head.getAttribute('aria-expanded')], ['button', 0, 'true']);
+  assert.strictEqual(head.querySelector('.twisty').textContent, '⌄');
+  assert.ok(head.textContent.startsWith('⌄Today'));
+  assert.strictEqual(head.querySelector('button.today-week').textContent, 'Week ↗');
+  p.send(signedInWith(calendar({ show: false, meetings: [] })));
+  assert.deepStrictEqual([head.hidden, list.hidden], [true, true]);
+  p.send(state({ signIn: { stage: 'signedOut' }, account: null, calendar: calendar() }));
+  assert.deepStrictEqual([head.hidden, list.hidden], [true, true]);
+  p.send(state({}));
+  assert.deepStrictEqual([head.hidden, list.hidden], [true, true], 'a host that sends none');
+});
+
+test('open: time, title, · place, Join only when joinable, All day first; past faded, the now line, the current one highlighted', () => {
+  const p = page({ now: T(10, 10) });
+  p.send(signedInWith(calendar()));
+  const rows = todayRows(p);
+  assert.deepStrictEqual(rows.map((r) => r.querySelector('.time').textContent), ['All day', '9:00', '10:00', '11:00']);
+  assert.deepStrictEqual(rows.map((r) => r.querySelector('.name').textContent), ['Acme offsite', 'Standup', 'OKR weekly review', 'Acme sync']);
+  assert.deepStrictEqual(rows.map((r) => r.querySelector('.place') && r.querySelector('.place').textContent), [null, null, null, '· Room 4B']);
+  assert.deepStrictEqual(rows.map((r) => !!r.querySelector('button.join')), [false, true, true, false]);
+  assert.strictEqual(rows[1].querySelector('button.join').textContent, 'Join');
+  assert.deepStrictEqual(rows.map((r) => r.classList.contains('past')), [false, true, false, false]);
+  assert.deepStrictEqual(rows.map((r) => r.classList.contains('now')), [false, false, true, false]);
+  const line = p.d.querySelector('.list.today .now-line');
+  assert.ok(line, 'the now line');
+  assert.strictEqual(line.previousElementSibling, rows[1], 'after the last past meeting');
+  assert.strictEqual(line.nextElementSibling, rows[2], 'before the next');
+  assert.ok(/\.row\.meeting\.past[^{]*\{[^}]*opacity/.test(CSS), 'past faded');
+  assert.ok(/\.row\.meeting\.now[^{]*\{[^}]*background:\s*var\(--vscode-/.test(CSS), 'the current one highlighted');
+  assert.ok(/\.now-line[^{]*\{[^}]*border-top:[^;}]*var\(--vscode-/.test(CSS), 'a thin line');
+  p.send(signedInWith(calendar({ meetings: [meeting({ id: 'late', title: 'Late', start: T(14, 30), end: T(15, 0) })] })));
+  assert.strictEqual(p.d.querySelector('.list.today .time').textContent, '2:30', '12-hour, no AM/PM');
+  assert.strictEqual(p.d.querySelector('.list.today .now-line'), null, 'nothing past: no line');
+  p.send(signedInWith(calendar({ meetings: [] })));
+  assert.strictEqual(p.d.querySelector('.list.today .empty').textContent, 'Nothing left today');
+});
+
+test('folded: the heading reads Today · next 10:00 OKR weekly review, or · nothing left', () => {
+  const p = page({ now: T(9, 45) });
+  p.send(signedInWith(calendar()));
+  const next = p.d.querySelector('.today-head .today-next');
+  assert.strictEqual(next.textContent, '', 'open: no next on the heading');
+  fold(p);
+  assert.strictEqual(p.d.querySelector('.list.today').hidden, true);
+  assert.strictEqual(p.d.querySelector('.today-head').getAttribute('aria-expanded'), 'false');
+  assert.strictEqual(p.d.querySelector('.today-head .twisty').textContent, '›');
+  assert.strictEqual(next.textContent, '· next 10:00 OKR weekly review');
+  p.at(T(11, 45)); p.send(signedInWith(calendar()));
+  assert.strictEqual(next.textContent, '· nothing left', 'the all-day event is no next');
+});
+
+test("folded: the heading's tooltip lists the meetings still to come, the current one with (now), no heading line, all-day left out; none: Nothing left today", () => {
+  const p = page({ now: T(10, 10) });
+  p.send(signedInWith(calendar()));
+  const head = p.d.querySelector('.today-head');
+  assert.strictEqual(head.title, '', 'open: no tooltip');
+  fold(p);
+  assert.strictEqual(head.title, '10:00–10:30  OKR weekly review  (now)\n11:00–11:30  Acme sync · Room 4B');
+  p.send(signedInWith(calendar({ meetings: [meeting({ id: 'd', title: 'Design review', start: T(14, 30), end: T(15, 0) })] })));
+  assert.strictEqual(head.title, ' 2:30– 3:00  Design review', 'each time padded to 5');
+  p.at(T(15, 30)); p.send(signedInWith(calendar({ meetings: [meeting({ id: 'd', title: 'Design review', start: T(14, 30), end: T(15, 0) })] })));
+  assert.strictEqual(head.title, 'Nothing left today');
+});
+
+test("a row's tooltip: title, time range, place, organizer, online or not, the answer", () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar()));
+  const rows = todayRows(p);
+  assert.strictEqual(rows[2].title, 'OKR weekly review\n10:00–10:30\nOrganizer: Bo Example\nOnline meeting\nAccepted');
+  assert.strictEqual(rows[3].title, 'Acme sync\n11:00–11:30\nRoom 4B\nOrganizer: Ann Sample\nNot an online meeting\nTentative');
+  assert.strictEqual(rows[0].title, 'Acme offsite\nAll day\nOrganizer: Ann Sample\nNot an online meeting\nAccepted');
+  p.send(signedInWith(calendar({ meetings: [meeting({ response: 'none' }), meeting({ id: 'n', response: 'organizer' })] })));
+  assert.deepStrictEqual(todayRows(p).map((r) => r.title.split('\n').at(-1)), ['Not answered', "You're the organizer"]);
+});
+
+test('clicks post openMeeting, Join posts joinMeeting (and not openMeeting), Week ↗ posts openCalendar, Enter folds', () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar()));
+  const calls = () => p.posted.filter((m) => /Meeting|Calendar/.test(m.type));
+  click(p, todayRows(p)[3].querySelector('.name'));
+  assert.deepStrictEqual(calls(), [{ type: 'openMeeting', id: 'acme' }]);
+  p.posted.length = 0;
+  click(p, todayRows(p)[2].querySelector('button.join'));
+  assert.deepStrictEqual(calls(), [{ type: 'joinMeeting', id: 'okr' }]);
+  p.posted.length = 0;
+  click(p, p.d.querySelector('button.today-week'));
+  assert.deepStrictEqual(calls(), [{ type: 'openCalendar' }]);
+  assert.strictEqual(p.d.querySelector('.list.today').hidden, false, 'Week ↗ folds nothing');
+  const head = p.d.querySelector('.today-head');
+  p.key('Enter', head);
+  assert.deepStrictEqual([p.d.querySelector('.list.today').hidden, head.getAttribute('aria-expanded')], [true, 'false']);
+  p.key(' ', head);
+  assert.strictEqual(p.d.querySelector('.list.today').hidden, false);
+  p.posted.length = 0;
+  p.key('ArrowUp'); p.key('Enter');   // from Acme sync, selected by the click above
+  assert.deepStrictEqual(calls(), [{ type: 'openMeeting', id: 'okr' }], 'the arrow keys reach the meetings too');
+  p.posted.length = 0;
+  p.key('Enter', todayRows(p)[2].querySelector('button.join'));
+  assert.deepStrictEqual(calls(), [], 'Enter on Join is its click (a real button makes one), not the selected row');
+});
+
+test('tentative meetings in italics', () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar()));
+  assert.deepStrictEqual(todayRows(p).map((r) => r.classList.contains('tentative')), [false, false, false, true]);
+  assert.ok(/\.row\.meeting\.tentative[^{]*\{[^}]*font-style:\s*italic/.test(CSS));
+});
+
+test("access notAsked shows Allow calendar; refused shows Calendar wasn't allowed. with Try again; noAccess shows its text and no button", () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar({ access: 'notAsked', meetings: [] })));
+  const list = p.d.querySelector('.list.today');
+  assert.strictEqual(p.d.querySelector('.today-head').hidden, false);
+  click(p, btn(p, 'Allow calendar'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'allowCalendar' });
+  p.send(signedInWith(calendar({ access: 'asking', meetings: [] })));
+  assert.strictEqual(list.textContent, 'Asking…');
+  assert.strictEqual(list.querySelector('button'), null);
+  p.send(signedInWith(calendar({ access: 'refused', meetings: [] })));
+  assert.ok(list.textContent.startsWith("Calendar wasn't allowed."));
+  click(p, btn(p, 'Try again'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'allowCalendar' });
+  p.send(signedInWith(calendar({ access: 'noAccess', noAccess: "Your company's app doesn't include calendar access.", meetings: [] })));
+  assert.strictEqual(list.textContent, "Your company's app doesn't include calendar access.");
+  assert.strictEqual(list.querySelector('button'), null);
+  assert.strictEqual(list.querySelector('.row'), null);
+});
+
+test('Week ↗ shows only once calendar access is allowed', () => {
+  const p = page({ now: T(8, 0) });
+  const week = () => p.d.querySelector('button.today-week');
+  for (const access of ['notAsked', 'asking', 'refused', 'noAccess']) {
+    p.send(signedInWith(calendar({ access, meetings: [] })));
+    assert.strictEqual(week().hidden, true, access);
+  }
+  p.send(signedInWith(calendar()));
+  assert.strictEqual(week().hidden, false, 'allowed');
+});
+
+test("error shows Couldn't refresh the calendar under the heading", () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar({ error: "Couldn't refresh the calendar" })));
+  const err = p.d.querySelector('.list.today .today-error');
+  assert.strictEqual(err.textContent, "Couldn't refresh the calendar");
+  assert.strictEqual(p.d.querySelector('.list.today').firstElementChild, err, 'first under the heading');
+  assert.strictEqual(todayRows(p).length, 4, 'what was shown stays');
+  p.send(signedInWith(calendar()));
+  assert.strictEqual(p.d.querySelector('.today-error'), null, 'a good read clears it');
+});
+
+test('the minute tick moves the now line and the next without posting', () => {
+  const p = page({ now: T(9, 45) });
+  p.send(signedInWith(calendar()));
+  assert.ok(p.timers.some((t) => t.ms === 60000), 'a minute timer');
+  const line = () => p.d.querySelector('.list.today .now-line').previousElementSibling.querySelector('.name').textContent;
+  const nowRow = () => { const r = p.d.querySelector('.list.today .row.now'); return r && r.querySelector('.name').textContent; };
+  assert.deepStrictEqual([line(), nowRow()], ['Standup', null]);
+  const n = p.posted.length;
+  p.at(T(10, 10)); p.tick();
+  assert.deepStrictEqual([line(), nowRow()], ['Standup', 'OKR weekly review']);
+  p.at(T(10, 40)); p.tick();
+  assert.deepStrictEqual([line(), nowRow()], ['OKR weekly review', null]);
+  fold(p);
+  assert.strictEqual(p.d.querySelector('.today-next').textContent, '· next 11:00 Acme sync');
+  p.at(T(11, 40)); p.tick();
+  assert.strictEqual(p.d.querySelector('.today-next').textContent, '· nothing left');
+  assert.strictEqual(p.posted.length, n, 'nothing posted');
+});
+
+test('the fold is kept across reloads', () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar()));
+  fold(p);
+  assert.strictEqual(p.saved().todayClosed, true);
+  const q = page({ now: T(8, 0), saved: p.saved() });
+  q.send(signedInWith(calendar()));
+  assert.deepStrictEqual([q.d.querySelector('.list.today').hidden, q.d.querySelector('.today-head').getAttribute('aria-expanded')], [true, 'false']);
+  fold(q);
+  assert.strictEqual(q.saved().todayClosed, false);
 });

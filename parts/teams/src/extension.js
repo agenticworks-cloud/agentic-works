@@ -2,7 +2,7 @@
 // chirp: Microsoft Teams in VS Code. Wires sign-in (design 201), Graph, the pollers, the sidebar and the conversation tabs.
 const vscode = require('vscode');
 const fs = require('fs'); const os = require('os'); const path = require('path');
-const { createAuth, createTokenFileAuth, CHIRP_CLIENT_ID, signInApp, adminConsentLink, clientIdProblem, tenantProblem, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
+const { createAuth, createTokenFileAuth, CHIRP_CLIENT_ID, claims, calendarIn, signInApp, adminConsentLink, clientIdProblem, tenantProblem, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
 const { createEditorAuth } = require('./editorAuth');
 const { createDeviceCodeAuth } = require('./deviceCode');
 const { createGraph, GraphTimeout } = require('./graph');
@@ -21,9 +21,12 @@ const { hideText, holderFor } = require('./secretHide');
 const { htmlToText, textToHtml } = require('./html');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen');
 const { Conversations, VIEW_TYPE } = require('./conversation');
+const { ASK_EVERY_MS, ASK_SOON_MS } = require('./jiraLinks');
 const { createSavedTabs } = require('./savedTabs');
 const { createSignInService } = require('./signInService');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
+const { readMeetings, dayBounds, onDay, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('./calendar');
+const { createCalendarTab, VIEW_TYPE: CALENDAR_VIEW } = require('./calendarTab');
 
 const CHAT_LIST_MS = 30000;
 const CHECK_PARALLEL = 4;
@@ -31,6 +34,7 @@ const LISTS_KEY = 'chirp.lists';
 const OPEN_TABS_KEY = 'chirp.openTabs.v1';   // workspaceState: the conversation tabs open in this workspace (savedTabs.js)
 const CHANNELS_WANTED = 'chirp.channelsWanted';
 const MAIL_WANTED = 'chirp.mailWanted';
+const CALENDAR_WANTED = 'chirp.calendarWanted';   // Calendars.Read was granted once (note 128), as MAIL_WANTED
 const USER_SIGNED_OUT = 'chirp.userSignedOut';   // shared by windows, kept across reloads: only Sign In clears it
 const NO_TOKEN_FILE = 'Set teams.signIn.tokenFile to the token file to use.';
 const LOST = 'Signed out: sign in again';
@@ -52,7 +56,8 @@ let current = null;
 
 /**
  * @param deps for tests: cacheDir (the photos' folder; else the extension's global storage + /photos), fetch, chirpDir, watchFile, unwatchFile, setInterval, clearInterval, secrets, sleep, clientId,
- *             restoreGraceMs, configDir (Needs you's folder is its teams/needs; else ~/.config/agentic-works), now, watch
+ *             restoreGraceMs, configDir (Needs you's folder is its teams/needs; else ~/.config/agentic-works), now, watch,
+ *             setTimeout and clearTimeout (the pollers' timers, Today's midnight one and the Jira link rules' first asks)
  * @returns the running extension: refresh(), dispose(), and its parts for the later wiring
  */
 function activate(context, deps = {}) {
@@ -62,6 +67,7 @@ function activate(context, deps = {}) {
   carryOverSettings(vscode, context.globalState, { from: 'chirp', to: 'teams', keys: settingKeys(require('../package.json'), 'teams'), log }).catch(log);
   const watchFile = deps.watchFile || fs.watchFile, unwatchFile = deps.unwatchFile || fs.unwatchFile;
   const setIntervalFn = deps.setInterval || setInterval, clearIntervalFn = deps.clearInterval || clearInterval;
+  const setTimeoutFn = deps.setTimeout || setTimeout, clearTimeoutFn = deps.clearTimeout || clearTimeout;
   const fetchFn = deps.fetch || ((...a) => globalThis.fetch(...a));
   const defaultClientId = deps.clientId || CHIRP_CLIENT_ID;   // chirp's own app (a test's stand-in for it)
   const secrets = deps.secrets || context.secrets;
@@ -97,10 +103,28 @@ function activate(context, deps = {}) {
   let mailKey = 'unknown';
   const mailChanged = () => { const m = mailNow(); if (m !== mailKey) { mailKey = m; if (signedInKey === true) signInChanged('mail'); } };
   // every token read, Teams' own and the parts', may find what another window's step wrote (mail allowed there): the
-  // parts hear of it then (R38)
-  const readToken = async (read) => { const t = await read(); mailChanged(); return t; };
+  // parts hear of it then (R38); the calendar state likewise (note 128)
+  let lastToken = null;   // the token last read: a company app's calendar access is read from its scopes
+  const readToken = async (read) => { const t = await read(); lastToken = t; mailChanged(); calendarChanged(); return t; };
   // mail goes into a request only when it was granted before and a part wants it now (note 117)
   const mailAsked = () => methodNow() !== 'tokenFile' && !app.company && !!context.globalState.get(MAIL_WANTED) && wantsMail();
+  // The calendar permission (note 128), mail's rules with teams.calendar.show for "a part wants it". A company's app and
+  // the token file carry what their token's scopes say (a token that lists none counts as having it until a 403).
+  const calendarShown = () => cfg('calendar.show') !== false;
+  const calendarAsked = () => methodNow() !== 'tokenFile' && !app.company && !!context.globalState.get(CALENDAR_WANTED) && calendarShown();
+  /** @returns 'off' | 'allowed' | 'notAsked' | 'noAccess' */
+  const calendarNow = () => {
+    if (!calendarShown()) return 'off';
+    if (methodNow() === 'tokenFile') return auth.hasCalendar() ? 'allowed' : 'noAccess';
+    if (app.company) return calendarIn((claims(lastToken) || {}).scopes) !== false ? 'allowed' : 'noAccess';
+    return auth.hasCalendar() ? 'allowed' : 'notAsked';
+  };
+  // the sidebar's Today follows it (calendarMoved, below)
+  let calendarKey;
+  const calendarChanged = () => { const c = calendarNow(); if (c !== calendarKey) { calendarKey = c; calendarMoved(c); } };
+  // while a sign-in runs (its token reads, then signedIn()), a calendar change leaves the Calendar tab to signedIn(),
+  // which reads it once at the end, signed in
+  let signingIn = 0;
   // chirp.signedIn: true while a login works, for Agentic Works' walkthrough step; sent only when it changes
   let signedInKey;
   const setSignedIn = (v) => {
@@ -181,7 +205,7 @@ function activate(context, deps = {}) {
     const { clientId, tenant } = app;
     auth = createAuth({
       method: cfg('signIn.method') || 'auto', tokenFile, preferCode: app.company,
-      makeEditor: () => (vscode.authentication && vscode.authentication.getSession ? createEditorAuth({ authentication: vscode.authentication, clientId, tenant, state: context.globalState, granted: app.company, wantsMail }) : null),
+      makeEditor: () => (vscode.authentication && vscode.authentication.getSession ? createEditorAuth({ authentication: vscode.authentication, clientId, tenant, state: context.globalState, granted: app.company, wantsMail, wantsCalendar: calendarShown }) : null),
       makeDeviceCode: () => createDeviceCodeAuth(Object.assign({ secrets, fetch: fetchFn, clientId, tenant, granted: app.company, onCode: showCode }, deps.sleep ? { sleep: deps.sleep } : {})),
       makeTokenFile: () => createTokenFileAuth({ file: tokenFile, fetch: fetchFn }),
       onNote: (text) => setStatus({ kind: 'note', text }),
@@ -359,7 +383,7 @@ function activate(context, deps = {}) {
   }
 
   function addPoller(run, everyMs) {
-    const p = createPoller({ run: guarded(run), everyMs, isFocused, onThrottle: (note) => { s.throttle = note ? { kind: 'throttle', text: note } : null; showStatus(); }, onError: log });
+    const p = createPoller({ run: guarded(run), everyMs, isFocused, timers: deps.setTimeout ? { set: setTimeoutFn, clear: clearTimeoutFn } : undefined, onThrottle: (note) => { s.throttle = note ? { kind: 'throttle', text: note } : null; showStatus(); }, onError: log });
     pollers.push(p);
     p.remove = () => { p.stop(); const i = pollers.indexOf(p); if (i >= 0) pollers.splice(i, 1); };
     return p;
@@ -376,6 +400,7 @@ function activate(context, deps = {}) {
     if (s.signedOut) return;
     s.signedOut = true;
     setSignedIn(false);
+    sendCalendar();   // no Today section while signed out
     for (const p of pollers) p.stop();
     needs.hide();   // a lost sign-in keeps the records, for when it is back; Sign Out empties them (signOut)
     setSignIn({ stage: 'signedOut' });
@@ -427,7 +452,8 @@ function activate(context, deps = {}) {
   async function authenticated() {
     const prev = s.me && s.me.id;
     meFetched = false;
-    const me = await ensureMe();
+    let me;
+    signingIn++; try { me = await ensureMe(); } finally { signingIn--; }   // its token read may find the calendar changed
     const another = !!prev && prev !== me.id;
     const wasIn = signedInKey === true;
     if (another) { signInChanged('forget'); clearData(); s.me = me; meFetched = true; if (faces) faces.setMe(me.id); }
@@ -440,7 +466,11 @@ function activate(context, deps = {}) {
     // a first sign-in says 'signedIn', which already tells the mail state; one made while signed in says nothing, so a
     // plain sign-in that dropped mail is heard as a mail change
     if (signedInKey === true) mailChanged(); else mailKey = mailNow();
+    cal.forbidden = false;   // a sign-in reads the calendar again after a 403
+    signingIn++; try { calendarChanged(); } finally { signingIn--; }   // the tab is read once, below, when signed in
     setSignedIn(true);
+    sendCalendar();
+    calendarTab.refresh();   // a tab brought back while signed out reads now
     stopWatching();
     setSignIn(null);
     if (s.status && s.status.kind === 'signin') s.status = null;
@@ -460,6 +490,8 @@ function activate(context, deps = {}) {
     mentions.reset();
     if (faces) { faces.clear(); faces.setMe(null); }
     s.me = null; meFetched = false; s.chats = []; s.teams = []; s.counts.clear(); s.lastPreview.clear(); s.unwritten.clear(); s.chatPages = 1; s.moreChats = false;
+    Object.assign(cal, { meetings: [], day: null, error: null, forbidden: false }); noChat.clear();
+    calendarTab.close();   // it holds this account's meetings: closed, so a reload doesn't bring it back
     mirror.clearAll();
     conversations.closeAll();
     sidebar.update({ chats: [], teams: [], chatsLoaded: false, teamsLoaded: false });
@@ -496,8 +528,9 @@ function activate(context, deps = {}) {
     if (s.status && (s.status.kind === 'error' || s.status.kind === 'note' || s.status.kind === 'signin')) s.status = null;
     try { await authenticated(); } catch (e) { onPollError(e); return; }
     if (methodNow() !== 'tokenFile' && context.globalState.get(CHANNELS_WANTED) && !auth.hasChannels()) await enableChannels();
-    // the channels request carried mail too when it was wanted, so a sign-in code user isn't given three codes in a row
-    if (mailAsked() && !auth.hasMail()) await enableMail();
+    // the channels request carried mail and calendar too when they were wanted, so a sign-in code user isn't given three
+    // codes in a row; without it, mail and calendar are asked together in one step
+    if ((mailAsked() && !auth.hasMail()) || (calendarAsked() && !auth.hasCalendar())) await enableExtras();
   }
 
   /**
@@ -523,8 +556,8 @@ function activate(context, deps = {}) {
     const cancel = beginStep();
     if (!cancel) return;
     try {
-      // one token per way of signing in: mail stays in it when it is wanted
-      await auth.signIn({ channels: true, mail: mailAsked(), cancel });
+      // one token per way of signing in: mail and calendar stay in it when they are wanted
+      await auth.signIn({ channels: true, mail: mailAsked(), calendar: calendarAsked(), cancel });
       s.channels = 'enabled';
       await context.globalState.update(CHANNELS_WANTED, true);
       teamsPoller.kick(); mentionPoller.kick();
@@ -537,7 +570,7 @@ function activate(context, deps = {}) {
       endStep();
       sidebar.update({ signIn: null, channels: s.channels });
       needs.render();
-      mailChanged();
+      mailChanged(); calendarChanged();
     }
   }
 
@@ -547,20 +580,26 @@ function activate(context, deps = {}) {
    * it fails, and leaves its channels alone: Email says "Mail wasn't allowed."
    * @returns 'allowed' | 'cancelled' (Teams' own Cancel, or nothing was asked) | 'failed'
    */
-  async function enableMail() {
+  function enableMail() { return extraStep(() => ({ mail: true, calendar: calendarAsked() }), MAIL_WANTED); }
+  /** The calendar step (note 128), as the mail step, with mail kept when it is wanted. */
+  function enableCalendar() { return extraStep(() => ({ mail: mailAsked(), calendar: true }), CALENDAR_WANTED); }
+  /** At a sign-in: mail and calendar, whichever is wanted, in one step. */
+  function enableExtras() { return extraStep(() => ({ mail: mailAsked(), calendar: calendarAsked() }), null); }
+  /** One step asking chats, channels when they are on, and `ask()`'s mail and calendar; `wanted`: the key it sets. */
+  async function extraStep(ask, wanted) {
     const cancel = beginStep();
     if (!cancel) return 'cancelled';
     let answer = 'allowed';
     try {
-      await auth.signIn({ channels: auth.hasChannels(), mail: true, cancel });
-      await context.globalState.update(MAIL_WANTED, true);
+      await auth.signIn(Object.assign({ channels: auth.hasChannels() }, ask(), { cancel }));
+      if (wanted) await context.globalState.update(wanted, true);
     } catch (e) {
       answer = userCancelled ? 'cancelled' : 'failed';
       if (!(e instanceof SignInCancelled) && !(e instanceof SignInFailed)) log(e);
     } finally {
       endStep();
       sidebar.update({ signIn: null });
-      mailChanged();
+      mailChanged(); calendarChanged();
     }
     return answer;
   }
@@ -576,6 +615,16 @@ function activate(context, deps = {}) {
     return enableMail();
   }
 
+  /** What the sidebar's Allow calendar asks (Task 3), as allowMail; with teams.calendar.show off it asks nothing. */
+  async function allowCalendar() {
+    if (!calendarShown()) return 'cancelled';
+    if (methodNow() === 'tokenFile' || app.company) return 'allowed';
+    if (cancelSignIn || s.signedOut || !auth.current()) return 'cancelled';
+    if (!auth.hasCalendar()) { try { await readToken(() => auth.accessToken()); } catch (_) { /* the step asks */ } }
+    if (auth.hasCalendar()) { calendarChanged(); return 'allowed'; }
+    return enableCalendar();
+  }
+
   async function signOut() {
     if (cancelSignIn) cancelSignIn();
     for (const p of pollers) p.stop();
@@ -583,6 +632,8 @@ function activate(context, deps = {}) {
     try { await auth.signOut(); } catch (e) { log(e); }
     await context.globalState.update(CHANNELS_WANTED, undefined);
     await context.globalState.update(MAIL_WANTED, undefined);
+    await context.globalState.update(CALENDAR_WANTED, undefined);
+    lastToken = null;
     signInChanged('forget');   // Sign Out, never a lost login: others drop what they keep of this account
     clearData();
     needs.signedOut();
@@ -594,6 +645,145 @@ function activate(context, deps = {}) {
   }
 
   const chatPoller = addPoller(pollChats, CHAT_LIST_MS);
+
+  // ---- Today (note 128): today's meetings for the sidebar, read while signed in with the calendar shown and allowed
+  const COULDNT_REFRESH = "Couldn't refresh the calendar";
+  const NO_ACCESS = { company: "Your company's app doesn't include calendar access.", tokenFile: "The token file's sign-in doesn't include calendar access." };
+  // meetings: as read, with their links, which the clicks need and the page doesn't get. forbidden: a 403 said this
+  // sign-in can't read the calendar, whatever its token claims, until Refresh, a sign-in or a change in the token.
+  // asking, refused: the sidebar's Allow calendar is running, or failed
+  const cal = { meetings: [], day: null, error: null, forbidden: false, asking: false, refused: false };
+  const noChat = new Set();   // meetings whose chat Graph refused or doesn't have: their click opens Outlook until a reload
+  const ownApp = () => methodNow() !== 'tokenFile' && !app.company;
+  const signedInNow = () => signedInKey === true && !s.signedOut;
+  const localDay = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  // the Calendar tab (note 128): the week or month, read only while signed in with the calendar allowed. Without access
+  // (not asked, refused, or after a 403) it reads and logs nothing: null, an empty grid, until a grant or Refresh
+  const calendarTab = createCalendarTab({ vscode, context, now, log, signedIn: signedInNow, timers: { set: setTimeoutFn, clear: clearTimeoutFn },
+    read: async (from, to) => {
+      if (calendarAccess() !== 'allowed') return null;
+      const g0 = gen;
+      try { return await readMeetings(g, { from, to }); } catch (e) {
+        if (!(e && e.status === 403) || g0 !== gen) throw e;
+        // as Today's own 403: reading stops until Refresh, a sign-in or the token changes, and the sidebar says why
+        Object.assign(cal, { forbidden: true, meetings: [], error: null }); calendarPoller.stop(); sendCalendar();
+        return null;
+      }
+    },
+    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinMeeting(id) });
+  /** 'allowed' | 'notAsked' | 'asking' | 'refused' | 'noAccess'. A 403 with Agentic Works' own app means the grant was
+   *  taken back: Allow calendar again; with a company app or the token file, that way's no-access line. */
+  function calendarAccess() {
+    const c = calendarNow();
+    if (c === 'noAccess' || (c === 'allowed' && cal.forbidden && !ownApp())) return 'noAccess';
+    if (c === 'allowed' && !cal.forbidden) return 'allowed';
+    return cal.asking ? 'asking' : cal.refused ? 'refused' : 'notAsked';
+  }
+  function sendCalendar() {
+    const access = calendarAccess();
+    sidebar.update({ calendar: {
+      show: signedInNow() && calendarShown(), access,
+      noAccess: access === 'noAccess' ? NO_ACCESS[methodNow() === 'tokenFile' ? 'tokenFile' : 'company'] : null,
+      meetings: cal.meetings.map(meetingView), error: cal.error, day: cal.day || localDay(new Date(now())),
+    } });
+  }
+  async function pollCalendar() {
+    if (!signedInNow() || calendarNow() !== 'allowed' || cal.forbidden) return;
+    const g0 = gen, at = new Date(now());
+    let meetings;
+    try { meetings = onDay(await readMeetings(g, dayBounds(at)), at); } catch (e) {
+      if (g0 !== gen) return;
+      if (e && e.status === 403) { Object.assign(cal, { forbidden: true, meetings: [], error: null }); calendarPoller.stop(); sendCalendar(); return; }
+      // throttled, offline or the sign-in lost: the poller's backoff, or the sign-out, as for chats
+      if (stopsReads(e) && !(e instanceof GraphTimeout)) throw e;
+      log(e);
+      cal.error = COULDNT_REFRESH; sendCalendar(); return;
+    }
+    if (g0 !== gen) return;
+    Object.assign(cal, { meetings, day: localDay(at), error: null });
+    sendCalendar();
+  }
+  const calendarPoller = addPoller(pollCalendar, CALENDAR_MS);
+  /** Reading again: after Refresh, a sign-in, a grant, or the setting turned on. */
+  function resumeCalendar() {
+    cal.forbidden = false;
+    sendCalendar();
+    if (!signingIn) calendarTab.refresh();   // the tab too (it reads nothing without access); a sign-in reads it itself
+    if (signedInNow()) { calendarPoller.start(); calendarPoller.kick(); }
+  }
+  /** calendarNow() changed: the setting, a grant, the token's scopes. */
+  function calendarMoved(c) {
+    if (c === 'allowed') cal.refused = false;
+    if (c === 'off') { calendarPoller.stop(); sendCalendar(); } else resumeCalendar();
+  }
+  /** The sidebar's Allow calendar (and Try again). Access follows calendarNow() after it, not its answer: a company
+   *  app or the token file answers 'allowed' and may still have none. */
+  async function sidebarAllowCalendar() {
+    if (cal.asking) return;
+    cal.asking = true; cal.refused = false; sendCalendar();
+    let answer = 'cancelled';
+    // after a 403 with Agentic Works' own app the token may still list the grant taken back: the step asks again
+    try { answer = cal.forbidden && ownApp() ? await enableCalendar() : await allowCalendar(); } finally { cal.asking = false; }
+    cal.refused = answer === 'failed';
+    if (answer === 'allowed') resumeCalendar(); else sendCalendar();
+  }
+  // at the next local midnight (a second after, so the clock is surely in the new day) Today reads the new day
+  let midnight = null;
+  function armMidnight() {
+    const t = now();
+    midnight = setTimeoutFn(() => { midnight = null; calendarPoller.kick(); armMidnight(); }, dayBounds(new Date(t)).to.getTime() - t + 1000);
+  }
+  armMidnight();
+  sendCalendar();   // none until signed in
+
+  // a meeting clicked in Today or in the Calendar tab: each keeps the meetings it last read, whole
+  const meetingOf = (id) => cal.meetings.find((m) => m.id === id) || calendarTab.meetings().find((m) => m.id === id);
+  const openOutside = async (url) => { if (url) await vscode.env.openExternal(vscode.Uri.parse(url)); };
+  /** The meeting chat of a join link: the id in it, else a meeting chat with the same link, loaded or in up to 5 pages of his. */
+  async function meetingChatId(joinUrl) {
+    const inLink = chatIdFromJoinUrl(joinUrl);
+    if (inLink) return inLink;
+    const same = (c) => !!(c && c.onlineMeetingInfo && c.onlineMeetingInfo.joinWebUrl === joinUrl);
+    const loaded = s.chats.find(same);
+    if (loaded) return loaded.id;
+    let next = `/me/chats?$filter=${encodeURIComponent("chatType eq 'meeting'")}&$top=50`;
+    for (let i = 0; i < 5 && next; i++) {
+      const r = await g.get(next);
+      const hit = ((r && r.value) || []).find(same);
+      if (hit) return hit.id;
+      next = (r && r['@odata.nextLink']) || null;
+    }
+    return null;
+  }
+  /** A meeting row's click: its chat in a conversation tab, else the meeting in Outlook on the web. */
+  async function openMeeting(id) {
+    const m = meetingOf(id);
+    if (!m) return;
+    if (!m.online || !m.joinUrl || noChat.has(m.id)) return openOutside(m.webLink);
+    try {
+      const chatId = await meetingChatId(m.joinUrl);
+      if (chatId) {
+        await g.get(`/chats/${encodeURIComponent(chatId)}`);   // one he can open: Graph refuses the others
+        conversations.open({ kind: 'chat', id: chatId, name: m.title || undefined });
+        return;
+      }
+    } catch (e) {
+      // a chat Graph doesn't have, or won't show him, is remembered; any other failure only falls back this time
+      if (!(e && (e.status === 403 || e.status === 404))) { onPollError(e); return openOutside(m.webLink); }
+    }
+    noChat.add(m.id);
+    return openOutside(m.webLink);
+  }
+  async function joinMeeting(id) { const m = meetingOf(id); if (m) await openOutside(m.joinUrl); }
+  /** Week ↗ and Teams: Open Calendar; with teams.calendar.show off there is no tab. */
+  function openCalendar() { if (calendarShown()) calendarTab.open(); }
+  sidebar.onCalendar(({ type, id }) => {
+    const run = { allowCalendar: sidebarAllowCalendar, openMeeting: () => openMeeting(id), joinMeeting: () => joinMeeting(id), openCalendar }[type];
+    Promise.resolve().then(run).catch(log);
+  });
+  // the sidebar coming into sight reads Today; the poller is stopped while signed out or after a 403, and the read
+  // itself asks for the setting on and the calendar allowed
+  sidebar.onShown(() => calendarPoller.kick());
 
   function teamRows() {
     return s.teams.map((t) => ({ id: t.id, name: t.name, channels: t.channels.map((c) => ({ id: c.id, name: c.name, mention: mentions.isFlagged(`channel:${t.id}/${c.id}`) })) }));
@@ -723,6 +913,14 @@ function activate(context, deps = {}) {
     onSent: (target, msg) => needs.answered(target, (msg && msg.createdDateTime) || new Date(now()).toISOString()),
   });
   sidebar.onOpen((ref) => { try { conversations.open(ref); } catch (e) { log(e); } });
+  // the Jira part's link rules (which links its tickets and pages are): asked now; again 2, 5, 15 and 45 s on, as the Jira
+  // part, starting with this window, signs in and checks Confluence (note 130); then every few minutes; and a tab asks
+  // again when it comes into view
+  const askLinkRules = () => conversations.refreshLinkRules().catch((e) => log(e));
+  askLinkRules();
+  const linkSoon = ASK_SOON_MS.map((ms) => { const t = setTimeoutFn(askLinkRules, ms); if (t && t.unref) t.unref(); return t; });
+  const linkTimer = setIntervalFn(askLinkRules, ASK_EVERY_MS);
+  if (linkTimer && linkTimer.unref) linkTimer.unref();
 
   /** The settings changed: stop, rebuild the sign-in, and sign in again silently if the new method has a session. */
   async function onSettings() {
@@ -758,11 +956,15 @@ function activate(context, deps = {}) {
     vscode.window.registerWebviewViewProvider('chirp.sidebar', toldSideBar(context, 'chirp.sidebar', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conversations.onFocus(); } }),
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel, state) => conversations.restore(panel, state) }),
+    // the Calendar tab, as it was at the reload; with teams.calendar.show off it isn't brought back
+    vscode.window.registerWebviewPanelSerializer(CALENDAR_VIEW, { deserializeWebviewPanel: async (panel, state) => (calendarShown() ? calendarTab.restore(panel, state) : panel.dispose()) }),
+    vscode.commands.registerCommand('chirp.openCalendar', () => openCalendar()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       // a change that leaves the sign-in settings as they were (Use a Company Microsoft App's own writes) is not a restart
       if (e.affectsConfiguration('teams.signIn') && !writingApp && signInKey() !== builtKey) onSettings().catch(log);
       if (e.affectsConfiguration('teams.agentFiles') && cfg('agentFiles') === false) mirror.clearAll();   // off means the plain-text chats go too
       if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
+      if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); }
     }),
     // the switch is the user's own setting, so these write it for all their windows
     vscode.commands.registerCommand('chirp.countEveryMessage', () => setMentionsOnly(false)),
@@ -896,14 +1098,21 @@ function activate(context, deps = {}) {
   async function refresh(opts) {
     if (opts && opts.signIn === true) await clearSignOut();
     if (s.signedOut) { if (userOut()) return; try { await auth.accessToken(); await authenticated(); } catch (_) { return; } return; }
-    try { await guarded(pollChats)(); } catch (_) { /* shown as a status; the poller backs off */ }
+    try { await guarded(pollChats)(); } catch (_) { /* offline: shown as a status (guarded); a 429 or 503 is dropped here, not backed off: only the poller's own runs back off */ }
+    // Today too, after the chats, whose answer stands for both (one Refresh, one rise of chirp.connection); after a
+    // 403, reading starts again
+    if (cal.forbidden) return resumeCalendar();
+    try { await pollCalendar(); } catch (e) { if (!(e && (e.status === 429 || e.status === 503))) onPollError(e); }
   }
   function dispose() {
-    if (switchingOff) { saved.switchOff(() => conversations.closeAll()); mirror.dropCurrent(); } else saved.windowClosing();
-    saved.dispose(); conversations.dispose(); holder.dispose();
+    // switched off: the Calendar tab goes too (it holds this account's meetings and its clicks would reach this activation)
+    if (switchingOff) { saved.switchOff(() => conversations.closeAll()); calendarTab.close(); mirror.dropCurrent(); } else saved.windowClosing();
+    clearIntervalFn(linkTimer); for (const t of linkSoon) clearTimeoutFn(t);
+    saved.dispose(); conversations.dispose(); calendarTab.dispose(); holder.dispose();
     if (offFaces) (offFaces.dispose || offFaces)();
     sidebar.dispose();
     for (const p of pollers) p.stop(); stopWatching();
+    if (midnight !== null) { clearTimeoutFn(midnight); midnight = null; }
     needs.dispose(); needsStore.dispose();
     setSignedIn(false);
   }
@@ -928,7 +1137,9 @@ function activate(context, deps = {}) {
     open: (e) => conversations.open(e.data, { preserveFocus: true }),
     openTitles: () => [...conversations.tabs.values()].map((t) => t.panel.title),
   });
-  current = { switchOff: () => { switchingOff = true; }, mentionPoller, teamsPoller, teamRows, pollers, refresh, dispose, g, api, get auth() { return auth; }, mentions, sidebar, mirror, conversations, log, state: s, addPoller, chatPoller, isFocused, onPollError, chatRows, needs, needsStore };
+  current = { switchOff: () => { switchingOff = true; }, mentionPoller, teamsPoller, teamRows, pollers, refresh, dispose, g, api, get auth() { return auth; }, mentions, sidebar, mirror, conversations, log, state: s, addPoller, chatPoller, isFocused, onPollError, chatRows, needs, needsStore,
+    // the calendar permission, for tests
+    calendar: { now: calendarNow, allow: allowCalendar, shown: calendarShown } };
   return current;
 }
 

@@ -94,11 +94,24 @@ const l45 = lineOf(list, 45), l48 = lineOf(list, 48);
 assert.ok(/class="dot red"/.test(l45) && txt(l45).includes('changes requested'));
 assert.ok(txt(l45).includes('#45'));
 assert.ok(l45.includes('Cache the &lt;b&gt;token&lt;/b&gt; per account') && !l45.includes('<b>'));
-assert.ok(txt(l45).includes('you · 3 hours ago'));
-assert.ok(/class="dot running"/.test(l48) && txt(l48).includes('checks 3/5') && txt(l48).includes('mina · 2 hours ago'));
+// GitHub's shape (Sean, 2026-12-16: "the github's shape", with GitHub's PR list; "looks good" to the mockup): the
+// state's dot, the title, then a grey line under it with the number, who opened it, when it last changed (by anyone,
+// so not "lee updated"), and the state
+assert.ok(l45.startsWith('<span class="dot red"></span><span class="title">Cache the &lt;b&gt;token&lt;/b&gt; per account</span>'), l45);
+assert.ok(l45.endsWith('<span class="meta">#45 · you · updated 3 hours ago · changes requested</span>'), l45);
+assert.ok(/class="dot running"/.test(l48) && txt(l48).endsWith('#48 · mina · updated 2 hours ago · checks 3/5'), l48);
+assert.ok(/\.line \.meta\s*\{[^}]*--vscode-descriptionForeground/.test(fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.css'), 'utf8')), 'grey');
 assert.ok(list.indexOf('data-number="48"') < list.indexOf('data-number="45"'), 'in the order given');
 assert.ok(txt(lineOf(R.listHtml({ kind: 'list', pulls: [{ ...PULLS[1], author: 'LEE' }], total: 1, login: 'lee' }, NOW), 45))
-  .includes('you · '), 'logins are the same without case');
+  .includes('#45 · you · '), 'logins are the same without case');
+const one45 = (over) => txt(lineOf(R.listHtml({ kind: 'list', pulls: [{ ...PULLS[1], ...over }], total: 1, login: 'kim' }, NOW), 45));
+assert.ok(one45({ updatedAt: 'not a time' }).endsWith('#45 · lee · changes requested'), 'no time: no "updated"');
+assert.ok(one45({ state: { dot: 'gray' } }).endsWith('#45 · lee · updated 3 hours ago'), 'no words for the state: no " · " after');
+const on40 = new Date(d40).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+assert.ok(one45({ updatedAt: d40 }).endsWith(`#45 · lee · updated on ${on40} · changes requested`), 'a date reads "on"');
+// a failed check's name comes from GitHub: escaped
+assert.ok(lineOf(R.listHtml({ kind: 'list', pulls: [{ ...PULLS[1], state: { text: 'CI failed: <b>lint</b>', dot: 'red' } }], total: 1, login: 'kim' }, NOW), 45)
+  .endsWith('· CI failed: &lt;b&gt;lint&lt;/b&gt;</span>'), 'the state escaped');
 assert.ok(R.listHtml({ kind: 'list', pulls: [], total: 0, login: 'lee' }, NOW).includes('No open PRs.'));
 assert.ok(!list.includes('more open PR'));
 const thirty = Array.from({ length: 30 }, (_, i) => ({ ...PULLS[0], number: 100 + i }));
@@ -295,12 +308,17 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   const h = R.commitsHtml({ kind: 'commits', commits, full: false, login: 'lee', branch: 'develop' }, NOW);
   assert.strictEqual((h.match(/class="line commit"/g) || []).length, 2);
   assert.ok(h.includes(`data-act="commit" data-sha="${sha}" role="button" tabindex="0"`), h);
-  assert.ok(h.includes('<span class="sha">4e2f9a1</span>') && h.includes('<span class="title">Cache the &lt;token&gt;</span>'), h);
-  assert.ok(/<span class="who">you · 2 hours ago<\/span>/.test(h) && h.includes('mina · 3 hours ago'), h);
+  // as GitHub lists commits (Sean, 2026-12-16): the message's first line, then who and when, the hash at the right
+  assert.ok(h.includes('<span class="title">Cache the &lt;token&gt;</span><span class="meta">you committed 2 hours ago</span><span class="sha">4e2f9a1</span>'), h);
+  assert.ok(h.includes('<span class="meta">mina committed 3 hours ago</span>'), h);
+  assert.ok(R.commitsHtml({ kind: 'commits', commits: [{ ...commits[1], at: 'x' }], full: false, login: 'lee', branch: 'develop' }, NOW)
+    .includes('<span class="meta">mina</span>'), 'no time: no "committed"');
+  assert.ok(R.commitsHtml({ kind: 'commits', commits: [{ ...commits[1], at: d40 }], full: false, login: 'lee', branch: 'develop' }, NOW)
+    .includes(`<span class="meta">mina committed on ${new Date(d40).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>`), 'a date reads "on"');
   assert.ok(!h.includes('More commits on GitHub'));
   // an author with no GitHub login is named by the commit's own name, escaped; never ghost
   const anon = R.commitsHtml({ kind: 'commits', commits: [{ sha, headline: 'x', login: null, name: 'Lee', at: new Date(NOW).toISOString() }, { sha, headline: 'y', login: null, name: '<b>Al</b>', at: new Date(NOW).toISOString() }], full: false, login: 'lee', branch: 'develop' }, NOW);
-  assert.ok(anon.includes('<span class="who">Lee · just now</span>') && anon.includes('&lt;b&gt;Al&lt;/b&gt; · ') && !anon.includes('ghost') && !anon.includes('<b>'), anon);
+  assert.ok(anon.includes('<span class="meta">Lee committed just now</span>') && anon.includes('&lt;b&gt;Al&lt;/b&gt; committed') && !anon.includes('ghost') && !anon.includes('<b>'), anon);
   const full = R.commitsHtml({ kind: 'commits', commits, full: true, login: 'lee', branch: 'develop' }, NOW);
   assert.ok(full.includes('data-act="github" data-what="commits"') && full.includes('More commits on GitHub ↗'));
   assert.ok(full.trimEnd().endsWith('More commits on GitHub ↗</div></div>'), 'the last line');
@@ -356,6 +374,47 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
     const err = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: { kind: 'error', error: { kind: 'other', message: 'x' }, sha: SHA } }, NOW);
     assert.ok(err.includes('← Commits') && !err.includes('data-what="repo"'));
   }
+}
+
+// ---- how a PR's or a commit's line looks, at every width (note 106, calls 57 and 59; note 109, "Commits"): a title or
+// a grey line too long for the tab wraps rather than being cut, so nothing runs off the right edge (Sean, 2026-12-16,
+// after the titles had no room in a narrow tab). Nothing lays the page out here, so this reads the rules in repo.css
+// that give the look: what the top-level rules naming a selector set, the later one winning.
+{
+  const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = []; // the top-level rules in order; an @-rule is passed over, braces and all
+  for (let i = 0; ;) {
+    const open = css.indexOf('{', i);
+    if (open < 0) break;
+    let depth = 1, j = open + 1;
+    for (; depth && j < css.length; j++) depth += css[j] === '{' ? 1 : css[j] === '}' ? -1 : 0;
+    const head = css.slice(i, open).trim(), body = css.slice(open + 1, j - 1);
+    if (!head.startsWith('@')) rules.push({ sels: head.split(',').map((s) => s.trim()), body });
+    i = j;
+  }
+  const decls = (body) => Object.fromEntries(body.split(';')
+    .map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]).filter(([k, v]) => k && v));
+  const on = (sel) => Object.assign({}, ...rules.filter((r) => r.sels.includes(sel)).map((r) => decls(r.body)));
+  // the text column may be narrower than its longest word, so a line is never wider than the tab; a bare 1fr column is
+  // never narrower than the longest word in it
+  for (const sel of ['.line', '.line.commit']) {
+    const cols = on(sel)['grid-template-columns'] || '';
+    assert.ok(/minmax\(0, 1fr\)/.test(cols) && !cols.replace(/minmax\(0, 1fr\)/g, '').includes('fr'),
+      `${sel}: ${cols}`);
+  }
+  // the title and the grey line wrap, a long word too, and no rule keeps either to one line
+  assert.strictEqual(on('.line .title')['overflow-wrap'], 'anywhere', 'the title wraps');
+  assert.strictEqual(on('.line .meta')['overflow-wrap'], 'anywhere', 'the grey line wraps');
+  const oneLine = rules.filter((r) => r.sels.some((s) => /^(\.line\b.*\s)?\.(title|meta)$/.test(s))
+    && /white-space:\s*nowrap|text-overflow:\s*ellipsis/.test(r.body));
+  assert.deepStrictEqual(oneLine.map((r) => r.sels.join(', ')), [], 'kept to one line');
+  // the title in bold; the grey line under it, not under a PR's dot; a commit's title across the line, and its grey
+  // line under it with the hash at the right; a thin line between two lines
+  assert.ok(['600', '700', 'bold'].includes(on('.line .title')['font-weight']), 'the title in bold');
+  assert.strictEqual(on('.line .meta')['grid-column'], '2', 'the grey line under the title');
+  assert.strictEqual(on('.line.commit .title')['grid-column'], '1 / -1', 'a commit\'s title across the line');
+  assert.strictEqual(on('.line.commit .meta')['grid-column'], '1', 'its grey line under it, the hash at its right');
+  assert.ok(/^1px solid /.test(on('.line + .line')['border-top'] || ''), 'a thin line between two lines');
 }
 
 // ---- Permissions (note 108): the third page, a copy's switches
@@ -434,13 +493,20 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   const clone = (m) => JSON.parse(JSON.stringify(m));   // as a webview's messages are, and so in this realm
   const focused = [];
   const found = [];
+  // querySelectorAll finds, in what is drawn, as many elements as the page's selectors match there (class names only)
+  const classOf = { '.ptitle': /class="ptitle"/g, '.md': /class="md"/g, 'pre.message': /<pre class="message"/g };
   const root = { innerHTML: '', addEventListener: on(rootOn), contains: () => true,
-    querySelector: (q) => { found.push(q); return { focus: () => focused.push(q) }; } };
+    querySelector: (q) => { found.push(q); return { focus: () => focused.push(q) }; },
+    querySelectorAll: (q) => q.split(',').map((x) => x.trim()).flatMap((sel) => (root.innerHTML.match(classOf[sel] || /$^/g) || []).map((_, i) => ({ sel, i }))) };
+  // the links code is the Jira part's, tested in a real DOM (src/jiraLinks.js): here, what the page asks of it
+  const linked = [];
+  let taken = null;
+  const jiraLinks = { linkTicketKeys: (r, projects, d, onTicket) => linked.push({ r, projects, d, onTicket }), takeJiraClicks: (d, getRules, send) => { taken = { d, getRules, send }; } };
   const doc = { createElement: () => root, body: { append: () => {} }, activeElement: null };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.js'), 'utf8'), {
     acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(clone(m)), setState: (s) => saved.push(clone(s)), getState: () => undefined }),
     document: doc, CSS: { escape: (x) => x },
-    window: { addEventListener: on(winOn), gannetSwitches: require('../media/switches.js') },
+    window: { addEventListener: on(winOn), gannetSwitches: require('../media/switches.js'), jiraLinks },
   });
   assert.deepStrictEqual(posted, [{ type: 'ready' }]);
   const header = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
@@ -479,7 +545,43 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.deepStrictEqual(focused, ['[data-row="push"]'], 'the switch that had the focus has it again');
   doc.activeElement = null;
 
+  // Jira links (note 130): clicks on the site's links are asked for once, with the rules as they are; a key's click posts
+  // its key; with the projects known, a drawn page has its keys linked in its title, description, comments and a commit's
+  // message, the message's own pre as the root
+  assert.ok(taken && taken.d === doc, 'the clicks are taken once, on the document');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(taken.getRules())), { site: null, pages: false, projects: [] });
   posted.length = 0;
+  const RULES = { site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] };
+  winOn.message.forEach((f) => f({ data: { type: 'linkRules', rules: RULES } }));
+  assert.deepStrictEqual(taken.getRules(), RULES);
+  linked.length = 0;
+  const PRJ = { ...PAGE, bodyHtml: '<p>Fixes PLAT-1.</p>', timeline: [{ kind: 'comment', login: 'mina', at: at(H), state: null, bodyHtml: '<p>See PLAT-2.</p>', lines: [] }] };
+  draw({ kind: 'pull', page: PRJ, login: 'lee', busy: null }, PR45);
+  assert.deepStrictEqual(linked.map((l) => l.r), [{ sel: '.ptitle', i: 0 }, { sel: '.md', i: 0 }, { sel: '.md', i: 1 }]);
+  assert.ok(linked.every((l) => l.d === doc && JSON.stringify(l.projects) === '["PLAT"]'));
+  linked.length = 0;
+  draw({ kind: 'commit', commit: { sha: 'abc1234def', headline: 'Fix PLAT-3', rest: 'More on PLAT-4.', files: [], at: at(H) }, login: 'lee' }, { kind: 'commit', sha: 'abc1234def' });
+  assert.deepStrictEqual(linked.map((l) => l.r), [{ sel: '.ptitle', i: 0 }, { sel: 'pre.message', i: 0 }]);
+  // a key's click is the host's, by its key
+  linked[0].onTicket('PLAT-3');
+  assert.deepStrictEqual(posted.splice(0).slice(-1), [{ type: 'openTicket', key: 'PLAT-3' }]);
+  // new rules link again what is drawn, at once, so that the keys are there with no further draw
+  linked.length = 0;
+  winOn.message.forEach((f) => f({ data: { type: 'linkRules', rules: { site: RULES.site, pages: true, projects: ['OPS', 'PLAT'] } } }));
+  assert.deepStrictEqual(linked.map((l) => l.r), [{ sel: '.ptitle', i: 0 }, { sel: 'pre.message', i: 0 }]);
+  assert.deepStrictEqual(linked[0].projects, ['OPS', 'PLAT']);
+  // a bad rules message is ignored
+  linked.length = 0;
+  winOn.message.forEach((f) => f({ data: { type: 'linkRules', rules: 'x' } }));
+  assert.deepStrictEqual(linked, []);
+  // what the click-taker sends reaches the host
+  taken.send({ type: 'openTicket', key: 'PLAT-1', url: 'https://example.atlassian.net/browse/PLAT-1' });
+  taken.send({ type: 'openPage', url: 'https://example.atlassian.net/wiki/spaces/ENG/pages/42/Plan' });
+  assert.deepStrictEqual(posted.splice(0), [
+    { type: 'openTicket', key: 'PLAT-1', url: 'https://example.atlassian.net/browse/PLAT-1' },
+    { type: 'openPage', url: 'https://example.atlassian.net/wiki/spaces/ENG/pages/42/Plan' },
+  ]);
+  drawP();   // the view the clicks below are on
   const el = (tagName, dataset, href) => ({ tagName, dataset, getAttribute: (n) => (n === 'href' ? href : null) });
   // what the page did with the click: prevented its default, or stopped it before the window, where VS Code's handler is
   const click = (t) => {

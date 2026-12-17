@@ -4,16 +4,23 @@
 // tab" and "How the agent knows the ticket in front"). The shell is a webview panel (Task 2 decision); everything else goes
 // through one TicketTab, given { webview, onDidDispose, onDidChangeViewState, reveal } and the panel's view state.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { chainOf } = require('./tree');
 const { confluenceLinksIn, parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
 const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
+const { unwrapSafeLinks } = require('./jiraLinks');
 
 const VIEW_TYPE = 'jay.ticket';
 const TAB_LABEL = 'Jira';   // one ticket tab at a time, so its label names the kind; the page's header shows the key
 // A Jira issue key: the one pattern jay uses (the host here and in extension.js; media/sidebar.js keeps a copy)
 const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
+// What a tab's links may open in jay when its owner has no jay.linkRules answer (note 130)
+const NO_LINKS = { site: null, pages: false, projects: [] };
+// jiraLinks.js, which a tab's page runs: it classifies links and keys and takes their clicks (note 130). Read once.
+const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 const TEXT_FIELDS = new Set(['summary', 'description']);
 const SET_FIELDS = new Set(['assignee', 'priority', 'duedate', 'labels']);
 const MAX_PARENTS = 10;
@@ -89,7 +96,7 @@ class TicketTab {
     const { issue, chain } = got;
     this.issue = issue; this.comments = got.comments; this.total = got.total;
     this.loaded = true; this.reread = false;
-    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, children: got.children || [], path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key), chat });
+    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, children: got.children || [], path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key), chat, linkRules: this.owner.linkRules() });
     this.watchChat();
     const file = this.owner.mirrorTicket(got);
     // opening counts as seen; new content later only while Sean can see it: the tab visible in the focused window
@@ -159,8 +166,11 @@ class TicketTab {
       case 'openPage': {
         if (typeof m.url !== 'string' || !/^https:\/\//i.test(m.url)) return;
         let done = false;
-        try { done = !!(this.owner.openPage && await this.owner.openPage(m.url)); } catch (e) { this.owner.log(e); }
-        if (!done) await this.owner.vscode.env.openExternal(this.owner.vscode.Uri.parse(m.url));
+        // a Safe Links address, which the page took by the address inside it, is opened in jay by that address (note 130)
+        try { done = !!(this.owner.openPage && await this.owner.openPage(unwrapSafeLinks(m.url))); } catch (e) { this.owner.log(e); }
+        // the browser is given the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes
+        // again, and a Safe Links wrapper's inner "?" would come out "%253F" (note 130; Agentic Works' note 117)
+        if (!done) await this.owner.vscode.env.openExternal(m.url);
         return;
       }
       case 'getTransitions': {
@@ -212,6 +222,7 @@ class TicketTab {
  * @param o.getIndex()   the loader's issues by key (may be empty)
  * @param o.me           { accountId, displayName }
  * @param o.isFocused()  whether this window has focus
+ * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 130)
  * @param o.confluence, o.siteUrl(), o.openPage(url)  optional (design 102): the Confluence api, the site, and the page-tab opener (a boolean)
  * @param o.keepFile(key) optional: true when another view still shows key, so closing jay's tab keeps its file
  * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
@@ -225,6 +236,7 @@ function createTickets(o) {
   const owner = {
     vscode, api: o.api, writer: o.writer, mirror: o.mirror, me: o.me, front: null,
     openPage: o.openPage,
+    linkRules: () => (o.linkRules ? o.linkRules() : NO_LINKS),
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
     hide: o.hide || ((t) => t),
@@ -342,7 +354,7 @@ function createTickets(o) {
     const media = vscode.Uri.joinPath(extensionUri, 'media');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
     const csp = webview.cspSource;
-    const scripts = ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     const title = String(key).replace(/[^A-Za-z0-9_-]/g, '');
     return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
@@ -446,4 +458,4 @@ function createTickets(o) {
   };
 }
 
-module.exports = { createTickets, VIEW_TYPE, KEY_RE };
+module.exports = { createTickets, VIEW_TYPE, KEY_RE, NO_LINKS, LINKS_SOURCE };

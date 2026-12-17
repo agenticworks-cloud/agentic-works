@@ -106,12 +106,16 @@
     if (!pulls.length) {
       return `${asOf}<div class="empty">${typeof b.branch === 'string' && b.branch ? `No open PRs into ${esc(b.branch)}.` : 'No open PRs.'}</div>`;
     }
+    // as GitHub lists them (Sean, 2026-12-16: "the github's shape"): the state's dot, the title, then a grey line with
+    // who opened it and when it last changed, by anyone
     const lines = pulls.map((p) => {
       const s = p.state || {};
+      const w = when(p.updatedAt, now);
+      const state = esc(s.text);
+      const by = `${who(p.author, b.login)}${w ? ` · updated ${esc(w)}` : ''}`;
       return `<div class="line" data-act="pull" data-number="${esc(p.number)}" role="button" tabindex="0">`
-        + `<span class="state"><span class="dot ${esc(s.dot)}"></span>${esc(s.text)}</span>`
-        + `<span class="num">#${esc(p.number)}</span><span class="title">${esc(p.title)}</span>`
-        + `<span class="who">${who(p.author, b.login)} · ${esc(ago(p.updatedAt, now))}</span></div>`;
+        + `<span class="dot ${esc(s.dot)}"></span><span class="title">${esc(p.title)}</span>`
+        + `<span class="meta">#${esc(p.number)} · ${by}${state ? ` · ${state}` : ''}</span></div>`;
     });
     const more = count(b.total) - pulls.length;
     if (more > 0) {
@@ -130,9 +134,14 @@
     const b = body || {};
     const commits = (Array.isArray(b.commits) ? b.commits : []).filter(Boolean);
     if (!commits.length) return `<div class="empty">${typeof b.branch === 'string' && b.branch ? `No commits on ${esc(b.branch)}.` : 'No commits.'}</div>`;
-    const lines = commits.map((c) => `<div class="line commit" data-act="commit" data-sha="${esc(c.sha)}" role="button" tabindex="0">`
-      + `<span class="sha">${esc(String(c.sha || '').slice(0, 7))}</span><span class="title">${esc(c.headline)}</span>`
-      + `<span class="who">${author(c, b.login)} · ${esc(ago(c.at, now))}</span></div>`);
+    // as GitHub lists them: the message's first line, then who and when, with the short hash at the right
+    const lines = commits.map((c) => {
+      const w = when(c.at, now);
+      const by = `${author(c, b.login)}${w ? ` committed ${esc(w)}` : ''}`;
+      return `<div class="line commit" data-act="commit" data-sha="${esc(c.sha)}" role="button" tabindex="0">`
+        + `<span class="title">${esc(c.headline)}</span><span class="meta">${by}</span>`
+        + `<span class="sha">${esc(String(c.sha || '').slice(0, 7))}</span></div>`;
+    });
     if (b.full) lines.push('<div class="line more" data-act="github" data-what="commits" role="button" tabindex="0">More commits on GitHub ↗</div>');
     return `<div class="list">${lines.join('')}</div>`;
   }
@@ -381,18 +390,32 @@
   // is left on Another branch….
   let last = null;
   let note = '';   // what the host said of the chat, under the footer, until the next draw
+
+  // The Jira part's link rules, from the host (note 130): its projects' ticket keys in what GitHub's people wrote open the
+  // ticket there, and a plain click on a link to its site's tickets (and pages, while it shows them) opens it there too,
+  // going no further than the document. The helpers are the host's jiraLinks.js, written into the page.
+  const jiraLinks = window.jiraLinks;
+  let linkRules = { site: null, pages: false, projects: [] };
+  jiraLinks.takeJiraClicks(document, () => linkRules, (m) => post(m));
+  /** Link the keys in the title, the description and each comment (.md), and a commit's message (a pre, so its own root). */
+  function linkKeys() {
+    for (const el of root.querySelectorAll('.ptitle, .md, pre.message')) jiraLinks.linkTicketKeys(el, linkRules.projects, document, (key) => post({ type: 'openTicket', key }));
+  }
   function draw(view, keep) {
     if (!view || !view.header || !view.body) return;
     last = view;
     if (!keep) note = '';
     const had = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.row : null;
     root.innerHTML = viewHtml(view, Date.now(), note);
+    linkKeys();
     vscode.setState(stateOf(view));
     const again = had && root.querySelector(`[data-row="${CSS.escape(had)}"]`);   // a redraw keeps the focus where it was
     if (again) again.focus();
   }
 
-  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); else if (m && m.type === 'chatNote' && typeof m.text === 'string') { note = m.text; draw(last, true); } });
+  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); else if (m && m.type === 'chatNote' && typeof m.text === 'string') { note = m.text; draw(last, true); }
+    else if (m && m.type === 'linkRules' && m.rules && Array.isArray(m.rules.projects)) { linkRules = m.rules; linkKeys(); }
+  });
   // What was clicked: an element with a data-act, or a link, which means nothing to the host (clickMessage). A link (in
   // PR text, https only: src/clean.js; or Open on GitHub ↗) is VS Code's to open: it opens any link clicked in a
   // webview, on the window, whether or not the page prevents the default, and in a trusted workspace without asking.

@@ -3,11 +3,12 @@
 // ~/.jay/pages/<SPACE>-<id>.confluence, and copied to current.confluence while it is in front in a focused window (design
 // 102, "The page tab" and "How the agent knows the page in front"). The Confluence twin of ticket.js's TicketTab.
 const crypto = require('crypto');
-const { KEY_RE } = require('./ticket');
-const { parsePageUrl, confluenceLinksIn } = require('./pageLinks');
+const { KEY_RE, NO_LINKS, LINKS_SOURCE } = require('./ticket');
+const { parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
 const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
+const { unwrapSafeLinks } = require('./jiraLinks');
 
 const VIEW_TYPE = 'jay.page';
 const TAB_LABEL = 'Confluence';   // one page tab at a time, so its label names the kind; the page shows its own title
@@ -84,12 +85,8 @@ class PageTab {
     this.page = page; this.spaceKey = space.key; this.spaceName = space.name; this.footer = got.footer; this.inline = got.inline;
     this.loaded = true; this.reread = false;
     const reason = this.reason();
-    // the links in what the page shows that openPage opens in jay: the page keeps a click on one of these from VS Code,
-    // which opens every other link itself (media/page.js, 2026-12-05)
-    const shown = [page.adf, ...allComments(got.footer).map((c) => c.adf), ...allComments(got.inline).map((c) => c.adf)];
-    const pageLinks = [...new Set(shown.flatMap((adf) => confluenceLinksIn(adf, this.owner.siteUrl())))];
     this.post({ type: 'render', page, path, space: { key: space.key, name: space.name }, names: Object.fromEntries(names), footer: got.footer, inline: got.inline,
-      me: this.owner.me, editable: reason === null, readOnlyReason: reason, browseUrl: page.webUrl, chat, pageLinks });
+      me: this.owner.me, editable: reason === null, readOnlyReason: reason, browseUrl: page.webUrl, chat, linkRules: this.owner.linkRules() });
     this.watchChat();
     if (this.scrollTo) { this.post({ type: 'scrollTo', commentId: this.scrollTo }); this.scrollTo = null; }
     const file = this.owner.mirror.write(got.view);
@@ -140,9 +137,11 @@ class PageTab {
     try { await this.load(); } catch (e) { this.owner.log(e); this.reread = true; }
   }
 
+  /** The browser, given the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes
+   *  again, and a Safe Links wrapper's inner "?" would come out "%253F" (note 130; Agentic Works' note 117). */
   async openUrl(url) {
     if (!isHttps(url)) return;
-    await this.owner.vscode.env.openExternal(this.owner.vscode.Uri.parse(url));
+    await this.owner.vscode.env.openExternal(url);
   }
 
   async receive(m) {
@@ -157,7 +156,9 @@ class PageTab {
         if (m.url !== undefined) return this.openUrl(m.url);
         return this.page ? this.openUrl(this.page.webUrl) : undefined;
       case 'openPage': {
-        const hit = typeof m.url === 'string' ? parsePageUrl(m.url, owner.siteUrl()) : null;
+        // a Safe Links address, which the page took by the address inside it, is opened in jay by that address; the
+        // browser gets the address as the page sent it (note 130)
+        const hit = typeof m.url === 'string' ? parsePageUrl(unwrapSafeLinks(m.url), owner.siteUrl()) : null;
         if (hit) { await owner.open(hit.pageId, { commentId: hit.commentId }); return; }
         return this.openUrl(m.url);
       }
@@ -210,6 +211,7 @@ class PageTab {
  * @param o.access()     'full' | 'read' | 'none': what this sign-in may do in Confluence
  * @param o.isFocused()  whether this window has focus
  * @param o.siteUrl()    the site, for telling Confluence links from others
+ * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 130)
  * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
  * @param o.frontChanged()  optional: tells Perch to ask jay.activePageFile again (front.js)
  */
@@ -218,7 +220,7 @@ function createPages(o) {
   const tabs = new Map();
   const owner = {
     vscode, confluence: o.confluence, writer: o.writer, mirror: o.mirror, me: o.me, front: null,
-    access: () => o.access(), siteUrl: () => o.siteUrl(), searchUsers: (q) => o.searchUsers(q),
+    access: () => o.access(), siteUrl: () => o.siteUrl(), linkRules: () => (o.linkRules ? o.linkRules() : NO_LINKS), searchUsers: (q) => o.searchUsers(q),
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
     hide: o.hide || ((t) => t),
@@ -276,7 +278,7 @@ function createPages(o) {
     const media = vscode.Uri.joinPath(extensionUri, 'media');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
     const csp = webview.cspSource;
-    const scripts = ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${src('ticket.css')}"><link rel="stylesheet" href="${src('page.css')}"></head><body>${scripts}</body></html>`;

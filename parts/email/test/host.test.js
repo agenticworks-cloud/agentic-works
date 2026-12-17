@@ -748,6 +748,67 @@ async function openTab(w, conv = 'conv-t') {
   return panel;
 }
 
+// ruling 8 (note 130): the parts start together, and the Jira part has a site only once it has signed in, pages only once
+// Confluence's check has passed; so Email asks it again 2, 5, 15 and 45 seconds after its start
+test('the Jira part is asked again 2, 5, 15 and 45 s after the start, each change told to the open tabs; stopping clears those to come', async () => {
+  const { ASK_SOON_MS } = require('../src/jiraLinks');
+  const SITE = 'https://example.atlassian.net';
+  const soon = [], realSet = global.setTimeout;
+  global.setTimeout = (fn, ms, ...a) => { if (!ASK_SOON_MS.includes(ms)) return realSet(fn, ms, ...a); const t = { fn, ms, unref() {} }; soon.push(t); return t; };
+  const graph = fakeGraph(); graph.thread = [threadMessage('t1', 'Budget')];
+  let w;
+  try { w = boot({ offered: true, graph }); } finally { global.setTimeout = realSet; }
+  assert.deepStrictEqual(soon.map((t) => t.ms), [2000, 5000, 15000, 45000], 'asked again 2, 5, 15 and 45 seconds after the start');
+  await settle();
+  ui.panels.length = 0;
+  const panel = await openTab(w);
+  let rules = null;   // the Jira part still signing in
+  ui.commands['jay.linkRules'] = () => rules;
+  const told = () => panel.webview.posted.filter((m) => m.type === 'linkRules').map((m) => m.rules);
+  const SIGNED_IN = { site: SITE, pages: false, projects: ['PLAT'] }, PAGES = { site: SITE, pages: true, projects: ['PLAT'] };
+  const answers = [null, SIGNED_IN, PAGES, PAGES];   // what the Jira part says at 2, 5, 15 and 45 s
+  const after = [[], [SIGNED_IN], [SIGNED_IN, PAGES], [SIGNED_IN, PAGES]];
+  for (const [i, t] of soon.entries()) {
+    rules = answers[i];
+    t.fn(); await settle();
+    assert.deepStrictEqual(told(), after[i], t.ms + ' ms: asked, and a change told to the tab');
+  }
+  const cleared = [], realClear = global.clearTimeout;
+  global.clearTimeout = (t) => { cleared.push(t); return realClear(t); };
+  try { w.stop(); } finally { global.clearTimeout = realClear; }
+  assert.deepStrictEqual(soon.filter((t) => cleared.includes(t)).map((t) => t.ms), [2000, 5000, 15000, 45000], 'stopping clears them');
+});
+
+// and at the start, so a tab opened in the first seconds has the rules, and every 5 minutes after, for a sign-in or a
+// project that comes later
+test('the Jira part is asked at the start and every 5 minutes after, a change told to the open tabs; stopping clears it', async () => {
+  const { ASK_SOON_MS, ASK_EVERY_MS } = require('../src/jiraLinks');
+  const SITE = 'https://example.atlassian.net';
+  const every = [], realSet = global.setTimeout, realSetI = global.setInterval;
+  global.setTimeout = (fn, ms, ...a) => (ASK_SOON_MS.includes(ms) ? { fn, ms, unref() {} } : realSet(fn, ms, ...a));
+  global.setInterval = (fn, ms, ...a) => { if (ms !== ASK_EVERY_MS) return realSetI(fn, ms, ...a); const t = { fn, ms, unref() {} }; every.push(t); return t; };
+  const graph = fakeGraph(); graph.thread = [threadMessage('t1', 'Budget')];
+  let w;
+  try { w = boot({ offered: true, graph }); } finally { global.setTimeout = realSet; global.setInterval = realSetI; }
+  const asked = () => ui.executed.filter(([id]) => id === 'jay.linkRules').length;
+  assert.strictEqual(asked(), 1, 'asked at the start');
+  assert.deepStrictEqual(every.map((t) => t.ms), [300000], 'and every 5 minutes');
+  await settle();
+  ui.panels.length = 0;
+  const panel = await openTab(w);
+  const told = () => panel.webview.posted.filter((m) => m.type === 'linkRules').map((m) => m.rules);
+  const LATER = { site: SITE, pages: false, projects: ['PLAT'] };
+  ui.commands['jay.linkRules'] = () => LATER;   // signed in since
+  const n = asked();
+  every[0].fn(); await settle();
+  assert.strictEqual(asked(), n + 1, '5 minutes on: asked again');
+  assert.deepStrictEqual(told(), [LATER], 'and the change told to the tab');
+  const cleared = [], realClear = global.clearInterval;
+  global.clearInterval = (t) => { cleared.push(t); return realClear(t); };
+  try { w.stop(); } finally { global.clearInterval = realClear; }
+  assert.ok(cleared.includes(every[0]), 'stopping clears it');
+});
+
 test("Sign Out (forget) closes every thread tab, and none comes back after a switch-off and on", async () => {
   const graph = fakeGraph(); graph.thread = [threadMessage('t1', 'Budget')];
   const workspaceState = memento(); const configDir = tmpConfig();

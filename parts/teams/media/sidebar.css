@@ -35,6 +35,21 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .section.needs-head { cursor: pointer; }
 .section .twisty { display: inline-block; width: 12px; }
 .section .needs-line { margin-left: 6px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
+/* Today (note 128): the heading's next and Week ↗, then one line a meeting */
+.section.today-head { cursor: pointer; display: flex; align-items: baseline; }
+.section .today-next { flex: 1; min-width: 0; margin-left: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
+.section .today-week { flex: none; margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: normal; text-transform: none; }
+.row.meeting .time { flex: none; min-width: 3.2em; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); }
+.row.meeting .name { flex: 0 1 auto; }
+.row.meeting .place { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
+.row.meeting .join { flex: none; margin-left: auto; padding: 0 8px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.row.meeting.past { opacity: .55; }
+.row.meeting.now { background: var(--vscode-list-inactiveSelectionBackground); }
+.row.meeting.now.selected { background: var(--vscode-list-activeSelectionBackground); }
+.row.meeting.tentative { font-style: italic; }
+.list.today .now-line { margin: 1px 12px 1px 20px; border-top: 1px solid var(--vscode-focusBorder); }
+.list.today .today-note { padding: 3px 12px 3px 20px; font-size: 12px; color: var(--vscode-descriptionForeground); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.list.today .today-error { padding: 3px 12px 3px 20px; font-size: 12px; color: var(--vscode-errorForeground); }
 .row .clear { visibility: hidden; padding: 0 6px; background: none; color: var(--vscode-descriptionForeground); }
 .row:hover .clear, .row.selected .clear, .row .clear:focus { visibility: visible; }
 .row.team { padding-left: 12px; color: var(--vscode-foreground); }

@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { readProc: procOf, readStarts: startsOf, readAgentShell, namesHandle, MAX_COMMAND } = require('./agentCommand');
 const { socketDir, privateFolder } = require('./secretWindows');
-const { hideTexts } = require('./secretHide');
+const { hideTexts, MAX_HELD_VALUE } = require('./secretHide');
 const { answerNotice } = require('./mcpAnswers');
 const { knownOf } = require('./mcpOutput');
 const { FILTER_NAME } = require('./mcpFiltered');
@@ -24,6 +24,9 @@ const MAX_HITS = 100;
 const MAX_REQUEST = 32 * 1024 * 1024;   // characters before a request's newline; a look's texts are 2,000,000 at most
 const MAX_HIDE_CHARS = 2000000;         // the texts of one hide request, in all
 const MAX_HOLDER_VALUES = 1000;         // the newest values an MCP answer's hide holds under one key (a process's, a tab's)
+const MAX_WINDOW_VALUES = 10000;        // the values a window holds under all its keys; past it, the oldest go (note 123)
+const MAX_WINDOW_CHARS = 512 * 1024;    // their characters, 1 MiB at two bytes each, past which the oldest go: the look's
+                                        // search is built from them, 0.35 s and 11 MB at this many (16 MB took 11 s)
 const SWEEP_MS = 60000;                 // how often the holders whose process has gone are dropped
 const WAIT_MS = 90000;                  // how long an ask waits for the user (aw-secret waits 5 s more)
 
@@ -74,12 +77,45 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const AS_HTML = /[&<>"']/;
 
 /**
+ * s as a string of its own, the same code units; anything else as it is. V8 keeps a string cut from a longer one (a
+ * value found in an answer of 2,000,000 characters) as a pointer into that one, so holding the cut keeps the whole
+ * answer in memory: 50 such answers kept 101 MB of heap, against 6 MB held as copies (note 123). To UTF-16 and back
+ * keeps every code unit, a lone surrogate too.
+ */
+const own = (s) => (typeof s === 'string' ? Buffer.from(s, 'utf16le').toString('utf16le') : s);
+
+const charsIn = (list) => list.reduce((n, x) => n + x.value.length, 0);
+
+/**
  * The values this window's copies hid, by the key a part holds them under (a tab's copy, say): `hold` replaces what a key
  * held (an empty list leaves it holding nothing), so the same value held under two keys stays while either holds it.
+ * What it keeps is bounded, for a window that stays open (note 123, How much a window holds): each string a copy of its
+ * own, so a value cut from a long answer keeps none of the answer; no value over 4,096 characters; and at most
+ * `maxValues` values, of `maxChars` characters in all, under all the keys, past which the oldest go, whatever their key.
+ * A value's age is when its key first held it, kept while that key holds it again.
  */
-function createHeldValues() {
-  const byKey = new Map();   // key -> [{ handle, value, rule, where }]
-  let search = null;         // the look's expression, and the value each match is; made again after a change
+function createHeldValues({ maxValues = MAX_WINDOW_VALUES, maxChars = MAX_WINDOW_CHARS } = {}) {
+  const byKey = new Map();       // key -> [{ handle, value, rule, where }]
+  const ageOf = new WeakMap();   // entry -> its age: the lower, the older
+  let next = 0, count = 0, chars = 0;   // the next age; the values held under all the keys, and their characters
+  let search = null;             // the look's expression, and the value each match is; made again after a change
+  /** Drops the oldest values, under any key, while there are more than maxValues of them or of maxChars characters. */
+  function trim() {
+    if (count <= maxValues && chars <= maxChars) return;
+    const all = [];
+    for (const list of byKey.values()) for (const x of list) all.push(x);
+    all.sort((a, b) => ageOf.get(a) - ageOf.get(b));
+    const gone = new Set();
+    for (const x of all) {
+      if (count <= maxValues && chars <= maxChars) break;
+      gone.add(x); count--; chars -= x.value.length;
+    }
+    for (const [key, list] of [...byKey]) {
+      const left = list.filter((x) => !gone.has(x));
+      if (left.length === list.length) continue;
+      if (left.length) byKey.set(key, left); else byKey.delete(key);
+    }
+  }
   function searchNow() {
     if (search) return search;
     const byValue = new Map();
@@ -92,12 +128,32 @@ function createHeldValues() {
   }
   return {
     hold(key, held) {
-      const list = (Array.isArray(held) ? held : []).filter((x) => x && typeof x.value === 'string' && x.value)
-        .map((x) => ({ handle: x.handle, value: x.value, rule: x.rule, where: x.where || {} }));
+      const before = byKey.get(key) || [];
+      const prior = new Map(before.map((x) => [x.value, x]));   // a value held again keeps its copy and its age
+      const list = (Array.isArray(held) ? held : []).filter((x) => x && typeof x.value === 'string' && x.value && x.value.length <= MAX_HELD_VALUE)
+        .map((x) => {
+          const p = prior.get(x.value);
+          const mine = (s, had) => (p && s === had ? had : own(s));   // what the key held already is a copy of its own
+          const where = {};
+          if (x.where && typeof x.where === 'object') for (const [k, v] of Object.entries(x.where)) where[k] = mine(v, p && p.where[k]);
+          const y = { handle: mine(x.handle, p && p.handle), value: p ? p.value : own(x.value), rule: mine(x.rule, p && p.rule), where };
+          ageOf.set(y, p ? ageOf.get(p) : next++);
+          return y;
+        });
+      count += list.length - before.length;
+      chars += charsIn(list) - charsIn(before);
       if (list.length) byKey.set(key, list); else byKey.delete(key);
+      trim();
       search = null;
     },
-    release(key) { if (byKey.delete(key)) search = null; },
+    release(key) {
+      const list = byKey.get(key);
+      if (!list) return;
+      byKey.delete(key);
+      count -= list.length;
+      chars -= charsIn(list);
+      search = null;
+    },
     byHandle(h) {
       if (typeof h !== 'string' || !h) return null;
       for (const list of byKey.values()) for (const x of list) if (x.handle === h) return x;
@@ -149,7 +205,8 @@ function whereOf(w) {
  * The window's one hide of an MCP answer (note 126): the socket's `hide`, for a filter or a terminal's hook program,
  * and `service.hideAnswer`, for a tab, in this process. The texts are hidden as one unit, ids kept, with the user's
  * exceptions and the handles (`hiding`), and what was hidden is held under `key`, with where it came from and when, the
- * newest 1,000. A value known to be held is hidden wherever it stands whole, unless the exceptions cover it: one the
+ * newest 1,000; a value over 4,096 characters is hidden with no handle, and not held. A value known to be held is
+ * hidden wherever it stands whole, unless the exceptions cover it: one the
  * look found in another window (each of `hits` that fits its text, with this window's handle for it, never the hit's),
  * and one this window holds and looks for that some text holds, or that has a character HTML writes as an entity, with
  * its held handle. Fields of another length, or not strings and nulls, count as none; an item that is no string is '',
@@ -176,7 +233,9 @@ function answerHider({ held, hiding, now = () => new Date() }) {
       const time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
       const merged = held.list(key);
       const have = new Set(merged.map((x) => x.value));
-      for (const x of out.held) if (!have.has(x.value)) merged.push({ handle: x.handle, value: x.value, rule: x.rule, where: { item, time } });
+      for (const x of out.held) {
+        if (x.value.length <= MAX_HELD_VALUE && !have.has(x.value)) merged.push({ handle: x.handle, value: x.value, rule: x.rule, where: { item, time } });
+      }
       held.hold(key, merged.slice(-MAX_HOLDER_VALUES));
     }
     return { texts: out.texts, notice: out.held.length ? answerNotice({ shim: hiding.shim }) : null, held: out.held };

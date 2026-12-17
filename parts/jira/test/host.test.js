@@ -1975,6 +1975,30 @@ test('mentions: the first poll is the baseline; a new mention by someone else li
   assert.ok(saved.seen['5001'] >= saved.lit['5001']);
 });
 
+test('jay.linkRules: nothing while signed out; the site origin, pages and projects once signed in', async () => {
+  start({ signedOut: true, config: { 'jira.site': SITE } });
+  await settle();
+  assert.deepStrictEqual(await ui.commands['jay.linkRules'](), { site: null, pages: false, projects: [] });
+  ext.deactivate(); running.length = 0;
+  start({ confluence: true, config: { 'jira.site': SITE + '/' } });
+  await settle();
+  assert.deepStrictEqual(await ui.commands['jay.linkRules'](), { site: SITE, pages: true, projects: await ui.commands['jay.projectKeys']() });
+  assert.deepStrictEqual((await ui.commands['jay.linkRules']()).projects, ['DEMO', 'OTH']);
+  await ui.commands['jay.signOut']();
+  assert.deepStrictEqual(await ui.commands['jay.linkRules'](), { site: null, pages: false, projects: [] });
+});
+test('jay.linkRules: pages is false with Confluence switched off or the sign-in without access, the site stays', async () => {
+  start({ config: { 'jira.site': SITE } });
+  await settle();
+  assert.deepStrictEqual(await ui.commands['jay.linkRules'](), { site: SITE, pages: false, projects: ['DEMO', 'OTH'] }, 'switched off');
+  ext.deactivate(); running.length = 0;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pod-'));
+  start({ confluence: true, config: { 'jira.signIn.tokenFile': scopedTokenFile(home, null) } });
+  await settle();
+  const r = await ui.commands['jay.linkRules']();
+  assert.strictEqual(r.site, SITE);
+  assert.strictEqual(r.pages, false, 'access none');
+});
 test('jay.openPage opens a page tab for a page on the site, and false for anything else; jay.siteUrl and jay.activePageFile', async () => {
   const h = start({ confluence: true });
   await settle();
@@ -2133,6 +2157,23 @@ test('a ticket tab lists the Confluence pages its remote links point to; clickin
   assert.match(fs.readFileSync(path.join(h.jayDir, 'issues', 'DEMO-2.jira'), 'utf8'), /## Confluence pages\n- Demo Home — /);
   tab.webview._receive({ type: 'openPage', url: PAGE_URL }); await settle(80);
   assert.strictEqual(ui.panels.at(-1).viewType, 'jay.page');
+});
+
+test('a ticket tab and a page tab are sent jay.linkRules\' answer with their render, so the keys and links in them open in the part', async () => {
+  const h = start({ confluence: true, world: WIKI_PAGE });
+  await settle();
+  const rules = await ui.commands['jay.linkRules']();
+  assert.ok(rules.site && rules.pages && rules.projects.length, 'signed in, Confluence on: a site, pages and projects');
+  h.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle(80);
+  const ticket = ui.panels.at(-1);
+  assert.strictEqual(ticket.viewType, 'jay.ticket');
+  ticket.webview._receive({ type: 'ready' }); await settle(80);
+  assert.deepStrictEqual(ticket.webview.posted.filter((m) => m.type === 'render').at(-1).linkRules, rules, 'the ticket tab');
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const page = ui.panels.at(-1);
+  assert.strictEqual(page.viewType, 'jay.page');
+  page.webview._receive({ type: 'ready' }); await settle(150);
+  assert.deepStrictEqual(page.webview.posted.filter((m) => m.type === 'render').at(-1).linkRules, rules, 'the page tab');
 });
 
 test('the tree: pages with no children show as leaves once the tree has loaded, and after a branch expands', async () => {

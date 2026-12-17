@@ -55,13 +55,18 @@ REPOS                                [+ account] [⟳]
   pin is kept for this machine.
 - **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window. A row of
   links, **PRs** and **Commits**, has the tab's branch on a line under it: the PRs into it, the one changed last
-  first, or its commits as GitHub has them. The branch is the one most open PRs go into until you pick another, with
-  **Another branch…** for any of the repo's, and the pick is kept for the repo in
+  first, or its commits as GitHub has them, each in GitHub's shape: its title, then a grey line with who and when.
+  The branch is the one most open PRs go into until you pick another, with **Another branch…** for any of the
+  repo's, and the pick is kept for the repo in
   `~/.config/agentic-works/repo-branches.json`; it never touches the folder. The PRs show at once as last read,
   under a grey "as of 09:12 · checking…", while they are read again; the lists are kept per account, repo and branch
   in the part's storage folder, so they outlive a closed tab and a reload. A click on a PR shows it,
   simplified, with **Open its chat** when the chat that made it is on this machine, and **Open on GitHub ↗**; a
-  click on a commit shows its page, with its message and files. A PR's page or a commit's page is also what a chat
+  click on a commit shows its page, with its message and files. On both pages, a click on a link to a Jira ticket or
+  a Confluence page of the Jira part's site opens it in the Jira part, or in the browser when the Jira part can't
+  (Ctrl/Cmd-click still opens the browser), and a ticket key of a project the Jira part knows, in the title, the
+  description, a comment or a commit's message, is a link to the ticket
+  ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)). A PR's page or a commit's page is also what a chat
   is told you are looking at. The button is **PRs and Commits**, or **Commits** with the PRs part switched off. On a
   repo with a copy here, while the Agents part is on, it is **PRs, Commits and Permissions** (**Commits and
   Permissions** with the PRs part off): the row's shield is gone into it, and a third page, **Permissions**, shows

@@ -1,0 +1,213 @@
+// The Calendar tab (note 128): a bar (‹ Today ›, the range, Week | Month), then the week or the month, drawn from the
+// meetings the host reads for the range shown. Built with textContent only. Times are the machine's, 12-hour h:mm with
+// no AM/PM; "today" and the now line follow the clock each minute, without asking the host.
+(function () {
+  'use strict';
+  const vscode = acquireVsCodeApi();
+  const d = document;
+  const HOUR = 48;          // the week view's pixels an hour (calendar.css: .cols is 24 of them)
+  const JOIN_MIN = 30;      // a week block this long or longer has room for Join
+  const MONTH_LINES = 3;    // a month day's lines: all its meetings when they fit, else one less and +N more
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const ANSWER = { accepted: 'Accepted', tentative: 'Tentative', none: 'Not answered', organizer: "You're the organizer" };
+
+  const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const iso = (t) => `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
+  const dayOf = (s) => { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd); };
+  const plus = (t, days) => new Date(t.getFullYear(), t.getMonth(), t.getDate() + days);
+  const monday = (t) => plus(t, -((t.getDay() + 6) % 7));
+  const firstOf = (t) => new Date(t.getFullYear(), t.getMonth(), 1);
+  const today = () => { const n = new Date(Date.now()); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+  const clock = (ms) => { const t = new Date(ms); return `${t.getHours() % 12 || 12}:${pad2(t.getMinutes())}`; };
+  const short = (t) => `${MONTHS[t.getMonth()].slice(0, 3)} ${t.getDate()}`;
+  /** The meetings on a local day: timed ones overlapping it, all-day ones covering it; all-day first, then by start. */
+  const onDay = (list, day) => {
+    const from = day.getTime(), to = plus(day, 1).getTime();
+    return list.filter((m) => m.start < to && m.end > from).sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
+  };
+  const details = (m) => [m.title, m.allDay ? 'All day' : `${clock(m.start)}–${clock(m.end)}`, m.place, m.organizer && `Organizer: ${m.organizer}`,
+    m.online ? 'Online meeting' : 'Not an online meeting', ANSWER[m.response]].filter(Boolean).join('\n');
+
+  // what's shown, kept across reloads; the first time, this week
+  const valid = (s) => !!s && (s.view === 'week' || s.view === 'month') && /^\d{4}-\d{2}-\d{2}$/.test(String(s.start));
+  let saved = valid(vscode.getState()) ? vscode.getState() : { view: 'week', start: iso(monday(today())) };
+  vscode.setState(saved);
+  let state = { meetings: [], error: null, signedIn: true };
+  let scrollPending = true;   // a new week shown opens at 8 AM, or now when that's later today
+
+  const bar = el('div', 'bar');
+  const prev = el('button', 'prev', '‹'), todayBtn = el('button', 'today', 'Today'), next = el('button', 'next', '›');
+  const range = el('span', 'range'), error = el('span', 'error');
+  const refresh = el('button', 'refresh', '↻'); refresh.title = 'Refresh';
+  const weekBtn = el('button', 'week', 'Week'), monthBtn = el('button', 'month', 'Month');
+  const toggle = el('span', 'toggle'); toggle.append(weekBtn, monthBtn);
+  prev.title = 'Back'; next.title = 'Forward';
+  bar.append(prev, todayBtn, next, range, error, refresh, toggle);
+  const signedOut = el('div', 'signed-out', 'Sign in to Teams to see the calendar.');
+  const weekView = el('div', 'week-view'), monthView = el('div', 'month-view');
+  d.body.append(bar, signedOut, weekView, monthView);
+
+  /** Shows a view and range, keeps it, and asks the host for its meetings. */
+  function go(view, start) {
+    saved = { view, start: iso(view === 'month' ? firstOf(dayOf(start)) : monday(dayOf(start))) };
+    vscode.setState(saved);
+    scrollPending = true;
+    render();
+    vscode.postMessage({ type: 'show', view: saved.view, start: saved.start });
+  }
+  /** The week holding today when the range shown holds it, else the range's first. */
+  function toView(view) {
+    const s = dayOf(saved.start), t = today();
+    const holds = saved.view === 'month' ? t.getFullYear() === s.getFullYear() && t.getMonth() === s.getMonth() : t >= s && t < plus(s, 7);
+    go(view, iso(holds ? t : s));
+  }
+  function step(n) {
+    const s = dayOf(saved.start);
+    go(saved.view, iso(saved.view === 'month' ? new Date(s.getFullYear(), s.getMonth() + n, 1) : plus(s, 7 * n)));
+  }
+
+  function rangeText(a, b) {
+    if (a.getFullYear() !== b.getFullYear()) return `${short(a)}, ${a.getFullYear()} – ${short(b)}, ${b.getFullYear()}`;
+    if (a.getMonth() !== b.getMonth()) return `${short(a)} – ${short(b)}, ${b.getFullYear()}`;
+    return `${short(a)} – ${b.getDate()}, ${b.getFullYear()}`;
+  }
+
+  /** Overlapping meetings side by side: each gets a column in its group of overlaps, and the group's column count. */
+  function sideBySide(items) {
+    let group = [], ends = [], groupEnd = -Infinity;
+    const close = () => { for (const x of group) x.cols = ends.length; group = []; ends = []; };
+    for (const x of items) {
+      if (x.top >= groupEnd) close();
+      let c = ends.findIndex((e) => e <= x.top);
+      if (c < 0) { c = ends.length; ends.push(0); }
+      ends[c] = x.bottom; x.col = c; group.push(x); groupEnd = Math.max(groupEnd, x.bottom);
+    }
+    close();
+    return items;
+  }
+
+  function block(m, top, bottom) {
+    const b = el('div', 'block' + (m.response === 'tentative' ? ' tentative' : ''));
+    b.dataset.meeting = m.id; b.title = details(m);
+    b.append(el('span', 'time', clock(m.start)), el('span', 'title', m.title));
+    if (m.joinable && bottom - top >= JOIN_MIN) b.append(el('button', 'join', 'Join'));
+    return b;
+  }
+
+  function renderWeek() {
+    const mon = dayOf(saved.start), now = Date.now(), t = today();
+    const days = [0, 1, 2, 3, 4, 5, 6].map((i) => plus(mon, i)).filter((day, i) => i < 5 || onDay(state.meetings, day).length);
+    range.textContent = rangeText(days[0], days[days.length - 1]);
+    const isToday = (day) => day.getTime() === t.getTime();
+    const head = el('div', 'week-head'); head.append(el('div', 'gutter'));
+    const strip = el('div', 'allday-row'); strip.append(el('div', 'gutter'));
+    const hours = el('div', 'hours');
+    for (let h = 0; h < 24; h++) hours.append(el('div', 'hour-label', `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`));
+    const cols = el('div', 'cols'); cols.append(hours);
+    let anyAllDay = false;
+    for (const day of days) {
+      const mark = isToday(day) ? ' today' : '';
+      const h = el('div', 'day-head' + mark); h.append(el('span', 'name', `${DAYS[day.getDay()]} ${day.getDate()}`)); head.append(h);
+      const list = onDay(state.meetings, day);
+      const cell = el('div', 'allday-cell' + mark); strip.append(cell);
+      for (const m of list.filter((x) => x.allDay)) {
+        anyAllDay = true;
+        const e = el('div', 'event allday' + (m.response === 'tentative' ? ' tentative' : ''), m.title);
+        e.dataset.meeting = m.id; e.title = details(m); cell.append(e);
+      }
+      const col = el('div', 'col' + mark); col.dataset.day = iso(day);
+      const from = day.getTime();
+      // minutes into the day, a meeting from the day before starting at 0; a short one drawn a quarter hour tall
+      const items = list.filter((x) => !x.allDay).map((m) => {
+        const top = Math.max(0, (m.start - from) / 60000), bottom = Math.min(1440, (m.end - from) / 60000);
+        return { m, top, bottom: Math.max(bottom, top + 15), real: bottom };
+      });
+      for (const x of sideBySide(items)) {
+        const b = block(x.m, x.top, x.real);
+        Object.assign(b.style, { top: `${(x.top / 60) * HOUR}px`, height: `${((x.bottom - x.top) / 60) * HOUR}px`, left: `${(x.col / x.cols) * 100}%`, width: `${100 / x.cols}%` });
+        col.append(b);
+      }
+      if (isToday(day)) { const line = el('div', 'now-line'); line.style.top = `${((now - from) / 3600000) * HOUR}px`; col.append(line); }
+      cols.append(col);
+    }
+    strip.hidden = !anyAllDay;
+    // the hours keep their scroll across redraws; a new week opens at 8 AM, or now when that's later today
+    const body = weekView.querySelector('.week-body') || el('div', 'week-body');
+    const top = body.scrollTop;
+    body.replaceChildren(cols);
+    weekView.replaceChildren(head, strip, body);
+    if (scrollPending) {
+      const shownToday = days.some(isToday), minutes = (now - t.getTime()) / 60000;
+      body.scrollTop = ((shownToday && minutes > 480 ? minutes - 30 : 480) / 60) * HOUR;
+      scrollPending = false;
+    } else body.scrollTop = top;
+  }
+
+  function renderMonth() {
+    const first = dayOf(saved.start), last = new Date(first.getFullYear(), first.getMonth() + 1, 0), t = today();
+    range.textContent = `${MONTHS[first.getMonth()]} ${first.getFullYear()}`;
+    const head = el('div', 'month-head');
+    for (const name of DAYS) head.append(el('span', '', name));
+    const weeks = el('div', 'weeks');
+    for (let sunday = plus(first, -first.getDay()); sunday <= last; sunday = plus(sunday, 7)) {
+      const week = el('div', 'mweek');
+      for (let i = 0; i < 7; i++) {
+        const day = plus(sunday, i);
+        const cell = el('div', 'mday' + (day.getMonth() !== first.getMonth() ? ' other' : '') + (day.getTime() === t.getTime() ? ' today' : ''));
+        cell.dataset.day = iso(day);
+        cell.append(el('div', 'date', day.getDate() === 1 ? short(day) : String(day.getDate())));
+        const list = onDay(state.meetings, day);
+        const fits = list.length <= MONTH_LINES ? list.length : MONTH_LINES - 1;
+        for (const m of list.slice(0, fits)) {
+          const line = el('div', 'mline' + (m.response === 'tentative' ? ' tentative' : ''), m.allDay ? m.title : `${clock(m.start)} ${m.title}`);
+          line.dataset.meeting = m.id; line.title = details(m);
+          cell.append(line);
+        }
+        if (list.length > fits) cell.append(el('div', 'more', `+${list.length - fits} more`));
+        week.append(cell);
+      }
+      weeks.append(week);
+    }
+    monthView.replaceChildren(head, weeks);
+  }
+
+  function render() {
+    const inView = state.signedIn;
+    signedOut.hidden = inView; bar.hidden = !inView;
+    weekView.hidden = !inView || saved.view !== 'week'; monthView.hidden = !inView || saved.view !== 'month';
+    weekBtn.setAttribute('aria-pressed', String(saved.view === 'week')); monthBtn.setAttribute('aria-pressed', String(saved.view === 'month'));
+    error.textContent = state.error || '';
+    if (saved.view === 'week') renderWeek(); else renderMonth();
+  }
+
+  d.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    if (t === prev) return step(-1);
+    if (t === next) return step(1);
+    if (t === todayBtn) return go(saved.view, iso(today()));
+    if (t === refresh) return vscode.postMessage({ type: 'refresh' });
+    if (t === weekBtn) return toView('week');
+    if (t === monthBtn) return toView('month');
+    const hit = t.closest('[data-meeting]');
+    if (hit && t.closest('button.join')) return vscode.postMessage({ type: 'joinMeeting', id: hit.dataset.meeting });
+    if (hit) return vscode.postMessage({ type: 'openMeeting', id: hit.dataset.meeting });
+    const day = t.closest('.mday');
+    if (day) return go('week', day.dataset.day);
+  });
+
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || m.type !== 'meetings') return;
+    state = { meetings: Array.isArray(m.meetings) ? m.meetings : [], error: m.error || null, signedIn: m.signedIn !== false };
+    render();
+  });
+  // the minute: the now line, and at midnight today's mark, move without asking the host
+  setInterval(render, 60000);
+
+  render();
+  vscode.postMessage({ type: 'ready' });
+  vscode.postMessage({ type: 'show', view: saved.view, start: saved.start });
+}());

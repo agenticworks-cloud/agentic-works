@@ -37,7 +37,7 @@ test('manifest', () => {
   assert.strictEqual(badge.name, 'Needs you');
   assert.ok(badge.type === undefined || badge.type === 'tree', 'a tree view');
   assert.ok(p.activationEvents.includes('onWebviewPanel:jay.page'));
-  for (const c of ['jay.openTicket', 'jay.projectKeys', 'jay.openPage', 'jay.siteUrl', 'jay.activePageFile']) {
+  for (const c of ['jay.openTicket', 'jay.projectKeys', 'jay.openPage', 'jay.siteUrl', 'jay.activePageFile', 'jay.linkRules']) {
     assert.ok(p.contributes.commands.some((x) => x.command === c), c + ' is contributed');
     assert.strictEqual(p.contributes.menus.commandPalette.find((m) => m.command === c).when, 'false', c + ' is hidden');
   }

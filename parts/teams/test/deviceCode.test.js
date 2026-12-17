@@ -2,7 +2,7 @@
 // Device-code sign-in against a fake Microsoft and a fake secret storage. No network.
 const test = require('node:test'); const assert = require('node:assert');
 const { createDeviceCodeAuth, KEY } = require('../src/deviceCode');
-const { SignInFailed, SignInCancelled, SignInNeeded, Offline, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, graphScope } = require('../src/auth');
+const { SignInFailed, SignInCancelled, SignInNeeded, Offline, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, graphScope } = require('../src/auth');
 
 const NOW = Date.parse('2026-11-18T16:00:00Z');
 const jwt = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
@@ -255,4 +255,32 @@ test('a refresh keeps what the record says about mail', async () => {
   await auth.accessToken();
   assert.strictEqual(JSON.parse(secrets.m.get(KEY)).mail, true);
   assert.strictEqual(auth.hasMail(), true);
+});
+
+// ---- the calendar permission (note 128): asked as mail is
+test('Allow calendar is a new code asking Calendars.Read beside the rest; the record keeps calendar', async () => {
+  const secrets = fakeSecrets();
+  const fetch = fakeFetch([tokens(), tokens({ refresh_token: 'r2' }), tokens({ refresh_token: 'r3' })]);
+  const { auth } = make({ secrets, fetch });
+  const codeScope = () => fetch.calls.filter((c) => c.url.endsWith('/devicecode')).at(-1).body.get('scope');
+  await auth.signIn({ calendar: true });
+  assert.strictEqual(codeScope(), CHAT_SCOPES.concat(CALENDAR_SCOPES).map(graphScope).join(' '));
+  assert.ok(codeScope().includes('https://graph.microsoft.com/Calendars.Read'));
+  assert.strictEqual(auth.hasCalendar(), true);
+  assert.strictEqual(JSON.parse(secrets.m.get(KEY)).calendar, true);
+  await auth.signIn({ channels: true, mail: true, calendar: true });
+  assert.strictEqual(codeScope(), CHAT_SCOPES.concat(CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES).map(graphScope).join(' '));
+  await auth.signIn({ mail: true });
+  assert.strictEqual(auth.hasCalendar(), false, 'a request without calendar drops it');
+  assert.strictEqual(JSON.parse(secrets.m.get(KEY)).calendar, false);
+  assert.strictEqual(auth.hasMail(), true);
+});
+
+test('a refresh keeps what the record says about calendar; a company app counts it as held', async () => {
+  const secrets = fakeSecrets({ [KEY]: JSON.stringify({ access_token: TOKEN, refresh_token: 'r1', expires_at: NOW / 1000 + 30, tenant_id: 'tenant1', scope: 'User.Read', channels: false, mail: false, calendar: true, client_id: 'cid' }) });
+  const { auth } = make({ secrets, fetch: fakeFetch([tokens()]) });
+  await auth.accessToken();
+  assert.strictEqual(JSON.parse(secrets.m.get(KEY)).calendar, true);
+  assert.strictEqual(auth.hasCalendar(), true);
+  assert.strictEqual(make({ secrets: fakeSecrets(), fetch: fakeFetch([]), granted: true }).auth.hasCalendar(), true);
 });

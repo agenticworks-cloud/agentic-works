@@ -7,7 +7,7 @@
   let state = { chats: [], teams: [], status: null, meName: '', connections: false };
   // the highlighted row, by what it is (a chat, a channel, a team, a person), not by its position: the list reorders
   let selectedKey = null;
-  const keyOf = (r) => (r.dataset.needs ? 'needs:' + r.dataset.needs : '') || r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : r.dataset.more ? 'more' : '');
+  const keyOf = (r) => (r.dataset.meeting ? 'meeting:' + r.dataset.meeting : '') || (r.dataset.needs ? 'needs:' + r.dataset.needs : '') || r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : r.dataset.more ? 'more' : '');
   // More chats… asked for: the number of chats then, until the list grows or has no more (a photo's repaint is no answer);
   // meanwhile it says Loading and isn't asked again
   let moreAsked = null;
@@ -15,6 +15,11 @@
   const selectedIndex = () => allRows().findIndex((r) => keyOf(r) === selectedKey);
 
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  // Today (note 128): today's meetings, above Needs you; the heading folds it, and Week ↗ opens the Calendar tab
+  const todayHead = el('div', 'section today-head'); todayHead.setAttribute('role', 'button'); todayHead.tabIndex = 0; todayHead.hidden = true;
+  const todayTwisty = el('span', 'twisty'), todayNext = el('span', 'today-next'), todayWeek = el('button', 'link today-week', 'Week ↗');
+  todayHead.append(todayTwisty, d.createTextNode('Today'), todayNext, todayWeek);
+  const todayList = el('div', 'list today'); todayList.setAttribute('role', 'listbox'); todayList.hidden = true;
   const filter = el('input', 'filter'); filter.type = 'text'; filter.placeholder = 'Filter chats and channels'; filter.setAttribute('aria-label', 'Filter chats and channels');
   const status = el('div', 'status'); status.hidden = true;
   // Needs you: the chats and channels waiting on him, above Chats; the heading folds it
@@ -29,7 +34,7 @@
   const account = el('div', 'account'); account.hidden = true;
   const signin = el('div', 'signin'); signin.hidden = true;
   const channelsNote = el('div', 'channels-note'); channelsNote.hidden = true;
-  d.body.append(filter, account, status, signin, needsHead, needsList, chatsHead, chats, teamsHead, channelsNote, teams);
+  d.body.append(filter, account, status, signin, todayHead, todayList, needsHead, needsList, chatsHead, chats, teamsHead, channelsNote, teams);
   const button = (label, type, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', () => vscode.postMessage({ type })); return b; };
   const local = (label, fn, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', fn); return b; };
   // the signed-out page: the sign-in (or its wait, or its code), then the company-app section, built once so what is
@@ -224,12 +229,85 @@
   }
   function toggleNeeds() { saved.needsClosed = !saved.needsClosed; vscode.setState(saved); render(); }
 
+  // ---- Today: what's past, going on and next is worked out here from the clock, and again each minute
+  /** 12-hour h:mm with no AM/PM, as the design shows it: 10:00, 2:30. */
+  const clock = (ms) => { const t = new Date(ms); return `${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')}`; };
+  const ANSWER = { accepted: 'Accepted', tentative: 'Tentative', none: 'Not answered', organizer: "You're the organizer" };
+  /** All-day events first, then by start; and the timed ones not yet ended (the tooltip's, and the next's). */
+  function meetingsNow() {
+    const now = Date.now();
+    const all = [...(state.calendar.meetings || [])].sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
+    return { now, all, left: all.filter((m) => !m.allDay && m.end > now) };
+  }
+  function meetingRow(m, now) {
+    const row = el('div', 'row meeting'); row.setAttribute('role', 'option');
+    row.dataset.meeting = m.id;
+    if (!m.allDay && m.end <= now) row.classList.add('past');
+    if (!m.allDay && m.start <= now && now < m.end) row.classList.add('now');
+    if (m.response === 'tentative') row.classList.add('tentative');
+    const range = m.allDay ? 'All day' : `${clock(m.start)}–${clock(m.end)}`;
+    row.title = [m.title, range, m.place, m.organizer && `Organizer: ${m.organizer}`, m.online ? 'Online meeting' : 'Not an online meeting', ANSWER[m.response]].filter(Boolean).join('\n');
+    const line = el('div', 'line');
+    line.append(el('span', 'time', m.allDay ? 'All day' : clock(m.start)), el('span', 'name', m.title));
+    if (m.place) line.append(el('span', 'place', '· ' + m.place));
+    if (m.joinable) line.append(el('button', 'join', 'Join'));
+    row.append(line);
+    return row;
+  }
+  /** Before access: Allow calendar, its wait, a refusal with Try again, or the no-access line with nothing to click. */
+  function accessNote(c) {
+    const note = el('div', 'today-note');
+    if (c.access === 'notAsked') note.append(button('Allow calendar', 'allowCalendar', 'primary'));
+    else if (c.access === 'asking') note.textContent = 'Asking…';
+    else if (c.access === 'refused') note.append(el('div', null, "Calendar wasn't allowed."), button('Try again', 'allowCalendar'));
+    else note.textContent = c.noAccess || '';
+    return note;
+  }
+  function renderToday() {
+    const c = state.calendar;
+    const show = !!c && !!c.show && !(!state.account && !!state.signIn);
+    todayHead.hidden = !show;
+    const closed = !!saved.todayClosed;
+    todayList.hidden = !show || closed;
+    todayHead.setAttribute('aria-expanded', String(!closed));
+    todayTwisty.textContent = closed ? '›' : '⌄';
+    todayNext.textContent = ''; todayHead.removeAttribute('title');
+    const allowed = show && c.access === 'allowed';
+    todayWeek.hidden = !allowed;   // the tab has nothing to show before access
+    if (!show) { todayList.replaceChildren(); return; }
+    if (!allowed) { todayList.replaceChildren(...(closed ? [] : [accessNote(c)])); return; }
+    const { now, all, left } = meetingsNow();
+    if (closed) {
+      const next = left[0];
+      todayNext.textContent = next ? `· next ${clock(next.start)} ${next.title}` : '· nothing left';
+      const pad = (ms) => clock(ms).padStart(5);
+      todayHead.title = left.length
+        ? left.map((m) => `${pad(m.start)}–${pad(m.end)}  ${m.title}${m.place ? ' · ' + m.place : ''}${m.start <= now ? '  (now)' : ''}`).join('\n')
+        : 'Nothing left today';
+      todayList.replaceChildren();
+      return;
+    }
+    const out = [];
+    if (c.error) out.push(el('div', 'today-error', c.error));
+    const rows = all.map((m) => meetingRow(m, now));
+    // the now line, after the last meeting that has ended
+    const lastPast = rows.map((r) => r.classList.contains('past')).lastIndexOf(true);
+    if (lastPast >= 0) rows.splice(lastPast + 1, 0, el('div', 'now-line'));
+    out.push(...rows);
+    if (!all.length) out.push(el('div', 'empty', 'Nothing left today'));
+    todayList.replaceChildren(...out);
+    mark();
+  }
+  function toggleToday() { saved.todayClosed = !saved.todayClosed; vscode.setState(saved); render(); }
+  // the minute: the now line, the faded past and the next move without asking the host
+  setInterval(() => { if (state.calendar) renderToday(); }, 60000);
+
   function render() {
     d.body.classList.toggle('reduce-motion', !!state.reduceMotion);
     status.hidden = !state.status;
     status.className = 'status' + (state.status ? ' ' + state.status.kind : '');
     status.textContent = state.status ? state.status.text : '';
-    renderNeeds();
+    renderToday(); renderNeeds();
     chats.replaceChildren(...state.chats.filter((r) => matches(r.name)).map(chatRow));
     teams.replaceChildren(...renderTeams());
     // never just blank: loading on a first run (nothing cached yet), then a plain empty state
@@ -294,6 +372,7 @@
 
   function activate(row) {
     if (!row) return;
+    if (row.dataset.meeting) { vscode.postMessage({ type: 'openMeeting', id: row.dataset.meeting }); return; }
     if (row.dataset.person) { const x = JSON.parse(row.dataset.person); vscode.postMessage({ type: 'startChat', userId: x.userId, name: x.name }); return; }
     if (row.dataset.more) { if (moreAsked === null) { moreAsked = state.chats.length; vscode.postMessage({ type: 'moreChats' }); render(); } return; }
     if (row.dataset.team) { const id = row.dataset.team; saved.expanded[id] = !saved.expanded[id]; vscode.setState(saved); render(); return; }
@@ -309,9 +388,12 @@
     if (q.length >= 2 && !state.chats.some((r) => matches(r.name))) peopleTimer = setTimeout(() => vscode.postMessage({ type: 'findPeople', query: q }), 300);
   });
   d.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('button.today-week')) { vscode.postMessage({ type: 'openCalendar' }); return; }
+    if (e.target.closest && e.target.closest('.today-head')) { toggleToday(); return; }
     if (e.target.closest && e.target.closest('.needs-head')) { toggleNeeds(); return; }
     const row = e.target.closest && e.target.closest('.row');
     if (!row) return;
+    if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs }); return; }
     selectedKey = keyOf(row); mark(); activate(row);
   });
@@ -324,7 +406,9 @@
     }
     // the heading and the Clear button take Enter (and Space on the heading) themselves
     if (e.target === needsHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } return; }
-    if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('clear')) return;
+    if (e.target === todayHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleToday(); } return; }
+    // Week ↗, Join, Allow calendar and Try again are buttons: Enter clicks them, and opens no selected row
+    if (e.key === 'Enter' && e.target.classList && (e.target.classList.contains('clear') || (e.target.tagName === 'BUTTON' && e.target.closest('.today-head, .list.today')))) return;
     const rows = allRows();
     if (e.key === 'Escape' && e.target === filter) { filter.value = ''; render(); return; }
     if (e.key === '/' && e.target !== filter) { e.preventDefault(); filter.focus(); return; }

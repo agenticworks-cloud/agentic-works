@@ -5,8 +5,9 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8');
-const SCRIPTS = ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'page.js'].map(read);
+const SCRIPTS = [fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8'), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'page.js'].map(read)];
 const SITE = 'https://example.atlassian.net';
+const RULES = { site: SITE, pages: true, projects: ['PLAT'] };
 
 const doc = (...content) => ({ type: 'doc', version: 1, content });
 const p = (...content) => ({ type: 'paragraph', content });
@@ -26,7 +27,7 @@ function render(o = {}) {
     path: [{ id: '1000', title: 'Parent page', url: `${SITE}/wiki/spaces/DEMO/pages/1000` }],
     names: { 'acc-ann': 'Ann Example', 'acc-bo': 'Bo Sample' }, footer: o.footer || [], inline: o.inline || [], me: ME,
     editable: o.editable === undefined ? true : o.editable, readOnlyReason: o.readOnlyReason === undefined ? null : o.readOnlyReason,
-    browseUrl: pg().webUrl, pageLinks: o.pageLinks || [],
+    browseUrl: pg().webUrl, linkRules: o.linkRules || RULES,
   };
 }
 
@@ -84,7 +85,7 @@ test('macros and layouts show as labeled blocks; a link to a page and media go t
     { type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c' } }] },
     p({ type: 'text', text: 'other page', marks: [{ type: 'link', attrs: { href: `${SITE}/wiki/spaces/DEMO/pages/1002` } }] }),
   );
-  x.send(render({ page: { adf }, pageLinks: [`${SITE}/wiki/spaces/DEMO/pages/1002`] }));
+  x.send(render({ page: { adf } }));
   assert.deepStrictEqual([...x.d.querySelectorAll('.body .jay-atom')].map((a) => a.textContent), ['[macro: toc]', '[layout]', '[image] Open in Confluence']);
   x.click(x.q('.body a'));
   assert.deepStrictEqual([x.of('openPage'), x.opened], [[{ type: 'openPage', url: `${SITE}/wiki/spaces/DEMO/pages/1002` }], []], 'jay opens it in a tab, and VS Code not in the browser as well');
@@ -128,7 +129,6 @@ test('a link in Confluence text opens once, by VS Code, unless the render names 
   x.send(render({
     page: { adf: doc(p(linked('out', 'https://example.com/a'), t(' and '), linked('a page', PAGE))) },
     footer: [{ id: 'c1', authorId: 'acc-bo', createdAt: '2026-11-02T10:00:00.000Z', version: 1, adf: doc(p(linked('theirs', 'https://example.com/b'))), replies: [] }],
-    pageLinks: [PAGE],
   }));
   const [out, toPage] = x.d.querySelectorAll('.body a');
   x.click(out);
@@ -142,6 +142,20 @@ test('a link in Confluence text opens once, by VS Code, unless the render names 
   const before = x.posted.length;
   for (const a of inEditor) x.click(a);
   assert.deepStrictEqual([x.opened.length, x.posted.slice(before)], [2, []], 'a click in the editor places the cursor; nothing opens');
+});
+
+test('a link to a ticket of the site opens it in the Jira part; a page link the render never named opens as a page', () => {
+  const x = page();
+  const linked = (text, href) => ({ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] });
+  const NINE = `${SITE}/wiki/spaces/OPS/pages/9`;
+  x.send(render({ page: { adf: doc(p(linked('ticket', `${SITE}/browse/PLAT-2`), t(' '), linked('page', NINE), t(' '), linked('other', 'https://example.com/a'))) } }));
+  const [ticket, pageLink, other] = x.d.querySelectorAll('.body a');
+  x.click(ticket);
+  assert.deepStrictEqual([x.of('open'), x.opened], [[{ type: 'open', key: 'PLAT-2' }], []]);
+  x.click(pageLink);
+  assert.deepStrictEqual([x.of('openPage'), x.opened], [[{ type: 'openPage', url: NINE }], []]);
+  x.click(other);
+  assert.deepStrictEqual([x.of('open').length, x.of('openPage').length, x.opened], [1, 1, ['https://example.com/a']], 'another site stays with VS Code');
 });
 
 test('Edit, Save: the save carries the title, the body and base 12', () => {
@@ -381,6 +395,52 @@ test('Edit shows only on Ann\'s comments; the edit posts base (version) and load
   assert.deepStrictEqual(again.loaded, doc(p(t('Theirs now'))));
   x.send({ type: 'result', op: 'comment:c2', result: { ok: true, value: {} } });
   assert.ok(x.q('.comment-edit') === null);
+});
+
+test('in the page\'s body, a key of a known project is a link that opens the ticket in the Jira part', () => {
+  const x = page();
+  x.send(render({ page: { adf: doc(p(t('see PLAT-7'))) } }));
+  const key = x.q('.body a.jira-key');
+  assert.ok(key, 'the key in the body is a link');
+  assert.strictEqual(key.textContent, 'PLAT-7');
+  x.click(key);
+  assert.deepStrictEqual([x.of('open'), x.opened], [[{ type: 'open', key: 'PLAT-7' }], []]);
+});
+
+test('in the page\'s body, a card to a ticket of the site is a link named by its key, and opens it in the Jira part', () => {
+  const x = page();
+  x.send(render({ page: { adf: doc(p({ type: 'inlineCard', attrs: { url: `${SITE}/browse/PLAT-2` } })) } }));
+  const card = x.q('.body .jay-atom a');
+  assert.ok(card, 'the card is a link');
+  assert.strictEqual(card.textContent, 'PLAT-2');
+  x.click(card);
+  assert.deepStrictEqual([x.of('open'), x.opened], [[{ type: 'open', key: 'PLAT-2' }], []]);
+});
+
+test('a key in a page comment is a link that opens the ticket in the Jira part', () => {
+  const x = page();
+  x.send(render({ footer: [cm('c1', 'acc-bo', 'see PLAT-7')] }));
+  const key = x.q('[data-comment-id="c1"] .comment-body a.jira-key');
+  assert.ok(key, 'the key in the comment is a link');
+  assert.strictEqual(key.textContent, 'PLAT-7');
+  x.click(key);
+  assert.deepStrictEqual([x.of('open'), x.opened], [[{ type: 'open', key: 'PLAT-7' }], []]);
+});
+
+test('Confluence now has: beside a kept comment draft, its keys are links', () => {
+  const x = page();
+  x.send(render({ footer: [cm('c2', 'acc-ann', 'Thanks', { version: 3 })] }));
+  x.click(x.q('[data-comment-id="c2"] .edit'));
+  const box = x.q('[data-comment-id="c2"] .comment-edit');
+  typeInto(viewIn(box), 'Draft ');
+  x.click(box.querySelector('.save'));
+  x.send({ type: 'pending', op: 'comment:c2' });
+  x.send({ type: 'result', op: 'comment:c2', result: { ok: false, kind: 'conflict', message: 'Changed in Confluence since you opened it' } });
+  x.click(box.querySelector('.reload'));
+  x.send(render({ footer: [cm('c2', 'acc-ann', 'Now see PLAT-7', { version: 4 })] }));
+  const now = x.q('[data-comment-id="c2"] .comment-edit .confluence-now');
+  assert.ok(now && !now.hidden, 'Confluence now has: shown with the draft');
+  assert.strictEqual((now.querySelector('a.jira-key') || {}).textContent, 'PLAT-7', 'a key in the comment Confluence has now');
 });
 
 test('Cancel discards an edit; an open reply survives a re-render', () => {

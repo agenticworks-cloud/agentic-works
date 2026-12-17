@@ -114,7 +114,9 @@ const reset = () => {
   resetGh();
 };
 
-const posts = (p) => p.webview.posted;
+// what a tab was posted, but for the Jira link rules (rulesTold): the rest is draws
+const posts = (p) => p.webview.posted.filter((x) => x.type !== 'linkRules');
+const rulesTold = (p) => p.webview.posted.filter((x) => x.type === 'linkRules').map((x) => x.rules);
 const lastView = (p) => posts(p)[posts(p).length - 1].view;
 const body = (p) => lastView(p).body;
 const send = (p, m) => p.webview._send(m);
@@ -163,7 +165,9 @@ async function until(what, ok) {
   assert.strictEqual(csp[1], `default-src 'none'; style-src vscode-res:; img-src vscode-res: https://github.com https://*.githubusercontent.com; script-src 'nonce-${scripts[0][1]}'`);
   assert.strictEqual(scripts[1][1], scripts[0][1], 'one nonce');
   assert.ok(scripts[0][2].endsWith('/ext/repos/media/switches.js') && scripts[1][2].endsWith('/ext/repos/media/repo.js'), html);
-  assert.strictEqual(html.match(/<script/g).length, 2);
+  // and, first, the Jira links' code written into the page under the same nonce (note 130)
+  assert.strictEqual(html.match(/<script/g).length, 3);
+  assert.ok(html.indexOf(`<script nonce="${scripts[0][1]}">`) > 0 && html.indexOf(`<script nonce="${scripts[0][1]}">`) < html.indexOf('/media/switches.js'), 'inline, before the others');
   const at = (s) => html.indexOf(s);
   assert.ok(at('/media/switches.css') > 0 && at('/media/switches.css') < at('/media/repo.css') && at('/media/repo.css') < at('/media/switches.js'), html);
 
@@ -183,6 +187,7 @@ async function until(what, ok) {
   let n = posts(p).length;
   await send(p, { type: 'ready' });
   assert.deepStrictEqual(posts(p).slice(n), [posts(p)[n - 1]]);
+  assert.deepStrictEqual(rulesTold(p), [{ site: null, pages: false, projects: [] }], 'and the Jira link rules, none without the part');
   assert.deepStrictEqual(calls, []);
 
   // one tab per repo: opening it again shows it; another account reads with that one
@@ -2441,6 +2446,129 @@ async function until(what, ok) {
     back.dispose();
     fs.rmSync(BRANCHES, { force: true });
     reset();
+  }
+
+  // links to the Jira part's site (note 130): its rules are told to a tab on ready and to every tab on a change; what the
+  // page sends goes to the Jira part, or to the browser
+  {
+    reset();
+    prsPart(true);
+    const SITE = 'https://example.atlassian.net';
+    let rules = { site: SITE, pages: true, projects: ['PLAT'] };
+    const jayCalls = [];
+    let ticketAnswer = true, pageAnswer = true;
+    vs.commands.registerCommand('jay.linkRules', () => { jayCalls.push(['jay.linkRules']); return rules; });
+    vs.commands.registerCommand('jay.openTicket', (key) => { jayCalls.push(['jay.openTicket', key]); return ticketAnswer; });
+    vs.commands.registerCommand('jay.openPage', (url) => { jayCalls.push(['jay.openPage', url]); return pageAnswer; });
+    const ran = (id) => jayCalls.filter(([c]) => c === id).map(([, a]) => a);
+    const told = rulesTold;
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pollMs: 1e9 });
+    await until('asked at creation', () => ran('jay.linkRules').length >= 1);
+    await inst.open({ repo: 'acme/widgets', account: 'lee' }); const p = rec.panels.at(-1);
+    await until('the list', () => body(p).kind === 'list');
+    assert.ok(/<script nonce="[A-Za-z0-9]+">[^]*jiraLinks[^]*<\/script>/.test(p.webview.html), 'the links code is in the page, with the nonce');
+    send(p, { type: 'ready' }); await tick();
+    assert.deepStrictEqual(told(p).at(-1), rules, 'ready: the rules');
+    // a change, found when the tab comes into view: told; no change: nobody
+    rules = { site: SITE, pages: true, projects: ['OPS', 'PLAT'] };
+    const n = told(p).length;
+    p._setVisible(true); await until('told of the change', () => told(p).length > n);
+    assert.deepStrictEqual(told(p).at(-1), rules);
+    const m = told(p).length;
+    p._setVisible(true); await tick(); await tick();
+    assert.strictEqual(told(p).length, m, 'the same rules are not told again');
+    // the clicks
+    rec.opened.length = 0; jayCalls.length = 0;
+    send(p, { type: 'openTicket', key: 'PLAT-1', url: SITE + '/browse/PLAT-1' }); await until('opened in Jira', () => ran('jay.openTicket').length === 1);
+    assert.deepStrictEqual(ran('jay.openTicket'), ['PLAT-1']);
+    send(p, { type: 'openPage', url: SITE + '/wiki/spaces/ENG/pages/42/Plan' }); await until('page', () => ran('jay.openPage').length === 1);
+    send(p, { type: 'openTicket', key: 'PLAT-9' }); await until('key', () => ran('jay.openTicket').length === 2);
+    assert.strictEqual(ran('jay.openTicket').at(-1), 'PLAT-9');
+    send(p, { type: 'openTicket', key: 'SEC-9' }); await tick();
+    assert.strictEqual(ran('jay.openTicket').length, 2, 'a key of an unlisted project opens nowhere');
+    assert.deepStrictEqual(rec.opened, []);
+    ticketAnswer = false;
+    send(p, { type: 'openTicket', key: 'PLAT-2', url: SITE + '/browse/PLAT-2' }); await until('browser', () => rec.opened.length === 1);
+    assert.deepStrictEqual(rec.opened, [SITE + '/browse/PLAT-2']);
+    for (const url of ['http://example.atlassian.net/browse/PLAT-3', 'javascript:alert(1)', 42, null]) send(p, { type: 'openTicket', key: 'PLAT-3', url });
+    send(p, { type: 'openPage', url: 'file:///etc/passwd' }); await tick();
+    assert.strictEqual(rec.opened.length, 1, 'not https: ignored');
+    // ruling 7 (note 130): the browser is given the address itself, a string, which VS Code opens as it is; a Uri's query
+    // VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+    pageAnswer = false;
+    const SAFE = 'https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.atlassian.net%2Fwiki%2Fpages%2Fviewpage.action%3FpageId%3D123&data=05%7C01%7C';
+    send(p, { type: 'openPage', url: SAFE }); await until('the browser', () => rec.opened.length === 2);
+    assert.deepStrictEqual([ran('jay.openPage').at(-1), rec.opened.at(-1)], [SITE + '/wiki/pages/viewpage.action?pageId=123', SAFE], 'the Jira part asked by the address inside; on its false, the browser given the Safe Links address, the same string');
+    inst.dispose(); p.dispose();
+    for (const id of ['jay.linkRules', 'jay.openTicket', 'jay.openPage']) rec.commands.delete(id);
+  }
+
+  // the Jira part's rules are asked again 2, 5, 15 and 45 s after the start (ruling 8, note 130: the parts start together,
+  // and the Jira part has a site only once it has signed in, pages only once Confluence's check has passed), then every
+  // ASK_EVERY_MS; each change is told to the tabs, and dispose clears every ask still to come. The timers are the test's,
+  // run by hand: what a tab is told shows that each one asked
+  {
+    reset();
+    prsPart(true);
+    const { ASK_SOON_MS, ASK_EVERY_MS } = require('../src/jiraLinks.js');
+    const SITE = 'https://example.atlassian.net';
+    let rules = null;   // the Jira part still signing in
+    vs.commands.registerCommand('jay.linkRules', () => rules);
+    const timers = [], real = { setTimeout: global.setTimeout, setInterval: global.setInterval, clearTimeout: global.clearTimeout, clearInterval: global.clearInterval };
+    const held = (make, ours) => (fn, ms, ...a) => { if (!ours(ms)) return make(fn, ms, ...a); const t = { fn, ms, unref() {} }; timers.push(t); return t; };
+    global.setTimeout = held(real.setTimeout, (ms) => ASK_SOON_MS.includes(ms));
+    global.setInterval = held(real.setInterval, (ms) => ms === ASK_EVERY_MS);
+    let inst;
+    try { inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pollMs: 1e9 }); }
+    finally { Object.assign(global, real); }
+    const soon = timers.filter((t) => ASK_SOON_MS.includes(t.ms)), every = timers.filter((t) => t.ms === ASK_EVERY_MS);
+    assert.deepStrictEqual([soon.map((t) => t.ms), every.length], [[2000, 5000, 15000, 45000], 1], 'asked again 2, 5, 15 and 45 s after the start, and every ASK_EVERY_MS');
+    await inst.open({ repo: 'acme/widgets', account: 'lee' }); const p = rec.panels.at(-1);
+    await until('the list', () => body(p).kind === 'list');
+    send(p, { type: 'ready' }); await tick();
+    const NONE = { site: null, pages: false, projects: [] };
+    const SIGNED_IN = { site: SITE, pages: false, projects: ['PLAT'] }, PAGES = { site: SITE, pages: true, projects: ['PLAT'] };
+    assert.deepStrictEqual(rulesTold(p), [NONE], 'no site yet');
+    const answers = [null, SIGNED_IN, PAGES, PAGES];   // what the Jira part says at 2, 5, 15 and 45 s
+    const after = [[NONE], [NONE, SIGNED_IN], [NONE, SIGNED_IN, PAGES], [NONE, SIGNED_IN, PAGES]];
+    for (const [i, t] of soon.entries()) {
+      rules = answers[i];
+      t.fn(); await tick(); await tick();
+      assert.deepStrictEqual(rulesTold(p), after[i], t.ms + ' ms: asked, and a change told to the tab');
+    }
+    // five minutes on, a project the Jira part has learnt since
+    const MORE = { site: SITE, pages: true, projects: ['OPS', 'PLAT'] };
+    rules = MORE;
+    every[0].fn(); await until('the five-minute ask told', () => rulesTold(p).length === 4);
+    assert.deepStrictEqual(rulesTold(p).at(-1), MORE);
+    const cleared = [];
+    global.clearTimeout = (t) => { cleared.push(t); return real.clearTimeout(t); };
+    global.clearInterval = (t) => { cleared.push(t); return real.clearInterval(t); };
+    try { inst.dispose(); } finally { Object.assign(global, real); }
+    assert.deepStrictEqual(timers.filter((t) => cleared.includes(t)).map((t) => t.ms), timers.map((t) => t.ms), 'dispose clears them all');
+    p.dispose();
+    rec.commands.delete('jay.linkRules');
+  }
+
+  // an answer that comes after the part has stopped is told to no tab (the window closing leaves its tabs to VS Code)
+  {
+    reset();
+    prsPart(true);
+    const pending = [];   // the Jira part's answers, held until the part has stopped
+    vs.commands.registerCommand('jay.linkRules', () => new Promise((r) => pending.push(r)));
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pollMs: 1e9 });
+    await inst.open({ repo: 'acme/widgets', account: 'lee' }); const p = rec.panels.at(-1);
+    await until('the list', () => body(p).kind === 'list');
+    send(p, { type: 'ready' }); await tick();
+    const before = rulesTold(p).length;
+    assert.ok(pending.length >= 1, 'asked, the answer not in yet');
+    inst.dispose();
+    assert.strictEqual(p.disposed, false, 'the window closing: the tab is left to VS Code');
+    for (const answer of pending.splice(0)) answer({ site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] });
+    await tick(); await tick();
+    assert.strictEqual(rulesTold(p).length, before, 'an answer after the stop is told to no tab');
+    p.dispose();
+    rec.commands.delete('jay.linkRules');
   }
 
   fs.rmSync(root, { recursive: true, force: true });

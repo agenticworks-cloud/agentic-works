@@ -14,6 +14,10 @@ const { createSender } = require('./sender');
 const { keepShown } = require('./deletions');
 const { quoteOf } = require('./quotes');
 const openChat = require('./openChat');
+const { NO_RULES, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
+
+/** The page-side half of the Jira links, which the pages run (the host and the pages share one file). */
+const LINKS_SOURCE = require('fs').readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 
 const OPEN_TAB_MS = 5000;
 const REACTION_SETTLE_MS = 30000;   // how long a reaction change is kept over polled answers that don't have it yet
@@ -124,6 +128,7 @@ class Conversations {
     }) : null;
     this.tabs = new Map();
     this.front = null;   // the tab most recently in front
+    this.linkRules = NO_RULES;   // the Jira part's: refreshLinkRules asks
   }
 
   /** What stops the photo re-posts. */
@@ -219,7 +224,7 @@ class Conversations {
       if (panel.active && !tab.wasActive && !tab.loaded) tab.picked = true;
       tab.wasActive = !!panel.active;
       if (panel.active) this.toFront(tab);
-      if (panel.visible) this.maybeMarkRead(tab).catch((e) => this.log(e));
+      if (panel.visible) { this.refreshLinkRules().catch((e) => this.log(e)); this.maybeMarkRead(tab).catch((e) => this.log(e)); }
     });
     panel.onDidDispose(() => {
       if (tab.poller) (tab.poller.remove || tab.poller.stop)();
@@ -242,7 +247,7 @@ class Conversations {
     const csp = webview.cspSource;
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${emoji}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${emoji}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
   }
 
   async receive(tab, m) {
@@ -267,6 +272,29 @@ class Conversations {
     if (m.type === 'emojiPrefs') return this.saveEmojiPrefs(m);
     if (m.type === 'media') return this.media(tab, m);
     if (m.type === 'saveMedia') return this.saveMedia(tab, m);
+    if (m.type === 'openTicket' || m.type === 'openPage') return this.openJiraLink(m);
+  }
+
+  /**
+   * A ticket link, a page link or a ticket key the page took a click on: the Jira part's when it is, else the browser. A
+   * link's address is used only when it is https; anything else is ignored (note 130). The browser is given the address
+   * as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again (Agentic Works' note 117).
+   */
+  async openJiraLink(m) {
+    if (m.type === 'openTicket' && m.url === undefined) return openKey(vscode, m.key);
+    if (typeof m.url !== 'string' || !/^https:\/\//i.test(m.url)) return;
+    return openThroughJira(vscode, m.url, (u) => vscode.env.openExternal(u));
+  }
+
+  /**
+   * Ask the Jira part which links are its own (its site, whether it shows pages, its projects), and tell every tab when
+   * that changes. Without the part the command is not found, which is no rules: the pages then take no link.
+   */
+  async refreshLinkRules() {
+    const next = await askJira(vscode);
+    if (sameRules(next, this.linkRules)) return;
+    this.linkRules = next;
+    for (const tab of this.tabs.values()) tab.panel.webview.postMessage({ type: 'linkRules', rules: next });
   }
 
   /**
@@ -417,6 +445,7 @@ class Conversations {
 
   /** The first load; if it fails, the tab says so and its poller keeps trying. */
   async firstLoad(tab) {
+    tab.panel.webview.postMessage({ type: 'linkRules', rules: this.linkRules });
     try { await this.load(tab); }
     catch (e) {
       this.log(e);

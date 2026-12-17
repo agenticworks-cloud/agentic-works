@@ -7,8 +7,13 @@ const { findSecrets, ignoreTest, sha256Hex, RULES } = require('./secretCheck');
 
 const RANDOM = 'random';
 const SECRET_WORDS = new Set(['secret', 'password', 'passwd', 'pwd', 'token', 'key', 'credential', 'credentials', 'apikey']);
+// the longest value a holder keeps (the window, a part), in characters as JavaScript counts them: a longer find is
+// hidden all the same, with the short placeholder, since no handle could fetch it (note 123)
+const MAX_HELD_VALUE = 4096;
 
 const placeholder = (rule, handle) => '[secret hidden: ' + rule + (handle ? ', handle ' + handle : '') + ']';
+/** A value's handle, or null where it gets none: no handle function, or a value too long to be held. */
+const heldHandle = (handleOf, value) => (handleOf && value.length <= MAX_HELD_VALUE ? handleOf(value) : null);
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
 // a placeholder, as findSecrets knows one (its `]` perhaps written \]): the last pass leaves it as it is, so a held
 // value that is one of its words (`password: assignment`) is not hidden inside it
@@ -154,7 +159,8 @@ function hideWholeValues(text, values, onHit) {
 /**
  * Builds a copy and hides its secrets. `format` makes the text, passing each unit people wrote through `hide`, or
  * through `hide.html` for a unit of HTML (a PR's body, cleaned): that is read as its page reads (htmlText), and what the
- * rules find there is hidden in the HTML, and held as it reads, its entities decoded.
+ * rules find there is hidden in the HTML, and held as it reads, its entities decoded. A value over 4,096 characters
+ * gets no handle: it is in `held`, with a null handle, but no holder keeps it.
  * @param {(hide: ((unit: string, where?: { from?: string, time?: string }) => string)
  *   & { html: (unit: string, where?: { from?: string, time?: string }) => string }) => string} format
  * @param {{ exceptions?: { ignore?: string[], allowed?: string[] }, handleOf?: ((value: string) => string)|null,
@@ -168,7 +174,7 @@ function hideCopy(format, { exceptions, handleOf, shim, markdown } = {}) {
       const w = {};
       if (where && where.from !== undefined) w.from = where.from;
       if (where && where.time !== undefined) w.time = where.time;
-      heldBy.set(f.value, { handle: handleOf ? handleOf(f.value) : null, value: f.value, rule: f.name, where: w });
+      heldBy.set(f.value, { handle: heldHandle(handleOf, f.value), value: f.value, rule: f.name, where: w });
     }
     return heldBy.get(f.value);
   };
@@ -233,7 +239,8 @@ function isIdName(name) {
  * Every other whole occurrence of a hidden value, and of a `known` one, is hidden too. A value the exceptions cover (its
  * SHA-256 in `allowed`, or an `ignore` expression matching it in full) is never hidden, a `known` one no more than a
  * find. With `keepIds`, a random find that is an id's value stays: after `id:` or `fooId=` on its line, or the whole
- * text under an id's `fields` name. No notice is added.
+ * text under an id's `fields` name. A find over 4,096 characters gets no handle, and is in `held` with a null one. No
+ * notice is added.
  * @param {string[]} texts
  * @param {{ exceptions?: { ignore?: string[], allowed?: string[] }, handleOf?: ((value: string) => string)|null,
  *   keepIds?: boolean, fields?: Array<string|null>, known?: Array<{ value: string, rule: string, handle: string|null }> }} [opts]
@@ -257,7 +264,7 @@ function hideTexts(texts, { exceptions, handleOf, keepIds, fields, known } = {})
   known = (known || []).filter((x) => !ignored(x.value) && !(allowed.size && allowed.has(sha256Hex(x.value))));
   const knownBy = new Map(known.map((x) => [x.value, x]));
   // a value the window already holds keeps its handle; the find's rule stands
-  const handleFor = (v) => (knownBy.has(v) ? knownBy.get(v).handle : handleOf ? handleOf(v) : null);
+  const handleFor = (v) => (knownBy.has(v) ? knownBy.get(v).handle : heldHandle(handleOf, v));
   const heldBy = new Map();   // value -> held, one per distinct value
   const out = units.map((text, i) => {
     const finds = hiddenFinds(text, exceptions, { finds: found[i], named, keep: keepIds ? (f) => isId(text, f, i) : undefined });
@@ -284,7 +291,7 @@ function hideTexts(texts, { exceptions, handleOf, keepIds, fields, known } = {})
 function hideText(text, { exceptions, handleOf } = {}) {
   let out = String(text);
   const finds = hiddenFinds(out, exceptions);
-  for (let i = finds.length - 1; i >= 0; i--) out = out.slice(0, finds[i].start) + placeholder(finds[i].name, handleOf ? handleOf(finds[i].value) : null) + out.slice(finds[i].end);
+  for (let i = finds.length - 1; i >= 0; i--) out = out.slice(0, finds[i].start) + placeholder(finds[i].name, heldHandle(handleOf, finds[i].value)) + out.slice(finds[i].end);
   return out;
 }
 
@@ -292,7 +299,8 @@ const NONE = () => ({ exceptions: { ignore: [], allowed: [] }, handleOf: null, s
 
 /**
  * What a part uses to hide, and to tell the secret service what its copies hold. `use` is what
- * `context.services.use('secretValues')` returns, or undefined (a part's own tests).
+ * `context.services.use('secretValues')` returns, or undefined (a part's own tests). A value over 4,096 characters is
+ * neither kept nor sent.
  */
 function holderFor(use) {
   const keys = new Map();   // key -> { item, held }
@@ -311,7 +319,7 @@ function holderFor(use) {
       return { exceptions: { ignore: ex.ignore || [], allowed: ex.allowed || [] }, handleOf: service.handleOf || null, shim: service.shim || null };
     },
     hold(key, item, held) {
-      const entry = { item, held: held || [] };
+      const entry = { item, held: (held || []).filter((x) => x && typeof x.value === 'string' && x.value.length <= MAX_HELD_VALUE) };
       keys.set(key, entry);
       send(key, entry);
     },
@@ -324,4 +332,4 @@ function holderFor(use) {
   };
 }
 
-module.exports = { hideText, hideCopy, hideTexts, notice, withNotice, holderFor };
+module.exports = { hideText, hideCopy, hideTexts, notice, withNotice, holderFor, MAX_HELD_VALUE };

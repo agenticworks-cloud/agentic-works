@@ -278,13 +278,19 @@
   function twistyEl(has, open) { const tw = el('span', 'twisty', ''); setTwisty(tw, has, open); return tw; }
 
   const shortKey = (k) => (state.project && k.startsWith(state.project + '-') ? k.slice(state.project.length + 1) : k);
-  // A ticket's row, never indented. Its twisty, where it has children, goes down into it: ancestors are the tickets
-  // above it. In search the row also shows them, quietly, before its key, and they go there too.
-  function treeRow(n, parentTitle, ancestors, showPath) {
+  // A ticket's row. The › at its end, where it has children, goes down into it (Sean, 2026-12-16: "original design i
+  // think was to have > at the end of the line"); a ticket without children leaves that slot empty, so the columns
+  // before it line up, and the box before the key stays empty. Ancestors are the tickets above it; under the path row
+  // (under) the row is indented beneath it. In search the row also shows them, quietly, before its key, and they go
+  // there too.
+  function treeRow(n, parentTitle, ancestors, showPath, under) {
     const row = rowFor(n, 0, parentTitle);
+    if (under) row.classList.add('under');
     const tw = row.querySelector('.twisty'), up = ancestors.map((a) => a.key);
-    setTwisty(tw, n.children.length > 0, false);
-    tw.dataset.toggle = n.children.length ? [...up, n.key].join(',') : '';
+    delete tw.dataset.toggle;
+    const go = el('span', 'drill', n.children.length ? '›' : '');
+    if (n.children.length) { go.dataset.toggle = [...up, n.key].join(','); go.title = 'Show the tickets under ' + n.key; }
+    row.append(go);
     if (showPath && up.length) { const p = el('span', 'path', up.map(shortKey).join(' › ') + ' ›'); p.dataset.path = up.join(','); tw.after(p); }
     return row;
   }
@@ -344,7 +350,7 @@
       const path = q ? [] : pathNodes();
       if (path.length) {
         const last = path[path.length - 1];
-        items.push(crumbRow(path), ...last.children.map((c) => treeRow(c, last.summary, path, false)));
+        items.push(crumbRow(path), ...last.children.map((c) => treeRow(c, last.summary, path, false, true)));
       } else {
         for (const g of state.groups || []) {
           const sub = [];

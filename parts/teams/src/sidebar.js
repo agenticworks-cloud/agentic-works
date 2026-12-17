@@ -5,6 +5,8 @@ const crypto = require('crypto');
 
 // the page's buttons, and the commands they run
 const ACTIONS = { signIn: 'chirp.viewSignIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink' };
+// the Today section's clicks (note 128): Allow calendar, a meeting row, its Join, Week ↗
+const CALENDAR = new Set(['allowCalendar', 'openMeeting', 'joinMeeting', 'openCalendar']);
 
 class Sidebar {
   constructor(extensionUri, { meName = () => '', faces = null, photosDir = null, faceRepaintMs } = {}) {
@@ -16,6 +18,8 @@ class Sidebar {
     this.openers = [];
     this.clearers = [];
     this.morers = [];
+    this.calendarHandlers = [];
+    this.showers = [];
     this.companyAppHandlers = [];
     this.ready = false; this.formPending = false;
   }
@@ -32,12 +36,15 @@ class Sidebar {
     view.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${js}"></script></body></html>`;
+    // the view coming into sight (its page loaded, or shown again): Today reads (note 128)
+    if (view.onDidChangeVisibility) view.onDidChangeVisibility(() => { if (view.visible) for (const fn of this.showers) fn(); });
     view.webview.onDidReceiveMessage((m) => {
       if (m && m.type === 'ready') {
         this.ready = true;
         this.post();
         if (this.frontRef) this.view.webview.postMessage({ type: 'front', ref: this.frontRef });
         if (this.formPending) { this.formPending = false; this.view.webview.postMessage({ type: 'openAppForm' }); }
+        for (const fn of this.showers) fn();
       }
       // the company-app form's Save and sign in: the two IDs as typed; the host checks them
       else if (m && m.type === 'useCompanyApp') for (const fn of this.companyAppHandlers) fn({ clientId: String(m.clientId == null ? '' : m.clientId), tenant: String(m.tenant == null ? '' : m.tenant) });
@@ -48,6 +55,7 @@ class Sidebar {
       else if (m && m.type === 'clear' && m.key) for (const fn of this.clearers) fn(String(m.key));
       // More chats… at the foot of Chats
       else if (m && m.type === 'moreChats') for (const fn of this.morers) fn();
+      else if (m && CALENDAR.has(m.type)) for (const fn of this.calendarHandlers) fn({ type: m.type, id: m.id == null ? null : String(m.id) });
       else if (m && m.type === 'findPeople') vscode.commands.executeCommand('chirp.findPeople', String(m.query || ''));
       else if (m && m.type === 'startChat') vscode.commands.executeCommand('chirp.startChat', String(m.userId || ''), String(m.name || ''));
       else if (m && Object.prototype.hasOwnProperty.call(ACTIONS, m.type)) vscode.commands.executeCommand(ACTIONS[m.type]);
@@ -99,6 +107,10 @@ class Sidebar {
   onUseCompanyApp(fn) { this.companyAppHandlers.push(fn); }
   /** More chats…: fn(), for one more page of the chat list. */
   onMore(fn) { this.morers.push(fn); }
+  /** A click in Today: fn({ type: 'allowCalendar' | 'openMeeting' | 'joinMeeting' | 'openCalendar', id }). */
+  onCalendar(fn) { this.calendarHandlers.push(fn); }
+  /** The view came into sight: its page said ready, or it was shown again. */
+  onShown(fn) { this.showers.push(fn); }
 
   /** Opens the company-app form, prefilled, and focuses it; a page not loaded yet gets it once it is. */
   openAppForm() {

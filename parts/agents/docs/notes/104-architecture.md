@@ -391,7 +391,7 @@ The page and the host exchange plain JSON with `postMessage`.
 | `searchFolder` | `sid`, `root`, `on` | Turn codebase search on or off for one folder, in its own settings (`.vscode/settings.json`, the WorkspaceFolder target); answered with `indexStatus` |
 | `meterLogin` | | Log In under the usage reading: the sign-in profile of the tab it is under, else `~/.claude` |
 | `voiceStart`, `voiceStop`, `voiceCancel` | `sid` | Dictation |
-| `openTicket` | `key` | A Jira ticket key clicked in a message: opened through jay if its project is one jay knows ([IDE context](#n108)) |
+| `openTicket` | `key`, and `url` for a link | A Jira ticket clicked in a message. A key in its text (no `url`): opened through jay if its project is one jay knows. A link to a ticket of jay's site: opened through jay whatever its project, in the browser when jay cannot ([IDE context](#n108)) |
 | `openPage` | `url` | A link to a Confluence page of jay's site clicked in a message: opened through jay, in the browser when jay cannot |
 | `open` | `target` | A link that names a file, in an answer or in the explorer (`path`, `path#L12`, `path#L12-L20`, `path:12`): opened beside the sessions by `openTarget` in `src/extension.js`, as text at its line, or, an image or a PDF, as the Explorer opens it (2026-11-28: Agentic Works' [note 103](../../../../docs/notes/103-perch.md#links)) |
 
@@ -411,8 +411,7 @@ The page and the host exchange plain JSON with `postMessage`.
 | `indexStatus` | `sid`, `at`, `on`, `usable`, `folders`, and `meaning`, or `why`, `error` | The answer: `on` is the workspace's setting, `usable` whether a Python here can run the search; every folder its `name`, `root` and `on` (its own setting as it resolves) and, read from the indexes' files by `server.py --status` (nothing is built), `files`, `sections`, `vectors`, `built`, `updating`, `embedding`, `off`, `ignore`, `updated`; `meaning` says whether search by meaning is installed on the Python the server runs on; `why` when no folder is open or no Python can run it, `error` when the read failed |
 | `subagentUsage` | `sid`, `at`, and `main`, `subagents`, `prices`, `backend`, or `error` | The answer: each thread's model, effort, turns, tokens, and `cost` at list prices (null, with `unpriced` naming the model, when the table has no price for one it ran on); a sub-agent's `name`, `thread`, `state`, `first`, `last`, and `missing` when its file is not found |
 | `commands` | `kind`, `list` | Slash commands |
-| `ticketProjects` | `projects` | The Jira projects jay knows, whose ticket keys the page links; empty without jay |
-| `confluenceSite` | `url` | The Confluence site jay is signed in to (null without jay), whose `/wiki/` links the page opens through jay |
+| `linkRules` | `rules` | Which links are jay's, as `jay.linkRules` answers and the host checks it: `{ site, pages, projects }`, its site's origin, whether it shows pages now, and the Jira projects it knows (no site, no pages and no projects without jay). The page links those projects' ticket keys, and takes a plain click on a link to a ticket of the site, or a page while it shows pages ([IDE context](#n108)) |
 
 ### Event kinds
 
@@ -577,37 +576,47 @@ const b = 2;
   the design is
   [note 109](../../../../docs/notes/109-repo-branch-and-commits.md).
 
-**Ticket keys open through jay.** The host asks jay for the Jira projects
-it knows (`jay.projectKeys`, a list such as `["DEMO","PLAT"]`) at
-activation, every 5 minutes, and as a page comes into view, and sends
-the list to every page as `ticketProjects` when it changes (and to a page
-when it is ready). Without jay the command is not found, which is no
-projects. The page links each whole-word `<PROJECT>-<digits>` of a known
-project in answers and in the user's messages (`linkTicketKeys` in
-`src/markdown.js`, a pass over the drawn text nodes): not in code, not in
-a link already there, so `UTF-8` and an unknown `SEC-044` stay text. A
-new list re-links every message already drawn; an empty one leaves the
-page as it is without jay. A click sends `openTicket`; the host passes
-only a key of a known project to `jay.openTicket` and ignores a failure.
+**Ticket keys open through jay.** The host asks jay which links are its
+own (`jay.linkRules`: its site, such as `https://example.atlassian.net`,
+whether it shows pages now, and the Jira projects it knows, a list such
+as `["DEMO","PLAT"]`) at activation, 2, 5, 15 and 45 seconds after it,
+every 5 minutes, and as a page comes into view, and sends the answer to
+every page as `linkRules` when it changes (and to a page when it is
+ready). Without jay the command is not found, which is no site and no
+projects. The page links each
+whole-word `<PROJECT>-<digits>` of a known project in answers and in the
+user's messages (`linkTicketKeys` in `src/jiraLinks.js`, a copy of
+Agentic Works' own, written into the page; a pass over the drawn text
+nodes): not in code, not in a link already there, so `UTF-8` and an
+unknown `SEC-044` stay text. New rules re-link every message already
+drawn; with no projects the page is as it is without jay. A click sends
+`openTicket` with the key; the host asks jay again, passes only a key of
+a project it knows to `jay.openTicket`, and ignores a failure.
 
-**Confluence links open through jay.** The host asks jay for its site
-(`jay.siteUrl`, such as `https://example.atlassian.net`, null when jay is
-not signed in) at the same moments as the projects and sends `confluenceSite`
-when it changes. A plain click on a link whose address starts with the
-site and `/wiki/` sends `openPage`; Ctrl/Cmd-click, or no site, leaves the
-link as it was, which VS Code opens itself. VS Code opens any link clicked
-in a webview, on the window, whether or not the page prevents the default,
-so a page opened through jay opened in the browser as well: such a click
-now stops at the document, after the document's own handlers have had it,
-and VS Code never sees it (2026-12-05). The host passes only an `https:`
-address on that site to `jay.openPage`, and opens it with `openExternal`
-when jay answers false, fails, or is not installed. A Confluence page jay
-shows is IDE context like a ticket (`jay.page`, answered by
-`jay.activePageFile`). The user's own messages show their web addresses as
-links too (`linkified`, as for plain text elsewhere; no markup is parsed),
-so a link pasted into a prompt opens the same way as one in an answer.
-The stop at the document was built on works4 and merged locally into main
-in 591114f (2026-12-05) and included in 1.1.38.
+**Confluence links open through jay.** A plain click on a link to a page
+of jay's site, while jay shows pages, sends `openPage`, and since
+2026-12-17 a plain click on a link to a ticket of the site sends
+`openTicket` with its key and address (Agentic Works'
+[note 130](../../../../docs/notes/130-links-to-jira-open-in-jira.md)).
+A click with Ctrl/Cmd, Shift or Alt, another site's link, or any link
+while jay has no site, is left as it was, and VS Code opens it itself.
+VS Code opens any link clicked in a webview, on the window, whether or
+not the page prevents the default, so a page opened through jay opened
+in the browser as well: such a click now stops at the document, after
+the document's own handlers have had it, and VS Code never sees it
+(2026-12-05; since 2026-12-17 the shared `takeJiraClicks` does it). The
+host takes only an `https:` address, asks jay for its site again, and
+passes a page of it, while jay shows pages, to `jay.openPage`, and a
+ticket of it, whatever its project, to `jay.openTicket`; it opens the
+address as the message has it with `openExternal` when jay answers
+false, fails, or is not installed, or the address is no longer of its
+site. A Confluence page jay shows is IDE context like a ticket
+(`jay.page`, answered by `jay.activePageFile`). The user's own messages
+show their web addresses as links too (`linkified`, as for plain text
+elsewhere; no markup is parsed), so a link pasted into a prompt opens the
+same way as one in an answer. The stop at the document was built on
+works4 and merged locally into main in 591114f (2026-12-05) and included
+in 1.1.38; ticket links and `jay.linkRules` were built on links-to-jira.
 
 ---
 

@@ -2,10 +2,15 @@
 // The Perch page: a tab bar, one pane per session, a composer modelled on Claude Code's, and the Claude usage footer.
 // The host owns all state; this page renders what it is sent and can be rebuilt from a replay at any time.
 
-const { renderMarkdown, linkTicketKeys } = require('./markdown');
+const fs = require('fs');
+const path = require('path');
+const { renderMarkdown } = require('./markdown');
 const { RULES: SECRET_RULES, findSecrets, ignoreTest, entropy, sha256Hex } = require('./secretCheck');
 const { WAY_LABELS } = require('./profiles');
 const { typed: typedTopic, TYPED } = require('./topic');
+
+// which links are the Jira part's (note 130): this file's source is written into the page, which gets `self.jiraLinks`
+const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 
 const LETTER = { claude: 'C', codex: 'X' };
 function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -623,24 +628,14 @@ ${glyphCss}
   ${renderMarkdown.toString()}
   const openTarget = (target) => vscode.postMessage({ type: 'open', target });
   const drawn = (text) => renderMarkdown(text, document, openTarget);
-  ${linkTicketKeys.toString()}
-  // the Jira projects jay knows, from the host: their ticket keys in what is said open the ticket through jay (note 108)
-  let ticketProjects = [];
+  ${LINKS_SOURCE}
+  // the Jira part's link rules, from the host: its projects' ticket keys in what is said open the ticket there, and a plain
+  // click on a link to its site's tickets (and pages, while it shows them) opens it there too, going no further than the
+  // document (note 130)
+  let linkRules = { site: null, pages: false, projects: [] };
   const openTicket = (key) => vscode.postMessage({ type: 'openTicket', key });
-  // jay's Confluence site, from the host: a plain click on a link to one of its /wiki/ pages opens the page through jay.
-  // VS Code opens any link clicked in a webview, on the window, whether or not the page prevents the default, so it
-  // opened the page in the browser as well (2026-12-05): such a click now goes no further than the document, once the
-  // document's own handlers (closeMenu) have had it.
-  let confluenceSite = null;
-  const throughJay = new WeakSet();
-  document.addEventListener('click', (e) => {
-    if (!confluenceSite || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    const a = e.target && e.target.closest && e.target.closest('a[href]'), href = a && a.getAttribute('href');
-    if (!href || !href.startsWith(confluenceSite + '/wiki/')) return;
-    e.preventDefault(); throughJay.add(e); vscode.postMessage({ type: 'openPage', url: href });
-  }, true);
-  document.addEventListener('click', (e) => { if (throughJay.has(e)) e.stopPropagation(); });
-  const ticketed = (node) => linkTicketKeys(node, ticketProjects, document, openTicket);
+  jiraLinks.takeJiraClicks(document, () => linkRules, (m) => vscode.postMessage(m));
+  const ticketed = (node) => jiraLinks.linkTicketKeys(node, linkRules.projects, document, openTicket);
   ${ignoreTest.toString()}
   ${findSecrets.toString()}
   ${entropy.toString()}
@@ -3027,8 +3022,11 @@ ${glyphCss}
       for (const [sid, t] of Object.entries(m.perTab && typeof m.perTab === 'object' ? m.perTab : {})) if (t && typeof t === 'object') perTab[sid] = { enabled: t.enabled !== false, ignore: strs(t.ignore) };
       secretCfg = { enabled: m.enabled !== false, ignore: strs(m.ignore), allowed: new Set(Array.isArray(m.allowed) ? m.allowed : []), perTab };
     }
-    else if (m.type === 'confluenceSite') { confluenceSite = typeof m.url === 'string' ? m.url.replace(/[/]+$/, '') : null; }
-    else if (m.type === 'ticketProjects') { ticketProjects = Array.isArray(m.projects) ? m.projects : []; for (const p of panes.values()) p.log.querySelectorAll('.msg.assistant.md, .msg.user').forEach(ticketed); }
+    else if (m.type === 'linkRules') {
+      const r = m.rules && typeof m.rules === 'object' ? m.rules : {};
+      linkRules = { site: typeof r.site === 'string' ? r.site : null, pages: r.pages === true, projects: Array.isArray(r.projects) ? r.projects : [] };
+      for (const p of panes.values()) p.log.querySelectorAll('.msg.assistant.md, .msg.user').forEach(ticketed);
+    }
   });
   $send.innerHTML = SVG.up;
   vscode.postMessage({ type: 'ready' });

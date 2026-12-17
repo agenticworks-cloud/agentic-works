@@ -47,9 +47,16 @@ button.signin { margin: 8px; }
 .row.bold { font-weight: 700; color: var(--vscode-foreground); }
 .row .newmark { flex: none; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
 .row.open-key { padding-left: 12px; color: var(--vscode-textLink-foreground); }
+/* a Jira row's ›, at its end, goes down into the ticket (Sean, 2026-12-16); every row has the slot, so the columns
+   before it line up, and a ticket without children leaves it empty. The whole slot is the target and lights up. */
+.row .drill { flex: none; box-sizing: border-box; width: 18px; margin-right: -4px; text-align: center; border-radius: 3px; color: var(--vscode-foreground); }
+.row .drill:not(:empty):hover { background: var(--vscode-toolbar-hoverBackground); }
+/* the rows under the path row, indented beneath it, read as its children */
+.row.under { padding-left: 12px; }
 /* the Jira tree's path row, "All › 12 › 14 title", over the children it shows; it stays in view as they scroll */
-/* it starts where the keys below start: after a row's twisty box (8px, less 3px) and its gap (6px) */
-.crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px 11px; font-size: 11px; background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
+/* it starts where the top level's keys start: after a row's twisty box (8px, less 3px) and its gap (6px) */
+/* its own background, the selection tint over the sidebar's colour, sets it apart; a see-through tint stays opaque */
+.crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px 11px; font-size: 11px; background: linear-gradient(var(--vscode-list-inactiveSelectionBackground), var(--vscode-list-inactiveSelectionBackground)), var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
 .crumbs button { flex: none; padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
 .crumbs button:hover { text-decoration: underline; }
 .crumbs button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }

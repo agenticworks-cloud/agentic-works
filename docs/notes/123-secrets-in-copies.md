@@ -50,6 +50,11 @@ the tab's check on what the agent is given back, on and off.
   session found it under a TMPDIR of 17 characters. No guard for it *(Sean)* (on `secrets-e2e-fixes`, merged locally
   into main in `4ae85b2d` and included in 1.1.43).
 
+**Bounded for a window left open** (2026-12-17, on `held-values-bounded`, merged locally into main in `816f720b` and
+included in 1.1.46): a held value is a copy of its own, so it keeps none of the answer it was found in; a window holds
+at most 10,000 values, of 1 MiB in all, the oldest going first; and no value over 4,096 characters is held. See
+[How much a window holds](#memory).
+
 Agentic Works' parts write copies of what the user opens, for agents to read: Teams chats and channels, email
 threads, Jira tickets, Confluence pages, PR and commit pages
 ([note 108, Agentic Works' copies](108-permissions.md#copies)). Before this was built, a copy held the text as it was
@@ -75,6 +80,7 @@ lets an agent still use a hidden value in a command, through a handle, without t
 | [Decisions](#decisions) | Sean's, mine and the builder's |
 | [Settled while planning](#planning) | The builder's calls, made while writing the build plan |
 | [Settled while building](#building) | The calls made while building, and in the review of the whole branch |
+| [How much a window holds](#memory) | Values as copies, 10,000 and 1 MiB at most, none over 4,096 characters |
 | [Known limits](#limits) | What this does not do |
 
 <a id="why"></a>
@@ -343,6 +349,9 @@ Both are requests to the model, not controls. The controls are the ask, steps 1 
 
 ## Flows
 
+[Note 127](127-key-from-a-chat-step-by-step.md) walks through one case from end to end: a key pair sent in a chat,
+read from the chat's copy or through the ms365 server, and used to configure a cluster.
+
 **Reading a chat that holds a key** (an Ask chat, or "what does the chat say?"):
 
 ```
@@ -594,6 +603,60 @@ In the review of the whole branch, and its fixes:
 - **With no global storage** (never the case in a running editor), a window holds nothing and writes no shim
   *(my call)*.
 
+<a id="memory"></a>
+
+## How much a window holds
+
+Sean asked on 2026-12-17, "let's discuss on secrets in memory. do we do upper cap?", then "how many pile up, oom, as
+we now would support always-on", and said "yes" to the three bounds below and to building them *(Sean, 2026-12-17,
+taking my recommendation)*. Built on works4's branch `held-values-bounded`, from local main at `f560b0b4`, merged
+locally into main in `816f720b` and included in 1.1.46. A mutation check at the merge found three of its rules
+untested (a key held again counting its characters once, a key let go no longer looked for, and a long value in an
+MCP answer taking none of a key's 1,000 places); their tests were added on main the same day.
+
+What was found, in the code and in a measured run:
+
+- **One bound only:** the newest 1,000 values per holder, in an MCP answer's hide
+  ([note 124](124-secrets-in-mcp-answers.md), [note 126](126-one-way-to-hide-mcp-answers.md)). Nothing bounded a
+  window as a whole: each tab, filter and terminal held its own 1,000, a copy held what its item had until its tab
+  closed, and nothing went with time.
+- **A held value kept its whole answer.** V8 keeps a string cut from a longer one as a pointer into that one, so a key
+  found in an answer of 2,000,000 characters kept all of them in memory. With the real hiding and holding, 50 answers
+  of about 2 MB, each with one key, left 101 MB of heap after full collections; holding nothing left 6 MB. A window
+  left open all day grew with every answer that had a secret, up to 1,000 answers per tab, filter and terminal.
+
+What a window keeps now (`createHeldValues` in `secretServer.js`; a part's `holderFor`, in `secretHide.js`):
+
+- **Each string a copy of its own:** a value, and its handle, its rule and where it was. The same 50 answers leave
+  5.8 MB. The copy keeps every code unit as it is, a lone surrogate too *(my call: through UTF-16 and back)*, and a
+  value its key held already keeps the copy it has *(my call)*.
+- **At most 10,000 values, of 1 MiB in all,** under all the keys: tabs, filters, terminals and copies together. Past
+  either, the oldest go first, whatever their key. A value's age is when its key first held it; held again under that
+  key, as a tab's values are at each hide and a copy's at each refresh, it keeps that age *(my call: a busy tab holds
+  its 1,000 again at every answer, and would otherwise never age)*. The 1 MiB is 524,288 characters, two bytes each
+  at most, of the values alone: the look's search is built from them, and a value's handle, its rule and where it was
+  are short. The budget first built was 16 MB, counting those too; at that many characters the search took 11 s and
+  145 MB to build, far past the 1.5 s the look gives a window, where at 1 MiB it takes 0.35 s and 11 MB *(Sean,
+  2026-12-17, "1 MiB of values", taking my recommendation)*. A value that goes is no longer given or looked for:
+  `aw-secret` says no window holds it, and reading its item again holds it again. Within this, the newest 1,000 per
+  tab, filter or terminal still holds.
+- **No value over 4,096 characters held,** by the window or by a part. A longer find is hidden all the same, wherever
+  it stands whole, with the short placeholder, `[secret hidden: <rule>]`, since no handle could fetch it. The answer
+  still gets the notice, and a tab's note still names the value among those hidden *(my call)*. Keys and tokens fit;
+  what it keeps out is a run of base64 data, such as an attachment's bytes, and a private key's block over 4,096
+  characters, such as an RSA key of 8,192 bits.
+
+The cost: a tab's hide holds its 1,000 values again, which took 0.09 ms and takes about 0.75 ms now; a window at its
+10,000 drops its oldest in under 1 ms (measured on Node 23). Each value held takes some 300 bytes beyond its
+characters, so 3 MB more at 10,000; the look's search takes about 11 MB more at the budget, and is built again at the
+first look after a change.
+
+The tests: `parts/agents/test/secretServer.test.js` holds values, and where they were, cut from texts of 2,000,000
+characters, in a child Node run with `--expose-gc` whose heap must grow by less than 8 MB (38 MB before); the budget,
+made small and as it is; and 4,096 and 4,097 characters, through the socket's hide and a tab's.
+`test/secretHide.test.js` hides a long find with no handle in an answer, a copy and HTML, and has a part keep and send
+none.
+
 <a id="limits"></a>
 
 ## Known limits
@@ -601,8 +664,12 @@ In the review of the whole branch, and its fixes:
 Expected from the design:
 
 - **Best effort.** A secret the rules don't see is in the copy as written.
-- **The MCP path stays raw.** An agent that reads through the server gets everything as sent; [Looking for the
-  values](#exact) withholds a hidden value there only while the check is on and Claude Code can replace output.
+- **The MCP path stayed raw** when this was built: an agent that read through the server got everything as sent, and
+  [Looking for the values](#exact) withheld a hidden value there only while the check was on and Claude Code could
+  replace output. Since then, a filter in front of a flagged server hides its answers whatever the check's switch says
+  ([note 124](124-secrets-in-mcp-answers.md)), and with the check on, an MCP answer is hidden that way, each value
+  with a handle ([note 126](126-one-way-to-hide-mcp-answers.md)). With the check off, a server without the filter
+  still answers the agent as sent.
 - **The model decides where a value goes.** A message in some chat could talk the agent into a command that sends
   the value somewhere. The ask, which shows the command, is the guard; an agent's own command cannot skip it.
 - **The value is visible while the command runs:** in the command's argv (the process list), in its shell's
@@ -666,3 +733,14 @@ Found in the review of the whole branch:
 - **Stopping a pipeline.** A shell that does not lead its own process group (another agent's, or one in a shared
   group) is stopped alone, so the rest of its pipeline may go on; `|| exit 1` is then the guard.
 - **A tab whose look failed to load** finds no held values in its outputs until the window reloads. It says so.
+
+From bounding what a window holds ([How much a window holds](#memory), 2026-12-17):
+
+- **A window past 10,000 values or 1 MiB of them lets its oldest go,** a copy's too while its tab is open: their
+  handles then get "no window holds" until the item is read again.
+- **A value over 4,096 characters can't be used through `aw-secret`,** a long private key's block among them. It is
+  hidden all the same.
+- **The 1 MiB counts the values' characters only.** Their handles, rules and where they were, and the objects around
+  them, some 300 bytes a value, come on top: 3 MB at 10,000. So does the look's search, about 11 MB at the budget.
+- **The look's search is built again** at the first look after a value is held or let go: about 0.35 s at the
+  budget, within the look's 1.5 s, and more on a slow machine.

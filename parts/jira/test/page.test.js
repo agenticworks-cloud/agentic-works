@@ -79,6 +79,21 @@ async function restored(s, id = '1001') {
 const told = () => ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
 const bump = (s, o = {}) => s.map.set('1001', pg({ version: { number: 13, authorId: 'acc-bo', createdAt: '2026-11-03T10:00:00.000Z' }, ...o }));
 
+test('the render message carries the owner\'s linkRules', async () => {
+  const rules = { site: 'https://example.atlassian.net', pages: true, projects: ['DEMO'] };
+  const s = setup({ extra: { linkRules: () => rules } });
+  const [r] = posted(await opened(s), 'render');
+  assert.deepStrictEqual(r.linkRules, rules);
+});
+
+test('the page runs the link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', async () => {
+  const html = (await opened(setup())).webview.html;
+  const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
+  const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
+  assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
+  assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+});
+
 test('open creates one panel labelled Confluence, renders it and writes the agent file', async () => {
   const s = setup();
   const panel = await opened(s);
@@ -263,17 +278,6 @@ test('after a failed read-back the next write re-reads and sends nothing', async
   assert.strictEqual(posted(panel, 'render').length, 2, 're-read and re-rendered');
 });
 
-// a link in a page tab is VS Code's to open (2026-12-05), but for the pages on this site, which open in jay: the render
-// names those, from the body and every comment, so the page knows which to keep from VS Code and send here
-test('a render names the links its page opens in jay: pages on this site, in the body and in every comment', async () => {
-  const linked = (...hrefs) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: hrefs.map((href, i) => ({ type: 'text', text: `l${i} `, marks: [{ type: 'link', attrs: { href } }] })) }] });
-  const s = setup({ pages: [pg({ adf: linked(`${SITE}/wiki/spaces/DEMO/pages/1002/Other`, 'https://example.com/a', 'https://other.atlassian.net/wiki/spaces/X/pages/5') })] });
-  s.f.c.footerComments = async () => [comment('c1', 'acc-bo', '', { adf: linked(`${SITE}/wiki/x/AbCd`), replies: [comment('c2', 'acc-ann', '', { adf: linked(`${SITE}/wiki/spaces/DEMO/pages/1005`, `${SITE}/browse/DEMO-1`) })] })];
-  s.f.c.inlineComments = async () => [comment('i1', 'acc-bo', '', { kind: 'inline', adf: linked(`${SITE}/wiki/pages/viewpage.action?pageId=1004`, `${SITE}/wiki/spaces/DEMO/pages/1002/Other`) })];
-  const panel = await opened(s);
-  assert.deepStrictEqual(posted(panel, 'render')[0].pageLinks, [`${SITE}/wiki/spaces/DEMO/pages/1002/Other`, `${SITE}/wiki/x/AbCd`, `${SITE}/wiki/spaces/DEMO/pages/1005`, `${SITE}/wiki/pages/viewpage.action?pageId=1004`], 'each once');
-});
-
 test('links: Confluence pages open in jay with their comment, other https links in the browser, Jira keys as tickets', async () => {
   const s = setup({ pages: [pg(), pg({ id: '1002', title: 'Other' })] });
   const panel = await opened(s);
@@ -296,6 +300,39 @@ test('links: Confluence pages open in jay with their comment, other https links 
   // an open tab asked for a comment scrolls to it
   await s.pages.open('1001', { commentId: 'c1' }); await settle();
   assert.deepStrictEqual(posted(panel, 'scrollTo'), [{ type: 'scrollTo', commentId: 'c1' }]);
+});
+
+// ruling 7 (note 130): the browser is given the address the page sent, a string, which VS Code opens as it is; a Uri's
+// query VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+const wrapSafe = (u) => 'https://nam02.safelinks.protection.outlook.com/?url=' + encodeURIComponent(u) + '&data=05%7C01%7C';
+/** What vscode.env.openExternal is given while fn runs. */
+async function givenToBrowser(fn) {
+  const open = vscode.env.openExternal, given = [];
+  vscode.env.openExternal = (u) => { given.push(u); return open(u); };
+  try { await fn(); } finally { vscode.env.openExternal = open; }
+  return given;
+}
+
+test('links: an address of the site jay does not show goes to the browser as the page sent it, the same string', async () => {
+  const s = setup();
+  const panel = await opened(s);
+  const BLOG = wrapSafe(`${SITE}/wiki/spaces/DEMO/blog/2026/11/20/3003/Post?focusedCommentId=5`);
+  const given = await givenToBrowser(async () => { panel.webview._receive({ type: 'openPage', url: BLOG }); await settle(); });
+  assert.deepStrictEqual([given, ui.opened, ui.panels.length], [[BLOG], [BLOG], 1], 'a blog post, inside Safe Links: the browser, given the wrapper as it is');
+});
+
+// a page of the site inside Safe Links, as the page takes it by the address inside (takeJiraClicks): jay opens it by that
+// address; what jay doesn't show goes to the browser, wrapper and all (above)
+test('links: a page of the site inside Safe Links opens in jay by the address inside, with its comment', async () => {
+  const s = setup({ pages: [pg(), pg({ id: '1002', title: 'Other' })] });
+  const panel = await opened(s);
+  panel.webview._receive({ type: 'editing', on: true }); // kept when 1002 opens: one page tab per kind sweeps only clean tabs
+  panel.webview._receive({ type: 'openPage', url: wrapSafe(`${SITE}/wiki/spaces/DEMO/pages/1002/Other?focusedCommentId=77`) }); await settle();
+  assert.deepStrictEqual([ui.panels.length, ui.opened], [2, []], 'a tab of its own, and not the browser');
+  const other = ui.panels[1];
+  other.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(posted(other, 'render')[0].page.id, '1002');
+  assert.deepStrictEqual(posted(other, 'scrollTo'), [{ type: 'scrollTo', commentId: '77' }]);
 });
 
 test('open refuses what is not a page id, and works only with a Confluence sign-in', async () => {

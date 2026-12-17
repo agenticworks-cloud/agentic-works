@@ -113,7 +113,9 @@ exceptions for one way of hiding; a value only a folder excuses is hidden, with 
 **Who holds the values** *(my call)*:
 
 - **In a tab,** its window, in its own process, under the tab: while the tab is open, as a copy's values are held, and
-  the newest 1,000 at most, as for a filter.
+  the newest 1,000 at most, as for a filter. Since [note 123's bounds](123-secrets-in-copies.md#memory) (2026-12-17),
+  within the window's 10,000 values, of 1 MiB in all, the oldest under any key going first; a value over 4,096
+  characters is hidden with no handle and not held.
 - **In a terminal,** the Claude Code that runs the hook program: its parent, by process id and start, read as the
   window reads a process (`agentCommand.js`'s `readProc`, copied beside the program *(builder's call)*), and only when
   that process is Claude Code (`isClaudeCode`). Ruling 43 found it is: Claude Code runs the program through a shell
@@ -233,6 +235,9 @@ ways, which is what Sean asked about, and with the check on, an agent still coul
 key would still stop its turn.
 
 ## Flows
+
+[Note 127](127-key-from-a-chat-step-by-step.md) walks through one case from end to end: a key pair sent in a chat,
+read through the ms365 server or from the chat's copy, and used to configure a cluster.
 
 **A terminal, the check on, a server without the filter** (a Jira server, say):
 

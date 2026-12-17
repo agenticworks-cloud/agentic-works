@@ -19,6 +19,7 @@ const { createFolders } = require('./folders');
 const { rowsOf, badgeOf, needsYouLine, recordRow, messageRow } = require('./list');
 const { EmailSidebar } = require('./sidebar');
 const { Threads, VIEW_TYPE, isHttps } = require('./thread');
+const { ASK_EVERY_MS, ASK_SOON_MS } = require('./jiraLinks');
 const { createSavedTabs } = require('./savedTabs');
 const { createCopies } = require('./copies');
 const { hideText, holderFor } = require('./secretHide');
@@ -88,6 +89,14 @@ function activate(context, deps = {}) {
     extensionUri: context.extensionUri, now, saved, log, hide: hideShort, signIn: () => signIn, store: () => store, chatEveryMs: deps.chatEveryMs, onCleared: () => refresh(),
     account: () => accountIn(path.join(configDir, 'email')),   // read from the folder: no sign-in is needed to know it
   });
+  // which links are the Jira part's (note 130): asked now; again 2, 5, 15 and 45 s on, as the Jira part, starting with this
+  // window, signs in and checks Confluence; then every few minutes (a tab asks too, as it comes to the front)
+  const askLinkRules = () => threads.refreshLinkRules().catch((e) => log(e));
+  askLinkRules();
+  const linkSoon = ASK_SOON_MS.map((ms) => { const t = setTimeout(askLinkRules, ms); if (t.unref) t.unref(); return t; });
+  const linkTimer = setInterval(askLinkRules, ASK_EVERY_MS);
+  if (linkTimer.unref) linkTimer.unref();
+  subs.push({ dispose: () => { clearInterval(linkTimer); for (const t of linkSoon) clearTimeout(t); } });
   // Copies written before they were hidden go, once, and the open tabs write theirs again; then the copies no window
   // shows any more (a window that died with tabs open), before any tab loads
   if (clearOnce(path.join(cacheDir, 'email'), () => { try { copies.clearAll(); } catch (e) { log(e); throw e; } })) threads.recopy();

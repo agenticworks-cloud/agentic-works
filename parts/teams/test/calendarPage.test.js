@@ -1,0 +1,217 @@
+'use strict';
+// The Calendar tab's page script (note 128, "The Calendar tab"), run in jsdom with a fake acquireVsCodeApi. Times are the
+// machine's, as the page shows them; made-up meetings.
+const test = require('node:test'); const assert = require('node:assert');
+const fs = require('fs'); const path = require('path');
+const { JSDOM } = require('jsdom');
+
+const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.css'), 'utf8');
+
+// opts.now: the page's clock (epoch ms), moved with p.at(ms); opts.saved: the state a reload starts from. The page's
+// setInterval is recorded, never run: p.tick() runs the minute timers once.
+function page(opts = {}) {
+  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+  const w = dom.window, posted = []; let saved = opts.saved;
+  w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = JSON.parse(JSON.stringify(s)); } });
+  const clock = { now: opts.now == null ? T(17, 10, 15) : opts.now }, timers = [];
+  w.Date.now = () => clock.now;
+  w.setInterval = (fn, ms) => timers.push({ fn, ms });
+  w.eval(SCRIPT);
+  const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
+  const at = (ms) => { clock.now = ms; };
+  const tick = () => { for (const t of timers) if (t.ms === 60000) t.fn(); };
+  return { w, d: w.document, posted, send, at, tick, saved: () => saved };
+}
+const T = (day, h = 0, m = 0, month = 11) => new Date(2026, month, day, h, m).getTime();
+const meeting = (o) => Object.assign({ id: 'm', title: 'Meeting', start: T(15, 9), end: T(15, 9, 30), allDay: false, day: null, place: '', online: false, joinable: false, organizer: 'Ann Sample', response: 'accepted' }, o);
+const meetings = (list, o) => Object.assign({ type: 'meetings', view: 'week', start: '2026-12-14', meetings: list, now: T(17, 10, 15), error: null, signedIn: true }, o);
+const click = (p, target) => target.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+const q = (p, sel) => p.d.querySelector(sel);
+const all = (p, sel) => [...p.d.querySelectorAll(sel)];
+const shows = (p) => p.posted.filter((m) => m.type === 'show');
+const HOUR = 48;   // the week view's pixels an hour (calendar.js)
+
+test('the bar: ‹ Today › the range, and Week | Month; the toggle posts show', () => {
+  const p = page();
+  assert.deepStrictEqual(p.posted.slice(0, 2), [{ type: 'ready' }, { type: 'show', view: 'week', start: '2026-12-14' }]);
+  assert.deepStrictEqual(all(p, '.bar button').map((b) => b.textContent), ['‹', 'Today', '›', '↻', 'Week', 'Month']);
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 14 – 18, 2026');
+  assert.deepStrictEqual([q(p, 'button.week').getAttribute('aria-pressed'), q(p, 'button.month').getAttribute('aria-pressed')], ['true', 'false']);
+  click(p, q(p, 'button.month'));
+  assert.deepStrictEqual(shows(p).at(-1), { type: 'show', view: 'month', start: '2026-12-01' });
+  assert.strictEqual(q(p, '.bar .range').textContent, 'December 2026');
+  assert.deepStrictEqual([q(p, '.week-view').hidden, q(p, '.month-view').hidden], [true, false]);
+  click(p, q(p, 'button.next'));
+  assert.deepStrictEqual([shows(p).at(-1).start, q(p, '.bar .range').textContent], ['2027-01-01', 'January 2027']);
+  click(p, q(p, 'button.today'));
+  assert.strictEqual(shows(p).at(-1).start, '2026-12-01');
+  click(p, q(p, 'button.week'));
+  assert.deepStrictEqual(shows(p).at(-1), { type: 'show', view: 'week', start: '2026-12-14' }, "the week holding today, when the month does");
+  click(p, q(p, 'button.prev'));
+  assert.deepStrictEqual([shows(p).at(-1).start, q(p, '.bar .range').textContent], ['2026-12-07', 'Dec 7 – 11, 2026']);
+  click(p, q(p, 'button.prev'));
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Nov 30 – Dec 4, 2026', 'across two months');
+  click(p, q(p, 'button.today')); click(p, q(p, 'button.next')); click(p, q(p, 'button.next'));
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 28, 2026 – Jan 1, 2027', 'across two years');
+  click(p, q(p, 'button.refresh'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'refresh' });
+  p.send(meetings([], { start: '2026-12-28', error: "Couldn't refresh the calendar" }));
+  assert.strictEqual(q(p, '.bar .error').textContent, "Couldn't refresh the calendar", "a failed read says so in the bar");
+  p.send(meetings([], { start: '2026-12-28' }));
+  assert.strictEqual(q(p, '.bar .error').textContent, '', 'the next good read clears it');
+  assert.ok(/\.bar\b[^{]*\{[^}]*var\(--vscode-/.test(CSS), "the theme's colours");
+});
+
+const WEEK = [
+  meeting({ id: 'okr', title: 'OKR weekly review', start: T(17, 10), end: T(17, 11), online: true, joinable: true, organizer: 'Bo Example' }),
+  meeting({ id: 'sat', title: 'Acme offsite planning', start: T(19, 11), end: T(19, 12) }),
+  meeting({ id: 'off', title: 'Acme offsite', start: T(17), end: T(18), allDay: true, day: '2026-12-17' }),
+];
+const heads = (p) => all(p, '.week-view .day-head').map((h) => h.querySelector('.name').textContent);
+const col = (p, day) => q(p, `.week-view .col[data-day="${day}"]`);
+
+test('week: Mon–Fri, Saturday added when it has a meeting; today marked with the now line; all-day in a strip', () => {
+  const p = page();
+  p.send(meetings(WEEK.filter((m) => m.id !== 'sat')));
+  assert.deepStrictEqual(heads(p), ['Mon 14', 'Tue 15', 'Wed 16', 'Thu 17', 'Fri 18']);
+  p.send(meetings(WEEK));
+  assert.deepStrictEqual(heads(p), ['Mon 14', 'Tue 15', 'Wed 16', 'Thu 17', 'Fri 18', 'Sat 19'], 'Saturday has one; Sunday none');
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 14 – 19, 2026');
+  assert.deepStrictEqual(all(p, '.week-view .col').map((c) => c.classList.contains('today')), [false, false, false, true, false, false]);
+  assert.deepStrictEqual(all(p, '.week-view .day-head').map((c) => c.classList.contains('today')), [false, false, false, true, false, false]);
+  const lines = all(p, '.week-view .now-line');
+  assert.strictEqual(lines.length, 1);
+  assert.strictEqual(lines[0].parentElement, col(p, '2026-12-17'), "in today's column");
+  assert.strictEqual(lines[0].style.top, `${10.25 * HOUR}px`, 'at 10:15');
+  const strip = all(p, '.week-view .allday-row .allday-cell');
+  assert.deepStrictEqual(strip.map((c) => c.textContent), ['', '', '', 'Acme offsite', '', ''], 'above the hours, on its day');
+  assert.strictEqual(col(p, '2026-12-17').querySelectorAll('.block').length, 1, 'only the timed one in the column');
+  assert.strictEqual(all(p, '.week-view .hour-label')[8].textContent, '8 AM');
+  p.send(meetings(WEEK.filter((m) => !m.allDay)));
+  assert.strictEqual(q(p, '.week-view .allday-row').hidden, true, 'no all-day event: no strip');
+  p.send(meetings([meeting({ id: 'next', start: T(22, 9), end: T(22, 10) })], { start: '2026-12-21' }));
+  click(p, q(p, 'button.next'));
+  assert.strictEqual(all(p, '.week-view .now-line').length, 0, 'another week: no now line, no today');
+  assert.strictEqual(q(p, '.week-view .col.today'), null);
+});
+
+test('week: two meetings at once share the column side by side', () => {
+  const p = page();
+  p.send(meetings([
+    meeting({ id: 'a', title: 'Acme sync', start: T(15, 10), end: T(15, 11) }),
+    meeting({ id: 'b', title: 'Design review', start: T(15, 10, 30), end: T(15, 11, 30) }),
+    meeting({ id: 'c', title: 'Follow-up', start: T(15, 11), end: T(15, 12) }),
+    meeting({ id: 'd', title: 'Lunch', start: T(15, 13), end: T(15, 14) }),
+  ]));
+  const blocks = [...col(p, '2026-12-15').querySelectorAll('.block')];
+  const box = (b) => [b.dataset.meeting, b.style.left, b.style.width, b.style.top, b.style.height];
+  assert.deepStrictEqual(blocks.map(box), [
+    ['a', '0%', '50%', `${10 * HOUR}px`, `${HOUR}px`],
+    ['b', '50%', '50%', `${10.5 * HOUR}px`, `${HOUR}px`],
+    ['c', '0%', '50%', `${11 * HOUR}px`, `${HOUR}px`],
+    ['d', '0%', '100%', `${13 * HOUR}px`, `${HOUR}px`],
+  ], 'a and b side by side, c where a ended, d alone');
+});
+
+test('week: the hours read 12 AM at midnight, 12 PM at noon, then 1 PM', () => {
+  const p = page();
+  p.send(meetings(WEEK));
+  const labels = all(p, '.week-view .hour-label').map((l) => l.textContent);
+  assert.deepStrictEqual([labels.length, labels[0], labels[8], labels[11], labels[12], labels[13], labels[23]],
+    [24, '12 AM', '8 AM', '11 AM', '12 PM', '1 PM', '11 PM']);
+});
+
+test('week: a tall block has Join, a short one has none; a click posts openMeeting', () => {
+  const p = page();
+  p.send(meetings([
+    meeting({ id: 'okr', title: 'OKR weekly review', start: T(16, 10), end: T(16, 10, 30), online: true, joinable: true, organizer: 'Bo Example' }),
+    meeting({ id: 'quick', title: 'Quick check', start: T(16, 11), end: T(16, 11, 15), online: true, joinable: true }),
+    meeting({ id: 'room', title: 'Acme visit', start: T(16, 13), end: T(16, 14), place: 'Room 4B', response: 'tentative' }),
+  ]));
+  const block = (id) => q(p, `.week-view .block[data-meeting="${id}"]`);
+  assert.deepStrictEqual(['okr', 'quick', 'room'].map((id) => !!block(id).querySelector('button.join')), [true, false, false]);
+  assert.strictEqual(block('okr').querySelector('button.join').textContent, 'Join');
+  assert.strictEqual(block('okr').querySelector('.time').textContent, '10:00');
+  assert.strictEqual(block('okr').querySelector('.title').textContent, 'OKR weekly review');
+  assert.strictEqual(block('okr').title, 'OKR weekly review\n10:00–10:30\nOrganizer: Bo Example\nOnline meeting\nAccepted', "the sidebar's details");
+  assert.strictEqual(block('room').title, 'Acme visit\n1:00–2:00\nRoom 4B\nOrganizer: Ann Sample\nNot an online meeting\nTentative');
+  assert.ok(block('room').classList.contains('tentative'));
+  assert.ok(/\.block\.tentative[^{]*\{[^}]*font-style:\s*italic/.test(CSS));
+  p.posted.length = 0;
+  click(p, block('okr').querySelector('button.join'));
+  assert.deepStrictEqual(p.posted, [{ type: 'joinMeeting', id: 'okr' }]);
+  p.posted.length = 0;
+  click(p, block('quick').querySelector('.title'));
+  assert.deepStrictEqual(p.posted, [{ type: 'openMeeting', id: 'quick' }], 'a short one still opens its chat');
+});
+
+const MONTH = [
+  ...[9, 10, 11, 13, 14].map((h, i) => meeting({ id: 'busy' + i, title: ['OKR review', 'Acme sync', 'Lunch', 'Design review', 'Planning'][i], start: T(17, h), end: T(17, h, 30) })),
+  meeting({ id: 'off', title: 'Acme offsite', start: T(16), end: T(17), allDay: true, day: '2026-12-16' }),
+  meeting({ id: 'w1', title: 'Wed one', start: T(16, 9), end: T(16, 10) }),
+  meeting({ id: 'w2', title: 'Wed two', start: T(16, 15, 30), end: T(16, 16) }),
+];
+
+test('month: Sunday first; a day lists as many as fit then +N more; a day click shows its week', () => {
+  const p = page({ saved: { view: 'month', start: '2026-12-01' } });
+  assert.deepStrictEqual(shows(p)[0], { type: 'show', view: 'month', start: '2026-12-01' });
+  p.send(meetings(MONTH, { view: 'month', start: '2026-12-01' }));
+  assert.deepStrictEqual(all(p, '.month-view .month-head span').map((s) => s.textContent), ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+  const days = all(p, '.month-view .mday');
+  assert.strictEqual(days.length, 35, 'five weeks: Sun Nov 29 to Sat Jan 2');
+  assert.deepStrictEqual([days[0].dataset.day, days.at(-1).dataset.day], ['2026-11-29', '2027-01-02']);
+  assert.deepStrictEqual([days[0].classList.contains('other'), days[2].classList.contains('other'), days.at(-1).classList.contains('other')], [true, false, true]);
+  assert.deepStrictEqual(days.filter((x) => x.classList.contains('today')).map((x) => x.dataset.day), ['2026-12-17']);
+  const day = (iso) => q(p, `.month-view .mday[data-day="${iso}"]`);
+  const lines = (iso) => [...day(iso).querySelectorAll('.mline, .more')].map((l) => l.textContent);
+  assert.deepStrictEqual(lines('2026-12-17'), ['9:00 OKR review', '10:00 Acme sync', '+3 more']);
+  assert.deepStrictEqual(lines('2026-12-16'), ['Acme offsite', '9:00 Wed one', '3:30 Wed two'], 'three fit: no more');
+  assert.strictEqual(day('2026-12-16').querySelector('.mline').title.split('\n')[1], 'All day');
+  p.posted.length = 0;
+  click(p, day('2026-12-17').querySelector('.mline'));
+  assert.deepStrictEqual(p.posted, [{ type: 'openMeeting', id: 'busy0' }], 'a meeting opens, its day does not');
+  click(p, day('2026-12-20').querySelector('.date'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'show', view: 'week', start: '2026-12-14' }, "Sunday the 20th: its week, Monday the 14th's");
+  assert.deepStrictEqual([q(p, '.week-view').hidden, q(p, '.month-view').hidden, p.saved().view], [false, true, 'week']);
+  click(p, q(p, 'button.month'));
+  click(p, day('2026-12-17').querySelector('.more'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'show', view: 'week', start: '2026-12-14' }, '+3 more shows its week too');
+});
+
+test('the view and start are kept across reloads; first time Week', () => {
+  const p = page();
+  assert.deepStrictEqual(p.saved(), { view: 'week', start: '2026-12-14' });
+  click(p, q(p, 'button.month')); click(p, q(p, 'button.prev'));
+  assert.deepStrictEqual(p.saved(), { view: 'month', start: '2026-11-01' });
+  const r = page({ saved: p.saved() });
+  assert.deepStrictEqual(shows(r), [{ type: 'show', view: 'month', start: '2026-11-01' }]);
+  assert.deepStrictEqual([r.d.querySelector('.month-view').hidden, r.d.querySelector('.bar .range').textContent], [false, 'November 2026']);
+  const bad = page({ saved: { view: 'day', start: 'soon' } });
+  assert.deepStrictEqual(shows(bad), [{ type: 'show', view: 'week', start: '2026-12-14' }], 'a state it does not know: Week, this week');
+});
+
+test("at midnight today's mark moves", () => {
+  const p = page({ now: T(17, 23, 59) });
+  p.send(meetings(WEEK));
+  assert.strictEqual(q(p, '.week-view .col.today').dataset.day, '2026-12-17');
+  const n = p.posted.length;
+  p.at(T(18, 0, 0) + 30000); p.tick();
+  assert.strictEqual(q(p, '.week-view .col.today').dataset.day, '2026-12-18', 'Friday is today');
+  assert.strictEqual(q(p, '.week-view .now-line').parentElement.dataset.day, '2026-12-18');
+  assert.strictEqual(q(p, '.week-view .now-line').style.top, `${(30 / 3600) * HOUR}px`);
+  click(p, q(p, 'button.month'));
+  assert.strictEqual(q(p, '.month-view .mday.today').dataset.day, '2026-12-18');
+  p.at(T(19, 0, 1)); p.tick();
+  assert.strictEqual(q(p, '.month-view .mday.today').dataset.day, '2026-12-19', 'the month too');
+  assert.strictEqual(p.posted.filter((m) => m.type !== 'show').length, n - 1, 'nothing asked of the host');
+});
+
+test('signed out: Sign in to Teams to see the calendar.', () => {
+  const p = page();
+  p.send(meetings([], { signedIn: false }));
+  assert.strictEqual(q(p, '.signed-out').textContent, 'Sign in to Teams to see the calendar.');
+  assert.deepStrictEqual([q(p, '.signed-out').hidden, q(p, '.bar').hidden, q(p, '.week-view').hidden, q(p, '.month-view').hidden], [false, true, true, true]);
+  p.send(meetings(WEEK));
+  assert.deepStrictEqual([q(p, '.signed-out').hidden, q(p, '.bar').hidden, q(p, '.week-view').hidden], [true, false, false], 'signed in again');
+});

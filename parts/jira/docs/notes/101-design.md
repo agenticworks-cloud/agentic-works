@@ -192,11 +192,12 @@ looks very ugly. Can we do something like 12 > 14 Build the widget...
 15 16 look? so no indentation, and always show one path to the child
 leaves", then "why do we need < there? and we dont want to do
 All › 12 › 14 Build the widget…?"; the keys and title are made up)*
-The tree shows one level at a time, with no indentation:
+The tree shows one level at a time:
 
 - **At the top:** the epics, under their group headings, as before.
-- **Going down:** the › before a ticket with children (an epic, or a
-  task with sub-tasks) shows its children instead, under a path row:
+- **Going down:** the › at the end of a ticket's row, where it has
+  children (an epic, or a task with sub-tasks), shows its children
+  instead, indented under a path row:
   `All › 12 › 14 Build the widget`. It starts with
   the view's name, All or Mine *(builder's call: in Mine it reads
   Mine)*, then each key above, the last one with its title (the shared
@@ -206,7 +207,9 @@ The tree shows one level at a time, with no indentation:
   The last title opens its ticket, as the row did. Clicking any row
   still opens its ticket; only the › goes down.
 - **The path row** stays at the top of the list as it scrolls, and its
-  title is cut short to fit *(builder's call)*.
+  title is cut short to fit *(builder's call)*. It has its own
+  background, VS Code's selection tint over the sidebar's colour, so it
+  reads as the heading of the rows under it.
 - **Kept:** the path is saved in the view's state, so it survives
   refreshes, Mine | All and reloads. When a ticket on it is gone, or
   has no children left, the view goes to the nearest level still there.
@@ -219,6 +222,29 @@ Before, every level was indented 8 px, Mine opened every branch that
 held one of Sean's tickets, and several branches could be open at once.
 Built on works8, from local main at `058ebb66`, merged locally into main
 in `e79658d2` and included in 1.1.45.
+
+**The › at the end, the children indented (2026-12-16).** *("the
+navigation on jira sidebar is super confusing. the > is before the
+ticket number, not intuitive. original design i think was to have > at
+the end of the line. then, when you go in, [the ticket] was supposed to
+be the parent of all following lines, but indentation is wrong. and,
+may be we need to use different background for [its] line"; asked
+where at the end, he thought of a floating icon at the far right and
+asked what's best to use)* As built on works8 the › came before the
+key and nothing was indented. Now:
+
+- **The ›** is at the far right of the row, after its columns, always
+  shown, in a slot every row has: a ticket without children leaves it
+  empty, so the columns before it line up. The whole 18 px slot is the
+  target and lights up on hover *(my call, over a › shown only on
+  hover: it says which tickets have children at a glance, and a touch
+  screen can't hover)*. The box before the key stays, empty.
+- **The rows under the path row** are indented 12 px past it, so they
+  read as its children. The top level and search results aren't.
+- **The path row** has its own background (above).
+
+Built on works2, from local main at `4367cb00`, merged locally into main
+in `f274fb58` and included in 1.1.46.
 
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and
@@ -236,7 +262,8 @@ ignored, and `summary` is always shown.
   `charts.green`), in the tree and in the Jira results (Sean, 2026-11-19).
 - Status shows only when it isn't To Do *(builder's call)*.
 - **Width matters** (Sean, 2026-11-19, during the live check). The tree
-  isn't indented (see "One path at a time"; it was 8 px a level). A
+  is indented one step at most, under the path row (see "One path at a
+  time"; it was 8 px a level). A
   ticket in the selected project shows only its number in the key
   column (`14`). Tickets from other projects
   (for example in Jira results) keep their full key.
@@ -452,6 +479,24 @@ can still ask first. Checked in the page and host tests, with a
 stand-in for VS Code's handler. Not yet seen in VS Code. Built on
 works4, merged locally into main in 591114f (2026-12-05) and
 included in 1.1.38.
+
+**Links to the Jira site (2026-12-17).** *(Agentic Works'
+[note 130](../../../../docs/notes/130-links-to-jira-open-in-jira.md))*
+A link in a ticket's text is still VS Code's, but for one to jay's own
+site: a plain click on a link to a ticket of the site opens it as a
+click on a sub-task does (the tab's `open`), and one to a page of the
+site, while jay shows pages, as the "Confluence pages" list does (its
+`openPage`), the browser getting a page jay doesn't show. Such a click
+goes no further than the document, so VS Code doesn't open it too.
+Jira's cards (its smart links: `inlineCard`, `blockCard`, `embedCard`)
+with an `https:` address are links in the reading view, a ticket of the
+site by its key and anything else by its address, and the keys of the
+projects jay knows are links in the drawn text, the description's and
+the comments', and in the "Jira now has:" beside a kept draft. In an
+editor a card stays a chip, so saving keeps it a card, and no key is
+linked. The tab gets its rules (the site, whether pages open in jay,
+the projects) with each render, from what `jay.linkRules` answers.
+Built on links-to-jira.
 
 **Editing (Sean).** From the tab, Sean can:
 
@@ -772,8 +817,10 @@ files (Sean).
   fallback apply); it returns `true`, or `false` for a bad key or when
   signed out. `jay.projectKeys()` returns the project keys jay has
   loaded for this sign-in (the remembered list while it matches), or
-  `[]` when signed out. perch uses them to link ticket keys in Claude's
-  replies.
+  `[]` when signed out. perch used them to link ticket keys in Claude's
+  replies; since 2026-12-17 the other parts that link them ask
+  `jay.linkRules()`, which carries the same keys, and open one with
+  `jay.openTicket` (102, "Links into jay").
 - **Agentic Works installs a skill; for Cursor's own agent, add this line.**
   jay never writes `~/.claude/CLAUDE.md`. The README gives the line:
 
