@@ -14,7 +14,7 @@ const { GannetFs, toUri } = require('./fsProvider.js');
 const { GannetTree } = require('./tree.js');
 const W = require('./workspaces.js');
 const { createMachineState } = require('./machineState.js');
-const { carryMachineState, repointCheckouts } = require('./standalone.js');
+const { carryMachineState, repointCheckouts, repointOwnShim } = require('./standalone.js');
 const { alive, expandHome, parseOrigin, originOf } = require('./localRepos.js');
 const { GannetSidebar } = require('./sidebar.js');
 const { createRepoCache } = require('./repoCache.js');
@@ -22,7 +22,7 @@ const { createNewFolders, checkName, listFolders } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
 const { createBranchStore } = require('./branchStore.js');
 const { createPullLists } = require('./pullLists.js');
-const { createPageFiles, specOfPageFile } = require('./pageFiles.js');
+const { createPageFiles, specOfPageFile, CURRENT } = require('./pageFiles.js');
 const { holderFor } = require('./secretHide.js');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen.js');
 const { createPermissionsPanels } = require('./permissionsPanel.js');
@@ -80,8 +80,11 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   if (secretUse) context.subscriptions.push(secretUse);
   const holder = holderFor(secretUse);
   // one list of the pages this window shows (each instance writes the whole file)
-  const copiesOpen = createCopiesOpen({ part: 'repos', dir: copiesOpenDir || path.join(home, '.local', 'share', 'perch', 'copies-open') });
-  const pagesDir = path.join(home, '.cache', 'agentic-works', 'repo-pages');
+  const copiesOpen = createCopiesOpen({ part: 'repos', dir: copiesOpenDir || path.join(home, '.local', 'share', 'agentic-works', 'copies-open') });
+  // the pages: ~/.cache/agentic-works/copies/repos/<owner>/<name>/; the two current files at the top of ~/.cache/agentic-works
+  const sharedDir = path.join(home, '.cache', 'agentic-works');
+  const pagesDir = path.join(sharedDir, 'copies', 'repos');
+  const currentFiles = Object.values(CURRENT).map((n) => path.join(sharedDir, n));
   context.subscriptions.push({ dispose: () => { holder.releaseAll(); holder.dispose(); copiesOpen.dispose(); } });
   // a repo's tab (note 106): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
   // branch is read with this part's GitHub client and kept per repo under home, and the page it shows is written there
@@ -90,11 +93,12 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const panels = createRepoPanels({
     vscode, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), workspaceState: context.workspaceState, local,
     clientFor, branches: createBranchStore({ file: path.join(home, '.config', 'agentic-works', 'repo-branches.json') }),
-    pages: createPageFiles({ dir: pagesDir }), lists: createPullLists({ dir: path.join(store, 'pull-lists') }), switches, holder, copiesOpen, log,
+    pages: createPageFiles({ dir: pagesDir, currentDir: sharedDir }), lists: createPullLists({ dir: path.join(store, 'pull-lists') }), switches, holder, copiesOpen, log,
   });
   context.subscriptions.push(panels);
-  // Pages written before they were hidden go, once (the page files and current-*.md); then the pages no window shows
-  // any more (a window that died with tabs open), before any tab loads
+  // Pages written before they were hidden go, once (the page files under copies/repos and the two current files; the
+  // shared folder's other files are the other parts'); then the pages no window shows any more (a window that died with
+  // tabs open), before any tab loads
   const pageFilesIn = (d, want) => { try { return fs.readdirSync(d).filter(want).map((n) => path.join(d, n)); } catch (_) { return []; } };
   const isPage = (n) => /^(?:pr-\d+|commit-[0-9a-f]+)\.md$/.test(n);
   const pageFolders = () => {
@@ -107,7 +111,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const allPages = () => pageFolders().flatMap((d) => pageFilesIn(d, isPage));
   clearOnce(pagesDir, () => {
     try {
-      for (const f of [...allPages(), ...pageFilesIn(pagesDir, (n) => /^current-.*\.md$/.test(n))]) fs.rmSync(f, { force: true });
+      for (const f of [...allPages(), ...currentFiles]) fs.rmSync(f, { force: true });
     } catch (e) { log(e); throw e; }
   });
   try { copiesOpen.sweep(allPages()); } catch (e) { log(e); }
@@ -158,6 +162,11 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // repos the standalone Gannet checked out named its shim, gone with it: once, point those it knew of at this one
   if (shim && !machine.get('repos.checkoutsRepointed')) {
     try { await repointCheckouts({ run, local, shim }); await machine.update('repos.checkoutsRepointed', true); } catch (e) { /* tried again next start */ }
+  }
+  // this store's own old shim (the one an older version wrote beside the new one): its checkouts move to the new one, at each start, and it
+  // goes once none names it and the older version that runs it is removed
+  if (shim) {
+    try { await repointOwnShim({ store, shim, local, run }); } catch (e) { /* tried again next start */ }
   }
   const helperCommand = (account) => {
     if ((account.source || accounts.sourceOf(account.login)) !== 'vscode') return ghHelper(account.login);
@@ -627,11 +636,13 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     // for the Agents part: the file of the repo tab's page in front, { path, label }, or null
     'gannet.activeRepoPageFile': () => panels.activePageFile(),
     // for the Agents part (note 111, *A tab that read an item*): the Open chat spec of the commit or PR a page's file
-    // under repo-pages holds, as its Ask would send it; null for any other file. Only its head is read
+    // under ~/.cache/agentic-works/copies/repos holds, or one of the two current files at the top of ~/.cache/agentic-works,
+    // as its Ask would send it; null for any other file. Only its head is read
     'gannet.itemChatOfFile': (file) => {
       if (typeof file !== 'string' || !file) return null;
       const abs = path.resolve(file), rel = path.relative(pagesDir, abs);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !abs.endsWith('.md')) return null;
+      const page = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && abs.endsWith('.md');
+      if (!page && !currentFiles.includes(abs)) return null;
       try {
         const fd = fs.openSync(abs, 'r');
         try { const b = Buffer.alloc(4096); return specOfPageFile(b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0))); } finally { fs.closeSync(fd); }

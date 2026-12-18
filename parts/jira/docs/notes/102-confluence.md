@@ -102,7 +102,7 @@ The Jira side is unchanged. The Confluence side has, top to bottom:
   and open by default *(builder's call)*.
   - Top-level items load with the space. Children load when a branch is
     expanded, since a space can hold thousands of pages.
-  - The loaded part is cached under `~/.jay/cache/` per space, owned by
+  - The loaded part is cached under `~/.cache/agentic-works/copies/jira/cache/` per space, owned by
     the account that loaded it, as for Jira.
   - Each row shows the title. Its tooltip shows the full path and
     space only, for the same reason. Folder names in the path show as
@@ -120,7 +120,10 @@ another closes the ones with no editor open (since 2026-12-10). Since
 2026-12-13 the tab is labelled **Confluence**, whatever page it shows,
 and the page's header names it *(Sean, with the ticket tab's **Jira**;
 before, the tab carried the page's title)*. Built on works7, merged
-locally into main in `b4e58fa0` and included in 1.1.42.
+locally into main in `b4e58fa0` and included in 1.1.42. **After a
+reload** (2026-12-17), opening a page also closes the Confluence tabs VS
+Code brought back but hasn't shown, as the ticket tab does with Jira's
+(note 101, "The ticket tab", where the rule and its exceptions are).
 
 - **Header:** the space › parent path, the title, the author, and when
   it was last updated, by whom. An "Open in Confluence" link.
@@ -247,8 +250,8 @@ locally into main in `b4e58fa0` and included in 1.1.42.
 
 As for tickets:
 
-- Each open page has a plain-text file, `~/.jay/pages/<space>-<id>.confluence`.
-- The page in front is copied to `~/.jay/current.confluence`, with a time line,
+- Each open page has a plain-text file, `~/.cache/agentic-works/copies/jira/pages/<space>-<id>.confluence`.
+- The page in front is copied to `~/.cache/agentic-works/current.confluence`, with a time line,
   `# Brought to the front: 2026-12-02T22:03:05Z` (UTC), after its three header lines. It is stamped whenever the
   copy is made for the page in front; a rewrite of the same page keeps the line already there, and a copy from an
   older version has none *(my call)*. Switching jay off in Agentic Works deletes it, once the tabs have closed; a
@@ -262,7 +265,7 @@ read the copy; for Cursor's own agent, add one line to its rules *(the
 wording is the builder's call)*:
 
 ```
-- Confluence: when I say "this page" without a link, read ~/.jay/current.confluence (written by jay); change Confluence only when I say so.
+- Confluence: when I say "this page" without a link, read ~/.cache/agentic-works/current.confluence (written by jay); change Confluence only when I say so.
 ```
 
 **What the file holds:**
@@ -365,7 +368,7 @@ the Jira project.
 Opening a Confluence link from a Claude reply:
 
 ```
- Sean         perch page        perch host         jay host                 Confluence           ~/.jay files
+ Sean         perch page        perch host         jay host                 Confluence           agent files
   |-- click link ->|                 |                  |                          |                     |
   |                |   [ctrl/cmd-click: open browser; stop]                         |                     |
   |                |-- openPage(url) |                  |                          |                     |
@@ -479,7 +482,7 @@ only. They are recorded here because the plan is deleted at merge.
   - Mentions: every 5 min, 50 hits;
   - My pages: every 15 min, and only while the section is open, 25 at a
     time.
-- **The tree cache:** `~/.jay/cache/confluence-<spaceId>.json`, owned
+- **The tree cache:** `~/.cache/agentic-works/copies/jira/cache/confluence-<spaceId>.json`, owned
   by the account that wrote it.
 - **State kept between reloads:** `jay.side`, `jay.space`,
   `jay.recentSpaces` and `jay.confluence.open` (`{ mine: false, tree:

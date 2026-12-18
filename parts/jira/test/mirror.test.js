@@ -104,6 +104,25 @@ test('files are 600 in a 700 dir; clearAll removes issues, current, cache and se
   assert.deepStrictEqual(fs.readdirSync(dir), []);
 });
 
+test('currentFile and seenFile elsewhere: current.jira and seen.json are written and removed there, beside nothing in dir', () => {
+  const top = path.dirname(fresh()); const dir = path.join(top, 'copies'), currentFile = path.join(top, 'current.jira'), seenFile = path.join(top, 'data', 'seen.json');
+  const sibling = path.join(top, 'current.teams'); fs.writeFileSync(sibling, 'teams');
+  const m = createMirror({ dir, currentFile, seenFile, browseUrl });
+  const p = m.write(ticket(), [], 0, chain()); m.setCurrent(p);
+  assert.ok(fs.readFileSync(currentFile, 'utf8').includes('DEMO-12'));
+  assert.ok(!fs.existsSync(path.join(dir, 'current.jira')), 'not in the copies folder');
+  assert.deepStrictEqual(fs.readdirSync(top).filter((n) => n.includes('.tmp')), [], 'the temp was beside current.jira and is gone');
+  fs.mkdirSync(path.dirname(seenFile)); fs.writeFileSync(seenFile, '{}');
+  fs.mkdirSync(path.join(dir, 'cache')); fs.writeFileSync(path.join(dir, 'cache', 'a.json'), '{}');
+  m.clearFiles();
+  assert.ok(!fs.existsSync(currentFile) && fs.existsSync(seenFile), 'the agentFiles switch leaves seen.json');
+  m.setCurrent(p); m.clearAll();
+  assert.ok(!fs.existsSync(currentFile) && !fs.existsSync(seenFile) && !fs.existsSync(path.join(dir, 'cache')));
+  assert.strictEqual(fs.readFileSync(sibling, 'utf8'), 'teams', 'a sibling of current.jira stays');
+  m.write(ticket(), [], 0, chain()); m.setCurrent(p); m.dropCurrent();
+  assert.ok(!fs.existsSync(currentFile));
+});
+
 test('current follows a rewrite of the ticket in front, not of others', () => {
   const dir = fresh(); const m = createMirror({ dir, browseUrl });
   const p = m.write(ticket(), [], 0, chain()); m.setCurrent(p);

@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const https = require('https');
 
-const DEFAULT_HOME = path.join(os.homedir(), '.local', 'share', 'perch', 'voice');
+const DEFAULT_HOME = path.join(os.homedir(), '.local', 'share', 'agentic-works', 'voice');
 const START_TIMEOUT_MS = 10 * 60000;     // the first start may download the model
 const REQUEST_TIMEOUT_MS = 5 * 60000;
 const GET_PIP_URL = 'https://bootstrap.pypa.io/get-pip.py';
@@ -27,13 +27,122 @@ function fetchText(url, hops = 0) {
   });
 }
 
+/**
+ * Take an older place's downloaded models into this one's, so a model is not downloaded again: folders are made, files
+ * hard-linked (copied where the disk does not link: EXDEV, EPERM), links made again with the same target. What `to`
+ * already has is kept. Audio's engine has its own copy of this file.
+ * @param {string|null} from  the older models folder; none, or one that is gone, places nothing
+ * @param {string} to         the new models folder
+ * @returns {number}          how many files and links it placed
+ */
+function linkModels(from, to) {
+  if (!from) return 0;
+  let names;
+  try { names = fs.readdirSync(from); } catch (_) { return 0; }
+  fs.mkdirSync(to, { recursive: true, mode: 0o700 });
+  let placed = 0;
+  for (const name of names) {
+    const src = path.join(from, name), dst = path.join(to, name);
+    const st = fs.lstatSync(src);
+    if (st.isDirectory()) { placed += linkModels(src, dst); continue; }
+    try { fs.lstatSync(dst); continue; } catch (_) { /* not there yet */ }
+    if (st.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(src), dst);
+    else {
+      try { fs.linkSync(src, dst); }
+      catch (e) {
+        if (e.code !== 'EXDEV' && e.code !== 'EPERM') throw e;
+        // copied whole: to a temporary beside it, then renamed in, so a copy cut short never sits at the final name
+        const tmp = dst + '.agentic-works-' + process.pid + '.tmp';
+        try { fs.copyFileSync(src, tmp); fs.renameSync(tmp, dst); }
+        catch (err) { try { fs.unlinkSync(tmp); } catch (_) { /* never written */ } throw err; }
+      }
+    }
+    placed++;
+  }
+  return placed;
+}
+
+const CLAIM_TOUCH_MS = 60 * 1000;         // a holder touches its claim this often
+const CLAIM_STALE_MS = 5 * 60 * 1000;     // a claim untouched this long is taken over, whatever its process
+const aliveProcess = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return !!e && e.code === 'EPERM'; } };
+
+/**
+ * The claim at `file` as judged now, its pid and its age read from one open file, so both are the same claim's: live
+ * while its process is and it has been touched within CLAIM_STALE_MS. One that is empty or names no process, which this
+ * code never makes, is judged by its age alone. With its inode and time, to tell it from a claim made since; none when
+ * it has gone.
+ */
+function judgeClaim(file) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  try {
+    const st = fs.fstatSync(fd), pid = parseInt(fs.readFileSync(fd, 'utf8'), 10);
+    const fresh = Date.now() - st.mtimeMs < CLAIM_STALE_MS;
+    return { ino: st.ino, mtimeMs: st.mtimeMs, live: fresh && (!(pid > 0) || aliveProcess(pid)) };
+  } finally { fs.closeSync(fd); }
+}
+
+/**
+ * The right to install into `home`, held in `<home>/install.claim` (the pid and a token), so that two windows, or two
+ * kinds of VS Code, don't install into one folder at once. The token is written whole to a temporary file only this
+ * call names, then linked in: a claim is never seen empty, and one already there is held. A claim that isn't live
+ * (judgeClaim) is moved aside, to a name only this call uses, and taken over only when the moved file is the claim
+ * judged; another, made since, is put back and this call answers none. A claim this call didn't judge is never deleted.
+ * The known limit: where a third's claim stands before another's can be put back, that one stays aside and its holder
+ * goes on, so three windows taking one claim over within microseconds can leave two holders.
+ * Audio's engine has its own copy of this file.
+ * @param {string} home
+ * @param {object} [o]
+ * @param {number} [o.touchMs]  how often the holder touches the file; a test's seam
+ * @returns {{release: Function}|null}  none while another holds it
+ */
+function claimInstall(home, o = {}) {
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const file = path.join(home, 'install.claim');
+  const token = process.pid + '-' + crypto.randomBytes(6).toString('hex');
+  const take = () => {
+    const tmp = `${file}.${token}.tmp`;
+    fs.writeFileSync(tmp, token, { flag: 'wx', mode: 0o600 });
+    try { fs.linkSync(tmp, file); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } finally { try { fs.unlinkSync(tmp); } catch (_) { /* gone */ } }
+  };
+  if (!take()) {
+    const judged = judgeClaim(file);
+    if (judged && judged.live) return null;
+    if (judged) {
+      const aside = `${file}.${token}.old`;
+      let moved = true;
+      try { fs.renameSync(file, aside); } catch (e) { if (e.code !== 'ENOENT') throw e; moved = false; }   // gone since: none to take over
+      if (moved) {
+        const st = fs.statSync(aside);
+        if (st.ino !== judged.ino || st.mtimeMs !== judged.mtimeMs) {
+          // not the claim judged: put back, and its name aside dropped. Where a newer claim stands, it stays aside
+          try { fs.linkSync(aside, file); } catch (e) { if (e.code === 'EEXIST') return null; throw e; }
+          fs.unlinkSync(aside);
+          return null;
+        }
+        fs.unlinkSync(aside);
+      }
+    }
+    if (!take()) return null;
+  }
+  const timer = setInterval(() => { const now = new Date(); try { fs.utimesSync(file, now, now); } catch (_) { /* the file is gone */ } }, o.touchMs || CLAIM_TOUCH_MS);
+  timer.unref();
+  return {
+    release() {
+      clearInterval(timer);
+      try { if (fs.readFileSync(file, 'utf8') === token) fs.unlinkSync(file); } catch (_) { /* gone, or another's */ }
+    },
+  };
+}
+
 class VoiceEngine {
   /**
    * @param {object} o
    * @param {string} o.server         path to voice/server.py
    * @param {string} o.requirements   path to voice/requirements.txt
    * @param {string} [o.home]         where the environment and models live
-   * @param {string} [o.model]        a faster-whisper model name
+   * @param {string} [o.oldModels]    an older place's models folder, linked in by install before the download
+   * @param {string} [o.model]       a faster-whisper model name
    * @param {'auto'|'cuda'|'cpu'} [o.device]
    * @param {number} [o.idleMs]       stop the server, freeing its memory, after this long unused; 0 keeps it
    * @param {string} [o.python]       the interpreter used to create the environment
@@ -42,6 +151,7 @@ class VoiceEngine {
   constructor(o) {
     this.server = o.server; this.requirements = o.requirements;
     this.home = o.home || DEFAULT_HOME;
+    this.oldModels = o.oldModels || null;
     this.model = o.model || 'auto';       // auto: the server picks by device, large-v3-turbo on a GPU and small on a CPU
     this.device = o.device || 'auto';
     this.idleMs = o.idleMs === undefined ? 10 * 60000 : Math.max(0, Number(o.idleMs) || 0);
@@ -94,9 +204,23 @@ class VoiceEngine {
     } finally { try { fs.unlinkSync(script); } catch (_) { /* never written */ } }
   }
 
-  /** One-time setup. Safe to run again: each step is skipped or is quick when its work is already done. */
-  async install(onStep = () => {}) {
+  /**
+   * One-time setup. Safe to run again: each step is skipped or is quick when its work is already done. One run at a time
+   * in this engine (a second ask gets the run in progress), and one at a time in the folder, whichever window or kind of
+   * VS Code asks (claimInstall): while another holds it, this changes nothing and rejects with `busy` set.
+   */
+  install(onStep = () => {}) {
+    if (!this.installing) this.installing = this._install(onStep).finally(() => { this.installing = null; });
+    return this.installing;
+  }
+  async _install(onStep) {
+    const claim = claimInstall(this.home);
+    if (!claim) throw Object.assign(new Error('another window is setting up voice input'), { busy: true });
+    try { return await this._setUp(onStep); } finally { claim.release(); }
+  }
+  async _setUp(onStep) {
     fs.mkdirSync(this.modelsDir, { recursive: true });
+    linkModels(this.oldModels, this.modelsDir);
     if (!fs.existsSync(this.venvPython)) {
       onStep('Creating a private Python environment', 5);
       // Debian and Ubuntu ship python3 without ensurepip until python3-venv is installed: venv then lays the
@@ -191,4 +315,4 @@ class VoiceEngine {
   }
 }
 
-module.exports = { VoiceEngine, DEFAULT_HOME, fetchText };
+module.exports = { VoiceEngine, DEFAULT_HOME, fetchText, linkModels, claimInstall, CLAIM_TOUCH_MS, CLAIM_STALE_MS };

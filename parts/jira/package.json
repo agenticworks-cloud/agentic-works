@@ -227,7 +227,7 @@
         "jira.agentFiles": {
           "type": "boolean",
           "default": true,
-          "description": "Write each open ticket to ~/.jay as plain text (files readable only by you), so an AI agent beside jay knows which ticket is open. Off: no files, and jay.activeIssueFile returns nothing."
+          "description": "Write each open ticket to ~/.cache/agentic-works/copies/jira as plain text (files readable only by you), so an AI agent beside jay knows which ticket is open. Off: no files, and jay.activeIssueFile returns nothing."
         },
         "jira.confluence.enabled": {
           "type": "boolean",

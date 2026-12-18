@@ -1275,8 +1275,8 @@ async function until(what, ok) {
 
   // ---- the page in front, for the chat (note 109, calls 24 and 25): a PR's or a commit's page, written to a file that
   // is named while its tab is the one last in front, on screen and on that page; the Agents part told when that changes
-  const PAGES = path.join(root, 'cache', 'repo-pages');
-  const pages = createPageFiles({ dir: PAGES });
+  const PAGES = path.join(root, 'cache', 'copies', 'repos');
+  const pages = createPageFiles({ dir: PAGES, currentDir: path.join(root, 'cache') });   // the current files at the top, as in the part
   const told = [];
   vs.commands.registerCommand('perch.frontChanged', () => { told.push(true); });
   const FILE = path.join(PAGES, 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
@@ -1373,7 +1373,7 @@ async function until(what, ok) {
     assert.strictEqual(h[2][0].value, K);
     assert.strictEqual(h[2][0].where.item, 'Use ' + long);
     // current-commit.md is a copy of the hidden page
-    const cur = path.join(PAGES, 'current-commit.md');
+    const cur = path.join(path.dirname(path.dirname(PAGES)), 'current-commit.md');
     if (fs.existsSync(cur)) assert.ok(!fs.readFileSync(cur, 'utf8').includes(K));
     // the Ask's first sentence: the short form
     const specs = [];
@@ -1535,8 +1535,8 @@ async function until(what, ok) {
 
   // ---- the two copies (note 113): current-pr.md and current-commit.md, the page in front, with when it was brought there
   {
-    const PR_COPY = path.join(PAGES, 'current-pr.md');
-    const COMMIT_COPY = path.join(PAGES, 'current-commit.md');
+    const PR_COPY = path.join(path.dirname(path.dirname(PAGES)), 'current-pr.md');
+    const COMMIT_COPY = path.join(path.dirname(path.dirname(PAGES)), 'current-commit.md');
     const rm = () => { fs.rmSync(PR_COPY, { force: true }); fs.rmSync(COMMIT_COPY, { force: true }); };
     const slurp = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
     const T0 = Date.parse('2026-12-02T22:03:05Z');

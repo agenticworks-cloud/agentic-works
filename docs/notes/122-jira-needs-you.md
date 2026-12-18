@@ -71,7 +71,8 @@ As of main `92b524d1`, before this was built:
 - **The sidebar** is one webview (`jay.sidebar`, `parts/jira/src/sidebar.js`, `media/sidebar.js`): search, the
   project and period pickers, the Mine | All tree, and a `Jira | Confluence` switch. The Confluence side has its own
   search, a space box, "Mentions", "My pages" and the page tree (`src/confluenceSide.js`).
-- **Jira events** (`src/events.js`), kept per ticket in `~/.jay/seen.json` and merged across windows:
+- **Jira events** (`src/events.js`), kept per ticket in `~/.local/share/agentic-works/jira/seen.json` and merged
+  across windows:
   - a mention of him in a comment by someone else, or in the description, pulses the ticket;
   - a comment by someone else on a ticket assigned to him makes it bold;
   - a new epic in the selected project and period is bold and "new";
@@ -386,7 +387,7 @@ A comment on his page, while the window's sign-in is lost part way through a pol
 
 - **No new Atlassian permission.** Searches, comments, changelogs and Confluence comments are read with the scopes jay
   already asks for *(Sean, from the playback)*.
-- **Tests never touch the real `~/.config/agentic-works` or `~/.jay`.**
+- **Tests never touch the real `~/.config/agentic-works`, `~/.cache/agentic-works` or `~/.local/share/agentic-works`.**
 - **The tree, the tabs, the pulse, the bold and the Confluence side are unchanged**, apart from no longer adding to
   the badge.
 - **Public repository.** No company names. Examples use Acme Works, Example, and made-up people.

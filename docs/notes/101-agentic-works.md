@@ -220,7 +220,6 @@ done stays done (globalState `agenticWorks.getStarted.done`). The order and each
 |---|---|---|
 | Sign in to GitHub | with a company file first, else fifth; Pull Requests on | `kestrel.signedIn` |
 | Connect Claude (the company's `steps.gateway` name with a gateway) | Agents on | `perch.gatewayReady` or `perch.claudeConnected`, or Not Now |
-| Talk to Claude or Codex (`steps.talk`) | Agents on | `perch.messageSent` |
 | Connect your tools (`steps.tools`) | company file lists `mcpServers` | `agenticWorks.toolsConnected`, or Not Now |
 | Sign in to Teams | Teams on | `chirp.signedIn` |
 | Connect Jira and Confluence | Jira on | `jay.signedIn` |
@@ -232,8 +231,11 @@ Now'd, the machine records the walkthrough finished (`~/.config/agentic-works/ge
 any app or profile there opens the page by itself again, whatever a step's mark says later (*Get started, finished
 once, finished for good*, in the follow-ups).
 
-With a company file the order is GitHub, Claude, Talk, tools, Teams, Jira, code, parts; without one it is Claude, Talk,
-Teams, Jira, GitHub, code, parts. VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own (`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only
+*Since 2026-12-18 there is no Talk step (Talk to Claude or Codex, `steps.talk`, done by `perch.messageSent`), on the
+page or in VS Code's walkthrough: No talk step, in the follow-ups.* The email, skill pack and secrets steps came later
+(in the follow-ups too). With a company file the order is GitHub, email, Claude, skill pack, tools, Teams, Jira,
+secrets, code, parts; without one it is Claude, skill pack, Teams, Jira, GitHub, secrets, code, parts.
+VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own (`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only
 Agentic Works may use), so it also sits on VS Code's Welcome page, and **Agentic Works: Get Started** opens it again. Its steps, each
 shown only while its part is switched on and started (`when: config.agenticWorks.<id>.enabled && !agenticWorks.<id>.failed`; Connect
 your tools only with a company file that lists MCP servers, `when: agenticWorks.companyTools`), have a button and a short
@@ -244,7 +246,6 @@ In order (the walkthrough's steps, which the page above replaces at first start)
 |---|---|---|
 | Sign in to GitHub, first (only with `agenticWorks.company`; step `githubFirst`) *(0.4.3)* | Agentic Works: Sign In to GitHub | as the later Sign in to GitHub step, which a company file hides (`!agenticWorks.company`): a server's `install` downloads through this sign-in |
 | Connect Claude | Connect Claude (Agents: Connect Claude…, a panel of the ways Claude can run: the company's gateway only, else an LLM gateway, a Claude subscription, an Anthropic API key or AWS Bedrock; no Codex only since 0.4.3), or Not Now (`agenticWorks.connectClaudeNotNow`, hidden from the palette) | Claude is connected (`perch.claudeConnected`), or Not Now runs. It replaced 0.3's Use an LLM gateway (optional) step and its `agenticWorks.gatewayNotNow` *(0.4)* |
-| Talk to Claude or Codex | New Claude Tab, New Codex Tab (opened beside the walkthrough, 70/30) | a message is sent from any tab (`perch.messageSent`) *(Sean, 2026-11-24: Agentic Works' installer no longer opens a tab on first start; the user opens the one they want here; either agent works, and the page says how each signs in)* |
 | Connect your tools (only with `agenticWorks.companyTools`) | Agentic Works: Connect Your Tools (a panel, `agenticWorks.tools`, one row per MCP server in the company file, each signed in its own way and checked, then registered with Claude Code at user scope; with no servers the command says "Your company file lists no tools."), or Not Now (`agenticWorks.toolsNotNow`, hidden) | every row is connected (`agenticWorks.toolsConnected`, which Agentic Works sets after each change of a row: its check passed and Claude Code was given it), or Not Now runs *(0.4)* |
 | Search your code (optional) | Agentic Works: Turn On Codebase Search, or Not Now | either runs; on goes through Agents: Toggle Codebase Search (which checks for a Python) and never turns it off; the installer leaves it off *(Sean, 2026-11-24)* |
 | Sign in to Teams | Sign In to Teams (`agenticWorks.teamsSignIn`, hidden): with a company file and a tools row whose `doneWhen.file` is the expanded `teams.signIn.tokenFile`, the Connect Your Tools panel opens and runs that row's sign-in (unless it is connected already); else Teams: Sign In (`chirp.signIn`) | Teams is signed in (`chirp.signedIn`): chirp watches its token file, so a tools row's sign-in ticks it by itself |
@@ -253,8 +254,8 @@ In order (the walkthrough's steps, which the page above replaces at first start)
 | Choose your parts | Agentic Works: Settings | that command runs |
 
 "Done" follows VS Code's own completion events. The Choose your parts step, and Search your code's two buttons, are
-ticked when their command runs (`onCommand:`); the agents step when a message is sent, Connect Claude when Claude is
-connected, Connect your tools when every tool is (`onContext:`), or their Not Now. The three sign-in steps are ticked only once that part is actually signed in (`onContext:`): each
+ticked when their command runs (`onCommand:`); Connect Claude when Claude is connected, Connect your tools when
+every tool is (`onContext:`), or their Not Now. The three sign-in steps are ticked only once that part is actually signed in (`onContext:`): each
 part sets its own context key, in its own namespace so it still works as an extension of its own, true when signed
 in and false when signed out or stopped, and sends it only when it changes. chirp sets `chirp.signedIn` when a login
 works and clears it when signed out; jay sets `jay.signedIn` while it runs with a sign-in; kestrel sets
@@ -1084,6 +1085,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     start tab are over). One open at a time, once per window, and never again once one has opened
     (`agenticWorks.getStarted.autoTabOpened`); a failed open is tried again after 1, 3 and 10 s while the page is open.
     With no Perch tab open (`perch.sessionOpen`) and the gateway ready, the step offers **Open Claude Tab**.
+    *Since 2026-12-18 there is no talk step, and the tab opens by itself only on a company installer's first run,
+    empty: No talk step, below.*
   - *The Teams code:* the page's Sign In to Teams calls `chirp.signIn` with `{ inPlace: true }`, so the code opens
     neither the Teams view nor a notification. The Teams part sets `chirp.signInCodeWaiting` while a code waits and
     answers `chirp.signInCode`; the step shows the code large, its address as text, **Copy code & open**
@@ -1115,9 +1118,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Agentic Works' own skills* ([note 113](113-agent-instructions.md)): the same pass copies each folder of the
     extension's own `skills/` (`ownSkills`, today `agentic-works-items`) to the same two places, at every start, with a
     company file or without one; a folder whose name isn't a valid id isn't copied, as its record would drop it. Its
-    record is `~/.config/agentic-works/own-skills.json`, with a lock of its own beside it, so the two kinds never touch
-    each other's copies. An edited copy, or a folder of that name Agentic Works never wrote, is left as for the
-    company's; a skill no longer shipped is removed.
+    record is `~/.config/agentic-works/own-skills-2.json` (begun as a copy of an older version's `own-skills.json`,
+    which it leaves as it was), with a lock of its own beside it, so the two kinds never touch each other's copies. An
+    edited copy, or a folder of that name Agentic Works never wrote, is left as for the company's; a skill no longer
+    shipped is removed.
     A company skill with the id of one of them is dropped with a note (`OWN_SKILL_IDS` in `src/company.js`), and the
     company file stays valid.
   - *Tests:* under the test harness (`AGENTIC_WORKS_TEST_HARNESS_STRICT_GH`, set by `test/vscodeStub.js` and `make
@@ -1408,6 +1412,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     sets it working too (`iconWorking`, `parts/agents/src/extension.js`). The working line still tells the two apart,
     between turns with its own slower spinner *(my call: the "ok" was for the tab's icon)*. A command that never ends
     by itself, such as a dev server, keeps its tab working until it is stopped.
+  - *Each task in the background stopped on its own — Built on stop-background-task* *(Sean, 2026-12-18, his
+    working line showing a command in the background: "do we have no way to stop background work?", then "yes" to a
+    stop for each task with Stop left as it is; built on works4's branch stop-background-task, from local main at
+    `122a22d0`, merged locally into main in `2d49212a` and included in 1.1.47)*. Between turns there was no Stop, and
+    nothing in the tab stopped such a task. Where the working line names what runs in the background, a click now
+    opens their list under it, each with how long it has run and a Stop of its own, which asks Claude Code to stop
+    that one (`stop_task`); the turn and the other tasks go on. It reads Stopping… until Claude Code lists the task
+    no more, and one Claude Code doesn't stop is said in its words. A dev server left running can be stopped from its
+    tab now ([note 103](103-perch.md#one-task)).
 - **A working tab draws the company's mark — Built (1.1.23)** *(Sean, 2026-11-30: "the chat tab, when a chat tab is
   busy, atm, we show a spinner, can we show more advanced icon, maybe an effect of drawing the [company's] icon?",
   then "the [company's] icon gets written, slowly [its first letter] then [its second], animated gif/svg or something
@@ -1687,6 +1700,16 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the search. On a page without the focus (the user is in an editor) they take none.
   - Teams: only while its lists show; signed out, the filter is left alone *(my call)*. `/` and *Teams: Filter Chats
     and Channels* still put the focus there.
+  - **A press is not the view switched to** (2026-12-18) *(Sean: "on teams chat, often, when i scroll down on the
+    sidebar and click a chat, the sidebar just scrolls back to the top doing nothing. If I repeat that again, it works
+    then, why?")*. A page without the focus gets it between the press and the release, so the first click after an
+    editor had the focus (as after opening a chat) handed the filter the focus. The filter, at the top, scrolled the
+    list to it, the release landed on another row, and no click came; the second click, on a page with the focus,
+    worked. Now the focus that comes with a press leaves the filter alone, and the filter, taking the focus as the view
+    is switched to, leaves the list where it is (`preventScroll`). The press is forgotten at its release, as the focus
+    comes, or as the page loses the focus. The Agents explorer isn't touched: its rows scroll in a box of their own,
+    under the search, so the search taking the focus moves nothing. Built on works7, merged locally into main in
+    `7f62d9d3` and included in 1.1.47.
   - *Checked:*
     - The page tests in both parts. Each rule, removed in turn, made a test fail.
     - Headless Chromium, with the real pages nested and focused the way VS Code 1.148 nests and focuses a view: the
@@ -2022,6 +2045,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   every editor's title bar, Get started included. On a VS Code that has never been started, the installer's Icons step
   now hides them too, the way a right-click in the title bar does (note 102, step 6).
 - **Send "Hello" — Built (0.5.14).** The Get started step that talks to Claude says to send "Hello" rather than "a message".
+  *Gone with the step since 2026-12-18: No talk step, below.*
 - **The email box: focused, with an example — Built (0.5.15).** *(Sean, 2026-11-25: "set focus to the email entry",
   "someone@… as background"; a witty name such as fledgling "may get the person confused")* The box is empty with
   `your.name@<domain>` in grey, takes the focus whenever the step opens, and a bare name gets `@<domain>` on Save.
@@ -2038,7 +2062,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   perch tab and set focus?")* Get started opens the talk step's tab (the gateway tab, Open Claude Tab, New Claude Tab,
   New Codex Tab) with `{ fill: 'Hello' }`; Agents' `perch.openGatewayTab`, `perch.newClaude` and `perch.newCodex` take
   it as the new tab's prefill, which the page types in the box with the focus there, so Enter sends it. A tab already
-  open is only shown, nothing typed; any other argument (a menu's URI) opens an empty tab.
+  open is only shown, nothing typed; any other argument (a menu's URI) opens an empty tab. *Since 2026-12-18 Get
+  started types "Hello" in no tab: No talk step, below.*
 - **GitHub's sign-in without a terminal — Built (0.5.18).** *(Sean, 2026-11-25, at the terminal's "Authenticate Git
   with your GitHub credentials? (Y/n)": "do we have to use the terminal? no way to make it easier?")* gh run with no
   terminal and no input asks nothing (checked with gh 2.45): it prints a one-time code and GitHub's device page and
@@ -2463,6 +2488,65 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   the same 50 keep 5.8 MB. A window holds at most 10,000 values, of 1 MiB in all, under all its tabs, filters,
   terminals and copies, the oldest going first, and no value over 4,096 characters, which is hidden all the same, with
   no handle.
+- **Needs you, ready ahead: a TL;DR of each chat and email before you ask — Built on works3** *(Sean,
+  2026-12-17: "i want to use LLM to do the "what's the ask or latest in tldr style" for "needs you" emails or chats
+  automatically and ready for the user when user clicks the "ask" button or uses ms365 mcp server and ask about a
+  chat"; [note 129](129-needs-you-ready-ahead.md), approved the same day; built on works3, from local main at
+  `c26f2735`, merged locally into main in `c43e7a24` and included in 1.1.47)*. For each chat, channel and email
+  thread in Needs you, a run on Haiku with no tools reads the newest part, its secrets hidden, and writes one or two
+  very short lines, anything that waits on him first. They show as the row's tooltip, and the chat Ask opens already
+  ends with TL;DR and them; the copies and a list per part carry them, so other tabs answer from them first.
+- **The company's own hooks: `hooks` in company.json — Built on works8** *(Sean, 2026-12-18, of a mail tool whose
+  reply text is read as HTML, so its paragraphs ran together: the fix is the company's, by a hook, not a server he
+  doesn't own; "company.json hooks", "additive for now", and the plan "as described";
+  [note 131](131-company-hooks.md); built on works8, from local main at `75090ec0`, merged locally into main in
+  `cd43f0ec` and included in 1.1.47)*. Each entry is `{ id, event, matcher?, source, timeout? }`; each Claude
+  tab's process runs each `source` as a command hook with VS Code's own Node, after its skill pack's hooks. What a
+  hook prints goes to Claude Code as it is, so it can rewrite a call's input or refuse the call. The terminal
+  `claude` and Codex tabs aren't given them.
+- **No talk step: the walkthrough no longer has you say hello — Built on works3** *(Sean, 2026-12-18: "during walk
+  through, we let the user say hello, let's get rid of this step", then, of the tab a company installer's first run
+  opens by itself, "open by itself just empty"; built on works3, from local main at `aa9f50d0`, merged locally into
+  main in `4771bf6f` and included in 1.1.47)*.
+  - *Gone:* the Talk to Claude or Codex step (`agents`, named by a company's `steps.talk`), from Get started in both
+    orders and from VS Code's walkthrough, with its details (`agents.md`, `agents-auto.md`) and its walkthrough page.
+    No tab gets "Hello" typed in. Get started is finished with one step fewer.
+  - *Kept, empty:* with `gateway.openTabOnTalk`, a company installer's first run (its request file: *A request file
+    opens Get started once*, 1.1.5) still opens a Claude tab on the gateway by itself, beside the page, once the gateway
+    is ready now (`perch.gatewayReady`; a Not Now is not it) while the page is open and the Agents part running,
+    alongside any other Perch tab. One open at a time and one tab a first run; a failed open is tried again after 1, 3
+    and 10 s while the page is open. After four failed opens that window gets no tab, even after a refused key and then
+    one that works: before, a refused key gave the tries back *(not in the handoff; the merge's review found it. It
+    stays, my call: tries are spent only while the gateway is ready, so four failures mean the Agents part couldn't
+    open a tab, which a new key is unlikely to fix)*. The field keeps its name *(my call)*.
+  - *Gone with the step (my calls):* the rest of its tab: the tab that opened by itself once ever outside a first run
+    (its record, `agenticWorks.getStarted.autoTabOpened`), Open Claude Tab, New Claude Tab and New Codex Tab on the
+    page, and the refused key's clearing of that record. A refused key still undoes Connect Claude.
+  - *The company file:* `steps.talk` and `notes.talk` are checked as before, so a file that has them still loads, and
+    are shown nowhere.
+  - *Left behind (my calls):* an earlier build's records (`autoTabOpened`, the step's done mark `agents`) stay in
+    globalState, unread. The Agents part's `perch.sessionCount`, `perch.sessionOpen`, `perch.messageSent` and
+    `perch.gatewayAnswered`, and `agenticWorks.newCodexTab` (hidden from the palette), have no caller now.
+    `agenticWorks.newClaudeTab` stays for the Connect Claude form's New tab, `agenticWorks.newClaudeGatewayTab` for
+    the first run's tab. The walkthrough's page for the step also said how a tab's profile and sign-in work (more
+    tabs, the footer's pill, *Signing in*); no step says it now.
+  - *Checked:* the root tests and the Agents part's offline tests. The Get started, page, step details, manifest and
+    loader tests were changed first and failed on the old code. In a copy, each put back was caught: "Hello" in the
+    first run's tab, the tab outside a first run, New tab's message, and the tab before the gateway is ready. Not yet
+    seen in VS Code.
+- **The parts' folders, under Agentic Works' name — Built on folders-under-one-name** *(Sean, 2026-12-16: "can we put
+  them together?", of the files that say what is in front, then "i dont want agentic-works to have  the names popping
+  up even as directory names", as he takes the old extensions' repos out of his account; of an older Agentic Works
+  beside the new one, "they should both work with different folders"; to the design, "approve" (2026-12-17);
+  [note 131](131-folders-under-one-name.md); works5, from local main at `4367cb00`, merged locally into main in
+  `6de2a253` and included in 1.1.47)*. Every folder and file Agentic Works writes as it runs is named for it: the
+  parts' copies under `~/.cache/agentic-works`, with the six files that say what is in front side by side at its top,
+  and what must last under `~/.local/share/agentic-works`, in place of `~/.chirp`, `~/.jay`, `~/.cache/perch`,
+  `~/.cache/kestrel`, `~/.local/share/perch` and the `perch-…` folders in each Claude config folder. The new version
+  carries over, once, what it can't fetch again, and leaves the old places to an older version still installed or
+  running, in another VS Code or a window not yet reloaded; it deletes them once none is. The items skill reads both
+  versions' current files and takes the one brought to the front last. The names in VS Code and in the code are a
+  second change.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
@@ -2747,13 +2831,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   else the usual one.
 - **That tab is empty when Talk is done — Built (1.1.8)** *(Sean, 2026-11-27: "do not enter hello message for the
   case")*. The first run's gateway tab has "Hello" typed in only while Talk to the gateway isn't done; someone who has
-  talked to it gets an empty tab.
+  talked to it gets an empty tab. *Since 2026-12-18 the tab is always empty: No talk step, above.*
 - **A company installer's first run: a terminal, and a chat tab when the gateway works — Built (1.1.7)** *(Sean,
   2026-11-27: "if it's first time, and if the ai gateway's connection is already there, it should open a chat tab, and
   if it's first time, the terminal should always open")*. When the request file is claimed, the start opens a terminal
   as the very first start does, and Get started opens a Claude tab on the gateway with "Hello" typed in once the key is
   known to work, even with Talk done, the tab opened before, or other Perch tabs open (an open gateway tab is shown
-  instead). A refused key or no gateway: no tab, and the usual flow (Get a key, then the tab).
+  instead). A refused key or no gateway: no tab, and the usual flow (Get a key, then the tab). *Since 2026-12-18 the
+  tab is empty, and there is no Talk: No talk step, above.*
 - **The gateway's key is checked with the gateway — Built (1.1.6)** *(Sean, 2026-11-27: Get started showed Connect and
   Talk to the company gateway done while the saved key was blocked; "how do we check if the connection is there")*.
   Before, the gateway was "ready" when its file had an address and a key, and nothing asked the gateway.
@@ -2767,7 +2852,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     cleared, and the Connect step says "<gateway> refused your saved key (<reason>). Get a key to replace it." Once a
     key works, the tab opens by itself with "Hello" typed in, as for someone new (unless a Perch tab is open: then
     Open Claude Tab). *Since 2026-12-12 Talk stays done, and the tab opens so only for someone who hasn't talked to the
-    gateway yet: Talk stays done, below.*
+    gateway yet: Talk stays done, below. Since 2026-12-18 there is no Talk, and a refused key only undoes Connect: No
+    talk step, above.*
   - Get started's steps column is narrower (300–440px, was 680px) and its details get up to 640px; they stack only
     below 760px (Sean: "the description becomes so squeezed").
   - With a company gateway, Talk is ticked by `perch.gatewayAnswered` (a Claude tab on the gateway had a turn answered),
@@ -2777,7 +2863,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   after the initial walkthrough. but this one specifically is just to help people on-board. so, if we lose connection
   to the gateway or not should not un-check it. it should not show up on the connections panel, right? furthermore, why
   did get started with [the company's build] even show up?", then "yes" to the change as described; built on works2,
-  merged locally into main in `fcf507f8` and included in 1.1.40)*.
+  merged locally into main in `fcf507f8` and included in 1.1.40)*. *Since 2026-12-18 there is no Talk step: No talk
+  step, above.*
   - *Talk:* a refused key still undoes Connect, whose step says the gateway's reason and is done again by itself once a
     key works. Talk, once done, stays done: it is there to help people on board, and whether the gateway answers now is
     the Connections page's to show, on the gateway profile's row (Talk has no row there, and gets none). Someone who

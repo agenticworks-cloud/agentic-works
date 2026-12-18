@@ -17,6 +17,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+// the clients also ask an older version's windows, in the home's folder: a home of the test's, never this machine's (note 131)
+process.env.HOME = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'e2e-home-'));
 const { spawn } = require('node:child_process');
 
 const { shortTmp } = require('../parts/agents/test/shortTmp');

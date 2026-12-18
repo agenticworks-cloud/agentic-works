@@ -1,13 +1,13 @@
 'use strict';
 // Skills (src/skills.js): the company file's skills and Agentic Works' own (its skills/ folder) copied to
 // ~/.claude/skills/<id>/ and ~/.agents/skills/<id>/, each kind with a record of its own (~/.config/agentic-works/
-// skills.json and own-skills.json); a copy the user edited, or one Agentic Works never wrote, is left alone; a skill
+// skills.json and own-skills-2.json, which begins from the older version's own-skills.json); a copy the user edited, or one Agentic Works never wrote, is left alone; a skill
 // dropped from the company file, or no longer shipped, is removed. The own skills' frontmatter parses as YAML.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { syncSkills, ownSkills, RECORD, OWN_RECORD } = require('../src/skills');
+const { syncSkills, ownSkills, RECORD, OWN_RECORD, OLD_OWN_RECORD } = require('../src/skills');
 
 const temps = [];
 process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -330,6 +330,70 @@ function ownSetup() {
   const kept = syncSkills([], { home: s.home, log: (l) => s.logs.push(l), off: ['teams'] });
   assert.deepStrictEqual([kept.kept, kept.removed], [['teams in ~/.claude/skills'], ['teams in ~/.agents/skills']]);
   assert.ok(s.logs.includes('Skills: teams in ~/.claude/skills is turned off in the Skills list but was edited; left as it is'));
+}
+
+// the own record begins from the older record: a copy the older version put there is replaced, and the older record is left
+{
+  const o = ownSetup();
+  const old = path.join(o.home, OLD_OWN_RECORD);
+  assert.strictEqual(OLD_OWN_RECORD, '.config/agentic-works/own-skills.json');
+  assert.strictEqual(OWN_RECORD, '.config/agentic-works/own-skills-2.json');
+  o.ownSync(o.own, { record: OLD_OWN_RECORD });   // what the older version did: its copies, under its record
+  fs.writeFileSync(path.join(o.src, 'SKILL.md'), '---\nname: agentic-works-items\n---\nv2\n');
+  const before = read(old);
+  assert.ok(!exists(o.ownRecord));
+  const r = o.ownSync(o.own, { beginFrom: OLD_OWN_RECORD });
+  assert.deepStrictEqual(r.updated, ['agentic-works-items in ~/.claude/skills', 'agentic-works-items in ~/.agents/skills']);
+  assert.deepStrictEqual(r.kept, []);
+  assert.strictEqual(read(path.join(o.dir('.claude/skills'), 'SKILL.md')), '---\nname: agentic-works-items\n---\nv2\n');
+  assert.strictEqual(read(old), before, 'the older record is left exactly as it was');
+  assert.ok(!exists(`${old}.lock`));
+  assert.deepStrictEqual(Object.keys(JSON.parse(read(o.ownRecord)).skills), ['agentic-works-items']);
+  assert.strictEqual(fs.statSync(o.ownRecord).mode & 0o777, 0o600);
+  // an edit of the copy is still an edit
+  fs.appendFileSync(path.join(o.dir('.claude/skills'), 'SKILL.md'), 'my note\n');
+  fs.writeFileSync(path.join(o.src, 'SKILL.md'), '---\nname: agentic-works-items\n---\nv3\n');
+  assert.deepStrictEqual(o.ownSync(o.own, { beginFrom: OLD_OWN_RECORD }).kept, ['agentic-works-items in ~/.claude/skills']);
+}
+
+// with no older record, the own record begins empty
+{
+  const o = ownSetup();
+  const r = o.ownSync([], { beginFrom: OLD_OWN_RECORD });
+  assert.deepStrictEqual([r.installed, r.updated, r.removed, r.kept], [[], [], [], []]);
+  assert.ok(!exists(o.ownRecord), 'nothing to carry and nothing to do: nothing written');
+  const i = o.ownSync(o.own, { beginFrom: OLD_OWN_RECORD });
+  assert.strictEqual(i.installed.length, 2);
+  assert.ok(!exists(path.join(o.home, OLD_OWN_RECORD)), 'the older record is not made');
+  // an older record that can't be read begins an empty one
+  const p = ownSetup();
+  fs.mkdirSync(path.dirname(path.join(p.home, OLD_OWN_RECORD)), { recursive: true });
+  fs.writeFileSync(path.join(p.home, OLD_OWN_RECORD), 'not json {');
+  assert.strictEqual(p.ownSync(p.own, { beginFrom: OLD_OWN_RECORD }).installed.length, 2);
+  assert.strictEqual(read(path.join(p.home, OLD_OWN_RECORD)), 'not json {');
+}
+
+// the items skill names the six current files at ~/.cache/agentic-works and an older version's six, and the two lists
+{
+  const text = read(path.join(__dirname, '..', 'skills', 'agentic-works-items', 'SKILL.md'));
+  for (const f of ['current.teams', 'current.email', 'current.jira', 'current.confluence', 'current-pr.md', 'current-commit.md']) {
+    assert.ok(text.includes(`\`~/.cache/agentic-works/${f}\``), `${f} at the top of ~/.cache/agentic-works`);
+  }
+  for (const f of ['~/.chirp/current.teams', '~/.cache/agentic-works/email/current.email', '~/.jay/current.jira', '~/.jay/current.confluence',
+    '~/.cache/agentic-works/repo-pages/current-pr.md', '~/.cache/agentic-works/repo-pages/current-commit.md']) {
+    assert.ok(text.includes(`\`${f}\``), `the older version's ${f}`);
+  }
+  assert.ok(text.includes('An older Agentic Works may still run beside this one'));
+  assert.ok(text.includes('read both and take the one with the later `# Brought to the front:` line'));
+  // the lists of what needs him (note 129) at the top too, and only there: those an unreleased build wrote at the old
+  // places stay as last written, so no agent is sent to them; with no list, it reads the conversation (note 131)
+  for (const f of ['needs-you.teams', 'needs-you.email']) {
+    assert.ok(text.includes(`| \`~/.cache/agentic-works/${f}\` |`), `${f} at the top of ~/.cache/agentic-works`);
+  }
+  for (const f of ['.chirp/needs-you.teams', 'agentic-works/email/needs-you.email']) {
+    assert.ok(!text.includes(f), `no list at the old place ${f}`);
+  }
+  assert.ok(text.includes('With no list (the TL;DRs or the copies off, or the part not signed in), find and read the'));
 }
 
 console.log('skills.test.js passed');

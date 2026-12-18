@@ -327,25 +327,27 @@ The code as it was before this build:
   `\x7f`, as the label is checked *(builder's call)*.
 - **Two repo tabs on pages,** in two groups: the one last in front counts, as among the other tabs a chat is told of
   *(builder's call)*.
-- The files are kept under `~/.cache/agentic-works/repo-pages/`, readable by the user alone, one per page, written
-  again each time the page is read *(builder's calls)*.
-- **Two copies beside them, for the agents' skill** *(note 113)*: `current-pr.md` and `current-commit.md` in the same
-  folder, the page file of the PR or the commit in front, with a last `#` line `# Brought to the front: <UTC time>`
-  after the title, so an agent can tell the newest of the five "current" copies. A page is brought to the front when
-  its tab is made active (even when its page was already on screen in another editor group), when the page in front
-  of the tab changes, when the window gets its focus back with that tab the active editor, and when a page the user
-  picked arrives in the tab in front, though it is the page already shown. It is copied then only when the window has
-  the focus, the tab was made active, or the user picked that page: the tab's own PR or commit link, or a command that
-  opens the tab on a PR. VS Code makes a tab active only for the user's own move, so a tab made active is copied
-  whatever focus the window reports, and one made active before its page is there picks that page; a tab restored or
-  created active isn't made active *(my call, from the final review: a tab made active in a window reporting no focus
-  wasn't copied)*. A pick is tied to the page it asked for, and is dropped when the tab moves to another page; the
-  copy that the picked page's arrival makes spends it, and a copy that cannot be written leaves it *(my call)*. A page
-  back after a read or a page file's write that failed, with the tab still on the same page, is not brought to the
-  front: its copy keeps its time *(my call)*. A page read again keeps the copy's time, when the copy holds the same
-  page: the first line's `# PR #12 in owner/repo:` (or `# Commit abc1234 in owner/repo:`) matches, so a retitled PR is
-  still the same page *(my call)*. Another page's copy, perhaps made by another window, is left as it is. A copy that
-  cannot be read from the page file is not made, and the old one stays *(my call)*.
+- The files are kept under `~/.cache/agentic-works/copies/repos/` (an older version keeps them in
+  `~/.cache/agentic-works/repo-pages/`), readable by the user alone, one per page, written again each time the page is
+  read *(builder's calls)*.
+- **Two copies beside them, for the agents' skill** *(note 113)*: `current-pr.md` and `current-commit.md` at the top
+  of `~/.cache/agentic-works/` (an older version's are in its `repo-pages/`), the page file of the PR or the commit in
+  front, with a last `#` line `# Brought to the front: <UTC time>` after the title, so an agent can tell the newest
+  of the five "current" copies. A page is brought to the front when its tab is made active (even when its page was
+  already on screen in another editor group), when the page in front of the tab changes, when the window gets its focus
+  back with that tab the active editor, and when a page the user picked arrives in the tab in front, though it is the
+  page already shown. It is copied then only when the window has the focus, the tab was made active, or the user picked
+  that page: the tab's own PR or commit link, or a command that opens the tab on a PR. VS Code makes a tab active only
+  for the user's own move, so a tab made active is copied whatever focus the window reports, and one made active before
+  its page is there picks that page; a tab restored or created active isn't made active *(my call, from the final
+  review: a tab made active in a window reporting no focus wasn't copied)*. A pick is tied to the page it asked for,
+  and is dropped when the tab moves to another page; the copy that the picked page's arrival makes spends it, and a
+  copy that cannot be written leaves it *(my call)*. A page back after a read or a page file's write that failed, with
+  the tab still on the same page, is not brought to the front: its copy keeps its time *(my call)*. A page read again
+  keeps the copy's time, when the copy holds the same page: the first line's `# PR #12 in owner/repo:` (or
+  `# Commit abc1234 in owner/repo:`) matches, so a retitled PR is still the same page *(my call)*. Another page's copy,
+  perhaps made by another window, is left as it is. A copy that cannot be read from the page file is not made, and the
+  old one stays *(my call)*.
 - **Closing a tab keeps the copies; switching the part off removes both,** and none is written after that, however the
   other tabs are closed or brought in front *(my call)*.
 
@@ -439,7 +441,7 @@ Opening a commit and asking about it:
   |                    |-- its PRs ---------------------->|                                 |
   |                    |<-- #47 --------------------------|                                 |
   |<-- its page -------|                                  |                                 |
-  |                    | [writes its file, ~/.cache/agentic-works/repo-pages/…]             |
+  |                    | [writes its file, ~/.cache/agentic-works/copies/repos/…]           |
   |                    |-- the page in front changed -------------------------------------->|
   |                    |<-- which file? ----------------------------------------------------|
   |                    |-- the commit's file, (commit) ------------------------------------>|
@@ -485,7 +487,7 @@ Every decision here that is not Sean's, for him to check:
     the Repos part tells the Agents part each time the page in front changes; leaving a page drops its file at once;
     an answer for a page already left is dropped; a message with no page to name is told what it would be with any
     other tab in front; the label, `(commit)` or `(PR)`, comes with the answer; a PR's file is written from the page
-    the tab drew; the files are kept under `~/.cache/agentic-works/repo-pages/`, readable by the user alone, written
+    the tab drew; the files are kept under `~/.cache/agentic-works/copies/repos/`, readable by the user alone, written
     again with each reading.
 13. After a reload the tab comes back on the same list or page, on the branch the file keeps.
 14. Commits, a commit's page and the repo's branches are read by the Repos part, so Commits work with the PRs part
@@ -562,7 +564,7 @@ Made while planning the build, for the same check:
 23. **What the page keeps for after a reload:** the repo, plus at most one of these: a PR's number, `view:
     'commits'`, or a commit's hash (7 to 40 of 0-9 and a-f). Anything else closes the tab, as a bad number does now.
 24. **The pages' files:**
-    - **Where:** `~/.cache/agentic-works/repo-pages/<owner>/<name>/commit-<first 12 of the hash>.md`, and
+    - **Where:** `~/.cache/agentic-works/copies/repos/<owner>/<name>/commit-<first 12 of the hash>.md`, and
       `…/pr-<number>.md` for a PR. The owner and the name are in lower case.
     - **Who can read them:** the folders are 0700 and the files 0600.
     - **How they are written:** each goes to a temporary file, which is then renamed over the old one. A name that
@@ -584,7 +586,7 @@ Made during the build, for the same check:
     the same rule each time, each copy's comment naming the other. The parts share no code. The cost is two copies
     to keep in step.
 27. **The Repos part's files go under the `home` its activation is given,** which is the user's home by default:
-    `.config/agentic-works/repo-branches.json` and `.cache/agentic-works/repo-pages`. Its tests pass a home of their
+    `.config/agentic-works/repo-branches.json` and `.cache/agentic-works`. Its tests pass a home of their
     own and so never touch the real one.
 28. **A pick draws "reading…" at once,** with the new branch in the chooser, before it reads. Otherwise the old
     branch's list would stand under the new branch's name, which is this note's failure "a tab that names one branch

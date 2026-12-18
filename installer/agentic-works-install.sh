@@ -653,6 +653,11 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
   fi
 }
 
+kept_folder() {  # $1 = a slug: true when it names a folder Agentic Works keeps in ~/.local/share/agentic-works (note 131)
+  case $1 in jira | codeindex | voice | secret-check | secret-windows | copies-open) return 0 ;; esac
+  return 1
+}
+
 # ---- --profile: a VS Code profile of its own -------------------------------------------------------------------
 
 profile_name_ok() {  # $1 = a profile name: letters, digits, spaces, dots, dashes and underscores; 1-40, not starting with a space
@@ -2117,6 +2122,10 @@ parse_args() {
       --name)
         [ $# -ge 2 ] && profile_name_ok "$2" && [ -n "$(slug_of "$2")" ] || {  # a letter or digit: its folders' name
           printf "agentic-works-install: --name needs a name: letters, digits, spaces, dots, dashes, underscores; up to 40; a letter or digit in it\n" >&2
+          exit 2
+        }
+        kept_folder "$(slug_of "$2")" && {
+          printf 'agentic-works-install: --name %s would share a folder Agentic Works keeps in ~/.local/share/agentic-works; choose another name\n' "$2" >&2
           exit 2
         }
         NAME=$2

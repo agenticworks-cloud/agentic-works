@@ -7,6 +7,7 @@ const vscode = require('vscode');
 const os = require('os');
 const path = require('path');
 const { VoiceEngine } = require('./voice');
+const { oldModels } = require('./oldInstalls');
 
 const TICK_MS = 120;
 const AUDIO_API = 2;             // what this perch was written against; 1 still records, but cannot transcribe there
@@ -59,7 +60,7 @@ class VoiceHost {
     const key = JSON.stringify(o);
     if (!this.engine || this.engineKey !== key) {
       if (this.engine) this.engine.stop();
-      this.engine = new VoiceEngine(Object.assign({ server: path.join(this.root, 'voice', 'server.py'), requirements: path.join(this.root, 'voice', 'requirements.txt') }, o));
+      this.engine = new VoiceEngine(Object.assign({ server: path.join(this.root, 'voice', 'server.py'), requirements: path.join(this.root, 'voice', 'requirements.txt'), oldModels: oldModels('voice') }, o));
       this.engineKey = key;
     }
     return this.engine;
@@ -157,7 +158,9 @@ class VoiceHost {
     const e = this.getEngine();
     if (e.isInstalled()) return true;
     const where = vscode.env.remoteName ? `${os.hostname()}, the remote machine` : 'this machine';
-    if (ask) {
+    // an install already runs here (the one without asking, after the move to the new folder, or an earlier ask): wait
+    // for it, under the same progress, rather than ask again; install() hands back the run in progress
+    if (ask && !e.installing) {
       const pick = await vscode.window.showInformationMessage(`Set up voice input on ${where}?`, { modal: true, detail: `This installs Whisper into a private Python environment and fetches ${e.model === 'auto' ? 'a model sized for the machine (large-v3-turbo with a GPU, small without)' : `the ${e.model} model`}, up to 4 GB in all, under ${e.home}. Nothing is installed system-wide, and nothing you say leaves ${vscode.env.remoteName ? 'your machines' : 'this machine'}.` }, 'Set Up');
       if (pick !== 'Set Up') return false;
     }

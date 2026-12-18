@@ -170,11 +170,15 @@ icon in place of its spinner, or, in the sidebar, which has no editor tab
 to keep in step with, the drawing itself: the company's for a tab showing
 its mark, the knot's for one showing Codex's. Between turns, while only
 those tasks run, the line says what runs in the background, in grey, with a
-slower spinner of its own. While Claude Code compacts a Claude tab's
-conversation, by /compact or by itself, the line says Compacting… in place
-of what the turn does; between turns, where Claude Code compacts a tab left
-idle, it says so in that grey. A failed compaction is said in the
-transcript with Claude Code's reason. A tab waiting on a permission prompt or a
+slower spinner of its own. Where the line names them (the task, "2 tasks",
+or in a turn "1 in the background"), a click opens their list under it,
+each with how long it has run and a Stop of its own: that task stops, and
+the turn and the other tasks go on. Stop itself is as it was. While Claude
+Code compacts a Claude tab's conversation, by /compact or by itself, the
+line says Compacting… in place of what the turn does; between turns, where
+Claude Code compacts a tab left idle, it says so in that grey. A failed
+compaction is said in the transcript with Claude Code's reason. A tab
+waiting on a permission prompt or a
 question while hidden starts with `●`. A prompt Claude Code takes back, its
 turn stopped while the prompt was open, no longer counts as waiting.
 Closing the editor tab closes the session.
@@ -410,7 +414,7 @@ without its output; no thinking. Tool output is three quarters to nine
 tenths of a working session, so this is about a tenth of its tokens. A
 task-sized conversation goes whole; a long one sends its latest turns,
 and Claude's latest compaction summary, inline, up to about 40K tokens,
-and writes the whole of it to a file under `~/.cache/perch/handoff/`,
+and writes the whole of it to a file under `~/.cache/agentic-works/handoff/`,
 readable by you alone, which the message names. A divider in the
 transcript, with the new vendor's mark, says how much goes and from
 where to where, by profile (`sent from Claude on claude (personal) to
@@ -790,12 +794,16 @@ dotfiles repository's), and so does Claude Code's folder where the tab's `CLAUDE
 The folders in `/tmp` are covered too, for reading and editing only, while `agents.permissions.tmp` is on, as it is
 by default: files directly in `/tmp` still ask, and so do commands in a tab working there
 ([note 108](../../docs/notes/108-permissions.md#tmp)).
-Of home's own, only Agentic Works' copies are read without asking: the chats and channels the Teams part writes
-(`~/.chirp`), the tickets and pages the Jira part writes (`~/.jay`), the Repos part's PR and commit pages
-(`~/.cache/agentic-works/repo-pages`), and the email threads the Email part writes (`~/.cache/agentic-works/email`).
-They follow "Read from Jira, Confluence, Teams, …" of the workspace the tab works in, wherever in it, and a tab in no
-workspace reads them without asking. Only reading, only those files by name, and never through a link ([note
-108](../../docs/notes/108-permissions.md#copies)).
+Of home's own, only Agentic Works' copies are read without asking: the chats and channels, the tickets and pages, the
+PR and commit pages, and the email threads its parts write under `~/.cache/agentic-works/copies`, and each part's
+current item at the top of `~/.cache/agentic-works` (`current.teams`, `current.jira`, `current.confluence`,
+`current.email`, `current-pr.md`, `current-commit.md`), and the lists of what needs you beside them (`needs-you.teams`,
+`needs-you.email`). An older version's places (`~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages` and
+`~/.cache/agentic-works/email`) count too, while they are there, until a later release drops them. They follow
+"Read from Jira, Confluence, Teams, …" of the workspace the tab works in, wherever in it, and a tab in no workspace
+reads them without asking. Only reading, only those files by name, and never through a link
+([note 108](../../docs/notes/108-permissions.md#copies)). Where these and the agents part's other folders are, and
+what becomes of an older version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
 
 Codex: the SDK runs `codex exec`, which is non-interactive. Approvals
 resolve by policy (`agents.codex.approvalPolicy`) and the sandbox
@@ -931,6 +939,23 @@ first turn read an item's copy (a Teams chat's, a ticket's, a page's, a PR's or 
 that turn ends, and becomes its chat if the item has none (`itemFromReads`; the parts' `itemChatOfFile` commands say
 what a file is; note 111, *A tab that read an item*).
 
+**A TL;DR made ahead.** For each chat, channel and email thread in Teams' and Email's Needs you, a small model writes
+one or two short lines ahead of time, what waits on you first
+([note 129](../../docs/notes/129-needs-you-ready-ahead.md)). Those parts ask the hidden command
+`perch.itemLinesReady` whether a run could go now (the switch, the program and the Claude sign-in; it changes nothing),
+then call `perch.makeItemLines` with the newest messages, their secrets hidden.
+A run goes as a topic is named: on Haiku, or the profile's own model where it has no Haiku; one turn, no tools, no MCP
+servers, hooks off and no session kept; on the Claude profile last used, in `~/.cache/agentic-works/tldr`, and stopped
+after 60 seconds. Unlike a topic's, its prompt goes on stdin, not as an argument, so another user of the machine can't
+read the messages in the process list. The conversation's name and its messages sit in a fenced block, as data, each
+name and sender on one line. Of its answer, two lines of at most 200 characters are kept, hidden again. Each run is a
+line in the Agents output: how many lines came from how many messages, or why none, never their text. Ask, given the
+lines, draws them at the end of the chat it shows, in a Claude tab not in a turn: your message "TL;DR", tagged with
+what was read ("12 messages read, to 14:01"), and the lines as its answer; a new chat's box is then empty, but for a
+message's line. Nothing is sent: they go with your next message, in a `<tldr_ahead>` block after the sentence naming
+the item, and a chat read back later draws that block as the TL;DR it was. `agents.needsYouTldr.enabled` (on by
+default) turns it off: nothing is read or run, and Ask is as above.
+
 **Earlier messages.** The arrow keys walk the tab's earlier messages,
 as a shell does: Up from the first line of the box goes back, Down from
 the last line comes forward, and past the newest the draft you were
@@ -994,8 +1019,8 @@ something (a Teams message, a Jira comment, an email), it asks you when
 the tool's input looks like it holds a secret, or when the agent has
 read someone else's text earlier in the session: an MCP tool's answer
 (a ticket, a page, a chat, an email), a web page or search, or Agentic
-Works' copies of them under `~/.chirp`, `~/.jay` and
-`~/.cache/agentic-works`. Text like that can tell the agent what to do,
+Works' copies of them under `~/.cache/agentic-works` (an older
+version's `~/.chirp` and `~/.jay` too). Text like that can tell the agent what to do,
 so the card says where it came from and to allow the send only if you
 asked for it. The switches never answer this card, and an allow rule in
 Claude Code's settings doesn't skip it. Codex tabs don't ask. A run with
@@ -1021,7 +1046,7 @@ value to that command, and anything else stops the command. While the
 check is on, a value a copy hid is looked for, as it is, in later tool
 output, and an output that holds one is withheld; a short or plain
 value is not looked for. Each window serves its values on a socket in
-`~/.local/share/perch/secret-windows/` that only you can open. A window
+`~/.local/share/agentic-works/secret-windows/` that only you can open. A window
 holds at most 10,000 values, of 1 MiB in all, the oldest going first,
 and none over 4,096 characters: a longer one is hidden all the same,
 with no handle. On Windows a copy shows `[secret hidden: <rule>]`, with
@@ -1179,7 +1204,7 @@ note: a search pack.
 - **Keywords at once, meaning once installed.** Keyword search (BM25)
   needs only the machine's `python3`, 3.8 or newer with SQLite FTS5.
   Search by meaning needs an embedding model, MiniLM, in a private
-  environment of about 300 MB under `~/.local/share/perch/codeindex`:
+  environment of about 300 MB under `~/.local/share/agentic-works/codeindex`:
   Perch offers it once, as the first tab starts, and `Agents: Install
   Codebase Search by Meaning` installs it later. The search service moves
   onto it at once: the window that installed it starts it again, and no
@@ -1396,7 +1421,7 @@ start, click again to finish, Escape to discard.
 
 Speech-to-text is Whisper, running locally. Nothing you say leaves your
 machines. The first use asks to set it up: about 4 GB, into a private
-environment under `~/.local/share/perch/voice`. It needs a `python3`;
+environment under `~/.local/share/agentic-works/voice`. It needs a `python3`;
 one without `venv`/`pip` support (Debian and Ubuntu before
 `python3-venv` is installed) is fine, pip is fetched from
 `bootstrap.pypa.io` into the private environment.

@@ -42,6 +42,29 @@ function createSavedTabs(o) {
       save();
     },
     retitled(id, title) { const e = find(id); if (e && e.title !== title) { e.title = title; save(); } },
+    /** The tab's page has typed, unsent text (or no longer has): kept, so a tab brought back with no page is known to. */
+    dirtied(id, on) { const e = find(id); if (e && !!e.dirty !== !!on) { e.dirty = !!on; save(); } },
+    /**
+     * One conversation tab at a time (note 101, "A chat tab"; as Email's, note 117): the tabs of this type VS Code
+     * brought back after a reload but hasn't shown, which have no page to close, are closed in the editor, all but the
+     * tab in front in `column` (the one just opened). None is when an entry with no page may hold unsent text: which
+     * waiting tab is which can't be told, as all are labelled alike. The caller closes its own pages first, and calls
+     * this only when none of them is left but the one kept.
+     */
+    closeWaiting(isOpen, column) {
+      if (entries.some((e) => e.dirty && !isOpen(e.id))) return;
+      // the entries with no page go too: their tabs close here, and none is opened again after the wait
+      const left = entries.filter((e) => isOpen(e.id));
+      if (left.length !== entries.length) { entries = left; save(); }
+      if (!(o.tabGroups && o.tabGroups.close)) return;
+      for (const g of o.tabGroups.all || []) {
+        const front = column === undefined ? g === o.tabGroups.activeTabGroup : g.viewColumn === column;
+        for (const t of g.tabs || []) {
+          if (!ours(t) || (front && t.isActive)) continue;
+          Promise.resolve().then(() => o.tabGroups.close(t)).catch(() => { /* already closed */ });
+        }
+      }
+    },
     /** The user closed the tab (not the window, nor a switch-off): it is forgotten. */
     closed(id) {
       if (closing || !find(id)) return;

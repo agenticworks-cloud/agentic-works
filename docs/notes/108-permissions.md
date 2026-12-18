@@ -171,8 +171,9 @@ Allow without reading.
   folder holding one, also left out `~/.claude` linked into a dotfiles repository whose `plugins/marketplaces` was
   listed, and the rest of it was covered)*.
 
-  Reading Agentic Works' own copies among them (`~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages`,
-  `~/.cache/agentic-works/email`) is the one way in: [Agentic Works' copies](#copies).
+  Reading Agentic Works' own copies among them (`~/.cache/agentic-works`, an older version's `~/.chirp`, `~/.jay`,
+  `~/.cache/agentic-works/repo-pages` and `~/.cache/agentic-works/email` too) is the one way in: [Agentic Works'
+  copies](#copies).
 - **Dot folders inside a covered folder are covered** as any other: a repository's `.git`, `.github`, `.vscode`,
   `.claude`. A file tool writes there, as anywhere in the folder, when "Edit and create files" is on *(Sean:
   "we have our own permission configuration screen")*. What is written there can run later with no card: a hook in
@@ -271,14 +272,16 @@ wrote there asked, one card at a time ([Asked](#asked)).
 ## Agentic Works' copies
 
 Agentic Works' parts write, under home, what a tab is to read: the Teams part each chat and channel opened, and the
-one in front (`~/.chirp`); the Jira part each ticket and Confluence page, and the ones in front (`~/.jay`); the Repos
-part each PR's and commit's page, and the one in front (`~/.cache/agentic-works/repo-pages`, note
-[109](109-repo-branch-and-commits.md#chat)); the Email part each email thread opened, and the one in front
-(`~/.cache/agentic-works/email`, note [117](117-email.md#what-agents-read)). A chat opened by an item's **Ask** link
-(note [111](111-open-chat.md)) reads its copy first. A copy hides what the secret check's rules find, and is deleted
-when the last tab showing its item closes, in any window; the one in front stays until another of its kind comes to
-the front (note [123](123-secrets-in-copies.md)). They are in home's own dot folders, which no workspace covers, so
-every read asked ([Asked](#asked)).
+one in front (`~/.cache/agentic-works/copies/teams`, and `current.teams` at the top of `~/.cache/agentic-works`); the
+Jira part each ticket and Confluence page, and the ones in front (`copies/jira`, `current.jira`, `current.confluence`);
+the Repos part each PR's and commit's page, and the one in front (`copies/repos`, `current-pr.md`, `current-commit.md`,
+note [109](109-repo-branch-and-commits.md#chat)); the Email part each email thread opened, and the one in front
+(`copies/email`, `current.email`, note [117](117-email.md#what-agents-read)). An older version keeps them in `~/.chirp`,
+`~/.jay`, `~/.cache/agentic-works/repo-pages` and `~/.cache/agentic-works/email`, and those count too while it may run.
+A chat opened by an item's **Ask** link (note [111](111-open-chat.md)) reads its copy first. A copy hides what the
+secret check's rules find, and is deleted when the last tab showing its item closes, in any window; the one in front
+stays until another of its kind comes to the front (note [123](123-secrets-in-copies.md)). They are in home's own dot
+folders, which no workspace covers, so every read asked ([Asked](#asked)).
 
 - **Reading them is reading from Jira, Confluence, Teams, …** *(builder's call; Sean agreed)*: that switch of the
   workspace holding the tab's working folder decides. Off, the tab asks.
@@ -293,19 +296,24 @@ every read asked ([Asked](#asked)).
 - **Only reading** *(builder's call; Sean agreed)*: `Read` of one; `Grep` of one, since a search of their folder
   would read what else is there; `Glob` and `LS` naming only their folders, or folders inside them, since a listing
   shows names. A `Glob` pattern with no wildcard searches the folder holding what it names, as Claude Code splits it:
-  `~/.jay/` is a search of home for `.jay`, and asks (call 64). Editing, deleting and shell commands go as for the
-  rest of home's own: the card. So does reading their folders' other files (`~/.jay/cache`, a token) *(builder's
-  calls)*.
+  `~/.cache/agentic-works/` is a search of `~/.cache` for `agentic-works`, and asks (call 64). Editing, deleting and
+  shell commands go as for the rest of home's own: the card. So does reading their folders' other files
+  (`~/.cache/agentic-works/copies/jira/cache`, a token) *(builder's calls)*.
 - **Which files**, by name, each in its own folder *(builder's call)*:
-  - `~/.chirp/current.teams`; `~/.chirp/chats/*.teams` and `~/.chirp/channels/*.teams`;
-  - `~/.jay/current.jira` and `~/.jay/current.confluence`; `~/.jay/issues/*.jira` and `~/.jay/pages/*.confluence`;
-  - `~/.cache/agentic-works/repo-pages/current-pr.md` and `current-commit.md`; `<owner>/<repo>/pr-<number>.md` and
-    `<owner>/<repo>/commit-<sha>.md` there;
-  - `~/.cache/agentic-works/email/current.email`; `threads/*.email` there (note [117](117-email.md#what-agents-read)).
+  - at the top of `~/.cache/agentic-works`: `current.teams`, `current.jira`, `current.confluence`, `current.email`,
+    `current-pr.md` and `current-commit.md`, and the lists of what needs him, `needs-you.teams` and `needs-you.email`
+    (note [129](129-needs-you-ready-ahead.md)) *(a ruling in the build of note [131](131-folders-under-one-name.md))*;
+  - in `copies/` there: `teams/chats/*.teams` and `teams/channels/*.teams`; `jira/issues/*.jira` and
+    `jira/pages/*.confluence`; `email/threads/*.email` (note [117](117-email.md#what-agents-read)); and
+    `repos/<owner>/<repo>/pr-<number>.md` and `commit-<sha>.md`;
+  - an older version's, while it may run: `~/.chirp/current.teams`, `chats/*.teams` and `channels/*.teams` there;
+    `~/.jay/current.jira`, `current.confluence`, `issues/*.jira` and `pages/*.confluence`;
+    `~/.cache/agentic-works/repo-pages/current-pr.md`, `current-commit.md` and `<owner>/<repo>/pr-<number>.md` and
+    `commit-<sha>.md`; `~/.cache/agentic-works/email/current.email` and `threads/*.email`.
 
-  The folders listed are `~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages` and `~/.cache/agentic-works/email`,
-  and those inside them. The names are fixed in the Agents part, as the parts fix where they write; a new kind of copy
-  is added there.
+  The folders listed are `~/.cache/agentic-works`, its `copies/` folders for the parts, and an older version's
+  `~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages` and `~/.cache/agentic-works/email`, and those inside them.
+  The names are fixed in the Agents part, as the parts fix where they write; a new kind of copy is added there.
 - **Judged where it lands** *(builder's call; Sean agreed: no reading through links)*: the path is made real, as
   every path here, and must land on one of these, a file, under home made real. A link put among them, or one of
   their folders made a link, reads nothing else. A file with another name too (a hard link) asks, wherever the other
@@ -314,7 +322,7 @@ every read asked ([Asked](#asked)).
   folders *(builder's call)*.
 - **Plan, and an ask Claude Code routes to a person**, keep the card, as for every switch.
 - **A yes** is the line every switch writes, naming the workspace, or the copy for a tab no workspace holds:
-  `Read ~/.chirp/chats/[a chat].teams — allowed (Agentic Works' copy)`.
+  `Read ~/.cache/agentic-works/copies/teams/chats/[a chat].teams — allowed (Agentic Works' copy)`.
 - **Codex** reads anywhere already ([The switches](#switches)). **Nothing is written to Claude Code's settings**:
   a `claude` in a terminal asks as before.
 
@@ -529,8 +537,9 @@ sets the web or MCP tools per folder.
   made earlier. Still a convenience, as the page says. The folder is also unknown, and so judged this way, for a
   `cd` after `||` (it may be skipped), a line break after `||`, `&&` or `|` (a continuation), subshells, `$(…)`,
   backticks, `eval`, `bash -c`, `env -C`, `xargs` and here-docs *(builder's call)*.
-- **Agentic Works' copies** (`~/.chirp`, `~/.jay`, repo pages) are read by the central "Read from Jira, Confluence,
-  Teams, …", in every tab; no workspace decides it any more *(follows from the split; my call)*.
+- **Agentic Works' copies** (`~/.cache/agentic-works`, and an older version's `~/.chirp`, `~/.jay`, repo pages) are
+  read by the central "Read from Jira, Confluence, Teams, …", in every tab; no workspace decides it any more
+  *(follows from the split; my call)*.
 - **/tmp's folders** are unchanged: reading and editing there, by `agents.permissions.tmp`.
 
 ### Where they are set
@@ -1169,8 +1178,9 @@ background; a question never waits for it.
      |                     |-- the card, as today ------------------------------------>|
  [the Repos part has never answered, or is off] no workspace is covered: ask
  [the path is in a folder in /tmp that no workspace holds] /tmp decides: reading and editing; every other row asks
- [Read, Grep, Glob or LS of Agentic Works' copies only (~/.chirp/chats/….teams), where they land] Read from Jira,
-  Confluence, Teams, … of the workspace holding the tab's folder decides, home's own counting; none holds it: yes
+ [Read, Grep, Glob or LS of Agentic Works' copies only (~/.cache/agentic-works/copies/teams/chats/….teams), where
+  they land] Read from Jira, Confluence, Teams, … of the workspace holding the tab's folder decides, home's own
+  counting; none holds it: yes
  [Bash] sorted by its words; every kind it is needs its switch on, decided by the tab's working folder
  [Claude Code says it is in Plan, or routes the ask to a person] the switches are not asked: the card
  [Claude Code's safety check on the file Write, Edit, MultiEdit or NotebookEdit writes (.git/hooks/pre-commit),
@@ -1493,15 +1503,15 @@ Every *(builder's call)* above, gathered, for Sean to check:
 60. Only reading (Sean agreed): `Read` of one, `Grep` of one, `Glob` and `LS` naming only their folders or folders
     inside them (a `Glob` pattern's fixed part too); a search of a folder there, a write, a delete, a shell command
     and their folders' other files keep the card.
-61. Which copies: fixed names in fixed folders under home (`~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages`),
-    kept in the Agents part; a new kind of copy is added there.
+61. Which copies: fixed names in fixed folders under home (`~/.cache/agentic-works`, with an older version's `~/.chirp`,
+    `~/.jay` and `~/.cache/agentic-works/repo-pages`), kept in the Agents part; a new kind of copy is added there.
 62. Judged where it lands (Sean agreed: no reading through links): made real, it must be one of them, a file, under
     home made real; a file with another name too (a hard link), and a folder named as a copy, ask; the path a call is
     held up on must be one of them, or one of their folders.
 63. The note for a yes names the workspace, or "Agentic Works' copy" for a tab no workspace holds.
 64. A `Glob` pattern from `/` or `~/` with no wildcard is judged by the folder holding what it names, trailing slashes
-    dropped, as Claude Code splits it (its dirname and basename, read in 2.1.332): `~/.jay/` searches home for
-    `.jay`, and asks; `/git/widgets/` searches `/git`, and asks as a search of a workspace. Until 2026-12-03 a trailing
-    `/` made it the folder named, everywhere (after review).
+    dropped, as Claude Code splits it (its dirname and basename, read in 2.1.332): `~/.cache/agentic-works/` searches
+    `~/.cache` for `agentic-works`, and asks; `/git/widgets/` searches `/git`, and asks as a search of a
+    workspace. Until 2026-12-03 a trailing `/` made it the folder named, everywhere (after review).
 65. A card shows the reason of a hook's ask and of a safety check only; a reason the switches may answer (`mode`,
     `workingDir`, `other`, …) is not shown ([A safety check's card](#safety)).

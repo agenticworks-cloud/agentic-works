@@ -43,7 +43,8 @@ jay works with Jira Cloud only. There are three ways to sign in:
 - jay reads a token file, re-reading it when it changes. It never runs
   it and never writes it.
 - **Jira: Sign Out** deletes the API token from secret storage and the
-  files under `~/.jay`, in every window. It never touches a token file.
+  files it keeps (the copies, the current files and `seen.json`), in every
+  window. It never touches a token file.
 - The sidebar's account line says which sign-in is in use, for example
   "Signed in as alex@example.com (API token)".
 
@@ -98,14 +99,14 @@ and the space's page tree. Clicking a page opens it as a tab, where you
 can read it, edit it and comment, for example on
 `https://example.atlassian.net/wiki/spaces/ENG/pages/12345`.
 
-The page in front is written to `~/.jay/current.confluence`, with a
+The page in front is written to `~/.cache/agentic-works/current.confluence`, with a
 `# Brought to the front:` line saying when; switching jay off in Agentic
 Works deletes it. Agentic Works installs a skill that tells its agents to
 read it; for Cursor's own agent, add a line like this to its rules (or,
 for Claude Code without Agentic Works, to your CLAUDE.md):
 
 ```
-- Confluence: when I say "this page" without a link, read ~/.jay/current.confluence (written by jay); change Confluence only when I say so.
+- Confluence: when I say "this page" without a link, read ~/.cache/agentic-works/current.confluence (written by jay); change Confluence only when I say so.
 ```
 
 Set `jira.confluence.enabled` to `false` to hide the switch and stop
@@ -169,7 +170,7 @@ results" and on "Open KEY".
   the window). Clicks then go to jay's tab until you restart, or run
   **Jira: Use the Atlassian View Again** after signing in again there.
 - **The agent still knows the ticket.** On each click jay fetches the
-  ticket and writes `~/.jay/issues/<KEY>.jira` and `current.jira`, as
+  ticket and writes `~/.cache/agentic-works/copies/jira/issues/<KEY>.jira` and `current.jira`, as
   for its own tab. While the Atlassian page of a ticket jay opened is the
   active tab, it is the ticket in front; closing that page removes its
   file.
@@ -262,8 +263,9 @@ rows do, and they see the whole site.
 
 ## The agent hook
 
-Each open ticket is written as text to `~/.jay/issues/<KEY>.jira`,
-and `~/.jay/current.jira` is the one most recently in front, with a
+Each open ticket is written as text to
+`~/.cache/agentic-works/copies/jira/issues/<KEY>.jira`, and
+`~/.cache/agentic-works/current.jira` is the one most recently in front, with a
 `# Brought to the front:` line saying when; switching jay off in Agentic
 Works deletes it. What the secret check's rules find in a ticket or a
 Confluence page (a key, a token, a password) is hidden in its file and in
@@ -276,7 +278,7 @@ without Agentic Works, to `~/.claude/CLAUDE.md`). jay never writes those
 files:
 
 ```
-- Jira: when I say "this ticket", "this issue" or "the epic" without a key, read ~/.jay/current.jira (written by jay); change Jira only when I say so, with the Jira MCP server and the keys in it.
+- Jira: when I say "this ticket", "this issue" or "the epic" without a key, read ~/.cache/agentic-works/current.jira (written by jay); change Jira only when I say so, with the Jira MCP server and the keys in it.
 ```
 
 - **Claude Code** (panel or CLI, in VS Code or Cursor) reads it from
@@ -297,20 +299,26 @@ files:
 
 ## What jay writes to disk
 
-Everything is under `~/.jay`, with directories mode 700 and files mode
-600:
+The copies are under `~/.cache/agentic-works/copies/jira`, the current
+files at the top of `~/.cache/agentic-works` (a folder Agentic Works'
+other parts share; jay deletes only its own files there), and the state
+under `~/.local/share/agentic-works/jira`, with directories mode 700 and
+files mode 600 ([note 131](../../docs/notes/131-folders-under-one-name.md) says where and why):
 
-- `cache/`: the cached trees. Each file belongs to the account that
+- `copies/jira/cache/`: the cached trees. Each file belongs to the account that
   wrote it and is never shown to another.
-- `issues/*.jira`: one file per open ticket tab (jay's, or an
+- `copies/jira/issues/*.jira`: one file per open ticket tab (jay's, or an
   Atlassian page jay opened), removed when the last tab showing it
   closes, in any window.
-- `current.jira`: the ticket most recently in front, with the time it was brought to the front.
-- `seen.json`: when you last looked at each ticket.
+- `copies/jira/pages/*.confluence`: the same for Confluence pages.
+- `current.jira` and `current.confluence`, in `~/.cache/agentic-works`: the
+  ticket or page most recently in front, with the time it was brought to the front.
+- `~/.local/share/agentic-works/jira/seen.json`: when you last looked at each ticket.
+- `~/.local/share/agentic-works/jira/refresh.lock`: held while a token file's refresh command runs.
 
-Set `jira.agentFiles` to `false` to stop writing `issues/` and
-`current.jira`; they are deleted when you do. **Jira: Sign Out** deletes
-all of these, and empties Needs you's folder,
+Set `jira.agentFiles` to `false` to stop writing the copies and the
+current files; they are deleted when you do. **Jira: Sign Out** deletes
+the copies, the cache, the current files and `seen.json`, and empties Needs you's folder,
 `~/.config/agentic-works/jira/needs/`. jay never writes a token file.
 
 ## Settings
@@ -326,7 +334,7 @@ all of these, and empties Needs you's folder,
 | `jira.placeholderAssignees` | `[]` | Display names or account ids that count as unclaimed, for example `["Team Queue"]` |
 | `jira.columns` | `["key", "summary", "assignee", "status"]` | Row columns, in order; also `type`, `priority`, `due`, `labels`, `estimate` |
 | `jira.ticketView` | `atlassian` | What a click opens: `atlassian`, the Atlassian extension's issue page (jay's tab if it isn't installed or fails), or `jay`, jay's own tab |
-| `jira.agentFiles` | `true` | Write each open ticket to `~/.jay` for an agent |
+| `jira.agentFiles` | `true` | Write each open ticket to `~/.cache/agentic-works/copies/jira` for an agent |
 | `jira.confluence.enabled` | `true` | Show the Jira \| Confluence switch and poll Confluence mentions |
 
 `jira.site`, `jira.signIn.tokenFile` and `jira.signIn.refreshCommand` are read only from your user settings (or the remote's settings in a remote window); a workspace's `.vscode/settings.json` can't change them.

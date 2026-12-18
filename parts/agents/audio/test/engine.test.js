@@ -35,7 +35,7 @@ FakeRecorder.getAvailableDevices = () => ['USB Microphone'];
 // a stand-in engine, recording what it is asked
 const box = { installed: false, made: [], installs: 0, starts: 0, stops: 0, requests: [], failInstall: null };
 class FakeEngine {
-  constructor(o) { this.o = o; this.home = '/home/me/.local/share/perch/voice'; this.model = o.model; box.made.push(o); }
+  constructor(o) { this.o = o; this.home = '/home/me/.local/share/agentic-works/voice'; this.model = o.model; box.made.push(o); }
   isInstalled() { return box.installed; }
   async install(onStep) { box.installs++; onStep('Creating a private Python environment', 5); if (box.failInstall) throw new Error(box.failInstall); onStep('Ready', 100); box.installed = true; return { ready: true, device: 'cuda', model: 'large-v3-turbo' }; }
   start() { box.starts++; return Promise.resolve({ device: 'cuda' }); }
@@ -54,7 +54,7 @@ class FakeEngine {
   const av = run('available');
   assert.deepStrictEqual([av.ok, av.api], [true, 2]);
   const st = run('engine', { model: 'auto', device: 'auto', idleMs: 600000 });
-  assert.deepStrictEqual([st.ok, st.installed, st.gpu, st.home, typeof st.host], [true, false, true, '/home/me/.local/share/perch/voice', 'string']);
+  assert.deepStrictEqual([st.ok, st.installed, st.gpu, st.home, typeof st.host], [true, false, true, '/home/me/.local/share/agentic-works/voice', 'string']);
   const Path = require('path');
   assert.deepStrictEqual(box.made, [{ model: 'auto', device: 'auto', python: undefined, idleMs: 600000, server: Path.join(__dirname, '..', 'voice', 'server.py'), requirements: Path.join(__dirname, '..', 'voice', 'requirements.txt') }], 'the engine is made with the settings Perch sent, and this extension\'s copy of the server');
   assert.strictEqual(run('engine', { model: 'auto', device: 'auto', idleMs: 600000 }).ok, true); assert.strictEqual(box.made.length, 1, 'the same settings reuse the engine');
@@ -82,7 +82,7 @@ class FakeEngine {
   const dir = fs.mkdtempSync(Path.join(os.tmpdir(), 'perch-rec-')); cfgBox.saveRecordings = dir;
   const s2 = await run('start'); await new Promise((r) => setTimeout(r, 60)); const t2 = await run('transcribe', s2.id, { engine: { model: 'small' } });
   const files = fs.readdirSync(dir).sort();
-  assert.deepStrictEqual([files.length, /^perch-\d{4}-\d{2}-\d{2}T.*-USB_Microphone\.wav$/.test(files[0]), files[1]], [2, true, 'transcripts.log'], 'named by time and device');
+  assert.deepStrictEqual([files.length, /^agentic-works-\d{4}-\d{2}-\d{2}T.*-USB_Microphone\.wav$/.test(files[0]), files[1]], [2, true, 'transcripts.log'], 'named by time and device');
   const wav = fs.readFileSync(Path.join(dir, files[0]));
   assert.deepStrictEqual([wav.slice(0, 4).toString(), wav.slice(8, 12).toString(), wav.readUInt32LE(24), wav.readUInt16LE(22), wav.readUInt32LE(40) + 44], ['RIFF', 'WAVE', 16000, 1, wav.length], '16 kHz mono 16-bit, the whole recording');
   assert(wav.readUInt32LE(40) >= 2 * FRAME * 2, 'more than a frame of audio');

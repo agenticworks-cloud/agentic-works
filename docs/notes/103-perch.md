@@ -3,10 +3,12 @@
 Built, 2026-11-28, on a branch cut from 1.1.11. Three changes came on 2026-12-01: a card Claude Code takes back, built
 on `fix/dropped-card`, cut from 1.1.27 and released in 1.1.28; a session that moved into a worktree, built on
 `fix/relocated-session`, cut from 1.1.28 and released in 1.1.29; and a session named with a tab's IDE context, built
-on `fix/rename-ide-context`, cut from 1.1.29 and released in 1.1.30. Perch is the Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/), and the changes made to it
-before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what
-was asked, what was built and why, what was measured, and what is still open. Gannet's are in note
-[104](104-gannet.md).
+on `fix/rename-ide-context`, cut from 1.1.29 and released in 1.1.30. One came on 2026-12-18: a stop for each task in
+the background, built on `stop-background-task`, cut from local main at `122a22d0`, merged in `2d49212a`. Perch is the
+Agents part, `parts/agents`. Its design is in its own notes, [parts/agents/docs/notes](../../parts/agents/docs/notes/),
+and the changes made to it before this date are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the
+changes made since: what was asked, what was built and why, what was measured, and what is still open. Gannet's are in
+note [104](104-gannet.md).
 
 | Change | Asked *(Sean, 2026-11-28)* | Where, under `parts/agents` |
 | --- | --- | --- |
@@ -17,6 +19,7 @@ was asked, what was built and why, what was measured, and what is still open. Ga
 | [A card Claude Code takes back is settled](#taken) | 2026-12-01: "why do i have dot in the tab title? the session has no question to answer" | `_ask` in `src/claudeAgent.js`, `takeBack` in `src/extension.js`, `taken_back` in `src/webview.js` |
 | [A session that moved into a worktree loads after a restart](#moved) | 2026-12-01: "when the sessin name has slash, it does not load up properly on restart of works" | `claudeWhere` in `src/sessionStore.js` |
 | [Claude Code's own commands go as typed, and IDE context is no name](#renamed) | 2026-12-01: not asked; found in a session's record, and built on his "yes" | `builtinCommand` in `src/models.js`, `send` in `src/extension.js`, `claudeTitle` in `src/sessionStore.js` |
+| [Each task in the background can be stopped on its own](#one-task) | 2026-12-18: "do we have no way to stop background work?" | `stopTask` in `src/claudeAgent.js` and `src/extension.js`, `taskList` in `src/webview.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
@@ -321,6 +324,17 @@ So "Stop drops what is queued" is true of the host's own queue only, which holds
 tab's queued message is in Claude Code, and runs next. The comment on `ClaudeAgent.interrupt()`, the `stop` row of
 Perch's architecture note and *Queueing* in its README said otherwise, and were corrected.
 
+<a id="one-task"></a>
+
+**One task, on its own (2026-12-18).** Between turns there is no Stop, and the tab had no way to stop a task running
+in the background. Sean asked, his working line showing a command in the background, "do we have no way to stop
+background work?", and said "yes" to a stop for each task, with Stop left as it is. Where the working line names what
+runs in the background (the task, "2 tasks", "1 in the background"), a click now opens their list under it, each with
+how long it has run and a Stop of its own: Claude Code's `stop_task` for that one task (`stopTask` in
+`src/claudeAgent.js`, by the id `background_tasks_changed` gave it). The turn and the other tasks go on. The task says
+Stopping… until Claude Code lists it no more, and one Claude Code doesn't stop is said in a warning, in its words.
+Perch still doesn't declare `perTaskStopAffordance`, so Stop does what the table above says.
+
 <a id="open"></a>
 
 ## Still open
@@ -329,6 +343,8 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
 | --- | --- |
 | **A "no" also stops background sub-agents** | The builder's call above; Sean has not ruled. Keeping them running and only quieting the indicator is a different change, to what counts as idle |
 | **Stop, and a "no", leave a message queued in Claude Code to run** | Claude Code's design. To drop it, each queued message would be taken back (`cancelAsyncMessage`) before the stop is asked |
+| **Stop could spare the tasks in the background** | With a stop for each task ([above](#one-task)), declaring `perTaskStopAffordance` would make Stop end the turn alone, as the Agent SDK offers. Stop was kept as it is (2026-12-18); the declaration is Sean's call |
+| **Stopping one task has not run against the real Claude Code, or in a VS Code window** | The call is the Agent SDK's own (`stopTask`, its `stop_task` request). The agent, the host and the page are tested against stand-ins (2026-12-18) |
 | **The "no", the dock, the link and a card taken back have not run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code, and so did a card taken back, as far as the event the tab is sent. The dock, the link, and what the tab and the page do with a card taken back are tested against jsdom and a stand-in for VS Code. Sean was shown the dock as a picture drawn outside VS Code |
 | **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
 | **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
@@ -348,6 +364,12 @@ Perch's architecture note and *Queueing* in its README said otherwise, and were 
   [its Measured](#moved).
 - 2026-12-01, for Claude Code's own commands and IDE context as a name: the same, on the branch cut from 1.1.29; the
   runs are under [its Measured](#renamed).
+- 2026-12-18, for [one task stopped on its own](#one-task): `npm run -s check` in `parts/agents` and `make test` at the
+  root pass (3,066 passed, the four gaps known before as todo, one skipped). The new tests failed first, and three
+  mutations were each caught: the mark kept for a task resumed under its id, and the words that open the list, or
+  its rows, made again each second. A mutation check at the merge found six of its rules untested, and their tests were
+  added on main the same day: a restart drops the marks, Enter and Space open the list, a screen reader is told whether
+  it is open, its rows follow Claude Code's order, and while Claude Code compacts the count opens it too.
 
 ## Where the rest is
 

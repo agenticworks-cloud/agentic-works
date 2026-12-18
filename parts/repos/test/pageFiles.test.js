@@ -35,7 +35,7 @@ const { cleanHtml } = require('../src/clean.js');
 }
 
 const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
-assert.strictEqual(DEFAULT_DIR, path.join(os.homedir(), '.cache', 'agentic-works', 'repo-pages'));
+assert.strictEqual(DEFAULT_DIR, path.join(os.homedir(), '.cache', 'agentic-works', 'copies', 'repos'));
 
 // the name: the repo in lower case, then the first 12 of the hash, or the PR's number
 assert.strictEqual(pageName('Acme/Widgets', { kind: 'commit', sha: SHA }), 'acme/widgets/commit-4e2f9a1b2c3d.md');
@@ -105,6 +105,32 @@ fs.rmSync(root, { recursive: true, force: true });
   assert.strictEqual(own.remove('current-pr.md'), undefined);
   assert.strictEqual(fs.existsSync(path.join(d, 'current-pr.md')), false);
   assert.strictEqual(own.read('current-pr.md'), null);
+  fs.rmSync(top, { recursive: true, force: true });
+}
+
+// currentDir: the two current files are written there, whole and 0600, the pages stay under dir; the rest of currentDir
+// is not the part's to read or remove
+{
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'page-files-current-'));
+  const d = path.join(top, 'copies', 'repos');
+  const cur = path.join(top, 'shared');
+  fs.mkdirSync(cur);
+  fs.writeFileSync(path.join(cur, 'current.teams'), 'teams');
+  const own = createPageFiles({ dir: d, currentDir: cur });
+  assert.strictEqual(own.write('current-pr.md', 'one'), path.join(cur, 'current-pr.md'));
+  assert.strictEqual(own.write('acme/widgets/pr-1.md', 'page'), path.join(d, 'acme', 'widgets', 'pr-1.md'));
+  assert.strictEqual(fs.statSync(path.join(cur, 'current-pr.md')).mode & 0o777, 0o600);
+  assert.ok(!fs.existsSync(path.join(d, 'current-pr.md')), 'not beside the pages');
+  assert.deepStrictEqual(fs.readdirSync(cur).sort(), ['current-pr.md', 'current.teams'], 'no temporary file left');
+  assert.strictEqual(own.read('current-pr.md'), 'one');
+  assert.strictEqual(own.read('current.teams'), null, 'a sibling in the shared folder is not read');
+  own.remove('current.teams');
+  assert.strictEqual(fs.readFileSync(path.join(cur, 'current.teams'), 'utf8'), 'teams', 'nor removed');
+  own.remove('current-pr.md');
+  assert.ok(!fs.existsSync(path.join(cur, 'current-pr.md')));
+  // by default they are beside the pages, as before
+  const plain = createPageFiles({ dir: d });
+  assert.strictEqual(plain.write('current-commit.md', 'c'), path.join(d, 'current-commit.md'));
   fs.rmSync(top, { recursive: true, force: true });
 }
 

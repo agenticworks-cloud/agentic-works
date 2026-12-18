@@ -3,7 +3,7 @@
 // "Polling", "Settings", "What catches Sean's eye", "How the agent knows the ticket in front").
 const vscode = require('vscode');
 const fs = require('fs'); const os = require('os'); const path = require('path');
-const { SignInNeeded, createApiTokenAuth, createFileAuth, runCommand } = require('./auth');
+const { SignInNeeded, createApiTokenAuth, createFileAuth, runCommand, oldLockDir: oldLockDirOf } = require('./auth');
 const { createHttp } = require('./http');
 const { createApi, FIELDS } = require('./api');
 const { createPeriods } = require('./periods');
@@ -78,7 +78,7 @@ const changedSince = (prev, next) => [...next.index.values()].filter((i) => !pre
 let current = null;
 
 /**
- * @param deps for tests: fetch, home (for ~/.jay and ~ in the token-file path), now, run (the refresh command), timers,
+ * @param deps for tests: fetch, home (for ~/.cache/agentic-works, ~/.local/share/agentic-works/jira and ~ in the token-file path), now, run (the refresh command), timers,
  *             restoreGraceMs (the wait for VS Code to restore the tabs, savedTabs.js), configDir (Needs you's folder is
  *             its jira/needs; else ~/.config/agentic-works), watch (the folder's watcher)
  * @returns the running extension: dispose() and its state, for tests
@@ -86,7 +86,13 @@ let current = null;
 function activate(context, deps = {}) {
   const out = vscode.window.createOutputChannel('jay');
   const home = deps.home || os.homedir();
-  const jayDir = path.join(home, '.jay');
+  // the copies at copies/jira and the current files at the top of ~/.cache/agentic-works (shared with the other parts: only
+  // Jira's own files are ever deleted there); seen.json and the refresh lock under ~/.local/share/agentic-works/jira
+  const cacheDir = path.join(home, '.cache', 'agentic-works');
+  const copiesDir = path.join(cacheDir, 'copies', 'jira');
+  const dataDir = path.join(home, '.local', 'share', 'agentic-works', 'jira');
+  const seenFile = path.join(dataDir, 'seen.json');
+  const currentJira = path.join(cacheDir, 'current.jira'), currentConfluence = path.join(cacheDir, 'current.confluence');
   const configDir = deps.configDir || path.join(os.homedir(), '.config', 'agentic-works');   // shared with Agentic Works' other parts
   const now = deps.now || Date.now;
   const fetchFn = deps.fetch || ((...a) => globalThis.fetch(...a));
@@ -224,10 +230,10 @@ function activate(context, deps = {}) {
       sidebar.update({ needs: needsState() });
     },
   });
-  const loader = createLoader({ api: apiRef, cacheDir: path.join(jayDir, 'cache'), now, fields: WITH_DESCRIPTION });
+  const loader = createLoader({ api: apiRef, cacheDir: path.join(copiesDir, 'cache'), now, fields: WITH_DESCRIPTION });
   // one list of the copies this window shows, for the tickets' and the pages' mirrors: each instance writes the whole file
   const copiesOpen = createCopiesOpen({ part: 'jira', dir: deps.copiesOpenDir || (deps.home ? path.join(deps.home, 'copies-open') : undefined) });
-  const mirror = createMirror({ dir: jayDir, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k), holder, open: copiesOpen, log });
+  const mirror = createMirror({ dir: copiesDir, currentFile: currentJira, seenFile, enabled: () => cfg('agentFiles', true) !== false, browseUrl: (k) => apiRef.browseUrl(k), holder, open: copiesOpen, log });
   const periods = createPeriods({ api: apiRef, store, cfg, now });
   // one perch.frontChanged for what the ticket tabs, the Atlassian view and the page tabs change in one tick
   const frontChanged = createFrontSignal(vscode);
@@ -241,7 +247,7 @@ function activate(context, deps = {}) {
   const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
   // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
-  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, jayDir, now, isFocused, frontChanged,
+  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, isFocused, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
@@ -249,12 +255,12 @@ function activate(context, deps = {}) {
 
   // Copies written before they were hidden go, once (the copy files only: seen.json and the cache stay); then the copies
   // no window shows any more (a window that died with tabs open), before any tab loads
-  clearOnce(jayDir, () => { try { mirror.clearFiles(); conf.wipe(); } catch (e) { log(e); throw e; } });
+  clearOnce(copiesDir, () => { try { mirror.clearFiles(); conf.wipe(); } catch (e) { log(e); throw e; } });
   try {
     const copies = [];
     for (const [sub, ext] of [['issues', '.jira'], ['pages', '.confluence']]) {
-      let names = []; try { names = fs.readdirSync(path.join(jayDir, sub)); } catch (_) { /* none */ }
-      for (const n of names) if (n.endsWith(ext)) copies.push(path.join(jayDir, sub, n));
+      let names = []; try { names = fs.readdirSync(path.join(copiesDir, sub)); } catch (_) { /* none */ }
+      for (const n of names) if (n.endsWith(ext)) copies.push(path.join(copiesDir, sub, n));
     }
     copiesOpen.sweep(copies);
   } catch (e) { log(e); }
@@ -323,7 +329,7 @@ function activate(context, deps = {}) {
   // ---- sign-in
   async function buildAuth() {
     const file = userCfg('signIn.tokenFile', '');
-    if (file) return createFileAuth({ file: expand(file), refreshCommand: userCfg('signIn.refreshCommand', '') || null, lockDir: jayDir, run, now });
+    if (file) return createFileAuth({ file: expand(file), refreshCommand: userCfg('signIn.refreshCommand', '') || null, lockDir: dataDir, oldLockDir: oldLockDirOf(home), run, now });
     const email = await secrets.get('jay.email'); const token = await secrets.get('jay.apiToken'); const site = userCfg('site', '');
     return email && token && site ? createApiTokenAuth({ site, email, token }) : null;
   }
@@ -348,7 +354,7 @@ function activate(context, deps = {}) {
   /** The account this sign-in is. Someone else than before: what jay holds in memory was theirs (seen.json on disk is this machine's and stays). */
   function becomeAccount(accountId) {
     if (s.account && s.account !== accountId) {
-      Object.assign(s, { view: null, fresh: false, mineKeys: new Set(), mineOkAt: null, events: createEvents({ file: path.join(jayDir, 'seen.json'), now }) });
+      Object.assign(s, { view: null, fresh: false, mineKeys: new Set(), mineOkAt: null, events: createEvents({ file: seenFile, now }) });
       conf.forget();
     }
     s.account = accountId;
@@ -430,7 +436,7 @@ function activate(context, deps = {}) {
     s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn }), auth); s.cleared = false;
     conf.build(auth);
     Object.assign(s, { fingerprint, projectsLoad: null, projectsLoaded: false, projectsStale: false });
-    if (!s.events) s.events = createEvents({ file: path.join(jayDir, 'seen.json'), now });
+    if (!s.events) s.events = createEvents({ file: seenFile, now });
     // the same sign-in as last time: show who it was, its projects and the cached tree now; myself() confirms it in the background
     const last = lastSession();
     if (last && last.fingerprint === fingerprint && typeof last.accountId === 'string') {
@@ -566,9 +572,9 @@ function activate(context, deps = {}) {
     sidebar.focusSignIn();
   }
 
-  /** This window's part of a sign-out: stop, close the tabs, forget what is in memory, delete the ~/.jay files. */
+  /** This window's part of a sign-out: stop, close the tabs, forget what is in memory, delete Jira's own files in ~/.cache/agentic-works and seen.json. */
   function signOutHere() {
-    // stop everything that could write under ~/.jay first, so nothing re-creates a file once it is cleared
+    // stop everything that could write under ~/.cache/agentic-works or ~/.local/share/agentic-works/jira first, so nothing re-creates a file once it is cleared
     stopAll();
     // Needs you: Sign Out, here or in another window, empties the shared folder (a lost sign-in keeps it: needSignIn)
     try { needsStore.wipe(); } catch (e) { log(e); }
@@ -889,11 +895,13 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('jay.siteUrl', () => conf.siteUrl()),
     vscode.commands.registerCommand('jay.activePageFile', () => conf.activePageFile()),
     // for perch (note 111, *A tab that read an item*): the Open chat spec of the ticket or page a copy of jay's holds, a
-    // .jira or .confluence file under ~/.jay, as its Ask would send it; null for any other file. Only its head is read
+    // .jira or .confluence file under ~/.cache/agentic-works/copies/jira, or current.jira or current.confluence at the top of
+    // ~/.cache/agentic-works, as its Ask would send it; null for any other file. Only its head is read
     vscode.commands.registerCommand('jay.itemChatOfFile', (file) => {
       if (typeof file !== 'string' || !file) return null;
-      const abs = path.resolve(file), rel = path.relative(jayDir, abs);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !/\.(jira|confluence)$/.test(abs)) return null;
+      const abs = path.resolve(file), rel = path.relative(copiesDir, abs);
+      const inCopies = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && /\.(jira|confluence)$/.test(abs);
+      if (!inCopies && abs !== path.resolve(currentJira) && abs !== path.resolve(currentConfluence)) return null;
       try {
         const fd = fs.openSync(abs, 'r');
         try { const b = Buffer.alloc(4096); return openChat.specOfFile(b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0))); } finally { fs.closeSync(fd); }

@@ -57,12 +57,12 @@ The agent follows the items skill (`skills/agentic-works-items/SKILL.md`), in or
 
 1. A chat the conversation already names, such as the chat an Ask was opened for.
 2. The chat in front, when the IDE context names one.
-3. The last chat the user looked at: `~/.chirp/current.teams`.
+3. The last chat the user looked at: `~/.cache/agentic-works/current.teams`.
 
-When that chat is Mia's, the agent reads its copy, a file under `~/.chirp`. When it isn't, the skill has no step for
-a person's name ([Gaps this shows](#gaps)). Its *Reading more* points to the connected MCP servers, so the agent
-looks the chat up through the Microsoft 365 one: `list-chats` with her name, then `list-chat-messages` on the chat it
-picks *(my reading)*.
+When that chat is Mia's, the agent reads its copy, a file under
+`~/.cache/agentic-works/copies/teams`. When it isn't, the skill has no step for a person's name ([Gaps this
+shows](#gaps)). Its *Reading more* points to the connected MCP servers, so the agent looks the chat up through the
+Microsoft 365 one: `list-chats` with her name, then `list-chat-messages` on the chat it picks *(my reading)*.
 
 <a id="given"></a>
 
@@ -115,8 +115,8 @@ as `aw-mcp-filter` hides one ([note 124](124-secrets-in-mcp-answers.md#hides)):
 - The turn goes on.
 
 **Either way, the session is marked** as having read someone else's text
-([note 112, Sends](112-secret-check-tool-output.md#sends)): a Read of a copy under `~/.chirp` marks it, and so does
-any MCP answer, for the rest of the session. It matters in [step 8](#after).
+([note 112, Sends](112-secret-check-tool-output.md#sends)): a Read of a copy under `~/.cache/agentic-works` marks
+it, and so does any MCP answer, for the rest of the session. It matters in [step 8](#after).
 
 **A pair split across messages.** A copy hides a random-looking string only when its message has a named find, or a
 secret word stands before it on its own line (`secretHide.js`, `afterSecretWord`). If Mia sent the secret in a
@@ -424,10 +424,11 @@ Before the ask: Mia's chat is open in a tab, in a VS Code window, when her messa
    is a named find, "AWS access key". The secret matches only "Random-looking string", and is hidden because its message
    has a named find. Each becomes `[secret hidden: <rule>, handle <h>]`, the handle made from the value with a key kept
    beside the windows' sockets: `k7q2xm` and `m4tq7b`.
-5. It writes the copy under `~/.chirp/chats/`, with both placeholders and, after its header, the four lines on how to
-   use them ([2. What the agent is given](#given)), whatever the check's switch says.
+5. It writes the copy under `~/.cache/agentic-works/copies/teams/chats/`, with both placeholders and, after its
+   header, the four lines on how to use them ([2. What the agent is given](#given)), whatever the check's switch says.
 6. The window holds both values in memory, under the chat, until its tab closes.
-7. When the chat is the one in front, `~/.chirp/current.teams` is written from the copy, so it is hidden too.
+7. When the chat is the one in front, `~/.cache/agentic-works/current.teams` is written from the copy, so it is hidden
+   too.
 
 <a id="flow2"></a>
 
@@ -462,10 +463,10 @@ In a Claude tab, with the check on: steps [1](#which) and [2](#given).
 3. The model follows the items skill: the chat the conversation names, else the chat in front, else the last one looked
    at. Here that is Mia's. When it isn't, the model looks her chat up through the ms365 server instead (flow 3; *my
    reading*).
-4. It reads the chat's copy under `~/.chirp`, or `~/.chirp/current.teams`.
+4. It reads the chat's copy under `~/.cache/agentic-works/copies/teams`, or `~/.cache/agentic-works/current.teams`.
 5. Claude Code reads the file.
 6. It holds Mia's message with the keys as placeholders, and the four lines on how to use them.
-7. The check marks the session: it has read someone else's text, from a copy under `~/.chirp`
+7. The check marks the session: it has read someone else's text, from a copy under `~/.cache/agentic-works`
    ([note 112, Sends](112-secret-check-tool-output.md#sends)). That matters in flow 8.
 8. It asks every window, over its socket, whether the output holds a value the window holds: the look.
 9. None does: the copy holds placeholders, not values.
@@ -754,7 +755,7 @@ Step [8](#after): any MCP change, once the session is marked.
    ([note 112, Sends](112-secret-check-tool-output.md#sends)).
 3. Claude Code's card shows the check's reason, naming where that text came from: *"Earlier in this session the agent
    got text from outside (ms365: list-chat-messages), and text like that can tell it what to do. Allow this only if you
-   asked for it."* After a read of the copy, it names `Read ~/.chirp/…` instead.
+   asked for it."* After a read of the copy, it names `Read ~/.cache/agentic-works/copies/teams/…` instead.
 4. The user allows. The yes is for what goes out; it lets no output through unchecked.
 5. Claude Code calls the server, and the message is sent.
 6. The server's answer comes back, and is checked as any MCP answer is (flow 3, from its step 4).

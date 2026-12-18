@@ -637,6 +637,43 @@ host({ type: 'tabs', tabs: [A, B], active: 'b' });
 assert.strictEqual($('#input').value, 'About z:\nAbout w: ', 'a background tab gets it in its draft');
 type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
 
+// ---- a TL;DR made ahead (note 129): drawn at the end of the chat as his message "TL;DR", with what was read as its
+// tag, as attached files are named, and the lines as its answer, each on a line of its own, as plain text. Newer lines
+// before he writes take the place of those drawn; once he has written after them, they stay. None of it is a message of
+// his: not in the box's history, and no work begun
+{
+  const pt = page(ICONS); pt.out.length = 0;
+  pt.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' })], active: 'a' });
+  const et = (e) => pt.host({ type: 'event', sid: 'a', ev: e }), log = pt.$('.pane .log'), input = pt.$('#input');
+  const up = () => input.dispatchEvent(new pt.w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  // each TL;DR drawn, a message of his with a tag: the tag, what the message says, and its answer's class and lines
+  const tldrs = () => [...log.querySelectorAll('.msg.user')].filter((u) => u.querySelector('.tag')).map((u) => {
+    const tag = u.querySelector('.tag').textContent, a = u.nextElementSibling;
+    return [tag, u.textContent.slice(tag.length), a.className, [...a.childNodes].map((n) => n.nodeName + ': ' + n.textContent)];
+  });
+  et({ kind: 'user', text: 'what is new?' }); et({ kind: 'text', text: 'Nothing yet.' });
+  et({ kind: 'tldr', lines: ['L1', 'L2'], label: '12 messages read, to 14:01' });
+  assert.deepStrictEqual(tldrs(), [['12 messages read, to 14:01', 'TL;DR', 'msg assistant', ['DIV: L1', 'DIV: L2']]], 'his message, labelled, then the lines');
+  assert.strictEqual(log.lastElementChild.className, 'msg assistant', 'at the end of the chat');
+  // a new chat given one has nothing in its box: the host's fill of nothing gives that box the keyboard all the same
+  input.blur(); assert.notStrictEqual(pt.d.activeElement, input);
+  et({ kind: 'fill', text: '' });
+  assert.deepStrictEqual([pt.d.activeElement === input, input.value], [true, ''], 'the keyboard in its empty box');
+  et({ kind: 'tldr', lines: ['N1 *as written*'], label: '13 messages read, to 14:03' });
+  assert.deepStrictEqual(tldrs(), [['13 messages read, to 14:03', 'TL;DR', 'msg assistant', ['DIV: N1 *as written*']]], 'newer lines in place of those drawn');
+  assert.strictEqual(log.lastElementChild.className, 'msg assistant');
+  et({ kind: 'user', text: 'what now?' }); et({ kind: 'text', text: 'Check the keys.' });
+  et({ kind: 'tldr', lines: ['M1'], label: '1 message read, to 14:09' });
+  assert.deepStrictEqual(tldrs().map((x) => x[3]), [['DIV: N1 *as written*'], ['DIV: M1']], 'one he has written after stays');
+  input.value = ''; up(); const newest = input.value; up();
+  assert.deepStrictEqual([newest, input.value], ['what now?', 'what is new?'], 'up in the box: his own messages only');
+  // a turn under way: the foot says what it said
+  pt.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A', busy: true, busySince: Date.now() })], active: 'a' });
+  et({ kind: 'thinking', text: 'hm' }); et({ kind: 'tldr', lines: ['K1'], label: '2 messages read, to 14:11' });
+  assert.strictEqual(pt.$('.pane .work .what').textContent, 'Thinking…');
+  pt.w.close();
+}
+
 // ---- permission prompt
 ev('a', { kind: 'permission', id: 'p1', tool: 'Write', input: { file_path: '/x' }, hasSuggestions: false });
 assert.deepStrictEqual([...paneA.querySelectorAll('.perm button')].map((b) => b.textContent), ['Allow', 'Deny'], 'no Always without suggestions');
@@ -2180,7 +2217,7 @@ window.close();
   tabs6();
   assert.deepStrictEqual([foot(0), foot(1)], [null, null], 'nothing is said while nothing is done');
   const kids = [...p6.$$('.pane')[0].children].map((n) => [n.className, n.hidden]);
-  assert.deepStrictEqual(kids, [['pinned', true], ['log', false], ['jump', true], ['dock', true], ['work', true], ['subs', true], ['subs mx', true], ['subs mx ix', true], ['subs mx pu', true]], 'under the transcript, above the message, after the dock of prompts waiting on the user; over it only the pinned prompt, hidden until a prompt scrolls off, and the way back to its end, hidden while the end shows; the sub-agents\' table hidden until a turn has some, and the session\'s usage, the index and the vendor\'s usage until the footer opens them');
+  assert.deepStrictEqual(kids, [['pinned', true], ['log', false], ['jump', true], ['dock', true], ['work', true], ['subs', true], ['subs bgs', true], ['subs mx', true], ['subs mx ix', true], ['subs mx pu', true]], 'under the transcript, above the message, after the dock of prompts waiting on the user; over it only the pinned prompt, hidden until a prompt scrolls off, and the way back to its end, hidden while the end shows; the sub-agents\' table hidden until a turn has some, the tasks in the background until the line opens them, and the session\'s usage, the index and the vendor\'s usage until the footer opens them');
 
   tabs6({ busy: true, busySince: Date.now() - 75000 });
   assert.deepStrictEqual([foot(0), foot(1)], [['work', 'Working…', '1m 15s'], null], 'each tab for itself');
@@ -2216,6 +2253,48 @@ window.close();
   tabs6({ background: [] }); assert.strictEqual(foot(), null, 'all done: nothing');
   assert.strictEqual(tabEl().classList.contains('bg'), false);
 
+  // each task in the background can be stopped on its own (Sean, 2026-12-18: "do we have no way to stop background
+  // work?"): where the line names them, a click opens their list under it, each with how long it has run and a Stop of
+  // its own, which asks the host to stop that one; the turn and the other tasks go on. Stop in the message box is as it was
+  {
+    const pane = () => p6.$$('.pane')[0], list = () => pane().querySelector('.bgs'), opener = () => pane().querySelector('.work .tasks');
+    const rows = () => (list().hidden ? null : [...list().querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => td.textContent)));
+    const stops = () => [...list().querySelectorAll('button')].map((b) => [b.textContent, b.disabled]);
+    const review = { id: 'a1', type: 'local_agent', description: 'Final review', since: Date.now() - 30000 };
+    tabs6({ background: [run] });
+    assert.deepStrictEqual([opener().textContent, rows()], ['Run the gate live and upload', null], 'what runs, where the line names it, opens the list; closed till then');
+    assert.strictEqual(foot()[1], 'In the background: Run the gate live and upload', 'the line says what it said');
+    opener().click();
+    assert.deepStrictEqual(rows(), [['Run the gate live and upload', '4m 12s', 'Stop']], 'each with how long it has run and its own Stop');
+    p6.out.length = 0;
+    list().querySelector('button').click(); list().querySelector('button').click();
+    assert.deepStrictEqual([p6.out, stops()], [[{ type: 'stopTask', sid: 'a', task: 't1' }], [['Stopping…', true]]], 'that one asked to stop, once');
+    tabs6({ background: [Object.assign({}, run, { stopping: true }), review] });
+    assert.deepStrictEqual([opener().textContent, rows(), stops()], ['2 tasks', [['Run the gate live and upload', '4m 12s', 'Stopping…'], ['Final review', '30s', 'Stop']], [['Stopping…', true], ['Stop', false]]], 'the host\'s mark, till Claude Code lists it no more');
+    assert.strictEqual(opener().title, 'Run the gate live and upload · 4m 12s\nFinal review · 30s\nClick for each, with a Stop of its own', 'its tooltip the line\'s, each by name, and what a click does');
+    const kept = list().querySelectorAll('button')[1], words = opener();
+    tabs6({ busy: true, busySince: Date.now() - 2000, background: [review] });
+    assert.deepStrictEqual([foot(), opener().textContent, rows()], [['work', 'Working…', '2s · 1 in the background'], '1 in the background', [['Final review', '30s', 'Stop']]], 'in a turn: the count opens it');
+    assert.strictEqual(list().querySelector('button'), kept, 'its row kept as the line is drawn again, so a press on its Stop is not lost');
+    assert.strictEqual(opener(), words, 'and the words that open the list, moved, not made again');
+    opener().click(); assert.strictEqual(rows(), null, 'closed from where it was opened');
+    opener().click(); tabs6({ background: [] });
+    assert.deepStrictEqual([foot(), rows()], [null, null], 'none left: no line, no list');
+    tabs6({ background: [review] }); assert.strictEqual(rows(), null, 'the next tasks start with it closed');
+    // from the keyboard too, and the pane does not scroll for it; a screen reader told whether it is open; the rows in
+    // the order Claude Code lists the tasks
+    const press = (k) => opener().dispatchEvent(new p6.w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    const names = () => rows() && rows().map((r) => r[0]);
+    assert.deepStrictEqual([press('Enter'), names()], [false, ['Final review']], 'Enter opens it, as a click does');
+    assert.strictEqual(opener().getAttribute('aria-expanded'), 'true', 'said to be open');
+    assert.deepStrictEqual([press(' '), names(), opener().getAttribute('aria-expanded')], [false, null, 'false'], 'Space closes it, and it is said to be closed');
+    press(' '); tabs6({ background: [run, review] });
+    assert.deepStrictEqual(names(), ['Run the gate live and upload', 'Final review'], 'Space opens it; a task started since, in its place');
+    tabs6({ background: [review, run] });
+    assert.deepStrictEqual(names(), ['Final review', 'Run the gate live and upload'], 'and in the new order when Claude Code changes it');
+    tabs6({});
+  }
+
   // compacting (Sean, 2026-12-11: "when context is compacted on claude, atm, above the composer, it shows working... is it
   // possible to say compacting...?"): in a turn, said in place of what it is doing, timed by the turn; between turns, where
   // Claude Code compacts a tab left idle, as quietly as what runs in the background, timed from its start
@@ -2230,6 +2309,12 @@ window.close();
   assert.deepStrictEqual(foot(), ['work bg', 'Compacting…', '12s'], 'between turns: quietly, timed from its start');
   tabs6({ compacting: Date.now() - 12000, background: [run] });
   assert.deepStrictEqual(foot(), ['work bg', 'Compacting…', '12s · 1 in the background'], 'before what runs in the background, which is counted');
+  {
+    const count = p6.$$('.pane')[0].querySelector('.work .tasks'), list = p6.$$('.pane')[0].querySelector('.bgs');
+    assert.strictEqual(count && count.textContent, '1 in the background', 'the count opens their list, as in a turn');
+    count.click();
+    assert.deepStrictEqual([list.hidden, [...list.querySelectorAll('tr')].map((tr) => [tr.firstChild.textContent, tr.lastChild.textContent])], [false, [['Run the gate live and upload', 'Stop']]], 'each with a Stop of its own');
+  }
   tabs6({}); assert.strictEqual(foot(), null, 'done: nothing');
 
   // the tab's topic: after what it is doing, in muted yellow, cut short first when the pane is narrow; the whole of it

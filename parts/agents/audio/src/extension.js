@@ -145,7 +145,7 @@ function saveRecording(r) {
     const h = Buffer.alloc(44), n = r.pcm.length, rate = r.sampleRate || 16000;
     h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
     h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40);
-    const file = path.join(dir, `perch-${new Date().toISOString().replace(/[:.]/g, '-')}-${String(r.device || 'mic').replace(/[^\w.-]+/g, '_')}.wav`);
+    const file = path.join(dir, `agentic-works-${new Date().toISOString().replace(/[:.]/g, '-')}-${String(r.device || 'mic').replace(/[^\w.-]+/g, '_')}.wav`);
     fs.writeFileSync(file, Buffer.concat([h, r.pcm]));
     return file;
   } catch (_) { return null; }

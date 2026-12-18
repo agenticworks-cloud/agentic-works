@@ -387,7 +387,15 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
     '.jay/current.jira', '.jay/current.confluence', '.jay/issues/ACME-12.jira', '.jay/pages/Team notes-1234.confluence',
     '.cache/agentic-works/repo-pages/current-pr.md', '.cache/agentic-works/repo-pages/current-commit.md',
     '.cache/agentic-works/repo-pages/acme/widgets/pr-12.md', '.cache/agentic-works/repo-pages/acme/.github/commit-0123456789ab.md',
-    '.cache/agentic-works/email/current.email', '.cache/agentic-works/email/threads/Nightly job failed 0a1b2c.email'];
+    '.cache/agentic-works/email/current.email', '.cache/agentic-works/email/threads/Nightly job failed 0a1b2c.email',
+    // the new places (note 131), the lists of what needs him (note 129) at the top beside the current files
+    ...['teams', 'jira', 'confluence', 'email'].map((k) => `.cache/agentic-works/current.${k}`),
+    '.cache/agentic-works/current-pr.md', '.cache/agentic-works/current-commit.md',
+    '.cache/agentic-works/needs-you.teams', '.cache/agentic-works/needs-you.email',
+    '.cache/agentic-works/copies/teams/chats/Mia Lee 0a1b2c.teams', '.cache/agentic-works/copies/teams/channels/Acme Works › General 3c4d5e.teams',
+    '.cache/agentic-works/copies/jira/issues/ACME-12.jira', '.cache/agentic-works/copies/jira/pages/Team notes-1234.confluence',
+    '.cache/agentic-works/copies/email/threads/Nightly job failed 0a1b2c.email',
+    '.cache/agentic-works/copies/repos/acme/widgets/pr-12.md', '.cache/agentic-works/copies/repos/acme/.github/commit-0123456789ab.md'];
   for (const c of COPIES) file(c);
   const chat = path.join(HA, COPIES[1]);
   fs.mkdirSync(TAB, { recursive: true });
@@ -404,6 +412,10 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
   assert.deepStrictEqual(ask('LS', { path: `${HA}/.cache/agentic-works/email/threads` }), yes, 'a listing of the email copies');
   // the switch, and a tab no workspace holds
   assert.strictEqual(ask('Read', { file_path: chat }, { centralValues: () => ({ ...cn(), mcpRead: false }) }), null, 'Read from Jira, Confluence, Teams, … off (the central one): asks');
+  for (const k of ['teams', 'email']) {
+    const list = path.join(HA, `.cache/agentic-works/needs-you.${k}`);
+    assert.strictEqual(ask('Read', { file_path: list }, { centralValues: () => ({ ...cn(), mcpRead: false }) }), null, `needs-you.${k}: the central switch decides it too`);
+  }
   assert.deepStrictEqual(ask('Read', { file_path: chat }, { valuesOf: () => ({ ...P.DEFAULTS, mcpRead: false }) }), yes, "the workspace's own value of it decides nothing any more");
   assert.deepStrictEqual(ask('Read', { file_path: chat }, { valuesOf: () => ({ ...P.DEFAULTS, read: false }) }), yes, 'Read files and search them is not the one');
   assert.deepStrictEqual(ask('Read', { file_path: chat }, { workdir: path.join(tmp, 'aw') }), yes, 'a tab no workspace holds');
@@ -413,7 +425,12 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
   // folder (it reads every file in it), writing one, and a listing that reaches out
   for (const rel of ['.jay/seen.json', '.jay/cache/c.json', '.chirp/token.json', '.chirp/chats/notes.txt', '.chirp/old.teams', '.ssh/id.teams',
     '.cache/agentic-works/repo-pages/acme/pr-1.md', '.cache/agentic-works/other/current-pr.md',
-    '.cache/agentic-works/other/current.email', '.cache/agentic-works/email/threads/notes.txt', '.cache/agentic-works/email/old.email']) {
+    '.cache/agentic-works/other/current.email', '.cache/agentic-works/email/threads/notes.txt', '.cache/agentic-works/email/old.email',
+    '.cache/agentic-works/copies/teams/chats/x.txt', '.cache/agentic-works/handoff/s-1.md', '.cache/agentic-works/pr-origin.log',
+    '.cache/agentic-works/copies/teams/old.teams', '.cache/agentic-works/copies/jira/issues/x.confluence', '.cache/agentic-works/copies/jira/pages/x.jira',
+    '.cache/agentic-works/copies/repos/acme/pr-1.md', '.cache/agentic-works/copies/repos/acme/widgets/notes.md', '.cache/agentic-works/copies/email/threads/x.jira',
+    // a list's name no part writes; and the lists where a build from before wrote them, which asked then too
+    '.cache/agentic-works/needs-you.jira', '.chirp/needs-you.teams', '.cache/agentic-works/email/needs-you.email']) {
     assert.strictEqual(ask('Read', { file_path: file(rel) }), null, rel);
   }
   assert.strictEqual(ask('Read', { file_path: `${HA}/.chirp/chats/not there.teams` }), null, 'not there');
@@ -435,6 +452,16 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
   assert.strictEqual(ask('Read', { file_path: `${HA}/.chirp/chats/key.teams` }), null, 'a link to a file');
   assert.strictEqual(ask('LS', { path: `${HA}/.jay/keys` }), null, 'a link to a folder');
   assert.strictEqual(ask('Read', { file_path: `${HA}/.chirp/chats/hard.teams` }), null, 'a hard link');
+  // the same in the new places
+  const NEW = `${HA}/.cache/agentic-works/copies`;
+  fs.symlinkSync(`${HA}/.ssh/key.teams`, `${NEW}/teams/chats/key.teams`);
+  fs.symlinkSync(`${HA}/.ssh`, `${NEW}/jira/keys`);
+  fs.linkSync(`${HA}/.ssh/id.teams`, `${NEW}/teams/chats/hard.teams`);
+  assert.strictEqual(ask('Read', { file_path: `${NEW}/teams/chats/key.teams` }), null, 'a link to a file, new place');
+  assert.strictEqual(ask('LS', { path: `${NEW}/jira/keys` }), null, 'a link to a folder, new place');
+  assert.strictEqual(ask('Read', { file_path: `${NEW}/teams/chats/hard.teams` }), null, 'a hard link, new place');
+  assert.deepStrictEqual(ask('LS', { path: NEW }), yes, 'a listing of the new copies folder');
+  assert.deepStrictEqual(ask('LS', { path: `${NEW}/repos/acme/widgets` }), yes, 'a listing inside it');
   {
     const HB = path.join(tmp, 'aw2/home');
     fs.mkdirSync(path.join(HB, '.ssh'), { recursive: true }); fs.writeFileSync(path.join(HB, '.ssh/id.teams'), 'x');

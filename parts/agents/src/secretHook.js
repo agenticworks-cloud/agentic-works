@@ -288,7 +288,7 @@ async function heldFor(input, o) {
     if (wasAsked(o.dir, input.session_id, input.tool_use_id)) return [];
     const strings = T.outputStrings(input.tool_name, outputOf(input, event), cfg);
     if (!strings) return [];
-    const hits = await W.lookForHeld(strings, { dir: W.socketDir({ env }) });
+    const hits = await W.lookForHeld(strings, { dirs: W.socketDirs({ env }) });
     return Array.isArray(hits) ? hits : [];
   } catch { return []; }
 }
@@ -349,7 +349,7 @@ async function mcpRespond(input, o) {
     let hits = [], reply = null;
     if (holder && W) {
       const deadline = Date.now() + (o.windowsMs === undefined ? WINDOWS_MS : o.windowsMs);
-      try { hits = await W.lookForHeld(texts, { dir: W.socketDir({ env }), timeoutMs: Math.min(LOOK_MS, deadline - Date.now()) }); } catch { hits = []; }
+      try { hits = await W.lookForHeld(texts, { dirs: W.socketDirs({ env }), timeoutMs: Math.min(LOOK_MS, deadline - Date.now()) }); } catch { hits = []; }
       if (!Array.isArray(hits)) hits = [];
       reply = await W.hideInWindows(texts, { fields, holder, where: { item: M.itemOf(tool, input.tool_input) }, hits }, { env, timeoutMs: deadline - Date.now() });
       // a reply still holding a value the look found is none: an older window's hide hides the rules' finds alone

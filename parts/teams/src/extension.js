@@ -12,10 +12,11 @@ const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
-const { fromPerson, hideRecord } = require('./needsYou');
+const { fromPerson, hideRecord, tldrMessages, reasonOf, tldrOf: recordTldr } = require('./needsYou');
+const { createClaims, createAheadPass, listText, stampOf, tldrShape } = require('./ahead');
 const { Sidebar } = require('./sidebar');
 const { createFaces } = require('./faces');
-const { createMirror } = require('./mirror');
+const { createMirror, oneLine } = require('./mirror');
 const openChat = require('./openChat');
 const { hideText, holderFor } = require('./secretHide');
 const { htmlToText, textToHtml } = require('./html');
@@ -44,6 +45,7 @@ const MENTIONS_MS = 60000;
 const OFFLINE = 'Offline, retrying';
 const FRESH_MS = 8000;   // a fresh connection answer waits this long for Microsoft: below the root's 10 s (note 110, calls 23, 47)
 const STOPPED = "The Teams view's chats and channels.";
+const LIST_TITLE = 'Needs you in Teams: the chats and channels waiting on you now, newest first. Written by chirp.';
 const chatKey = (id) => 'chat:' + id;
 // throttled, Microsoft out of reach, or the sign-in lost: every read after it fails alike, so a poll's reads stop
 const stopsReads = (e) => !!e && (e.status === 429 || e.status === 503 || e.name === 'Offline' || e.name === 'GraphTimeout' || e.name === 'SignInNeeded');
@@ -55,7 +57,7 @@ const expandHome = (p) => (p && p.startsWith('~') ? path.join(os.homedir(), p.sl
 let current = null;
 
 /**
- * @param deps for tests: cacheDir (the photos' folder; else the extension's global storage + /photos), fetch, chirpDir, watchFile, unwatchFile, setInterval, clearInterval, secrets, sleep, clientId,
+ * @param deps for tests: cacheDir (Agentic Works' cache folder: the copies are in copies/teams, and current.teams and needs-you.teams at its top; else ~/.cache/agentic-works), photosDir (the photos' folder; else the extension's global storage + /photos), copiesOpenDir, fetch, watchFile, unwatchFile, setInterval, clearInterval, secrets, sleep, clientId,
  *             restoreGraceMs, configDir (Needs you's folder is its teams/needs; else ~/.config/agentic-works), now, watch,
  *             setTimeout and clearTimeout (the pollers' timers, Today's midnight one and the Jira link rules' first asks)
  * @returns the running extension: refresh(), dispose(), and its parts for the later wiring
@@ -82,7 +84,8 @@ function activate(context, deps = {}) {
   if (secretUse) context.subscriptions.push(secretUse);
   const holder = holderFor(secretUse);
   const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
-  const chirpDir = deps.chirpDir || path.join(os.homedir(), '.chirp');
+  const cacheDir = deps.cacheDir || path.join(os.homedir(), '.cache', 'agentic-works');   // shared with Agentic Works' other parts
+  const copiesDir = path.join(cacheDir, 'copies', 'teams'), currentFile = path.join(cacheDir, 'current.teams');
   const isFocused = () => vscode.window.state.focused;
 
   // channels: 'enabled' | 'off' | 'failed' | 'forbidden'; signIn: null | { stage, userCode?, verificationUri? }
@@ -177,7 +180,7 @@ function activate(context, deps = {}) {
   }
   function markAnswer() { conn.asOf = Date.now(); signalConnection(); }
   // people's photos (design 120): cached under the extension's global storage; Graph is read when a photo is wanted, so g is late
-  const photosDir = deps.cacheDir || (context.globalStorageUri && context.globalStorageUri.fsPath ? path.join(context.globalStorageUri.fsPath, 'photos') : null);
+  const photosDir = deps.photosDir || (context.globalStorageUri && context.globalStorageUri.fsPath ? path.join(context.globalStorageUri.fsPath, 'photos') : null);
   const faces = photosDir ? createFaces({ dir: photosDir, bytes: (p, o) => g.bytes(p, o) }) : null;
   const sidebar = new Sidebar(context.extensionUri, { meName: () => (s.me && s.me.displayName) || '', faces, photosDir });
   const offFaces = faces ? faces.onChanged(() => sidebar.facesChanged()) : null;
@@ -228,15 +231,34 @@ function activate(context, deps = {}) {
       needsStore.rewriteAll((r) => hideRecord(r, hideShort));
     } catch (e) { log(e); throw e; }
   });
+  // Needs you's TL;DRs (note 129) are made and shown only while the Agents part is on, and its switch is too
+  const tldrOn = () => vscode.workspace.getConfiguration('agenticWorks').get('agents.enabled', true) !== false
+    && vscode.workspace.getConfiguration('agents').get('needsYouTldr.enabled', true) !== false;
+  // dispose() has run (the window closing, or Teams switched off): a TL;DR run still out keeps nothing and says nothing
+  // (the output closes with the part), and a render after it, that run's or a poll's still out, writes neither the list
+  // nor a copy (note 129)
+  let disposed = false;
+  const mentionsOnly = () => cfg('needsYou.mentionsOnly') !== false;
   const needs = createNeedsCheck({
-    store: needsStore, now, log, channelsOn, hideSecrets: hideShort,
-    mentionsOnly: () => cfg('needsYou.mentionsOnly') !== false,
+    store: needsStore, now, log, channelsOn, hideSecrets: hideShort, tldrOn, mentionsOnly,
     // "Team › Channel" from the teams list: getChannel's lookup, as getChannel is made further down
     channelName: (teamId, id) => {
       const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
       return c ? `${t.name} › ${c.name}` : null;
     },
-    onView: (v) => { badgeView.badge = v.badge; sidebar.update({ needs: { rows: v.rows, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } }); },
+    onView: (v) => {
+      badgeView.badge = v.badge; sidebar.update({ needs: { rows: v.rows, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } });
+      tldrFiles(v);
+    },
+  });
+  // Needs you, ahead (note 129): after each poll, one window (the claims in files decide which) makes the TL;DR of each
+  // row that has none for its newest message, newest first, one at a time (tldrReady and runTldr are below the polls)
+  const tldrLog = (e) => { if (!disposed) log(e); };   // the output closes with Teams: a run still out says nothing
+  const tldrPass = createAheadPass({
+    // a claim only while signed in, and no Sign Out begun: one begun after the ready check's last look would find the
+    // claims folder made again after its wipe
+    claims: createClaims({ dir: path.join(configDir, 'teams', 'needs', 'claims'), now, may: () => !userOut() && !s.signedOut }),
+    wanted: () => needs.tldrWanted(), ready: tldrReady, run: runTldr, log: tldrLog,
   });
   sidebar.onClear((key) => needs.clear(key));
   // More chats…: one more page of 50, read by the next poll, now if none is running
@@ -359,8 +381,10 @@ function activate(context, deps = {}) {
     if (first.length && g0 === gen) { sidebar.update({ chats: chatRows() }); if (events.length) saveLists(); }
     await readAll(chats.filter((c) => judged.has(c.id) && !first.includes(c)));
     // "Checking…" ends with the window's first chat poll, also when the folder is another account's (none shows).
-    // Either way what the poll wrote shows now, not when the folder's watcher hears it
-    if (!stop && g0 === gen) needs.polled(); else needs.render();
+    // Either way what the poll wrote shows now, not when the folder's watcher hears it. Then the rows' TL;DRs
+    // (note 129), after every poll that ends, something new or not: the pass never starts by itself, so a run waiting
+    // out its two or ten minutes goes at the first poll after them
+    if (!stop && g0 === gen) { needs.polled(); tldrAfterPoll(); } else needs.render();
     if (stop) throw stop;
   }
 
@@ -411,11 +435,19 @@ function activate(context, deps = {}) {
     sidebar.update({ signIn: s.signIn, account: null });
     signalConnection();
     stopWatching();
-    if (userOut()) return;   // signed out by the user: only Sign In brings chirp back
+    // signed out by the user: only Sign In brings chirp back. The list of what needs him goes: see below
+    if (userOut()) { mirror.dropList(); return; }
     watchForSignIn();
   }
+  // Another window's Sign Out is first seen here: as a poll it refused (signedOut, above) or, this window's sign-in
+  // lost already, at a try to sign in again (retry). The list of what needs him goes then, as the Sign Out's own
+  // window takes it away; one of an older build doesn't (note 129)
   function watchForSignIn() {
-    const retry = async () => { if (userOut() || !s.signedOut) return; try { await auth.accessToken(); await authenticated(); markAnswer(); } catch (e) { if (!(e instanceof Offline)) markAnswer(); /* still signed out */ } };
+    const retry = async () => {
+      if (userOut()) { mirror.dropList(); return; }
+      if (!s.signedOut) return;
+      try { await auth.accessToken(); await authenticated(); markAnswer(); } catch (e) { if (!(e instanceof Offline)) markAnswer(); /* still signed out */ }
+    };
     if (tokenFile) { watchedFile = tokenFile; onChange = () => { retry(); }; watchFile(tokenFile, { interval: 5000 }, onChange); }
     recheck = setIntervalFn(retry, 5000);
   }
@@ -483,7 +515,7 @@ function activate(context, deps = {}) {
     for (const p of pollers) p.start();
   }
 
-  /** What chirp keeps about the account: cached lists, mention state, the files under ~/.chirp, open tabs. */
+  /** What chirp keeps about the account: cached lists, mention state, the copies under ~/.cache/agentic-works/copies/teams, and current.teams and needs-you.teams at the top of ~/.cache/agentic-works, open tabs. */
   function clearData() {
     gen++;
     context.globalState.update(LISTS_KEY, undefined);
@@ -855,34 +887,141 @@ function activate(context, deps = {}) {
     }
     needs.render();
     if (stop) throw stop;
+    if (g0 === gen) tldrAfterPoll();   // the rows' TL;DRs (note 129), as after a chat poll
   }
   const mentionPoller = addPoller(pollMentions, MENTIONS_MS);
+
+  // A run's read throttled, Microsoft out of reach, or the sign-in lost (note 129): as every other reader here, the
+  // round stops there, and no run goes until a poll ends. Only the pass's own reads hold it: the pollers' s.throttle
+  // is one slot for them all, which a tab closed while throttled leaves set
+  let tldrHeld = false;
+  /** After a poll that ends: the hold ends, and the pass goes. */
+  function tldrAfterPoll() {
+    tldrHeld = false;
+    tldrPass.kick().catch(tldrLog);
+  }
+  // A TL;DR run could go now (note 129): the switch on, signed in as someone known and no Sign Out begun (its first
+  // step marks it, before its awaits), nothing held, and the Agents part able to run one. Its command missing (the
+  // part off, or not installed) throws or answers nothing: not ready, either way
+  async function tldrReady() {
+    // the Sign Out mark is every window's, by intent: after a Sign Out in any window, none sends his messages to a
+    // model until he signs in again
+    const can = () => tldrOn() && !s.signedOut && !userOut() && !!s.me && !tldrHeld;
+    if (!can()) return false;
+    try {
+      const r = await vscode.commands.executeCommand('perch.itemLinesReady');
+      // looked at again: a claim makes the claims folder, which a Sign Out while the answer came has just removed
+      return !!(r && r.ok === true) && can();
+    } catch (e) { return false; }
+  }
+  /**
+   * One conversation's TL;DR (note 129): its newest part read (a chat's newest 50 messages; a channel's post that
+   * mentions him and its newest 50 replies), and other people's messages after his last, hidden, handed to the Agents
+   * part. Its lines are kept unless the account signed out, or changed, or the switch went off, meanwhile, and only if
+   * the answer is of the shape this build keeps.
+   */
+  async function runTldr(item) {
+    const g0 = gen;
+    let me, read;
+    try {
+      me = await ensureMe();
+      read = await tldrRead(item);
+    } catch (e) {
+      if (stopsReads(e)) tldrHeld = true;   // the round's other runs would each read into it: held, as above
+      throw e;
+    }
+    // the switch off, a Sign Out begun (as in tldrReady), or ended, or the folder another account's: nothing more of
+    // this run; nor once the part has stopped (disposed), when the pass says nothing of it
+    const alive = () => tldrOn() && !disposed && g0 === gen && !userOut() && needsStore.accountId() === me.id;
+    const gone = () => ({ none: tldrOn() ? 'signed out meanwhile' : 'switched off' });
+    const messages = tldrMessages(read, me.id, hideShort);
+    if (!messages.length) return { none: 'nothing from others after his last message' };
+    if (!alive()) return gone();   // an account gone while it read: nothing of it is run
+    const answer = await vscode.commands.executeCommand('perch.makeItemLines',
+      { key: 'teams:' + item.key, name: item.name, unit: 'message', kind: item.kind, me: me.displayName, messages });
+    if (!answer || !Array.isArray(answer.lines)) return { none: (answer && answer.none) || 'no answer' };
+    if (!alive()) return gone();
+    // the Agents part ships apart from Teams: an answer is kept only in the shape the folder's TL;DRs are drawn in
+    if (!tldrShape(answer)) return { none: 'an answer of another shape' };
+    // not kept (the sign-in lost meanwhile, so no row shows, or a write the folder refuses): the run failed, and the
+    // same newest message is tried again after ten minutes
+    if (!needs.keepTldr(item.key, answer, alive)) return { none: 'not kept' };
+    return { made: true };
+  }
+  /** A chat's newest 50 messages; a channel's post that mentions him, and its newest 50 replies. */
+  async function tldrRead(item) {
+    if (item.kind === 'channel') {
+      // the key is channel:<teamId>/<channelId>; the mention's thread is its post
+      const ids = item.key.slice('channel:'.length), slash = ids.indexOf('/');
+      const teamId = ids.slice(0, slash), channelId = ids.slice(slash + 1);
+      const postId = item.record.mention.postId || item.record.mention.id;
+      const post = await api.channelMessage(g, teamId, channelId, postId);
+      return [post].concat(await api.postReplies(g, teamId, channelId, postId, { top: 50 }));
+    }
+    return (await api.chatMessages(g, item.key.slice('chat:'.length), { top: 50 })).messages;
+  }
+  /**
+   * A conversation's TL;DR (note 129) for Ask and the copies, by its Needs you record's key: the record's while the
+   * switch is on, the folder is this window's account's and its row shows by today's switches; else null.
+   */
+  function tldrOf(key) {
+    if (!tldrOn() || !s.me || needsStore.accountId() !== s.me.id) return null;
+    const r = needsStore.get(key);
+    return r && reasonOf(r, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() }) ? recordTldr(r) : null;
+  }
+  /**
+   * The TL;DRs in the files an agent reads (note 129), at each render of Needs you: after a change of its folder (this
+   * window's or another's), a poll, or a switch. An open copy is written again when its TL;DR came, changed or went;
+   * and the list of what needs him, while this account's rows show, Needs you has checked and the switch is on, is
+   * written when its text changed. Neither stops the render: a write that fails is logged. After dispose(), neither.
+   */
+  function tldrFiles(v) {
+    if (disposed) return;
+    try { if (mirror.tldrChanged()) conversations.recopy(); } catch (e) { log(e); }
+    try { if (v.drawn && v.checked && tldrOn()) mirror.writeList(listText(LIST_TITLE, v.drawn.map(listEntry))); } catch (e) { log(e); }
+  }
+  /** A row as the list names it: its name, its ids on a line of their own, and the message that keeps it there, hidden
+   *  as the copies are, each one line; its TL;DR's lines are hidden already. */
+  function listEntry(row) {
+    const m = row.message;
+    return {
+      name: oneLine(hideShort(row.name || '')),
+      ids: row.ref.kind === 'channel' ? `team id ${row.ref.teamId}, channel id ${row.ref.id}` : `chat id ${row.ref.id}`,
+      line: oneLine(hideShort(`${m.from}, ${stampOf(m.time)}: ${m.text}`)),
+      tldr: row.tldr && Object.assign({}, row.tldr, { lines: row.tldr.lines.map(oneLine) }),
+    };
+  }
   const getChannel = (teamId, id) => {
     const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
     return c ? { team: t.name, name: c.name } : undefined;
   };
 
-  const copiesOpen = createCopiesOpen({ part: 'teams', dir: deps.copiesOpenDir || (deps.chirpDir ? path.join(deps.chirpDir, 'copies-open') : undefined) });
-  const mirror = createMirror({ dir: chirpDir, enabled: () => cfg('agentFiles') !== false, holder, open: copiesOpen, log });
+  const copiesOpen = createCopiesOpen({ part: 'teams', dir: deps.copiesOpenDir || (deps.cacheDir ? path.join(deps.cacheDir, 'copies-open') : undefined) });
+  const mirror = createMirror({ dir: copiesDir, currentFile, listFile: path.join(cacheDir, 'needs-you.teams'), enabled: () => cfg('agentFiles') !== false, holder, open: copiesOpen, log, tldrOf });
   // Copies written before they were hidden go, once; then the copies no window shows any more (a window that died with
   // tabs open), before any tab loads
-  clearOnce(chirpDir, () => { try { mirror.clearAll(); } catch (e) { log(e); throw e; } });
+  clearOnce(copiesDir, () => { try { mirror.clearAll(); } catch (e) { log(e); throw e; } });
+  // the list of what needs him (note 129) is kept only while the copies and the TL;DR switch are on: one left from
+  // before either went off while no window ran (another machine's settings, say) goes now
+  if (cfg('agentFiles') === false || !tldrOn()) mirror.dropList();
   try {
     const copies = [];
     for (const sub of ['chats', 'channels']) {
-      let names = []; try { names = fs.readdirSync(path.join(chirpDir, sub)); } catch (_) { /* none */ }
-      for (const n of names) if (n.endsWith('.teams')) copies.push(path.join(chirpDir, sub, n));
+      let names = []; try { names = fs.readdirSync(path.join(copiesDir, sub)); } catch (_) { /* none */ }
+      for (const n of names) if (n.endsWith('.teams')) copies.push(path.join(copiesDir, sub, n));
     }
     copiesOpen.sweep(copies);
   } catch (e) { log(e); }
   /**
    * For the Agents part (note 111, *A tab that read an item*): the Open chat spec of the conversation a copy of chirp's
-   * holds, a file under ~/.chirp, as its Ask would send it; null for any other file. Only the copy's head is read.
+   * holds, a .teams file under ~/.cache/agentic-works/copies/teams, or current.teams at the top of ~/.cache/agentic-works,
+   * as its Ask would send it; null for any other file. Only the copy's head is read.
    */
   const itemChatOfFile = async (file) => {
     if (typeof file !== 'string' || !file) return null;
-    const abs = path.resolve(file), rel = path.relative(chirpDir, abs);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !abs.endsWith('.teams')) return null;
+    const abs = path.resolve(file), rel = path.relative(copiesDir, abs);
+    const inCopies = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && abs.endsWith('.teams');
+    if (!inCopies && abs !== path.resolve(currentFile)) return null;
     let text = '';
     try { const fd = fs.openSync(abs, 'r'); try { const b = Buffer.alloc(4096); text = b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); } } catch (_) { return null; }
     let meId = s.me ? s.me.id : null;
@@ -893,7 +1032,7 @@ function activate(context, deps = {}) {
   const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
   let switchingOff = false;   // confirmStop said yes: dispose closes the tabs, which a window closing leaves to VS Code
   const conversations = new Conversations({
-    saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri,
+    saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri, tldrOf,
     me: ensureMe, meId: () => (s.me ? s.me.id : null), tenantId: () => auth.tenantId(),
     getChat: (id) => s.chats.find((c) => c.id === id), getChannel,
     addPoller: (run, everyMs) => addPoller(run, everyMs),
@@ -962,9 +1101,16 @@ function activate(context, deps = {}) {
     vscode.workspace.onDidChangeConfiguration((e) => {
       // a change that leaves the sign-in settings as they were (Use a Company Microsoft App's own writes) is not a restart
       if (e.affectsConfiguration('teams.signIn') && !writingApp && signInKey() !== builtKey) onSettings().catch(log);
-      if (e.affectsConfiguration('teams.agentFiles') && cfg('agentFiles') === false) mirror.clearAll();   // off means the plain-text chats go too
+      // off means the plain-text chats go too, and the list of what needs him; on again, the render writes the list
+      if (e.affectsConfiguration('teams.agentFiles')) { if (cfg('agentFiles') === false) mirror.clearAll(); else needs.render(); }
       if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
       if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); }
+      // the TL;DR switch (note 129), at once too: on, the tooltips show the TL;DRs kept, and the missing ones are made;
+      // off, the list goes, and the render writes the open copies again without their TL;DRs
+      if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agenticWorks.agents')) {
+        if (!tldrOn()) mirror.dropList();
+        needs.render(); tldrPass.kick().catch(tldrLog);
+      }
     }),
     // the switch is the user's own setting, so these write it for all their windows
     vscode.commands.registerCommand('chirp.countEveryMessage', () => setMentionsOnly(false)),
@@ -1105,15 +1251,17 @@ function activate(context, deps = {}) {
     try { await pollCalendar(); } catch (e) { if (!(e && (e.status === 429 || e.status === 503))) onPollError(e); }
   }
   function dispose() {
-    // switched off: the Calendar tab goes too (it holds this account's meetings and its clicks would reach this activation)
-    if (switchingOff) { saved.switchOff(() => conversations.closeAll()); calendarTab.close(); mirror.dropCurrent(); } else saved.windowClosing();
+    disposed = true;   // first: nothing of the TL;DRs lands after this (note 129)
+    // switched off, nothing keeps current.teams or the list of what needs him (note 129) up to date, so both go; the
+    // Calendar tab goes too (it holds this account's meetings and its clicks would reach this activation)
+    if (switchingOff) { saved.switchOff(() => conversations.closeAll()); calendarTab.close(); mirror.dropCurrent(); mirror.dropList(); } else saved.windowClosing();
     clearIntervalFn(linkTimer); for (const t of linkSoon) clearTimeoutFn(t);
     saved.dispose(); conversations.dispose(); calendarTab.dispose(); holder.dispose();
     if (offFaces) (offFaces.dispose || offFaces)();
     sidebar.dispose();
     for (const p of pollers) p.stop(); stopWatching();
     if (midnight !== null) { clearTimeoutFn(midnight); midnight = null; }
-    needs.dispose(); needsStore.dispose();
+    tldrPass.dispose(); needs.dispose(); needsStore.dispose();
     setSignedIn(false);
   }
 

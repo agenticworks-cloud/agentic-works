@@ -78,7 +78,8 @@ perch-audio to agenticworks-cloud repo"; asked whether that meant its publisher 
   Standalone Perch (`seanahn.perch`, released from the perch repo, 0.7.52 on the Marketplace) calls the same commands.
 - **The speech engine** is one source, in the Agents part (`src/voice.js`, `voice/server.py`,
   `voice/requirements.txt`), copied into the audio extension when it is built (`make audio-engine`); the copies are not
-  in git. Its environment and models are in `~/.local/share/perch/voice`, whichever extension runs it.
+  in git. Its environment and models are in `~/.local/share/agentic-works/voice` (an older version's are in
+  `~/.local/share/perch/voice`), whichever extension runs it.
 - **Who names it:** Agentic Works' extension pack (the Agents part's `package.json`, which the manifest build copies;
   `test/manifest.test.js`), and the installer's companions (`installer/agentic-works-install.sh`; note 102, step 4).
 - **Publishing:** the Agents part's Makefile, under that part's publisher, `seanahn`: `publish-audio`, and `publish`,
@@ -384,8 +385,8 @@ My calls, made while planning the build. The plan had the code-level names; it i
   again when the extensions change. It logs to its extension host's log, as *Agentic Works Audio: …*: the old commands
   left to the old one, a removal skipped because it can't record or transcribe, a removal that failed. It keeps that it
   has said so under `replacedPerchAudio`. Its other messages: the setup's progress, *Agentic Works voice input*; the
-  microphone picker, *Microphone for Agentic Works dictation*. Saved recordings keep their names
-  (`perch-<time>-<device>.wav`).
+  microphone picker, *Microphone for Agentic Works dictation*. Saved recordings are named
+  `agentic-works-<time>-<device>.wav` (an older version's were `perch-<time>-<device>.wav`).
 - **The installer:** removing the old one never fails its step. The step's line says it was removed, or that it is
   still installed and the new one removes it when it starts; a dry run shows the removal without making it. Its message
   when Agentic Works can't be installed names Agentic Works Audio among what VS Code fetches with it.

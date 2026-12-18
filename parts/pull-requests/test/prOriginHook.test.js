@@ -1,7 +1,29 @@
 'use strict';
 // The pr-origin hook (design 101, "Where a PR was made").
 const test = require('node:test'); const assert = require('node:assert');
-const { createdPrUrl, originMarker, withMarker } = require('../hooks/pr-origin');
+const { createdPrUrl, originMarker, withMarker, LOG } = require('../hooks/pr-origin');
+const nodePath = require('node:path'); const nodeOs = require('node:os');
+
+test('LOG is ~/.cache/agentic-works/pr-origin.log', () => {
+  assert.strictEqual(LOG, nodePath.join(nodeOs.homedir(), '.cache', 'agentic-works', 'pr-origin.log'));
+});
+
+// The folder is the parts' shared ~/.cache/agentic-works, with every part's copies in it: the hook may be the first to
+// make it, so it makes it as the parts do, and its log too (folders 0700, files 0600)
+test('the hook makes its log folder 0700 and its log 0600', () => {
+  const fs = require('node:fs'); const { spawnSync } = require('node:child_process');
+  const home = fs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'aw-pr-origin-'));
+  try {
+    const hook = nodePath.join(__dirname, '..', 'hooks', 'pr-origin.js');
+    const r = spawnSync(process.execPath, [hook], { input: 'not json', encoding: 'utf8', timeout: 30000,
+      env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home } });
+    assert.strictEqual(r.status, 0);
+    const dir = nodePath.join(home, '.cache', 'agentic-works'), log = nodePath.join(dir, 'pr-origin.log');
+    assert.match(fs.readFileSync(log, 'utf8'), / hook input: /, 'it logged the input it could not read');
+    assert.strictEqual((fs.statSync(dir).mode & 0o777).toString(8), '700');
+    assert.strictEqual((fs.statSync(log).mode & 0o777).toString(8), '600');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
 const { parseOrigin } = require('../src/origin');
 
 const call = (command, stdout) => ({ tool_name: 'Bash', tool_input: { command }, tool_response: { stdout, stderr: '' },

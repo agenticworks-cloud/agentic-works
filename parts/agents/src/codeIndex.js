@@ -13,9 +13,9 @@ const path = require('path');
 const crypto = require('crypto');
 const net = require('net');
 const cp = require('child_process');
-const { fetchText } = require('./voice');
+const { fetchText, linkModels, claimInstall } = require('./voice');
 
-const DEFAULT_HOME = path.join(os.homedir(), '.local', 'share', 'perch', 'codeindex');
+const DEFAULT_HOME = path.join(os.homedir(), '.local', 'share', 'agentic-works', 'codeindex');
 const GET_PIP_URL = 'https://bootstrap.pypa.io/get-pip.py';
 // what the server needs of the Python it runs on: 3.8 or newer, and SQLite built with FTS5
 const PROBE = "import sys, sqlite3; assert sys.version_info >= (3, 8); sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')";
@@ -25,13 +25,15 @@ class CodeIndex {
    * @param {object} o
    * @param {string} o.root          the extension's directory, which holds codeindex/
    * @param {string} [o.home]        where the private environment and the model live
-   * @param {string} [o.python]      the interpreter to run the server on, and to make the environment with
+   * @param {string} [o.oldModels]   an older place's models folder, linked in by install before the download
+   * @param {string} [o.python]     the interpreter to run the server on, and to make the environment with
    * @param {Function} [o.spawn]     child_process.spawn, replaced in tests
    * @param {Function} [o.fetch]     a text download, replaced in tests
    */
   constructor(o) {
     this.root = o.root;
     this.home = o.home || DEFAULT_HOME;
+    this.oldModels = o.oldModels || null;
     this.python = o.python || (process.platform === 'win32' ? 'python' : 'python3');
     this.spawn = o.spawn || cp.spawn;
     this.fetch = o.fetch || fetchText;
@@ -246,8 +248,15 @@ class CodeIndex {
     if (!this.installing) this.installing = this._install(onStep).finally(() => { this.installing = null; });
     return this.installing;
   }
+  /** One at a time in the folder too, whichever window asks (claimInstall): while another holds it, nothing is changed and `busy` is set. */
   async _install(onStep) {
+    const claim = claimInstall(this.home);
+    if (!claim) throw Object.assign(new Error('another window is setting up code search'), { busy: true });
+    try { return await this._setUp(onStep); } finally { claim.release(); }
+  }
+  async _setUp(onStep) {
     fs.mkdirSync(this.modelsDir, { recursive: true });
+    linkModels(this.oldModels, this.modelsDir);
     if (!fs.existsSync(this.venvPython)) {
       onStep('Creating a private Python environment', 5);
       // Debian and Ubuntu ship python3 without ensurepip until python3-venv is installed: venv then lays the

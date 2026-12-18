@@ -8,18 +8,17 @@
 // The words (the heading, the steps' names, the company gateway's name) come from the state, never from here.
 //
 // Host to page: state {state}, state = { title, steps: [{ id, name, done, waiting, details }], email: { domain, value }
-//   or null, claude: { companyGateway, keyCommand, keyRunning }, secretCheck: { on, offHere }, agents: { autoTab, openTab }, github: { logins }, teams: { rowId,
+//   or null, claude: { companyGateway, keyCommand, keyRunning }, secretCheck: { on, offHere }, github: { logins }, teams: { rowId,
 //   note, code }, jira: { rowId, site, email, form }, parts: [{ id, title, on }] }
-//   (agents.autoTab: the talk step's Claude tab opens by itself, so no New Claude Tab / New Codex Tab; openTab: offer
-//   Open Claude Tab, no Perch tab being open. teams.code: { userCode, verificationUri } while the page's Teams sign-in
-//   waits on its code, else null; the address is shown as text, never a link)
+//   (teams.code: { userCode, verificationUri } while the page's Teams sign-in waits on its code, else null; the
+//   address is shown as text, never a link)
 //   (details: HTML the host rendered from media/getstarted/, src/stepDetails.js, every word escaped there; the page
 //   shows it as it is); rows {rows} (the tools rows, src/toolsRows.js); agents {replies, of}
 //   (perch.connectClaude.request's replies; of: the request's type) or agents {error}; jira {error} (null once signed in);
 //   email {error} (null once saved); email {git} (after a save, once git is done: what it does with the address, ''
 //   for nothing).
 // Page to host: ready; agents {request} (a Connect Claude or renamed gateway form message: getKey runs the company's
-//   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; newTab {kind}; openTab; teamsCopyCode; teamsCancel;
+//   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; teamsCopyCode; teamsCancel;
 //   notNow {step}; chooseSkillPack; secretsOn; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
 //   openSettings; tool {message} (a tools row's message, {type, id, ...}). No VS Code dependency. A link in the details
 //   (https only: src/stepDetails.js) VS Code opens itself, as it does any link clicked in a webview, and in a trusted
@@ -72,27 +71,6 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
         if (v.box.value === '' || v.box.value === v.prefill) { v.box.value = value; v.prefill = value; }
       };
       v.emailError = (text) => { v.error.textContent = text || ''; v.error.hidden = !text; };
-    },
-
-    agents(v) {
-      v.choose = el('div');
-      v.choose.append(el('p', 'muted', 'Open a tab: "Hello" is typed in it. Press Enter to send it.'),
-        row(button('New Claude Tab', '', () => post({ type: 'newTab', kind: 'claude' })), button('New Codex Tab', 'secondary', () => post({ type: 'newTab', kind: 'codex' }))));
-      // gateway.openTabOnTalk: the tab opens by itself; Open Claude Tab only while none is open
-      v.auto = el('div');
-      v.autoText = el('p', 'muted');
-      v.openTab = button('Open Claude Tab', '', () => post({ type: 'openTab' }));
-      v.openTabRow = row(v.openTab);
-      v.auto.append(v.autoText, v.openTabRow);
-      v.body.append(v.choose, v.auto);
-      v.update = (s) => {
-        const a = s.agents || {};
-        const gw = (s.claude && s.claude.companyGateway) || 'the gateway';
-        v.choose.hidden = !!a.autoTab;
-        v.auto.hidden = !a.autoTab;
-        v.autoText.textContent = 'A Claude tab opens on ' + gw + ' by itself, with "Hello" typed in it. Press Enter to send it.';
-        v.openTabRow.hidden = !a.openTab;
-      };
     },
 
     tools(v) {

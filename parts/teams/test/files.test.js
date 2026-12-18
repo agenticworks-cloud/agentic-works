@@ -384,7 +384,7 @@ test('save for Open: each in a new folder of its own under the one given, readab
   assert.notStrictEqual(path.dirname(a.path), path.dirname(b.path), 'a folder each');
   for (const d of [a.path, b.path].map((p) => path.dirname(p))) {
     assert.strictEqual(path.dirname(d), base);
-    assert.match(path.basename(d), /^chirp-files-/);
+    assert.match(path.basename(d), /^agentic-works-files-/);
     if (process.platform !== 'win32') assert.strictEqual(fs.statSync(d).mode & 0o777, 0o700);
   }
   assert.deepStrictEqual([path.basename(a.path), fs.readFileSync(a.path)], ['image.png', png]);

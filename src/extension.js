@@ -56,10 +56,10 @@ function claimGetStartedRequest() {
   return request;
 }
 // The parts' context keys the Get started page ticks on: VS Code cannot read one back, so Agentic Works notes their setContext
-// (and perch.sessionOpen, whether a Perch tab is open, and chirp.signInCodeWaiting, a Teams code waiting, which it shows;
-// and the parts' change signals, <prefix>.connection, on which the Connections page asks the part again)
-const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.gatewayAnswered', 'perch.claudeConnected', 'perch.messageSent', 'perch.skillPackChosen', 'chirp.signedIn', 'jay.signedIn',
-  'perch.sessionOpen', 'chirp.signInCodeWaiting', ...CONNECTION_KEYS];
+// (and chirp.signInCodeWaiting, a Teams code waiting, which it shows; and the parts' change signals,
+// <prefix>.connection, on which the Connections page asks the part again)
+const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected', 'perch.skillPackChosen', 'chirp.signedIn', 'jay.signedIn',
+  'chirp.signInCodeWaiting', ...CONNECTION_KEYS];
 const PRS_VIEW_COMMAND = 'workbench.view.extension.kestrel';   // kestrel's panel view container id
 // each side bar container, by the part that shows it (src/sideBar.js)
 const SIDE_BAR_PARTS = { perch: 'agents', pigeon: 'email', jay: 'jira', gannet: 'repos', chirp: 'teams' };
@@ -84,7 +84,11 @@ class AgenticWorks {
   // home's)
   // `gitAddress`: src/gitIdentity.js's setCompanyGitAddress, which writes to git's global config (a fake in tests; under
   // the same flag, the real one refuses)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress } = {}) {
+  // `carryOver`: src/carryOver.js's step, which copies once, before the parts start, what the new version can't fetch
+  // again from the old folders (a fake in tests; under the same flag, none runs)
+  // `cleanUp`: src/cleanUp.js's step, which deletes the old folders once the parts have started, when nothing older is
+  // installed or running (a fake in tests; under the same flag, none runs)
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
@@ -97,6 +101,8 @@ class AgenticWorks {
       ? () => { throw new Error('Agentic Works: tests must stub spawnGh (activate(base, { spawnGh }))'); }
       : require('node:child_process').spawn);
     this.syncSkills = syncSkills || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : skills.syncSkills);
+    this.carryOver = carryOver || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./carryOver').carryOver);
+    this.cleanUp = cleanUp || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./cleanUp').cleanUp);
     this.gitAddress = gitAddress || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
       ? async () => { throw new Error('Agentic Works: tests must stub gitAddress (activate(base, { gitAddress }))'); }
       : setCompanyGitAddress);
@@ -651,7 +657,7 @@ class AgenticWorks {
     if (requested && requested.terminalCwd) await open('a terminal', () => vscode.window.createTerminal({ cwd: requested.terminalCwd }).show());
     else if (first || requested) await open('a terminal', () => vscode.commands.executeCommand('workbench.action.terminal.focus'));
     if (requested || !finished) await open('its Get started page', () => this.getStarted.open());
-    if (requested) this.getStarted.firstRun();   // a chat tab on the company gateway, once its key is known to work
+    if (requested) this.getStarted.firstRun();   // a chat tab on the company gateway, empty, once its key is known to work
     // last: opened first, the side bar ended on Explorer in a fresh window (installer run, 2026-11-24)
     if (on('agents')) {
       this.openedPerch = true;   // the side bar's last view isn't opened after it (SideBarMemory.restore)
@@ -759,10 +765,11 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.jiraSignIn', (opts) => r.toolSignIn('jira', 'jay.signIn', { force: !!opts && opts.force === true })));
   // the walkthrough's first step: the Claude tab first start opened (Agents' own Open: the last tab, or a picker)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.goToClaude', () => vscode.commands.executeCommand('perch.open')));
-  // the walkthrough's first step opens the tab, Claude or Codex, beside the walkthrough, which keeps most of the width
-  // (no tab is opened on first start: Sean, 2026-11-24). Resolves to the command's answer; one that says no new tab
-  // opened (perch.openGatewayTab's 'revealed', 'notReady', 'failed') waits for no new group.
-  // Its argument, Get started's { fill: 'Hello' }, goes to the Agents command, which types it in the new tab.
+  // A tab, Claude or Codex, beside the walkthrough, which keeps most of the width (no tab is opened on first start:
+  // Sean, 2026-11-24): the Connect Claude form's New tab, and a company installer's first run's tab on the gateway.
+  // Resolves to the command's answer; one that says no new tab opened (perch.openGatewayTab's 'revealed', 'notReady',
+  // 'failed') waits for no new group. An argument given goes to the Agents command (a { fill } is typed in the new
+  // tab); Agentic Works gives none since the talk step and its "Hello" went (Sean, 2026-12-18).
   const besideWalkthrough = async (command, spec) => {
     const groups = () => (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
     const before = groups().length;
@@ -776,8 +783,9 @@ function start(context, options = {}) {
   };
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newClaudeTab', (spec) => besideWalkthrough('perch.newClaude', spec)));
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newCodexTab', (spec) => besideWalkthrough('perch.newCodex', spec)));
-  // the Get started talk step with gateway.openTabOnTalk: a Claude tab on the gateway, an open one shown rather than
-  // another opened (perch.openGatewayTab), not perch.newClaude, whose saved backend may lag a gateway just saved
+  // a company installer's first run, with gateway.openTabOnTalk (src/getStarted.js): a Claude tab on the gateway, an
+  // open one shown rather than another opened (perch.openGatewayTab), not perch.newClaude, whose saved backend may lag a
+  // gateway just saved
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newClaudeGatewayTab', (spec) => besideWalkthrough('perch.openGatewayTab', spec)));
   // the PRs part reads the logins the GitHub CLI holds; signing in is gh's own, without a terminal (startGithubSignIn).
   // Already signed in, it says so first and offers another account. From here (the Command Palette, Connect Your
@@ -821,7 +829,7 @@ function start(context, options = {}) {
   if (r.company.ok) for (const note of r.company.notes || []) r.log(`${file}: ${note}`);
   // Agentic Works' own skills, copied at every start, with a company file or without one
   try {
-    r.ownSkills = r.syncSkills(skills.ownSkills(context.extensionPath), { log: (l) => r.log(l), record: skills.OWN_RECORD, gone: 'no longer shipped with Agentic Works' });
+    r.ownSkills = r.syncSkills(skills.ownSkills(context.extensionPath), { log: (l) => r.log(l), record: skills.OWN_RECORD, beginFrom: skills.OLD_OWN_RECORD, gone: 'no longer shipped with Agentic Works' });
   } catch (err) {
     r.log(`Skills: the pass for Agentic Works' own failed: ${errorText(err)}`);
   }
@@ -858,6 +866,12 @@ function start(context, options = {}) {
     log: (l) => r.log(l),
   });
   context.subscriptions.push(r.services.offer('agenticWorks', 'sideBarViews', { shown: (viewId, visible) => r.sideBar.shown(viewId, visible) }));
+  // synchronous, before any part starts: VS Code restores tabs while they start (docs/notes/131-folders-under-one-name.md)
+  try {
+    r.carryOver({ home: os.homedir(), log: (l) => r.log(l) });
+  } catch (err) {
+    r.log(`The carry-over failed: ${err && err.message}`);
+  }
   // not awaited: Agentic Works is active at once, whatever its parts do; `ready` is for tests
   const started = r.startAll();
   // made once startAll has begun: the watch on the parts' context keys (r.contexts) is in place from its first line
@@ -874,6 +888,10 @@ function start(context, options = {}) {
   // Connect your tools' entries moved to the form due now, once the parts have started; not awaited either, and
   // `toolsMoved` is for tests
   r.toolsMoved = r.ready.then(() => r.moveToolEntries()).catch((err) => r.log(`Connect your tools could not move its entries: ${errorText(err)}`));
+  // the old folders deleted once nothing older is installed or running (docs/notes/131-folders-under-one-name.md), after
+  // the parts have started and after the steps above have begun; not awaited either, and `cleanedUp` is for tests
+  r.cleanedUp = r.ready.then(() => r.cleanUp({ home: os.homedir(), env: process.env, log: (l) => r.log(l) }))
+    .catch((err) => r.log(`The clean-up failed: ${err && err.message}`));
   return r;
 }
 

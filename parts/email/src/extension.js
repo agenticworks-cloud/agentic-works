@@ -15,13 +15,15 @@ const { createStore, accountIn } = require('./store');
 const { createChecker } = require('./checker');
 const { createPoller } = require('./poller');
 const { createSerial } = require('./serial');
-const { createFolders } = require('./folders');
+const { createFolders, endsRound } = require('./folders');
 const { rowsOf, badgeOf, needsYouLine, recordRow, messageRow } = require('./list');
+const { tldrMessages } = require('./ask');
+const { createClaims, createAheadPass, listText, stampOf, tldrShape } = require('./ahead');
 const { EmailSidebar } = require('./sidebar');
 const { Threads, VIEW_TYPE, isHttps } = require('./thread');
 const { ASK_EVERY_MS, ASK_SOON_MS } = require('./jiraLinks');
 const { createSavedTabs } = require('./savedTabs');
-const { createCopies } = require('./copies');
+const { createCopies, oneLine } = require('./copies');
 const { hideText, holderFor } = require('./secretHide');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen');
 const { createFrontSignal } = require('./front');
@@ -31,6 +33,8 @@ const CHECK_EVERY_MS = 120000;
 const OPEN_TABS_KEY = 'pigeon.openTabs.v1';   // workspaceState: the thread tabs open in this workspace (savedTabs.js)
 const AGENT_FILES = 'agentFiles';   // email.agentFiles: whether the copies are written
 const TEAMS_SWITCH = 'teams.enabled';   // agenticWorks.teams.enabled, the setting that switches the Teams part
+// the first line of needs-you.email, the list of what needs him, at the top of ~/.cache/agentic-works (note 129)
+const LIST_TITLE = "Needs you in Email: the email threads waiting on you now, newest first. Written by Agentic Works' Email part.";
 
 let current = null;
 
@@ -45,6 +49,9 @@ function activate(context, deps = {}) {
   const cacheDir = deps.cacheDir || path.join(os.homedir(), '.cache', 'agentic-works');
   const agentFiles = () => vscode.workspace.getConfiguration('email').get(AGENT_FILES, true) !== false;
   const teamsOn = () => vscode.workspace.getConfiguration('agenticWorks').get(TEAMS_SWITCH, true) !== false;
+  // Needs you's TL;DRs (note 129) are made and shown only while the Agents part is on, and its switch is too
+  const tldrOn = () => vscode.workspace.getConfiguration('agenticWorks').get('agents.enabled', true) !== false
+    && vscode.workspace.getConfiguration('agents').get('needsYouTldr.enabled', true) !== false;
 
   let service;            // Teams' sign-in while it is offered
   let serviceListener = null;
@@ -73,10 +80,11 @@ function activate(context, deps = {}) {
   const holder = holderFor(secretUse);
   const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
   const copiesOpen = createCopiesOpen({ part: 'email', dir: deps.copiesOpenDir || (deps.cacheDir ? path.join(deps.cacheDir, 'copies-open') : undefined) });
-  const copies = createCopies({ dir: path.join(cacheDir, 'email'), enabled: agentFiles, now, holder, open: copiesOpen, log });
+  const copiesDir = path.join(cacheDir, 'copies', 'email');   // the copies, .hidden-1, threads/ and photos/; current.email and needs-you.email are at the top of cacheDir
+  const copies = createCopies({ dir: copiesDir, currentFile: path.join(cacheDir, 'current.email'), listFile: path.join(cacheDir, 'needs-you.email'), enabled: agentFiles, now, holder, open: copiesOpen, log, tldrOf });
   // the thread tabs' reads and the folders' go one at a time, in the order asked; the checks never wait on them
   const serial = createSerial();
-  const photosDir = path.join(cacheDir, 'email', 'photos');   // also a resource root of the thread tabs
+  const photosDir = path.join(copiesDir, 'photos');   // also a resource root of the thread tabs
   // People's photos, shared: the list and the reading view show them, from this one `faces`. Its
   // Graph is the current sign-in's, so a photo is asked only while signed in (a failure is transient: asked again).
   let photoGraph = null;
@@ -88,6 +96,7 @@ function activate(context, deps = {}) {
     faces, photosDir, copies, frontChanged: createFrontSignal(vscode), serial,
     extensionUri: context.extensionUri, now, saved, log, hide: hideShort, signIn: () => signIn, store: () => store, chatEveryMs: deps.chatEveryMs, onCleared: () => refresh(),
     account: () => accountIn(path.join(configDir, 'email')),   // read from the folder: no sign-in is needed to know it
+    tldrOf,
   });
   // which links are the Jira part's (note 130): asked now; again 2, 5, 15 and 45 s on, as the Jira part, starting with this
   // window, signs in and checks Confluence; then every few minutes (a tab asks too, as it comes to the front)
@@ -99,11 +108,14 @@ function activate(context, deps = {}) {
   subs.push({ dispose: () => { clearInterval(linkTimer); for (const t of linkSoon) clearTimeout(t); } });
   // Copies written before they were hidden go, once, and the open tabs write theirs again; then the copies no window
   // shows any more (a window that died with tabs open), before any tab loads
-  if (clearOnce(path.join(cacheDir, 'email'), () => { try { copies.clearAll(); } catch (e) { log(e); throw e; } })) threads.recopy();
+  if (clearOnce(copiesDir, () => { try { copies.clearAll(); } catch (e) { log(e); throw e; } })) threads.recopy();
   try {
-    let names = []; try { names = fs.readdirSync(path.join(cacheDir, 'email', 'threads')); } catch (_) { /* none */ }
-    copiesOpen.sweep(names.filter((n) => n.endsWith('.email')).map((n) => path.join(cacheDir, 'email', 'threads', n)));
+    let names = []; try { names = fs.readdirSync(path.join(copiesDir, 'threads')); } catch (_) { /* none */ }
+    copiesOpen.sweep(names.filter((n) => n.endsWith('.email')).map((n) => path.join(copiesDir, 'threads', n)));
   } catch (e) { log(e); }
+  // the list of what needs him (note 129) is kept only while the copies and the TL;DR switch are on: one left from
+  // before either went off while no window ran (another machine's settings, say) goes now
+  if (!agentFiles() || !tldrOn()) copies.dropList();
 
   // His folders, and the search: read again in rounds (after each check that works while the view is on screen, and as
   // it comes on screen) and when he picks one. A read of an earlier sign-in shows nothing: the model compares `sign()`
@@ -294,7 +306,7 @@ function activate(context, deps = {}) {
     sidebar.update({
       view: shown,
       needs: { count: records.length, line: needsYouLine({ lastChecked, retrying, count: records.length }),
-        rows: records.map((r) => recordRow(r, now())), note: needsNote },
+        rows: records.map((r) => recordRow(r, now(), { tldr: tldrOn() })), note: needsNote },
       quickLinks: QUICK_LINKS,
       folders: ready ? inOrder(folders.list.top).map(({ node: n, depth }) => ({ key: n.id, name: n.name, indent: depth })) : [],
       pick: pickInfo,
@@ -302,6 +314,7 @@ function activate(context, deps = {}) {
       searchBox: { open: box.open, words: folders.lastWords, focus: box.focus },
       ...place,
     });
+    tldrFiles({ ready, records, lastChecked });
   }
 
   /** Sign Out and another account: the folders, the search and what the page picked are gone. */
@@ -386,6 +399,7 @@ function activate(context, deps = {}) {
       if (result === 'stale') return;   // its sign-in is over: the next one says what is shown
       retrying = false;
       refresh();
+      tldrAfterCheck();   // the rows' TL;DRs (note 129), after every check that ends, checked or skipped
       threads.refresh().catch(log);
       // then his folders, while the view is on screen: queued after the tabs' reads, and never holding up a check
       if (sidebar.visible) folders.round().catch(log);
@@ -397,6 +411,151 @@ function activate(context, deps = {}) {
     run, everyMs: CHECK_EVERY_MS, isFocused: () => vscode.window.state.focused, timers: deps.timers,
     onThrottle: (note) => { retrying = !!note; refresh(); }, onError: onCheckError,
   });
+
+  // Needs you, ahead (note 129): after each check that ends, one window (the claims in files decide which) makes the
+  // TL;DR of each thread in Needs you whose newest email has none, newest first, one at a time.
+  // A run's read that ends a round as the folders' reads do (Microsoft busy, offline, no answer in time, a sign-in that
+  // needs him) holds the pass: the round's other runs would each read into it, so none goes until a check ends
+  let tldrHeld = false;
+  const tldrLog = (e) => { if (!disposed) log(e); };   // the output closes with Email: a run still out says nothing
+  const tldrPass = createAheadPass({
+    // a claim only while Teams is still signed in as this sign-in's account (the ready check's own look): a Sign Out
+    // after that check's last look would find the claims folder made again after its wipe
+    claims: createClaims({ dir: path.join(configDir, 'email', 'claims'), now, may: () => signedInAs(knownAccount) }),
+    wanted: tldrWanted, ready: tldrReady, run: runTldr, log: tldrLog,
+  });
+
+  /** After a check that ends: the hold ends, and the pass goes. It never starts by itself, so a run waiting out its
+   *  two or ten minutes goes at the first check after them. */
+  function tldrAfterCheck() {
+    tldrHeld = false;
+    tldrPass.kick().catch(tldrLog);
+  }
+
+  /** Teams still signed in as `account`: what Email sees of a Sign Out begun there before its 'forget' comes. */
+  function signedInAs(account) {
+    const st = service ? service.state() : null;
+    return !!st && st.signedIn && (st.accountId || 'unknown') === account;
+  }
+
+  /** The threads a TL;DR is wanted for: Needs you's rows while they show and are this sign-in's account's, newest
+   *  first, whose newest email has none, or one of another shape (a window of another build may have written it). Each
+   *  has that email's id (`through`) and, as its name, the subject as its record keeps it, hidden. */
+  function tldrWanted() {
+    if (shown !== 'ready' || !store || store.accountId() !== knownAccount) return [];
+    return rowsOf(store.emails()).filter((r) => !tldrShape(r.tldr)).map((r) => ({
+      key: 'email:' + r.conversationId, through: r.id, name: r.subject || '(no subject)', conversationId: r.conversationId,
+    }));
+  }
+
+  // A TL;DR run could go now: the switch on, the view ready and signed in, Teams still signed in as this sign-in's
+  // account, nothing held, and the Agents part able to run one. Its command missing (the part off, or not installed)
+  // throws or answers nothing: not ready, either way
+  async function tldrReady() {
+    const can = () => tldrOn() && shown === 'ready' && !!signIn && !tldrHeld && signedInAs(knownAccount);
+    if (!can()) return false;
+    try {
+      const r = await vscode.commands.executeCommand('perch.itemLinesReady');
+      // looked at again: a claim makes the claims folder, which a Sign Out while the answer came has just removed
+      return !!(r && r.ok === true) && can();
+    } catch (e) { return false; }
+  }
+
+  /**
+   * One thread's TL;DR: his addresses, then the thread read as its tab reads it, and the emails after his last reply,
+   * less junk and deleted ones, hidden, handed to the Agents part with his first address. Its lines, hidden, are kept
+   * on the thread's newest email in Needs you, unless the account signed out or changed, the switch went off, or Email
+   * stopped, meanwhile, and only if the answer is of the shape this build keeps.
+   */
+  async function runTldr(item) {
+    const mine = epoch, account = knownAccount, sign = signIn;
+    if (!sign) return { none: 'signed out meanwhile' };   // a Sign Out between the ready check and the claim
+    // the switch off, a Sign Out (here, in another window, or begun in Teams), another account, or Email stopped:
+    // nothing more of it
+    const alive = () => tldrOn() && !disposed && mine === epoch && store.accountId() === account && signedInAs(account);
+    const gone = () => ({ none: tldrOn() ? 'signed out meanwhile' : 'switched off' });
+    let addresses, read;
+    try {
+      // his addresses first, as Teams asks who he is before it reads: a /me that fails, or names none (his replies
+      // couldn't be told from the others' emails), costs no read of the thread
+      addresses = await sign.addresses();
+      if (!addresses.length) return { none: 'no address of his' };
+      read = await sign.mail.threadOf(item.conversationId);
+    } catch (e) {
+      if (endsRound(e)) tldrHeld = true;   // the round's other runs would each read into it: held, as above
+      throw e;
+    }
+    const messages = tldrMessages(read.messages, new Set(addresses.map((a) => String(a).toLowerCase())), hideShort);
+    if (!messages.length) return { none: 'nothing from others after his last reply' };
+    if (!alive()) return gone();   // an account gone while it read: nothing of it is run
+    const answer = await vscode.commands.executeCommand('perch.makeItemLines',
+      { key: item.key, name: item.name, unit: 'email', kind: 'email', me: addresses[0], messages });
+    if (!answer || !Array.isArray(answer.lines)) return { none: (answer && answer.none) || 'no answer' };
+    if (!alive()) return gone();
+    // the Agents part ships apart from Email: an answer is kept only in the shape the folder's TL;DRs are drawn in
+    if (!tldrShape(answer)) return { none: 'an answer of another shape' };
+    // not kept (the email counts no more, or a write the folder refuses): the run failed, and the same email is tried
+    // again after ten minutes
+    const { lines, count, unit, to, at } = answer;
+    if (!store.putTldr(item.through, { lines: lines.map((l) => hideShort(l)), count, unit, to, at })) return { none: 'not kept' };
+    refresh();   // the row shows it at once: the folder's watch may come later, or not at all
+    return { made: true };
+  }
+
+  /**
+   * The TL;DRs (note 129) of the threads in Needs you, by conversation id: a thread's is its row's, while the switch is
+   * on and the folder is this window's account's; else none. It is kept on the thread's newest email, so a newer one
+   * leaves the thread with none until its own run. `rows`: Needs you's rows as a refresh has just read them; without
+   * them the folder is read once, when the first thread is asked. Ask, a copy's write and the copies' check at each
+   * refresh all ask through one of these, so they can't disagree.
+   */
+  function tldrLookup(rows = null) {
+    let byId = null;
+    return (conversationId) => {
+      if (!byId) {
+        byId = new Map();
+        if (tldrOn() && ownFolder()) {
+          for (const r of rows || rowsOf(store.emails())) if (tldrShape(r.tldr)) byId.set(r.conversationId, r.tldr);
+        }
+      }
+      return byId.get(conversationId) || null;
+    };
+  }
+
+  /** A thread's TL;DR for Ask and a copy's write, by its conversation id, as the folder has it now; or null. */
+  function tldrOf(conversationId) { return tldrLookup()(conversationId); }
+
+  /** Whether the folder's records are of this window's sign-in's account: another window may have taken it since. */
+  function ownFolder() { return knownAccount !== null && !!store && store.accountId() === knownAccount; }
+
+  /**
+   * The TL;DRs in the files an agent reads (note 129), at each refresh: after a change of the folder (this window's or
+   * another's), a check, a TL;DR kept, or a switch. An open copy is written again when its TL;DR came, changed or went,
+   * as the rows the refresh read have it (while the view isn't ready, as one read of the folder has it, made only for
+   * an open copy); and the list of what needs him, once a check has worked, while the view is ready, the copies and
+   * the switch are on and the folder is this window's account's, is made, and written when its text changed or its
+   * file is gone. Neither stops the refresh: a write that fails is logged. Once Email has stopped, neither.
+   */
+  function tldrFiles({ ready, records, lastChecked }) {
+    if (disposed) return;
+    try { if (copies.tldrChanged(tldrLookup(ready ? records : null))) threads.recopy({ front: false }); } catch (e) { log(e); }
+    if (!ready || lastChecked == null || !agentFiles() || !tldrOn() || !ownFolder()) return;
+    // a write that fails is logged by writeList, once till one works
+    try { copies.writeList(listText(LIST_TITLE, records.map(listEntry))); } catch (e) { log(e); }
+  }
+
+  /** A row as the list names it: its subject, hidden as the copies' is; its conversation id on a line of its own,
+   *  outside the hiding (beside a subject that holds a secret, a long id is taken for one too); its newest email's
+   *  sender, time and preview, hidden; each on one line. Its TL;DR's lines are hidden already. */
+  function listEntry(r) {
+    const from = r.from || {};
+    return {
+      name: oneLine(hideShort(String(r.subject || '(no subject)'))),
+      ids: `conversation id ${oneLine(r.conversationId)}`,
+      line: oneLine(hideShort(`${from.name || from.address || ''}, ${stampOf(r.receivedDateTime)}: ${r.preview || ''}`)),
+      tldr: tldrShape(r.tldr) ? Object.assign({}, r.tldr, { lines: r.tldr.lines.map(oneLine) }) : null,
+    };
+  }
 
   /** A sign-in: the records are of this account or are wiped, and checks are made on this sign-in's token. `named`: it
    *  begins again only because the folder names its account (signInBack), and is made only if the folder still does. */
@@ -524,7 +683,14 @@ function activate(context, deps = {}) {
 
   subs.push(vscode.workspace.onDidChangeConfiguration((e) => {
     if (e.affectsConfiguration(`agenticWorks.${TEAMS_SWITCH}`)) recompute();
-    if (e.affectsConfiguration(`email.${AGENT_FILES}`)) { if (agentFiles()) threads.recopy(); else copies.clearAll(); }   // off means the copies go
+    // off means the copies go, and the list of what needs him; on again, the open tabs write theirs, and the list too
+    if (e.affectsConfiguration(`email.${AGENT_FILES}`)) { if (agentFiles()) { threads.recopy(); refresh(); } else copies.clearAll(); }
+    // the TL;DR switch (note 129), at once: on, the rows, the copies and the list show the TL;DRs kept, and the missing
+    // ones are made; off, none, and the list goes
+    if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agenticWorks.agents')) {
+      if (!tldrOn()) copies.dropList();
+      refresh(); tldrPass.kick().catch(tldrLog);
+    }
   }));
 
   // Agentic Works' keepOn for Teams (src/extension.js), copied: a part cannot reach the host's method. Puts the switch
@@ -610,10 +776,12 @@ function activate(context, deps = {}) {
   current = {
     switchOff: () => { switchingOff = true; },
     dispose() {
-      disposed = true;
+      disposed = true;   // first: a refresh after this writes neither the list nor a copy (note 129)
+      // switched off, nothing keeps the copies, current.email or the list of what needs him up to date: all go
       if (switchingOff) { saved.switchOff(() => threads.closeAll()); copies.clearAll(); } else saved.windowClosing();
       saved.dispose();
       poller.stop();
+      tldrPass.dispose();   // a TL;DR run still out keeps nothing and says nothing (disposed), and none goes after it
       dropChecker();   // a sign-in waiting on a check in flight makes nothing once that check ends
       release();
       if (storeListener) storeListener.dispose();

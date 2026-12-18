@@ -6,11 +6,17 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { socketDir, privateFolder, listSockets, request, lookForHeld, hideInWindows } = require('../src/secretWindows');
+const { windowsDir, oldSocketDir, socketDir, socketDirs, privateFolder, listSockets, request, lookForHeld, hideInWindows } = require('../src/secretWindows');
 const { shortTmp } = require('./shortTmp');
 
+// the home a call that names none would use: a folder of the test's, never this machine's (an older version's windows
+// are asked too, when their folder exists)
+const homeOfTest = shortTmp('secret-home-');
+process.env.HOME = homeOfTest;
 assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/d' } }), '/d');
-assert.strictEqual(socketDir({ env: {}, home: '/h' }), '/h/.local/share/perch/secret-windows');
+assert.strictEqual(socketDir({ env: {}, home: '/h' }), '/h/.local/share/agentic-works/secret-windows');
+assert.strictEqual(windowsDir('/h'), '/h/.local/share/agentic-works/secret-windows');
+assert.strictEqual(oldSocketDir('/h'), '/h/.local/share/perch/secret-windows');
 assert.strictEqual(socketDir({ env: {}, home: '/' + 'h'.repeat(90), uid: 7 }), path.join(os.tmpdir(), 'aw-secret-7'));
 assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/' + 'd'.repeat(95) }, uid: 7 }), path.join(os.tmpdir(), 'aw-secret-7'));
 // the edge: a socket path of 100 characters (the folder's 80, then /window-9999999.sock) stays; one of 101 falls back
@@ -158,7 +164,7 @@ process.env.AW_SECRET_SOCKET_DIR = nowhere;
   {
     const asked = [], H = { pid: 4242, start: 's1' };
     const replies = { 'window-1.sock': { refused: 'not-running' }, 'window-2.sock': {}, 'window-3.sock': { texts: ['h'], notice: null } };
-    const opts = { env: { AW_SECRET_WINDOW: '2' }, socketDir: () => '/d', listSockets: () => ['/d/window-1.sock', '/d/window-2.sock', '/d/window-3.sock'],
+    const opts = { env: { AW_SECRET_WINDOW: '2' }, socketDirs: () => ['/d'], listSockets: () => ['/d/window-1.sock', '/d/window-2.sock', '/d/window-3.sock'],
       request: async (sock, msg) => { asked.push([path.basename(sock), msg]); return replies[path.basename(sock)]; } };
     assert.deepStrictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, opts), { texts: ['h'], notice: null });
     assert.deepStrictEqual(asked.map((a) => a[0]), ['window-2.sock', 'window-1.sock', 'window-3.sock']);
@@ -180,7 +186,7 @@ process.env.AW_SECRET_SOCKET_DIR = nowhere;
       return Promise.resolve(none[i]);
     };
     assert.strictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } },
-      { env: {}, socketDir: () => '/d', listSockets: () => socks, request: ask }), null);
+      { env: {}, socketDirs: () => ['/d'], listSockets: () => socks, request: ask }), null);
     assert.deepStrictEqual(tried, [0, 1, 2, 3, 4], 'each asked in turn');
     // a request that never settles: null within timeoutMs, given no more than it (raced, so that a hide that never
     // settles fails here rather than hanging)
@@ -188,7 +194,7 @@ process.env.AW_SECRET_SOCKET_DIR = nowhere;
     const t0 = Date.now();
     const hung = new Promise((resolve) => setTimeout(resolve, 1000, 'not settled').unref());
     assert.strictEqual(await Promise.race([hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, { env: {}, timeoutMs: 50,
-      socketDir: () => '/d', listSockets: () => ['/d/window-1.sock', '/d/window-2.sock'],
+      socketDirs: () => ['/d'], listSockets: () => ['/d/window-1.sock', '/d/window-2.sock'],
       request: (sock, msg, o) => { given.push(o.timeoutMs); return new Promise(() => {}); } }), hung]), null);
     assert.ok(Date.now() - t0 < 1000, `null after ${Date.now() - t0} ms`);
     assert.ok(given.length >= 1 && given.every((ms) => ms > 0 && ms <= 50), JSON.stringify(given));
@@ -203,7 +209,54 @@ process.env.AW_SECRET_SOCKET_DIR = nowhere;
     assert.deepStrictEqual(w9.got, [{ op: 'hide', texts: ['t'], fields: [null], holder: H, where: { item: 'i' } }]);
   }
 
+  // an older version's folder (note 131): listed after the new one, and only while it is a folder
+  {
+    const home = tmp(), oldDir = oldSocketDir(home), newDir = windowsDir(home);
+    assert.deepStrictEqual(socketDirs({ env: {}, home }), [newDir], 'no old folder: not listed');
+    fs.mkdirSync(oldDir, { recursive: true, mode: 0o700 });
+    assert.deepStrictEqual(socketDirs({ env: {}, home }), [newDir, oldDir], 'the old folder, after the new');
+    assert.deepStrictEqual(socketDirs({ env: { AW_SECRET_SOCKET_DIR: oldDir }, home }), [oldDir], 'not listed twice');
+    const fb = path.join(os.tmpdir(), 'aw-secret-7');
+    assert.deepStrictEqual(socketDirs({ env: {}, home: path.join(home, 'h'.repeat(90)), uid: 7 }), [fb], 'the fall-back, with no old folder under that home');
+    fs.rmSync(path.join(home, '.local', 'share', 'perch'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(home, 'file'), '');
+    assert.deepStrictEqual(socketDirs({ env: {}, home: path.join(home, 'file') }), [windowsDir(path.join(home, 'file'))], 'no folder at all');
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+
+  // an older window's socket in the old folder is asked, after the new folder's; a dead one there is left
+  {
+    const home = tmp(), newDir = windowsDir(home), oldDir = oldSocketDir(home);
+    for (const d of [newDir, oldDir]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    const H = { pid: 4242, start: 's1' };
+    const fresh = await fake(newDir, 5, () => ({}));   // a window of the new version that doesn't answer the hide
+    const older = await fake(oldDir, 6, (m) => (m.op === 'hide' ? { texts: ['old'], notice: null } : m.op === 'any' ? { any: true } : { hits: [hit(0, 'oldold')] }));
+    assert.deepStrictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, { env: { AW_SECRET_WINDOW: '5' }, socketDirs: () => socketDirs({ env: {}, home }) }),
+      { texts: ['old'], notice: null });
+    assert.deepStrictEqual([fresh.ops(), older.ops()], [['hide'], ['hide']], 'the new folder first, then the old');
+    // the window AW_SECRET_WINDOW names is asked first wherever its socket is listed
+    fresh.got.length = older.got.length = 0;
+    assert.deepStrictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, { env: { AW_SECRET_WINDOW: '6' }, socketDirs: () => socketDirs({ env: {}, home }) }),
+      { texts: ['old'], notice: null });
+    assert.deepStrictEqual([fresh.ops(), older.ops()], [[], ['hide']], 'the named window, in the old folder, first');
+    // the look asks both folders
+    assert.deepStrictEqual((await lookForHeld(['abc'], { dirs: socketDirs({ env: {}, home }) })).map((h) => h.handle), ['oldold']);
+    // a dead socket in the old folder is left; one in the new folder is removed
+    fs.writeFileSync(path.join(oldDir, 'window-77.sock'), '');
+    fs.writeFileSync(path.join(newDir, 'window-78.sock'), '');
+    assert.strictEqual(await hideInWindows(['t'], { fields: [null], holder: H, where: { item: 'i' } }, { env: {}, timeoutMs: 500,
+      socketDirs: () => socketDirs({ env: {}, home }), request: (s, m, o) => request(s, m, o).then((r) => (path.basename(s) === 'window-5.sock' || path.basename(s) === 'window-6.sock' ? null : r)) }), null);
+    assert.ok(!fs.existsSync(path.join(newDir, 'window-78.sock')), 'a dead socket in the new folder is removed');
+    assert.ok(fs.existsSync(path.join(oldDir, 'window-77.sock')), 'a dead socket in the old folder is left');
+    assert.strictEqual(await request(path.join(oldDir, 'window-77.sock'), { op: 'any' }, { keepDead: true }), null);
+    assert.ok(fs.existsSync(path.join(oldDir, 'window-77.sock')), 'left with keepDead');
+    assert.strictEqual(await request(path.join(oldDir, 'window-77.sock'), { op: 'any' }), null);
+    assert.ok(!fs.existsSync(path.join(oldDir, 'window-77.sock')), 'removed without it');
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+
   await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
+  fs.rmSync(homeOfTest, { recursive: true, force: true });
   for (const d of [nowhere, d0, dl, d1, d2, d3, d4, d5, d6, d7, d9]) fs.rmSync(d, { recursive: true, force: true });
   console.log('secretWindows tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

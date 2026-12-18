@@ -13,21 +13,22 @@ const COMMAND = 'perch.openItemChat';
  * @param conv  what Conversations.conv gives: { kind, id, name, members } or { kind, id, teamId, team, name }
  * @param chat  a chat's Graph record, if the chat list has it yet
  * @param o.hide  (text) → the text with its secrets hidden (note 123): the names in the spec go through it
+ * @param o.tldr  the conversation's TL;DR made ahead (note 129), which Ask draws at the end of the chat; none, no key
  */
-function conversationSpec(ref, conv, chat, meId, { hide = (t) => t } = {}) {
+function conversationSpec(ref, conv, chat, meId, { hide = (t) => t, tldr = null } = {}) {
   const isChannel = ref.kind === 'channel';
   // the full name is the chat's own; before the list has the chat, the tab's name stands in
   const full = hide(isChannel ? conv.name : (chat ? chatName(chat, meId) : conv.name) || '');
   const members = (conv.members || []).join(', ');
   const channelPath = hide([conv.team, conv.name].filter(Boolean).join(' › '));
-  return {
+  return Object.assign({
     key: isChannel ? `teams:channel:${ref.teamId}/${ref.id}` : `teams:chat:${ref.id}`,
     name: hide(isChannel ? shortName(conv.name) : chat ? chatTabName(chat, meId) : shortName(conv.name)),
     tooltip: isChannel ? channelPath : [full, members].filter(Boolean).join(': '),
     about: isChannel
       ? `This chat is about the Teams channel ${channelPath} (team id ${ref.teamId}, channel id ${ref.id}).`
       : `This chat is about the Teams chat ${full} (chat id ${ref.id}).`,
-  };
+  }, tldr ? { tldr } : null);
 }
 
 /**

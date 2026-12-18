@@ -96,7 +96,7 @@ output. Read the files themselves for their current state. Continue from the end
   the part left out is not left out entirely.
 - Pasted images are listed as `[image]`, not sent again.
 - **Budget: 40K tokens inline.** Above that, the most recent turns that fit go inline, and the whole
-  discussion is written to `~/.cache/perch/handoff/<session>-<n>.md` (mode 0600, in a 0700
+  discussion is written to `~/.cache/agentic-works/handoff/<session>-<n>.md` (mode 0600, in a 0700
   directory), and the text names that file and how many turns are in it only.
 - The first message is the handoff followed by what the user types, so it sits after the new
   agent's cached prefix like any message. Perch still builds no request; the agent gets a message.
@@ -227,7 +227,7 @@ crosses providers. Worth doing with the first build, since it is the same code.
   ChatGPT login"), and is marked as a warning when the conversation leaves an account of the user's
   own (Bedrock, the gateway) for a vendor's service. With no confirmation, that line and Preview are
   what stand before the first message sends it.
-- The handoff files under `~/.cache/perch/handoff/` are the user's alone and are removed with the
+- The handoff files under `~/.cache/agentic-works/handoff/` are the user's alone and are removed with the
   tab.
 
 ## What not to do
@@ -313,6 +313,20 @@ crosses providers. Worth doing with the first build, since it is the same code.
      switched back and forth without a word piled up empty stretches, and a reload then put the
      records' stretches under the wrong dividers. Each period now records whether anything was said
      in it (`said`), an empty one is dropped at the next switch, and a reload reads no record for one.
+   - Found live, 2026-12-17 (Sean: "everytime i install(reinstall) and start up works, it shows hello
+     prompt, why??"): a tab that went Claude → Codex → Claude ended, at every start, on its Codex
+     stretch, an old "hello" said there last, with Claude's latest words above Codex's. A reload reads
+     a Claude record with `getSessionMessages`, from the latest compaction on, and that session had
+     compacted since the tab came back to it, so the handoff that cut the record was gone: the one
+     stretch read went to the tab's first stretch on Claude, and its last showed nothing. A record's
+     stretches now go to the tab's stretches on it from the newest back: a stretch the compaction
+     took shows nothing, and a record with more stretches than the tab's on it (one that came with a
+     copy) gives the oldest together to the tab's first, where the newest used to be dropped. Fixed on
+     `replay-after-compaction`, merged locally into main in `839ea587` and included in 1.1.47; the
+     test follows the reload of Claude → Codex → Claude in `test/host.test.js`. A mutation check at
+     the merge found one of its rules untested, and its test was added on main the same day: a reload
+     right after the tab came back to Claude, before a word, still shows the tab's first stretch on
+     Claude.
 3. **The model pill across vendors, and the card**, with Preview; *In a new tab* comes free here.
 4. **Switching back by resume**, and the Codex backend switch carrying the discussion too.
 

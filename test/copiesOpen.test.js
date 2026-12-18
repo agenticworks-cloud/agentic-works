@@ -7,9 +7,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { createCopiesOpen, clearOnce } = require('../parts/teams/src/copiesOpen');
+const { createCopiesOpen, clearOnce, defaultDir } = require('../parts/teams/src/copiesOpen');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aw-copiesopen-'));
+
+test('the default folder is ~/.local/share/agentic-works/copies-open', () => {
+  assert.strictEqual(defaultDir(), path.join(os.homedir(), '.local', 'share', 'agentic-works', 'copies-open'));
+});
 const F = '/x/copies/chat-one.md';
 
 test('a copy shown in two windows stays until the last one closes', () => {

@@ -316,7 +316,7 @@ Expanding an epic shows its tasks and sub-tasks, with Sean's in normal
 weight and others' in grey.
 
 **Caching.** The tree for each project and period is cached as files
-under `~/.jay/cache/`. When the sidebar opens, it shows the cached tree
+under `~/.cache/agentic-works/copies/jira/cache/`. When the sidebar opens, it shows the cached tree
 at once, then refreshes in the background (Sean). A failed refresh
 leaves the cached tree in place with a quiet "Offline, retrying" line.
 
@@ -367,9 +367,9 @@ Atlassian's own extension ("Atlassian: Jira, Rovo Dev, Bitbucket",
 - **jay's own tab stays fully supported,** described below under "The
   ticket tab".
 - **Claude still knows the ticket.** On each click, jay fetches the
-  ticket and writes `~/.jay/issues/<KEY>.jira`, as it does when opening
-  its own tab. It also marks the ticket seen and writes `current.jira`
-  when the window is focused.
+  ticket and writes `~/.cache/agentic-works/copies/jira/issues/<KEY>.jira`,
+  as it does when opening its own tab. It also marks the ticket seen and
+  writes `~/.cache/agentic-works/current.jira` when the window is focused.
 - **Tracking the tab in front.** jay watches the editor tabs. When the
   active tab is a webview whose title contains a ticket key, and jay has
   opened that key in this window, jay treats it as the ticket in front:
@@ -430,12 +430,28 @@ to have only one tab for jira or confluence as well?", then "yes" to
 labels by kind, as Teams and Email have; before, the tab carried the
 key)*. A tab VS Code brings back with its old label takes **Jira** as it
 attaches. Built on works7, merged locally into main in `b4e58fa0` and
-included in 1.1.42. Its icon is the Activity Bar's two chevrons (Sean,
-2026-12-01; before, VS Code's own). VS Code doesn't recolor tab icons for
-the theme, so there are two files, in VS Code's own icon grey for light
-and dark themes (`media/ticket-tab-light.svg`,
-`media/ticket-tab-dark.svg`). A Confluence page's tab keeps VS Code's icon
-(Sean: "leave confluence page's icon as it is"). It shows:
+included in 1.1.42. **After a reload** *(Sean, 2026-12-17, of two Teams
+tabs: "didn't we say we want only one per kind?")*: VS Code brings a Jira
+tab back with no page until it is shown, so opening a ticket didn't
+close it. Opening a ticket now closes those waiting Jira tabs too, all
+but the new one in front, and forgets them, as Email's thread tab does
+(note 117); a page tab does the same for waiting Confluence tabs (note
+102), and neither touches the other's. Each tab's saved entry keeps
+whether its page has an editor open, and while an entry with no page may
+have had one, or an open tab has one, no waiting tab is closed, since
+all are labelled alike *(as Email's)*. Built on works7 (2026-12-17),
+merged locally into main in `5cdf8e9d` and included in 1.1.47. A mutation
+check at the merge found three of its rules untested, and their tests were
+added on main the same day: the new tab in front is not closed; an open
+page with an editor keeps the waiting page tabs; and a tab opened within
+the restore's wait forgets the saved tabs VS Code didn't bring back, so
+none opens again beside it after the wait. The first and last hold in
+Teams too. Its icon is the Activity Bar's two chevrons (Sean, 2026-12-01;
+before, VS Code's own). VS Code doesn't recolor tab icons for the theme,
+so there are two files, in VS Code's own icon grey for light and dark
+themes (`media/ticket-tab-light.svg`, `media/ticket-tab-dark.svg`). A
+Confluence page's tab keeps VS Code's icon (Sean: "leave confluence page's
+icon as it is"). It shows:
 
 - **Header:** the path (epic › task › sub-task), each part clickable;
   then the key, type and title; and an "Open in Jira" link.
@@ -769,7 +785,7 @@ plus new comments; new epics don't add to it.
 are unchanged; they no longer add to it.
 
 "Seen" is kept by jay as the time Sean last looked at each ticket,
-because Jira has no read state. It is stored in `~/.jay/seen.json`
+because Jira has no read state. It is stored in `~/.local/share/agentic-works/jira/seen.json`
 *(builder's call)*.
 
 A ticket counts as seen when its tab:
@@ -790,11 +806,11 @@ seen. That limit is stated in the README.
 
 ## How the agent knows the ticket in front
 
-Each open ticket tab has a plain-text file, `~/.jay/issues/<KEY>.jira`.
+Each open ticket tab has a plain-text file, `~/.cache/agentic-works/copies/jira/issues/<KEY>.jira`.
 The agent sees it as the active file, the way it sees chirp's `.teams`
 files (Sean).
 
-- `~/.jay/current.jira` holds the ticket most recently in front in any
+- `~/.cache/agentic-works/current.jira` holds the ticket most recently in front in any
   window. Only the window where it's in front writes it, as in chirp.
   It carries a time line, `# Brought to the front: 2026-12-02T22:03:05Z`
   (UTC), after its three header lines, so an agent holding several
@@ -825,7 +841,7 @@ files (Sean).
   jay never writes `~/.claude/CLAUDE.md`. The README gives the line:
 
   ```
-  - Jira: when I say "this ticket", "this issue" or "the epic" without a key, read ~/.jay/current.jira (written by jay); change Jira only when I say so, with the Jira MCP server and the keys in it.
+  - Jira: when I say "this ticket", "this issue" or "the epic" without a key, read ~/.cache/agentic-works/current.jira (written by jay); change Jira only when I say so, with the Jira MCP server and the keys in it.
   ```
 
 **Agents other than perch** rely on that rule line, as with chirp.
@@ -842,7 +858,7 @@ without perch no agent sees it as the active file.
 **Custom-editor experiment (Sean, 2026-11-19).** This was an early
 throwaway spike, before the ticket tab was built. It tested whether
 making the ticket tab a `CustomEditorProvider` for
-`~/.jay/issues/<KEY>.jira`, so the tab is backed by that file, lets
+`~/.cache/agentic-works/copies/jira/issues/<KEY>.jira`, so the tab is backed by that file, lets
 agents see the ticket as the active file with no rule line.
 
 **Result, 2026-11-19, checked live with Sean in VS Code:**
@@ -896,7 +912,8 @@ mode 600, using chirp's `mirror.js`.
   makes another ticket current afterwards *(my call)*. A window closing
   keeps them.
 - `jay.agentFiles: false` turns the files off and deletes them.
-- Sign Out deletes everything under `~/.jay`. Other windows sign out
+- Sign Out deletes the copies (`~/.cache/agentic-works/copies/jira`), the current files and `seen.json`; nothing else in the
+  shared `~/.cache/agentic-works`. Other windows sign out
   too: they notice the secrets going, or the shared signed-out flag at
   their next poll, and stop, close their tabs and forget what they hold.
 
@@ -933,7 +950,7 @@ The sidebar shows which one is in use: "Signed in as … (API token)" or
   jay runs the command in `jay.signIn.refreshCommand`, for example
   `your-login --refresh`, then re-reads the file.
   - At most one refresh runs at a time across jay's windows *(builder's
-    call: a lock under `~/.jay`)*.
+    call: a lock under `~/.local/share/agentic-works/jira`)*.
   - The command does the locking against other tools itself.
   - jay runs it with no terminal and stdin closed, and kills it after
     60 seconds, so a login tool that wants an interactive login can't
@@ -1013,7 +1030,7 @@ cache, then refreshes it in full.
 | `jay.placeholderAssignees` | `[]` | Display names or account ids that count as unclaimed |
 | `jay.columns` | `["key","summary","status"]` | Tree and search-result columns, in order: key, summary, assignee, status, type, priority, due, labels, estimate |
 | `jay.ticketView` | `"jay"` | `"atlassian"`: open tickets in the Atlassian extension's page, falling back to jay's own tab; `"jay"`: jay's own tab |
-| `jay.agentFiles` | true | Write `~/.jay/issues/*.jira` and `current.jira` |
+| `jay.agentFiles` | true | Write `~/.cache/agentic-works/copies/jira/issues/*.jira` and `current.jira` |
 
 `jay.site`, `jay.signIn.tokenFile` and `jay.signIn.refreshCommand` are read only from your user settings (or the remote's settings in a remote window; no `machine` scope, which remote windows would ignore), so a repo's workspace settings can't send the token elsewhere or pick a command to run.
 
@@ -1022,7 +1039,7 @@ cache, then refreshes it in full.
 Opening a ticket and asking Claude about it:
 
 ```
- Sean        jay sidebar      jay host               Jira REST          ~/.jay files        perch / Claude    Jira MCP
+ Sean        jay sidebar      jay host               Jira REST          agent files         perch / Claude    Jira MCP
   |               |               |                       |                    |                    |               |
   |-- click ----->|               |                       |                    |                    |               |
   |               |-- open(KEY) ->|                       |                    |                    |               |
@@ -1119,7 +1136,7 @@ the final review". jay follows it:
 **Copied from chirp and adapted:**
 
 - `src/poller.js`;
-- `src/mirror.js` (`~/.jay`, `.jira` files, `current.jira`);
+- `src/mirror.js` (`~/.cache/agentic-works/copies/jira`, `.jira` files, `current.jira`);
 - the sidebar webview pattern;
 - the allowlist HTML sanitizer, for anything rendered as HTML;
 - `test/vscodeStub.js`;
@@ -1175,8 +1192,10 @@ Made while writing the plan:
   - jay refreshes 240 seconds before expiry, under the 300 a typical
     jira-mcp refresh uses, so a freshly refreshed token never looks
     "expiring" to jay;
-  - the cross-window lock is `~/.jay/refresh.lock`, with locks older
-    than 90 seconds treated as stale;
+  - the cross-window lock is `~/.local/share/agentic-works/jira/refresh.lock`,
+    with locks older than 90 seconds treated as stale; while an older
+    version's folder is there, its `refresh.lock` is held too (taken, never
+    made), so an older window and this one don't refresh at once;
   - the command is killed after 60 seconds.
 - **A timed-out new comment** counts as saved if a comment by Sean,
   created within 5 minutes and with the same body (under `sameAdf`),
@@ -1278,7 +1297,7 @@ Questions that came up while building, and how they were settled:
 - Sprint and version pickers: which ones are listed, the defaults, and
   the fall-back to quarters.
 - Event scope: tree, open tabs, and Sean's tickets anywhere.
-- Seen state in `~/.jay/seen.json`.
+- Seen state in `~/.local/share/agentic-works/jira/seen.json`.
 - Agent file contents, the 50-comment cap, the CLAUDE.md line.
 - Poll intervals.
 - jay never writes a token file; an OAuth file is refreshed by a

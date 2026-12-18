@@ -84,12 +84,14 @@ Open **Settings → Agentic Works** (the gear on the AI view, the **Settings** r
 A switch takes effect at once, with no reload. A part that is off shows no icon, panel tab or commands; its open
 tabs close, and come back when you switch it on again. If an agent's turn is running, Agentic Works asks before stopping it.
 Switching Teams, Email, Jira & Confluence or Repos off also deletes the copies of the item in front that agents read
-(`~/.chirp/current.teams`; `current.email` in `~/.cache/agentic-works/email/`, with Email's copies of the threads
-there; `~/.jay/current.jira` and `current.confluence`; `current-pr.md` and `current-commit.md` in
-`~/.cache/agentic-works/repo-pages/`), so an agent doesn't answer from a part that is off; a window where the part is
-still on writes its copy again when an item comes to the front there. Uninstalling Agentic Works removes the secret
-check on what tools return (its program, and its entries in Claude Code's `~/.claude/settings.json`), Agentic Works'
-own skill (unless you edited it) and those six copies of the item in front; the company's skills stay.
+(`current.teams`, `current.email`, `current.jira`, `current.confluence`, `current-pr.md` and `current-commit.md`, at
+the top of `~/.cache/agentic-works/`; the parts' other copies are in its `copies/` folder), so an agent doesn't answer
+from a part that is off; a window where the part is still on writes its copy again when an item comes to the front
+there. Uninstalling Agentic Works removes the secret check on what tools return (its program, and its entries in
+Claude Code's `~/.claude/settings.json`), Agentic Works' own skill (unless you edited it), those six copies of the
+item in front and the lists of what needs you beside them (`needs-you.teams`, `needs-you.email`); the company's
+skills stay. Uninstall then deletes the old folders (`~/.chirp`, `~/.jay`, `~/.cache/perch`, `~/.cache/kestrel`,
+`~/.local/share/perch`) once nothing older is installed or running.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `email.*`, `jira.*`, `pullRequests.*`
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,
@@ -105,11 +107,12 @@ the same level (user, workspace or folder), unless the new one is already set th
 On its very first start Agentic Works opens the PRs tab once and then a terminal, so the bottom panel shows, and its
 **Get started** page in an editor tab. Open the page again any time with **Agentic Works: Get Started** in the Command Palette. It is Agentic Works' own
 page, with each step's controls in place. A step shows while its part is on. Without a company file the steps run:
-Connect Claude, Talk to Claude or Codex, Sign in to Teams, Connect Jira and Confluence, Sign in to GitHub, Search your
-code by meaning, Choose your parts. With one: Sign in to GitHub, Connect Claude, Talk to Claude or Codex, Connect your
-tools, Sign in to Teams, Connect Jira and Confluence, Search your code by meaning, Choose your parts. Connect your
-tools appears only when the company file lists at least one `mcpServers` entry. The first step not yet done is open,
-the others closed with their tick, and a step once done stays done. VS Code's own walkthrough is still there as a
+Connect Claude, Agentic Development Skill Pack, Sign in to Teams, Connect Jira and Confluence, Sign in to GitHub, Check
+messages for secrets, Search your code by meaning, Choose your parts. With one: Sign in to GitHub, Your email, Connect
+Claude, Agentic Development Skill Pack, Connect your tools, Sign in to Teams, Connect Jira and Confluence, Check
+messages for secrets, Search your code by meaning, Choose your parts. Your email appears only when the company file has
+an `email`, and Connect your tools only when it lists at least one `mcpServers` entry. The first step not yet done is
+open, the others closed with their tick, and a step once done stays done. VS Code's own walkthrough is still there as a
 fallback, on the Welcome page.
 
 Until every step shown has been done or dismissed with Not Now, each start opens the page again. Once they all have,
@@ -119,8 +122,8 @@ shows on the Connections page. Delete the file and the page comes back at each s
 or dismissed again.
 
 While the page is open, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, Connect
-Claude and Talk show Perch, Teams and Jira their own. Not Now doesn't, nor does a step done before the page opened.
-When the last step is done the side bar shows Repos. The page keeps the keyboard.
+Claude and the skill pack show Perch, Teams and Jira their own. Not Now doesn't, nor does a step done before the page
+opened. When the last step is done the side bar shows Repos. The page keeps the keyboard.
 
 **Agentic Works: Connections**, also in the Command Palette, is the page to come back to when a connection has dropped.
 It shows a row for each connection of the parts that are on (GitHub, Claude, your tools, Teams, Jira and Confluence,
@@ -145,11 +148,13 @@ files. Required keys are marked **required**.
 
 - `name` (**required**): the company's name.
 - `title` (optional): a non-empty string; the Get started page reads "Get started with <title>" (default Agentic Works).
-- `steps` (optional): `email`, `gateway`, `tools` and `talk`, each an optional non-empty string naming that step of
-  the Get started page (defaults Your email, Connect Claude, Connect your tools, Talk to Claude or Codex).
+- `steps` (optional): `email`, `gateway` and `tools`, each an optional non-empty string naming that step of the Get
+  started page (defaults Your email, Connect Claude, Connect your tools). A `talk` is still checked the same way, so an
+  older file keeps loading, and names nothing: the talk step is gone.
 - `notes` (optional): the company's own text at the top of a step's details, such as how its people get GitHub
-  access: keys `github`, `email`, `gateway`, `talk`, `tools`, `teams`, `jira`, `secrets`, `codebase`, `parts`; each markdown of
+  access: keys `github`, `email`, `gateway`, `tools`, `teams`, `jira`, `secrets`, `codebase`, `parts`; each markdown of
   up to 2000 characters, rendered like Agentic Works' own (escaped, https links only). A bad one is ignored with a note.
+  A `talk` note is still read, and shown nowhere.
 - `email` (optional): `domain` (**required**, such as `example.com`), `env` (an upper-case environment variable
   name, not one the system uses) and `example` (the name part shown in grey before `@<domain>`, such as `first.last`;
   `your.name` without one). The Get started page then has an email step after GitHub's: a box showing
@@ -190,8 +195,9 @@ files. Required keys are marked **required**.
   order, so a VPN address can come first), `keyPage` (**required**, an http(s) URL where a person makes a key), and
   optional `requiredModel`, `env` (strings; a key without `requiredModel` is saved all the same, each of `env`'s model
   names it doesn't list set to the first chat model it has), `keyFiles` (other places the key is saved), `terminal` (true, so
-  terminal `claude` is set up by default too), `openTabOnTalk` (true: once the gateway is ready, the Get started page's
-  talk step opens a Claude tab on it by itself, in place of its New Claude Tab and New Codex Tab buttons) and `routerPrefixes` (non-empty strings: the gateway's model names that
+  terminal `claude` is set up by default too), `openTabOnTalk` (true: on the first start a company installer asks for,
+  once the gateway is ready, Get started opens a Claude tab on it by itself, empty, beside the page; named for the talk
+  step it once belonged to) and `routerPrefixes` (non-empty strings: the gateway's model names that
   start with one are its routers, which pick a model for each request, and get a menu group of their own; none by
   default), and `keyCommand` (a non-empty array of strings, the program and its arguments, its first word an
   absolute path or starting with `~/`: a key helper that prints a fresh key on stdout and nothing else, progress and
@@ -255,6 +261,15 @@ files. Required keys are marked **required**.
   until the user turns it on: the Perch sidebar's Skills tab lists the company's skills with a switch on each, so a user
   can turn any of them, on by default or not, on or off. The choices are kept in
   `~/.config/agentic-works/skill-choices.json` and applied at once.
+- `hooks` (optional): the company's own Claude Code hooks, each `{ "id", "event", "matcher", "source", "timeout" }`.
+  `id` is named as a skill's is, and appears once; `event` is a Claude Code hook event (`PreToolUse`, `PostToolUse`,
+  `SessionStart` and the rest); `matcher` (optional) is the tool pattern Claude Code matches, such as
+  `mcp__mail__respond`; `source` is a `.js` file (`~` expands; a relative path is from the company file's folder);
+  `timeout` (optional) is in seconds, 1 to 600, 10 by default. Each Claude tab's process is given each hook in its
+  launch settings, after its skill pack's: Claude Code runs the file with VS Code's own Node, the hook's JSON on its
+  stdin, and takes what it prints as it takes any command hook's output, so a `PreToolUse` hook can rewrite a call's
+  input (`updatedInput`) or refuse it (`permissionDecision: "deny"`). A missing file, or a missing Node, lets the call
+  through. The terminal `claude` and Codex tabs aren't given them. Its design: [note 131](docs/notes/131-company-hooks.md).
 - `skillCatalog` (optional, on one entry of `mcpServers`): `true` marks that server as the company's skill catalog, a
   server through which a task finds and fetches the company's skills as it needs them, rather than a set copied at
   each start. The Skills tab gives it one node, "<company>'s skills", with one switch, on unless the user turns it
@@ -269,8 +284,9 @@ files. Required keys are marked **required**.
   in `open` first and open, the rest by name and closed. The URL may not hold `${token}`.
 
   Agentic Works' own skills (its `skills/` folder, today `agentic-works-items` and `agentic-works-topic`) are copied the same way at every
-  start, with a company file or without one, and recorded in `~/.config/agentic-works/own-skills.json`. A copy you
-  edited, or a folder of that name Agentic Works never wrote, is left alone.
+  start, with a company file or without one, and recorded in `~/.config/agentic-works/own-skills-2.json` (begun as a
+  copy of an older version's `own-skills.json`). A copy you edited, or a folder of that name Agentic Works never wrote,
+  is left alone.
   A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
 - `secretFilter` (optional, on an entry of `mcpServers`): `true` puts Agentic Works' `aw-mcp-filter` in front of that
   server, so what the secret check's rules find in its answers is hidden before an agent reads it
@@ -314,8 +330,8 @@ What Agentic Works does with it (the design and what was built: [note 101](docs/
 
 - **Sign in to GitHub** is the Get started page's first step (without a company file it comes later), since a server's
   `install` downloads through that sign-in.
-- The page's heading reads "Get started with" and the company's `title`; its Claude, tools and talk steps are named by
-  `steps.gateway`, `steps.tools` and `steps.talk`.
+- The page's heading reads "Get started with" and the company's `title`; its email, Claude and tools steps are named
+  by `steps.email`, `steps.gateway` and `steps.tools`.
 - **Connect Claude** offers the company's gateway only. The other ways (a Claude subscription, an Anthropic API key,
   AWS Bedrock, and Codex's ChatGPT login, OpenAI API key or Bedrock) are a tab's footer away, whenever the person
   likes. With `gateway.terminal`, `claude` in the terminal uses the same connection, and its address in `~/.claude/settings.json` follows whichever of `baseUrls` answers.
@@ -427,9 +443,23 @@ diagrams draw the whole path, a warm-up and one at a glance, and nine numbered o
 diagram. Written on works4, merged locally into main in `ff7c4b6e` and included in 1.1.46; the two diagrams of the
 whole path on flows-at-a-glance, merged locally into main in `fc5018be` and included in 1.1.46.
 
+[docs/notes/129-needs-you-ready-ahead.md](docs/notes/129-needs-you-ready-ahead.md): Needs you, ready ahead: for each
+chat, channel and email thread in Needs you, a run on Haiku with no tools reads the newest part, its secrets hidden, and
+writes one or two very short lines, anything that waits on him first. They show as the row's tooltip, Ask opens a chat
+already ending with them and sends them with his next message, and the copies and a list per part carry them. Built on
+works3, merged locally into main in `c43e7a24` and included in 1.1.47.
+
 [docs/notes/130-links-to-jira-open-in-jira.md](docs/notes/130-links-to-jira-open-in-jira.md): A link to Jira opens in
 the Jira part, wherever it's clicked: in a Claude or Codex answer, a Teams chat, an email, a Jira ticket or Confluence
 page, a pull request or a commit, a plain click on a link to a ticket or a Confluence page of the Jira part's site opens
 it in the Jira part, and the browser gets it only when the Jira part can't. Ticket keys of the projects it knows,
 written as plain text, are links too, and so are Jira's smart links in the Jira part's own tabs. Built on links-to-jira,
 merged locally into main in `94d6b754` and included in 1.1.46.
+
+[docs/notes/131-folders-under-one-name.md](docs/notes/131-folders-under-one-name.md): The parts' folders, under Agentic
+Works' name: every folder and file Agentic Works writes as it runs is named for it, not for the extensions it grew out
+of. The parts' copies go to `~/.cache/agentic-works` and what must last to `~/.local/share/agentic-works`; the six
+files that say what is in front sit together at the top of the first. The new version carries over, once, what it
+can't fetch again; an older Agentic Works beside it, in another VS Code or a window not yet reloaded, keeps working
+with the old folders, which go once none is installed or running. Built on folders-under-one-name, merged locally into
+main in `6de2a253` and included in 1.1.47.

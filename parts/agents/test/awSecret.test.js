@@ -14,6 +14,7 @@ const j = (...parts) => parts.join('');
 const made = [];
 // short, as a socket's path must be, whatever TMPDIR is (shortTmp.js)
 const tmp = (prefix) => { const d = shortTmp(prefix); made.push(d); return d; };
+process.env.HOME = tmp('aw-home-');   // never this machine's: an older version's windows are asked too
 
 const S = j('wJalrXUtnFEMI', '/K7MDENG/', 'bPxRfiCYEXAMPLEKEY');
 const H = 'k7q2xm';
@@ -29,9 +30,9 @@ const chain = (cmd) => fake([P(40, 30, ['node', 'aw-secret.js', H], '/usr/bin/no
 const noAgent = fake([P(40, 30, ['node'], '/usr/bin/node'), P(30, 25, ['bash', '-c', fetchH(H)], '/bin/bash'), P(25, 1, ['bash'], '/bin/bash')]);
 
 const sink = () => ({ text: '', write(t, cb) { this.text += t; if (typeof cb === 'function') cb(); return true; } });
-async function run(args, { readProc, dir, waitMs } = {}) {
+async function run(args, { readProc, dir, dirs = [dir], waitMs } = {}) {
   const out = sink(), err = sink(), kills = [];
-  const code = await main({ argv: args, env: {}, pid: 40, readProc, kill: (...a) => kills.push(a), dir, out, err, waitMs });
+  const code = await main({ argv: args, env: {}, pid: 40, readProc, kill: (...a) => kills.push(a), dirs, out, err, waitMs });
   return { code, out: out.text, err: err.text, kills };
 }
 
@@ -136,6 +137,35 @@ async function run(args, { readProc, dir, waitMs } = {}) {
     const r = await pending;
     assert.deepStrictEqual([r.code, r.out, r.err, r.kills], [1, '', noTab, [[30, 'SIGTERM']]]);
     assert.ok(Date.now() - t0 < 4000);
+
+    // aw-secret finds a value held by an older window (note 131): a fake server in the old folder, asked after the new
+    // folder's, which holds nothing; a dead socket there is left in place
+    const newer = tmp('aw-new-'), older = tmp('aw-old-');
+    const sNew = await startSecretServer({ dir: newer, held: createHeldValues(), ask, readProc: (pid) => procs(pid), pid: 4244, waitMs: 50 });
+    servers.push(sNew);
+    const oldHeld = createHeldValues();
+    oldHeld.hold('teams:old', [{ handle: H, value: S, rule: 'AWS access key', where: { item: 'Old chat' } }]);
+    const sOld = await startSecretServer({ dir: older, held: oldHeld, ask, readProc: (pid) => procs(pid), pid: 4245, waitMs: 50 });
+    servers.push(sOld);
+    const deadOld = path.join(older, 'window-4246.sock');
+    fs.writeFileSync(deadOld, '');
+    answer = () => true; procs = chain(fetchH(H));
+    assert.deepStrictEqual(await run([H], { readProc: procs, dirs: [newer, older] }), { code: 0, out: S, err: '', kills: [] });
+    assert.ok(fs.existsSync(deadOld), 'a dead socket in the old folder is left');
+    const deadNew = path.join(newer, 'window-4247.sock');
+    fs.writeFileSync(deadNew, '');
+    procs = chain(fetchH(H));
+    assert.strictEqual((await run([H], { readProc: procs, dirs: [newer, older] })).code, 0);
+    assert.ok(!fs.existsSync(deadNew), 'a dead socket in the new folder is removed');
+
+    // as the program runs it, with no folders given: the new folder, then the older version's under the home
+    const homeOld = path.join(process.env.HOME, '.local', 'share', 'perch', 'secret-windows');
+    fs.mkdirSync(homeOld, { recursive: true, mode: 0o700 });
+    servers.push(await startSecretServer({ dir: homeOld, held: oldHeld, ask, readProc: (pid) => procs(pid), pid: 4248, waitMs: 50 }));
+    procs = chain(fetchH(H));
+    const out = sink(), err = sink();
+    const code = await main({ argv: [H], env: { AW_SECRET_SOCKET_DIR: newer }, pid: 40, readProc: procs, kill: () => {}, out, err });
+    assert.deepStrictEqual([code, out.text, err.text], [0, S, ''], "its own folders take in the older version's");
     console.log('awSecret tests passed');
     process.exitCode = 0;
   } finally {

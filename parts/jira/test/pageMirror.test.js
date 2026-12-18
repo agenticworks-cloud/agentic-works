@@ -127,6 +127,22 @@ test('disabled writes nothing; closed and clearFiles remove', () => {
   assert.ok(!fs.existsSync(path.join(dir, 'pages')));
 });
 
+test('currentFile elsewhere: current.confluence is written, rewritten and removed there, its temp beside it', () => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')); const dir = path.join(top, 'copies'), currentFile = path.join(top, 'current.confluence');
+  const sibling = path.join(top, 'current.jira'); fs.writeFileSync(sibling, 'jira');
+  const m = createPageMirror({ dir, currentFile });
+  const f = m.write(view()); m.setCurrent(f);
+  assert.strictEqual(fs.readFileSync(currentFile, 'utf8').replace(/^# Brought to the front: .*\n/m, ''), EXPECTED);
+  assert.ok(!fs.existsSync(path.join(dir, 'current.confluence')), 'not in the copies folder');
+  m.write(view({ footerTotal: 9 })); assert.ok(fs.readFileSync(currentFile, 'utf8').includes('9'));
+  assert.deepStrictEqual(fs.readdirSync(top).filter((n) => n.includes('.tmp')), [], 'no temp left');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['pages']);
+  m.clearFiles();
+  assert.ok(!fs.existsSync(currentFile) && !fs.existsSync(path.join(dir, 'pages')));
+  assert.strictEqual(fs.readFileSync(sibling, 'utf8'), 'jira');
+  m.write(view()); m.setCurrent(m.pathFor('DEMO', '1001')); m.dropCurrent(); assert.ok(!fs.existsSync(currentFile));
+});
+
 // ---- the time line (note 113)
 const T1 = Date.UTC(2026, 11, 2, 22, 3, 5), T2 = Date.UTC(2026, 11, 2, 23, 0, 0);
 const mk = (now) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')); return { dir, m: createPageMirror({ dir, now }) }; };

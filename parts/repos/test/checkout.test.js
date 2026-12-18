@@ -68,7 +68,7 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       assert.deepStrictEqual(res, { path: target, cloned: true });
       assert.deepStrictEqual(targets, [[target, 0]], 'the target is told before git runs');
       assert.ok(fs.existsSync(path.join(target, 'a.txt')));
-      assert.ok(!fs.readdirSync(path.dirname(target)).some((n) => n.includes('gannet-partial')));
+      assert.ok(!fs.readdirSync(path.dirname(target)).some((n) => n.includes('-partial')));
       const config = fs.readFileSync(path.join(target, '.git', 'config'), 'utf8');
       assert.ok(!config.includes(TOKEN) && !config.includes(B64), 'no token in .git/config');
       assert.strictEqual(originOf(target), bare, 'remote is the plain URL');
@@ -84,7 +84,7 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       const pairs = Array.from({ length: n }, (_, i) => [env['GIT_CONFIG_KEY_' + i], env['GIT_CONFIG_VALUE_' + i]]);
       assert.ok(pairs.some(([k, v]) => k === 'http.https://github.com/.extraHeader' && v === 'Authorization: Basic ' + B64), JSON.stringify(pairs.map(([k]) => k)));
       assert.ok(pairs.some(([k, v]) => k === 'credential.helper' && v === ''), 'no fallback to the machine\'s own sign-in');
-      assert.strictEqual(args.at(-1), target + '.gannet-partial-' + process.pid);
+      assert.strictEqual(args.at(-1), target + '.agentic-works-partial-' + process.pid);
 
       // Push as twice over: the second run replaces the settings instead of failing (review fix)
       const { configurePush } = require('../src/checkout.js');
@@ -136,7 +136,7 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       const e = await rejects(co.checkout({ repo: { ...repo, cloneUrl: path.join(tmp, 'missing.git') }, account: { login: 'seanahn', source: 'gh' }, folder }));
       assert.ok(e.message && !e.message.includes(B64) && !e.message.includes(TOKEN), e.message);
       assert.ok(/does not exist|not found|fatal/i.test(e.message), e.message);
-      assert.ok(!fs.readdirSync(folder).some((n) => n.includes('gannet-partial')));
+      assert.ok(!fs.readdirSync(folder).some((n) => n.includes('-partial')));
       assert.ok(!fs.existsSync(path.join(folder, 'perch')));
     }
 
@@ -169,7 +169,7 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       const e = await rejects(first);
       assert.strictEqual(e.message, 'cancelled');
       assert.ok(children[0].killed);
-      assert.ok(!fs.readdirSync(folder).some((n) => n.startsWith('perch.gannet-partial')));
+      assert.ok(!fs.readdirSync(folder).some((n) => n.startsWith('perch.agentic-works-partial')));
       await new Promise((r) => setTimeout(r, 50));
       assert.strictEqual(children.length, 2, 'then the second starts');
       children[1].finish();

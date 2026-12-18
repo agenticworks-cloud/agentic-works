@@ -2,6 +2,7 @@
 // "Needs you" (design note 121): which chats are waiting on Sean. Pure functions only: the poller gathers the facts,
 // the store keeps the records, and these decide what is a fact, how records merge and which of them are rows.
 const { htmlToText } = require('./html');
+const { tipOf, tldrShape } = require('./ahead');
 const { faceOf, facesOf, isMeeting, first, chatName, mentionsUser, PREVIEW_CHARS } = require('./model');
 
 const LOOK_BACK_MS = 7 * 24 * 3600 * 1000;
@@ -124,12 +125,17 @@ function merge(stored, incoming) {
     return facts.reduce((a, f) => (!a || ms(f.time) >= ms(a.time) ? f : a), null);
   };
   const keep = (k) => (defined(incoming[k]) ? incoming[k] : defined(s[k]) ? s[k] : null);
+  // the TL;DR that reaches the later message wins, a tie giving the incoming; with neither, no key is added. One not of
+  // this build's shape (tldrShape: its `to` an ISO time) loses to any that is: a `to` that doesn't parse would win
+  // every later merge, since nothing is later than NaN
+  const rank = (t) => (tldrShape(t) ? ms(t.to) : -Infinity);
+  const tl = [s.tldr, incoming.tldr].filter(Boolean).reduce((a, t) => (!a || rank(t) >= rank(a) ? t : a), null);
   return Object.assign({}, s, {
     key: keep('key'), kind: keep('kind'), id: keep('id'), teamId: keep('teamId'), name: keep('name'), face: keep('face'), faces: keep('faces'), meeting: keep('meeting'), hidden: keep('hidden'),
     theirs: pick('theirs'), mention: pick('mention'),
     mine: later(s.mine, incoming.mine), read: later(s.read, incoming.read), judged: later(s.judged, incoming.judged), cleared: later(s.cleared, incoming.cleared),
     gone,
-  });
+  }, tl ? { tldr: tl } : null);
 }
 
 /** Why a record is a row: { reason, message }, or null when it is not. */
@@ -145,7 +151,7 @@ function reasonOf(r, { mentionsOnly, channelsOn }) {
 }
 
 /** The rows, newest message first. */
-function rowsOf(records, { mentionsOnly, channelsOn, channelName }) {
+function rowsOf(records, { mentionsOnly, channelsOn, channelName, tldr = false }) {
   const rows = [];
   for (const r of records) {
     const why = reasonOf(r, { mentionsOnly, channelsOn });
@@ -161,6 +167,8 @@ function rowsOf(records, { mentionsOnly, channelsOn, channelName }) {
       meeting: r.meeting,
       reason: why.reason,
       message: why.message,
+      newest: newestOf(r),
+      tldr: tldr ? tldrOf(r) : null,
     });
   }
   return rows.sort((a, b) => ms(b.message.time) - ms(a.message.time));
@@ -178,8 +186,38 @@ function pageRow(row) {
     meeting: !!row.meeting,
     mention: row.reason === 'mention',
     preview: row.kind === 'oneOnOne' ? m.text : `${first(m.from)}: ${m.text}`,
-    tooltip: `${m.from}: ${m.tip}\n${new Date(m.time).toLocaleString()}`,
+    tooltip: row.tldr ? tipOf(row.tldr, m.from, m.time) : `${m.from}: ${m.tip}\n${new Date(m.time).toLocaleString()}`,
   };
+}
+
+/** The later of theirs and the mention (a tie giving the mention): the fact clearedAt covers; null with neither. */
+function newestOf(r) {
+  const t = r.theirs, mn = r.mention;
+  return !t ? mn || null : !mn ? t : ms(t.time) > ms(mn.time) ? t : mn;
+}
+
+/** The record's TL;DR while it reaches the newest message, else null; one of another shape (a window of another build
+ *  may have written it) is none (ahead.js's tldrShape). */
+function tldrOf(r) {
+  const n = newestOf(r);
+  return tldrShape(r.tldr) && n && ms(r.tldr.to) >= ms(n.time) ? r.tldr : null;
+}
+
+/**
+ * What a TL;DR run reads, oldest first, from Graph's newest-first list: other people's messages newer than his newest
+ * among the people (what he has answered needs no summary). A message missing a body or a time never throws.
+ */
+function tldrMessages(messages, meId, hide) {
+  const people = messages.filter(fromPerson);
+  const mine = newest(people.filter((m) => m.from.user.id === meId), (m) => m.createdDateTime || '');
+  return people
+    .filter((m) => m.from.user.id !== meId && (!mine || ms(m.createdDateTime) > ms(mine.createdDateTime)))
+    .map((m) => ({
+      from: m.from.user.displayName || '',
+      time: m.createdDateTime,
+      text: hide(htmlToText(m.body && m.body.content)).trim() || '(no text)',
+    }))
+    .sort((a, b) => ms(a.time) - ms(b.time));
 }
 
 /** The badge: a 0 hides it (an undefined value may leave an old badge up). */
@@ -196,4 +234,4 @@ function clearedAt(r) {
   return later(r.theirs && r.theirs.time, r.mention && r.mention.time);
 }
 
-module.exports = { LOOK_BACK_MS, isDeleted, fromPerson, factOf, hideRecord, listFacts, messageFacts, needsRead, merge, reasonOf, rowsOf, pageRow, badgeOf, clearedAt };
+module.exports = { LOOK_BACK_MS, isDeleted, fromPerson, factOf, hideRecord, listFacts, messageFacts, needsRead, merge, newestOf, tldrOf, tldrMessages, reasonOf, rowsOf, pageRow, badgeOf, clearedAt };

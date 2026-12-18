@@ -77,6 +77,8 @@ function createNeedsStore({ dir, watch = fs.watch }) {
   function wipe() {
     fs.rmSync(accountFile, { force: true });
     for (const n of listed().filter((x) => x.endsWith('.json') || TEMP.test(x))) fs.rmSync(path.join(dir, n), { force: true });
+    // a TL;DR run's claims (the run's end does nothing once the folder is gone)
+    fs.rmSync(path.join(dir, 'claims'), { recursive: true, force: true });
   }
 
   /** Every record rewritten as `fn` gives it (a record it leaves as it was is not written); account.json and start.json stay. */

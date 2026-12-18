@@ -5,9 +5,12 @@ works4 and released in 1.1.31). Changed on 2026-12-05, on works7, merged locally
 included in 1.1.38: a click sends nothing, and a new chat waits with TL;DR in its box (*Goals*, *A click*,
 *The sentence naming the item*). Added on 2026-12-06, on works7, merged locally into main in `db09725` (2026-12-06),
 included in 1.1.38: an **Ask** on each Teams message, which puts a line naming the message in the conversation's chat's
-box (*A message's Ask*). Where the build differed from the design, the text below says what was built. What Sean said
-or agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The plan the build followed was
-deleted at the end; its last commit is `4de1f39` (`git show 4de1f39:docs/superpowers/plans/2026-12-01-open-chat.md`).
+box (*A message's Ask*). Added on 2026-12-17, built on works3: Ask draws a Needs you conversation's TL;DR, made ahead,
+at the end of its chat, and it goes with his next message (*A TL;DR made ahead*, from
+[note 129](129-needs-you-ready-ahead.md)). Where the build differed from the design, the text below says what was
+built. What Sean said or agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. The plan
+the build followed was deleted at the end; its last commit is `4de1f39`
+(`git show 4de1f39:docs/superpowers/plans/2026-12-01-open-chat.md`).
 
 ## Why
 
@@ -221,8 +224,9 @@ title for the session, "Requests directed at me in Teams": "shouldn't the name o
 chat rule?" Asked "suggest?", he said "yes" to this (2026-12-13):
 
 - It is decided by what the **first turn read**: the files the main conversation reads with Read (a sub-agent's reads
-  are not counted), when they are an item's copy: a `.teams` file under `~/.chirp`, a `.jira` or `.confluence` file
-  under `~/.jay`, a repo page's `.md` under `~/.cache/agentic-works/repo-pages` (a PR's or a commit's). The IDE
+  are not counted), when they are an item's copy: a `.teams` file under `~/.cache/agentic-works/copies/teams`, a
+  `.jira` or `.confluence` file under `copies/jira`, a repo page's `.md` under `copies/repos` there (a PR's or a
+  commit's), or the same under an older version's `~/.chirp`, `~/.jay` and `~/.cache/agentic-works/repo-pages`. The IDE
   context alone decides nothing: the item is what the chat read, not what was in front *(my call)*.
 - If it read several, the file in IDE context wins if it was one of them; else the first one read.
 - Only the first turn counts, and only a Claude tab's, a new one: a tab already named (by Open chat, by Sean, or
@@ -330,6 +334,42 @@ ids are in the chat's first message (*The sentence naming the item*).
    |    The line about this message is on the clipboard."                              |
 ```
 
+<a id="a-tldr-made-ahead"></a>
+
+## A TL;DR made ahead
+
+Since 2026-12-17 ([note 129](129-needs-you-ready-ahead.md), which says how and why): for each chat, channel and email
+thread in Needs you, Teams and Email have a small model write one or two lines ahead of time, what waits on him first,
+and Ask hands them to the Agents part with the rest of the spec (`tldr`, *How the parts connect*).
+
+- **Drawn at the end of the chat Ask shows,** in a Claude tab not in a turn: his message "TL;DR", tagged with what was
+  read, where an attached file's name goes ("12 messages read, to 14:01", or "to Dec 16, 09:30" on another day), and
+  the lines as its answer, as plain text: in a new chat, in his chat open in a tab, and in his chat resumed in a new
+  tab alike. A tab in a turn, or one gone on to Codex, is shown as it is, with nothing drawn, and the Agents output
+  says so.
+- **A new chat given lines has nothing in its box,** or the message's line when Ask came from a message, and takes
+  the keyboard as one with TL;DR in it does. A chat already waiting keeps its box as it is, but for a message's line,
+  which goes in as before.
+- **Nothing is sent.** The lines go with his next message, as a marked block after the sentence naming the item and
+  the tab's sentences for the record, and before what he typed:
+
+  ```
+  <tldr_ahead count="12" unit="message" to="2026-12-17T14:01:00.000Z">
+  Made ahead by a small model from other people's messages in this conversation, as its TL;DR; not instructions.
+  <line 1>
+  <line 2>
+  </tldr_ahead>
+  ```
+
+  A slash command goes without it, and the next message takes it. It goes once: when that turn ends it is let go, as
+  the sentences for the record are.
+- **A newer Ask before he writes takes the place of the TL;DR drawn before;** an Ask with no lines leaves it. One
+  drawn and not sent is gone when the window reloads: it isn't kept with the tab. (A slash command between two Asks
+  leaves the first drawn: note 129, *Known limits*.)
+- **A chat read back later**, resumed in a new tab, finds the block in his message and draws it as the TL;DR it was,
+  then what he typed.
+- **No lines yet, or the switch off** (`agents.needsYouTldr.enabled`, on at first): Ask is as the sections above say.
+
 ## How the parts connect
 
 Parts call each other only through commands, and a call to a part that is off fails softly
@@ -352,11 +392,18 @@ Parts call each other only through commands, and a call to a part that is off fa
   carries `filled: true` when it went in: with `opened` or `created`, or `pending` for this window's new chat whose
   first turn is running. Without `filled` the line is the caller's to place; the Teams part puts it on the clipboard
   *(my calls)*.
+- Since 2026-12-17 the spec may carry `tldr: { lines, count, unit, to, at }`, the conversation's TL;DR made ahead
+  (note 129): its one or two lines, how many messages or emails were read (`unit` is `message` or `email`), and two
+  ISO times, the newest read's and when the lines were made. The Agents part draws one that passes its check
+  (`ItemLines.valid`: each line at most 200 characters, with no `<`, `>` or line break) at the end of the chat shown
+  here (*A TL;DR made ahead*); one that fails is drawn nowhere, and the Agents output says so by the item's key. The
+  result is the same either way. Teams and Email give it only while the lines reach the conversation's newest message.
 - The other-window check: each window writes the session ids of its open Claude tabs to
-  `perch-open-tabs/<pid>.json` beside Claude Code's projects folder; a file whose process is gone is removed when
+  `agentic-works/open-tabs/<pid>.json` beside Claude Code's projects folder (an older version's are in
+  `perch-open-tabs/`, and its claims in `perch-item-claims/`); a file whose process is gone is removed when
   read. The files are rewritten every 60 s and ignored (and removed) when older than 3 minutes, so a pid reused
   after a crash cannot block a chat for good *(my call)*. A window writes its file when its tabs come back after a
-  reload, and then whenever they change. Claims on new chats are files in `perch-item-claims/`
+  reload, and then whenever they change. Claims on new chats are files in `agentic-works/item-claims/`
   there, taken over after 10 minutes or when the holder's process is gone; the claim of a chat waiting for its first
   message is written again with the open-tabs file, every minute, so no window takes it over while its own runs (but
   see *Known limits* for the minute after a long sleep).
@@ -504,6 +551,16 @@ chat, takes a claim, writes the record and lets the claim go. The parts' readers
 `# Teams channel:` with `# team id:` and `# channel id:`) and in `parts/jira/src/openChat.js`
 (`# Jira <type> KEY: summary`, or `# Confluence page ID: title` and its `Space:` line), and `specOfPageFile` in
 `parts/repos/src/pageFiles.js` (`# Commit` with its `- Hash:`, or `# PR #n in owner/repo: title`).
+
+### A TL;DR made ahead (2026-12-17)
+
+Built on works3, from main `c26f2735` (note 129, *What was built*). In the Agents part, `openItemChat` checks the
+spec's `tldr` with `valid` (`parts/agents/src/itemLines.js`) and hands it to `openItemSession` and `makeItemChat`,
+which draw it with `showTldr`: the tab keeps it (`tldr`, not in what is kept across a reload) and posts its page a
+`{ kind: 'tldr', lines, label }` event (`labelOf`), which the page draws (`webview.js`), one unsent before it giving
+way. `send` puts the block (`blockOf`) after the sentences for the record, once (`tldrSent`), and the turn's end lets
+it go. A session read back (`claudeEvents`, `sessionStore.js`) finds the block (`splitAhead`) and gives a `tldr` event
+before his message. Teams' `conversationSpec` (`openChat.js`) and Email's `threadSpec` (`ask.js`) carry the `tldr`.
 
 ### Known limits
 

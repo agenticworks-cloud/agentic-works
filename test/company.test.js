@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { companyFile, readCompany, OWN_SKILL_IDS } = require('../src/company');
+const { companyFile, readCompany, OWN_SKILL_IDS, HOOK_EVENTS } = require('../src/company');
 
 const EXAMPLE = { name: 'Example Co',
   gateway: { name: 'Example Gateway', baseUrls: ['https://ai.example.com/llm-api', 'https://public.example.com/llm-api'],
@@ -54,7 +54,7 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
-assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null });
+assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null });
 assert.deepStrictEqual(min.notes, []);
 // topic: the company's rule for a tab's topic, and how many words a topic may have (parts/agents/src/topic.js), either
 // one alone. A bad part is dropped with a note; the rest of the file loads
@@ -171,7 +171,8 @@ assert.deepStrictEqual(min.notes, []);
     assert.ok(r.notes[0].startsWith(note), r.notes[0]);
   }
 }
-// notes: the company's own text at the top of a step's details, keyed as steps is (gateway, talk) or by step id
+// notes: the company's own text at the top of a step's details, keyed as steps is (gateway, talk) or by step id. talk,
+// the talk step's, is still read though the step is gone (Sean, 2026-12-18), so that no company's file breaks
 {
   const r = read({ name: 'N', notes: { github: 'Create your own account.\n\nThen ask for access.', gateway: 'Ask IT.', talk: 'Say hi.', secrets: 'Report a leaked key to security.' } });
   assert.strictEqual(r.ok, true, r.error);
@@ -293,11 +294,53 @@ for (const [jira, want, note] of [
     assert.ok(r.error.startsWith(at), r.error);
   }
 }
-// steps.talk: the Talk to Claude or Codex step's name (Sean, 2026-11-24)
+// hooks: the company's own Claude Code hooks, a program each, run in every Claude tab (note 131). id, event, an optional
+// matcher and a .js source; ~ expands, a relative source is from the company file's folder; a bad one makes the file invalid
+{
+  assert.deepStrictEqual(read(EXAMPLE).company.hooks, []);
+  const hk = read({ name: 'H', hooks: [
+    { id: 'reply-format', event: 'PreToolUse', matcher: 'mcp__mail__respond', source: 'hooks/reply-format.js' },
+    { id: 'start-note', event: 'SessionStart', source: '~/pkg/start.js', timeout: 5 }] });
+  assert.strictEqual(hk.ok, true, hk.error);
+  assert.deepStrictEqual(hk.company.hooks, [
+    { id: 'reply-format', event: 'PreToolUse', matcher: 'mcp__mail__respond', source: path.join(dir, 'hooks/reply-format.js'), timeout: 10 },
+    { id: 'start-note', event: 'SessionStart', matcher: '', source: '/h/pkg/start.js', timeout: 5 }]);
+  for (const [hooks, at] of [['x', 'hooks:'], [[1], 'hooks[0]:'],
+    [[{ id: 'A b', event: 'PreToolUse', source: 'a.js' }], 'hooks[0].id:'],
+    [[{ id: 'a', event: 'BeforeTool', source: 'a.js' }], 'hooks[0].event:'],
+    [[{ id: 'a', event: 'PreToolUse', source: 'a.sh' }], 'hooks[0].source:'],
+    [[{ id: 'a', event: 'PreToolUse', source: '' }], 'hooks[0].source:'],
+    [[{ id: 'a', event: 'PreToolUse', matcher: 3, source: 'a.js' }], 'hooks[0].matcher:'],
+    [[{ id: 'a', event: 'PreToolUse', source: 'a.js', timeout: 0 }], 'hooks[0].timeout:'],
+    [[{ id: 'a', event: 'PreToolUse', source: 'a.js', timeout: 601 }], 'hooks[0].timeout:'],
+    [[{ id: 'a', event: 'PreToolUse', source: 'a.js' }, { id: 'a', event: 'PostToolUse', source: 'b.js' }], 'hooks[1].id:']]) {
+    const r = read({ name: 'H', hooks });
+    assert.strictEqual(r.ok, false, JSON.stringify(hooks));
+    assert.ok(r.error.startsWith(at), r.error);
+  }
+  // the bounds, each way: an id of 64 and timeouts of 1 and 600 are taken; an id of 65 and a timeout of 1.5 are not
+  const edge = read({ name: 'H', hooks: [{ id: 'a'.repeat(64), event: 'PreToolUse', source: 'a.js', timeout: 1 },
+    { id: 'b', event: 'PreToolUse', source: 'b.js', timeout: 600 }] });
+  assert.strictEqual(edge.ok, true, edge.error);
+  assert.deepStrictEqual(edge.company.hooks.map((h) => [h.id.length, h.timeout]), [[64, 1], [1, 600]]);
+  for (const [hooks, at] of [[[{ id: 'a'.repeat(65), event: 'PreToolUse', source: 'a.js' }], 'hooks[0].id:'],
+    [[{ id: 'a', event: 'PreToolUse', source: 'a.js', timeout: 1.5 }], 'hooks[0].timeout:']]) {
+    const r = read({ name: 'H', hooks });
+    assert.strictEqual(r.ok, false, JSON.stringify(hooks));
+    assert.ok(r.error.startsWith(at), r.error);
+  }
+  // the events are Claude Code's own, as the Agent SDK this repo runs lists them: a new one there is offered here too
+  const dts = fs.readFileSync(path.join(__dirname, '..', 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'sdk.d.ts'), 'utf8');
+  const sdk = /HOOK_EVENTS: readonly \[([^\]]*)\]/.exec(dts)[1].split(',').map((s) => s.trim().replace(/^'|'$/g, '')).filter(Boolean);
+  assert.deepStrictEqual(HOOK_EVENTS, sdk);
+}
+// steps.talk: the Talk to Claude or Codex step's name (Sean, 2026-11-24); the step is gone (2026-12-18), and the name is
+// still read, checked as before and unused, so that no company's file breaks
 assert.deepStrictEqual(read({ name: 'T', steps: { talk: 'Talk to Example Gateway' } }).company.steps, { email: '', gateway: '', tools: '', talk: 'Talk to Example Gateway' });
 const g = read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k' } }).company.gateway;
 assert.deepStrictEqual(g, { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', requiredModel: '', env: {}, keyFiles: [], terminal: false, openTabOnTalk: false, routerPrefixes: [], keyCommand: null, budgetCommand: null, usagePage: '' });
-// gateway.openTabOnTalk: Get started's Talk step opens a Claude tab on the gateway itself; off unless true
+// gateway.openTabOnTalk: a company installer's first run opens a Claude tab on the gateway by itself, empty (named for
+// Get started's Talk step, gone since 2026-12-18); off unless true
 const ot = (openTabOnTalk) => read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', openTabOnTalk } });
 assert.strictEqual(ot(true).company.gateway.openTabOnTalk, true);
 assert.strictEqual(ot(false).company.gateway.openTabOnTalk, false);

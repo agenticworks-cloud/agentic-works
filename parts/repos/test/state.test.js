@@ -215,6 +215,11 @@ try {
   fs.writeFileSync(path.join(folder, 'half.gannet-partial-999999999', 'f'), 'x');
   fs.mkdirSync(path.join(folder, 'busy.gannet-partial-' + process.pid), { recursive: true });
   fs.mkdirSync(path.join(folder, 'old.gannet-partial'), { recursive: true });
+  // and under the new name, beside the old one's: both are cleaned the same way
+  fs.mkdirSync(path.join(folder, 'half.agentic-works-partial-999999999'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'half.agentic-works-partial-999999999', 'f'), 'x');
+  fs.mkdirSync(path.join(folder, 'busy.agentic-works-partial-' + process.pid), { recursive: true });
+  fs.mkdirSync(path.join(folder, 'old.agentic-works-partial'), { recursive: true });
 
   const memento = makeMemento();
   const local = createLocalRepos({ memento, home });
@@ -235,6 +240,9 @@ try {
   assert.ok(!fs.existsSync(path.join(folder, 'half.gannet-partial-999999999')));
   assert.ok(!fs.existsSync(path.join(folder, 'old.gannet-partial')));
   assert.ok(fs.existsSync(path.join(folder, 'busy.gannet-partial-' + process.pid)), 'another window is still cloning');
+  assert.ok(!fs.existsSync(path.join(folder, 'half.agentic-works-partial-999999999')), 'a dead window\'s, under the new name');
+  assert.ok(!fs.existsSync(path.join(folder, 'old.agentic-works-partial')));
+  assert.ok(fs.existsSync(path.join(folder, 'busy.agentic-works-partial-' + process.pid)), 'a live window\'s, under the new name');
   // GitHub names ignore case (review fix)
   assert.deepStrictEqual(paths('SeanAhn/Perch'), [path.join(folder, 'perch')]);
   assert.ok(fs.existsSync(path.join(folder, 'notes')));

@@ -190,11 +190,10 @@ test('words and order from the company file; steps of a part that is off are hid
   const s = await pageSetup({ ...EXAMPLE, title: 'Example Works', steps: { gateway: 'Connect Example Gateway' } });
   const st = await s.stateOf();   // the last state posted after ready
   assert.strictEqual(st.title, 'Get started with Example Works');
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['github', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
-  assert.deepStrictEqual(st.steps.slice(1, 4).map((x) => x.name), ['Connect Example Gateway', 'Talk to Claude or Codex', 'Agentic Development Skill Pack']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['github', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.slice(1, 3).map((x) => x.name), ['Connect Example Gateway', 'Agentic Development Skill Pack']);
   assert.deepStrictEqual(st.steps.map((x) => [x.done, x.waiting]), st.steps.map(() => [false, '']));
   assert.deepStrictEqual(st.claude, { companyGateway: 'Example Gateway', keyCommand: false, keyRunning: false, refused: null });
-  assert.strictEqual(st.steps.find((x) => x.id === 'agents').name, 'Talk to Claude or Codex', 'no steps.talk: the default');
   assert.deepStrictEqual(st.parts.map((p) => [p.id, p.on]), [['agents', true], ['jira', true], ['pullRequests', true], ['repos', true], ['teams', true]]);
   assert.deepStrictEqual(st.parts[0].title, 'Agents (Claude Code and Codex)');
   await setEnabled(s.ui, 'teams', false);
@@ -204,10 +203,14 @@ test('words and order from the company file; steps of a part that is off are hid
   await s.extension.deactivate();
 });
 
-test('steps.talk names the talk step (Sean, 2026-11-24)', async () => {
-  const s = await pageSetup({ ...EXAMPLE, steps: { talk: 'Talk to Example Gateway' } });
+// The talk step is gone (Sean, 2026-12-18: "during walk through, we let the user say hello, let's get rid of this
+// step"): a company file that names it, or gives it a note, still loads, and the words show nowhere
+test('no talk step: steps.talk and notes.talk are still accepted, and name nothing', async () => {
+  const s = await pageSetup({ ...EXAMPLE, steps: { talk: 'Talk to Example Gateway' }, notes: { talk: 'Say hi to **Example Gateway**' } });
+  assert.deepStrictEqual([s.agenticWorks.company.ok, s.agenticWorks.company.notes], [true, []], 'the file loads, with nothing dropped');
   const st = await s.stateOf();
-  assert.strictEqual(st.steps.find((x) => x.id === 'agents').name, 'Talk to Example Gateway');
+  assert.ok(!st.steps.some((x) => x.id === 'agents'), 'no talk step');
+  assert.ok(!JSON.stringify(st).includes('Say hi') && !JSON.stringify(st).includes('Talk to'), 'neither its name nor its note');
   assert.strictEqual(st.steps.find((x) => x.id === 'claude').name, 'Connect Claude', 'the others keep their defaults');
   await s.extension.deactivate();
 });
@@ -216,7 +219,7 @@ test('email: a step of its own after GitHub when the company file asks; saved, k
   const company = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL', example: 'first.last' }, steps: { email: 'Your work email' }, jira: { email: 'old@example.com' } };
   const s = await pageSetup(company);
   let st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
   const step = st.steps.find((x) => x.id === 'email');
   assert.deepStrictEqual([step.name, step.done], ['Your work email', false]);
   assert.ok(step.details, 'it has details');
@@ -355,14 +358,14 @@ test('no company file: Agentic Works\' words and order', async () => {
   const s = await pageSetup(null);
   const st = await s.stateOf();
   assert.strictEqual(st.title, 'Get started with Agentic Works');
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'agents', 'skillPack', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'skillPack', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts']);
   assert.strictEqual(st.steps[0].name, 'Connect Claude');
-  assert.deepStrictEqual(st.steps.slice(1).map((x) => x.name), ['Talk to Claude or Codex', 'Agentic Development Skill Pack', 'Sign in to Teams', 'Connect Jira and Confluence', 'Sign in to GitHub', 'Check messages for secrets', 'Search your code by meaning', 'Choose your parts']);
+  assert.deepStrictEqual(st.steps.slice(1).map((x) => x.name), ['Agentic Development Skill Pack', 'Sign in to Teams', 'Connect Jira and Confluence', 'Sign in to GitHub', 'Check messages for secrets', 'Search your code by meaning', 'Choose your parts']);
   assert.deepStrictEqual([st.claude, st.github, st.teams, st.jira], [{ companyGateway: '', keyCommand: false, keyRunning: false, refused: null }, { logins: [], running: false, phase: '', code: null, note: '' }, { rowId: '', note: '', code: null }, { rowId: '', site: '', email: '', form: true }]);
   await s.extension.deactivate();
 });
 
-test('a part that is off or failed hides its steps; Agents off hides Claude, Talk, secrets and codebase', async () => {
+test('a part that is off or failed hides its steps; Agents off hides Claude, the skill pack, secrets and codebase', async () => {
   fake.parts = {};
   const s = await pageSetup(null, { 'agenticWorks.agents.enabled': false, 'agenticWorks.pullRequests.enabled': false });
   assert.deepStrictEqual((await s.stateOf()).steps.map((x) => x.id), ['teams', 'jira', 'parts']);
@@ -408,7 +411,6 @@ test('a step done on the page shows its part in the side bar, the page keeping t
   await s.run('setContext', 'jay.signedIn', true); await s.stateOf();
   assert.strictEqual(views.length, 4, 'a step already done switches nothing');
   // the last ones: Repos
-  await s.run('setContext', 'perch.messageSent', true);
   await s.page.receive({ type: 'notNow', step: 'skillPack' });   // left, or a pick: either ticks it
   s.ui.config['agents.codebaseIndex.enabled'] = true;
   s.ui.changeConfig(['agents.codebaseIndex.enabled']);
@@ -432,7 +434,7 @@ test('the last step done on the page records the walkthrough finished on this ma
   try {
     const s = await pageSetup(null);
     for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => {};
-    for (const key of ['kestrel.signedIn', 'jay.signedIn', 'chirp.signedIn', 'perch.claudeConnected', 'perch.messageSent']) {
+    for (const key of ['kestrel.signedIn', 'jay.signedIn', 'chirp.signedIn', 'perch.claudeConnected']) {
       await s.run('setContext', key, true); await s.stateOf();
     }
     await s.page.receive({ type: 'notNow', step: 'skillPack' });
@@ -527,7 +529,7 @@ test('the last step, done after Choose your parts, records the walkthrough finis
   try {
     const s = await pageSetup(null);
     for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => {};
-    for (const key of ['kestrel.signedIn', 'jay.signedIn', 'chirp.signedIn', 'perch.claudeConnected', 'perch.messageSent']) {
+    for (const key of ['kestrel.signedIn', 'jay.signedIn', 'chirp.signedIn', 'perch.claudeConnected']) {
       await s.run('setContext', key, true); await s.stateOf();
     }
     await s.page.receive({ type: 'partsDone' }); await s.stateOf();
@@ -577,15 +579,19 @@ test('a part that is off: its step done switches nothing', async () => {
   await s.extension.deactivate();
 });
 
-test('the other signals: claude by perch.claudeConnected (or perch.gatewayReady with a company gateway), agents, github, teams, codebase, tools', async () => {
+test('the other signals: claude by perch.claudeConnected (or perch.gatewayReady with a company gateway), github, teams, codebase, tools; a message sent is none', async () => {
   let s = await pageSetup(null);
   await s.run('setContext', 'perch.gatewayReady', true);
   assert.strictEqual((await s.step('claude')).done, false, 'no company gateway: the gateway alone is not it');
-  for (const k of ['perch.claudeConnected', 'perch.messageSent', 'kestrel.signedIn', 'chirp.signedIn']) await s.run('setContext', k, true);
+  for (const k of ['perch.claudeConnected', 'kestrel.signedIn', 'chirp.signedIn']) await s.run('setContext', k, true);
   s.ui.config['agents.codebaseIndex.enabled'] = true;
   s.ui.changeConfig(['agents.codebaseIndex.enabled']);
   const st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.filter((x) => x.done).map((x) => x.id), ['claude', 'agents', 'teams', 'github', 'codebase']);
+  assert.deepStrictEqual(st.steps.filter((x) => x.done).map((x) => x.id), ['claude', 'teams', 'github', 'codebase']);
+  // the talk step's signals, a message sent and the gateway answering, tick nothing now (Sean, 2026-12-18)
+  for (const k of ['perch.messageSent', 'perch.gatewayAnswered']) await s.run('setContext', k, true);
+  await s.stateOf();
+  assert.deepStrictEqual(Object.keys(s.store.get('agenticWorks.getStarted.done')).sort(), ['claude', 'codebase', 'github', 'teams']);
   await s.extension.deactivate();
 
   s = await pageSetup(EXAMPLE);
@@ -736,7 +742,7 @@ test('the gh guard reads AGENTIC_WORKS_TEST_HARNESS_STRICT_GH only: a AGENTIC_WO
 // A start copies the company's skills and claims an installer's request for Get started, both in the home: tests leave
 // this machine's alone (a test run had removed a company's skill: the test's company file listed none)
 test('under the test harness, a start leaves the home\'s skills and its Get started request alone', async () => {
-  const { syncSkills } = require('../src/skills');
+  const { syncSkills, OLD_OWN_RECORD } = require('../src/skills');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-home-'));
   const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   Object.assign(process.env, { HOME: home, USERPROFILE: home });   // the home as a start finds it (os.homedir(), Windows' too)
@@ -756,15 +762,16 @@ test('under the test harness, a start leaves the home\'s skills and its Get star
     assert.ok(!fs.existsSync(`${record}.lock`), 'no pass taken the lock');
     assert.ok(fs.existsSync(request), 'the request is left for a window');
     await s.extension.deactivate();
-    // a test that wants the pass gives it, and gets the company's skills
+    // a test that wants the pass gives it, and gets the company's skills. The own pass begins from the older version's
+    // record (beginFrom), so an upgrading user's copy of the items skill is taken over; the company's doesn't
     const calls = [];
-    const t = await pageSetup({ ...EXAMPLE, skills: [{ id: 'acme-skill', source }] }, {}, {}, { syncSkills: (skills, opts) => { calls.push([skills.map((k) => k.id), opts.record]); return null; } });
-    assert.deepStrictEqual(calls, [[['agentic-works-items'], '.config/agentic-works/own-skills.json'], [['acme-skill'], '.config/agentic-works/skills.json']]);
+    const t = await pageSetup({ ...EXAMPLE, skills: [{ id: 'acme-skill', source }] }, {}, {}, { syncSkills: (skills, opts) => { calls.push([skills.map((k) => k.id), opts.record, opts.beginFrom]); return null; } });
+    assert.deepStrictEqual(calls, [[['agentic-works-items'], '.config/agentic-works/own-skills-2.json', OLD_OWN_RECORD], [['acme-skill'], '.config/agentic-works/skills.json', undefined]]);
     await t.extension.deactivate();
     // with no company file, a start makes one call: the own one
     const none = [];
-    const u = await pageSetup(null, {}, {}, { syncSkills: (skills, opts) => { none.push([skills.map((k) => k.id), opts.record]); return null; } });
-    assert.deepStrictEqual(none, [[['agentic-works-items'], '.config/agentic-works/own-skills.json']]);
+    const u = await pageSetup(null, {}, {}, { syncSkills: (skills, opts) => { none.push([skills.map((k) => k.id), opts.record, opts.beginFrom]); return null; } });
+    assert.deepStrictEqual(none, [[['agentic-works-items'], '.config/agentic-works/own-skills-2.json', OLD_OWN_RECORD]]);
     await u.extension.deactivate();
     // the user's choices (src/skillChoices.js): a skill off by default, or turned off, isn't copied, and is said to be
     // turned off; agenticWorks.syncCompanySkills, the Skills list's switch, runs the company's pass again, with the
@@ -848,14 +855,15 @@ test('agenticWorks.skillCatalogList gives the catalog\'s skills as Connect your 
 
 // the own skills' pass has a try of its own: when it throws, that is logged and the company's pass still runs
 test('a start whose pass for Agentic Works\' own skills throws logs it, and still runs the company\'s', async () => {
+  const { OLD_OWN_RECORD } = require('../src/skills');
   const calls = [];
   const syncSkills = (skills, opts) => {
-    calls.push([skills.map((k) => k.id), opts.record]);
+    calls.push([skills.map((k) => k.id), opts.record, opts.beginFrom]);
     if (calls.length === 1) throw new Error('the own pass broke');
     return null;
   };
   const s = await pageSetup({ ...EXAMPLE, skills: [{ id: 'acme-skill', source: 'acme-skill' }] }, {}, {}, { syncSkills });
-  assert.deepStrictEqual(calls, [[['agentic-works-items'], '.config/agentic-works/own-skills.json'], [['acme-skill'], '.config/agentic-works/skills.json']]);
+  assert.deepStrictEqual(calls, [[['agentic-works-items'], '.config/agentic-works/own-skills-2.json', OLD_OWN_RECORD], [['acme-skill'], '.config/agentic-works/skills.json', undefined]]);
   const failed = s.ui.out.filter((l) => l.startsWith("Skills: the pass for Agentic Works' own failed: "));
   assert.strictEqual(failed.length, 1, s.ui.out.join('\n'));
   assert.ok(failed[0].includes('the own pass broke'), failed[0]);
@@ -1101,7 +1109,10 @@ test("teams.codeCommand that can't be started: Microsoft's page opens in the bro
   await s.extension.deactivate();
 });
 
-// ---- gateway.openTabOnTalk: the talk step's Claude tab opens by itself
+// ---- gateway.openTabOnTalk: a company installer's first run (its request file) opens a Claude tab on the gateway by
+// itself, empty. The talk step it was named for is gone, and with it the tab outside a first run, Open Claude Tab and
+// the "Hello" typed in (Sean, 2026-12-18: "during walk through, we let the user say hello, let's get rid of this
+// step"; the first run's tab: "open by itself just empty")
 const AUTO = { ...EXAMPLE, gateway: { ...EXAMPLE.gateway, openTabOnTalk: true } };
 // perch.sessionCount and perch.openGatewayTab, faked: `count` and `answer` are what they say, each call recorded
 function fakePerch(s, { count = 0, answer = 'opened' } = {}) {
@@ -1114,91 +1125,52 @@ const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 // a tab 'opened' waits up to a second for its editor group (besideWalkthrough), which the stub never makes
 const until = async (pred) => { for (let i = 0; i < 300 && !pred(); i++) await new Promise((r) => setTimeout(r, 10)); };
 
-test('openTabOnTalk: no tab before the gateway is ready, nor after a Not Now; one once it is ready, then never again', async () => {
+test('openTabOnTalk outside a first run: the gateway ready opens no tab, and the page has no Open Claude Tab or New tab', async () => {
   const s = await pageSetup(AUTO);
   const f = fakePerch(s);
-  let st = await s.stateOf();
-  assert.deepStrictEqual(st.agents, { autoTab: true, openTab: false }, 'the step says a tab opens; not ready, so no Open Claude Tab');
-  assert.ok(st.steps.find((x) => x.id === 'agents').details.includes('by itself'), 'the details say so too');
-  await s.page.receive({ type: 'notNow', step: 'claude' });
-  await settle();
-  assert.strictEqual((await s.step('claude')).done, true);
-  assert.deepStrictEqual(f.calls, [], 'skipped with Not Now: no tab');
+  const ran = [];
+  for (const id of ['agenticWorks.newClaudeTab', 'agenticWorks.newCodexTab']) s.ui.commands[id] = (...a) => { ran.push([id, ...a]); };
+  const st = await s.stateOf();
+  assert.ok(!st.steps.some((x) => x.id === 'agents'), 'no talk step');
+  assert.strictEqual(st.agents, undefined, 'nothing about a tab in the state');
   await s.run('setContext', 'perch.gatewayReady', true);
-  await until(() => s.store.get('agenticWorks.getStarted.autoTabOpened'));
-  assert.deepStrictEqual(f.calls, ['sessionCount', 'openGatewayTab'], 'the gateway ready: the tab opens');
-  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), true, 'and that is recorded');
-  await s.run('setContext', 'perch.sessionOpen', true);
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await s.run('setContext', 'perch.sessionOpen', false);
   await settle();
-  assert.deepStrictEqual(f.calls, ['sessionCount', 'openGatewayTab'], 'once only, even once it is closed');
-  st = await s.stateOf();
-  assert.strictEqual(st.agents.openTab, true, 'closed: Open Claude Tab');
-  await s.page.receive({ type: 'openTab' });
-  assert.deepStrictEqual(f.calls.slice(2), ['openGatewayTab'], 'Open Claude Tab: the same command');
-  assert.deepStrictEqual(f.args, [[{ fill: 'Hello' }], [{ fill: 'Hello' }]], '"Hello" typed in the tab, by itself and with Open Claude Tab');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepStrictEqual(f.calls, [], 'the gateway ready: no tab, and no Perch tab counted');
+  for (const m of [{ type: 'openTab' }, { type: 'newTab', kind: 'claude' }, { type: 'newTab', kind: 'codex' }]) await s.page.receive(m);
+  await settle();
+  assert.deepStrictEqual([f.calls, ran], [[], []], 'Open Claude Tab and New Claude Tab / New Codex Tab are gone with the step');
+  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'nothing recorded');
   await s.extension.deactivate();
 });
 
-// ---- the gateway's key checked with the gateway (Sean, 2026-11-27: the gateway steps were ticked with a blocked key)
-test('a company gateway: talking to it is ticked by the gateway answering, not by a message sent', async () => {
-  const s = await pageSetup(EXAMPLE);
-  await s.run('setContext', 'perch.messageSent', true);
-  assert.strictEqual((await s.step('agents')).done, false, 'a message sent may have been refused');
-  await s.run('setContext', 'perch.gatewayAnswered', true);
-  assert.strictEqual((await s.step('agents')).done, true, 'the gateway answered');
-  await s.extension.deactivate();
-});
-
-// Talk is onboarding, not the connection's state, which the Connections page shows: once done it stays done, whatever the
-// gateway says later (Sean, 2026-12-12: "this one specifically is just to help people on-board. so, if we lose connection
-// to the gateway or not should not un-check it")
-test('a refused key: Connect and the tab record cleared, the reason shown, Talk kept; a working key ticks Connect again', async () => {
-  const s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { github: true, claude: true, agents: true },
-    'agenticWorks.getStarted.autoTabOpened': true });
+// a refused key undoes Connect only, so that a working key takes the user through it again; only a first run opens a tab
+test('a refused key: Connect undone, the reason shown; a working key ticks Connect again, and opens no tab', async () => {
+  const s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { github: true, claude: true } });
   const f = fakePerch(s);
   let st = await s.stateOf();
   assert.strictEqual(st.claude.refused, null, 'nothing refused yet');
   await s.run('setContext', 'perch.gatewayRefused', 'Key is blocked');
   await settle();
   st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.filter((x) => x.done).map((x) => x.id), ['github', 'agents'], 'Connect is not done any more; Talk still is');
+  assert.deepStrictEqual(st.steps.filter((x) => x.done).map((x) => x.id), ['github'], 'Connect is not done any more');
   assert.deepStrictEqual(st.claude.refused, { reason: 'Key is blocked' }, 'the step says why');
-  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'the tab record cleared');
-  assert.deepStrictEqual(s.store.get('agenticWorks.getStarted.done'), { github: true, agents: true }, 'and that is kept');
-  assert.deepStrictEqual(f.calls, [], 'no tab on a refused key');
-  // a new key the gateway takes: ready, Connect done again; no tab, as Talk is done (someone who has talked to it)
+  assert.deepStrictEqual(s.store.get('agenticWorks.getStarted.done'), { github: true }, 'and that is kept');
+  // a new key the gateway takes: ready, Connect done again; no tab
   await s.run('setContext', 'perch.gatewayRefused', false);
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
+  await new Promise((r) => setTimeout(r, 50));
   st = await s.stateOf();
-  assert.deepStrictEqual([st.claude.refused, (await s.step('claude')).done, (await s.step('agents')).done, f.calls], [null, true, true, []]);
+  assert.deepStrictEqual([st.claude.refused, (await s.step('claude')).done, f.calls], [null, true, []]);
   // refused with no reason given
   await s.run('setContext', 'perch.gatewayRefused', true);
   assert.deepStrictEqual((await s.stateOf()).claude.refused, { reason: '' });
   await s.extension.deactivate();
 });
 
-test('a refused key before Talk was done: a working key opens the tab with Hello typed in, as for someone new', async () => {
-  const s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { github: true, claude: true },
-    'agenticWorks.getStarted.autoTabOpened': true });
-  const f = fakePerch(s);
-  await s.run('setContext', 'perch.gatewayRefused', 'Key is blocked');
-  await settle();
-  assert.deepStrictEqual([s.store.get('agenticWorks.getStarted.done'), s.store.get('agenticWorks.getStarted.autoTabOpened')], [{ github: true }, undefined]);
-  await s.run('setContext', 'perch.gatewayRefused', false);
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await settle();
-  assert.strictEqual(f.calls[0], 'sessionCount', 'the tab is on its way within a settle: the no-tab check above is not too early');
-  await until(() => s.store.get('agenticWorks.getStarted.autoTabOpened'));
-  assert.deepStrictEqual([f.calls, f.args[0]], [['sessionCount', 'openGatewayTab'], [{ fill: 'Hello' }]]);
-  assert.strictEqual((await s.step('claude')).done, true);
-  await s.extension.deactivate();
-});
-
-test('a first run (asked for by the request file): the gateway ready opens a chat tab, even with Talk done and the tab opened before', async () => {
-  const s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { claude: true, agents: true }, 'agenticWorks.getStarted.autoTabOpened': true });
+test('a first run (asked for by the request file): the gateway ready opens a Claude tab on it, empty, alongside other Perch tabs; once', async () => {
+  const s = await pageSetup(AUTO);
   const f = fakePerch(s, { count: 2 });
   s.agenticWorks.getStarted.firstRun();
   await settle();
@@ -1206,62 +1178,34 @@ test('a first run (asked for by the request file): the gateway ready opens a cha
   await s.run('setContext', 'perch.gatewayReady', true);
   await until(() => f.calls.includes('openGatewayTab'));
   assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'other Perch tabs open: the gateway tab is shown or opened all the same');
-  assert.deepStrictEqual(f.args, [[]], 'Talk done: nothing typed in it (Sean: "do not enter hello message for the case")');
+  assert.deepStrictEqual(f.args, [[]], 'empty: nothing typed in it (Sean, 2026-12-18: "open by itself just empty")');
+  await until(() => s.agenticWorks.getStarted.autoTab.settled);
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
   assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'once');
+  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'nothing recorded: a later start has no first run');
   await s.extension.deactivate();
 });
 
-test('a first run with Talk not done yet: the tab has "Hello" typed in, as for anyone new', async () => {
+test('a first run with a refused key: no chat tab until a key the gateway takes; then one, empty', async () => {
   const s = await pageSetup(AUTO);
-  const f = fakePerch(s);
-  s.agenticWorks.getStarted.firstRun();
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await until(() => f.calls.includes('openGatewayTab'));
-  assert.deepStrictEqual(f.args, [[{ fill: 'Hello' }]]);
-  await s.extension.deactivate();
-});
-
-test('a first run with a refused key or no gateway: no chat tab', async () => {
-  const s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { agents: true } });
   const f = fakePerch(s);
   s.agenticWorks.getStarted.firstRun();
   await s.run('setContext', 'perch.gatewayRefused', 'Key is blocked');
   await s.run('setContext', 'perch.gatewayReady', false);
   await settle();
   assert.deepStrictEqual(f.calls, []);
+  await s.run('setContext', 'perch.gatewayRefused', false);
+  await s.run('setContext', 'perch.gatewayReady', true);
+  await until(() => f.calls.includes('openGatewayTab'));
+  assert.deepStrictEqual([f.calls, f.args], [['openGatewayTab'], [[]]]);
   await s.extension.deactivate();
 });
 
-test('openTabOnTalk: a Perch tab open already, the marker set, the step done, Agents off, or the page closed: no tab', async () => {
-  let s = await pageSetup(AUTO);
-  let f = fakePerch(s, { count: 1 });
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await settle();
-  assert.deepStrictEqual(f.calls, ['sessionCount'], 'a tab is open (restored, the first start\'s, the side bar\'s): none opened');
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await settle();
-  assert.deepStrictEqual(f.calls, ['sessionCount'], 'not asked again in this window');
-  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'nothing opened, nothing recorded');
-  await s.extension.deactivate();
-
-  s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.autoTabOpened': true });
-  f = fakePerch(s);
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await settle();
-  assert.deepStrictEqual(f.calls, [], 'opened once before (a reload since): none');
-  await s.extension.deactivate();
-
-  s = await pageSetup(AUTO, {}, { 'agenticWorks.getStarted.done': { agents: true } });
-  f = fakePerch(s);
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await settle();
-  assert.deepStrictEqual(f.calls, [], 'the talk step done: none');
-  await s.extension.deactivate();
-
-  s = await pageSetup(AUTO, { 'agenticWorks.agents.enabled': false });
-  f = fakePerch(s);
+test('a first run: Agents off, the page closed, or no openTabOnTalk: no tab', async () => {
+  let s = await pageSetup(AUTO, { 'agenticWorks.agents.enabled': false });
+  let f = fakePerch(s);
+  s.agenticWorks.getStarted.firstRun();
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
   assert.deepStrictEqual(f.calls, [], 'Agents off: none');
@@ -1269,55 +1213,52 @@ test('openTabOnTalk: a Perch tab open already, the marker set, the step done, Ag
 
   s = await pageSetup(AUTO);
   f = fakePerch(s);
+  s.agenticWorks.getStarted.firstRun();
   s.page.dispose();
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
   assert.deepStrictEqual(f.calls, [], 'the page closed: none');
   await s.extension.deactivate();
 
-  // without the opt-in: as before
   s = await pageSetup(EXAMPLE);
   f = fakePerch(s);
+  s.agenticWorks.getStarted.firstRun();
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
-  assert.deepStrictEqual([f.calls, (await s.stateOf()).agents], [[], { autoTab: false, openTab: false }]);
-  assert.ok(!(await s.step('agents')).details.includes('by itself'));
+  assert.deepStrictEqual(f.calls, [], 'without the opt-in: none');
   await s.extension.deactivate();
 });
 
-test('openTabOnTalk: one open at a time; a failed one is tried again a few times, then Open Claude Tab is offered', async () => {
+test('a first run\'s tab: one open at a time; a failed one is tried again a few times, then left for this window', async () => {
   let s = await pageSetup(AUTO);
   let f = fakePerch(s);
   let release;
-  f.count = () => new Promise((r) => { release = r; });
+  f.answer = () => new Promise((r) => { release = r; });
+  s.agenticWorks.getStarted.firstRun();
   await s.run('setContext', 'perch.gatewayReady', true);
   await s.run('setContext', 'perch.claudeConnected', true);
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
-  assert.deepStrictEqual(f.calls, ['sessionCount'], 'refreshes while one is out start no other');
-  assert.strictEqual((await s.stateOf()).agents.openTab, false, 'no Open Claude Tab while it is out');
-  release(0);
+  assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'refreshes while one is out start no other');
+  release('revealed');
   await settle();
-  assert.deepStrictEqual(f.calls, ['sessionCount', 'openGatewayTab']);
+  await s.run('setContext', 'perch.gatewayReady', true);
+  await settle();
+  assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'there: no other');
   await s.extension.deactivate();
 
   s = await pageSetup(AUTO);
   f = fakePerch(s, { answer: 'failed' });
   s.agenticWorks.getStarted.autoTabRetriesMs = [5, 5];
+  s.agenticWorks.getStarted.firstRun();
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
-  assert.strictEqual((await s.stateOf()).agents.openTab, false, 'a retry waits: no Open Claude Tab yet');
   await new Promise((r) => setTimeout(r, 60));
   await settle();
   assert.deepStrictEqual(f.calls.filter((c) => c === 'openGatewayTab').length, 3, 'tried, then tried again twice');
-  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'a failed open records nothing');
-  assert.strictEqual((await s.stateOf()).agents.openTab, true, 'Open Claude Tab');
-  f.answer = () => { throw new Error('no Perch'); };
-  await s.page.receive({ type: 'openTab' });
-  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined);
-  f.answer = 'opened';
-  await s.page.receive({ type: 'openTab' });
-  assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), true, 'Open Claude Tab opened it: recorded');
+  await s.run('setContext', 'perch.gatewayReady', true);
+  await settle();
+  assert.deepStrictEqual(f.calls.filter((c) => c === 'openGatewayTab').length, 3, 'tried enough for this window');
   await s.extension.deactivate();
 });
 
@@ -1370,11 +1311,11 @@ test('the secret check step: on by default, done only when pressed; Turn it on c
   await n.extension.deactivate();
 });
 
-test('Not Now, Turn On, Done and All settings run the walkthrough\'s commands and tick their steps; New tab opens one', async () => {
+test('Not Now, Turn On, Done and All settings run the walkthrough\'s commands and tick their steps', async () => {
   const s = await pageSetup(EXAMPLE);
   const ran = [];
-  for (const id of ['agenticWorks.connectClaudeNotNow', 'agenticWorks.toolsNotNow', 'agenticWorks.codebaseSearchNotNow', 'agenticWorks.codebaseSearchOn', 'agenticWorks.openSettings', 'agenticWorks.newClaudeTab', 'agenticWorks.newCodexTab']) {
-    s.ui.commands[id] = (...a) => { ran.push(id); if (id.startsWith('agenticWorks.new')) ran.push(a); };
+  for (const id of ['agenticWorks.connectClaudeNotNow', 'agenticWorks.toolsNotNow', 'agenticWorks.codebaseSearchNotNow', 'agenticWorks.codebaseSearchOn', 'agenticWorks.openSettings']) {
+    s.ui.commands[id] = () => { ran.push(id); };
   }
   await s.page.receive({ type: 'notNow', step: 'claude' });
   assert.deepStrictEqual(ran, ['agenticWorks.connectClaudeNotNow']);
@@ -1382,10 +1323,8 @@ test('Not Now, Turn On, Done and All settings run the walkthrough\'s commands an
   await s.page.receive({ type: 'notNow', step: 'tools' });
   await s.page.receive({ type: 'codebaseOn' });
   await s.page.receive({ type: 'openSettings' });
-  await s.page.receive({ type: 'newTab', kind: 'claude' });
-  await s.page.receive({ type: 'newTab', kind: 'codex' });
   await s.page.receive({ type: 'notNow', step: 'nope' });
-  assert.deepStrictEqual(ran.slice(1), ['agenticWorks.toolsNotNow', 'agenticWorks.codebaseSearchOn', 'agenticWorks.openSettings', 'agenticWorks.newClaudeTab', [{ fill: 'Hello' }], 'agenticWorks.newCodexTab', [{ fill: 'Hello' }]], 'a new tab has "Hello" typed in it');
+  assert.deepStrictEqual(ran.slice(1), ['agenticWorks.toolsNotNow', 'agenticWorks.codebaseSearchOn', 'agenticWorks.openSettings']);
   assert.deepStrictEqual((await s.stateOf()).steps.filter((x) => x.done).map((x) => x.id), ['claude', 'tools', 'codebase', 'parts']);
   await s.extension.deactivate();
   const p = await pageSetup(null);
@@ -1441,11 +1380,11 @@ test('a part switched on the page doesn\'t finish the walkthrough (off and put b
   temps.push(dir);
   const file = path.join(dir, 'get-started-finished');
   process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
-  const all = ['github', 'claude', 'agents', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const all = ['github', 'claude', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
   const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
   const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
   try {
-    let s = await pageSetup(null, {}, doneBut('claude', 'agents', 'parts'));
+    let s = await pageSetup(null, {}, doneBut('claude', 'parts'));
     fake.parts.agents = { confirmStop: async () => false };
     await s.page.receive({ type: 'part', id: 'agents', on: false }); await settle();
     assert.strictEqual(s.agenticWorks.state('agents'), 'on', 'put back');
@@ -1476,7 +1415,7 @@ test('Done after a part switch records the walkthrough finished; Done while a sw
   temps.push(dir);
   const file = path.join(dir, 'get-started-finished');
   process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
-  const all = ['github', 'claude', 'agents', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const all = ['github', 'claude', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
   const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
   const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
   try {
@@ -1505,7 +1444,7 @@ test('Done after a part switch records the walkthrough finished; Done while a sw
     assert.strictEqual(fs.existsSync(file), false);
     await s.extension.deactivate();
     // a switch is under way until its part has started or stopped: a stop that asks, then is refused
-    s = await pageSetup(null, {}, doneBut('claude', 'agents', 'parts'));
+    s = await pageSetup(null, {}, doneBut('claude', 'parts'));
     let answer;
     fake.parts.agents = { confirmStop: () => new Promise((r) => { answer = r; }) };
     const stopping = s.page.receive({ type: 'part', id: 'agents', on: false });

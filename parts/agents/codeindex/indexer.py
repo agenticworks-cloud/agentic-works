@@ -389,7 +389,7 @@ class Embedder:
     def __init__(self, model=MODEL, threads=None, cache=None):
         self.model_name = model
         self.threads = threads or min(8, os.cpu_count() or 1)     # one process gains nothing past about 8
-        self.cache = cache or os.environ.get('CODEINDEX_MODELS') or os.path.join(os.path.expanduser('~'), '.local', 'share', 'perch', 'codeindex', 'models')
+        self.cache = cache or os.environ.get('CODEINDEX_MODELS') or os.path.join(os.path.expanduser('~'), '.local', 'share', 'agentic-works', 'codeindex', 'models')
         self.model, self.used = None, 0.0
 
     def available(self):

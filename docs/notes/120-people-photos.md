@@ -204,7 +204,7 @@ The commits:
   — is classified like a 404/403, not retried. The shared `faces` recognizes both parts' signals.
 - **The `faces` helper is copied into each part** (`parts/email/src/faces.js` and `parts/teams/src/faces.js`,
   byte-identical) rather than shared, because no part may require another's code — the `graph.js` precedent. Each part
-  keeps its own on-disk cache (email under `~/.cache/agentic-works/email/photos`; Teams under the extension's
+  keeps its own on-disk cache (email under `~/.cache/agentic-works/copies/email/photos`; Teams under the extension's
   global storage).
 - **A group chat row shows no face** (the other-member `userId` keys a 1:1 row; a group is `null`); **own messages
   show no avatar** (the sender name is hidden there too).

@@ -78,6 +78,14 @@ test("the tooltip has a person who is only in a message's To", () => {
   assert.strictEqual(threadSpec(thread, { mine: new Set(['ben.carter@example.com']) }).tooltip, 'S\nAna Silva, Kim Lee');
 });
 
+test("the spec carries the thread's TL;DR made ahead (note 129) when one is given, and has no tldr key without one", () => {
+  const tldr = { lines: ['Ana asks for the numbers.'], count: 1, unit: 'email', to: '2026-12-07T14:01:00.000Z', at: '2026-12-07T14:02:30.000Z' };
+  const plain = threadSpec(t);
+  assert.deepStrictEqual(threadSpec(t, { tldr }), Object.assign({}, plain, { tldr }));
+  assert.ok(!('tldr' in plain));
+  assert.ok(!('tldr' in threadSpec(t, { tldr: null })));
+});
+
 test("an Ask chat's first sentence hides a key in the subject", () => {
   const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
   const hide = (x) => x.split(K).join('[secret ' + 'hidden: AWS access key]');
@@ -86,4 +94,28 @@ test("an Ask chat's first sentence hides a key in the subject", () => {
   assert.ok(!out.includes(K));
   assert.ok(s.name.startsWith('Key [secret ') && !s.name.includes(K));
   assert.ok(s.about.startsWith('This chat is about the email thread Key [secret ' + 'hidden: AWS access key] ('));
+});
+
+// ---- what a run reads (note 129)
+const { tldrMessages } = require('../src/ask');
+const MINE = new Set(['ben.carter@example.com']);
+const em = (id, from, hm, over) => Object.assign({ id, from, receivedDateTime: at(7, ...hm), uniqueBody: { content: 'text ' + id } }, over);
+
+test('tldrMessages gives the emails after his newest, not junk or deleted', () => {
+  const out = tldrMessages([em('a', ANA, [9, 0]), em('r', BEN, [10, 0]), em('b', KIM, [11, 0]), em('j', ANA, [11, 30], { folder: 'junk' }),
+    em('d', ANA, [11, 40], { folder: 'deleted' })], MINE, (x) => x);
+  assert.deepStrictEqual(out, [{ from: 'Kim Lee', time: at(7, 11, 0), text: 'text b' }]);
+});
+
+test('tldrMessages with no reply of his gives all but his own; the sender is a name, else an address', () => {
+  const out = tldrMessages([em('a', ANA, [9, 0]), em('b', person('', 'x@example.com'), [9, 5])], MINE, (x) => x);
+  assert.deepStrictEqual(out.map((o) => o.from), ['Ana Silva', 'x@example.com']);
+});
+
+test('tldrMessages hides a key, trims, and never throws on a bare email', () => {
+  const K = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const { hideText } = require('../src/secretHide');
+  const out = tldrMessages([em('a', ANA, [9, 0], { uniqueBody: { content: ' key ' + K + ' \n' } }), { id: 'z' }], MINE, (t) => hideText(t));
+  assert.strictEqual(out[0].text, 'key [secret ' + 'hidden: AWS access key]');
+  assert.deepStrictEqual(out[1], { from: '', time: undefined, text: '(no text)' });
 });

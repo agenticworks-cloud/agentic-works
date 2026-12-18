@@ -2,7 +2,8 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.46",
+  "version": "1.1.47",
+  "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
     "vscode": "^1.94.0"
@@ -220,6 +221,14 @@
       {
         "command": "perch.openItemChat",
         "title": "Agents: Open the Chat for an Item"
+      },
+      {
+        "command": "perch.makeItemLines",
+        "title": "Agents: Make the TL;DR Lines for an Item"
+      },
+      {
+        "command": "perch.itemLinesReady",
+        "title": "Agents: Whether TL;DR Lines Can Be Made Now"
       },
       {
         "command": "perch.connections",
@@ -735,6 +744,14 @@
         },
         {
           "command": "perch.openItemChat",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.makeItemLines",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
+          "command": "perch.itemLinesReady",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
         },
         {
@@ -1577,18 +1594,6 @@
             ]
           },
           {
-            "id": "agents",
-            "title": "Talk to Claude or Codex",
-            "description": "Open a tab and type a message. Claude and Codex tabs work the same way; use whichever you are signed in to.\n[New Claude Tab](command:agenticWorks.newClaudeTab)\n[New Codex Tab](command:agenticWorks.newCodexTab)",
-            "media": {
-              "markdown": "media/walkthrough/agents.md"
-            },
-            "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed",
-            "completionEvents": [
-              "onContext:perch.messageSent"
-            ]
-          },
-          {
             "id": "skillPack",
             "title": "Agentic Development Skill Pack",
             "description": "How an agent goes about a task: a playbook picked for each request, without or with a spec and a test first; or design first, then plan, build and finish; or none. Pick the one new chats start with; each chat's pill changes it for that chat.\n[Choose a skill pack](command:perch.chooseSkillPack)",
@@ -1806,6 +1811,11 @@
             "type": "boolean",
             "default": true,
             "description": "Name each tab's topic, the few words on its working line, with a small model in the background. Off, no tab names or shows one, and Topic… isn't offered; on again, each tab shows the topic it had."
+          },
+          "agents.needsYouTldr.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Make a TL;DR of each chat and email in Needs you before you ask. A small model reads each conversation's newest messages, their secrets hidden, and writes one or two lines, which show on the row's hover and at the end of the chat Ask opens. Off, nothing is read or run for it."
           },
           "agents.secretCheck.enabled": {
             "type": "boolean",
@@ -2118,7 +2128,7 @@
           "jira.agentFiles": {
             "type": "boolean",
             "default": true,
-            "description": "Write each open ticket to ~/.jay as plain text (files readable only by you), so an AI agent beside jay knows which ticket is open. Off: no files, and jay.activeIssueFile returns nothing."
+            "description": "Write each open ticket to ~/.cache/agentic-works/copies/jira as plain text (files readable only by you), so an AI agent beside jay knows which ticket is open. Off: no files, and jay.activeIssueFile returns nothing."
           },
           "jira.confluence.enabled": {
             "type": "boolean",
@@ -2212,7 +2222,7 @@
           "teams.agentFiles": {
             "type": "boolean",
             "default": true,
-            "description": "Write each open conversation to ~/.chirp as plain text (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
+            "description": "Write each open conversation to ~/.cache/agentic-works/copies/teams as plain text, and the one in front to ~/.cache/agentic-works/current.teams (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
           },
           "teams.needsYou.mentionsOnly": {
             "type": "boolean",

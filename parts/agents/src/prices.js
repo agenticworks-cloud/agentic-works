@@ -92,7 +92,7 @@ function createPrices({ file, maxAgeMs = MAX_AGE_MS, now = Date.now } = {}) {
         const parsed = JSON.parse(text);
         if (!parsed || typeof parsed !== 'object') throw new Error('not a table');
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        const tmp = file + '.perch-' + process.pid + '.tmp';
+        const tmp = file + '.agentic-works-' + process.pid + '.tmp';
         fs.writeFileSync(tmp, text);
         fs.renameSync(tmp, file);
         table = parsed; loadedAt = now();

@@ -1,6 +1,7 @@
 'use strict';
 // Installs the tool-output secret check's program and its Claude Code entries, and removes them (note 112).
-// The program is eight files copied to ~/.local/share/perch/secret-check/; the entries are command hooks in Claude
+// The program is eight files copied to ~/.local/share/agentic-works/secret-check/ (an older version's was in
+// ~/.local/share/perch/secret-check/, and its entries are taken out: note 131); the entries are command hooks in Claude
 // Code's settings.json; check.json and folders/ hold the settings the program reads on every tool call.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -11,13 +12,14 @@ const { ASK_MATCHER } = require('./toolSecrets');
 
 const FILES = ['secretCheck.js', 'secretHide.js', 'mcpAnswers.js', 'agentCommand.js', 'toolSecrets.js', 'mcpOutput.js', 'secretWindows.js', 'secretHook.js'];   // copied in this order: each after what it needs
 const EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'];
-const OWN = '/perch/secret-check/secretHook.js';
+const OWN_PROGRAM = '/agentic-works/secret-check/secretHook.js';
+const OLD_PROGRAM = '/perch/secret-check/secretHook.js';   // an older version's: its entries are ours to take out
 
 /** Where the program lives and which settings file Claude Code reads. */
 function paths(env = process.env) {
   const home = env.HOME || os.homedir();
   return {
-    dir: path.join(home, '.local', 'share', 'perch', 'secret-check'),
+    dir: path.join(home, '.local', 'share', 'agentic-works', 'secret-check'),
     file: path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json'),
   };
 }
@@ -58,17 +60,40 @@ function installProgram({ dir, srcDir }) {
   }
 }
 
-const isOwn = (h) => !!h && typeof h.command === 'string' && h.command.includes(OWN);
+const names = (program) => (h) => !!h && typeof h.command === 'string' && h.command.includes(program);
+const isCurrent = names(OWN_PROGRAM), isOld = names(OLD_PROGRAM);
+const isOwn = (h) => isCurrent(h) || isOld(h);   // an older version's entries count: the install takes them out
 
-/** The groups without our hooks; a group left with none is dropped, the user's are kept as they were. */
-function withoutOwn(groups) {
+/** The groups without the hooks `test` picks (ours, by default); a group left with none is dropped, the user's are kept as they were. */
+function withoutOwn(groups, test = isOwn) {
   const out = [];
   for (const g of groups) {
-    if (!g || !Array.isArray(g.hooks) || !g.hooks.some(isOwn)) { out.push(g); continue; }
-    const rest = g.hooks.filter((h) => !isOwn(h));
+    if (!g || !Array.isArray(g.hooks) || !g.hooks.some(test)) { out.push(g); continue; }
+    const rest = g.hooks.filter((h) => !test(h));
     if (rest.length) out.push({ ...g, hooks: rest });
   }
   return out;
+}
+
+/**
+ * A copy of the settings without the hooks `test` picks, and how many were taken out. An event's list, or `hooks`, that
+ * this emptied is dropped; one that was empty already stays, as the user left it.
+ */
+function pruned(json, test) {
+  const next = JSON.parse(JSON.stringify(json));
+  let removed = 0;
+  if (!next.hooks || typeof next.hooks !== 'object' || Array.isArray(next.hooks)) return { next, removed };
+  const count = (groups) => groups.reduce((n, g) => n + (g && Array.isArray(g.hooks) ? g.hooks.filter(test).length : 0), 0);
+  for (const ev of EVENTS) {
+    if (!Array.isArray(next.hooks[ev])) continue;
+    const n = count(next.hooks[ev]);
+    if (!n) continue;
+    removed += n;
+    const left = withoutOwn(next.hooks[ev], test);
+    if (left.length) next.hooks[ev] = left; else delete next.hooks[ev];
+  }
+  if (removed && !Object.keys(next.hooks).length) delete next.hooks;
+  return { next, removed };
 }
 
 /**
@@ -112,6 +137,37 @@ function installEntries({ file, node, dir }) {
   return writeSettingsFile(file, next) || { ok: true, changed: true };
 }
 
+/** Whether the settings file (read through a link) holds an older version's entries (`old`) and this version's (`current`). */
+function entriesIn(file) {
+  const r = readSettings(file), out = { old: false, current: false };
+  if (!r.ok || !r.json.hooks || typeof r.json.hooks !== 'object' || Array.isArray(r.json.hooks)) return out;
+  for (const ev of EVENTS) {
+    for (const g of Array.isArray(r.json.hooks[ev]) ? r.json.hooks[ev] : []) {
+      for (const h of g && Array.isArray(g.hooks) ? g.hooks : []) { if (isOld(h)) out.old = true; if (isCurrent(h)) out.current = true; }
+    }
+  }
+  return out;
+}
+
+/**
+ * Take an older version's entries out of the settings file and keep everything else. Unlike installEntries, a link is
+ * followed and its target written (a temp beside the target, renamed over it), so the link stays; the read-only check is
+ * made on the target. { ok: true, changed } or { ok: false, reason } with 'readOnly', 'unreadable' or 'notPlain'.
+ */
+function removeOldEntries(file) {
+  let target;
+  try { target = fs.realpathSync(file); } catch (e) {
+    return e && e.code === 'ENOENT' ? { ok: true, changed: false } : { ok: false, reason: 'unreadable' };
+  }
+  const r = readSettings(target);
+  if (!r.ok) return { ok: false, reason: r.reason };
+  const { next, removed } = pruned(r.json, isOld);
+  if (!removed) return { ok: true, changed: false };
+  if (untouchable(target)) return { ok: false, reason: 'readOnly' };   // a real path is never a link
+  try { writeJson(target, next); } catch (_) { return { ok: false, reason: 'readOnly' }; }
+  return { ok: true, changed: true };
+}
+
 /**
  * Remove our entries and the program's folder. A settings file that isn't plain JSON, can't be read, is a link or is
  * read-only is left as it is, with installEntries' reasons; anything else that fails has reason 'error'. The folder goes
@@ -123,15 +179,9 @@ function uninstall({ file, dir }) {
     if (fs.existsSync(file)) {
       const r = readSettings(file);
       if (!r.ok) result = { ok: false, reason: r.reason, error: r.error };
-      else if (r.json.hooks && typeof r.json.hooks === 'object' && !Array.isArray(r.json.hooks)) {
-        const next = JSON.parse(JSON.stringify(r.json));
-        for (const ev of EVENTS) {
-          if (!Array.isArray(next.hooks[ev])) continue;
-          const left = withoutOwn(next.hooks[ev]);
-          if (left.length) next.hooks[ev] = left; else delete next.hooks[ev];
-        }
-        if (!Object.keys(next.hooks).length) delete next.hooks;
-        if (JSON.stringify(next) !== JSON.stringify(r.json)) result = writeSettingsFile(file, next) || result;
+      else {
+        const { next, removed } = pruned(r.json, isOwn);
+        if (removed) result = writeSettingsFile(file, next) || result;
       }
     }
   } catch (e) { result = { ok: false, reason: 'error', error: e.message }; }
@@ -158,7 +208,7 @@ function writeCheck(dir, data, folders) {
   for (const f of folders || []) writeBeside(folderFile(dir, f.path), JSON.stringify(f, null, 2) + '\n', 0o600);
 }
 
-module.exports = { FILES, paths, entryCommand, entries, installProgram, installEntries, uninstall, writeCheck, folderFile };
+module.exports = { FILES, paths, entryCommand, entries, installProgram, installEntries, entriesIn, removeOldEntries, uninstall, writeCheck, folderFile, OWN_PROGRAM, OLD_PROGRAM };
 
 // VS Code runs this after the extension is gone: never throw, always exit 0.
 if (require.main === module && process.argv.includes('--uninstall')) {

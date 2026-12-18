@@ -132,6 +132,41 @@ test('the view switched to: the filter has the focus, unless something in the pa
   assert.notStrictEqual(p.d.activeElement, filter, 'signed out, the lists hidden: the filter is left alone');
 });
 
+// Sean, 2026-12-18: "when i scroll down on the sidebar and click a chat, the sidebar just scrolls back to the top doing
+// nothing. If I repeat that again, it works then". A press in a page without the focus gives it the focus between the
+// press and the release; the filter taking it scrolled the page to the top, so the release landed on another row and no
+// click came. A press is not the view switched to: the filter is left alone, and the click opens the chat.
+test('a press on a chat while the page has no focus: the filter does not take it, and the click opens the chat', () => {
+  const p = page(), filter = p.d.querySelector('input.filter');
+  p.send(state({ signIn: null, account: { username: 'sean@example.com', method: 'editor' }, channels: 'off', chats: [row({ id: 'a', name: 'Ted Tran' }), row({ id: 'b', name: 'Ben Carter' })] }));
+  const target = p.d.querySelectorAll('.chats .row')[1].querySelector('.name');
+  target.dispatchEvent(new p.w.MouseEvent('mousedown', { bubbles: true }));
+  p.w.dispatchEvent(new p.w.FocusEvent('focus'));   // the focus comes with the press, before the release
+  assert.notStrictEqual(p.d.activeElement, filter, 'a press: the filter is left alone');
+  target.dispatchEvent(new p.w.MouseEvent('mouseup', { bubbles: true }));
+  target.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', ref: { kind: 'chat', id: 'b' } });
+  // the view switched to later, with no press: the filter takes the focus again
+  p.w.dispatchEvent(new p.w.FocusEvent('blur'));
+  p.w.dispatchEvent(new p.w.FocusEvent('focus'));
+  assert.strictEqual(p.d.activeElement, filter, 'switched to: the filter');
+  // a press released outside the page (no mouseup here) leaves nothing behind once the page loses the focus
+  filter.blur();
+  target.dispatchEvent(new p.w.MouseEvent('mousedown', { bubbles: true }));
+  p.w.dispatchEvent(new p.w.FocusEvent('blur'));
+  p.w.dispatchEvent(new p.w.FocusEvent('focus'));
+  assert.strictEqual(p.d.activeElement, filter, 'the press forgotten as the page lost the focus');
+});
+
+test('the filter taking the focus as the view is switched to does not scroll the list', () => {
+  const p = page(), filter = p.d.querySelector('input.filter'), asked = [];
+  p.send(state({ signIn: null, account: { username: 'sean@example.com', method: 'editor' }, channels: 'off', chats: [row({ id: 'a', name: 'Ted Tran' })] }));
+  const focus = filter.focus.bind(filter);
+  filter.focus = (o) => { asked.push(o); focus(o); };
+  p.w.dispatchEvent(new p.w.FocusEvent('focus'));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(asked)), [{ preventScroll: true }], 'focused where the list is, not scrolled to the top');
+});
+
 test('status shows above the lists', () => {
   const p = page();
   p.send(state({ status: { kind: 'signin', text: "Sign in with the ms365 MCP server's login tool" } }));
@@ -685,8 +720,8 @@ test('open: time, title, · place, Join only when joinable, All day first; past 
   assert.deepStrictEqual(rows.map((r) => r.querySelector('.time').textContent), ['All day', '9:00', '10:00', '11:00']);
   assert.deepStrictEqual(rows.map((r) => r.querySelector('.name').textContent), ['Acme offsite', 'Standup', 'OKR weekly review', 'Acme sync']);
   assert.deepStrictEqual(rows.map((r) => r.querySelector('.place') && r.querySelector('.place').textContent), [null, null, null, '· Room 4B']);
-  assert.deepStrictEqual(rows.map((r) => !!r.querySelector('button.join')), [false, true, true, false]);
-  assert.strictEqual(rows[1].querySelector('button.join').textContent, 'Join');
+  assert.deepStrictEqual(rows.map((r) => !!r.querySelector('button.join')), [false, false, true, false], 'an ended meeting has no Join');
+  assert.strictEqual(rows[2].querySelector('button.join').textContent, 'Join');
   assert.deepStrictEqual(rows.map((r) => r.classList.contains('past')), [false, true, false, false]);
   assert.deepStrictEqual(rows.map((r) => r.classList.contains('now')), [false, false, true, false]);
   const line = p.d.querySelector('.list.today .now-line');
@@ -700,7 +735,64 @@ test('open: time, title, · place, Join only when joinable, All day first; past 
   assert.strictEqual(p.d.querySelector('.list.today .time').textContent, '2:30', '12-hour, no AM/PM');
   assert.strictEqual(p.d.querySelector('.list.today .now-line'), null, 'nothing past: no line');
   p.send(signedInWith(calendar({ meetings: [] })));
+  fold(p);   // nothing left folds it by itself; opened, it says so
   assert.strictEqual(p.d.querySelector('.list.today .empty').textContent, 'Nothing left today');
+});
+
+test('Join goes from a meeting when it ends; the minute tick takes it off', () => {
+  const p = page({ now: T(10, 20) });
+  p.send(signedInWith(calendar()));
+  const joins = () => todayRows(p).map((r) => !!r.querySelector('button.join'));
+  assert.deepStrictEqual(joins(), [false, false, true, false]);
+  p.at(T(10, 30)); p.tick();
+  assert.deepStrictEqual(joins(), [false, false, false, false], 'at its end, no Join');
+});
+
+test('nothing left today folds Today by itself; opened then, it stays open that day; the next day, his own fold again', () => {
+  const ended = [meeting({ id: 'a', title: 'A', start: T(9, 0), end: T(9, 30), online: true, joinable: true })];
+  const p = page({ now: T(9, 10) });
+  p.send(signedInWith(calendar({ meetings: ended })));
+  const list = p.d.querySelector('.list.today'), head = p.d.querySelector('.today-head');
+  assert.strictEqual(list.hidden, false, 'open while a meeting is still to come');
+  p.at(T(9, 30)); p.tick();
+  assert.deepStrictEqual([list.hidden, head.getAttribute('aria-expanded'), head.querySelector('.today-next').textContent], [true, 'false', '· nothing left']);
+  assert.ok(!p.saved() || p.saved().todayClosed === undefined, 'his own fold is untouched');
+  fold(p);
+  assert.strictEqual(list.hidden, false, 'opened');
+  p.at(T(16, 0)); p.tick(); p.send(signedInWith(calendar({ meetings: ended })));
+  assert.strictEqual(list.hidden, false, 'stays open the rest of the day');
+  const q = page({ now: T(17, 0), saved: p.saved() });
+  q.send(signedInWith(calendar({ meetings: ended })));
+  assert.strictEqual(q.d.querySelector('.list.today').hidden, false, 'and across a reload that day');
+  fold(p);
+  assert.strictEqual(list.hidden, true, 'folded again by hand');
+  assert.strictEqual(p.saved().todayClosed, undefined, 'still not his own fold');
+  const next = new Date(2026, 11, 18, 9, 0).getTime();
+  const r = page({ now: next, saved: q.saved() });
+  r.send(signedInWith(calendar({ day: '2026-12-18', meetings: [] })));
+  assert.strictEqual(r.d.querySelector('.list.today').hidden, true, 'the next day, nothing on: folded by itself again');
+  r.send(signedInWith(calendar({ day: '2026-12-18', meetings: [meeting({ id: 'b', start: next + 3600000, end: next + 5400000 })] })));
+  assert.strictEqual(r.d.querySelector('.list.today').hidden, false, 'something to come: open, as he left it');
+  const s = page({ now: T(8, 0), saved: { todayClosed: true } });
+  s.send(signedInWith(calendar()));
+  assert.strictEqual(s.d.querySelector('.list.today').hidden, true, 'his own fold holds with meetings to come');
+});
+
+test('his own fold opened again while meetings are to come: once they end, Today folds by itself', () => {
+  const p = page({ now: T(9, 10) });
+  p.send(signedInWith(calendar({ meetings: [meeting({ id: 'a', title: 'A', start: T(9, 0), end: T(9, 30) })] })));
+  const list = p.d.querySelector('.list.today');
+  fold(p); fold(p);
+  assert.strictEqual(list.hidden, false, 'folded by hand, then opened');
+  p.at(T(9, 30)); p.tick();
+  assert.deepStrictEqual([list.hidden, p.d.querySelector('.today-head .today-next').textContent], [true, '· nothing left'],
+    'it ended: folded by itself, as any day');
+});
+
+test('before calendar access, Today is not folded by itself', () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar({ access: 'notAsked', meetings: [] })));
+  assert.strictEqual(p.d.querySelector('.list.today').hidden, false, 'Allow calendar stays in sight');
 });
 
 test('folded: the heading reads Today · next 10:00 OKR weekly review, or · nothing left', () => {

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
-const { SignInNeeded, createApiTokenAuth, createTokenFileAuth, createFileAuth, runCommand, REFRESH_MARGIN_S } = require('../src/auth');
+const { SignInNeeded, createApiTokenAuth, createTokenFileAuth, createFileAuth, runCommand, oldLockDir, REFRESH_MARGIN_S } = require('../src/auth');
 
 const NOW = 1_800_000_000_000;
 const jwt = (expSec, tag = 'x') => `h.${Buffer.from(JSON.stringify({ exp: expSec, tag })).toString('base64url')}.sig`;
@@ -79,6 +79,105 @@ test('a live lock is waited for, then released', async () => {
   const s = setup(dying()); fs.mkdirSync(s.lockDir, { recursive: true }); const lock = path.join(s.lockDir, 'refresh.lock'); fs.writeFileSync(lock, '');
   setTimeout(() => { s.write(fresh('other')); fs.unlinkSync(lock); }, 250);
   const r = calls(); assert.strictEqual(await mk(s, { run: r.run }).header(), 'Bearer ' + fresh('other')); assert.strictEqual(r.c.length, 0);
+});
+// The lock an older version of the part takes, in the folder it kept everything in (note 131): taken while that folder
+// is there, never made.
+test("oldLockDir is the older version's folder under home", () => {
+  assert.strictEqual(oldLockDir('/home/acme'), path.join('/home/acme', '.jay'));
+});
+test("with the old lock's folder there, a refresh holds both locks and releases both", async () => {
+  const s = setup(dying()); const old = path.join(s.dir, 'old'); fs.mkdirSync(old);
+  const held = [];
+  const a = mk(s, { oldLockDir: old, run: async () => {
+    held.push(fs.existsSync(path.join(s.lockDir, 'refresh.lock')), fs.existsSync(path.join(old, 'refresh.lock')));
+    s.write(fresh('new')); return { code: 0, timedOut: false, stderr: '' };
+  } });
+  assert.strictEqual(await a.header(), 'Bearer ' + fresh('new'));
+  assert.deepStrictEqual(held, [true, true]);
+  assert.ok(!fs.existsSync(path.join(s.lockDir, 'refresh.lock')) && !fs.existsSync(path.join(old, 'refresh.lock')));
+});
+test("without it, the folder isn't made", async () => {
+  const s = setup(dying()); const old = path.join(s.dir, 'old');
+  const r = calls(); await mk(s, { oldLockDir: old, run: r.run }).header();
+  assert.strictEqual(r.c.length, 1); assert.ok(!fs.existsSync(old), 'the old folder is not made');
+});
+test('an old folder that goes before the lock is opened is gone: the refresh goes on without that lock', async () => {
+  const s = setup(dying()); const old = path.join(s.dir, 'old'); fs.mkdirSync(old);
+  const a = mk(s, { oldLockDir: old, run: async () => { s.write(fresh('new')); return { code: 0, timedOut: false, stderr: '' }; } });
+  const real = fs.openSync; let hit = false;
+  fs.openSync = (p, ...rest) => { if (!hit && String(p) === path.join(old, 'refresh.lock')) { hit = true; fs.rmdirSync(old); } return real(p, ...rest); };
+  try { assert.strictEqual(await a.header(), 'Bearer ' + fresh('new')); } finally { fs.openSync = real; }
+  assert.ok(hit); assert.ok(!fs.existsSync(old));
+});
+test('a refresh waits while an older window holds the old lock', async () => {
+  const s = setup(dying()); const old = path.join(s.dir, 'old'); fs.mkdirSync(old); const lock = path.join(old, 'refresh.lock'); fs.writeFileSync(lock, '');
+  setTimeout(() => { s.write(fresh('other')); fs.unlinkSync(lock); }, 250);
+  const r = calls(); assert.strictEqual(await mk(s, { oldLockDir: old, run: r.run }).header(), 'Bearer ' + fresh('other'));
+  assert.strictEqual(r.c.length, 0); assert.ok(!fs.existsSync(path.join(s.lockDir, 'refresh.lock')) && !fs.existsSync(lock));
+});
+test('a stale old lock is taken over, and a refresh that fails releases both', async () => {
+  const s = setup(dying()); const old = path.join(s.dir, 'old'); fs.mkdirSync(old); const lock = path.join(old, 'refresh.lock');
+  fs.writeFileSync(lock, ''); const t = new Date(Date.now() - 100_000); fs.utimesSync(lock, t, t);
+  const a = mk(s, { oldLockDir: old, run: async () => ({ code: 1, timedOut: false, stderr: '' }) });
+  await assert.rejects(a.header(), (e) => e.reason === 'refreshFailed');
+  assert.ok(!fs.existsSync(lock) && !fs.existsSync(path.join(s.lockDir, 'refresh.lock')));
+});
+// An old folder this user can't write: an older version can't make its lock there either, so the old lock is passed
+// over, and the refresh goes on under the new lock alone. A stale lock there can't be moved aside: the refresh never
+// spins on it (it would hold the window's extension host).
+const unwritable = { skip: process.getuid && process.getuid() === 0 }; // root writes into a 0500 folder all the same
+test("an old lock folder that can't be written, holding a stale lock, is passed over: the refresh settles", unwritable, async () => {
+  const s = setup(dying()); const old = path.join(s.dir, 'old'); fs.mkdirSync(old); const lock = path.join(old, 'refresh.lock');
+  fs.writeFileSync(lock, 'an older window'); const t = new Date(Date.now() - 100_000); fs.utimesSync(lock, t, t);
+  fs.chmodSync(old, 0o500);
+  const held = [];
+  const a = mk(s, { oldLockDir: old, lockPollMs: 10, run: async () => {
+    held.push(fs.existsSync(path.join(s.lockDir, 'refresh.lock'))); s.write(fresh('new')); return { code: 0, timedOut: false, stderr: '' };
+  } });
+  try { assert.strictEqual(await a.header(), 'Bearer ' + fresh('new')); } finally { fs.chmodSync(old, 0o700); }
+  assert.deepStrictEqual(held, [true], 'refreshed, under the new lock');
+  assert.strictEqual(fs.readFileSync(lock, 'utf8'), 'an older window', "the old lock, which couldn't be moved, is as it was");
+  assert.deepStrictEqual(fs.readdirSync(old), ['refresh.lock']);
+  assert.ok(!fs.existsSync(path.join(s.lockDir, 'refresh.lock')), 'the new lock is released');
+});
+test("an old lock folder that can't be written, with no lock in it, is passed over too", unwritable, async () => {
+  const s = setup(dying()); const old = path.join(s.dir, 'old'); fs.mkdirSync(old, { mode: 0o500 });
+  const r = calls();
+  try { await mk(s, { oldLockDir: old, run: r.run }).header(); } finally { fs.chmodSync(old, 0o700); }
+  assert.strictEqual(r.c.length, 1); assert.deepStrictEqual(fs.readdirSync(old), []);
+  assert.ok(!fs.existsSync(path.join(s.lockDir, 'refresh.lock')));
+});
+test("an old lock that can't be made or moved, by EACCES, EPERM, EROFS or ENOTDIR, is passed over", async () => {
+  for (const code of ['EACCES', 'EPERM', 'EROFS', 'ENOTDIR']) {
+    for (const call of ['openSync', 'renameSync']) {
+      const s = setup(dying()); const old = path.join(s.dir, 'old'); fs.mkdirSync(old); const lock = path.join(old, 'refresh.lock');
+      if (call === 'renameSync') { fs.writeFileSync(lock, ''); const t = new Date(Date.now() - 100_000); fs.utimesSync(lock, t, t); }
+      const r = calls(); const real = fs[call];
+      fs[call] = (p, ...rest) => { if (String(p) === lock) throw Object.assign(new Error(`${code}: ${call} ${p}`), { code }); return real(p, ...rest); };
+      try { await mk(s, { oldLockDir: old, lockPollMs: 10, run: r.run }).header(); } finally { fs[call] = real; }
+      assert.strictEqual(r.c.length, 1, `${code} on ${call}: refreshed`);
+      assert.ok(!fs.existsSync(path.join(s.lockDir, 'refresh.lock')), `${code} on ${call}: the new lock is released`);
+    }
+  }
+});
+// Our own folder's stale lock that can't be moved aside, for a while: waited for, never spun on, then taken over
+test("a stale lock in our folder that can't be moved aside is tried again after a wait", async () => {
+  const s = setup(dying()); fs.mkdirSync(s.lockDir, { recursive: true }); const lock = path.join(s.lockDir, 'refresh.lock');
+  fs.writeFileSync(lock, ''); const t = new Date(Date.now() - 100_000); fs.utimesSync(lock, t, t);
+  const real = fs.renameSync, realOpen = fs.openSync; let tries = 0, opens = 0;
+  fs.renameSync = (from, ...rest) => {
+    if (String(from) === lock && ++tries <= 3) throw Object.assign(new Error('EBUSY: busy'), { code: 'EBUSY' });
+    return real(from, ...rest);
+  };
+  fs.openSync = (p, ...rest) => { if (String(p) === lock) opens++; return realOpen(p, ...rest); };
+  const timers = [];
+  const realSetTimeout = global.setTimeout;
+  global.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return realSetTimeout(fn, ms, ...rest); };
+  const r = calls();
+  try { await mk(s, { lockPollMs: 7, run: r.run }).header(); } finally { fs.renameSync = real; fs.openSync = realOpen; global.setTimeout = realSetTimeout; }
+  assert.strictEqual(r.c.length, 1); assert.strictEqual(tries, 4);
+  assert.strictEqual(opens, 5, 'the first try, one after each of the three moves that failed, and one after the move');
+  assert.strictEqual(timers.filter((ms) => ms === 7).length, opens - 1, 'a wait before each try again');
 });
 test('onUnauthorized forces a refresh even when exp looks fresh', async () => {
   const s = setup(fresh('old')); const c = [];

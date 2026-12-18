@@ -193,12 +193,12 @@ back a failed command's output. No program starts per tool call, and a tab is co
 `~/.claude/settings.json` cannot be written.
 
 **Every other Claude Code: `~/.claude/settings.json`** *(Sean)*. Agentic Works keeps one small program, the same check,
-at a fixed place, `~/.local/share/perch/secret-check/`, beside the Agents part's other folders there (`codeindex`,
-`voice`); one for every VS Code that runs Agentic Works *(my call)*. Its entries in `~/.claude/settings.json` run it for
-PreToolUse (Bash, Read and the write tools), and for PostToolUse and PostToolUseFailure (every tool). In an Agents
-tab's own Claude Code these entries step aside, so nothing runs twice; a `claude` started by a command in a tab is
-checked like any other (how is the builder's: the variable the tab sets must not pass to its commands' children, or the
-program must tell the tab's process from theirs).
+at a fixed place, `~/.local/share/agentic-works/secret-check/`, beside the Agents part's other folders there
+(`codeindex`, `voice`); one for every VS Code that runs Agentic Works *(my call)*. Its entries in
+`~/.claude/settings.json` run it for PreToolUse (Bash, Read and the write tools), and for PostToolUse and
+PostToolUseFailure (every tool). In an Agents tab's own Claude Code these entries step aside, so nothing runs twice; a
+`claude` started by a command in a tab is checked like any other (how is the builder's: the variable the tab sets must
+not pass to its commands' children, or the program must tell the tab's process from theirs).
 
 - **Settings.** The program cannot read VS Code's settings, so the extension keeps files beside it. `check.json` holds
   `enabled`, `ignore` and `commands` at the user's level, the **Not a secret** hashes and the extension's own install
@@ -478,7 +478,7 @@ reviews found what the plan had not settled. Each answers an item above or narro
   - A `claude` started by a tab's command inherits the variable but has a different parent, so it is checked.
   - A tab's session resumed in a terminal is checked too.
   - When the parent cannot be read, the program checks; at worst, the same answer comes twice.
-- **Files.** `~/.local/share/perch/secret-check/` holds:
+- **Files.** `~/.local/share/agentic-works/secret-check/` holds:
   - the program: `secretCheck.js`, `toolSecrets.js` and `secretHook.js`, copied in that order, so a copy cut short never
     has a new program without the files it needs; a file that is the same already is not written again. A program
     that cannot load its files (missing, or another build's) lets everything through, exits 0 with nothing on stderr,
@@ -551,10 +551,10 @@ The proposal's acceptance, adjusted for what the tests found:
   slash command goes as typed, the lines for the record waiting for the message after it (After use, below).
 - Installing twice, updating, and a moved `node` leave exactly one set of Agentic Works entries; a user's own hooks for
   the same events are kept; a file that is not plain JSON is left alone, and so is a link or a read-only one.
-- No test and no live check writes the real `~/.claude/settings.json` or `~/.local/share/perch/secret-check/` *(my
-  call: activation now writes them)*. A test that activates the extension sets `HOME` to a temporary folder and unsets
-  `CLAUDE_CONFIG_DIR` before the first activation, for its whole run; the live checks pass the hooks through the SDK,
-  never through the user's file.
+- No test and no live check writes the real `~/.claude/settings.json` or `~/.local/share/agentic-works/secret-check/`
+  *(my call: activation now writes them)*. A test that activates the extension sets `HOME` to a temporary folder and
+  unsets `CLAUDE_CONFIG_DIR` before the first activation, for its whole run; the live checks pass the hooks through the
+  SDK, never through the user's file.
 
 ## Built
 
@@ -683,13 +683,13 @@ transitioning, deleting, uploading, …), the hook asks when either holds:
     kernel's output), which come from the user's own machine *(build ruling)*;
   - a resource read from any other server (`ReadMcpResourceTool`) *(build ruling)*;
   - a WebFetch or a WebSearch;
-  - a Read of Agentic Works' copies, under `~/.chirp`, `~/.jay`, `~/.cache/agentic-works/email` and
-    `~/.cache/agentic-works/repo-pages`: the chats, tickets, pages, emails and PR pages the parts write, which an agent
-    reads for "this chat" or "this ticket"; or a Grep of them that answers with lines (`output_mode: content`) *(my
-    call: Glob and LS list only names, and so does a Grep by default, `files_with_matches`, or with `count`; the
-    Grep's part is a build ruling)*. Claude Code's Grep searches hidden folders (it gives ripgrep `--hidden`), so a
-    Grep of a folder that holds a copy counts too: home, a folder above it, `~/.cache` and `~/.cache/agentic-works`
-    *(build ruling)*.
+  - a Read of Agentic Works' copies, under `~/.cache/agentic-works` (and an older version's `~/.chirp`,
+    `~/.jay`, `~/.cache/agentic-works/email` and `~/.cache/agentic-works/repo-pages`): the chats, tickets, pages,
+    emails and PR pages the parts write, which an agent reads for "this chat" or "this ticket"; or a Grep of them that
+    answers with lines (`output_mode: content`) *(my call: Glob and LS list only names, and so does a Grep by default,
+    `files_with_matches`, or with `count`; the Grep's part is a build ruling)*. Claude Code's Grep searches hidden
+    folders (it gives ripgrep `--hidden`), so a Grep of a folder that holds a copy counts too: home, a folder above it,
+    `~/.cache` and `~/.cache/agentic-works` *(build ruling)*.
 
   It holds for the rest of the session *(my call: the planted text stays in the conversation and can steer any later
   turn)*; a `/clear` starts a new session, and with it an unmarked one. A tab's fork of a marked session is marked.
@@ -722,8 +722,8 @@ send, or ask the user."* One written with its brackets escaped (`\[…\]`), as J
 them, is refused too, in a change and in a file's write alike *(build ruling)*.
 
 **Where the mark is kept.** One file per session, `read/<session>.txt` in the program's folder
-(`~/.local/share/perch/secret-check/`), mode 600, holding where the text first came from; a later mark renews the
-file's time, and so does a change that finds it *(my call: one write per session, and the days run from the last
+(`~/.local/share/agentic-works/secret-check/`), mode 600, holding where the text first came from; a later mark renews
+the file's time, and so does a change that finds it *(my call: one write per session, and the days run from the last
 use)*. The tab's hooks and the program read and write the same files *(my call: a tab reopened on its session, and a
 session resumed in a terminal, keep their mark)*. Files not renewed for 30 days are removed when a new one is written
 *(build ruling: a week was short for a session reopened after time away; `asked/`'s still go after 7)*. A session with
@@ -771,16 +771,16 @@ An Agents tab: a ticket with a planted line, then a send.
 - Codex tabs ask neither: Codex's hooks can refuse but not ask, and its tabs have no card.
 - Only MCP tools ask. A command can send too (`gh pr comment`, `curl -d`, `git push`), and so can a WebFetch, in its
   address; neither asks after someone else's text.
-- A command's output (`gh issue view`, `curl`, `cat ~/.chirp/…`), a repository's files and a sub-agent's report don't
-  mark the session: a page read with `curl`, then a send, goes ahead as before.
+- A command's output (`gh issue view`, `curl`, `cat ~/.cache/agentic-works/copies/teams/…`), a repository's files and a
+  sub-agent's report don't mark the session: a page read with `curl`, then a send, goes ahead as before.
 - A secret the rules don't know, a password in prose above all, goes out without the first ask.
 - The card protects only when it is read: a yes to every card sends what a planted line asked for. And each send asks:
   ten replies after reading a chat are ten cards.
 - A session forked in a terminal (`--fork-session`) starts unmarked, and so does a conversation a tab carries from a
   Codex session into a Claude one: these hooks never saw Codex's calls. A mark is forgotten 30 days after its last use.
-- Paths are compared as written, after `~` and the working folder: a link into `~/.chirp`, read by its other name,
-  doesn't mark. A Grep that answers with lines, of home, a folder above it, `~/.cache` or `~/.cache/agentic-works`,
-  marks though its `glob` or `type` may skip every copy.
+- Paths are compared as written, after `~` and the working folder: a link into
+  `~/.cache/agentic-works/copies`, read by its other name, doesn't mark. A Grep that answers with lines, of home, a
+  folder above it, `~/.cache` or `~/.cache/agentic-works`, marks though its `glob` or `type` may skip every copy.
 - A change that only mentions a placeholder, a message saying a key was hidden, is refused too, with no card to allow
   it: the agent is told to leave it out.
 - A tool that only reads but whose name doesn't start with a read word counts as a change, and since its own answer

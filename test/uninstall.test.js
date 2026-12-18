@@ -1,13 +1,15 @@
 'use strict';
 // Uninstalling (src/uninstall.js): the secret check's uninstall, aw-mcp-filter's entries put back, then the own skill
-// (while unedited) and the parts' copies; whatever is missing or broken, it exits 0.
+// (while unedited) and the parts' copies, and last the clean-up of the older version's places (src/cleanUp.js); whatever
+// is missing or broken, it exits 0.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { syncSkills, ownSkills, OWN_RECORD, RECORD } = require('../src/skills');
+const { syncSkills, ownSkills, OWN_RECORD, OLD_OWN_RECORD, RECORD } = require('../src/skills');
 const { COPIES, uninstallAll } = require('../src/uninstall');
+const { oldPlaces, newPlaces } = require('../src/places');
 const secret = require('../parts/agents/src/secretHookInstall');
 
 const root = path.join(__dirname, '..');
@@ -17,16 +19,18 @@ const exists = (p) => { try { fs.lstatSync(p); return true; } catch (e) { return
 const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 
 assert.deepStrictEqual(COPIES, [
-  '.chirp/current.teams',
-  '.jay/current.jira',
-  '.jay/current.confluence',
-  '.cache/agentic-works/repo-pages/current-pr.md',
-  '.cache/agentic-works/repo-pages/current-commit.md',
-  '.cache/agentic-works/email/current.email',
+  '.cache/agentic-works/current.teams',
+  '.cache/agentic-works/current.jira',
+  '.cache/agentic-works/current.confluence',
+  '.cache/agentic-works/current-pr.md',
+  '.cache/agentic-works/current-commit.md',
+  '.cache/agentic-works/current.email',
+  '.cache/agentic-works/needs-you.teams',
+  '.cache/agentic-works/needs-you.email',
 ]);
 
-// A temp home with the own skill (its ~/.agents copy edited), a company skill, the five copies, two files beside them,
-// and the secret check's program and entries.
+// A temp home with the own skill (its ~/.agents copy edited), a company skill, the current files and the lists of what
+// needs him, two files beside them, and the secret check's program and entries.
 function setup() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-uninstall-'));
   temps.push(home);
@@ -37,8 +41,8 @@ function setup() {
   put(path.join(src, 'SKILL.md'), '---\nname: acme-tool\n---\nv1\n');
   syncSkills([{ id: 'acme-tool', source: src }], { home });
   for (const c of COPIES) put(path.join(home, c), '# a copy\n');
-  put(path.join(home, '.jay', 'issues', 'ACME-1.jira'), 'issue\n');
-  put(path.join(home, '.chirp', 'chats', 'one.teams'), 'chat\n');
+  put(path.join(home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira'), 'issue\n');
+  put(path.join(home, '.cache', 'agentic-works', 'copies', 'teams', 'chats', 'one.teams'), 'chat\n');
   const { dir, file } = secret.paths({ HOME: home });
   secret.installProgram({ dir, srcDir: path.join(root, 'parts', 'agents', 'src') });
   secret.installEntries({ file, node: process.execPath, dir });
@@ -46,6 +50,23 @@ function setup() {
 }
 const run = (home) => spawnSync(process.execPath, [path.join(root, 'src', 'uninstall.js')],
   { env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home }, encoding: 'utf8' });
+
+// An older Agentic Works installed beside this one: in a code-server's list, its package.json without the new folders
+function installOlder(home) {
+  const ext = path.join(home, '.local', 'share', 'code-server', 'extensions');
+  put(path.join(ext, 'agenticworks.agentic-works-1.1.45', 'package.json'), JSON.stringify({ name: 'agentic-works', version: '1.1.45' }));
+  put(path.join(ext, 'extensions.json'), JSON.stringify([{ identifier: { id: 'agenticworks.agentic-works' }, version: '1.1.45', relativeLocation: 'agenticworks.agentic-works-1.1.45' }]));
+}
+// Something in each of the older version's places, all of it carried over; the places, by name
+function fillOld(home) {
+  const old = oldPlaces(home);
+  for (const k of ['chirp', 'jay', 'cachePerch', 'cacheKestrel', 'codeindex', 'voice', 'secretCheck', 'secretWindows', 'copiesOpen',
+    'email', 'repoPages', 'itemClaims', 'notedMerges', 'openTabs']) put(path.join(old[k], 'a-file'), 'old\n');
+  put(old.ownSkillsRecord, '{"version":1,"skills":{}}\n');
+  const carried = { 'jira-seen': 'copied', 'secret-check': 'copied', 'handles-key': 'copied', 'noted-merges': 'copied' };
+  put(newPlaces(home).record, JSON.stringify({ version: 1, carried, installs: {} }));
+  return old;
+}
 
 // the whole thing, as a program: the secret check's entries and folder, the own skill, the copies
 {
@@ -61,8 +82,8 @@ const run = (home) => spawnSync(process.execPath, [path.join(root, 'src', 'unins
   assert.ok(exists(path.join(s.home, '.claude', 'skills', 'acme-tool', 'SKILL.md')), 'the company skill stays');
   assert.ok(exists(path.join(s.home, RECORD)), 'the company record stays');
   for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
-  assert.ok(exists(path.join(s.home, '.jay', 'issues', 'ACME-1.jira')), 'files beside the copies stay');
-  assert.ok(exists(path.join(s.home, '.chirp', 'chats', 'one.teams')));
+  assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira')), 'files beside the copies stay');
+  assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'teams', 'chats', 'one.teams')));
 
   // again, on what is left
   const again = run(s.home);
@@ -79,6 +100,58 @@ const run = (home) => spawnSync(process.execPath, [path.join(root, 'src', 'unins
   assert.deepStrictEqual(fs.readdirSync(home), [], 'nothing is made');
 }
 
+// an uninstall before the new version's first start: only the older record names the own skill; its unedited copy goes.
+// The own skill's step reads that record before the clean-up deletes it, as nothing older is installed; with an older
+// version installed, the older record is left as it was
+for (const older of [false, true]) {
+  const s = setup();
+  fs.rmSync(path.join(s.home, OWN_RECORD));
+  fs.rmSync(path.join(s.home, '.claude', 'skills', 'agentic-works-items'), { recursive: true });
+  fs.rmSync(path.join(s.home, '.agents', 'skills', 'agentic-works-items'), { recursive: true });
+  syncSkills(ownSkills(root), { home: s.home, record: OLD_OWN_RECORD });
+  const old = fs.readFileSync(path.join(s.home, OLD_OWN_RECORD), 'utf8');
+  if (older) installOlder(s.home);
+  const r = run(s.home);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!exists(path.join(s.home, '.claude', 'skills', 'agentic-works-items')), 'the older version\'s unedited copy is gone');
+  assert.ok(!exists(path.join(s.home, '.agents', 'skills', 'agentic-works-items')));
+  if (older) assert.strictEqual(fs.readFileSync(path.join(s.home, OLD_OWN_RECORD), 'utf8'), old, 'the older record is left as it was');
+  else assert.ok(!exists(path.join(s.home, OLD_OWN_RECORD)), 'the clean-up deleted the older record, after the own skill\'s step read it');
+}
+
+// the clean-up runs last (src/cleanUp.js, note 131): with nothing older installed, the older version's places go; the
+// copies under copies/ and the new places stay
+{
+  const s = setup();
+  const old = fillOld(s.home);
+  const r = run(s.home);
+  assert.strictEqual(r.status, 0, r.stderr);
+  for (const [k, p] of Object.entries(old)) assert.ok(!exists(p), `${k} is gone`);
+  // to stderr, after the own skill's lines
+  assert.deepStrictEqual(r.stderr.trim().split('\n').filter((l) => !l.startsWith('Skills: ')), ['Deleted the old folders: '
+    + '~/.claude/perch-item-claims, ~/.claude/perch-open-tabs, ~/.claude/perch-noted-merges, ~/.config/agentic-works/own-skills.json, '
+    + '~/.chirp, ~/.cache/kestrel, ~/.cache/perch, ~/.jay, ~/.cache/agentic-works/email, ~/.cache/agentic-works/repo-pages, ~/.local/share/perch.']);
+  assert.ok(r.stderr.endsWith('~/.local/share/perch.\n'), 'the clean-up is last');
+  assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira')), 'the copies under copies/ stay');
+  assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'teams', 'chats', 'one.teams')));
+  assert.ok(exists(newPlaces(s.home).record), "the carry-over's record stays");
+  assert.ok(exists(path.join(s.home, OWN_RECORD)), "the own skills' new record stays");
+}
+
+// with an older one installed (an extensions.json in the temp home), they stay, and the log says why
+{
+  const s = setup();
+  const old = fillOld(s.home);
+  installOlder(s.home);
+  const r = run(s.home);
+  assert.strictEqual(r.status, 0, r.stderr);
+  for (const [k, p] of Object.entries(old)) assert.ok(exists(p), `${k} stays`);
+  assert.deepStrictEqual(r.stderr.trim().split('\n').filter((l) => !l.startsWith('Skills: ')),
+    ['Kept the old folders: agenticworks.agentic-works 1.1.45 is installed (~/.local/share/code-server/extensions/extensions.json).']);
+  for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone all the same`);
+  assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira')), 'the copies under copies/ stay');
+}
+
 // a record that isn't JSON: the copies still go
 {
   const s = setup();
@@ -91,7 +164,7 @@ const run = (home) => spawnSync(process.execPath, [path.join(root, 'src', 'unins
 // a step that really throws (a folder where a copy should be) is logged; the others still run, in process and spawned
 {
   const s = setup();
-  const jira = path.join(s.home, '.jay', 'current.jira');
+  const jira = path.join(s.home, '.cache', 'agentic-works', 'current.jira');
   fs.rmSync(jira);
   put(path.join(jira, 'inner.txt'), 'not ours\n');
   const logs = [];
@@ -99,13 +172,13 @@ const run = (home) => spawnSync(process.execPath, [path.join(root, 'src', 'unins
   assert.ok(!exists(s.dir), 'the secret check went');
   assert.ok(!fs.readFileSync(s.file, 'utf8').includes('secretHook.js'), 'its entries went');
   assert.ok(!exists(path.join(s.home, '.claude', 'skills', 'agentic-works-items')), 'the own skill went');
-  for (const c of COPIES.filter((c) => c !== '.jay/current.jira')) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
+  for (const c of COPIES.filter((c) => c !== '.cache/agentic-works/current.jira')) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
   assert.ok(exists(path.join(jira, 'inner.txt')), 'the folder is left as it was');
-  assert.strictEqual(logs.filter((l) => l.includes('.jay/current.jira')).length, 1, logs.join('\n'));
+  assert.strictEqual(logs.filter((l) => l.includes('.cache/agentic-works/current.jira')).length, 1, logs.join('\n'));
 
   const r = run(s.home);
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.ok(r.stderr.includes('.jay/current.jira'), 'run as a program, the failed step is logged to stderr');
+  assert.ok(r.stderr.includes('.cache/agentic-works/current.jira'), 'run as a program, the failed step is logged to stderr');
   assert.strictEqual(r.stderr.trim().split('\n').length, 1, r.stderr);
   assert.ok(exists(path.join(jira, 'inner.txt')));
 }

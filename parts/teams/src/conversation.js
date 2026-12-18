@@ -1,5 +1,5 @@
 'use strict';
-// Conversation tabs: each open chat or channel as a webview panel, polled while open, mirrored to ~/.chirp, and (chats
+// Conversation tabs: each open chat or channel as a webview panel, polled while open, mirrored to ~/.cache/agentic-works/copies/teams, and (chats
 // only) marked read in Teams only while Sean can see it; and each message's More options: Reply with quote, Copy link,
 // and Delete with Undo; and its images and files, shown in the tab, with Download and Open (design 101, "A chat tab", "A
 // channel tab", "Read state", "More options on a message" and "Images and files").
@@ -110,6 +110,8 @@ class Conversations {
    *                            the tab shows, or null when it shows none
    * @param o.onSent(target, message)  a send worked, to the sender's target (Needs you takes the row out); optional
    * @param o.onOpened(key)     a conversation was opened (its mention clears)
+   * @param o.tldrOf(key)       the conversation's TL;DR made ahead (note 129), by its tab's key, or null: Ask sends it
+   *                            with the spec; optional
    * @param o.addPoller(run, everyMs)
    * @param o.saved             the open tabs, kept for a host that closes them (savedTabs.js); optional
    * @param o.prefs             a Memento for the emoji picker's recent emoji and skin tone (globalState); optional
@@ -160,8 +162,18 @@ class Conversations {
 
   // One conversation tab at a time: opening another closes the ones with no unsent text, so tabs don't pile up. A tab
   // whose page has typed, unsent text (tab.dirty, reported by the page) stays, so nothing half-written is thrown away.
+  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
+  // unless a tab with unsent text stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 117).
   closeOthers(keep) {
-    for (const tab of [...this.tabs.values()]) if (tab.key !== keep && !tab.dirty && this.tabs.get(tab.key) === tab) tab.panel.dispose();
+    const gone = new Set();
+    for (const tab of [...this.tabs.values()]) {
+      if (tab.key !== keep && !tab.dirty && this.tabs.get(tab.key) === tab) { gone.add(tab); tab.panel.dispose(); }
+    }
+    if (!this.saved || !this.saved.closeWaiting || [...this.tabs.values()].some((t) => t.key !== keep && !gone.has(t))) return;
+    setTimeout(() => {
+      const kept = this.tabs.get(keep);
+      if (kept) this.saved.closeWaiting((id) => this.tabs.has(id), kept.panel.viewColumn);
+    }, 0);
   }
 
   /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
@@ -252,7 +264,7 @@ class Conversations {
 
   async receive(tab, m) {
     if (!m) return;
-    if (m.type === 'dirty') { tab.dirty = !!m.on; return; }
+    if (m.type === 'dirty') { tab.dirty = !!m.on; if (this.saved && this.saved.dirtied) this.saved.dirtied(tab.key, tab.dirty); return; }
     if (m.type === 'ready') return this.firstLoad(tab);
     if (m.type === 'older') return this.older(tab);
     if (m.type === 'openChat') return this.openChat(tab);
@@ -385,10 +397,13 @@ class Conversations {
     if (tab.chatTimer.unref) tab.chatTimer.unref();
   }
 
+  /** The conversation's TL;DR (note 129) for Ask, asked at the click: none when it has none or the TL;DRs are off. */
+  tldrFor(tab) { return this.tldrOf ? this.tldrOf(tab.key) : null; }
+
   /** Opens the conversation's chat, and says under the footer where it is when it is not here. */
   async openChat(tab) {
     const me = await this.me();
-    const spec = openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide });
+    const spec = openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide, tldr: this.tldrFor(tab) });
     const note = await openChat.open(vscode, spec);
     if (note && this.tabs.has(tab.key)) tab.panel.webview.postMessage({ type: 'chatNote', text: note });
   }
@@ -407,7 +422,7 @@ class Conversations {
     if (!at || at.target.deletedDateTime) return;
     const me = await this.me();
     const fill = openChat.messageLine(tab.ref.kind, at.target, { meId: me.id, post: at.target === at.post ? undefined : at.post });
-    const spec = Object.assign(openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide }), { fill });
+    const spec = Object.assign(openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide, tldr: this.tldrFor(tab) }), { fill });
     const r = await openChat.ask(vscode, spec);
     if (r.filled) return;
     await vscode.env.clipboard.writeText(fill);
@@ -978,6 +993,18 @@ class Conversations {
 
   /** Closes every conversation tab (signing out). */
   closeAll() { for (const tab of [...this.tabs.values()]) tab.panel.dispose(); this.files.clear(); }
+
+  /**
+   * Every loaded tab's copy written again, as it holds its messages: a conversation's TL;DR came, changed or went (note
+   * 129), as Email's Threads.recopy. current.teams follows, as at any write. A write that fails is logged, and the
+   * other tabs are written all the same.
+   */
+  recopy() {
+    for (const tab of this.tabs.values()) {
+      if (!tab.loaded) continue;
+      try { this.mirror.write(this.conv(tab), tab.messages); } catch (e) { this.log(e); }
+    }
+  }
 
   /** The file of the chirp tab most recently in front, while it is open and on screen. */
   activeConversationFile() {

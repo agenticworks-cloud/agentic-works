@@ -61,7 +61,7 @@ test("Needs you's line: Checking… until a check works, then the count and the 
 test("a Needs-you record is a row: the sender, the subject and the start, its time, a photo key, and Clear", () => {
   const row = recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1), preview: 'First line\nSecond   line' })])[0], at('15:00'));
   assert.deepStrictEqual(row, { id: 'conv-1', name: 'Ben Carter', time: '14:01', subject: 'RE: Nightly job failed',
-    preview: 'First line Second line', face: { key: 'ben.carter@example.com', name: 'Ben Carter' }, clearable: true, draft: false });
+    preview: 'First line Second line', face: { key: 'ben.carter@example.com', name: 'Ben Carter' }, clearable: true, draft: false, tip: '' });
   const later = new Date(2026, 11, 7, 9, 0).getTime();
   assert.strictEqual(recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1) })])[0], later).time, 'Dec 5, 14:01');
 });
@@ -101,4 +101,26 @@ test('a row from Graph shows the hidden subject and preview', () => {
   const row = messageRow(msg('1', { subject: 'Key ' + K, bodyPreview: 'use ' + K }), { mine: new Set(), now: at('15:00'), hide });
   assert.strictEqual(row.subject, 'Key [secret ' + 'hidden: AWS access key]');
   assert.strictEqual(row.preview, 'use [secret ' + 'hidden: AWS access key]');
+});
+
+// ---- the tooltip (note 129)
+const { tipOf } = require('../src/ahead');
+const TL = { lines: ['Ben wants the job looked at.'], count: 1, unit: 'email', to: '2026-12-05T08:00:00.000Z', at: '2026-12-05T08:01:00.000Z' };
+
+test('a row has the TL;DR as its tip only when asked and the record has one', () => {
+  const r = rec('1', 'conv-1', { tldr: TL });
+  assert.strictEqual(recordRow(r, at('15:00'), { tldr: true }).tip, tipOf(TL, 'Ben Carter', r.receivedDateTime));
+  assert.strictEqual(recordRow(r, at('15:00')).tip, '');
+  assert.strictEqual(recordRow(rec('2', 'conv-2'), at('15:00'), { tldr: true }).tip, '');
+});
+
+test('a stored tldr of another shape is no TL;DR and never throws', () => {
+  for (const bad of [{ lines: [] }, { lines: 'x', count: 1, unit: 'email', to: 'a', at: 'b' }, { lines: [1], count: 1, unit: 'email', to: 'a', at: 'b' },
+    Object.assign({}, TL, { count: 0 }), Object.assign({}, TL, { count: 1.5 }), Object.assign({}, TL, { unit: 'chat' }),
+    Object.assign({}, TL, { to: 5 }), Object.assign({}, TL, { at: undefined }), 'text', 7, [],
+    // `to` and `at` ISO times, not only text: one Date.parse reads loosely, or not at all, is none
+    Object.assign({}, TL, { to: 'Dec 5 2026 08:00' }), Object.assign({}, TL, { to: '2026-12-05' }), Object.assign({}, TL, { at: 'now' }),
+    Object.assign({}, TL, { at: '2026-13-45T25:61:00Z' })]) {
+    assert.strictEqual(recordRow(rec('1', 'conv-1', { tldr: bad }), at('15:00'), { tldr: true }).tip, '', JSON.stringify(bad));
+  }
 });

@@ -135,6 +135,7 @@
 
   function renderRow(r) {
     const row = el('div', 'row' + (r.draft ? ' draft' : '')); row.setAttribute('role', 'listitem'); row.tabIndex = 0;
+    if (r.tip) row.title = r.tip;
     const av = el('img', 'avatar'); av.alt = ''; if (r.faceSrc) av.src = r.faceSrc;
     const body = el('div', 'body');
     const top = el('div', 'line top');

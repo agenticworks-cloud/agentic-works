@@ -6,6 +6,8 @@ process.exitCode = 1;
 // run from inside an Agentic Works tab, this process inherits that tab's topic rule file; the tests below name one where
 // they mean one, so they start without it
 delete process.env.AGENTIC_WORKS_TOPIC_RULE;
+// the look for held values also asks an older version's windows, in the home's folder: a home of the test's, never this machine's (note 131)
+process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'claudeagent-home-'));
 const assert = require('assert');
 const { permissionResult, secretHooks, mergeSettings } = require('../src/claudeAgent.js');
 
@@ -217,6 +219,20 @@ const refusals = (async () => {
     assert.strictEqual(sent.length, 1);
     const refused = { query: { renameSession: async () => { throw new Error('refused'); } }, alive: true, sessionId: 's-1' };
     await assert.rejects(ClaudeAgent.prototype.rename.call(refused, 'x'), /refused/, 'a refusal is the caller\'s to handle');
+  }
+  // ---- one task in the background stopped on its own (Sean, 2026-12-18: "do we have no way to stop background work?"):
+  // Claude Code's stop_task, by the id it listed the task with. One it does not stop is said in its own words; a process
+  // that has ended, or an SDK without the call, cannot be asked
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const stop = (o, id) => ClaudeAgent.prototype.stopTask.call(o, id), asked = [];
+    const query = { stopTask: async (id) => { asked.push(id); if (id === 'b9') throw new Error('No task found with ID: b9'); } };
+    assert.deepStrictEqual(await stop({ query, alive: true }, 'b1'), { ok: true });
+    assert.deepStrictEqual(asked, ['b1'], 'asked of the process, by the task\'s id');
+    assert.deepStrictEqual(await stop({ query, alive: true }, 'b9'), { ok: false, why: 'No task found with ID: b9' }, 'refused: in Claude Code\'s words');
+    assert.deepStrictEqual(await stop({ query, alive: false }, 'b1'), { ok: false, why: 'ended' }, 'the process has ended');
+    for (const o of [{ query: null, alive: false }, { query: {}, alive: true }]) assert.deepStrictEqual(await stop(o, 'b1'), { ok: false, why: 'unsupported' }, 'no process yet, or an SDK without the call');
+    assert.deepStrictEqual(asked, ['b1', 'b9'], 'none of those asked');
   }
   // a tool the tab's switches allow is answered without a card: a note says so. Not constructed (that starts the process): _ask on a plain object.
   {
@@ -830,8 +846,11 @@ const refusals = (async () => {
       r = await send({ session_id: 't2', tool_use_id: 'ph', tool_input: { chatId: '19:abc', message: 'k = [secret ' + 'hidden: AWS access key]' } });
       assert.deepStrictEqual([r.hookSpecificOutput.permissionDecision, a.pendingAsks.has('ph')], ['deny', false]);
       // a Read of the copies under home marks; a repository's file doesn't; an input with no session id, the tab's own
-      await call('PostToolUse', { session_id: 't3', tool_name: 'Read', tool_input: { file_path: path.join(os.homedir(), '.jay', 'current.jira') }, tool_response: { type: 'text', file: { content: 'x' } } });
-      assert.strictEqual(fs.readFileSync(markOf('t3'), 'utf8'), 'Read ~/.jay/current.jira\n');
+      await call('PostToolUse', { session_id: 't3', tool_name: 'Read', tool_input: { file_path: path.join(os.homedir(), '.cache', 'agentic-works', 'current.jira') }, tool_response: { type: 'text', file: { content: 'x' } } });
+      assert.strictEqual(fs.readFileSync(markOf('t3'), 'utf8'), 'Read ~/.cache/agentic-works/current.jira\n');
+      // an older version's place marks too
+      await call('PostToolUse', { session_id: 't3o', tool_name: 'Read', tool_input: { file_path: path.join(os.homedir(), '.jay', 'current.jira') }, tool_response: { type: 'text', file: { content: 'x' } } });
+      assert.strictEqual(fs.readFileSync(markOf('t3o'), 'utf8'), 'Read ~/.jay/current.jira\n');
       await call('PostToolUse', { session_id: 't4', tool_name: 'Read', tool_input: { file_path: '/w/a/README.md' }, tool_response: { type: 'text', file: { content: 'x' } } });
       assert.ok(!fs.existsSync(markOf('t4')));
       await call('PostToolUse', { session_id: undefined, tool_name: 'WebFetch', tool_input: { url: 'https://example.com/p', prompt: 'p' }, tool_response: { result: 'page' } });
@@ -868,7 +887,7 @@ const refusals = (async () => {
       P._onMessage.call(fork('t1', true), { type: 'system', subtype: 'init', session_id: 'f3' });
       assert.ok(!fs.existsSync(markOf('f3')), 'off: not marked');
       cfg = on;
-      assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'read')).sort(), ['f1.txt', 't0.txt', 't1.txt', 't3.txt']);
+      assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'read')).sort(), ['f1.txt', 't0.txt', 't1.txt', 't3.txt', 't3o.txt']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

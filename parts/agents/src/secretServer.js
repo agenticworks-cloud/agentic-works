@@ -11,7 +11,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { readProc: procOf, readStarts: startsOf, readAgentShell, namesHandle, MAX_COMMAND } = require('./agentCommand');
-const { socketDir, privateFolder } = require('./secretWindows');
+const { socketDir, windowsDir, privateFolder } = require('./secretWindows');
 const { hideTexts, MAX_HELD_VALUE } = require('./secretHide');
 const { answerNotice } = require('./mcpAnswers');
 const { knownOf } = require('./mcpOutput');
@@ -524,7 +524,7 @@ function startSecretValues({ globalStorage, extensionPath, execPath, exceptions,
   let key, shim, filterShim;
   try {
     // the key in the sockets' own folder even when they fall back to the temp folder: one key for every window and install
-    key = loadKey(path.join(home, '.local', 'share', 'perch', 'secret-windows'));
+    key = loadKey(windowsDir(home));
     shim = writeShim({ dir: globalStorage, execPath, script: path.join(extensionPath, 'bin', 'aw-secret.js'), socketDir: sockets });
     filterShim = writeShim({ dir: globalStorage, execPath, script: path.join(extensionPath, 'bin', `${FILTER_NAME}.js`), socketDir: sockets,
       name: FILTER_NAME, about: `Agentic Works' ${FILTER_NAME} (note 124): an MCP server in front of another, hiding secrets in its answers.` });

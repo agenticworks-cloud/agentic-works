@@ -46,8 +46,8 @@ meetings are Teams meetings, so joining one and its chat are already Teams thing
   - Creating, moving, deleting, accepting or declining meetings: it only reads *(my call)*.
   - Other calendars: shared ones, other people's, extra calendars of his own. Only his main calendar.
   - Reminders or notices before a meeting starts.
-  - A pointer file for agents (like `~/.chirp/current.teams`): agents already read the calendar through the ms365
-    MCP server.
+  - A pointer file for agents (like `~/.cache/agentic-works/current.teams`): agents already read the calendar
+    through the ms365 MCP server.
 - **Anti-goals:** slowing or breaking the chats, or Teams' sign-in, which Email and the other parts share; changing
   his calendar in any way; real names or meetings in tracked files (tests use Acme and example.com).
 
@@ -57,10 +57,13 @@ meetings are Teams meetings, so joining one and its chat are already Teams thing
 
 The first section of the Teams sidebar, above Needs you and Chats, headed **Today**, with **Week ↗** at the heading's
 right once calendar access is allowed. It folds like the other sections, and the fold is remembered across reloads.
+Once nothing is left today (no meetings, or all of them ended), it folds by itself; opened again that day, it stays
+open until the next *(Sean, after the build: "there's nothing for today, right? shouldn't it show up collapsed by
+default, then?"; see [Changed after the merge](#changed-after-the-merge-2026-12-17))*.
 
 - **Open:** today's meetings in time order, one line each:
   - start time (`10:00`), title, and, when there is one, the room or place after a `·`;
-  - **Join** at the right, on a meeting with an online meeting link;
+  - **Join** at the right, on a meeting with an online meeting link, until it ends;
   - all-day events first, with `All day` for the time;
   - past meetings (ended) faded; a thin line between the last past one and the next marks now; a meeting going on
     now highlighted.
@@ -107,10 +110,12 @@ right once calendar access is allowed. It folds like the other sections, and the
 - **Month:** a grid of weeks, starting on Sunday as Teams shows it to Sean *(my call)*. Each day lists its meetings as
   short lines (`10:00 OKR review`): all of them when there are three or fewer, else two and `+2 more`. Clicking a
   day opens its week.
-- **A meeting** in either view: hovering shows the same details as in the sidebar; a click does what a sidebar row's
-  click does; the week view's blocks have **Join** when they're half an hour or longer. A shorter block has no Join,
-  and its tooltip doesn't offer one: its click still opens the chat, and Join stays in the sidebar's Today row *(my
-  call, in the build: a short block has no room)*.
+- **A meeting** shows its title only in the week, where the hours down the left say when, and its time and title in
+  the month *(the week's, Sean: "can we not show the time inside the cells?", below)*. Hovering it, or reaching it
+  with Tab, shows a card: the same details as the sidebar's tooltip, then **Join** while it hasn't ended, and **Open
+  chat** (**Open in Outlook** when it isn't online), which does what a sidebar row's click does *(Sean: "is it
+  possible to show join or chat in tooltip instead of in place?")*. A click on the meeting, or Enter, still opens it.
+  A week block under 20 minutes gets one small line that fits it.
 - **Left out:** as in the sidebar.
 
 ## How it works
@@ -212,8 +217,7 @@ Teams is signed out shows "Sign in to Teams to see the calendar." and reads noth
   organizer" in its tooltip *(my call, in the build)*.
 - **The folded `next` during a meeting is the meeting going on**, the first one not ended, as the tooltip marks it
   `(now)` *(my call, in the build)*.
-- **A week block shorter than half an hour has no Join**, and its tooltip doesn't offer one. Its click opens the
-  chat; Join stays in the sidebar's Today row *(my call, in the build)*.
+- **A week block shorter than half an hour had no Join**, for lack of room; the card replaced that (below).
 - **The Calendar tab without calendar access** (not asked, refused, or after a 403) shows an empty grid, with no
   error line; the sidebar's Today says why. The tab's own Refresh doesn't clear a 403's stop; the sidebar's does
   *(my call, in the build)*.
@@ -223,6 +227,48 @@ Teams is signed out shows "Sign in to Teams to see the calendar." and reads noth
   and its clicks would reach a Teams that has stopped *(my call, in the build)*.
 - **"Teams: Open Calendar"** is in the Command Palette only while `teams.calendar.show` is on *(my call, in the
   build)*.
+
+### Changed after the merge (2026-12-17)
+
+Sean, using it the same afternoon, with screenshots of a day whose meetings had all ended and of the week (built on
+works2 from `9decdeb0`, merged locally into main in `41ee9cf5` and included in 1.1.47):
+
+- **Today folds by itself once nothing is left today** *(Sean: "there's nothing for today, right? shouldn't it show
+  up collapsed by default, then?"; my proposal, his "yes")*. Opened again that day, it stays open until the next day;
+  folded by hand then, it goes back to folding by itself. The next day it follows his own fold again, opening while
+  meetings are still to come. His own fold (`todayClosed`) is kept as before; the day he opened it is kept beside it
+  (`todayOpenedOn`). Before calendar access it never folds by itself, so Allow calendar stays in sight.
+- **Join only until a meeting ends**, in the sidebar and in the tab's card; the minute's redraw takes it off at the
+  end *(my proposal, his "yes")*. Before, Join showed on any meeting with a join link, ended ones too.
+- **The tab's Join and chat moved into a card** *(Sean: "is it possible to show join or chat in tooltip instead of
+  in place?")*. VS Code's own tooltip holds text only, so it's a card of the page's own, drawn over the grid: on
+  hover, or on Tab, placed right after the meeting so Tab reaches its buttons next. It waits 200 ms after the mouse
+  leaves, so the mouse can move onto it; Escape closes it, and a button press does. The sidebar's Today rows keep
+  their Join *(Sean: "join in today rows is fine")*.
+- **A week block under 20 minutes gets one small line** (10 px type on a 12 px line, no top or bottom border), so a
+  quarter hour holds it; before, a 15-minute meeting's text was cut in half *(Sean: "why are some strings in the main
+  window tab, with bottom half cut")*.
+
+A mutation check at the merge broke these rules one at a time; 14 of 31 breaks passed every test that loads the code.
+Tests for 12 of them were added on main the same day: Today folding by itself again once his own fold, opened while
+meetings were to come, has nothing left; a 20-minute block drawn as a normal one; the short block's lost top and
+bottom borders; the card's 200 ms wait, and its staying while the mouse is on it, while focus is in it, and on Tab
+onto it; its place below the meeting, above it with no room below, and inside the window; its going with its meeting;
+its move to a two-day meeting's second block; and its dialog role. One more, the card closed when signed out, changes
+nothing the host sends: signed out, it sends no meetings. The last showed a bug: Escape from inside the card closed it,
+then put focus back on its meeting, and that focus opened it again. Fixed on main the same day, with its test: focus
+goes back first, then the card closes.
+
+### Changed after the merge (2026-12-18)
+
+Sean, with a screenshot of the week in a narrow tab, where each block read `10:00 I…` or `10:30 C`:
+
+- **A week block shows its title only** *(Sean: "can we not show the time inside the cells?")*: the hours down the
+  left say when it starts, and its card and its label for a screen reader still give the time range. The month keeps
+  `10:00 OKR review`: it has no hours to read the time from *(my call)*. Built on works3, from local main at
+  `a12953a3`, merged locally into main in `29c37f84` and included in 1.1.47. A mutation check at the merge found one
+  of its rules untested, and its test was added on main the same day: a meeting under 20 minutes shows its title
+  only too.
 
 ### Where it lives
 

@@ -1,24 +1,29 @@
 'use strict';
 // VS Code runs this after Agentic Works is uninstalled (vscode:uninstall, note 113): the secret check's uninstall
 // first (note 112), then aw-mcp-filter's entries put back as the servers' own (note 124), then Agentic Works' own
-// skill (only while unedited) and the parts' copies. Each step is tried on its own, and a failed one is logged (to
-// stderr as a program); run as a program it exits 0, as VS Code ignores the answer. A folder where a copy should be
-// isn't one Agentic Works wrote, so it is left and logged.
+// skill (only while unedited) and the parts' copies, and last the clean-up of an older version's places, which deletes
+// them only when nothing older is installed or running (note 131). Each step is tried on its own, and a failed one is
+// logged (to stderr as a program, as are the clean-up's lines); run as a program it exits 0, as VS Code ignores the
+// answer. A folder where a copy should be isn't one Agentic Works wrote, so it is left and logged.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { syncSkills, OWN_RECORD } = require('./skills');
+const { syncSkills, OWN_RECORD, OLD_OWN_RECORD } = require('./skills');
 const { unwrapFilters } = require('./claudeMcp');
+const { cleanUp } = require('./cleanUp');
 const { uninstall, paths } = require('../parts/agents/src/secretHookInstall');
 
-// The copies of the front item the parts write, relative to the home.
+// The copies of the front item the parts write, and Teams' and Email's lists of what needs him (note 129), relative to
+// the home.
 const COPIES = [
-  '.chirp/current.teams',
-  '.jay/current.jira',
-  '.jay/current.confluence',
-  '.cache/agentic-works/repo-pages/current-pr.md',
-  '.cache/agentic-works/repo-pages/current-commit.md',
-  '.cache/agentic-works/email/current.email',
+  '.cache/agentic-works/current.teams',
+  '.cache/agentic-works/current.jira',
+  '.cache/agentic-works/current.confluence',
+  '.cache/agentic-works/current-pr.md',
+  '.cache/agentic-works/current-commit.md',
+  '.cache/agentic-works/current.email',
+  '.cache/agentic-works/needs-you.teams',
+  '.cache/agentic-works/needs-you.email',
 ];
 
 function uninstallAll({ home, env, log = () => {} }) {
@@ -32,8 +37,10 @@ function uninstallAll({ home, env, log = () => {} }) {
   step('MCP filters', () => unwrapFilters(own));
   const other = env.CLAUDE_CONFIG_DIR ? path.join(env.CLAUDE_CONFIG_DIR, '.claude.json') : '';
   if (other && path.resolve(other) !== path.resolve(own)) step('MCP filters', () => unwrapFilters(other));
-  step('own skill', () => syncSkills([], { home, record: OWN_RECORD, gone: 'gone with Agentic Works', log }));
+  step('own skill', () => syncSkills([], { home, record: OWN_RECORD, beginFrom: OLD_OWN_RECORD, gone: 'gone with Agentic Works', log }));
   for (const c of COPIES) step(c, () => fs.rmSync(path.join(home, c), { force: true }));
+  // last: the own skill's step has read the older version's record (beginFrom), which the clean-up may delete
+  step('clean-up', () => cleanUp({ home, env, log }));
 }
 
 module.exports = { COPIES, uninstallAll };

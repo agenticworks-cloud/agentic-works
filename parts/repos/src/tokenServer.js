@@ -1,7 +1,8 @@
 'use strict';
 // Tokens for VS Code accounts live only inside VS Code, so each window serves them on a socket only this user can
 // open (token-<pid>.sock in a 0700 folder; a named pipe on Windows). git reaches it through the credential helper
-// bin/gannet-credential.js, run by a small shim kept in Gannet's global storage, a path that survives updates.
+// bin/gannet-credential.js, run by a small shim, agentic-works-credential, kept in this part's global storage, a path that
+// survives updates.
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -14,7 +15,7 @@ function uid() { try { return os.userInfo().uid; } catch { return 'user'; } }
 /** The folder the sockets live in: <store>/sockets, or a folder under the temp dir when that path is too long. */
 function socketDir(store) {
   const dir = path.join(store, 'sockets');
-  return path.join(dir, `token-${process.pid}.sock`).length > MAX_SOCKET_PATH ? path.join(os.tmpdir(), `gannet-${uid()}`) : dir;
+  return path.join(dir, `token-${process.pid}.sock`).length > MAX_SOCKET_PATH ? path.join(os.tmpdir(), `agentic-works-credential-${uid()}`) : dir;
 }
 
 function startTokenServer({ dir, token }) {
@@ -51,10 +52,10 @@ function startTokenServer({ dir, token }) {
   });
 }
 
-/** Writes <dir>/gannet-credential, which runs this VS Code's own Node on the helper; rewritten on every start. */
+/** Writes <dir>/agentic-works-credential, which runs this VS Code's own Node on the helper; rewritten on every start. */
 function writeShim({ dir, execPath, script, socketDir: sockDir }) {
   fs.mkdirSync(dir, { recursive: true });
-  const shim = path.join(dir, 'gannet-credential');
+  const shim = path.join(dir, 'agentic-works-credential');
   const q = (s) => String(s).replace(/(["\\$`])/g, '\\$1');
   fs.writeFileSync(shim, `#!/bin/sh\n# Written by Agentic Works (Repos) on every start: git's credential helper for repos that push as a VS Code account.\nGANNET_SOCKET_DIR="${q(sockDir)}" ELECTRON_RUN_AS_NODE=1 exec "${q(execPath)}" "${q(script)}" "$@"\n`, { mode: 0o700 });
   fs.chmodSync(shim, 0o700);

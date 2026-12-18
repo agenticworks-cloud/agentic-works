@@ -33,7 +33,7 @@ function createTokenStore({ file, fetch, now = Date.now, sleep = (ms) => new Pro
     return t;
   }
   function write(obj) {
-    const tmp = `${file}.chirp-${process.pid}.tmp`;
+    const tmp = `${file}.agentic-works-${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
     fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, file);

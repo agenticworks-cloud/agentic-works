@@ -133,7 +133,7 @@ assert.ok(shown(ghNote) && step('github').textContent.includes('Signed in as oct
 
 // ---- no company gateway: the four ways inline
 out.length = 0;
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
 const c = step('claude');
 assert.deepStrictEqual(open(), ['claude']);
 for (const name of ['An LLM gateway', 'Claude subscription', 'Anthropic API key', 'AWS Bedrock']) assert.ok(c.textContent.includes(name), name);
@@ -189,10 +189,10 @@ host({ type: 'agents', replies: [] });
 button(c, 'Log In').click();
 assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'subscription' } });
 // the host says the login is waiting at once (Claude's login answers only once it ends), and clears it with the answer
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', false, 'Signing in to Claude in the terminal…'), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', false, 'Signing in to Claude in the terminal…'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
 assert.strictEqual(c.querySelector('.waiting').textContent, 'Signing in to Claude in the terminal…');
 assert.ok(shown(c.querySelector('.waiting')));
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
 assert.ok(!shown(c.querySelector('.waiting')));
 // API key
 const apiKey = c.querySelector('input[name=apiKey]');
@@ -235,25 +235,15 @@ assert.ok(c.textContent.includes('Terminal claude uses it too.'));
 // Not Now
 button(c, 'Not Now').click();
 assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'claude' });
-// agents: new tabs
-step('agents').querySelector('.name').click();
-button(step('agents'), 'New Claude Tab').click();
-assert.deepStrictEqual(out.pop(), { type: 'newTab', kind: 'claude' });
-button(step('agents'), 'New Codex Tab').click();
-assert.deepStrictEqual(out.pop(), { type: 'newTab', kind: 'codex' });
-// gateway.openTabOnTalk: the tab opens by itself, no choice of tab; Open Claude Tab while none is open
-const talk = (agents) => st({ claude: { companyGateway: 'Example Gateway' }, agents, steps: [S('claude', 'Connect Claude', true), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] });
-host({ type: 'state', state: talk({ autoTab: true, openTab: false }) });
-assert.ok(!button(step('agents'), 'New Claude Tab') && !button(step('agents'), 'New Codex Tab'), 'no New Claude Tab or New Codex Tab');
-assert.ok(step('agents').textContent.includes('A Claude tab opens on Example Gateway by itself, with "Hello" typed in it. Press Enter to send it.'));
-assert.ok(!button(step('agents'), 'Open Claude Tab'), 'a tab is open: no Open Claude Tab');
-host({ type: 'state', state: talk({ autoTab: true, openTab: true }) });
-button(step('agents'), 'Open Claude Tab').click();
-assert.deepStrictEqual(out.pop(), { type: 'openTab' });
-assert.ok(!button(step('agents'), 'New Codex Tab'), 'the recovery is the one button');
-host({ type: 'state', state: talk({ autoTab: false, openTab: false }) });
-assert.ok(button(step('agents'), 'New Claude Tab') && button(step('agents'), 'New Codex Tab') && !button(step('agents'), 'Open Claude Tab'), 'without it: as before');
-assert.ok(![...step('agents').querySelectorAll('p')].some((x) => shown(x) && x.textContent.includes('by itself')), 'nor its text');
+// the talk step is gone (Sean, 2026-12-18: "during walk through, we let the user say hello, let's get rid of this
+// step"): a step of that id, from a host of before, gets no New Claude Tab, New Codex Tab or Open Claude Tab, and no
+// "Hello" typed in a tab
+for (const agents of [{ autoTab: false, openTab: false }, { autoTab: true, openTab: true }]) {
+  host({ type: 'state', state: st({ claude: { companyGateway: 'Example Gateway' }, agents, steps: [S('claude', 'Connect Claude', true), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+  assert.ok(open().includes('agents'), 'open, the first not done');
+  for (const name of ['New Claude Tab', 'New Codex Tab', 'Open Claude Tab']) assert.ok(!button(step('agents'), name), name);
+  assert.ok(!d.body.textContent.includes('Hello'), 'no "Hello"');
+}
 // codebase: Turn On, Not Now
 step('codebase').querySelector('.name').click();
 button(step('codebase'), 'Turn On').click();
@@ -261,7 +251,7 @@ assert.deepStrictEqual(out.pop(), { type: 'codebaseOn' });
 button(step('codebase'), 'Not Now').click();
 assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'codebase' });
 // skill pack: one button, which asks the host to open the list
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('agents', 'Talk to Claude or Codex'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
 step('skillPack').querySelector('.name').click();
 button(step('skillPack'), 'Choose a skill pack').click();
 assert.deepStrictEqual(out.pop(), { type: 'chooseSkillPack' });
@@ -282,28 +272,28 @@ assert.strictEqual(docsToken.value, '');
 button(step('tools'), 'Not Now').click();
 assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'tools' });
 // a step done moves the open one on; one opened by hand stays open
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', true), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', true), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
 assert.ok(!open().includes('claude'), 'done: it closes');
-assert.ok(open().includes('agents'), 'the next not done opens');
+assert.ok(open().includes('skillPack'), 'the next not done opens');
 assert.ok(open().includes('tools') && open().includes('codebase'), 'opened by hand: kept');
 // a step opened by hand closes once it is done, even while the first not done is another
-host({ type: 'state', state: st({ steps: [S('github', 'GitHub'), S('claude', 'Gateway'), S('agents', 'Talk')] }) });
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub'), S('claude', 'Gateway'), S('skillPack', 'Skill pack')] }) });
 step('claude').querySelector('.name').click();
 assert.ok(open().includes('github') && open().includes('claude'));
-host({ type: 'state', state: st({ steps: [S('github', 'GitHub'), S('claude', 'Gateway', true), S('agents', 'Talk')] }) });
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub'), S('claude', 'Gateway', true), S('skillPack', 'Skill pack')] }) });
 assert.ok(!open().includes('claude'), 'opened by hand, then done: it closes');
 assert.ok(open().includes('github'));
-host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('agents', 'Talk')] }) });
-assert.deepStrictEqual(open().filter((x) => ['github', 'claude', 'agents'].includes(x)), ['agents']);
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('skillPack', 'Skill pack')] }) });
+assert.deepStrictEqual(open().filter((x) => ['github', 'claude', 'skillPack'].includes(x)), ['skillPack']);
 // a done step reopened by hand stays open while nothing changes
 step('claude').querySelector('.name').click();
-host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('agents', 'Talk')] }) });
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('skillPack', 'Skill pack')] }) });
 assert.ok(open().includes('claude'), 'reopened: kept');
 // an earlier step appears; the old step stays open while not done, then closes when done
-host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('early', 'Early'), S('agents', 'Talk')] }) });
-assert.ok(open().includes('early') && open().includes('agents'));
-host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('early', 'Early'), S('agents', 'Talk', true)] }) });
-assert.ok(!open().includes('agents') && open().includes('early'), 'the old step closes once done');
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('early', 'Early'), S('skillPack', 'Skill pack')] }) });
+assert.ok(open().includes('early') && open().includes('skillPack'));
+host({ type: 'state', state: st({ steps: [S('github', 'GitHub', true), S('claude', 'Gateway', true), S('early', 'Early'), S('skillPack', 'Skill pack', true)] }) });
+assert.ok(!open().includes('skillPack') && open().includes('early'), 'the old step closes once done');
 // two steps done in one state: both close, only the next opens
 host({ type: 'state', state: st({ steps: [S('a1', 'A1'), S('a2', 'A2'), S('a3', 'A3')] }) });
 step('a2').querySelector('.name').click();
@@ -615,11 +605,11 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   assert.deepStrictEqual([...pd.querySelector('.layout').children].map((e) => e.id), ['steps', 'details'], 'the details after the steps: under them when narrow');
   assert.ok(!shown(aside), 'no state yet: no details');
   const three = (o = {}) => st({ steps: [D('github', 'Sign in to GitHub', true, '<p>github text <a href="https://cli.github.com/">cli.github.com</a></p>'),
-    D('agents', o.agentsName || 'Talk to Claude or Codex', !!o.agentsDone), D('parts', 'Choose your parts')] });
+    D('tools', o.toolsName || 'Connect your tools', !!o.toolsDone), D('parts', 'Choose your parts')] });
   send({ type: 'state', state: three() });
   assert.ok(shown(aside));
-  assert.strictEqual(heading(), 'Talk to Claude or Codex', 'before any click: the step opened for being the first not done');
-  assert.strictEqual(aside.querySelector('.detailsText').innerHTML, '<p>agents text</p>', 'the host\'s text as it is');
+  assert.strictEqual(heading(), 'Connect your tools', 'before any click: the step opened for being the first not done');
+  assert.strictEqual(aside.querySelector('.detailsText').innerHTML, '<p>tools text</p>', 'the host\'s text as it is');
   assert.strictEqual(aside.querySelector('h2').textContent, heading(), 'a heading with the step\'s name');
   // a click on a step's name, opening it or closing it
   at('github').querySelector('.name').click();
@@ -631,17 +621,17 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   // a click anywhere in a step; Enter on a name
   at('parts').click();
   assert.strictEqual(heading(), 'Choose your parts');
-  at('agents').querySelector('.name').dispatchEvent(new pw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  assert.strictEqual(heading(), 'Talk to Claude or Codex');
+  at('tools').querySelector('.name').dispatchEvent(new pw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.strictEqual(heading(), 'Connect your tools');
   // a later state keeps it, with that state's name; once it is done, the details follow the next open step
-  send({ type: 'state', state: three({ agentsName: 'Talk to Example Gateway' }) });
-  assert.strictEqual(heading(), 'Talk to Example Gateway');
-  send({ type: 'state', state: three({ agentsName: 'Talk to Example Gateway', agentsDone: true }) });
+  send({ type: 'state', state: three({ toolsName: 'Connect Example tools' }) });
+  assert.strictEqual(heading(), 'Connect Example tools');
+  send({ type: 'state', state: three({ toolsName: 'Connect Example tools', toolsDone: true }) });
   assert.strictEqual(heading(), 'Choose your parts', 'done: the details move on');
   // the clicked step gone: the one opened for being the first not done, then (all done) the first
   send({ type: 'state', state: st({ steps: [D('github', 'Sign in to GitHub', true), D('parts', 'Choose your parts')] }) });
   assert.strictEqual(heading(), 'Choose your parts');
-  send({ type: 'state', state: st({ steps: [three().steps[0], D('agents', 'Talk to Claude or Codex', true)] }) });
+  send({ type: 'state', state: st({ steps: [three().steps[0], D('tools', 'Connect your tools', true)] }) });
   assert.strictEqual(heading(), 'Sign in to GitHub');
   // a link is VS Code's to open (2026-12-05, after the same in a Teams tab). VS Code's own handling of a click in a
   // webview, as 1.148 has it (webview/browser/pre/index.html, handleInnerClick): on the page's window, after the page's

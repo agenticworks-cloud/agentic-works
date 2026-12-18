@@ -5,7 +5,7 @@
 // without a value says why on stderr and stops the agent's command (its shell, or the shell's process group), so the
 // command never goes on with an empty value.
 const { findAgentCommand, namesHandle, MAX_COMMAND, readProc: procOf } = require('../src/agentCommand');
-const { socketDir, listSockets, request } = require('../src/secretWindows');
+const { socketDirs, listSockets, request } = require('../src/secretWindows');
 
 const WAIT_MS = 90000;
 const GRACE_MS = 5000;   // the window's own time is waitMs; this is what it has beyond it to answer
@@ -26,7 +26,7 @@ const write = (stream, text) => new Promise((resolve) => {
   resolve();
 });
 
-async function main({ argv = [], env = process.env, pid = process.pid, readProc = procOf, kill = process.kill, dir = socketDir({ env }), out = process.stdout, err = process.stderr, waitMs = WAIT_MS } = {}) {
+async function main({ argv = [], env = process.env, pid = process.pid, readProc = procOf, kill = process.kill, dirs = socketDirs({ env }), out = process.stdout, err = process.stderr, waitMs = WAIT_MS } = {}) {
   let shell = null;
   /**
    * Ends without a value: the line, written first, then the agent's command is stopped. The shell is read again, and
@@ -48,16 +48,17 @@ async function main({ argv = [], env = process.env, pid = process.pid, readProc 
   if (!shell) return stop(LINES.notAgent);
   if (shell.command.length > MAX_COMMAND) return stop(LINES.tooLong);
   if (!namesHandle(shell.command, handle)) return stop(LINES.notNamed(handle));
-  const socks = listSockets(dir);
+  // the folders in order; a socket in one after the first (an older version's) is asked with keepDead, left if dead
+  const socks = dirs.flatMap((d, i) => listSockets(d).map((sock) => ({ sock, keepDead: i > 0 })));
   if (!socks.length) return stop(LINES.noWindow);
 
-  const answers = await Promise.all(socks.map((s) => request(s, { op: 'holds', handle })));
+  const answers = await Promise.all(socks.map((s) => request(s.sock, { op: 'holds', handle }, { keepDead: s.keepDead })));
   const at = answers.findIndex((a) => a && a.holds === true);
   if (at < 0) return stop(LINES.noTab(handle));
 
   const limit = waitMs + GRACE_MS;
   const began = Date.now();
-  const r = await request(socks[at], { op: 'value', handle, shell: { pid: shell.pid, start: shell.start } }, { timeoutMs: limit });
+  const r = await request(socks[at].sock, { op: 'value', handle, shell: { pid: shell.pid, start: shell.start } }, { timeoutMs: limit, keepDead: socks[at].keepDead });
   if (r && typeof r.value === 'string') {
     await write(out, r.value);
     return 0;
@@ -76,6 +77,6 @@ module.exports = { main };
 
 if (require.main === module) {
   (async () => {
-    process.exitCode = await main({ argv: process.argv.slice(2), env: process.env, pid: process.pid, readProc: procOf, kill: process.kill, dir: socketDir({ env: process.env }), out: process.stdout, err: process.stderr });
+    process.exitCode = await main({ argv: process.argv.slice(2), env: process.env, pid: process.pid, readProc: procOf, kill: process.kill, out: process.stdout, err: process.stderr });
   })();
 }

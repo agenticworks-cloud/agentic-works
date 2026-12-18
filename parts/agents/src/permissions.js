@@ -33,16 +33,24 @@ const TMP = '/tmp';
 const TMP_VALUES = Object.fromEntries(FOLDER_ROWS.map(id => [id, id === 'read' || id === 'edit']));
 // Agentic Works' copies, which its parts write under home for a Claude tab to read (note 108, "Agentic Works' copies"):
 // a folder under home, as plain names (`*`: any one), and the names of the copies in it. Teams' chats and channels
-// (~/.chirp), Jira's tickets and Confluence's pages (~/.jay), the Repos part's PR and commit pages (note 109), and the
-// Email part's threads (note 117)
+// (~/.cache/agentic-works/copies/teams), Jira's tickets and Confluence's pages (copies/jira), the Repos part's PR and
+// commit pages (copies/repos; note 109), and the Email part's threads (copies/email; note 117), with each part's
+// current item, and Teams' and Email's lists of what needs him (note 129), at the top of ~/.cache/agentic-works
+// (note 131). Then an older version's, which it keeps writing until its windows are reloaded: ~/.chirp, ~/.jay,
+// ~/.cache/agentic-works/repo-pages and ~/.cache/agentic-works/email
 const COPIES = [
+  ['.cache/agentic-works', /^current\.(teams|jira|confluence|email)$|^current-(pr|commit)\.md$|^needs-you\.(teams|email)$/],
+  ['.cache/agentic-works/copies/teams/chats', /\.teams$/], ['.cache/agentic-works/copies/teams/channels', /\.teams$/],
+  ['.cache/agentic-works/copies/jira/issues', /\.jira$/], ['.cache/agentic-works/copies/jira/pages', /\.confluence$/],
+  ['.cache/agentic-works/copies/email/threads', /\.email$/],
+  ['.cache/agentic-works/copies/repos/*/*', /^(pr-\d+|commit-[0-9a-f]+)\.md$/],
   ['.chirp', /^current\.teams$/], ['.chirp/chats', /\.teams$/], ['.chirp/channels', /\.teams$/],
   ['.jay', /^current\.(jira|confluence)$/], ['.jay/issues', /\.jira$/], ['.jay/pages', /\.confluence$/],
   ['.cache/agentic-works/repo-pages', /^current-(pr|commit)\.md$/], ['.cache/agentic-works/repo-pages/*/*', /^(pr-\d+|commit-[0-9a-f]+)\.md$/],
   ['.cache/agentic-works/email', /^current\.email$/], ['.cache/agentic-works/email/threads', /\.email$/],
 ].map(([dir, name]) => ({ dir: dir.split('/'), name }));
-// the folders they are listed in, and everything inside them: a listing shows names only. The secret check names the
-// same folders when a Read of them brings someone else's text into a session (note 112, Sends)
+// the folders they are listed in (~/.cache/agentic-works/copies, and an older version's), and everything inside them: a
+// listing shows names only. The secret check names the same folders when a Read of them brings someone else's text into a session (note 112, Sends)
 const COPY_FOLDERS = COPY_DIRS.map(d => d.split('/'));
 
 /**

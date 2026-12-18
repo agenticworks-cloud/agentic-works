@@ -61,7 +61,21 @@ function createStore({ dir, now, watch = fs.watch }) {
     const stored = readJson(file);
     if (stored && (stored.state === 'cleared' || stored.state === 'answered')) return;
     const changedAt = stored && stored.state === record.state ? stored.changedAt : now();
-    writeJson(file, Object.assign({}, record, { changedAt }));
+    // a check's record has no TL;DR of its own: the one stored stays, so the next check doesn't drop it
+    const tldr = record.tldr === undefined && stored && stored.tldr !== undefined ? { tldr: stored.tldr } : {};
+    writeJson(file, Object.assign({}, record, tldr, { changedAt }));
+  }
+
+  /** A TL;DR into a counting record, as it is now and its changedAt as it was. True when written, false when not. */
+  function putTldr(id, tldr) {
+    try {
+      const file = emailFile(id);
+      const fresh = readJson(file);
+      if (!fresh || fresh.state !== 'counting') return false;
+      const { lines, count, unit, to, at } = tldr;
+      writeJson(file, Object.assign({}, fresh, { tldr: { lines, count, unit, to, at } }));
+      return true;
+    } catch (e) { return false; }
   }
 
   /** `before` (an ISO time): only the emails received before it, so a reply doesn't clear what came after it. */
@@ -102,6 +116,7 @@ function createStore({ dir, now, watch = fs.watch }) {
     return expired(p) ? null : p;
   }
 
+  // lockOnce and takeLock are copied in parts/teams/src/ahead.js (and its Email copy): fix one, fix the other.
   /** Takes the lock by making its file, which only one window can do. */
   function lockOnce(lock) {
     try { fs.closeSync(fs.openSync(lock, 'wx', 0o600)); return true; } catch (e) {
@@ -170,6 +185,7 @@ function createStore({ dir, now, watch = fs.watch }) {
   function wipe() {
     fs.rmSync(emailsDir, { recursive: true, force: true });
     fs.rmSync(pendingDir, { recursive: true, force: true });
+    fs.rmSync(path.join(dir, 'claims'), { recursive: true, force: true });
     fs.rmSync(path.join(dir, 'check.json'), { force: true });
     fs.rmSync(path.join(dir, 'account.json'), { force: true });
   }
@@ -240,7 +256,7 @@ function createStore({ dir, now, watch = fs.watch }) {
   }
   function dispose() { listeners.clear(); stopWatching(); }
 
-  return { account, accountId, emails, put, rewriteAll, clear, check, setCheck, pending, update, prune, wipe, onDidChange, dispose };
+  return { account, accountId, emails, put, putTldr, rewriteAll, clear, check, setCheck, pending, update, prune, wipe, onDidChange, dispose };
 }
 
 /** The account a store folder's records are of, read without making anything: null when account.json names none. */

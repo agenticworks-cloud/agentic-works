@@ -435,7 +435,7 @@ PR was made, and clicking it should open that chat rather than GitHub (`↗` sta
    the call was `gh pr create` and printed a PR URL, it adds `<!-- pr-origin: <base64 JSON> -->` to the PR's
    description, with `host` (`KESTREL_MACHINE`, else the hostname), `session`, `cwd`, `transcript` and `at`.
    - It returns at once and does the `gh pr view` / `gh pr edit` in a detached process, so Claude never waits on it.
-   - It never adds a second record, and logs to `~/.cache/kestrel/pr-origin.log`.
+   - It never adds a second record, and logs to `~/.cache/agentic-works/pr-origin.log`.
    - kestrel already fetches each PR from GitHub, so the record reaches every window on every machine. The
      detail query now asks for `body`; kestrel keeps only the parsed record (`pr.origin`), never the text.
 2. **This machine's transcripts.** For PRs with no record, kestrel asks perch (`perch.findPrSession`) in the
@@ -491,7 +491,7 @@ Its session should hear about it just as for a merge from the panel.
   merged. Only `MERGED` goes on, to the same `perch.notePrMerged`; a closed PR is left alone. A failed lookup is
   logged and dropped, never retried.
 - Every window on a machine sees the PR leave. perch claims each noted merge with a file per PR next to Claude
-  Code's projects folder (`perch-noted-merges/`, created only if absent), so the first window notes it and the
+  Code's projects folder (`agentic-works/noted-merges/`, created only if absent), so the first window notes it and the
   others get `duplicate`. A background run that fails releases its claim, so a later try can note it.
 - A PR merged while no window was open isn't seen: kestrel starts by listing what is open now.
 

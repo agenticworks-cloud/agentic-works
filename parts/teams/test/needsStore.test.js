@@ -119,3 +119,17 @@ test('rewriteAll rewrites every record', () => {
   s.rewriteAll((r) => r);
   assert.strictEqual(fs.statSync(path.join(dir, jsons(dir).find((n) => n !== 'account.json'))).mtimeMs, before, 'an unchanged record is not written');
 });
+
+test('a put of the same tldr writes nothing, and wipe removes claims/', async () => {
+  const dir = tmp(); const s = createNeedsStore({ dir });
+  const tldr = { lines: ['L1'], count: 1, unit: 'message', to: '2026-11-17T11:00:00Z', at: '2026-11-17T11:00:00Z' };
+  s.put(rec({ tldr }));
+  const file = path.join(dir, jsons(dir)[0]); const before = fs.statSync(file).mtimeMs;
+  await wait(20);
+  s.put(rec({ tldr: Object.assign({}, tldr) }));
+  assert.strictEqual(fs.statSync(file).mtimeMs, before);
+  fs.mkdirSync(path.join(dir, 'claims')); fs.writeFileSync(path.join(dir, 'claims', 'x.json'), '{}');
+  s.wipe();
+  assert.ok(!fs.existsSync(path.join(dir, 'claims')));
+  assert.ok(fs.existsSync(dir));
+});

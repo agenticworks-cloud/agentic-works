@@ -9,7 +9,7 @@
 const childProcess = require('child_process');
 const os = require('os');
 const { readProc: procOf } = require('../src/agentCommand');
-const { socketDir, listSockets, request } = require('../src/secretWindows');
+const { socketDirs, listSockets, request } = require('../src/secretWindows');
 const { splitLines, createRelay, windowHider } = require('../src/mcpFilter');
 
 const USAGE = 'aw-mcp-filter: usage: aw-mcp-filter --name <name> -- <command> [<args>…]';
@@ -73,7 +73,7 @@ async function main({ argv = [], env = process.env, spawn = childProcess.spawn, 
     toClient: (text) => new Promise((resolve, reject) => {
       stdout.write(text + '\n', (e) => (e && !gone(e) ? reject(e) : resolve()));
     }),
-    hide: windowHider({ env, holder, request, listSockets, socketDir }),
+    hide: windowHider({ env, holder, request, listSockets, socketDirs }),
     log,
   });
   /** One line to the relay. A line it can't check (it throws, or rejects) is dropped and said; the filter goes on. */

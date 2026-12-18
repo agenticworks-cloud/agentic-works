@@ -632,7 +632,7 @@ function rig({ hide = hideK, toClient } = {}) {
     const asked = [];
     const hide = windowHider({
       env, holder: h, timeoutMs,
-      socketDir: (o) => { assert.strictEqual(o.env, env); return '/s'; },
+      socketDirs: (o) => { assert.strictEqual(o.env, env); return ['/s']; },
       listSockets: (dir) => { assert.strictEqual(dir, '/s'); return windows.map(([pid]) => sockOf(pid)); },
       request: (sock, msg, o) => {
         asked.push({ sock, msg, timeoutMs: o.timeoutMs });
@@ -699,7 +699,7 @@ function rig({ hide = hideK, toClient } = {}) {
   }
   // the windows' folder can't be read: the filter hides alone
   {
-    const hide = windowHider({ env: {}, holder, socketDir: () => '/s', listSockets: () => { throw new Error('unreadable'); },
+    const hide = windowHider({ env: {}, holder, socketDirs: () => ['/s'], listSockets: () => { throw new Error('unreadable'); },
       request: () => assert.fail('no window to ask') });
     assert.deepStrictEqual(await hide(T, O), alone(T, O.fields));
   }

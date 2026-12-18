@@ -8,6 +8,8 @@
 // joined from pieces, and nothing of the real home is used.
 // a run that stops before it prints 'awMcpFilter tests passed' fails
 process.exitCode = 1;
+// main in-process also asks an older version's windows, in the home's folder: a home of the test's, never this machine's (note 131)
+process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'awmcpfilter-home-'));
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -208,6 +210,23 @@ const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
       g.send(call(1));
       assert.deepStrictEqual(textsOf(await g.answer(1)), [answerNotice({ shim: null }), ALONE]);
       await g.end();
+    }
+
+    // ---- a window of an older version (note 131), in its folder under the filter's home: asked as well, it hides
+    {
+      const oldDir = path.join(home, '.local', 'share', 'perch', 'secret-windows');
+      fs.mkdirSync(oldDir, { recursive: true, mode: 0o700 });
+      const w = await openWindow(oldDir, 4242, { hiding });
+      const f = filter(envOf(tmp('aw-none-')));
+      await begin(f);
+      f.send(call(1));
+      const said = textsOf(await f.answer(1))[1];
+      const m = /AWS access key, handle ([a-z2-7]{6})/.exec(said);
+      assert.ok(m, said);
+      assert.strictEqual(w.held.byHandle(m[1]).value, K);
+      await f.end();
+      await w.close();
+      fs.rmSync(path.join(home, '.local'), { recursive: true, force: true });   // the next filters have no older window
     }
 
     // ---- a call that would write a placeholder is refused, and never reaches the server

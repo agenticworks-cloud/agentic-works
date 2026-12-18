@@ -143,10 +143,22 @@ labelled **Teams**, whatever chat it shows: one chat is open at a time,
 and the page's header names it (Sean chose "Kind only"; built on
 `tab-titles-by-kind`, merged locally into main in `df060c3c` and
 included in 1.1.40).
-Every chirp tab, chat or channel, carries the Activity Bar's two people
-(Sean, 2026-12-01; before, a Teams-like icon in Teams purple). VS Code
-doesn't recolor tab icons for the theme, so there are two files, in VS
-Code's own icon grey for light and dark themes
+**After a reload** *(Sean, 2026-12-17: "why do we have 2 teams tabs in
+the main window? didn't we say we want only one per kind?")*: VS Code
+brings a Teams tab back with no page until it is shown, so opening a chat
+didn't close it, and two Teams tabs stood side by side. Opening a chat
+now closes those waiting Teams tabs too, all but the new one in front,
+and forgets them, as Email's thread tab does (note 117). Unsent text
+must not go: each tab's saved entry keeps whether its box has typed,
+unsent text, and while an entry with no page may hold some, or an open
+tab with unsent text stays, no waiting tab is closed, since all are
+labelled **Teams** and which is which can't be told *(as Email's)*. A
+tab opened again from the saved list closes nothing, as before. Built
+on works7 (2026-12-17), merged locally into main in `5cdf8e9d` and
+included in 1.1.47. Every chirp tab, chat or channel, carries the
+Activity Bar's two people (Sean, 2026-12-01; before, a Teams-like icon in
+Teams purple). VS Code doesn't recolor tab icons for the theme, so there
+are two files, in VS Code's own icon grey for light and dark themes
 (`media/teams-tab-light.svg`, `media/teams-tab-dark.svg`).
 Opening a chat that already has a tab focuses that tab.
 
@@ -265,7 +277,7 @@ That fix was merged locally into main in 02e8d73 and included in 1.1.34.
   (made if missing) as the file's name, or `name (1).ext`,
   `name (2).ext`… when taken, and a note offers **Show in folder**.
 - **Open** saves to a new folder of its own under the temp folder
-  (`chirp-files-…`, readable only by you) and opens it:
+  (`agentic-works-files-…`, readable only by you) and opens it:
   - in VS Code's own image preview and text editor (`vscode.openWith`,
     not an editor the user or an extension has set for the type): the
     images that preview shows (`.png`, `.jpg`, `.jpeg`, `.jpe`, `.gif`,
@@ -353,8 +365,8 @@ Sean chose two mechanisms, used together.
 **Every open tab has a file.** Each chat or channel chirp has open is
 mirrored to a plain-text file:
 
-- `~/.chirp/chats/<chat name> <short id>.teams`
-- `~/.chirp/channels/<team> › <channel> <short id>.teams`
+- `~/.cache/agentic-works/copies/teams/chats/<chat name> <short id>.teams`
+- `~/.cache/agentic-works/copies/teams/channels/<team> › <channel> <short id>.teams`
 
 The short id (six hex characters of a hash of the Graph id) keeps two same-named
 conversations apart. If a chat is renamed, its file is renamed only once
@@ -370,13 +382,13 @@ are ignored and overwritten.
 from text editors (`src/extension.js`, `ideContext()`), so a chirp tab in
 front is invisible to it. perch changes so that when the active tab
 belongs to chirp, it reports that conversation's file instead:
-`Active file: ~/.chirp/chats/Design Team Chat 264dd1.teams`. chirp exposes
+`Active file: ~/.cache/agentic-works/copies/teams/chats/Design Team Chat 264dd1.teams`. chirp exposes
 the file of the active chirp tab through a command
 (`chirp.activeConversationFile`, returning a path or null) that perch
 calls when it builds context; perch must keep working when chirp is not
 installed. This is a separate change in the perch repo.
 
-**B. The pointer file.** chirp keeps `~/.chirp/current.teams` as a copy of
+**B. The pointer file.** chirp keeps `~/.cache/agentic-works/current.teams` as a copy of
 the file for the chirp tab most recently in front (rewritten whenever
 that conversation's file is, and when another chirp tab comes to the
 front). The copy carries a time line, `# Brought to the front: 2026-12-02T22:03:05Z`
@@ -1058,7 +1070,7 @@ Tests are as for the rest of chirp: Graph faked, and jsdom for the page.
 Opening a chat and asking Claude about it:
 
 ```
- Sean          chirp sidebar   chirp host            token file    Graph          ~/.chirp files    perch / Claude     ms365 MCP
+ Sean          chirp sidebar   chirp host            token file    Graph          copies files      perch / Claude     ms365 MCP
   |                  |               |                      |            |                  |                 |                |
   |-- click chat --->|               |                      |            |                  |                 |                |
   |                  |-- open(id) -->|                      |            |                  |                 |                |
@@ -1162,7 +1174,7 @@ containing the plan is `9fe4665`.
 | `src/poller.js` | Polling: no overlap, 4× slower when unfocused, backoff on 429/503 |
 | `src/model.js` | Chat names, unread state, previews, mentions |
 | `src/mentions.js` | Mention flags kept across restarts; the channel mention search |
-| `src/mirror.js` | The `~/.chirp` files and `current.teams` |
+| `src/mirror.js` | The copies in `~/.cache/agentic-works/copies/teams` and `current.teams` |
 | `src/sender.js` | Sending without double posts |
 | `src/sidebar.js`, `media/sidebar.*` | The sidebar view and its page |
 | `src/conversation.js`, `media/conversation.*` | Chat and channel tabs and their page |
@@ -1275,7 +1287,7 @@ These were made while writing the v1 plan (2026-11-18). They all count as
   (Teams conversation)`.
 - **The `~/.claude/CLAUDE.md` line** (written in note 901, added by Sean):
   "Teams: when I ask about "the chat", "this conversation" or "the thread"
-  without naming one, read ~/.chirp/current.teams (written by chirp);
+  without naming one, read ~/.cache/agentic-works/current.teams (written by chirp);
   reply only when I say so, with the ms365 MCP server and the ids in its
   header."
 - **Live tests:** chat sends go only to Sean's self-chat (to be confirmed

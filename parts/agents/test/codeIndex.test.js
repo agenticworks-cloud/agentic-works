@@ -7,6 +7,7 @@ process.exitCode = 1;
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path'); const cp = require('child_process');
 const net = require('net');
+const { claimInstall } = require('../src/voice');
 const { CodeIndex, DEFAULT_HOME, PROBE, newerVersion, ownVersion } = require('../src/codeIndex');
 
 const ROOT = path.join(__dirname, '..');                         // the real codeindex/: its requirements are hashed
@@ -15,14 +16,14 @@ const mk = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-codein
 process.on('exit', () => { for (const d of tmp) fs.rmSync(d, { recursive: true, force: true }); });
 
 // what Ubuntu 22.04's python3 -m venv prints, on stdout, exiting 1 with stderr empty, when python3-venv is not installed
-const UBUNTU_VENV = 'The virtual environment was not created successfully because ensurepip is not\navailable.  On Debian/Ubuntu systems, you need to install the python3-venv\npackage using the following command.\n\n    apt install python3.10-venv\n\nYou may need to use sudo with that command.  After installing the python3-venv\npackage, recreate your virtual environment.\n\nFailing command: /home/u/.local/share/perch/codeindex/venv/bin/python3\n\n';
+const UBUNTU_VENV = 'The virtual environment was not created successfully because ensurepip is not\navailable.  On Debian/Ubuntu systems, you need to install the python3-venv\npackage using the following command.\n\n    apt install python3.10-venv\n\nYou may need to use sudo with that command.  After installing the python3-venv\npackage, recreate your virtual environment.\n\nFailing command: /home/u/.local/share/agentic-works/codeindex/venv/bin/python3\n\n';
 
 /** A CodeIndex whose Python is node, saying what each step would: o.fail names the step that fails. */
 function make(o = {}) {
   const home = mk(); const calls = [];
   const ok = (opts, out = '') => cp.spawn(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(out)})`], opts);
   const fail = (opts, msg) => cp.spawn(process.execPath, ['-e', `process.stderr.write(${JSON.stringify(msg + '\n')}); process.exit(1)`], opts);
-  const ix = new CodeIndex({ root: ROOT, home, python: 'python3', fetch: async () => 'print("get-pip")', spawn: (cmd, args, opts) => {
+  const ix = new CodeIndex({ root: ROOT, home, python: 'python3', oldModels: o.oldModels, fetch: async () => 'print("get-pip")', spawn: (cmd, args, opts) => {
     const a = args.map((x) => (x.startsWith(home) ? x.slice(home.length + 1) : x.startsWith(ROOT) ? path.relative(ROOT, x) : x));
     calls.push([cmd.startsWith(home) ? cmd.slice(home.length + 1) : cmd, ...a]);
     if (args[0] === '-c' && args[1] === PROBE) return o.fail === 'probe' ? fail(opts, 'AssertionError') : ok(opts);
@@ -40,6 +41,7 @@ function make(o = {}) {
     if (/get-pip\.py$/.test(args[0])) { ix._pip = true; return ok(opts); }
     if (args[0] === '-m' && args[1] === 'pip') return o.fail === 'pip' ? fail(opts, 'ERROR: No matching distribution found for fastembed') : ok(opts);
     if (args.includes('--download-only')) {
+      ix.sawModel = fs.existsSync(path.join(ix.modelsDir, 'models--x', 'blobs', 'b1'));   // what is in place when the download step runs
       assert.strictEqual(opts.env.CODEINDEX_MODELS, ix.modelsDir, 'the model goes into Perch\'s own directory');
       return o.fail === 'model' ? cp.spawn(process.execPath, ['-e', 'process.stdout.write(JSON.stringify({ready:false,error:"no route to huggingface.co"})+"\\n"); process.exit(1)'], opts)
         : ok(opts, JSON.stringify({ ready: true, model: 'sentence-transformers/all-MiniLM-L6-v2' }) + '\n');
@@ -51,7 +53,7 @@ function make(o = {}) {
 }
 
 (async () => {
-  assert(DEFAULT_HOME.startsWith(os.homedir()) && /perch.codeindex$/.test(DEFAULT_HOME), 'in the user\'s home, beside dictation\'s, never the system Python');
+  assert(DEFAULT_HOME.startsWith(os.homedir()) && /agentic-works[\\/]codeindex$/.test(DEFAULT_HOME), 'in the user\'s home, beside dictation\'s, never the system Python');
 
   // ---- the server a tab gets: before search by meaning is installed, on the machine's own Python
   {
@@ -120,6 +122,27 @@ function make(o = {}) {
     calls.length = 0;
     await ix.install();
     assert.deepStrictEqual(calls[0].slice(0, 3), ['venv/bin/python', '-c', 'import pip'], 'the environment is there: only what changed is done');
+  }
+
+  // ---- an install given an older place's models links them first: the download step finds them
+  {
+    const old = mk(); fs.mkdirSync(path.join(old, 'models--x', 'blobs'), { recursive: true }); fs.writeFileSync(path.join(old, 'models--x', 'blobs', 'b1'), 'weights');
+    const { ix } = make({ oldModels: old });
+    await ix.install(() => {});
+    assert.strictEqual(ix.sawModel, true, 'linked before the download');
+    assert.strictEqual(fs.readFileSync(path.join(ix.modelsDir, 'models--x', 'blobs', 'b1'), 'utf8'), 'weights');
+    const none = make(); await none.ix.install(() => {});
+    assert.strictEqual(none.ix.sawModel, false, 'no older models: nothing is placed');
+    assert.strictEqual(fs.existsSync(path.join(none.home, 'install.claim')), false, 'the claim is released after an install');
+    // another window holds the claim: nothing is changed, and it says so
+    const o2 = mk(); fs.mkdirSync(path.join(o2, 'models--x', 'blobs'), { recursive: true }); fs.writeFileSync(path.join(o2, 'models--x', 'blobs', 'b1'), 'w');
+    const busy = make({ oldModels: o2 }); const held = claimInstall(busy.home);
+    await assert.rejects(busy.ix.install(), (e) => e.busy === true && /another window is setting up code search/.test(e.message));
+    assert.deepStrictEqual([busy.calls.length, fs.existsSync(busy.ix.modelsDir)], [0, false], 'nothing run, nothing made');
+    held.release();
+    await busy.ix.install(); assert.strictEqual(busy.ix.isInstalled(), true);
+    const failed = make({ fail: 'pip' }); await assert.rejects(failed.ix.install(), /No matching distribution/);
+    assert.strictEqual(fs.existsSync(path.join(failed.home, 'install.claim')), false, 'and after a failed one');
   }
 
   // ---- a Python without ensurepip (Debian, and Ubuntu without python3-venv): pip's own installer

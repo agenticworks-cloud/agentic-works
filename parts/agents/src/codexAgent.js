@@ -334,7 +334,7 @@ class CodexAgent {
 
   /** A message with images, in the form the SDK takes: the text, then each image as a file of its own. */
   _input(text, pics) {
-    if (!this.imageDir) this.imageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-images-'));
+    if (!this.imageDir) this.imageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-images-'));
     const input = text.trim() ? [{ type: 'text', text }] : [];
     for (const p of pics) {
       const file = path.join(this.imageDir, String(++this.imageCount) + (EXT[p.mime] || '.png'));

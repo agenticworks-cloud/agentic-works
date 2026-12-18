@@ -168,3 +168,35 @@ test("specOfFile: a hidden copy's head still gives the spec, a key pair in a mes
     assert.ok(!JSON.stringify(hidden).includes(K) && hidden.about.includes('[secret ' + 'hidden: '), kind);
   }
 });
+
+// ---- the TL;DR made ahead (note 129): Ask's spec carries the conversation's, and a copy's header that has one still
+// gives the spec its head names
+const TLDR = { lines: ['Ana asks you to check the key.', 'Ben moved the deploy to Thursday.'], count: 2, unit: 'message',
+  to: '2026-12-17T14:01:00.000Z', at: '2026-12-17T14:02:30.000Z' };
+
+test('conversationSpec: a TL;DR given rides in the spec as it is; none given, the spec has no tldr key', () => {
+  const chat = { id: '19:abc@thread.v2', chatType: 'group', topic: 'Ops', members: [mem(ME, 'Sean Ahn'), mem('a', 'Ana Silva')] };
+  const conv = { kind: 'chat', id: chat.id, name: 'Ops', members: ['Sean Ahn', 'Ana Silva'] };
+  const channel = { kind: 'channel', id: '19:Ch@thread.tacv2', teamId: 'Team-ID', team: 'Acme', name: 'General' };
+  const cases = [[{ kind: 'chat', id: chat.id }, conv, chat], [{ kind: 'channel', teamId: 'Team-ID', id: channel.id }, channel, undefined]];
+  for (const [ref, c, g] of cases) {
+    const plain = conversationSpec(ref, c, g, ME);
+    assert.ok(!('tldr' in plain), ref.kind);
+    assert.ok(!('tldr' in conversationSpec(ref, c, g, ME, { tldr: null })), ref.kind);
+    assert.deepStrictEqual(conversationSpec(ref, c, g, ME, { tldr: TLDR }), Object.assign({}, plain, { tldr: TLDR }), ref.kind);
+  }
+});
+
+test("specOfFile: a copy whose header has a TL;DR's lines gives the spec as before, with no TL;DR in it", () => {
+  const msg = { id: 'm1', messageType: 'message', createdDateTime: '2026-12-17T14:01:00Z', from: { user: { displayName: 'Ana Silva' } },
+    body: { contentType: 'html', content: 'can you check?' } };
+  const conv = { kind: 'chat', id: '19:abc@thread.v2', name: 'Ops', members: ['Sean Ahn', 'Ana Silva'] };
+  const text = formatChat(conv, [msg], undefined, TLDR);
+  assert.ok(text.split('\n')[5].startsWith('# TL;DR, made '), 'the lines are there');
+  assert.deepStrictEqual(specOfFile(text, { getChat: () => undefined, meId: ME }), conversationSpec({ kind: 'chat', id: conv.id }, conv, undefined, ME));
+  const channel = { kind: 'channel', id: '19:Ch@thread.tacv2', teamId: 'Team-ID', team: 'Acme', name: 'General' };
+  const chText = formatChannel(channel, [Object.assign({}, msg, { replies: [] })], undefined, TLDR);
+  assert.ok(chText.split('\n')[5].startsWith('# TL;DR, made '), 'the lines are there');
+  assert.deepStrictEqual(specOfFile(chText, { getChat: () => undefined, meId: ME }),
+    conversationSpec({ kind: 'channel', teamId: 'Team-ID', id: channel.id }, channel, undefined, ME));
+});

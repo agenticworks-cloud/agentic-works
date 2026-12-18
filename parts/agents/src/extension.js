@@ -16,6 +16,7 @@ const { MeterHost } = require('./meterHost');
 const { ERRORS: METER_ERRORS, summarize: summarizeMeter } = require('./meter');
 const { VoiceHost } = require('./voiceHost');
 const { CodeIndex, newerVersion, ownVersion } = require('./codeIndex');
+const { oldModels } = require('./oldInstalls');
 const { SearchStatusBar } = require('./searchStatusBar');
 const { createSearchSwitches } = require('./searchSwitches');
 const { copyOf, workspaceView, copyView, indexLine, indexRow } = require('./searchViews');
@@ -46,6 +47,7 @@ const Budget = require('./budget');
 const BUDGET_SIGN_IN_OPEN = 'A gateway sign-in is open in a window; finish it or close it, then try again.';
 const TerminalClaude = require('./terminalClaude');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { companyHookSettings } = require('./companyHooks');
 const { startBarIcon } = require('./barIcon');
 const { workingIcons } = require('./workingIcon');
 const { splashIcons } = require('./splashIcon');
@@ -61,6 +63,9 @@ const { startSecretValues, askText: secretAskText } = require('./secretServer');
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
+// a Needs you conversation's TL;DR, made ahead (note 129), its lines hidden again as the records hide them
+const ItemLines = require('./itemLines');
+const { hideText } = require('./secretHide');
 const Chips = require('./chips');
 const { phaseOfSkill, skillOfSlash, skillOfCommand, pluginOfSkill, resolveSkill, ledgerOfInput, taskProgress } = require('./phase');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
@@ -515,6 +520,7 @@ function whenClosed(term) {
 const MISSING = { claude: 'Perch runs the claude program that comes with the Claude Code extension, which is not installed here. Install it, or set agents.claude.executable to a claude program.', codex: 'Perch runs the codex program that comes with the ChatGPT extension, which is not installed here. Install it, or set agents.codex.executable to a codex program.' };
 const NOTE_TIMEOUT_MS = 120000;   // notePrMerged's headless run: stopped, and reported, if it has not ended by then
 const TOPIC_TIMEOUT_MS = 30000;   // a tab's topic: Haiku's answer is not waited for longer; the topic stays as it was
+const LINES_TIMEOUT_MS = 60000;   // a Needs you conversation's TL;DR (note 129): stopped after this, and nothing kept
 const PACK_LIST_MS = 10000;      // a plugin list (note 116): none, for what is installed, if it has not answered by then
 const PACK_INSTALL_MS = 180000;  // one command of a skill pack's Install
 const PACK_FRESH_MS = 30000;     // a plugin list read this recently is not read again as a card opens (listFresh)
@@ -545,6 +551,33 @@ function cfg(key) { return vscode.workspace.getConfiguration('agents').get(key);
  * Off: none is asked for, shown or typed, and a tab keeps the one it had, for when they're switched on again.
  */
 function topicsOn() { return cfg('topic.enabled') !== false; }
+/**
+ * Whether the TL;DRs of Needs you are made ahead (agents.needsYouTldr.enabled, on unless set to false; note 129). Off,
+ * perch.makeItemLines runs nothing, and perch.itemLinesReady says so.
+ */
+function tldrOn() { return cfg('needsYouTldr.enabled') !== false; }
+/**
+ * What is kept of a TL;DR run's answer (note 129): hidden, cut, hidden again, fitted. Hidden whole first, so no key is
+ * cut in two before the rules see it; cut to its first two lines, their markdown taken out until none is left; each
+ * hidden again, for a key the cut joined by taking markdown out of it; each fitted to 200 characters, for a longer
+ * placeholder standing in it, by the length rule alone, so nothing after the last hiding can join a key again. A line
+ * that comes back empty goes.
+ */
+function tldrLines(out) { return ItemLines.cut(hideText(out)).map((l) => ItemLines.fit(hideText(l))).filter(Boolean); }
+/**
+ * A TL;DR run's folder (note 129): one of its own that only the user can write, ~/.cache/agentic-works/tldr, made when
+ * missing. Not the system's temporary folder, which is shared on Linux: a headless Claude Code reads the settings and
+ * the CLAUDE.md files of the folder it runs in and of those above it.
+ */
+function tldrDir() {
+  const dir = require('path').join(require('os').homedir(), '.cache', 'agentic-works', 'tldr');
+  require('fs').mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+/** What a throw says, as a none's or a why's text: its message, else "an error". Never throws itself. */
+function thrownText(e) {
+  try { const t = e && e.message; return typeof t === 'string' && t ? t : 'an error'; } catch (_) { return 'an error'; }
+}
 function defaultEffort(kind) { return String((kind === 'claude' ? cfg('claude.effort') : cfg('codex.reasoningEffort')) || ''); }
 function defaultModel(kind) { return String((kind === 'claude' ? cfg('claude.model') : cfg('codex.model')) || ''); }
 function defaultMode(kind) { return kind === 'claude' ? (cfg('claude.permissionMode') || 'default') : (cfg('codex.sandboxMode') || 'workspace-write'); }
@@ -698,6 +731,7 @@ class Session {
     this.respondedAt = 0;            // when the agent last answered: the prompt cache is warm from then
     this.costSoFar = typeof costSoFar === 'number' ? costSoFar : null;   // claude only: the session's cost at API rates, as last reported, so each turn's own cost can be told
     this.collab = new Map();         // codex only: the sub-agents of the running turn, by name: { state: working|finished|interrupted, at, reports }
+    this.tasksStopping = new Set();  // claude only: the ids of tasks in the background the user asked to stop, till Claude Code lists them no more
     this.queue = [];                 // codex only: messages waiting for the current turn to end
     this.thumbs = [];                // the thumbnails of each message sent, until the agent reports the message and they join it
     this.kept = Array.isArray(kept) ? kept : [];   // the thumbnails of every message sent with images, oldest first, saved with the tab: the agent's record has the images, not these
@@ -708,6 +742,7 @@ class Session {
     this.location = location === 'sidebar' || location === 'editor' ? location : view.where();   // which surface shows this tab
     this.paneled = !!paneled;        // an editor tab has been opened for it at some point, so VS Code will restore that tab
     this.prefill = '';               // text waiting for a page that is not ready yet
+    this.focusBox = false;           // the keyboard for its empty box, waiting for a page not ready yet (makeItemChat)
     // a folder of its own for the agent's process, when its session ran in another than the window's (perch.openPrSession):
     // Claude Code keeps sessions per project folder, so a resume runs where the session ran. Null follows the window.
     this.dir = typeof dir === 'string' && dir ? dir : null;
@@ -745,6 +780,10 @@ class Session {
     this.records = Array.isArray(records) ? records.filter((r) => typeof r === 'string' && r) : [];   // sentences for the record (a PR merged: perch.notePrMerged), sent with the next message
     this.recordsSent = 0;            // how many of them the running turn carries: let go as it ends, sent again if it never got going
     this.recordsGone = 0;            // how many have been let go since the tab opened: a line's place, less this, is where it is now (secretTell)
+    // the TL;DR Ask drew at the end of the chat (note 129, showTldr), sent with the next message as a marked block,
+    // and whether the running turn carries it: let go as that turn ends, as the records are. Not kept with the tab
+    // (toState): a reload drops the drawing and the block together
+    this.tldr = null; this.tldrSent = false;
     this.phase = null;               // the workflow phase, { phase, skill } (src/phase.js); in memory only, a Claude session's read back from the record
     this.skillCalls = new Map();     // the main conversation's workflow Skill calls (Codex: its skill reads) awaiting their result, id -> { skill, args }
     this.phaseOf = new Map();        // claude session id -> its phase as last known, or null: a switch back reads no record again
@@ -859,7 +898,11 @@ class Session {
 
   /**
    * A tab that has been on both vendors: its transcript is read back from each agent's own record, in the order the tab
-   * went, each record cut where the tab came back to it (Handoff.stretches), with the divider at each switch.
+   * went, each record cut where the tab came back to it (Handoff.stretches), with the divider at each switch. A record's
+   * stretches go to the tab's stretches on it from the newest back: Claude's record is read from its latest compaction
+   * on, so a return before that has no handoff left to cut at, and the stretches read are the tab's newest ones; a
+   * stretch of the tab's that went with the compaction shows nothing. A record with more stretches than the tab's on it
+   * (one that came with a copy) gives the oldest together to the tab's first.
    */
   async loadPeriods() {
     const records = new Map(), phases = new Map();
@@ -877,12 +920,19 @@ class Session {
     const at = this.history.indexOf(this.resumed);
     if (this.disposed || at < 0) return;
     const events = [];
+    // how many of the tab's stretches are on each record (a stretch with nothing said yet has nothing on record), and how
+    // many of them have taken theirs so far
+    const uses = new Map(), taken = new Map();
+    for (const p of this.periods) if (p.resume && p.said) uses.set(p.kind + ':' + p.resume, (uses.get(p.kind + ':' + p.resume) || 0) + 1);
     this.periods.forEach((p, i) => {
       // the last switch's conversation not sent yet: its divider keeps its Preview through a reload
       const waiting = i === this.periods.length - 1 && this.handoff && !this.handoffSent;
       if (i) events.push(Object.assign(this.switchNote(Object.assign({}, p, waiting ? { live: true, handoff: this.handoff } : {})), p.note ? { text: p.note } : {}, p.warn ? { level: 'warn' } : {}));
-      const list = p.resume && p.said ? records.get(p.kind + ':' + p.resume) : null;   // a stretch with nothing said yet has nothing on record
-      if (list && list.length) events.push(...list.shift());
+      if (!p.resume || !p.said) return;
+      const key = p.kind + ':' + p.resume, list = records.get(key) || [], j = taken.get(key) || 0;
+      taken.set(key, j + 1);
+      const extra = list.length - uses.get(key);   // below 0 where a compaction took the oldest
+      for (const stretch of j === 0 && extra > 0 ? list.slice(0, extra + 1) : [list[j + extra]]) if (stretch) events.push(...stretch);
     });
     const last = lastEntries(events, MAX_PAST_SHOWN), earlier = last.earlier;   // counted as one record's are: a turn's end is no entry
     const shown = earlier ? [{ kind: 'note', text: `${earlier} earlier entries are not shown, the agents still have them` }, ...last.events] : events;
@@ -1329,7 +1379,11 @@ class Session {
         if (this.kind === 'codex' && this.busy) { this.crossedTurn = true; delete this.periods[this.periods.length - 1].profile; this.view.persist(); }
         return;
       case 'model': this.ran(ev.id); this.view.sendTabs(); return;
-      case 'background': this.background = Array.isArray(ev.tasks) ? ev.tasks : []; this.view.sendTabs(); return;   // what runs on between turns: a state of the tab
+      case 'background': {           // what runs on between turns: a state of the tab
+        this.background = Array.isArray(ev.tasks) ? ev.tasks : [];
+        for (const id of this.tasksStopping) if (!this.background.some((x) => x.id === id)) this.tasksStopping.delete(id);   // stopped, or ended anyway
+        this.view.sendTabs(); return;
+      }
       case 'compacting': this.compacting = ev.on ? this.compacting || Date.now() : 0; this.view.sendTabs(); return;   // Claude compacts its context: since when, a state of the tab too
       case 'fallback': {             // Claude: the model's safeguards refused a response, and Claude Code retried it on another model
         if (ev.scope !== 'local' && ev.to) {   // for the session, from now on; a sub-agent's one response leaves it where it was
@@ -1398,6 +1452,7 @@ class Session {
         // with the message (copyRefused)
         if (this.handoffSent && !this.ownerRefusal) { this.handoff = null; this.handoffSent = false; this.view.persist(); }
         if (this.recordsSent && !this.ownerRefusal) { this.records.splice(0, this.recordsSent); this.recordsGone += this.recordsSent; this.recordsSent = 0; this.view.persist(); }
+        if (this.tldrSent && !this.ownerRefusal) { this.tldr = null; this.tldrSent = false; }   // drawn once: the next Ask draws it fresh
         // the skill pack the turn told the agent of is what it was last told, once the turn has answered; a failed turn's
         // telling goes again with the next message
         if (this.packSending) { if (ev.ok && !this.ownerRefusal) { this.packTold = this.packSending; this.view.persist(); } this.packSending = null; }
@@ -1471,6 +1526,11 @@ class Session {
         this.view.itemSession(this); this.view.persist(); if (fresh && this.kind === 'codex') this.view.sendTabs(); break;   // a thread to read the usage of: the footer offers its table
       }
       case 'clear': this.history = []; this.resumed = null; break;
+      // a TL;DR Ask drew (note 129, showTldr): one drawn before and not sent, the last with no message of his after it,
+      // gives way to it, as on the page. Sent, it stays where it is
+      case 'tldr':
+        for (let i = this.history.length - 1; i >= 0 && this.history[i].kind !== 'user'; i--) if (this.history[i].kind === 'tldr') { this.history.splice(i, 1); break; }
+        this.history.push(ev); break;
       case 'delta': case 'tool_start': case 'stderr': case 'mode': case 'fill': break;
       case 'user': {
         const period = this.periods[this.periods.length - 1];
@@ -1590,6 +1650,8 @@ class Session {
         costBefore: this.costSoFar === null ? undefined : this.costSoFar,
         ...launch,
         pluginSettings: claudeSettings(this.runPack, this.view.installedFor('claude', this.profile)),
+        // the company's own hooks (note 131), each run with this window's Node; none when company.json has none
+        companySettings: companyHookSettings(this.view.companyHooks(), process.execPath) || undefined,
         askPermission: (req) => new Promise((resolve) => this.pending.set(req.id, resolve)),
         // the secret check on this tab's tools (note 112). An MCP answer is hidden by this window's one hide (note 126),
         // which holds what it hid under this tab until it closes: none when the window has no such service (standalone,
@@ -1863,7 +1925,11 @@ class Session {
     // A slash command goes as typed, or it would not be run: the sentences wait for the message after it
     const noted = this.records.length && !this.recordsSent && !skillOfSlash(text) ? this.records.join(' ') + '\n\n' : '';
     if (noted) this.recordsSent = this.records.length;
-    const lead = carried + noted + text;
+    // then the TL;DR Ask drew (note 129), as a marked block, once: nothing of it went before he wrote. A slash
+    // command goes without it, as without the sentences
+    const tldr = this.tldr && !this.tldrSent && !skillOfSlash(text) ? ItemLines.blockOf(this.tldr) + '\n\n' : '';
+    if (tldr) this.tldrSent = true;
+    const lead = carried + noted + tldr + text;
     // IDE context is read now, when the message is written, not later when a queued message starts. One of Claude Code's
     // own commands goes without it: they take what follows the name as their argument, and a /rename sent with the context
     // made the block the session's name (Sean, 2026-12-01). A skill started by its slash command gets it, as a message does.
@@ -2386,6 +2452,28 @@ class Session {
     this.agent.setModel(value); if (effortReset) this.agent.setEffort('');
   }
 
+  /**
+   * Stop one task Claude Code runs in the background, at the user's word (the list the working line opens; Sean,
+   * 2026-12-18: "do we have no way to stop background work?"): its own stop_task (src/claudeAgent.js, stopTask). Marked
+   * as stopping at once, till Claude Code lists it no more. One it does not stop is said, in its words, and the mark goes,
+   * so it can be asked again; one that ended meanwhile, or went with the process, says nothing. Stop is as it was.
+   */
+  async stopTask(id) {
+    const agent = this.agent, task = (this.background || []).find((x) => x.id === id);
+    if (!id || !task || !agent || typeof agent.stopTask !== 'function' || this.tasksStopping.has(id)) return;
+    this.tasksStopping.add(id); this.view.sendTabs();
+    let r;
+    try { r = await agent.stopTask(id); } catch (e) { r = { ok: false, why: String((e && e.message) || e) }; }
+    if (r && r.ok) return;         // it leaves Claude Code's next list, and the mark with it
+    this.tasksStopping.delete(id);
+    if (agent === this.agent && (this.background || []).some((x) => x.id === id)) {
+      const said = String((r && r.why) || '').trim();
+      const why = said === 'unsupported' ? 'this Claude Code cannot stop one task. Ask Claude to stop it' : said === 'ended' ? 'Claude Code no longer runs in this tab' : said.replace(/\.$/, '') || 'Claude Code did not say why';
+      this.post({ kind: 'note', level: 'warn', text: `Could not stop ${task.description ? '"' + task.description + '"' : 'the task'}: ${why}.` });
+    }
+    this.view.sendTabs();
+  }
+
   /** Stops the current turn and drops anything queued behind it. */
   interrupt() { if (!this.agent) return; if (this.queue.length) { this.post({ kind: 'note', text: `${this.queue.length} queued message${this.queue.length > 1 ? 's' : ''} dropped` }); for (const q of this.queue) this.gone(q.qid, true); this.queue = []; this.shown = []; this.view.sendTabs(); } this.stopping = true; this.agent.interrupt(); }
   lastAnswer() { return this.agent ? this.agent.lastAnswer : ''; }
@@ -2526,7 +2614,7 @@ class Session {
     this.restartWhenIdle = false; this.moveWhenIdle = false; this.copying = null; this.packStarting = null;
     if (!this.agent) return;
     this.packSending = null;
-    this.agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.compacting = 0; this.handoffSent = false; this.recordsSent = 0; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
+    this.agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.tasksStopping.clear(); this.compacting = 0; this.handoffSent = false; this.recordsSent = 0; this.tldrSent = false; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
     if (this.reconcile()) this.view.persist();   // on default, the next process starts on the model new sessions start on, which may lack the effort
     for (const r of this.pending.values()) r({ decision: 'deny', message: 'session restarted' });
     this.pending.clear();
@@ -2565,7 +2653,8 @@ class Session {
       via: this.onGateway() ? this.lastVia : '',                // the model that last answered through the gateway
       queued: this.queue.length,
       subagents: this.kind === 'codex' && this.busy && this.collab.size ? this.collabSummary() : null,
-      background: this.background || [],   // Claude's tasks that run on between turns (a command or agent in the background)
+      // Claude's tasks that run on between turns (a command or agent in the background), each the user asked to stop marked so
+      background: (this.background || []).map((x) => (this.tasksStopping.has(x.id) ? Object.assign({}, x, { stopping: true }) : x)),
       compacting: this.compacting || 0,    // since when Claude compacts its context, in a turn or between turns; 0 while it does not
       ide: this.ide,
       chips: this.chips.map((c) => ({ id: c.id, name: require('path').basename(c.path) || c.path, path: c.path, dir: c.dir })),   // the path, for the chip's tooltip
@@ -2712,7 +2801,7 @@ class PerchView {
     this.budgetShown = false;        // whether the pages were last told that the budget applies (budgetApplies)
     // a gateway tab is in view only while its window has the focus (an older VS Code doesn't say)
     this.windowWatch = vscode.window.onDidChangeWindowState ? vscode.window.onDidChangeWindowState(() => this.syncBudget()) : null;
-    const storage = (context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'perch');   // the extension's own
+    const storage = (context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'agentic-works');   // the extension's own
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
     // a working tab's icon, the company's mark being drawn (icons.working): a copy each time a tab starts drawing, there
@@ -2739,7 +2828,7 @@ class PerchView {
     // of it runs: whether this machine's Python can run it is asked once the setting is on, and a tab started before the
     // answer simply goes without
     this.searchUsable = false; this.searchProbed = null;
-    this.codeIndex = new CodeIndex({ root: this.root, python: cfg('codebaseIndex.python') || undefined });
+    this.codeIndex = new CodeIndex({ root: this.root, python: cfg('codebaseIndex.python') || undefined, oldModels: oldModels('codeindex') });
     this.searchBar = new SearchStatusBar({ vscode, codeIndex: this.codeIndex });   // its item exists from start(): while search is on and usable
     // the machine's search service (note 206): this window's file is named by its id; the first tick, once the probe
     // has answered, writes it and starts the minute's timer (serviceTick)
@@ -2891,7 +2980,7 @@ class PerchView {
   async searchChanged() {
     const python = cfg('codebaseIndex.python') || undefined;
     if ((python || (process.platform === 'win32' ? 'python' : 'python3')) !== this.codeIndex.python) {
-      this.codeIndex = new CodeIndex({ root: this.root, python });
+      this.codeIndex = new CodeIndex({ root: this.root, python, oldModels: oldModels('codeindex') });
       this.searchBar.codeIndex = this.codeIndex;
       this.searchUsable = false; this.searchProbed = null;
     }
@@ -3005,7 +3094,7 @@ class PerchView {
   async offerSearch() {
     if (this.searchOffered || this.codeIndex.isInstalled() || this.context.globalState.get('perch.codebaseIndex.offered')) return;
     this.searchOffered = true;
-    const pick = await vscode.window.showInformationMessage('Perch: Claude and Codex tabs can search this workspace by keywords (codebase search). Install search by meaning as well? About 300 MB, once, in ~/.local/share/perch/codeindex; the code never leaves this machine.', 'Install', 'Not Now', 'Turn Off');
+    const pick = await vscode.window.showInformationMessage('Perch: Claude and Codex tabs can search this workspace by keywords (codebase search). Install search by meaning as well? About 300 MB, once, in ~/.local/share/agentic-works/codeindex; the code never leaves this machine.', 'Install', 'Not Now', 'Turn Off');
     if (pick) await this.context.globalState.update('perch.codebaseIndex.offered', true);
     if (pick === 'Install') await this.installSearch();
     else if (pick === 'Turn Off') await vscode.workspace.getConfiguration('agents').update('codebaseIndex.enabled', false, vscode.ConfigurationTarget.Global);
@@ -3031,6 +3120,41 @@ class PerchView {
     } catch (e) {
       vscode.window.showErrorMessage('Perch: search by meaning could not be installed: ' + String((e && e.message) || e) + ' Search by keywords goes on.');
       return false;
+    }
+  }
+  /**
+   * Where the older version had the code index or voice input installed (the carry-over's record, oldInstalls), and this
+   * place has none: install here, without asking, once for each kind (agents.installsMoved), taking the older models
+   * rather than downloading them. A Python environment holds its own path, so it is made again, not copied. The status
+   * bar says so; the outcome goes to the log. The once is counted when the install ends, success or failure, not when
+   * it starts: one cut short by a reload is tried again at the next start. A failure is not tried again by itself: the
+   * offer, or the command, installs as before. An install that another window holds (`busy`) is not counted, and is
+   * logged. The search service is restarted onto the new Python after a success only. Never throws, as it is not awaited.
+   */
+  async moveInstalls() {
+    const KINDS = { codeindex: { text: 'code search', engine: () => this.codeIndex }, voice: { text: 'voice input', engine: () => this.voice.getEngine() } };
+    for (const kind of Object.keys(KINDS)) {
+      try {
+        const moved = this.context.globalState.get('agents.installsMoved') || {};
+        if (!oldModels(kind) || moved[kind]) continue;
+        const target = KINDS[kind].engine();
+        if (target.isInstalled()) continue;
+        let last = 0, failed = null;
+        try { await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: `Agentic Works: setting up ${KINDS[kind].text} in its new folder` }, (progress) => target.install((message, pct) => { progress.report({ message, increment: Math.max(0, pct - last) }); last = pct; })); }
+        catch (e) { failed = e; }
+        // another window is setting it up: not counted, so the next start looks again
+        if (failed && failed.busy) { this.trace(`${KINDS[kind].text}: another window is setting it up`); continue; }
+        // counted when the install ends, either way: one cut short by a reload is tried again at the next start
+        await this.context.globalState.update('agents.installsMoved', Object.assign({}, this.context.globalState.get('agents.installsMoved') || {}, { [kind]: true }));
+        if (failed) throw failed;
+        this.trace(`${KINDS[kind].text}: set up in its new folder`);
+        if (kind === 'codeindex') {
+          // the machine's search service moves onto the new environment's Python, as installSearch does
+          await this.codeIndex.stopService();
+          this.serviceWait = 0;
+          await this.serviceTick();
+        }
+      } catch (e) { this.trace(`${KINDS[kind].text}: could not be set up in its new folder: ${(e && e.message) || e}`); }
     }
   }
   /**
@@ -3397,6 +3521,8 @@ class PerchView {
   company() { return readCompany(companyFile()); }
   /** The company file's own marks in place of the vendors' (icons in company.json), or {}. */
   companyIcons() { const c = this.company(); return (c && c.ok && c.company.icons) || {}; }
+  /** The company's own Claude Code hooks (hooks in company.json, note 131), or []. */
+  companyHooks() { const c = this.company(); return (c && c.ok && c.company.hooks) || []; }
   /** The company's rule for tab topics (topic in company.json: { rule, words }), or null. */
   companyTopic() { const c = this.company(); return (c && c.ok && c.company.topic) || null; }
   /** The rules a tab's topic is asked with: the company's, then the tab's own, from the file its agent writes. */
@@ -3961,19 +4087,23 @@ class PerchView {
     return run;
   }
 
-  /** Claude Code's projects folder, where its sessions are recorded. */
   /**
-   * This machine's claim on noting a merge: a file per PR next to Claude Code's projects folder, created only if absent.
-   * Returns its path, null when another window already claimed it, or '' when claims can't be written (then: no dedupe).
+   * This machine's claim on noting a merge: a file per PR in `agentic-works/noted-merges/`, next to Claude Code's projects
+   * folder, created only if absent. Returns its path, null when another window already claimed it (an older version's
+   * window too: its file is looked for in the folder it keeps, and left there), or '' when claims can't be written (then:
+   * no dedupe).
    */
   claimMerge(url) {
     const fs = require('fs'), path = require('path');
-    const dir = path.join(path.dirname(this.claudeProjects()), 'perch-noted-merges');
-    const file = path.join(dir, require('crypto').createHash('sha256').update(url).digest('hex').slice(0, 24));
+    const name = require('crypto').createHash('sha256').update(url).digest('hex').slice(0, 24);
+    if (fs.existsSync(path.join(this.oldRecordsDir('notedMerges'), name))) return null;
+    const dir = this.notedDir();
+    const file = path.join(dir, name);
     try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, url + '\n', { flag: 'wx' }); return file; }
     catch (e) { return e && e.code === 'EEXIST' ? null : ''; }
   }
 
+  /** Claude Code's projects folder, where its sessions are recorded. */
   claudeProjects() {
     const dir = this.meter && this.meter.meter && this.meter.meter.claudeDir;
     return require('path').join(dir || require('path').join(require('os').homedir(), '.claude'), 'projects');
@@ -4081,16 +4211,23 @@ class PerchView {
    * machine is only named; one being made, here or elsewhere, is not made twice. `fill` (a Teams message's Ask: a line
    * naming the message) goes in the box of the chat shown here, on a line of its own, never sent: a new chat's in place of
    * TL;DR, a waiting chat's in place of an untouched TL;DR; `filled` says it went in, so the part can put it elsewhere
-   * when it did not (a chat in another window). Never throws: bad input or a failure is 'none', the failure written to
-   * the output channel.
-   * @param {{ key: string, name: string, tooltip?: string, about?: string, fill?: string, dir?: string, pr?: { url: string, session?: string, cwd?: string, transcript?: string } }} spec
+   * when it did not (a chat in another window). `tldr` (note 129: the conversation's TL;DR made ahead; one that
+   * ItemLines.valid refuses is none) is drawn at the end of the chat shown here, in a Claude tab not in a turn, as his
+   * message "TL;DR" labelled with what was read and the lines as its answer (showTldr); a new chat given one has
+   * nothing in its box but `fill`. Nothing of it is sent: it goes with his next message, after `about`, as a marked
+   * block (send), and newer lines drawn before then take its place. Never throws: bad input or a failure is 'none', the
+   * failure written to the output channel.
+   * @param {{ key: string, name: string, tooltip?: string, about?: string, fill?: string, tldr?: { lines: string[], count: number, unit: 'message'|'email', to: string, at: string }, dir?: string, pr?: { url: string, session?: string, cwd?: string, transcript?: string } }} spec
    * @returns {Promise<{ result: 'opened'|'created'|'elsewhere'|'pending'|'none', window?: string, filled?: true }>}
    */
   async openItemChat(spec) {
     const o = spec && typeof spec === 'object' ? spec : {};
     const text = (x) => (typeof x === 'string' && x.trim() ? x : '');
     const key = text(o.key), name = text(o.name), about = text(o.about), fill = text(o.fill), tip = typeof o.tooltip === 'string' ? o.tooltip : '';
+    const tldr = ItemLines.valid(o.tldr);
     if (!key || !name) { this.trace(`openItemChat: nothing opened, the request has no ${!key ? 'key' : 'name'}`); return { result: 'none' }; }
+    // one refused is said to be, by the item's key: nothing of what it says goes to the output channel
+    if (o.tldr != null && !tldr) this.trace(`openItemChat ${key}: the TL;DR given is not a valid one; none is drawn`);
     try {
       const recs = ItemChats.records(this.context.globalState);
       let id = null, dir = '';
@@ -4105,8 +4242,8 @@ class PerchView {
         const found = await this.prChat(o.pr);
         if (found) { id = found.id; dir = found.dir; await this.keepRecord(key, () => recs.put(key, { session: id, dir, title: name, at: Date.now() })); }
       }
-      if (id) return await this.openItemSession({ key, tip, id, dir, recs, fill });
-      return await this.makeItemChat({ key, name, tip, about, fill, dir: typeof o.dir === 'string' && o.dir ? o.dir : '', recs });
+      if (id) return await this.openItemSession({ key, tip, id, dir, recs, fill, tldr });
+      return await this.makeItemChat({ key, name, tip, about, fill, dir: typeof o.dir === 'string' && o.dir ? o.dir : '', recs, tldr });
     } catch (e) { this.trace(`openItemChat ${key}: failed: ${(e && e.message) || e}`); return { result: 'none' }; }
   }
 
@@ -4118,7 +4255,7 @@ class PerchView {
   async sessionWhere(key, session, recDir) {
     const here = this.owner('claude', session);
     const file = here ? '' : PrSessions.sessionFile(session, { root: this.claudeProjects() });
-    const window = here || file ? null : ItemChats.openElsewhere(this.openTabsDir(), session, { pid: process.pid });
+    const window = here || file ? null : this.openElsewhere(session);
     if (window) { this.trace(`openItemChat ${key}: session ${session.slice(0, 8)} is open in the ${window} window`); return { window }; }
     if (!file && !here) return {};
     return { id: session, dir: typeof recDir === 'string' && recDir ? recDir : file ? await PrSessions.recordedCwd(file) : '' };
@@ -4126,12 +4263,13 @@ class PerchView {
 
   /**
    * openItemChat's session on record: its tab, or one resuming it, shown with nothing sent, mid-turn or gone on to Codex
-   * as much as idle, `fill` on a line of its own in its box; unless another window has it open.
+   * as much as idle, `fill` on a line of its own in its box, `tldr` drawn at its end (showTldr); unless another window
+   * has it open. In a new tab resuming it, the transcript, read once the tab is made, goes in ahead of it (loadPast).
    */
-  async openItemSession({ key, tip, id, dir, recs, fill }) {
+  async openItemSession({ key, tip, id, dir, recs, fill, tldr }) {
     let s = this.owner('claude', id);
     if (!s) {
-      const window = ItemChats.openElsewhere(this.openTabsDir(), id, { pid: process.pid });
+      const window = this.openElsewhere(id);
       if (window) { this.trace(`openItemChat ${key}: session ${id.slice(0, 8)} is open in the ${window} window`); return { result: 'elsewhere', window }; }
       const shown = await this.showSession(id, dir);
       s = shown.s;
@@ -4142,6 +4280,7 @@ class PerchView {
     s.itemKey = key; if (tip) s.tip = tip;
     this.persist(); this.sendTabs();
     this.focusTab(s);
+    this.showTldr(s, tldr);
     if (!fill) return { result: 'opened' };
     this.deliver(s.id, fill, 'line');
     return { result: 'opened', filled: true };
@@ -4149,32 +4288,35 @@ class PerchView {
 
   /**
    * openItemChat's new chat: claimed, so a second click, from any window, shows the one being made instead. It waits for
-   * its first message with TL;DR (or `fill`) in its box; a click on the item meanwhile shows it, however long it waits
-   * (its claim is written again every minute, keepClaims, and taken again after a reload, restore).
+   * its first message with TL;DR (or `fill`) in its box, or, given a `tldr`, that drawn and only `fill` in its box; a
+   * click on the item meanwhile shows it, however long it waits (its claim is written again every minute, keepClaims,
+   * and taken again after a reload, restore), and draws newer lines, its box left as it is.
    */
-  async makeItemChat({ key, name, tip, about, fill, dir, recs }) {
+  async makeItemChat({ key, name, tip, about, fill, dir, recs, tldr }) {
     const waiting = this.sessions.find((x) => x.itemKey === key && x.itemWaiting);
     if (waiting) {
       if (tip) waiting.tip = tip;
       this.persist(); this.sendTabs();
       this.focusTab(waiting);
+      this.showTldr(waiting, tldr);
       if (!fill) return { result: 'opened' };
       this.deliver(waiting.id, fill, 'line', 'TL;DR');
       return { result: 'opened', filled: true };
     }
-    const c = ItemChats.claim(this.claimsDir(), key, { pid: process.pid, window: this.windowName() });
+    const c = this.claimItem(key, { pid: process.pid, window: this.windowName() });
     if (c.found) {
       // made a moment ago, here or in another window whose record has not reached this one yet: that chat, not another
       const at = await this.sessionWhere(key, c.found.session, '');
       if (at.window) return { result: 'elsewhere', window: at.window };
       if (!at.id) return { result: 'pending', window: c.found.window };   // its transcript not written yet, nor its tab listed
       if (!recs.get(key)) await this.keepRecord(key, () => recs.put(key, { session: at.id, dir: at.dir, title: name, at: Date.now() }));
-      return await this.openItemSession({ key, tip, id: at.id, dir: at.dir, recs, fill });
+      return await this.openItemSession({ key, tip, id: at.id, dir: at.dir, recs, fill, tldr });
     }
     if (c.held) {
       const mine = c.held.pid === process.pid && this.sessions.find((x) => x.itemKey === key && x.claimFile);   // not a tab whose first turn failed
       if (!mine) return { result: 'pending', window: c.held.window };
       this.focusTab(mine);
+      this.showTldr(mine, tldr);   // its first turn running, as a rule: nothing drawn then
       if (!fill) return { result: 'pending', window: c.held.window };
       this.deliver(mine.id, fill, 'line');   // its first message sent, its turn running: the box is free
       return { result: 'pending', window: c.held.window, filled: true };
@@ -4189,9 +4331,31 @@ class PerchView {
     if (about) s.records.push(about);
     this.persist();
     this.focusTab(s);
-    this.deliver(s.id, fill || 'TL;DR', 'fill');
-    this.trace(`openItemChat ${key}: a new chat "${s.title}" in ${s.workdir()}, ${fill ? 'the line it was given' : 'TL;DR'} in its box`);
+    // a TL;DR made ahead (note 129) is drawn in place of TL;DR in its box; a message's line goes in all the same. An
+    // empty box takes the keyboard all the same, as one with TL;DR in it does: a fill of nothing, sent now or, its page
+    // not ready yet, by replay
+    this.showTldr(s, tldr);
+    const box = fill || (tldr ? '' : 'TL;DR'), f = this.surface(s);
+    if (box) this.deliver(s.id, box, 'fill');
+    else if (f && f.ready) this.sendEvent(s.id, { kind: 'fill', text: '' });
+    else s.focusBox = true;
+    const said = tldr ? (fill ? 'the line it was given in its box, the TL;DR drawn' : 'the TL;DR drawn') : `${fill ? 'the line it was given' : 'TL;DR'} in its box`;
+    this.trace(`openItemChat ${key}: a new chat "${s.title}" in ${s.workdir()}, ${said}`);
     return fill ? { result: 'created', filled: true } : { result: 'created' };
+  }
+
+  /**
+   * A TL;DR made ahead (note 129), drawn at the end of a chat Ask shows: his message "TL;DR", labelled with what was
+   * read, and the lines as its answer. Nothing is sent: it goes with his next message (send), and newer lines drawn
+   * before then take its place (post). Only in a Claude tab not in a turn: a busy tab is shown as it is, what it
+   * carries left as it was, and the output channel says why none is drawn, naming the item and nothing of the TL;DR.
+   */
+  showTldr(s, tldr) {
+    if (!tldr) return;
+    const not = s.kind !== 'claude' ? 'the tab is a Codex one' : s.busy ? 'the chat is in a turn' : '';
+    if (not) { this.trace(`openItemChat ${s.itemKey}: the TL;DR given is not drawn, as ${not}`); return; }
+    s.tldr = tldr; s.tldrSent = false;
+    s.post({ kind: 'tldr', lines: tldr.lines, label: ItemLines.labelOf(tldr) });
   }
 
   /** The item's record written or dropped; a failed write is traced, not thrown: the chat opens all the same. */
@@ -4249,7 +4413,7 @@ class PerchView {
     if (recs.get(key)) why = 'the item has a chat';
     else if (spec.pr && typeof spec.pr === 'object' && typeof spec.pr.url === 'string' && await this.prChat(spec.pr)) why = 'the PR has the chat that made it';
     else {
-      const c = ItemChats.claim(this.claimsDir(), key, { pid: process.pid, window: this.windowName() });
+      const c = this.claimItem(key, { pid: process.pid, window: this.windowName() });
       if (!c.file) why = 'another chat is being made for it';
       else {
         try { await this.keepRecord(key, () => recs.put(key, { session: s.agentSessionId, dir: s.workdir(), title: s.title, at: Date.now() })); }
@@ -4295,7 +4459,7 @@ class PerchView {
       this.letItemGo(s, 'its chat has been recorded since'); return false;
     }
     if (s.claimFile && ItemChats.keepClaim(s.claimFile, at)) return true;
-    const c = ItemChats.claim(this.claimsDir(), s.itemKey, at);
+    const c = this.claimItem(s.itemKey, at);
     if (c.file) { s.claimFile = c.file; return true; }
     if (c.found || (c.held && c.held.pid && c.held.pid !== process.pid)) {
       s.claimFile = '';   // another window's now: not this one's to remove
@@ -4320,9 +4484,25 @@ class PerchView {
     this.settledClaims.clear();
   }
 
-  /** Beside Claude Code's projects folder: the claims on items' new chats, and each window's list of open sessions. */
-  claimsDir() { return require('path').join(require('path').dirname(this.claudeProjects()), 'perch-item-claims'); }
-  openTabsDir() { return require('path').join(require('path').dirname(this.claudeProjects()), 'perch-open-tabs'); }
+  /**
+   * In `agentic-works/`, beside Claude Code's projects folder: the claims on items' new chats (`item-claims`), each
+   * window's list of open sessions (`open-tabs`) and the merges noted (`noted-merges`).
+   */
+  recordsDir() { const path = require('path'); return path.join(path.dirname(this.claudeProjects()), 'agentic-works'); }
+  claimsDir() { return require('path').join(this.recordsDir(), 'item-claims'); }
+  openTabsDir() { return require('path').join(this.recordsDir(), 'open-tabs'); }
+  notedDir() { return require('path').join(this.recordsDir(), 'noted-merges'); }
+  /** An older version's folder for a kind of record (ItemChats.OLD_RECORD_NAMES): read, never written or removed. */
+  oldRecordsDir(kind) { const path = require('path'); return path.join(path.dirname(this.claudeProjects()), ItemChats.OLD_RECORD_NAMES[kind]); }
+  /** The name of another window that has the session open, in this version's list or an older version's, else null. */
+  openElsewhere(session) {
+    return ItemChats.openElsewhere(this.openTabsDir(), session, { pid: process.pid })
+      || ItemChats.openElsewhere(this.oldRecordsDir('openTabs'), session, { pid: process.pid, keep: true });
+  }
+  /** ItemChats.claim, after asking an older version's claims: a window of that version making the item's chat holds it. */
+  claimItem(key, at) {
+    return ItemChats.heldIn(this.oldRecordsDir('claims'), key, {}) || ItemChats.claim(this.claimsDir(), key, at);
+  }
   /** What Open chat calls this window: its workspace's name, else its folder's. */
   windowName() { return vscode.workspace.name || require('path').basename(cwd()); }
 
@@ -4336,9 +4516,9 @@ class PerchView {
 
   /**
    * The headless run for notePrMerged: `claude -p --resume <id>` once, in the session's folder, on Haiku, one turn, no
-   * tools, no MCP servers. On the Claude profile last used, as a new tab starts on it (the same program, environment and
-   * settings: claudeLaunchOf); with none, the machine's own settings, as a plain tab's. Never retried; and a session its
-   * org refuses as another account's is skipped, never copied (note 205): a note put in a copy would be lost.
+   * tools, no MCP servers. On the Claude profile last used, as a new tab starts on it; with none, the machine's own
+   * settings, as a plain tab's (backgroundClaude). Never retried; and a session its org refuses as another account's is
+   * skipped, never copied (note 205): a note put in a copy would be lost.
    */
   async noteInBackground(pr, hit, hhmm) {
     const sessionId = hit.id;
@@ -4347,28 +4527,13 @@ class PerchView {
       this.trace(`notePrMerged ${pr.ref}: could not note it in session ${sessionId.slice(0, 8)}: ${why}` + (tail ? '\n' + tail : ''));
       return { result: 'failed', sessionId };
     };
-    const prog = program('claude');
-    const exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
-    if (!exe) return fail(MISSING.claude);
     if (!hit.cwd || !require('fs').existsSync(hit.cwd)) return fail(`the session's folder ${hit.cwd ? hit.cwd + ' is gone' : 'is not recorded'}`);
-    const p = this.profileOf(this.lastProfile().profile);
-    let env = process.env, settings;
-    if (p) {
-      // a sign-in's folder of its own made ready, and the profile able to start a process now, as a tab's send asks
-      const why = this.prepareProfile(p); if (why) return fail(why);
-      const ready = profileReady(p, this.profileCtx()); if (!ready.ok) return fail(`${p.name}: ${ready.reason}`);
-      const { gw, opts } = claudeLaunchOf(p, this.profileCtx());
-      const h = headlessLaunch(opts, gw ? gw.vars.ANTHROPIC_BASE_URL : undefined);
-      env = h.env; settings = headlessSettingsArgs(h.settings);
-    } else {
-      if (this.meter && !this.meter.canRun()) return fail(this.cannotSignIn());
-      settings = this.headlessSettings();
-    }
+    const run = this.backgroundClaude(); if (run.why) return fail(run.why);
     const prompt = `For the record: PR ${pr.ref} (${pr.url}) was merged at ${hhmm} (via kestrel). Don't do anything about it now; reply only 'Noted.'`;
-    const args = ['-p', '--resume', sessionId, '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...settings, prompt];
-    const ended = await this.runHeadless(exe, args, hit.cwd, Number(process.env.PERCH_NOTE_TIMEOUT_MS) || NOTE_TIMEOUT_MS, env, p ? p.id : '');   // its answer ("Noted.") is not wanted
+    const args = ['-p', '--resume', sessionId, '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...run.settings, prompt];
+    const ended = await this.runHeadless(run.exe, args, hit.cwd, Number(process.env.PERCH_NOTE_TIMEOUT_MS) || NOTE_TIMEOUT_MS, run.env, run.profile);   // its answer ("Noted.") is not wanted
     if (isOwnerRefusal(ended.out) || isOwnerRefusal(ended.stderr)) {
-      this.trace(`notePrMerged ${pr.ref}: skipped: ${p ? p.name : 'Claude'} refused session ${sessionId} as another account's, and a note is never put in a copy, where it would be lost`);
+      this.trace(`notePrMerged ${pr.ref}: skipped: ${run.name || 'Claude'} refused session ${sessionId} as another account's, and a note is never put in a copy, where it would be lost`);
       return { result: 'failed', sessionId };
     }
     if (!ended.ok) return fail(ended.why, ended.stderr);
@@ -4377,6 +4542,33 @@ class PerchView {
     if (typeof vscode.window.setStatusBarMessage === 'function') vscode.window.setStatusBarMessage(`Noted the merge of ${pr.ref} in "${title || sessionId.slice(0, 8)}"`, 4000);
     this.trace(`notePrMerged ${pr.ref}: noted in session ${sessionId.slice(0, 8)}, headless`);
     return { result: 'background', sessionId };
+  }
+
+  /**
+   * A headless Claude Code run in the background as it would start now (a merged PR's note, a Needs you TL;DR): the
+   * program, then the Claude profile last used, as a new tab starts on it: its sign-in's folder of its own made ready,
+   * and the profile able to start a process now, as a tab's send asks; its environment and settings (claudeLaunchOf).
+   * With none, the machine's own settings, as a plain tab's, where this window can sign in. With `prepare` false, its
+   * folder is not made ready: for a question whether a run could go, which writes nothing there (a reading of a
+   * profile may keep the account of one from before 2026-12-05, once: wrongAccountOf).
+   * @returns {{ exe: string, env: object, settings: string[], profile: string, name: string } | { why: string }}
+   */
+  backgroundClaude({ prepare = true } = {}) {
+    const prog = program('claude');
+    const exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
+    if (!exe) return { why: MISSING.claude };
+    const p = this.profileOf(this.lastProfile().profile);
+    if (!p) {
+      if (this.meter && !this.meter.canRun()) return { why: this.cannotSignIn() };
+      return { exe, env: process.env, settings: this.headlessSettings(), profile: '', name: '' };
+    }
+    // its folder going (Remove, R57): as prepareProfile says, and also for a question that doesn't prepare it
+    if (this.removingFolder(p.id)) return { why: `${p.name} is being removed.` };
+    if (prepare) { const why = this.prepareProfile(p); if (why) return { why }; }
+    const ready = profileReady(p, this.profileCtx()); if (!ready.ok) return { why: `${p.name}: ${ready.reason}` };
+    const { gw, opts } = claudeLaunchOf(p, this.profileCtx());
+    const h = headlessLaunch(opts, gw ? gw.vars.ANTHROPIC_BASE_URL : undefined);
+    return { exe, env: h.env, settings: headlessSettingsArgs(h.settings), profile: p.id, name: p.name };
   }
 
   /** Why a headless Claude Code cannot run here: nothing to sign in with on the window's backend. */
@@ -4394,18 +4586,26 @@ class PerchView {
   /**
    * Run a program headless once (`claude`, or `codex` for a Codex tab's topic or plugin commands), in `dir`, stopped after
    * `ms`: { ok, out } or { why }, with stderr's tail either way; `why` names the program run. On `profile` (its id, '' for
-   * none), kept while it runs so that Remove can end it (endHeadless).
+   * none), kept while it runs so that Remove can end it (endHeadless). `input`: text written to its stdin, which is
+   * then piped (`claude -p` with no prompt argument reads its prompt there); without it, stdin is not open.
    */
-  runHeadless(exe, args, dir, ms, env = process.env, profile = '') {
+  runHeadless(exe, args, dir, ms, env = process.env, profile = '', { input } = {}) {
     const runs = this.headlessRuns || (this.headlessRuns = new Set()), run = { profile, child: null, ended: null };
     const name = require('path').basename(String(exe || '')).replace(/\.(exe|cmd|bat)$/i, '') || 'claude';
+    const piped = typeof input === 'string';
     run.ended = new Promise((resolve) => {
       let child, out = '', err = '', done = false;
       const end = (r) => { if (done) return; done = true; clearTimeout(timer); runs.delete(run); resolve(Object.assign({ out, stderr: err }, r)); };
       const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
-      try { child = this.spawnClaude(exe, args, { cwd: dir, env: Object.assign({}, env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+      try { child = this.spawnClaude(exe, args, { cwd: dir, env: Object.assign({}, env), stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true }); }
       catch (e) { end({ why: `${name} could not start: ` + e.message }); return; }
       run.child = child; runs.add(run);
+      if (piped && child.stdin) {
+        // a program that ends before it has read it all fails the write (EPIPE): never thrown in the extension host,
+        // and the run ends as its close says
+        child.stdin.on('error', () => {});
+        try { child.stdin.end(input); } catch (_) { /* closed: as above */ }
+      }
       if (child.stdout) child.stdout.on('data', (d) => { out = (out + d).slice(-8000); });   // read always, so the pipe never fills
       if (child.stderr) child.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
       child.on('error', (e) => end({ why: `${name} could not start: ` + e.message }));
@@ -4493,6 +4693,78 @@ class PerchView {
     s.topic = got.topic;
     this.persist(); this.sendTabs();
     said(`now ${shown(got.topic)}, was ${shown(was)}`);
+  }
+
+  /**
+   * perch.itemLinesReady (note 129): whether a TL;DR run could go now, asked by Teams and Email before each claim, and
+   * writing nothing in the profile's folder: the switch, then a run's own checks up to its start, in its order, but
+   * that folder not made ready (backgroundClaude, not preparing), which is the run's to do as it starts; nor the run's
+   * own folder made. Never throws: what is thrown is a why.
+   * @returns {Promise<{ ok: true } | { ok: false, why: string }>}
+   */
+  async itemLinesReady() {
+    try {
+      if (!tldrOn()) return { ok: false, why: 'switched off' };
+      const run = this.backgroundClaude({ prepare: false });
+      return run.why ? { ok: false, why: run.why } : { ok: true };
+    } catch (e) {
+      return { ok: false, why: thrownText(e) };
+    }
+  }
+
+  /**
+   * perch.makeItemLines (note 129): the TL;DR of a conversation in Needs you ({ key, name, unit, kind, me, messages }),
+   * from its newest messages, which Teams and Email hand over oldest first, their secrets hidden. Run as a tab's topic
+   * is named, on Haiku with no tools, no MCP servers, no hooks and no session kept, in a folder of its own (tldrDir),
+   * on the Claude profile last used (backgroundClaude), but its prompt on stdin, where no other user of the machine can
+   * read it; the messages that fit (ItemLines.within) sit between markers made anew for each call. A profile that
+   * won't serve Haiku runs with no --model, its default, for this run and its later ones, and its tabs' topics ask
+   * their own models (topicNoHaiku). Kept: the answer's first two lines, hidden again (tldrLines). One line in the
+   * output says how many lines came from how many messages, or why none: never a message's text or a line's. Never
+   * throws: what is thrown, the request read included, is a none.
+   * @returns {Promise<{ lines: string[], count: number, unit: string, to: string, at: string } | { none: string }>}
+   */
+  async makeItemLines(spec) {
+    let key = '';   // said in the output: a string, '' till read
+    const none = (why, stderr) => {
+      const tail = String(stderr || '').trim().split('\n').slice(-5).join('\n');
+      this.trace(`TL;DR of ${key || '(no key)'}: none: ${why}` + (tail ? '\n' + tail : ''));
+      return { none: why };
+    };
+    try {
+      const { key: k, name, unit, kind, me, messages } = spec || {};   // read in here: what a getter throws is a none
+      if (typeof k === 'string') key = k;
+      if (!tldrOn()) return none('switched off');   // nothing read or run
+      if (!key || !Array.isArray(messages) || (unit !== 'message' && unit !== 'email')) return none('a request it could not read');
+      const read = ItemLines.within(messages);
+      if (!read.count) return none('no messages');
+      const run = this.backgroundClaude();
+      if (run.why) return none(run.why);
+      const dir = tldrDir();   // once a run can go
+      const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept }, randomBytes(6).toString('hex'));
+      // on Haiku, or with no --model: the model a new tab with none chosen runs. The prompt goes on stdin, never as an
+      // argument: any user of the machine can read a process's arguments (ps), and it holds other people's messages
+      const go = (haiku) => this.runHeadless(run.exe, ['-p', ...(haiku ? ['--model', 'haiku'] : []), '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', ...run.settings],
+        dir, Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS, run.env, run.profile, { input: prompt });
+      const noHaiku = this.topicNoHaiku || (this.topicNoHaiku = new Set()), onHaiku = !noHaiku.has(run.profile);
+      let ended = await go(onHaiku);
+      const missing = onHaiku && !ended.ok && tldrOn() ? Topic.modelMissing(ended.out + '\n' + ended.stderr) : '';
+      if (missing) {   // its profile won't serve Haiku: its default model, for this run and its later ones, as topics do
+        if (!noHaiku.has(run.profile)) {
+          noHaiku.add(run.profile);
+          this.trace(`TL;DR of ${key}: no Haiku on its profile: ${missing}; its TL;DRs go on its default model, and its tabs ask their own models, until the window reloads`);
+        }
+        ended = await go(false);
+      }
+      if (!tldrOn()) return none('switched off');   // switched off while it was out: its answer isn't taken
+      if (!ended.ok) return none(ended.why, ended.stderr);
+      const lines = tldrLines(ended.out);
+      if (!lines.length) return none('an empty answer');
+      this.trace(`TL;DR of ${key}: ${lines.length} line${lines.length === 1 ? '' : 's'} from ${read.count} ${unit}${read.count === 1 ? '' : 's'}`);
+      return { lines, count: read.count, unit, to: read.to, at: new Date().toISOString() };
+    } catch (e) {
+      return none(thrownText(e));
+    }
   }
 
   /**
@@ -6290,6 +6562,11 @@ class PerchView {
     const where = attempt('paths', () => { const I = require('./secretHookInstall'); return { I, ...I.paths() }; });
     if (where === null) return;
     const { I, dir, file } = where;
+    // watched once: an older version's window may put its entries back, which settingsChanged() takes out again
+    if (!this.secretWatched) {
+      this.secretWatched = file;
+      attempt('watch', () => require('fs').watchFile(file, { interval: 5000, persistent: false }, () => this.settingsChanged()));
+    }
     const user = (key, dflt) => { try { const v = vscode.workspace.getConfiguration('agents').inspect(key).globalValue; return v === undefined ? dflt : v; } catch (_) { return dflt; } };
     const skip = [];
     const own = (f) => {
@@ -6351,6 +6628,16 @@ class PerchView {
       const bad = invalid.filter((x) => x.setting === setting);
       if (bad.length) s.post({ kind: 'note', level: 'warn', text: `The secret check skips ${bad.length === 1 ? 'an expression' : 'expressions'} in agents.secretCheck.${setting} that ${bad.length === 1 ? 'is' : 'are'} not valid: ${bad.map((x) => JSON.stringify(x.text)).join(', ')}.` });
     }
+  }
+  /**
+   * Claude Code's settings.json changed (the watch in secretFiles): the files are kept again only when an older version's
+   * entries are back or ours are gone. Another window's rewrite that differs by the node path alone needs nothing.
+   */
+  settingsChanged() {
+    let I, file;
+    try { I = require('./secretHookInstall'); file = I.paths().file; } catch (e) { this.trace(`secret check files: watch: ${(e && e.message) || e}`); return; }
+    const { old, current } = I.entriesIn(file);
+    if (old || !current) this.secretFiles();
   }
   secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); this.secretFiles(); }
   /**
@@ -6581,9 +6868,10 @@ class PerchView {
     this.sendEvent(s.id, { kind: 'busy', busy: s.busy });
     this.sendEvent(s.id, { kind: 'status', text: s.lastStatus });
     // what waits for the box goes once a page takes it: a replay before then (a transcript read while a new tab's page
-    // starts) leaves it for the page's own replay
+    // starts) leaves it for the page's own replay. So does the keyboard for a new chat's empty box (makeItemChat): a
+    // fill of nothing gives it, once
     const f = this.surface(s);
-    if (s.prefill && f && f.ready) { this.sendEvent(s.id, { kind: 'fill', text: s.prefill }); s.prefill = ''; }
+    if ((s.prefill || s.focusBox) && f && f.ready) { this.sendEvent(s.id, { kind: 'fill', text: s.prefill }); s.prefill = ''; s.focusBox = false; }
   }
   get(id) { return this.sessions.find((s) => s.id === id); }
   /** The session the user is looking at: the focused editor tab if there is one, otherwise the sidebar's active tab. */
@@ -6625,6 +6913,7 @@ class PerchView {
       case 'secretAllow': this.secretAllow({ hash: msg.hash, rule: msg.rule, length: msg.length }); return;   // "Not a secret" in the page's secret check: its SHA-256, with its rule and length, never the value
       case 'secretFolderOff': if (s) this.secretFolder(false, s).then((ok) => { if (!ok) this.raw(this.secretMessage()); }); return;   // "Off for this repo" in the page's secret check; the page sends the message itself, and is set right if nothing was written
       case 'stop': if (s) s.interrupt(); return;
+      case 'stopTask': if (s) s.stopTask(String(msg.task || '')); return;   // one task in the background, from the list the working line opens
       case 'permission': if (s) s.answerPermission(msg.id, msg.decision, msg.answers); return;
       case 'unqueue': if (s) s.unqueue(String(msg.qid || '')); return;
       case 'setMode': if (s) { s.setMode(msg.value); this.sendTabs(); } return;
@@ -7404,6 +7693,7 @@ class PerchView {
     if (this.gatewayPanel) { try { this.gatewayPanel.dispose(); } catch (_) { /* gone */ } }
     if (this.connectPanel) { try { this.connectPanel.dispose(); } catch (_) { /* gone */ } }
     clearTimeout(this.unlockTimer);
+    if (this.secretWatched) { try { require('fs').unwatchFile(this.secretWatched); } catch (_) { /* not watched */ } this.secretWatched = null; }
     clearInterval(this.linkTimer); for (const t of this.linkSoon) clearTimeout(t);
     for (const s of this.sessions) s.dispose();
     this.workingIcons.dropAll();     // the drawing's copy, while tabs still work: VS Code's restored tabs get a new one
@@ -7481,6 +7771,10 @@ function activate(context) {
     vscode.commands.registerCommand('perch.openPrSession', (spec) => perch.openPrSession(spec)),
     // for the other parts' Open chat (note 111), hidden from the palette as openPrSession is
     vscode.commands.registerCommand('perch.openItemChat', (spec) => perch.openItemChat(spec)),
+    // for Teams' and Email's Needs you (note 129), hidden as openItemChat is: a conversation's TL;DR, made ahead, and
+    // whether one could be made now
+    vscode.commands.registerCommand('perch.makeItemLines', (spec) => perch.makeItemLines(spec)),
+    vscode.commands.registerCommand('perch.itemLinesReady', () => perch.itemLinesReady()),
     // the Repos part's Add to Chat (note 114): paths as chips in the tab used last
     vscode.commands.registerCommand('perch.addToChat', (spec) => perch.addToChat(spec)),
     // the Sessions view's Connections button (Agentic Works' note 110), hidden from the palette: Agentic Works has its own
@@ -7564,6 +7858,7 @@ function activate(context) {
   );
   perch.start();
   perch.secretFiles();
+  perch.moveInstalls();   // not awaited: it never throws, and an install takes minutes
   // the values the other parts' copies hide (note 123): held in this window's memory and served on its socket, to the
   // output check and to aw-secret (its shim in global storage), offered to the parts as secretValues. Standalone Perch
   // has no parts writing copies, so it runs none of it

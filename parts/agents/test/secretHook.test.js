@@ -18,6 +18,7 @@ const PH = (n) => '[secret ' + 'hidden: ' + n + ']';
 const AKIA = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), RAND = j('Zq8vN2kLp4Rt', 'X7wYb1Hc9Ue3', 'Jm5Gd0Fs6Ka8', 'Qx2T');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-'));
+process.env.HOME = dir;   // never this machine's: an older version's windows are asked too (note 131)
 const putCheck = (obj) => fs.writeFileSync(path.join(dir, 'check.json'), typeof obj === 'string' ? obj : JSON.stringify(obj));
 const tr = path.join(dir, 'new.jsonl'), oldTr = path.join(dir, 'old.jsonl');
 fs.writeFileSync(tr, '{"type":"user","version":"2.1.300"}\n{"type":"assistant","version":"2.1.333"}\n');
@@ -293,7 +294,7 @@ console.log('secretHook OK');
   const got = [], tr = path.join(d, 'new.jsonl');   // the ops the window got
   fs.writeFileSync(tr, '{"type":"assistant","version":"2.1.333"}\n');
   const hit = { index: 0, start: 2, end: 2 + S.length, rule: 'AWS access key', handle: 'k7q2xm' };
-  const server = net.createServer((c) => {
+  const answerOps = (c) => {
     let buf = '';
     c.on('error', () => {});
     c.on('data', (x) => {
@@ -301,7 +302,8 @@ console.log('secretHook OK');
       const msg = JSON.parse(buf.slice(0, nl)); buf = ''; got.push(msg.op);
       c.end(JSON.stringify(msg.op === 'any' ? { any: true } : { hits: [hit] }) + '\n');
     });
-  });
+  };
+  const server = net.createServer(answerOps);
   const closing = [];   // what the MCP answers' tests start: closed, or removed, at the end
   try {
     await new Promise((res) => server.listen(path.join(socks, 'window-1.sock'), res));
@@ -325,6 +327,24 @@ console.log('secretHook OK');
     assert.deepStrictEqual(await heldFor(post('x ' + S, { tool_use_id: 'asked1' }), oo), [], 'a call that was asked');
     assert.deepStrictEqual(got, [], 'nothing was sent to a window');
     assert.deepStrictEqual(await heldFor(post('x ' + S), { dir: d, env: { AW_SECRET_SOCKET_DIR: path.join(socks, 'none') } }), [], 'no window');
+    // an older version's window (note 131), in its folder under the home: asked too. A short home, as a socket's path
+    // must be
+    {
+      const keepHome = process.env.HOME, home = require('./shortTmp').shortTmp('secrethook-home-');
+      const oldDir = path.join(home, '.local', 'share', 'perch', 'secret-windows');
+      fs.mkdirSync(oldDir, { recursive: true, mode: 0o700 });
+      const older = net.createServer(answerOps);
+      await new Promise((res) => older.listen(path.join(oldDir, 'window-2.sock'), res));
+      try {
+        process.env.HOME = home;
+        assert.deepStrictEqual(await heldFor(post('x ' + S), { dir: d, env: { AW_SECRET_SOCKET_DIR: path.join(socks, 'none') } }), [hit], "an older version's window");
+        assert.deepStrictEqual(got, ['any', 'look']);
+      } finally {
+        process.env.HOME = keepHome;
+        await new Promise((res) => older.close(res));
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    }
     // as a program, in a home of its own (spawned, not spawnSync: this process is the window and must answer): the
     // windows' answer reaches Claude Code
     const program = (input) => new Promise((res) => {

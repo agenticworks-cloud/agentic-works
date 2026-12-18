@@ -14,6 +14,7 @@ const { newestRollouts } = require('./codexMeter');
 const { fallbackNote } = require('./models');
 const { phaseFromEvents } = require('./phase');
 const { splitAttached, filesTag } = require('./chips');
+const { splitAhead, labelOf } = require('./itemLines');
 
 const MAX_TITLE = 80;
 const HEAD_BYTES = 256 * 1024;   // a rollout opens with its instructions; the first message follows within this
@@ -308,8 +309,10 @@ function claudeEvents(messages, notes, { turns = false } = {}) {
     const blocks = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : [];
     if (m.type === 'user') {
       const raw = blocks.filter((b) => b && b.type === 'text').map((b) => claudeSaid(b.text)).filter(Boolean).join('\n'), images = blocks.filter(isImage).length;
-      const { text: said, tag } = splitIde(raw);
-      if (said || images || tag) { endTurn(); out.push(Object.assign({ kind: 'user', text: said, queued: false }, images ? { images } : {}, tag ? { tag } : {})); }   // tag: a message of files alone
+      const { text: sent, tag } = splitIde(raw);
+      const ahead = splitAhead(sent);   // the TL;DR block sent ahead of his words (note 129): drawn as it was live
+      const said = ahead ? [ahead.before, ahead.after].map((x) => x.trim()).filter(Boolean).join('\n\n') : sent;
+      if (said || images || tag) { endTurn(); if (ahead) out.push({ kind: 'tldr', lines: ahead.tldr.lines, label: labelOf(ahead.tldr) }); out.push(Object.assign({ kind: 'user', text: said, queued: false }, images ? { images } : {}, tag ? { tag } : {})); }   // tag: a message of files alone
       for (const b of blocks) if (b && b.type === 'tool_result') {
         const text = Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : String(b.content || '');
         out.push(Object.assign({ kind: 'tool_result', id: b.tool_use_id, isError: !!b.is_error }, cut(text, MAX_RESULT)));

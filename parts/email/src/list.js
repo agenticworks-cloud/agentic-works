@@ -3,6 +3,7 @@
 // search from the folders model, the badge, and the rows the page draws. The extension says when to show what.
 const { clock, dayClock } = require('./time');
 const { fromHim } = require('./rules');
+const { tipOf, tldrShape } = require('./ahead');
 
 const SHOWN_IN_TOOLTIP = 3;
 
@@ -42,10 +43,12 @@ const NEEDS_YOU = { kind: 'needsYou', key: 'needs' };
 const person = (r) => (r && r.emailAddress && (r.emailAddress.name || r.emailAddress.address)) || '';
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ');
 
-/** A Needs-you record as the page's row: its id is the thread's, and Clear is there. */
-function recordRow(r, now) {
+/** A Needs-you record as the page's row: its id is the thread's, and Clear is there. `tldr`: the tooltip is its TL;DR,
+ *  unless it is of another shape (ahead.js's tldrShape: a window of another version may write another). */
+function recordRow(r, now, { tldr = false } = {}) {
   const from = r.from || {};
   return {
+    tip: tldr && tldrShape(r.tldr) ? tipOf(r.tldr, senderOf(r), r.receivedDateTime) : '',
     id: r.conversationId, name: senderOf(r), time: dayClock(r.receivedDateTime, now), subject: subjectOf(r), preview: oneLine(r.preview),
     face: { key: from.address || '', name: from.name || '' }, clearable: true, draft: false,
   };

@@ -186,6 +186,22 @@ assert.deepStrictEqual(S.claudeEvents(turns, null, { turns: true }), [
   { kind: 'user', text: 'second', queued: false }, { kind: 'turnEnd', at: 'u2', session: 's-1' },
 ], "a turn ends before the next prompt, and at the end; never at a sub-agent's message");
 assert(!S.claudeEvents(turns).some((e) => e.kind === 'turnEnd'), 'only when asked');
+// ---- note 129: the TL;DR block sent ahead of his words is drawn again as the TL;DR it was
+{
+  const IL = require('../src/itemLines');
+  const t = { lines: ['Ben Carter asks about the Acme invoice.', 'Ana Silva has not answered.'], count: 12, unit: 'message', to: '2026-12-17T14:01:00.000Z' };
+  const block = IL.blockOf(t), label = IL.labelOf(t);
+  const shown = { kind: 'tldr', lines: t.lines, label };
+  const ide = '\n\n<ide_context>\nActive file: docs/notes/129.md (markdown)\nCursor: line 7\n</ide_context>';
+  const sent = [CM('user', 'About X.\n\n' + block + '\n\nwhat now?', 'u1'), CM('assistant', [{ type: 'text', text: 'soon' }], 'a1')];
+  assert.deepStrictEqual(S.claudeEvents(sent), [shown, { kind: 'user', text: 'About X.\n\nwhat now?', queued: false }, { kind: 'text', text: 'soon' }], 'the block, then his words without it');
+  assert.deepStrictEqual(S.claudeEvents(sent, null, { turns: true }), [shown, { kind: 'user', text: 'About X.\n\nwhat now?', queued: false }, { kind: 'text', text: 'soon' }, { kind: 'turnEnd', at: 'a1', session: 's-1' }], 'one turnEnd, after the text');
+  assert.deepStrictEqual(S.claudeEvents([CM('assistant', [{ type: 'text', text: 'before' }], 'a0'), CM('user', block + '\n\nnext', 'u2')], null, { turns: true }),
+    [{ kind: 'text', text: 'before' }, { kind: 'turnEnd', at: 'a0', session: 's-1' }, shown, { kind: 'user', text: 'next', queued: false }, { kind: 'turnEnd', at: 'u2', session: 's-1' }], 'the earlier turn ends before the block');
+  assert.deepStrictEqual(S.claudeEvents([CM('user', block + '\n\nwhy?' + ide, 'u3')]), [shown, { kind: 'user', text: 'why?', queued: false, tag: '129.md' }], 'IDE context after his words keeps its tag');
+  assert.deepStrictEqual(S.claudeEvents([CM('user', 'hello\n\nthere', 'u4')]), [{ kind: 'user', text: 'hello\n\nthere', queued: false }], 'no block: as before');
+  assert.deepStrictEqual(S.claudeEvents([CM('user', '<tldr_ahead>x</tldr_ahead>\n\nhi', 'u5')]).map((e) => e.kind), ['user'], 'not in the shape: not drawn');
+}
 assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), msg('user', 'b')].join('\n'), { turns: true }),
   [{ kind: 'user', text: 'a', queued: false }, { kind: 'text', text: 'A' }, { kind: 'turnEnd' }, { kind: 'user', text: 'b', queued: false }, { kind: 'turnEnd' }]);
 { const sdk = { getSessionMessages: async () => [CM('user', 'hi', 'u1'), CM('assistant', [{ type: 'text', text: 'yo' }], 'a1')] }, claudeDir = path.join(home, 'no-claude');

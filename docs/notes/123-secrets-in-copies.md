@@ -482,26 +482,28 @@ its rulings are kept here; one that building changed says so.
   with the short placeholder; nothing is held, and a copy's notice is its first and last lines.
 - **A handle only where `aw-secret` can run:** a copy uses the handle form when the shim exists. On Windows, or with
   the Agents part off, it uses `[secret hidden: <rule>]`.
-- **The handles' key** is `~/.local/share/perch/secret-windows/handles.key` (32 random bytes, 0600, in a 0700 folder),
-  beside the sockets rather than in global storage, so every window and every install the user runs gives a value the
-  same handle. It stays there when the sockets fall back to a temporary folder. A handle is the first 30 bits of the
-  value's HMAC-SHA256 under the key, in base32.
+- **The handles' key** is `~/.local/share/agentic-works/secret-windows/handles.key` (32 random bytes, 0600, in a 0700
+  folder), beside the sockets rather than in global storage, so every window and every install the user runs gives a
+  value the same handle. It stays there when the sockets fall back to a temporary folder. A handle is the first 30 bits
+  of the value's HMAC-SHA256 under the key, in base32.
 - **A unit** is what one person wrote at once: a message's body, its subject, its quoted text; a ticket's summary,
   description, each field and each comment; a page's title, body and each comment; a PR's title, description and each
   comment or review; a commit's message. **A value hidden once is hidden wherever else it appears in the copy**, as a
   whole (no letter or digit right before or after it), so a quoted reply or a later message does not repeat it.
 - **A copy's file name and an Ask chat's first sentence** use the short placeholder.
-- **Which copies a window shows:** each window lists them in `~/.local/share/perch/copies-open/<part>-<pid>.json`; a
-  list whose process is gone is ignored and removed. A tab that closes deletes its copy when no live window's list
-  holds it; a starting window deletes the copies no live window lists. The clearing done once is marked by a file,
-  `.hidden-1`, in each copy folder and each records folder. The lists are kept by `copiesOpen.js`, edited in the Teams
-  part and copied byte for byte into Email, Jira and Repos, pinned by a root test as `secretHide.js` is.
+- **Which copies a window shows:** each window lists them in
+  `~/.local/share/agentic-works/copies-open/<part>-<pid>.json`; a list whose process is gone is ignored and removed. A
+  tab that closes deletes its copy when no live window's list holds it; a starting window deletes the copies no live
+  window lists. The clearing done once is marked by a file, `.hidden-1`, in each copy folder and each records folder.
+  The lists are kept by `copiesOpen.js`, edited in the Teams part and copied byte for byte into Email, Jira and Repos,
+  pinned by a root test as `secretHide.js` is.
 - **Looked for in output:** a held value of 8 or more characters with a letter and a digit, or of 12 or more
   characters, as a whole; at most 100 matches in one output. Shorter or plainer values (`secret1`, `password`) are
   still hidden in the copies, but not looked for: they would withhold every output that holds the word. A match the
   user's exceptions cover is dropped. A tab's note names it under Why? as "Value hidden in a copy".
-- **The sockets** are `~/.local/share/perch/secret-windows/window-<pid>.sock` (a temporary folder when that path would
-  pass 100 characters), one JSON line each way. A window answers `any`, `holds` (a handle), `look` (an output's
+- **The sockets** are
+  `~/.local/share/agentic-works/secret-windows/window-<pid>.sock` (a temporary folder when that path would pass 100
+  characters), one JSON line each way. A window answers `any`, `holds` (a handle), `look` (an output's
   strings: where held values are in them, with their handles, never the values) and `value`. `look` goes only to a
   window that answered `any` with yes; each waits 1.5 s. The `value` request names the agent's shell (its process id
   and start time), and the window reads that shell itself before it asks. The sockets trust the user's own programs,
@@ -709,7 +711,8 @@ Found while building:
   or node prints its own error, and only the `|| exit 1` that the copy's notice asks for ends the command.
 - **An uninstall leaves the handles' key and the lists of open copies** (found while closing the build). It removes
   the secret check, the skill and the six copies of the item in front (`src/uninstall.js`), but not `handles.key` in
-  the sockets' folder, `~/.local/share/perch/secret-windows/`, nor the lists in `~/.local/share/perch/copies-open/`.
+  the sockets' folder, `~/.local/share/agentic-works/secret-windows/`, nor the lists in
+  `~/.local/share/agentic-works/copies-open/`.
 
 Found in the review of the whole branch:
 

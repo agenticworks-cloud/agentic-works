@@ -10,23 +10,22 @@ const { stepDetails, renderDetails, detailsFile, httpsUrl, DETAILS_DIR } = requi
 const { STEP_IDS } = require(path.join(src, 'getStarted'));
 
 // ---- every step id has a details file; the gateway step has both of its own; no file is left over
-assert.deepStrictEqual([...STEP_IDS].sort(), ['agents', 'claude', 'codebase', 'email', 'github', 'jira', 'parts', 'secrets', 'skillPack', 'teams', 'tools']);
+assert.deepStrictEqual([...STEP_IDS].sort(), ['claude', 'codebase', 'email', 'github', 'jira', 'parts', 'secrets', 'skillPack', 'teams', 'tools']);
 const wanted = new Set();
 for (const id of STEP_IDS) {
-  for (const companyGateway of [false, true]) for (const autoTab of [false, true]) {
-    const file = detailsFile(id, { companyGateway, autoTab });
+  for (const companyGateway of [false, true]) {
+    const file = detailsFile(id, { companyGateway });
     wanted.add(file);
     const text = fs.readFileSync(path.join(DETAILS_DIR, `${file}.md`), 'utf8');
     assert.ok(text.trim(), `${file}.md has text`);
-    assert.ok(stepDetails(id, { companyGateway, autoTab, words: { gateway: 'Example Gateway', title: 'Example Works' } }).startsWith('<'), `${id} renders`);
+    assert.ok(stepDetails(id, { companyGateway, words: { gateway: 'Example Gateway', title: 'Example Works' } }).startsWith('<'), `${id} renders`);
   }
 }
 assert.deepStrictEqual([detailsFile('claude', { companyGateway: true }), detailsFile('claude')], ['claude-company-gateway', 'claude-every-way']);
-// the talk step: a tab opening by itself (the company file's gateway.openTabOnTalk), or the two buttons
-assert.deepStrictEqual([detailsFile('agents', { autoTab: true }), detailsFile('agents')], ['agents-auto', 'agents']);
-const auto = stepDetails('agents', { autoTab: true, words: { gateway: 'Example Gateway' } });
-assert.ok(auto.includes('Example Gateway') && auto.includes('Open Claude Tab') && !auto.includes('New Codex Tab</strong> or'), 'the auto text: no choice of tab');
-assert.ok(stepDetails('agents').includes('<strong>New Codex Tab</strong>'), 'without it: the two buttons');
+// the talk step is gone (Sean, 2026-12-18: "during walk through, we let the user say hello, let's get rid of this
+// step"), its two files with it: no details for it, and none says "Hello" is typed in a tab
+assert.strictEqual(stepDetails('agents', { words: { gateway: 'Example Gateway' } }), '', 'no talk step: no details');
+for (const f of fs.readdirSync(DETAILS_DIR)) assert.ok(!fs.readFileSync(path.join(DETAILS_DIR, f), 'utf8').includes('Hello'), f);
 assert.deepStrictEqual(fs.readdirSync(DETAILS_DIR).sort(), [...wanted].map((f) => `${f}.md`).sort(), 'one file per step, and no other');
 // a company's note goes first, rendered by the same rules: escaped, https links only
 {

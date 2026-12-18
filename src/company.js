@@ -66,7 +66,8 @@ function gateway(g, home) {
   if (!isHttp(g.keyPage)) throw new Invalid('gateway.keyPage', 'must be an http or https URL');
   if (g.requiredModel !== undefined && !isString(g.requiredModel)) throw new Invalid('gateway.requiredModel', 'must be a string');
   if (g.terminal !== undefined && typeof g.terminal !== 'boolean') throw new Invalid('gateway.terminal', 'must be true or false');
-  // Get started's Talk step opens a Claude tab on the gateway itself, once the gateway is ready, in place of its buttons
+  // a company installer's first run opens a Claude tab on the gateway by itself, empty, once the gateway is ready (named
+  // for Get started's Talk step, gone since 2026-12-18)
   if (g.openTabOnTalk !== undefined && typeof g.openTabOnTalk !== 'boolean') throw new Invalid('gateway.openTabOnTalk', 'must be true or false');
   // the start of the names the gateway lists for its routers (models that pick a model per request): a menu group of their own
   const routerPrefixes = g.routerPrefixes === undefined ? [] : stringArray(g.routerPrefixes, 'gateway.routerPrefixes');
@@ -374,7 +375,8 @@ function skillPack(s, notes) {
 
 // notes: the company's own text at the top of a step's details (the GitHub step's, say: how its people get access),
 // keyed as steps is (gateway, talk) or by step id; markdown, rendered by the page's details renderer (escaped, https
-// links only). A bad one is dropped with a note; the rest stay.
+// links only). A bad one is dropped with a note; the rest stay. talk's is still read, and shown nowhere: the talk step
+// is gone (2026-12-18), and a company's file that has one still loads.
 const NOTE_KEYS = { github: 'github', email: 'email', gateway: 'claude', talk: 'agents', tools: 'tools', teams: 'teams',
   jira: 'jira', secrets: 'secrets', codebase: 'codebase', parts: 'parts' };
 const NOTE_MAX = 2000;
@@ -428,8 +430,9 @@ function icons(v, home, dir, notes) {
 function validate(data, home, notes = [], dir = home) {
   if (!isObject(data)) throw new Invalid('', 'the file must hold a JSON object');
   if (!isString(data.name) || !data.name) throw new Invalid('name', 'must be a non-empty string');
-  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null };
-  // optional wording for the Get started page: its title, and the names of its email, gateway, tools and talk steps
+  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null };
+  // optional wording for the Get started page: its title, and the names of its email, gateway and tools steps (talk, the
+  // talk step's, is still checked and kept, and unused: the step is gone since 2026-12-18)
   if (data.title !== undefined) {
     if (!isString(data.title) || !data.title) throw new Invalid('title', 'must be a non-empty string');
     company.title = data.title;
@@ -457,7 +460,35 @@ function validate(data, home, notes = [], dir = home) {
     company.mcpServers = data.mcpServers.map((s, i) => server(s, i, seen, home, notes));
   }
   if (data.skills !== undefined) company.skills = skills(data.skills, home, dir, notes);
+  if (data.hooks !== undefined) company.hooks = hooks(data.hooks, home, dir);
   return company;
+}
+
+// hooks: the company's own Claude Code hooks (note 131), each a Node program that every Claude tab runs as a command hook
+// in its launch settings (parts/agents/src/companyHooks.js), whose output goes back to Claude Code as it is: an input
+// rewritten, a call denied, a note. id: lowercase letters, digits and single hyphens; event: one of Claude Code's
+// (HOOK_EVENTS, as the Agent SDK has them); matcher: the tools it is for (Claude Code's matcher), all when absent; source:
+// a .js file, ~ expanded, a relative one from the company file's folder; timeout: seconds, 1 to 600, 10 when absent.
+const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PostToolBatch', 'Notification', 'UserPromptSubmit',
+  'UserPromptExpansion', 'SessionStart', 'SessionEnd', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'PreCompact',
+  'PostCompact', 'PreModelSwitch', 'PostModelSwitch', 'PermissionRequest', 'PermissionDenied', 'Setup', 'TeammateIdle',
+  'TaskCreated', 'TaskCompleted', 'Elicitation', 'ElicitationResult', 'ConfigChange', 'WorktreeCreate', 'WorktreeRemove',
+  'InstructionsLoaded', 'CwdChanged', 'FileChanged', 'DirectoryAdded', 'MessageDisplay'];
+function hooks(v, home, dir) {
+  if (!Array.isArray(v)) throw new Invalid('hooks', 'must be an array');
+  const seen = new Set();
+  return v.map((h, i) => {
+    const at = `hooks[${i}]`;
+    if (!isObject(h)) throw new Invalid(at, 'must be an object');
+    if (!isString(h.id) || !SKILL_ID.test(h.id) || h.id.length > 64) throw new Invalid(`${at}.id`, 'must be lowercase letters, digits and single hyphens, at most 64');
+    if (seen.has(h.id)) throw new Invalid(`${at}.id`, `${h.id} appears twice`);
+    seen.add(h.id);
+    if (!HOOK_EVENTS.includes(h.event)) throw new Invalid(`${at}.event`, `must be one of Claude Code's hook events, such as PreToolUse`);
+    if (h.matcher !== undefined && !isString(h.matcher)) throw new Invalid(`${at}.matcher`, 'must be a string');
+    if (!isString(h.source) || !/\.js$/.test(h.source)) throw new Invalid(`${at}.source`, 'must be the path of a .js file');
+    if (h.timeout !== undefined && !(Number.isInteger(h.timeout) && h.timeout >= 1 && h.timeout <= 600)) throw new Invalid(`${at}.timeout`, 'must be a whole number of seconds, 1 to 600');
+    return { id: h.id, event: h.event, matcher: h.matcher || '', source: path.resolve(dir, expand(h.source, home)), timeout: h.timeout || 10 };
+  });
 }
 
 // skills: the agent skills that come with the company's tools, each a folder holding SKILL.md, copied by src/skills.js
@@ -525,4 +556,4 @@ function companyEmailEnv(company, value) {
   return v && company.email.env ? { [company.email.env]: v } : {};
 }
 
-module.exports = { SKILL_PACK_IDS, companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY, OWN_SKILL_IDS };
+module.exports = { SKILL_PACK_IDS, companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY, OWN_SKILL_IDS, HOOK_EVENTS };

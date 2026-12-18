@@ -6,7 +6,8 @@
   const vscode = acquireVsCodeApi();
   const d = document;
   const HOUR = 48;          // the week view's pixels an hour (calendar.css: .cols is 24 of them)
-  const JOIN_MIN = 30;      // a week block this long or longer has room for Join
+  const SHORT = 20;         // a week block shorter than this (minutes) gets one small line that fits it
+  const HIDE_MS = 200;      // the card waits this long after the mouse leaves, so it can move onto the card
   const MONTH_LINES = 3;    // a month day's lines: all its meetings when they fit, else one less and +N more
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -48,6 +49,7 @@
   const signedOut = el('div', 'signed-out', 'Sign in to Teams to see the calendar.');
   const weekView = el('div', 'week-view'), monthView = el('div', 'month-view');
   d.body.append(bar, signedOut, weekView, monthView);
+  const card = el('div', 'card'); card.hidden = true; card.setAttribute('role', 'dialog'); d.body.append(card);
 
   /** Shows a view and range, keeps it, and asks the host for its meetings. */
   function go(view, start) {
@@ -88,12 +90,52 @@
     return items;
   }
 
-  function block(m, top, bottom) {
-    const b = el('div', 'block' + (m.response === 'tentative' ? ' tentative' : ''));
-    b.dataset.meeting = m.id; b.title = details(m);
-    b.append(el('span', 'time', clock(m.start)), el('span', 'title', m.title));
-    if (m.joinable && bottom - top >= JOIN_MIN) b.append(el('button', 'join', 'Join'));
+  /** A meeting's block, all-day event or month line: its card on hover or focus, Enter opens it. */
+  function item(e, m) {
+    e.dataset.meeting = m.id; e.tabIndex = 0; e.setAttribute('aria-label', details(m));
+    return e;
+  }
+
+  // its title only: the hours down the left say when, and the card says it again
+  function block(m, short) {
+    const b = item(el('div', 'block' + (m.response === 'tentative' ? ' tentative' : '') + (short ? ' short' : '')), m);
+    b.append(el('span', 'title', m.title));
     return b;
+  }
+
+  // ---- the card: a meeting's details, Join while it hasn't ended, and Open chat (Open in Outlook when not online).
+  // It goes right after the item it's for, so Tab reaches its buttons next, and is drawn fixed over the grid.
+  let cardId = null, hideTimer = 0;
+  const meetingById = (id) => state.meetings.find((m) => m.id === id);
+  function showCard(target) {
+    const m = meetingById(target.dataset.meeting);
+    if (!m) return hideCard();
+    clearTimeout(hideTimer); hideTimer = 0;
+    cardId = m.id;
+    const lines = details(m).split('\n').map((text, i) => el('div', 'card-line' + (i === 0 ? ' head' : ''), text));
+    const actions = el('div', 'actions');
+    if (m.joinable && m.end > Date.now()) actions.append(el('button', 'join', 'Join'));
+    actions.append(el('button', 'open', m.online ? 'Open chat' : 'Open in Outlook'));
+    card.setAttribute('aria-label', m.title);
+    card.replaceChildren(...lines, actions);
+    target.after(card); card.hidden = false;
+    // below the item, or above it when there's no room; inside the window
+    const r = target.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
+    const left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4));
+    const top = r.bottom + 2 + h > window.innerHeight ? Math.max(4, r.top - h - 2) : r.bottom + 2;
+    Object.assign(card.style, { left: `${left}px`, top: `${top}px` });
+  }
+  function hideCard() {
+    clearTimeout(hideTimer); hideTimer = 0;
+    cardId = null; card.hidden = true; d.body.append(card);   // parked, hidden, at the page's end
+  }
+  const hideSoon = () => { if (cardId && !hideTimer) hideTimer = setTimeout(hideCard, HIDE_MS); };
+  /** After a redraw: the card back on its meeting, with Join gone once it has ended; gone with its meeting. */
+  function keepCard() {
+    if (!cardId) return;
+    const view = saved.view === 'week' ? weekView : monthView;
+    const target = [...view.querySelectorAll('[data-meeting]')].find((e) => e.dataset.meeting === cardId);
+    if (target) showCard(target); else hideCard();
   }
 
   function renderWeek() {
@@ -114,18 +156,17 @@
       const cell = el('div', 'allday-cell' + mark); strip.append(cell);
       for (const m of list.filter((x) => x.allDay)) {
         anyAllDay = true;
-        const e = el('div', 'event allday' + (m.response === 'tentative' ? ' tentative' : ''), m.title);
-        e.dataset.meeting = m.id; e.title = details(m); cell.append(e);
+        cell.append(item(el('div', 'event allday' + (m.response === 'tentative' ? ' tentative' : ''), m.title), m));
       }
       const col = el('div', 'col' + mark); col.dataset.day = iso(day);
       const from = day.getTime();
       // minutes into the day, a meeting from the day before starting at 0; a short one drawn a quarter hour tall
       const items = list.filter((x) => !x.allDay).map((m) => {
         const top = Math.max(0, (m.start - from) / 60000), bottom = Math.min(1440, (m.end - from) / 60000);
-        return { m, top, bottom: Math.max(bottom, top + 15), real: bottom };
+        return { m, top, bottom: Math.max(bottom, top + 15) };
       });
       for (const x of sideBySide(items)) {
-        const b = block(x.m, x.top, x.real);
+        const b = block(x.m, x.bottom - x.top < SHORT);
         Object.assign(b.style, { top: `${(x.top / 60) * HOUR}px`, height: `${((x.bottom - x.top) / 60) * HOUR}px`, left: `${(x.col / x.cols) * 100}%`, width: `${100 / x.cols}%` });
         col.append(b);
       }
@@ -161,9 +202,7 @@
         const list = onDay(state.meetings, day);
         const fits = list.length <= MONTH_LINES ? list.length : MONTH_LINES - 1;
         for (const m of list.slice(0, fits)) {
-          const line = el('div', 'mline' + (m.response === 'tentative' ? ' tentative' : ''), m.allDay ? m.title : `${clock(m.start)} ${m.title}`);
-          line.dataset.meeting = m.id; line.title = details(m);
-          cell.append(line);
+          cell.append(item(el('div', 'mline' + (m.response === 'tentative' ? ' tentative' : ''), m.allDay ? m.title : `${clock(m.start)} ${m.title}`), m));
         }
         if (list.length > fits) cell.append(el('div', 'more', `+${list.length - fits} more`));
         week.append(cell);
@@ -180,6 +219,7 @@
     weekBtn.setAttribute('aria-pressed', String(saved.view === 'week')); monthBtn.setAttribute('aria-pressed', String(saved.view === 'month'));
     error.textContent = state.error || '';
     if (saved.view === 'week') renderWeek(); else renderMonth();
+    if (inView) keepCard(); else hideCard();
   }
 
   d.addEventListener('click', (e) => {
@@ -191,11 +231,43 @@
     if (t === refresh) return vscode.postMessage({ type: 'refresh' });
     if (t === weekBtn) return toView('week');
     if (t === monthBtn) return toView('month');
+    if (t.closest('.card')) {   // its buttons post; the rest of it opens nothing
+      const b = t.closest('button'), id = cardId;
+      if (!b || !id) return;
+      hideCard();
+      return vscode.postMessage({ type: b.classList.contains('join') ? 'joinMeeting' : 'openMeeting', id });
+    }
     const hit = t.closest('[data-meeting]');
-    if (hit && t.closest('button.join')) return vscode.postMessage({ type: 'joinMeeting', id: hit.dataset.meeting });
     if (hit) return vscode.postMessage({ type: 'openMeeting', id: hit.dataset.meeting });
     const day = t.closest('.mday');
     if (day) return go('week', day.dataset.day);
+  });
+  d.addEventListener('mouseover', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.card')) { clearTimeout(hideTimer); hideTimer = 0; return; }
+    const hit = t.closest('[data-meeting]');
+    if (hit && (hit.dataset.meeting !== cardId || card.previousElementSibling !== hit)) return showCard(hit);
+    if (hit) { clearTimeout(hideTimer); hideTimer = 0; return; }
+    if (!card.contains(d.activeElement)) hideSoon();
+  });
+  d.addEventListener('focusin', (e) => {
+    const hit = e.target && e.target.closest && !e.target.closest('.card') && e.target.closest('[data-meeting]');
+    if (hit && hit.dataset.meeting !== cardId) showCard(hit);
+  });
+  d.addEventListener('focusout', (e) => {
+    const to = e.relatedTarget;
+    if (!to || !to.closest || !(to.closest('.card') || to.closest('[data-meeting]'))) hideSoon();
+  });
+  d.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && cardId) {
+      const back = card.contains(d.activeElement) && card.previousElementSibling;
+      if (back) back.focus();   // first: the meeting's focusin finds its card still open, and leaves it to close
+      hideCard();
+      return;
+    }
+    const t = e.target;
+    if (e.key === 'Enter' && t && t.dataset && t.dataset.meeting) vscode.postMessage({ type: 'openMeeting', id: t.dataset.meeting });
   });
 
   window.addEventListener('message', (e) => {

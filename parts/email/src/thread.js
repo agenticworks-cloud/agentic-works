@@ -126,6 +126,7 @@ class Threads {
    * @param o.fetchWeb      the fetch of a web picture, for tests; optional, the global fetch
    * @param o.htmlTree(html) an email's tree, for tests; optional, made in the worker (htmlTreeWorker.js)
    * @param o.readClock()   the clock a read's time is told by, in ms, for tests; optional, performance.now
+   * @param o.tldrOf(conversationId) the thread's TL;DR made ahead (note 129), or null: Ask sends it; optional
    * @param o.log(line)
    */
   constructor(o) {
@@ -261,11 +262,13 @@ class Threads {
     return this.copies.pathFor(tab.id);
   }
 
-  /** Copies were switched on again: every thread read is written anew, and the one in front is current again. */
-  recopy() {
+  /** Every thread read is written anew. Copies were switched on again: the one in front is current again. With
+   *  `front: false` (a TL;DR came, changed or went, note 129), no thread was brought to the front: current.email is
+   *  written again only while it shows that thread, with its time line, as at any write. */
+  recopy({ front = true } = {}) {
     for (const tab of this.tabs.values()) {
       if (!tab.thread) continue;
-      if (tab === this.frontTab && tab.panel.active) tab.toFront = true;
+      if (front && tab === this.frontTab && tab.panel.active) tab.toFront = true;
       this._copy(tab);
     }
   }
@@ -836,10 +839,13 @@ class Threads {
     if (tab.chatTimer.unref) tab.chatTimer.unref();
   }
 
+  /** The thread's TL;DR (note 129) for Ask, asked at the click: none when it has none, or the TL;DRs are off. */
+  _tldrFor(tab) { return this.tldrOf ? this.tldrOf(tab.id) : null; }
+
   /** The footer's Ask: opens the thread's chat, and says under the footer where it is when it is not here. */
   async _openChat(tab) {
     if (!tab.thread) return;
-    const note = await ask.open(vscode, ask.threadSpec(tab.thread, { mine: tab.mine, hide: this.hide }));
+    const note = await ask.open(vscode, ask.threadSpec(tab.thread, { mine: tab.mine, hide: this.hide, tldr: this._tldrFor(tab) }));
     if (note && !tab.closed) this._post(tab, { type: 'chatNote', text: note });
   }
 
@@ -851,7 +857,7 @@ class Threads {
     const message = tab.thread.messages.find((x) => x.id === m.id);
     if (!message) return;
     const fill = ask.messageLine(message, { mine: fromHim(message, tab.mine), now: this.now() });
-    const spec = Object.assign(ask.threadSpec(tab.thread, { mine: tab.mine, hide: this.hide }), { fill });
+    const spec = Object.assign(ask.threadSpec(tab.thread, { mine: tab.mine, hide: this.hide, tldr: this._tldrFor(tab) }), { fill });
     const r = await ask.ask(vscode, spec);
     if (r.filled) return;
     await vscode.env.clipboard.writeText(fill);

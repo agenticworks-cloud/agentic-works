@@ -147,7 +147,8 @@ As it was before the build:
   the build's final review: this said a plugin installed in one profile is not in another.)*
 - **The walkthrough** "Get started with Agentic Works" (root `package.json`, `walkthroughs`) had nine steps, from
   Sign in to GitHub to Choose your parts; with this step it has ten. The **Get started page** (`src/getStarted.js`),
-  the first-start onboarding, mirrors it and carries the step too, after "Talk to Claude or Codex", with **Choose a
+  the first-start onboarding, mirrors it and carries the step too, after "Talk to Claude or Codex" (after Connect
+  Claude since 2026-12-18, when that step went: note 101, *No talk step*), with **Choose a
   skill pack** and **Not Now** (which leaves Trivialpowers the default and ticks the step, on the page and in the
   walkthrough, whose step is done by `perch.skillPackChosen`). *(My call.)* The Agents part sets
   `perch.skillPackChosen` on any pick of the default pack, in the step's list or on a chat's card, and as a window
@@ -252,7 +253,8 @@ As it was before the build:
  [ Choose a skill pack ]
 ```
 
-- **A step after "Talk to Claude or Codex"**, titled "Agentic Development Skill Pack" *(Sean: the same title)*.
+- **A step after "Talk to Claude or Codex"** (after Connect Claude since that step went, 2026-12-18), titled "Agentic
+  Development Skill Pack" *(Sean: the same title)*.
 - **Its button opens a list** of the five choices, each with a line on what it does, and "not installed — Install" on a
   missing one. Picking one sets the user's default for new chats, and the step is done. *(My call: a list rather
   than links in the step's text, which is fixed and cannot say what is installed.)*

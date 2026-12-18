@@ -4,6 +4,7 @@
 // it with TL;DR in its box and the sentence naming the thread kept for its first message; this file only words the
 // thread. A message's Ask sends the same, with a line naming the message for the chat's box (messageLine).
 const { dayClock } = require('./time');
+const { fromHim } = require('./rules');
 const COMMAND = 'perch.openItemChat';
 
 /** A tab name of at most `max` characters: cut at a word and ended with an ellipsis; a short text is unchanged. */
@@ -35,19 +36,21 @@ function people(messages, mine) {
 /**
  * The spec for a thread's chat.
  * @param thread  { conversationId, subject, messages }, as the tab has read it (messages oldest first)
- * @param o       { mine: a Set of his own addresses, lowercase; hide: the subject's hiding, the short form (default none) }
+ * @param o       { mine: a Set of his own addresses, lowercase; hide: the subject's hiding, the short form (default
+ *                none); tldr: the thread's TL;DR made ahead (note 129), which Ask draws at the end of the chat; none,
+ *                no key }
  */
-function threadSpec(thread, { mine = new Set(), hide = (t) => t } = {}) {
+function threadSpec(thread, { mine = new Set(), hide = (t) => t, tldr = null } = {}) {
   const subject = hide(String(thread.subject == null ? '' : thread.subject));
   const messages = thread.messages || [];
   const newest = messages[messages.length - 1];
-  return {
+  return Object.assign({
     key: `email:${thread.conversationId}`,   // as Microsoft gives the id: case-sensitive, so not lower-cased
     name: shortName(subject),
     tooltip: [subject, people(messages, mine).join(', ')].filter(Boolean).join('\n'),
     about: `This chat is about the email thread ${subject} (conversation id ${thread.conversationId}`
       + (newest ? `, newest message id ${newest.id}` : '') + ').',
-  };
+  }, tldr ? { tldr } : null);
 }
 
 /**
@@ -99,4 +102,18 @@ async function ask(vscode, spec) {
   return r.filled === true ? { filled: true, note: null } : { filled: false, note: noteOf(r) };
 }
 
-module.exports = { shortName, threadSpec, messageLine, canOpen, open, ask, COMMAND };
+/**
+ * What a TL;DR's run reads of a thread: the emails after his newest, not his own, nor in junk or deleted.
+ * @param messages  oldest first, as threadOf gives them; mine: a Set of his addresses, lowercase; hide: the text's hiding
+ */
+function tldrMessages(messages, mine, hide) {
+  const list = messages || [];
+  let last = -1;
+  list.forEach((m, i) => { if (fromHim(m, mine)) last = i; });
+  return list.slice(last + 1).filter((m) => m.folder !== 'junk' && m.folder !== 'deleted').map((m) => ({
+    from: nameOf(m.from), time: m.receivedDateTime,
+    text: hide(String((m.uniqueBody && m.uniqueBody.content) || '')).trim() || '(no text)',
+  }));
+}
+
+module.exports = { tldrMessages, shortName, threadSpec, messageLine, canOpen, open, ask, COMMAND };

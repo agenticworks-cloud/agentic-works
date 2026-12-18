@@ -115,6 +115,87 @@ test('enabled parts start, disabled do not', async () => {
   await extension.deactivate();
 });
 
+// The carry-over (src/carryOver.js, note 131) runs once, synchronously, before the parts' activate; one that throws is
+// logged and the parts start anyway.
+test("the carry-over runs before any part's activate", async () => {
+  const { extension, base } = setup();
+  const calls = [];
+  await activate(extension, base, { ghLogins: async () => [], carryOver: (opts) => { calls.push({ ...opts, activated: activated().length }); } });
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].activated, 0, 'before any part');
+  assert.strictEqual(calls[0].home, os.homedir());
+  assert.strictEqual(typeof calls[0].log, 'function');
+  assert.strictEqual(activated().length, 4);
+  await extension.deactivate();
+  const failing = setup();
+  await activate(failing.extension, failing.base, { ghLogins: async () => [], carryOver: () => { throw new Error('disk full'); } });
+  assert.strictEqual(activated().length, 4, 'the parts start anyway');
+  assert.ok(failing.ui.out.some((l) => l.includes('The carry-over failed: disk full')));
+  await failing.extension.deactivate();
+});
+
+// The clean-up (src/cleanUp.js, note 131) runs once the parts have started, not awaited; one that throws is logged.
+test('the clean-up runs once the parts have started', async () => {
+  const { extension, base } = setup();
+  const calls = [];
+  const r = await activate(extension, base, { ghLogins: async () => [], cleanUp: (opts) => { calls.push({ ...opts, activated: activated().length }); return { kept: [], deleted: [] }; } });
+  assert.deepStrictEqual(await r.cleanedUp, { kept: [], deleted: [] });
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].activated, 4, 'after every part');
+  assert.strictEqual(calls[0].home, os.homedir());
+  assert.strictEqual(calls[0].env, process.env, "this process' environment, for CLAUDE_CONFIG_DIR");
+  assert.strictEqual(typeof calls[0].log, 'function');
+  await extension.deactivate();
+  const failing = setup();
+  const f = await activate(failing.extension, failing.base, { ghLogins: async () => [], cleanUp: () => { throw new Error('disk full'); } });
+  await f.cleanedUp;
+  assert.ok(failing.ui.out.includes('The clean-up failed: disk full'), failing.ui.out.join('\n'));
+  await failing.extension.deactivate();
+});
+
+// Under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, set by the test stubs and `make test`, none runs but a test's own. Without
+// it, the real one is the default: the extension is only made here, never started.
+test('the clean-up guard reads AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: without it, the real clean-up; under it, none', () => {
+  const { extension, base } = setup();
+  const output = { appendLine: () => {} };
+  const real = require('../src/cleanUp').cleanUp;
+  try {
+    delete process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH;
+    assert.strictEqual(new extension.AgenticWorks(base, [], output).cleanUp, real);
+  } finally {
+    process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';
+  }
+  const fenced = new extension.AgenticWorks(base, [], output, { ghLogins: async () => [] }).cleanUp;
+  assert.notStrictEqual(fenced, real);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-loader-clean-'));
+  temps.push(home);
+  fs.mkdirSync(path.join(home, '.chirp'));
+  assert.strictEqual(fenced({ home, env: { HOME: home, USERPROFILE: home }, log: () => {} }), null);
+  assert.ok(fs.existsSync(path.join(home, '.chirp')), 'nothing is deleted');
+});
+
+// The carry-over likewise: under the guard, none runs but a test's own, so no test copies a home's old folders.
+test('the carry-over guard reads AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: without it, the real carry-over; under it, none', () => {
+  const { extension, base } = setup();
+  const output = { appendLine: () => {} };
+  const real = require('../src/carryOver').carryOver;
+  try {
+    delete process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH;
+    assert.strictEqual(new extension.AgenticWorks(base, [], output).carryOver, real);
+  } finally {
+    process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';
+  }
+  const fenced = new extension.AgenticWorks(base, [], output, { ghLogins: async () => [] }).carryOver;
+  assert.notStrictEqual(fenced, real);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-loader-carry-'));
+  temps.push(home);
+  const { oldPlaces, newPlaces } = require('../src/places');
+  fs.mkdirSync(oldPlaces(home).jay, { recursive: true });
+  fs.writeFileSync(path.join(oldPlaces(home).jay, 'seen.json'), '{}');
+  assert.strictEqual(fenced({ home, log: () => {} }), null);
+  assert.ok(!fs.existsSync(newPlaces(home).jiraSeen), 'nothing is copied');
+});
+
 // VS Code gives what activate returns to any extension that asks (vscode.extensions.getExtension(…).exports), and
 // Agentic Works' object holds its context, with the secret storage where Teams keeps a sign-in code's tokens
 // (docs/notes/101, 2026-12-06). So activate returns nothing, and Agentic Works still starts and stops its parts.
@@ -729,7 +810,7 @@ test('a later start with every step done or Not Now opens nothing', async () => 
   await activateFirst(env);
   await env.extension.deactivate();
   env.base.subscriptions.splice(0).forEach((d) => d.dispose());
-  const all = ['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const all = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
   env.store.set('agenticWorks.getStarted.done', Object.fromEntries(all.map((id) => [id, true])));
   env.order = [];
   env.ui.commands['workbench.view.extension.perch'] = () => { env.order.push('perch'); };
@@ -751,7 +832,7 @@ test('a request file opens Get started once, even with every step done', async (
     await activateFirst(env);
     await env.extension.deactivate();
     env.base.subscriptions.splice(0).forEach((d) => d.dispose());
-    const all = ['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+    const all = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
     env.store.set('agenticWorks.getStarted.done', Object.fromEntries(all.map((id) => [id, true])));
     fs.writeFileSync(file, '');
     env.order = [];
@@ -813,7 +894,7 @@ test('a later start with one step left opens Get started and the Perch view', as
   await activateFirst(env);
   await env.extension.deactivate();
   env.base.subscriptions.splice(0).forEach((d) => d.dispose());
-  const all = ['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'codebase'];
+  const all = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'codebase'];
   env.store.set('agenticWorks.getStarted.done', Object.fromEntries(all.map((id) => [id, true])));   // parts left
   env.order = [];
   env.ui.commands['workbench.view.extension.perch'] = () => { env.order.push('perch'); };
@@ -827,7 +908,7 @@ test('a later start with one step left opens Get started and the Perch view', as
 // mark (a refused key erases Connect Claude's): a connection lost later is the Connections page's to show (Sean,
 // 2026-12-13: "after installation is done with first walk though, the walkthrough page should not show up ever,
 // right? if a connection is broken, it should be connections page")
-const STEPS = ['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+const STEPS = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
 const doneBut = (...left) => Object.fromEntries(STEPS.filter((id) => !left.includes(id)).map((id) => [id, true]));
 function finishedFileForTest() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
@@ -923,7 +1004,7 @@ test('a part that failed to start hides its steps, not done: the walkthrough isn
   try {
     const env = firstStartSetup({});
     await activateFirst(env);
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents', 'skillPack', 'secrets', 'codebase'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'skillPack', 'secrets', 'codebase'));
     fake.parts.agents = { activate: () => { throw new Error('boom'); } };
     await startAgain(env);
     assert.deepStrictEqual(env.order, [], 'its steps hidden, none left to show');
@@ -970,15 +1051,15 @@ test('an installer\'s request still opens Get started where the walkthrough is f
   }
 });
 
-// A record kept before this build, at its first start on it: every step done but Connect Claude and Talk, the two marks
-// a refused gateway key erased (Talk's until 1.1.40), is a walkthrough finished (Sean's VS Code of its own, 2026-12-13:
-// Get started at every reload, Talk's mark gone)
-test('an earlier build\'s record, every step done but Connect Claude and Talk: finished at its first start on this build', async () => {
+// A record kept before this build, at its first start on it: every step done but Connect Claude, the mark a refused
+// gateway key erases, is a walkthrough finished (Sean's VS Code of its own, 2026-12-13: Get started at every reload,
+// Talk's mark gone; the talk step itself is gone since 2026-12-18, so a record without its mark is every record)
+test('an earlier build\'s record, every step done but Connect Claude: finished at its first start on this build', async () => {
   const file = finishedFileForTest();
   try {
     const env = firstStartSetup({});
     env.store.set('agenticWorks.firstStart.done', true);
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude'));
     await activateFirst(env);
     assert.deepStrictEqual(env.order, []);
     assert.strictEqual(fs.existsSync(file), true);
@@ -998,7 +1079,7 @@ test('an earlier build\'s record that counts but can\'t be recorded yet (a compa
     fs.writeFileSync(company, JSON.stringify({ name: '' }));   // there, and not valid: the company's steps unknown
     process.env.AGENTIC_WORKS_COMPANY_FILE = company;
     env.store.set('agenticWorks.firstStart.done', true);
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude'));
     await activateFirst(env);
     assert.strictEqual(fs.existsSync(file), false, 'the company\'s steps unknown: not recorded');
     fs.writeFileSync(company, JSON.stringify({ ...COMPANY, mcpServers: [] }));
@@ -1017,7 +1098,7 @@ test('an earlier build\'s record that counts but can\'t be recorded yet (a compa
   try {
     const env = firstStartSetup({});
     env.store.set('agenticWorks.firstStart.done', true);
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude'));
     await activateFirst(env);
     assert.deepStrictEqual(env.order, ['page', 'perch'], 'not recorded: the steps left open the page');
     fs.rmSync(folder);
@@ -1074,7 +1155,7 @@ test('a part on only in this workspace isn\'t the user\'s: its step left, the wa
     file = finishedFileForTest();
     env = firstStartSetup({});
     env.store.set('agenticWorks.firstStart.done', true);
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents', 'teams'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'teams'));
     teamsHere(env, false, true);
     await activateFirst(env);
     assert.strictEqual(fs.existsSync(file), true, 'the look isn\'t spent on a part only this workspace has');
@@ -1122,16 +1203,16 @@ test('an earlier build\'s record is looked at once; another step left, or a reco
   try {
     let env = firstStartSetup({});
     env.store.set('agenticWorks.firstStart.done', true);
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents', 'parts'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'parts'));
     await activateFirst(env);
     assert.deepStrictEqual(env.order, ['page', 'perch'], 'Choose your parts left as well: the page, as before');
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude'));
     await startAgain(env);
     assert.deepStrictEqual(env.order, ['page', 'perch'], 'once, at its first start on this build');
     await env.extension.deactivate();
     env = firstStartSetup({});
     await activateFirst(env);
-    env.store.set('agenticWorks.getStarted.done', doneBut('claude', 'agents'));
+    env.store.set('agenticWorks.getStarted.done', doneBut('claude'));
     await startAgain(env);
     assert.deepStrictEqual(env.order, ['page', 'perch'], 'a record this build started is finished only by finishing');
     assert.strictEqual(fs.existsSync(file), false);
@@ -1333,7 +1414,7 @@ test('Agentic Works: Turn On Codebase Search turns it on through Perch\'s toggle
   ui.commands['perch.newCodex'] = () => made.push('codex');
   await ui.vscode.commands.executeCommand('agenticWorks.newClaudeTab');
   await ui.vscode.commands.executeCommand('agenticWorks.newCodexTab');
-  assert.deepStrictEqual(made, ['claude', 'codex'], 'the step opens either agent');
+  assert.deepStrictEqual(made, ['claude', 'codex'], 'either agent\'s tab, beside the page');
   await extension.deactivate();
 });
 
@@ -1439,7 +1520,7 @@ async function toolsSetup(company = EXAMPLE, config = {}, saved = {}, gh = fakeS
   const env = company ? withCompanyFile(company) : setup();
   Object.assign(env.ui.config, config);
   // first start already recorded and every step done: the Get started page would open a panel of its own
-  const allDone = Object.fromEntries(['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
+  const allDone = Object.fromEntries(['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
   const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': allDone, ...saved };
   env.base.globalState = { get: (k) => state[k], update: async () => {} };
   const fakes = fakeTools();
@@ -1733,7 +1814,7 @@ test("a shared Teams row's Copy code & open runs the company's code helper", asy
   const startCodeCommand = (argv, { env }) => { started.push({ argv, code: env.AGENTIC_WORKS_DEVICE_CODE }); return { done: new Promise(() => {}), stop: () => stops.push(argv) }; };
   const env = withCompanyFile(ACME);
   Object.assign(env.ui.config, ACME_CONFIG);
-  const allDone = Object.fromEntries(['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
+  const allDone = Object.fromEntries(['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
   const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': allDone };
   env.base.globalState = { get: (k) => state[k], update: async () => {} };
   const fakes = fakeTools();

@@ -1,6 +1,6 @@
 'use strict';
 // Installing the tool-output secret check's program and its Claude Code entries (note 112). Every path is under a
-// fresh temp folder: the real ~/.claude/settings.json and ~/.local/share/perch are never touched.
+// fresh temp folder: the real ~/.claude/settings.json and ~/.local/share/agentic-works are never touched.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -14,17 +14,17 @@ const { shortTmp } = require('./shortTmp');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-install-'));
 const file = path.join(tmp, 'claude', 'settings.json');
 fs.mkdirSync(path.dirname(file));
-const dir = path.join(tmp, 'perch', 'secret-check');   // own hooks are found by /perch/secret-check/secretHook.js
+const dir = path.join(tmp, 'agentic-works', 'secret-check');   // own hooks are found by /agentic-works/secret-check/secretHook.js
 const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 // paths: where the program and the settings live, from HOME and CLAUDE_CONFIG_DIR
-assert.deepStrictEqual(paths({ HOME: '/h' }), { dir: '/h/.local/share/perch/secret-check', file: '/h/.claude/settings.json' });
-assert.deepStrictEqual(paths({ HOME: '/h', CLAUDE_CONFIG_DIR: '/c' }), { dir: '/h/.local/share/perch/secret-check', file: '/c/settings.json' });
+assert.deepStrictEqual(paths({ HOME: '/h' }), { dir: '/h/.local/share/agentic-works/secret-check', file: '/h/.claude/settings.json' });
+assert.deepStrictEqual(paths({ HOME: '/h', CLAUDE_CONFIG_DIR: '/c' }), { dir: '/h/.local/share/agentic-works/secret-check', file: '/c/settings.json' });
 assert.ok(paths({}).dir.startsWith(os.homedir()), 'home is os.homedir() without HOME');
 
 // the entry command: a missing node or program lets everything through
-assert.strictEqual(entryCommand('/opt/vs code/node', '/h/.local/share/perch/secret-check'),
-  "[ -x '/opt/vs code/node' ] && [ -f '/h/.local/share/perch/secret-check/secretHook.js' ] || exit 0; exec env ELECTRON_RUN_AS_NODE=1 '/opt/vs code/node' '/h/.local/share/perch/secret-check/secretHook.js'");
+assert.strictEqual(entryCommand('/opt/vs code/node', '/h/.local/share/agentic-works/secret-check'),
+  "[ -x '/opt/vs code/node' ] && [ -f '/h/.local/share/agentic-works/secret-check/secretHook.js' ] || exit 0; exec env ELECTRON_RUN_AS_NODE=1 '/opt/vs code/node' '/h/.local/share/agentic-works/secret-check/secretHook.js'");
 const hook = (node) => ({ type: 'command', command: entryCommand(node, dir), timeout: 10 });
 const ASKS = '^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$';   // the tools that may ask (Sends: the MCP tools too)
 assert.deepStrictEqual(entries('/n1', dir), {
@@ -251,12 +251,87 @@ for (const broken of ['missing', 'from another build']) {
 // script it names runs uninstall() for the HOME it is given
 assert.strictEqual(require('../package.json').scripts['vscode:uninstall'], 'node ./src/secretHookInstall.js --uninstall');
 {
-  const home = path.join(tmp, 'home'), settingsFile = path.join(home, '.claude', 'settings.json'), progDir = path.join(home, '.local', 'share', 'perch', 'secret-check');
+  const home = path.join(tmp, 'home'), settingsFile = path.join(home, '.claude', 'settings.json'), progDir = path.join(home, '.local', 'share', 'agentic-works', 'secret-check');
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true }); fs.mkdirSync(progDir, { recursive: true });
   fs.writeFileSync(settingsFile, JSON.stringify({ model: 'opus' })); installEntries({ file: settingsFile, node: '/n1', dir: progDir });
   const uenv = { ...env, HOME: home }; delete uenv.CLAUDE_CONFIG_DIR;
   const u = child_process.spawnSync(process.execPath, [path.join(srcDir, 'secretHookInstall.js'), '--uninstall'], { env: uenv, cwd: path.join(__dirname, '..'), encoding: 'utf8' });
   assert.deepStrictEqual([u.status, JSON.parse(fs.readFileSync(settingsFile, 'utf8')), fs.existsSync(progDir)], [0, { model: 'opus' }, false], 'uninstalled');
+}
+
+// an older version's entries (its program in .../perch/secret-check/) are taken out by the install, with the user's own kept
+{
+  const { entriesIn, removeOldEntries } = require('../src/secretHookInstall');
+  const oldDir = path.join(tmp, 'home-old', '.local', 'share', 'perch', 'secret-check');
+  const oldHook = () => ({ type: 'command', command: entryCommand('/n0', oldDir), timeout: 10 });
+  const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] };
+  const oldSettings = () => ({ model: 'opus', hooks: { PreToolUse: [mine, { matcher: '*', hooks: [oldHook()] }], PostToolUse: [{ matcher: '*', hooks: [oldHook()] }] } });
+  const names = (j) => Object.values(j.hooks).flat().flatMap((g) => g.hooks).map((h) => h.command);
+  const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+  const settings = path.join(tmp, 'older', 'settings.json');
+  fs.mkdirSync(path.dirname(settings));
+  fs.writeFileSync(settings, JSON.stringify(oldSettings()));
+  assert.deepStrictEqual(entriesIn(settings), { old: true, current: false });
+  assert.deepStrictEqual(installEntries({ file: settings, node: '/n1', dir }), { ok: true, changed: true });
+  const after = readJson(settings);
+  assert.strictEqual(names(after).filter((c) => c.includes('/agentic-works/secret-check/secretHook.js')).length, 3, 'one set of entries runs the new program');
+  assert.ok(names(after).includes('echo mine'), "the user's hook stays");
+  assert.ok(!names(after).some((c) => c.includes('/perch/')), 'no entry names /perch/');
+  assert.deepStrictEqual(entriesIn(settings), { old: false, current: true });
+  assert.deepStrictEqual(entriesIn(path.join(tmp, 'older', 'nothing.json')), { old: false, current: false }, 'a file that is not there');
+
+  // entriesIn reads a link's target
+  const target = path.join(tmp, 'older', 'target.json'), linked = path.join(tmp, 'older', 'linked.json');
+  fs.writeFileSync(target, JSON.stringify(oldSettings())); fs.symlinkSync(target, linked);
+  assert.deepStrictEqual(entriesIn(linked), { old: true, current: false }, "entriesIn reads a link's target");
+
+  // removeOldEntries writes a link's target and keeps the link
+  assert.deepStrictEqual(removeOldEntries(linked), { ok: true, changed: true });
+  assert.ok(fs.lstatSync(linked).isSymbolicLink(), 'still a link');
+  const t = readJson(target);
+  assert.deepStrictEqual([t.model, names(t)], ['opus', ['echo mine']], "the target lost the older entries and kept the user's; emptied groups are gone");
+  assert.deepStrictEqual(removeOldEntries(linked), { ok: true, changed: false }, 'nothing left to take out');
+  assert.deepStrictEqual(removeOldEntries(path.join(tmp, 'older', 'nothing.json')), { ok: true, changed: false }, 'a file that is not there');
+
+  // a read-only file is left, and so is a link to one; so are a file that isn't plain JSON and one that can't be read
+  const ro = path.join(tmp, 'older', 'ro.json'), body = JSON.stringify(oldSettings());
+  fs.writeFileSync(ro, body); fs.chmodSync(ro, 0o444);
+  assert.deepStrictEqual(removeOldEntries(ro), { ok: false, reason: 'readOnly' });
+  assert.strictEqual(fs.readFileSync(ro, 'utf8'), body, 'a read-only file is left: the bytes are as they were');
+  const roLink = path.join(tmp, 'older', 'ro-link.json'); fs.symlinkSync(ro, roLink);
+  assert.deepStrictEqual(removeOldEntries(roLink), { ok: false, reason: 'readOnly' }, "the check is made on a link's target");
+  fs.chmodSync(ro, 0o644);
+  const bad = path.join(tmp, 'older', 'bad.json'); fs.writeFileSync(bad, '{ // mine\n}');
+  assert.deepStrictEqual(removeOldEntries(bad), { ok: false, reason: 'notPlain' });
+  assert.strictEqual(fs.readFileSync(bad, 'utf8'), '{ // mine\n}');
+  const unreadable = path.join(tmp, 'older', 'dir.json'); fs.mkdirSync(unreadable);
+  assert.deepStrictEqual(removeOldEntries(unreadable), { ok: false, reason: 'unreadable' });
+
+  // a file with no older entries is not changed, empty containers of the user's included; a read-only one is fine as it is
+  for (const text of ['{"model":"opus","hooks":{}}', '{"model":"opus","hooks":{"PreToolUse":[]}}', '{"hooks":{"PostToolUseFailure":[],"Stop":[{"matcher":"*","hooks":[{"type":"command","command":"echo mine"}]}]}}']) {
+    const f = path.join(tmp, 'older', 'empty.json');
+    fs.writeFileSync(f, text); fs.chmodSync(f, 0o644);
+    assert.deepStrictEqual(removeOldEntries(f), { ok: true, changed: false }, text);
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), text, 'the bytes are as they were');
+    fs.chmodSync(f, 0o444);
+    assert.deepStrictEqual(removeOldEntries(f), { ok: true, changed: false }, 'read-only, nothing to take out: nothing to refuse');
+    fs.chmodSync(f, 0o644);
+  }
+
+  // it leaves the new entries and the user's
+  const both = path.join(tmp, 'older', 'both.json');
+  fs.writeFileSync(both, JSON.stringify({ hooks: { Stop: [mine], PreToolUse: [mine] } }));
+  installEntries({ file: both, node: '/n1', dir });
+  const mixed = readJson(both);
+  mixed.hooks.PostToolUse.unshift({ matcher: '*', hooks: [oldHook()] });
+  mixed.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ ...oldHook(), timeout: 5 }, { type: 'command', command: 'echo also mine' }] });
+  fs.writeFileSync(both, JSON.stringify(mixed));
+  assert.deepStrictEqual(removeOldEntries(both), { ok: true, changed: true });
+  const left = readJson(both);
+  assert.ok(!names(left).some((c) => c.includes('/perch/')), 'the older ones are out');
+  assert.deepStrictEqual(left.hooks.PostToolUse, entries('/n1', dir).PostToolUse, 'the new ones stay');
+  assert.deepStrictEqual(left.hooks.Stop, [mine], "the user's stay");
+  assert.deepStrictEqual(left.hooks.PreToolUse, [mine, ...entries('/n1', dir).PreToolUse.slice(0, 1), { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo also mine' }] }], "a group keeps the user's hook, the new group stays");
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

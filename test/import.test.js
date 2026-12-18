@@ -69,6 +69,7 @@ assert.deepStrictEqual({ ...agenticWorks, version: undefined }, {
   displayName: 'Agentic Works',
   publisher: 'agenticworks',
   version: undefined,
+  agenticWorksFolders: 2,
   description: 'Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.',
   engines: { vscode: '^1.94.0' },
   license: 'MIT',

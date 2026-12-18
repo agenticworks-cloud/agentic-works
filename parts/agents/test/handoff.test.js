@@ -10,6 +10,9 @@ const H = require('../src/handoff');
 const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perch-handoff-'));
 
 (async () => {
+  // ---- where a long discussion is written: under Agentic Works' own cache folder
+  assert.strictEqual(H.DIR, path.join(os.homedir(), '.cache', 'agentic-works', 'handoff'));
+
   // ---- a tool call as one line
   assert.strictEqual(H.toolLine('Read', { file_path: '/w/src/a.js' }, '/w'), 'Read src/a.js');
   assert.strictEqual(H.toolLine('Edit', { file_path: '/elsewhere/b.js', old_string: 'x' }, '/w'), 'Edit /elsewhere/b.js');

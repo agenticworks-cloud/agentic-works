@@ -1,6 +1,7 @@
 'use strict';
 // Credentials: an Atlassian API token, or a token file another tool keeps (design 101, "Signing in").
-// jay never writes the token file; a refresh is the user's command, serialised across windows by lockDir/refresh.lock.
+// jay never writes the token file; a refresh is the user's command, serialised across windows by lockDir/refresh.lock
+// (~/.local/share/agentic-works/jira), and by the old version's lock too while that folder is there (oldLockDir).
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
@@ -15,7 +16,13 @@ class SignInNeeded extends Error {
   constructor(reason) { super(`sign-in needed: ${reason}`); this.name = 'SignInNeeded'; this.reason = reason; }
 }
 
-const stripSlash = (s) => String(s || '').replace(/\/+$/, '');
+/** The folder the part's older version kept its files and refresh lock in: the lock is taken there while it exists, never made. */
+const oldLockDir = (home) => path.join(home, '.jay');
+// Why the old folder's lock can't be made or moved: an older version can't make its lock in a folder this user can't
+// write either, so it is passed over, as when the folder has gone (ENOENT).
+const CANT_LOCK = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOTDIR']);
+
+const stripSlash =(s) => String(s || '').replace(/\/+$/, '');
 
 function createApiTokenAuth({ site, email, token }) {
   const base = stripSlash(site);
@@ -55,7 +62,7 @@ function jwtExp(token) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function createTokenFileAuth({ file, refreshCommand, lockDir, run = runCommand, now = Date.now, lockPollMs = LOCK_POLL_MS, lockStaleMs = LOCK_STALE_MS }) {
+function createTokenFileAuth({ file, refreshCommand, lockDir, oldLockDir = null, run = runCommand, now = Date.now, lockPollMs = LOCK_POLL_MS, lockStaleMs = LOCK_STALE_MS }) {
   let cache = null;        // { sig, creds }: the file as last read, keyed by mtime and size
   let used = null;         // the access token last handed out, so onUnauthorized knows what was rejected
   let accepted = false;    // the command exited 0 but the token is still expiring: use it until a 401 (or it really expires)
@@ -74,20 +81,23 @@ function createTokenFileAuth({ file, refreshCommand, lockDir, run = runCommand, 
   const expiring = (c) => secsLeft(c) <= REFRESH_MARGIN_S;
 
   // The lock file holds its owner's id. Release only removes our own; a stale lock is moved aside and checked
-  // to be the very file we judged stale before it is deleted.
-  async function takeLock() {
-    fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
-    const lock = path.join(lockDir, 'refresh.lock'), id = `${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
+  // to be the very file we judged stale before it is deleted. Each try again comes after a wait (lockPollMs), never at
+  // once: this runs on the extension host. A stale lock that can't be moved aside is waited out and tried again, but
+  // in the old folder (not `make`) a move that fails with a CANT_LOCK code throws, for takeLocks to pass it over.
+  async function takeLock(dir, make) {
+    if (make) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const lock = path.join(dir, 'refresh.lock'), id = `${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
     for (;;) {
       try { const fd = fs.openSync(lock, 'wx', 0o600); fs.writeSync(fd, id); return { fd, lock, id }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
       let st;
-      try { st = fs.statSync(lock); } catch { continue; } // released just now; retry
+      try { st = fs.statSync(lock); } catch { await sleep(lockPollMs); continue; } // released just now; retry
       if (Date.now() - st.mtimeMs <= lockStaleMs) { await sleep(lockPollMs); continue; }
       const aside = `${lock}.${id}`;
-      try { fs.renameSync(lock, aside); } catch { continue; }
+      try { fs.renameSync(lock, aside); } catch (e) { if (!make && CANT_LOCK.has(e.code)) throw e; await sleep(lockPollMs); continue; }
       const moved = fs.statSync(aside);
       if (moved.ino !== st.ino || moved.mtimeMs !== st.mtimeMs) { try { fs.linkSync(aside, lock); } catch { /* a newer lock exists; ours is lost */ } } // not the one we judged: put it back
       fs.unlinkSync(aside);
+      await sleep(lockPollMs);
     }
   }
   function releaseLock({ fd, lock, id }) {
@@ -95,8 +105,22 @@ function createTokenFileAuth({ file, refreshCommand, lockDir, run = runCommand, 
     try { if (fs.readFileSync(lock, 'utf8') === id) fs.unlinkSync(lock); } catch { /* gone or not ours */ }
   }
 
+  // Our lock, then the old one while its folder is there: an older version of the part, still running in another window,
+  // takes that one. The old folder is never made. One that goes before the lock is opened has no older version to keep
+  // out, and neither has one whose lock can't be made or moved (CANT_LOCK): the refresh goes on under our lock alone.
+  async function takeLocks() {
+    const mine = await takeLock(lockDir, true);
+    let old = null;
+    try {
+      let there = false; try { there = fs.statSync(oldLockDir).isDirectory(); } catch { /* none */ }
+      if (there) { try { old = await takeLock(oldLockDir, false); } catch (e) { if (e.code !== 'ENOENT' && !CANT_LOCK.has(e.code)) throw e; } }
+    } catch (e) { releaseLock(mine); throw e; }
+    return { mine, old };
+  }
+  function releaseLocks({ mine, old }) { if (old) releaseLock(old); releaseLock(mine); }
+
   async function refresh(force) {
-    const held = await takeLock();
+    const held = await takeLocks();
     try {
       let c = read(); // another window may have refreshed while we waited
       if (force ? c.creds.access_token !== used : !expiring(c)) return c;
@@ -106,7 +130,7 @@ function createTokenFileAuth({ file, refreshCommand, lockDir, run = runCommand, 
       c = read();
       if (expiring(c)) accepted = true;
       return c;
-    } finally { releaseLock(held); }
+    } finally { releaseLocks(held); }
   }
   const single = (force) => (inflight || (inflight = refresh(force).finally(() => { inflight = null; })));
 
@@ -203,4 +227,4 @@ function createFileAuth(opts) {
   };
 }
 
-module.exports = { SignInNeeded, createApiTokenAuth, createTokenFileAuth, createEnvFileAuth, createFileAuth, runCommand, REFRESH_MARGIN_S, REFRESH_TIMEOUT_MS };
+module.exports = { SignInNeeded, oldLockDir,createApiTokenAuth, createTokenFileAuth, createEnvFileAuth, createFileAuth, runCommand, REFRESH_MARGIN_S, REFRESH_TIMEOUT_MS };

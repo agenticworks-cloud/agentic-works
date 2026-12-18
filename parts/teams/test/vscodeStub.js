@@ -31,7 +31,9 @@ function install() {
   // the editor's tabs: one group; ui.openTab / ui.closeTab change it and fire onDidChangeTabs
   const tabChange = new Emitter();
   const group0 = { viewColumn: 1, isActive: true, tabs: [], activeTab: null };
-  const tabGroups = { all: [group0], activeTabGroup: group0, onDidChangeTabs: tabChange.event };
+  // close(tabs): as VS Code's, which closes them as the user would
+  const tabGroups = { all: [group0], activeTabGroup: group0, onDidChangeTabs: tabChange.event,
+    close: async (tabs) => { for (const t of [].concat(tabs)) ui.closeTab(t); return true; } };
   const Uri = {
     file: (p, query = '') => ({ fsPath: p, path: p, scheme: 'file', query, toString: () => 'file://' + p + (query ? '?' + query : ''), with: (c) => Uri.file(p, c.query === undefined ? query : c.query) }),
     joinPath: (u, ...parts) => Uri.file(require('path').join(u.fsPath, ...parts)),

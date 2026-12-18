@@ -306,7 +306,7 @@ follows the evidence there is.
   the prompt does not change, and answers that search is off here and to use grep.
 - **Search by meaning is an install.** Keyword search (BM25) needs Python's standard library alone
   and works at once. Search by meaning needs fastembed and MiniLM in a private environment
-  (`~/.local/share/perch/codeindex`, about 300 MB, built the way dictation's is). Perch offers it
+  (`~/.local/share/agentic-works/codeindex`, about 300 MB, built the way dictation's is). Perch offers it
   once a machine, as the first tab starts with search on (Install, Not Now, Turn Off), and `Perch:
   Install Codebase Search by Meaning` does it later. A server already running moves onto the new
   environment by itself: between two messages it replaces itself with the environment's Python

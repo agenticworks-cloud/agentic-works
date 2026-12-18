@@ -5,7 +5,7 @@
 process.exitCode = 1;
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path'); const cp = require('child_process');
-const { VoiceEngine, DEFAULT_HOME } = require('../src/voice');
+const { VoiceEngine, DEFAULT_HOME, linkModels, claimInstall, CLAIM_TOUCH_MS, CLAIM_STALE_MS } = require('../src/voice');
 
 const FAKE = path.join(__dirname, 'fakeVoiceServer.js');
 const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perch-voice-'));
@@ -37,7 +37,7 @@ function engine(o = {}) {
 
 const step = (x) => { if (process.env.TRACE) console.error('  ..', x); };
 (async () => {
-  assert(DEFAULT_HOME.startsWith(os.homedir()) && /perch.voice$/.test(DEFAULT_HOME), 'kept in the user\'s home, not in the system');
+  assert(DEFAULT_HOME.startsWith(os.homedir()) && /agentic-works[\\/]voice$/.test(DEFAULT_HOME), 'kept in the user\'s home, not in the system');
 
   step('setup');
   // ---- setup
@@ -156,6 +156,181 @@ const step = (x) => { if (process.env.TRACE) console.error('  ..', x); };
     const d = engine({ noPython: true });
     await assert.rejects(d.e.transcribe({ pcm: b64(8) }), /voice input is not set up on this machine/);
     await assert.rejects(d.e.transcribe({ pcm: b64(8) }), /not set up/, 'and asking again tries again');
+  }
+  // ---- the models of an older place: linked, not downloaded again
+  {
+    const from = mk(), to = path.join(mk(), 'models');
+    const snap = path.join(from, 'models--x', 'snapshots', 's');
+    fs.mkdirSync(path.join(from, 'models--x', 'blobs'), { recursive: true }); fs.mkdirSync(snap, { recursive: true });
+    fs.writeFileSync(path.join(from, 'models--x', 'blobs', 'b1'), 'weights');
+    fs.symlinkSync('../../blobs/b1', path.join(snap, 'model.bin'));
+    const n = linkModels(from, to);
+    const b1 = path.join(to, 'models--x', 'blobs', 'b1');
+    assert.deepStrictEqual([n, fs.readFileSync(b1, 'utf8'), fs.statSync(b1).ino === fs.statSync(path.join(from, 'models--x', 'blobs', 'b1')).ino], [2, 'weights', true], 'folders made, the file hard-linked, and the link counted with it');
+    const link = path.join(to, 'models--x', 'snapshots', 's', 'model.bin');
+    assert.deepStrictEqual([fs.lstatSync(link).isSymbolicLink(), fs.readlinkSync(link), fs.readFileSync(link, 'utf8')], [true, '../../blobs/b1', 'weights'], 'the link made again with its target');
+    fs.rmSync(b1); fs.writeFileSync(b1, 'mine');
+    assert.strictEqual(linkModels(from, to), 0, 'again: everything is there');
+    assert.strictEqual(fs.readFileSync(b1, 'utf8'), 'mine', 'whatever is already there is kept');
+    assert.strictEqual(linkModels(path.join(from, 'gone'), to), 0, 'no such place: nothing');
+    assert.strictEqual(linkModels(null, to), 0);
+    // a disk that won't link: copied
+    const to2 = path.join(mk(), 'models'), realLink = fs.linkSync;
+    fs.linkSync = () => { const e = new Error('cross-device'); e.code = 'EXDEV'; throw e; };
+    try { assert.strictEqual(linkModels(from, to2), 2); } finally { fs.linkSync = realLink; }
+    const c = path.join(to2, 'models--x', 'blobs', 'b1');
+    assert.deepStrictEqual([fs.readFileSync(c, 'utf8'), fs.statSync(c).ino === fs.statSync(path.join(from, 'models--x', 'blobs', 'b1')).ino], ['weights', false], 'copied where the disk does not link');
+  }
+  // an install given the old models finds the model before the download
+  {
+    const old = mk(); fs.mkdirSync(path.join(old, 'models--x', 'blobs'), { recursive: true }); fs.writeFileSync(path.join(old, 'models--x', 'blobs', 'b1'), 'weights');
+    const home = mk(); let seen = null;
+    const { e } = engine({ home, engine: { oldModels: old, spawn: (cmd, args, opts) => {
+      if (args.includes('--download-only')) seen = fs.existsSync(path.join(home, 'models', 'models--x', 'blobs', 'b1'));
+      const env = Object.assign({}, opts.env, { FAKE_VOICE: 'ok' });
+      if (args[0] === '-m' && args[1] === 'venv') { fs.mkdirSync(path.dirname(e.venvPython), { recursive: true }); fs.writeFileSync(e.venvPython, ''); return cp.spawn(process.execPath, ['-e', ''], opts); }
+      if (args.includes('--download-only')) return cp.spawn(process.execPath, [FAKE, ...args.slice(1)], Object.assign({}, opts, { env }));
+      return cp.spawn(process.execPath, ['-e', ''], opts);
+    } } });
+    await e.install();
+    assert.strictEqual(seen, true, 'the model is in place when the download step runs');
+  }
+  // ---- a model copied whole: a copy cut short leaves nothing at the final name
+  {
+    const from = mk(); fs.writeFileSync(path.join(from, 'b1'), 'weights-weights');
+    const to = path.join(mk(), 'models'), realLink = fs.linkSync, realCopy = fs.copyFileSync;
+    fs.linkSync = () => { const e = new Error('cross-device'); e.code = 'EXDEV'; throw e; };
+    fs.copyFileSync = (s, d) => { fs.writeFileSync(d, 'weig'); throw new Error('disk full'); };
+    try { assert.throws(() => linkModels(from, to), /disk full/); } finally { fs.linkSync = realLink; fs.copyFileSync = realCopy; }
+    assert.deepStrictEqual(fs.readdirSync(to), [], 'no file at the final name, and no temporary left');
+    assert.strictEqual(linkModels(from, to), 1, 'the next install places it whole');
+    assert.strictEqual(fs.readFileSync(path.join(to, 'b1'), 'utf8'), 'weights-weights');
+    // on EPERM the file is copied whole
+    const to2 = path.join(mk(), 'models');
+    fs.linkSync = () => { const e = new Error('not permitted'); e.code = 'EPERM'; throw e; };
+    try { assert.strictEqual(linkModels(from, to2), 1); } finally { fs.linkSync = realLink; }
+    assert.deepStrictEqual([fs.readdirSync(to2), fs.readFileSync(path.join(to2, 'b1'), 'utf8')], [['b1'], 'weights-weights'], 'whole, and no temporary left');
+  }
+  // ---- one install at a time in a folder: the claim
+  {
+    const claimFile = (h) => path.join(h, 'install.claim');
+    const home = mk();
+    const a = claimInstall(home);
+    assert(a && typeof a.release === 'function');
+    assert.strictEqual(claimInstall(home), null, 'a second claim is refused while the first is held (this process counts as live)');
+    a.release(); assert.strictEqual(fs.existsSync(claimFile(home)), false, 'released: the file is gone');
+    // a claim whose process is gone is taken over
+    const gone = cp.spawnSync(process.execPath, ['-e', '']).pid;
+    fs.writeFileSync(claimFile(home), `${gone}-abc`);
+    const b = claimInstall(home); assert(b, 'taken over');
+    assert.strictEqual(fs.readFileSync(claimFile(home), 'utf8').split('-')[0], String(process.pid), 'now this one\'s');
+    // a claim not touched for five minutes is taken over, though its process lives
+    const past = new Date(Date.now() - 6 * 60000); fs.utimesSync(claimFile(home), past, past);
+    const c = claimInstall(home); assert(c, 'stale: taken over');
+    // release removes only its own claim
+    b.release(); assert.strictEqual(fs.existsSync(claimFile(home)), true, 'b no longer holds it: its release leaves c\'s');
+    assert.strictEqual(claimInstall(home), null, 'and c still holds it');
+    c.release(); assert.strictEqual(fs.existsSync(claimFile(home)), false);
+    // the holder touches its claim
+    const d = claimInstall(home, { touchMs: 20 });
+    const old = new Date(Date.now() - 4 * 60000); fs.utimesSync(claimFile(home), old, old);
+    await wait(150);
+    assert(Date.now() - fs.statSync(claimFile(home)).mtimeMs < 60000, 'touched again');
+    d.release(); await wait(60); assert.strictEqual(fs.existsSync(claimFile(home)), false, 'and the touching stops with the release');
+    // the intervals' defaults
+    assert.deepStrictEqual([CLAIM_TOUCH_MS, CLAIM_STALE_MS], [60000, 300000]);
+  }
+  step('claim races');
+  // ---- the claim is exclusive: never seen empty, and never taken over from the window that won it
+  {
+    const claimFile = (h) => path.join(h, 'install.claim');
+    const minutesAgo = (h, n) => { const t = new Date(Date.now() - n * 60000); fs.utimesSync(claimFile(h), t, t); };
+    // it appears whole: written to a temporary only that call names, then linked in; the temporary goes either way
+    {
+      const home = mk(), realLink = fs.linkSync, realWrite = fs.writeFileSync, written = [], linked = [];
+      fs.writeFileSync = function (p, ...rest) { written.push(String(p)); return realWrite.call(fs, p, ...rest); };
+      fs.linkSync = function (from, to) { linked.push([path.basename(String(to)), fs.readFileSync(from, 'utf8')]); return realLink.call(fs, from, to); };
+      let a, b;
+      try { a = claimInstall(home); b = claimInstall(home); } finally { fs.linkSync = realLink; fs.writeFileSync = realWrite; }
+      assert(a && b === null, 'the first holds it; the second, refused');
+      assert(!written.includes(claimFile(home)), 'never written in place, so never seen empty');
+      assert.deepStrictEqual(linked.map((l) => l[0]), ['install.claim', 'install.claim'], 'linked in, by each call');
+      assert(linked.every((l) => new RegExp(`^${process.pid}-[0-9a-f]{12}$`).test(l[1])), 'the token whole as it appears');
+      assert.deepStrictEqual(fs.readdirSync(home), ['install.claim'], 'no temporary left, by the claim held nor by the one refused');
+      a.release();
+    }
+    // one this code can't make, empty or naming no process (another window's still being written, ledger 174): judged
+    // by its age alone, live while touched within the stale time
+    for (const text of ['', 'not a pid']) {
+      const home = mk(); fs.writeFileSync(claimFile(home), text);
+      assert.strictEqual(claimInstall(home), null, `a fresh claim ${JSON.stringify(text)} is never taken over`);
+      assert.deepStrictEqual([fs.readdirSync(home), fs.readFileSync(claimFile(home), 'utf8')], [['install.claim'], text], 'and is left as it was');
+      minutesAgo(home, 6);
+      const c = claimInstall(home); assert(c, `untouched for six minutes, ${JSON.stringify(text)} is taken over`);
+      assert.strictEqual(fs.readFileSync(claimFile(home), 'utf8').split('-')[0], String(process.pid));
+      c.release(); assert.deepStrictEqual(fs.readdirSync(home), []);
+    }
+    // two windows take over one dead claim at once (ledger 175): B goes between C's look at it and C's move. C finds a
+    // claim it didn't judge, puts it back, and answers none; B's stands
+    const gone = cp.spawnSync(process.execPath, ['-e', '']).pid;
+    const race = (home, between) => {
+      const real = { unlinkSync: fs.unlinkSync, renameSync: fs.renameSync, linkSync: fs.linkSync };
+      const restore = () => Object.assign(fs, real);
+      const hook = (name) => function (p, ...rest) { const go = between(name, String(p), String(rest[0] || '')); if (go) { restore(); go(); hook.again(); } return real[name].call(fs, p, ...rest); };
+      hook.again = () => { for (const name of Object.keys(real)) fs[name] = hook(name); };
+      hook.again();
+      try { return claimInstall(home); } finally { restore(); }
+    };
+    {
+      const home = mk(); fs.writeFileSync(claimFile(home), `${gone}-dead`); minutesAgo(home, 2);
+      let b = null, bToken = null;
+      // C's first move of the claim file, whichever: B first
+      const c = race(home, (name, p) => !b && name !== 'linkSync' && p === claimFile(home) && (() => { b = claimInstall(home); bToken = fs.readFileSync(claimFile(home), 'utf8'); }));
+      assert(b, 'B took the dead claim over');
+      assert.strictEqual(c, null, 'C, which judged the dead claim, answers none');
+      assert.strictEqual(fs.readFileSync(claimFile(home), 'utf8'), bToken, "B's claim stands");
+      assert.deepStrictEqual(fs.readdirSync(home), ['install.claim'], 'nothing else left');
+      b.release(); assert.deepStrictEqual(fs.readdirSync(home), [], "B's release takes it");
+    }
+    // and when a newer claim, D's, stands before C can put B's back, C answers none and leaves B's where it moved it:
+    // never deleted, as C didn't judge it
+    {
+      const home = mk(); fs.writeFileSync(claimFile(home), `${gone}-dead`); minutesAgo(home, 2);
+      let b = null, bToken = null, d = null, dToken = null, moved = false;
+      const c = race(home, (name, p, to) => {
+        if (!b && name !== 'linkSync' && p === claimFile(home)) return () => { b = claimInstall(home); bToken = fs.readFileSync(claimFile(home), 'utf8'); moved = true; };
+        if (moved && !d && name === 'linkSync' && to === claimFile(home)) return () => { d = claimInstall(home); dToken = fs.readFileSync(claimFile(home), 'utf8'); };
+        return null;
+      });
+      assert(b && d, 'B, then D');
+      assert.strictEqual(c, null, 'C answers none');
+      assert.strictEqual(fs.readFileSync(claimFile(home), 'utf8'), dToken, "D's claim stands");
+      const others = fs.readdirSync(home).filter((n) => n !== 'install.claim');
+      assert.deepStrictEqual(others.map((n) => fs.readFileSync(path.join(home, n), 'utf8')), [bToken], "B's claim is left, moved aside");
+      d.release(); b.release();
+    }
+  }
+  // an install while another holds the claim changes nothing and says busy
+  {
+    const old = mk(); fs.mkdirSync(path.join(old, 'models--x'), { recursive: true }); fs.writeFileSync(path.join(old, 'models--x', 'b1'), 'w');
+    const home = mk(); const held = claimInstall(home);
+    const { e, calls } = engine({ home, engine: { oldModels: old } });
+    await assert.rejects(e.install(), (err) => err.busy === true && /another window is setting up voice input/.test(err.message));
+    assert.deepStrictEqual([calls.length, fs.existsSync(path.join(home, 'models'))], [0, false], 'nothing run, nothing made, nothing linked');
+    held.release();
+    await e.install(); assert.strictEqual(e.isInstalled(), true, 'once the other is done, it goes ahead');
+  }
+  // two installs at once in one engine run once; the claim is released after an install, and after a failed one
+  {
+    const { e, home, calls } = engine();
+    const p1 = e.install(), p2 = e.install();
+    assert.strictEqual(p1, p2); await p1;
+    assert.strictEqual(calls.filter((c) => c[1] === '-m' && c[2] === 'venv').length, 1, 'one environment made');
+    assert.strictEqual(e.installing, null);
+    assert.strictEqual(fs.existsSync(path.join(home, 'install.claim')), false, 'released after an install');
+    const bad = engine({ pipFails: true });
+    await assert.rejects(bad.e.install(), /No matching distribution/);
+    assert.strictEqual(fs.existsSync(path.join(bad.home, 'install.claim')), false, 'and after a failed one');
   }
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   console.log('VOICE OK');

@@ -63,6 +63,7 @@ class AsyncQueue {
  *   would send the key elsewhere, or another credential in its place (gateway.apiKeySettings)
  * @param {boolean} [opts.signIn]                     a sign-in's process: its settings let nothing outrank its login (gateway.signInSettings)
  * @param {{enabledPlugins: object, permissions?: object, hooks?: object}} [opts.pluginSettings]  the tab's skill pack (note 116): its plugins on, the others off, and for tstack its deny and its hooks, merged into the settings above (mergeSettings)
+ * @param {{hooks: object}} [opts.companySettings]  the company's own hooks from company.json (note 131, companyHooks.js), merged after the skill pack's
  * @param {{command: string, args: string[], env?: object}} [opts.search]  the codebase search MCP server (src/codeIndex.js)
  * @param {(tool: string, input: object, o: {blockedPath?: string, claudeDir?: string}) => ({from: string, rows: string[]} | null)} [opts.autoAllow]
  *   the tab's permission switches: a non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a
@@ -462,6 +463,17 @@ class ClaudeAgent {
    * dropped: it runs next (the answer to the stop lists it, `still_queued`).
    */
   async interrupt() { if (this.query && this.running) { try { await this.query.interrupt(); } catch (_) { /* older CLI */ } } }
+  /**
+   * Stops one task running in the background (Sean, 2026-12-18: "do we have no way to stop background work?"), by the id
+   * Claude Code listed it with (_tasks): its stop_task. The task leaves the next list Claude Code sends; the turn and the
+   * other tasks go on. @returns {Promise<{ok: boolean, why?: string}>} why: 'unsupported' when there is no process to ask
+   *   or the SDK has no such call, 'ended' when the process has ended, else Claude Code's own words for its refusal
+   */
+  async stopTask(id) {
+    if (!this.query || typeof this.query.stopTask !== 'function') return { ok: false, why: 'unsupported' };
+    if (!this.alive) return { ok: false, why: 'ended' };
+    try { await this.query.stopTask(String(id)); return { ok: true }; } catch (err) { return { ok: false, why: String((err && err.message) || err) }; }
+  }
   // The selectors in the panel already show mode, effort, and model, so a successful change is silent.
   async setPermissionMode(mode) { if (this.query) { try { await this.query.setPermissionMode(mode); } catch (err) { this.emit({ kind: 'error', text: 'could not set mode: ' + String(err.message || err) }); } } }
   /** Live, session-scoped: the same layer /effort uses. An empty value returns to the model's default. */
@@ -852,7 +864,8 @@ function carryMark(agent) {
 function launchSettings(opts, baseUrl, inherited = process.env) {
   const base = backendSettings(opts, baseUrl, inherited);
   // the tab's skill pack (note 116): its plugins on or off, its deny and its hooks, beside the backend's settings
-  return mergeSettings(base, opts.pluginSettings);
+  // then the company's own hooks (note 131), after the pack's, so both run
+  return mergeSettings(mergeSettings(base, opts.pluginSettings), opts.companySettings);
 }
 
 /**

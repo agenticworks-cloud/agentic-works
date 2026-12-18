@@ -62,13 +62,15 @@ chirp is not made by or affiliated with Microsoft.
 chirp shows your Microsoft 365 calendar, read only.
 
 - **Today**, the first section of the sidebar, lists today's meetings in
-  time order, with **Join** on an online meeting. Clicking a meeting
-  opens its meeting chat, or the meeting in Outlook on the web when it
-  has no chat. Folded, the heading shows the next meeting, and hovering
-  it lists those still to come.
+  time order, with **Join** on an online meeting until it ends. Clicking
+  a meeting opens its meeting chat, or the meeting in Outlook on the web
+  when it has no chat. Folded, the heading shows the next meeting, and
+  hovering it lists those still to come. Once nothing is left today it
+  folds by itself; opened again, it stays open that day.
 - **The Calendar tab**, opened with **Week ↗** at Today's right or
   **Teams: Open Calendar**, shows the week or the month, with a Week |
-  Month toggle.
+  Month toggle. Hovering a meeting shows a card with its details,
+  **Join** while it hasn't ended, and **Open chat**.
 - It needs `Calendars.Read`. With chirp's own app, **Allow calendar** in
   Today asks for it by name, as **Allow mail** asks for mail: the admin
   link never asks your admin for it. A company's own app or a token file
@@ -145,7 +147,7 @@ you have tried to sign in.
 - **Commands:** **Teams: Sign In** and **Teams: Sign Out**, also in the
   sidebar's title bar.
 - **Signing out** deletes the cached lists and the conversation files
-  under `~/.chirp`, and chirp stays signed out until you sign in again.
+  in `~/.cache/agentic-works/copies/teams` (and `current.teams`), and chirp stays signed out until you sign in again.
   - With a sign-in code, it also deletes chirp's tokens.
   - With the editor's sign-in, the account stays in the editor's Accounts
     menu (remove it there if you want), but chirp stops using it.
@@ -193,8 +195,9 @@ Email part:
 
 ## What chirp writes to disk
 
-Each open conversation is written as text to `~/.chirp/chats/` or
-`~/.chirp/channels/`, and `~/.chirp/current.teams` is the one most
+Each open conversation is written as text to `~/.cache/agentic-works/copies/teams/chats/` or
+`~/.cache/agentic-works/copies/teams/channels/`, and
+`~/.cache/agentic-works/current.teams` is the one most
 recently in front (with a `# Brought to the front:` line saying when;
 switching Teams off in Agentic Works deletes it). The files are readable only by you. This lets an
 agent beside chirp know which conversation you mean by "the chat". What
@@ -203,7 +206,8 @@ is hidden in these files, in Needs you's records and in the chat list's
 previews, while the tab shows the real text; an agent can use a hidden
 value only through `aw-secret`, once you allow its command. A
 conversation's file is deleted when the last tab showing it closes, in
-any window ([note 123](../../docs/notes/123-secrets-in-copies.md)). Set
+any window ([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these folders are, and what becomes of an
+older version's: [note 131](../../docs/notes/131-folders-under-one-name.md). Set
 `teams.agentFiles` to `false` to turn it off; the files are deleted
 when you do.
 
@@ -213,9 +217,25 @@ editor that runs Agentic Works shares them, so a clear shows in all of
 them. Sign Out empties the folder; a window still signed in (in another
 editor, say) starts it again at its next poll.
 
+In Agentic Works, each Needs you row can have a TL;DR made ahead: one or
+two short lines, what waits on you first, which show when you hover the
+row, at the end of the chat **Ask** opens, and in the conversation's
+file. chirp itself runs no model: it reads the conversation's newest
+messages and hands the others' messages after your last one, their
+secrets hidden, to the Agents part, which runs a small one. It does so
+while the Agents part is on, and its setting
+`agents.needsYouTldr.enabled` too (on by default). One window makes each
+TL;DR, after claiming the conversation in
+`~/.config/agentic-works/teams/needs/claims/`, which Sign Out empties
+with the records. `~/.cache/agentic-works/needs-you.teams` lists the
+rows in Needs you now, each with its TL;DR, for an agent asked "what
+needs me?"; it goes at Sign Out, and when `teams.agentFiles` or that
+setting is turned off
+([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
+
 **Download** on an image or file saves it to `~/Downloads`; **Open** saves
 it to a new folder of its own under the system's temp folder
-(`chirp-files-…`, readable only by you) and opens it there: images and
+(`agentic-works-files-…`, readable only by you) and opens it there: images and
 text in VS Code's own image preview and text editor, and PDF, Word,
 Excel, PowerPoint and OpenDocument files (not the older `.doc`, `.xls`
 and `.ppt`) with the system's app. Any other file is Download only,

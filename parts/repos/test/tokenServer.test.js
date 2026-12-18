@@ -57,11 +57,11 @@ const helper = (dir, args, input = 'protocol=https\nhost=github.com\n\n') => run
 
     // a socket path too long for the OS falls back to a folder under the temp dir
     const deep = path.join(tmp, 'x'.repeat(120));
-    assert.strictEqual(socketDir(deep), path.join(os.tmpdir(), 'gannet-' + os.userInfo().uid));
+    assert.strictEqual(socketDir(deep), path.join(os.tmpdir(), 'agentic-works-credential-' + os.userInfo().uid));
 
     // the shim runs this VS Code's own Node on the helper, and is rewritten each start
     const shim = writeShim({ dir: store, execPath: '/opt/code/code', script: HELPER, socketDir: socketDir(store) });
-    assert.strictEqual(shim, path.join(store, 'gannet-credential'));
+    assert.strictEqual(shim, path.join(store, 'agentic-works-credential'));
     const text = fs.readFileSync(shim, 'utf8');
     assert.ok(text.startsWith('#!/bin/sh\n'));
     assert.ok(text.includes(`GANNET_SOCKET_DIR="${socketDir(store)}"`));

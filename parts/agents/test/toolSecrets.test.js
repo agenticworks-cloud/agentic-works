@@ -299,6 +299,25 @@ for (const [p, label] of [['/home/u/.chirp/current.teams', 'Read ~/.chirp/curren
   ['/home/u/.cache/agentic-works/email/current.email', 'Read ~/.cache/agentic-works/email/current.email'],
   ['/home/u/.cache/agentic-works/repo-pages/o/r/pr-1.md', 'Read ~/.cache/agentic-works/repo-pages/o/r/pr-1.md']])
   assert.strictEqual(T.outsideSource('Read', { file_path: p }, at), label, p);
+// the new places (note 131): the six current files at the top of ~/.cache/agentic-works, and its copies folder
+for (const rel of ['current.teams', 'current.jira', 'current.confluence', 'current.email', 'current-pr.md', 'current-commit.md',
+  'copies/jira/issues/ACME-1.jira', 'copies/teams/chats/x.teams', 'copies/repos/acme/widgets/pr-1.md'])
+  assert.strictEqual(T.outsideSource('Read', { file_path: '/home/u/.cache/agentic-works/' + rel }, at), `Read ~/.cache/agentic-works/${rel}`, rel);
+assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/current.teams' }, at), 'Read ~/.cache/agentic-works/current.teams', 'named from ~');
+for (const rel of ['pr-origin.log', 'handoff/s-1.md', 'current.teams/x', 'current.other', 'copy.teams'])
+  assert.strictEqual(T.outsideSource('Read', { file_path: '/home/u/.cache/agentic-works/' + rel }, at), null, rel);
+// the lists of what needs him (note 129), at the top beside the current files: a Read of either marks; another file
+// there doesn't
+for (const rel of ['needs-you.teams', 'needs-you.email'])
+  assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/' + rel }, at), `Read ~/.cache/agentic-works/${rel}`, rel);
+assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/other.txt' }, at), null, 'a made-up file at the top');
+assert.deepStrictEqual(T.COPY_FILES, ['current.teams', 'current.jira', 'current.confluence', 'current.email', 'current-pr.md', 'current-commit.md', 'needs-you.teams', 'needs-you.email'].map((f) => '.cache/agentic-works/' + f));
+assert.strictEqual(T.COPY_DIRS[0], '.cache/agentic-works/copies', "the new folder first, then an older version's");
+assert.strictEqual(T.outsideSource('Grep', { pattern: 'x', output_mode: 'content', path: '~/.cache/agentic-works' }, at), 'Grep ~/.cache/agentic-works', 'a Grep of the folder holding copies');
+assert.strictEqual(T.outsideSource('Grep', { pattern: 'x', output_mode: 'content', path: '~/.cache/agentic-works/copies/jira' }, at), 'Grep ~/.cache/agentic-works/copies/jira');
+for (const f of ['current.teams', 'current-pr.md'])
+  assert.strictEqual(T.outsideSource('Grep', { pattern: 'x', output_mode: 'content', path: '~/.cache/agentic-works/' + f }, at), `Grep ~/.cache/agentic-works/${f}`, 'a content Grep of one current file ' + f);
+assert.strictEqual(T.outsideSource('Grep', { pattern: 'x', output_mode: 'files_with_matches', path: '~/.cache/agentic-works/current.teams' }, at), null, 'names only');
 // a Grep brings text in when it answers with lines; by default (files_with_matches) and with count it gives names and
 // numbers, as Glob does
 const grep = (x) => Object.assign({ pattern: 'x', output_mode: 'content' }, x);

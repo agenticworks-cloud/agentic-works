@@ -1,6 +1,6 @@
 'use strict';
-// Each open Confluence page as a plain-text file under ~/.jay, and current.confluence as a copy of the one in front, so the agent
-// beside jay can read it (the page version of mirror.js).
+// Each open Confluence page as a plain-text file under ~/.cache/agentic-works/copies/jira, and current.confluence as a copy
+// of the one in front, at the top of ~/.cache/agentic-works, so the agent beside jay can read it (the page version of mirror.js).
 const fs = require('fs'); const path = require('path');
 const { toText } = require('./adf');
 const { atomic, stamp, oneLine } = require('./mirror');
@@ -51,12 +51,14 @@ function formatPage(view, hide = (t) => t) {
   return out.join('\n') + '\n';
 }
 
-/** @param enabled() whether files are written at all (setting jira.agentFiles)
+/** @param dir the copies' folder (pages/ under it)
+ *  @param currentFile where current.confluence goes (none: current.confluence in dir); its temp is made beside it
+ *  @param enabled() whether files are written at all (setting jira.agentFiles)
  *  @param now() the time for current.confluence's time line (when its page was brought to the front)
  *  @param holder secretHide's holderFor(): what is hidden, and what the copies hold (none: the short placeholder)
  *  @param open copiesOpen's list of the copies this window shows (none: this window is the only one)
  *  @param log told what the list could not do */
-function createPageMirror({ dir, enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {} }) {
+function createPageMirror({ dir, currentFile = path.join(dir, 'current.confluence'), enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {} }) {
   const entries = new Map();   // 'SPACE-id' -> { open }
   const trace = (fn) => { try { return fn(); } catch (e) { log(e); return undefined; } };
   // whether no other window shows the file any more; a list that can't be read or written counts as another window's
@@ -64,7 +66,6 @@ function createPageMirror({ dir, enabled = () => true, now = Date.now, holder = 
   const holdKey = (spaceKey, id) => 'confluence:' + safe(spaceKey) + '-' + safe(id);
   const pagesDir = path.join(dir, 'pages');
   const fileFor = (spaceKey, id) => path.join(pagesDir, `${safe(spaceKey)}-${safe(id)}.confluence`);
-  const currentFile = path.join(dir, 'current.confluence');
   let current = null;
 
   /** Whether current.confluence still shows this page: another window may have taken it since. */

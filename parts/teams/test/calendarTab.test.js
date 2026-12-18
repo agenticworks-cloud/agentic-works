@@ -317,7 +317,7 @@ function host(o = {}) {
   const h = { refuse: false, writeToken };
   const fetch = graph(h), timers = fakeTimers();
   const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: memento(), workspaceState: memento(), subscriptions: [] };
-  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'),
+  const api = ext.activate(context, { fetch, cacheDir: path.join(dir, 'cache'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'),
     watchFile: () => {}, unwatchFile: () => {}, secrets: secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config'),
     now: () => NOW, setTimeout: timers.set, clearTimeout: timers.clear });
   Object.assign(h, { api, fetch, timers });

@@ -418,3 +418,37 @@ test('rewriteAll rewrites cleared and answered records too', () => {
   assert.deepStrictEqual(got, { a: ['X a', 'counting'], b: ['X b', 'cleared'], c: ['X c', 'answered'] });
   store.dispose();
 });
+
+// ---- the TL;DR in a record (note 129)
+const TLDR = { lines: ['Ana asks for the Acme order.'], count: 2, unit: 'email', to: '2026-12-01T10:00:00.000Z', at: '2026-12-01T10:01:00.000Z' };
+
+test('putTldr writes into a counting record, keeping its changedAt; a put without one keeps it', () => {
+  const c = clock(), s = createStore({ dir: tmp(), now: c.now, watch: fakeWatch().watch });
+  s.account('acct-1'); s.put(rec('a')); c.t += 5000;
+  const before = s.emails()[0].changedAt;
+  assert.strictEqual(s.putTldr('a', Object.assign({ extra: 1 }, TLDR)), true);
+  assert.deepStrictEqual(s.emails()[0].tldr, TLDR);
+  assert.strictEqual(s.emails()[0].changedAt, before);
+  c.t += 5000; s.put(rec('a'));
+  assert.deepStrictEqual(s.emails()[0].tldr, TLDR);
+  s.dispose();
+});
+
+test('putTldr leaves a cleared, answered or missing record alone and says so', () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  s.account('acct-1'); s.put(rec('a', { state: 'cleared' })); s.put(rec('b', { state: 'answered' }));
+  assert.strictEqual(s.putTldr('a', TLDR), false);
+  assert.strictEqual(s.putTldr('b', TLDR), false);
+  assert.strictEqual(s.putTldr('nope', TLDR), false);
+  assert.ok(s.emails().every((r) => !('tldr' in r)));
+  s.dispose();
+});
+
+test('wipe removes claims/', () => {
+  const dir = tmp(), s = createStore({ dir, now: clock().now, watch: fakeWatch().watch });
+  fs.mkdirSync(path.join(dir, 'claims'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'claims', 'x.json'), '{}');
+  s.wipe();
+  assert.ok(!fs.existsSync(path.join(dir, 'claims')));
+  s.dispose();
+});

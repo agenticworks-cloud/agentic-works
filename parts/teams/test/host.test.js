@@ -1,5 +1,5 @@
 'use strict';
-// The extension host against a fake vscode, a fake Graph and a throwaway token file and ~/.chirp. No network.
+// The extension host against a fake vscode, a fake Graph and a throwaway token file and cache folder (~/.cache/agentic-works: copies/teams and current.teams). No network.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
@@ -157,14 +157,17 @@ function start(world, o = {}) {
   // the 0.1.x tests run under the token-file method; o.method picks another, with no token file configured
   ui.config['teams.signIn.method'] = o.method || 'auto';
   ui.config['teams.signIn.tokenFile'] = o.method && o.method !== 'tokenFile' ? '' : tokenFile;
-  ui.config['teams.agentFiles'] = true;
+  ui.config['teams.agentFiles'] = o.agentFiles !== false;
   ui.config['teams.signIn.clientId'] = o.clientId || '';
   ui.config['teams.signIn.tenant'] = o.tenant || '';
   ui.config['teams.needsYou.mentionsOnly'] = o.mentionsOnly;
   const sec = o.secrets || secrets();
   const configDir = o.configDir || path.join(dir, 'config');
-  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, chatEveryMs: o.chatEveryMs, configDir, now: o.now, setTimeout: o.timers && o.timers.set, clearTimeout: o.timers && o.timers.clear });
-  const h = { api, fetch, dir, context, watched, world, secrets: sec, configDir };
+  // the shared cache folder (~/.cache/agentic-works): one of the test's own; o.cacheDir, another window's, shared as
+  // windows share it; o.defaultCacheDir starts the part without one, so it takes its default under os.homedir()
+  const cacheDir = o.defaultCacheDir ? path.join(os.homedir(), '.cache', 'agentic-works') : (o.cacheDir || path.join(dir, 'cache'));
+  const api = ext.activate(context, { fetch, cacheDir: o.defaultCacheDir ? undefined : cacheDir, downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, chatEveryMs: o.chatEveryMs, configDir, now: o.now, setTimeout: o.timers && o.timers.set, clearTimeout: o.timers && o.timers.clear });
+  const h = { api, fetch, dir, cacheDir, context, watched, world, secrets: sec, configDir };
   running.push(h);
   return h;
 }
@@ -687,37 +690,42 @@ test('a tab the serializer restores does not close the others', async () => {
   a.dispose(); back.dispose(); h.api.dispose();
 });
 
-test('opening writes the mirror and current.teams', async () => {
+test('opening writes the copy under copies/teams and current.teams at the top', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
   await openTab(h, PLAT);
-  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  const file = path.join(h.cacheDir, 'copies', 'teams', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
   const text = fs.readFileSync(file, 'utf8');
   assert.ok(text.startsWith('# Teams chat: Design Team Chat\n# chat id: ' + PLAT));
   assert.ok(text.indexOf('older') < text.indexOf('newer'));
-  const cur = fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  const cur = fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8');
   assert.match(cur, /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m, 'with its time line');
   assert.strictEqual(cur.replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), file);
   ui.panels.at(-1).dispose(); h.api.dispose();
 });
 
-test('chirp.itemChatOfFile: a copy of chirp\'s (its file or current.teams) gives its Ask\'s spec; any other file, none', async () => {
+test('itemChatOfFile: a copy or current.teams gives its spec; a .teams file elsewhere, none', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
   await openTab(h, PLAT);
-  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  const file = path.join(h.cacheDir, 'copies', 'teams', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
   const spec = await ui.commands['chirp.itemChatOfFile'](file);
   assert.deepStrictEqual([spec.key, spec.name], ['teams:chat:' + PLAT, 'Design Team Chat']);
   assert.match(spec.about, /^This chat is about the Teams chat Design Team Chat \(chat id /);
-  assert.strictEqual((await ui.commands['chirp.itemChatOfFile'](path.join(h.dir, '.chirp', 'current.teams'))).key, 'teams:chat:' + PLAT);
-  // a file outside ~/.chirp, even with a copy's head, is not taken: only chirp's own copies name an item
+  assert.strictEqual((await ui.commands['chirp.itemChatOfFile'](path.join(h.cacheDir, 'current.teams'))).key, 'teams:chat:' + PLAT);
+  // a file outside the copies folder, even with a copy's head, is not taken: only Teams' own copies name an item
   const outside = path.join(h.dir, 'forged.teams'); fs.copyFileSync(file, outside);
   assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](outside), null);
-  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](path.join(h.dir, '.chirp', 'chats', 'gone.teams')), null);
+  // nor one at the cache folder's top that is not current.teams, nor one in another part's copies folder
+  const topForged = path.join(h.cacheDir, 'other.teams'); fs.copyFileSync(file, topForged);
+  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](topForged), null);
+  const otherPart = path.join(h.cacheDir, 'copies', 'jira', 'issues', 'x.teams'); fs.mkdirSync(path.dirname(otherPart), { recursive: true }); fs.copyFileSync(file, otherPart);
+  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](otherPart), null);
+  assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](path.join(h.cacheDir, 'copies', 'teams', 'chats', 'gone.teams')), null);
   assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](42), null);
-  // only a .teams file: one under ~/.chirp with a copy's head but another name is not a copy of a chat
-  const renamed = path.join(h.dir, '.chirp', 'chats', 'Design Team Chat.txt'); fs.copyFileSync(file, renamed);
+  // only a .teams file: one under copies/teams with a copy's head but another name is not a copy of a chat
+  const renamed = path.join(h.cacheDir, 'copies', 'teams', 'chats', 'Design Team Chat.txt'); fs.copyFileSync(file, renamed);
   assert.strictEqual(await ui.commands['chirp.itemChatOfFile'](renamed), null);
   ui.panels.at(-1).dispose(); h.api.dispose();
 });
@@ -729,7 +737,7 @@ test('chirp.itemChatOfFile: a chat with no topic is named by its other members, 
   world.chats[0].members = [mem('me', 'Sean Ahn'), mem('b', 'Ben Carter'), mem('a', 'Ana Lima'), mem('k', 'Kenji Oda')];
   const h = start(world); ui.resolveSidebar(); await settle();
   await openTab(h, PLAT);
-  const dir = path.join(h.dir, '.chirp', 'chats');
+  const dir = path.join(h.cacheDir, 'copies', 'teams', 'chats');
   const file = path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(`${shortId(PLAT)}.teams`)));
   const spec = await ui.commands['chirp.itemChatOfFile'](file);
   assert.deepStrictEqual([spec.key, spec.name], ['teams:chat:' + PLAT, 'Ana +2'], 'Ana +3 if Sean were counted');
@@ -773,7 +781,7 @@ test('read mark when visible and focused, once per new message batch', async () 
   assert.deepStrictEqual(h.world.marked, [PLAT, PLAT]);
   const appended = panel.webview.posted.filter((x) => x.type === 'messages').at(-1);
   assert.deepStrictEqual(appended.messages.map((x) => x.id), ['m3']);
-  assert.ok(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8').includes('newest'), 'the files follow');
+  assert.ok(fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8').includes('newest'), 'the files follow');
   h.world.messages[PLAT].unshift(msg('m4', 'me', '2026-11-17T12:05:00Z', 'mine'));
   await conv.poll('chat:' + PLAT);
   assert.deepStrictEqual(h.world.marked, [PLAT, PLAT], 'own message: nothing to mark');
@@ -851,7 +859,7 @@ test('switched off, current.teams goes, and stays gone; a window closing keeps i
   ui.focused = true; ui.panels.length = 0;
   const h = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
   await openTab(h, PLAT); await openTab(h, OTHER);
-  const cur = path.join(h.dir, '.chirp', 'current.teams');
+  const cur = path.join(h.cacheDir, 'current.teams');
   assert.ok(fs.existsSync(cur));
   assert.strictEqual(await ext.confirmStop(), true);
   ext.deactivate();
@@ -862,7 +870,7 @@ test('switched off, current.teams goes, and stays gone; a window closing keeps i
   ui.panels.length = 0;
   const h2 = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
   await openTab(h2, PLAT);
-  const keep = path.join(h2.dir, '.chirp', 'current.teams');
+  const keep = path.join(h2.cacheDir, 'current.teams');
   ext.deactivate();                                    // the window closing
   for (const p of ui.panels) p.dispose();
   await settle(60);
@@ -939,6 +947,75 @@ test('a reload with a tab not yet shown: no second tab', async () => {
   void h; void h2;
 });
 
+// Sean, 2026-12-17: "why do we have 2 teams tabs in the main window? didn't we say we want only one per kind?" (as
+// Email's, note 117): opening a chat closes a Teams tab VS Code brought back but hasn't shown, and forgets it
+test('after a reload, opening a chat closes the Teams tab VS Code brought back but has not shown, and forgets it', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+  const ws = memento();
+  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes, its tab kept
+
+  ui.panels.length = 0;
+  const waiting = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
+  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: OTHER } });
+  const mine = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' }); mine.isActive = true;   // VS Code's tab for it, in front
+  const b = ui.panels.at(-1); b.webview._receive({ type: 'ready' }); await settle(); await settle();
+  const group = require('vscode').window.tabGroups.all[0];
+  assert.deepStrictEqual(group.tabs, [other, mine], "the waiting Teams tab is closed; no other tab is, nor the new chat's own");
+  assert.ok(!b.disposed, 'the chat opened stays');
+  assert.ok(!ws.get('chirp.openTabs.v1').some((e) => String(e.id).includes(PLAT)), 'its entry is gone');
+  await settle(60);
+  assert.strictEqual(ui.panels.filter((p) => !p.disposed).length, 1, 'and nothing reopens it after the wait');
+  waiting; h2.api.dispose(); ext.deactivate(); ui.resetTabs();
+});
+
+test('a waiting Teams tab whose text was unsent, or an open tab with unsent text, keeps the waiting tabs', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+  const ws = memento();
+  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  const a = await openTab(h, PLAT);
+  a.webview._receive({ type: 'dirty', on: true });
+  assert.ok(ws.get('chirp.openTabs.v1').find((e) => String(e.id).includes(PLAT)).dirty, 'the unsent text is kept with the entry');
+  a.webview._receive({ type: 'dirty', on: false });
+  assert.ok(!ws.get('chirp.openTabs.v1').find((e) => String(e.id).includes(PLAT)).dirty);
+  a.webview._receive({ type: 'dirty', on: true });
+  ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes
+
+  ui.panels.length = 0;
+  const waiting = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
+  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h2, OTHER); await settle();
+  assert.deepStrictEqual(require('vscode').window.tabGroups.all[0].tabs, [waiting], 'it may hold unsent text: kept');
+  h2.api.dispose(); ext.deactivate(); for (const p of ui.panels) p.dispose();
+
+  // an open tab with unsent text: which waiting tab is which can't be told, so none is closed
+  ui.panels.length = 0; ui.resetTabs();
+  const h3 = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  (await openTab(h3, PLAT)).webview._receive({ type: 'dirty', on: true });
+  const waiting2 = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
+  await openTab(h3, OTHER); await settle();
+  assert.deepStrictEqual(require('vscode').window.tabGroups.all[0].tabs, [waiting2]);
+  h3.api.dispose(); ext.deactivate(); for (const p of ui.panels) p.dispose(); ui.resetTabs();
+});
+
+test("a chat opened within the restore's wait: a saved tab VS Code didn't bring back isn't opened again beside it", async () => {
+  ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+  const ws = memento();
+  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 200 }); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes, its tab kept
+
+  ui.panels.length = 0;   // and VS Code brings no tab back for it
+  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 200 }); ui.resolveSidebar(); await settle();
+  await openTab(h2, OTHER);
+  await settle(300);
+  assert.strictEqual(ui.panels.filter((p) => !p.disposed).length, 1, 'one Teams tab after the wait: the saved one is forgotten');
+  h2.api.dispose(); ext.deactivate(); ui.resetTabs();
+});
+
 test('a closed tab does not poll again after sign-in comes back', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
@@ -972,7 +1049,7 @@ test('sent message is not duplicated by the next poll', async () => {
   const before = panel.webview.posted.length;
   await h.api.conversations.poll('chat:' + PLAT);
   assert.ok(!panel.webview.posted.slice(before).some((x) => x.type === 'messages' && x.messages.some((y) => y.id === sent.message.id)));
-  assert.ok(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8').includes('hello & bye'), 'the file has it');
+  assert.ok(fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8').includes('hello & bye'), 'the file has it');
 });
 
 test("a send whose Needs you step throws still shows as sent, and the throw is logged", async () => {
@@ -1119,7 +1196,7 @@ test('channel tab title and mirror path', async () => {
   assert.deepStrictEqual([init.kind, init.ref.teamId, init.ref.id], ['channel', TEAM, CHAN]);
   const msgs = panel.webview.posted.find((x) => x.type === 'messages');
   assert.deepStrictEqual(msgs.messages.map((x) => [x.id, x.replies.map((r) => r.id)]), [['p1', ['r1', 'r2']], ['p2', []]]);
-  const file = path.join(h.dir, '.chirp', 'channels', `Product Team › chirp-test ${shortId(CHAN)}.teams`);
+  const file = path.join(h.cacheDir, 'copies', 'teams', 'channels', `Product Team › chirp-test ${shortId(CHAN)}.teams`);
   const text = fs.readFileSync(file, 'utf8');
   assert.ok(text.startsWith('# Teams channel: Product Team › chirp-test\n# team id: T1\n'));
   assert.ok(/  first\n    \[[^\]]+\] Ben Carter \(id r1\):\n      reply one/.test(text));
@@ -1148,7 +1225,7 @@ test('new post and reply targets', async () => {
   const posts = h.fetch.calls.filter((c) => c.method === 'POST' && c.path !== '/search/query').map((c) => c.path);
   assert.deepStrictEqual(posts, [`/teams/${TEAM}/channels/${CHAN}/messages`, `/teams/${TEAM}/channels/${CHAN}/messages/p1/replies`]);
   assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'sent').map((x) => x.pendingId), ['p1', 'p2']);
-  const text = fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  const text = fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8');
   assert.ok(/first\n[\s\S]*    \[[^\]]+\] Sean Ahn \(id [^)]+\):\n      a reply/.test(text), 'the reply is filed under its post');
   assert.ok(text.includes('a post'));
 });
@@ -1305,7 +1382,7 @@ test('a message deleted in Teams stays in the tab and the file, marked, with the
   const last = panel.webview.posted.filter((x) => x.type === 'messages').at(-1).messages;
   assert.deepStrictEqual(last.map((x) => [x.id, x.deleted, x.from, x.html]), [['m2', true, 'Ben Carter', '']]);
   assert.ok(!panel.webview.posted.some((x) => x.type === 'removed'));
-  assert.ok(/Ben Carter \(id m2\):\n  \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')));
+  assert.ok(/Ben Carter \(id m2\):\n  \[deleted\]/.test(fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8')));
 });
 
 test('opening a channel: sender-less deleted posts stay hidden unless a reply is still there', async () => {
@@ -1341,7 +1418,7 @@ async function chatTab() { ui.focused = true; ui.panels.length = 0; const h = st
 
 test('Delete, then Undo, on a chat message of mine', async () => {
   const { h, panel } = await chatTab();
-  const file = () => fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8');
+  const file = () => fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8');
   panel.webview._receive({ type: 'delete', id: 'm1' }); await settle();
   assert.deepStrictEqual(delCalls(h), [[`/users/me/chats/${PLAT}/messages/m1/softDelete`, undefined]], 'no body, as in the live check');
   assert.deepStrictEqual([lastView(panel, 'm1').deleted, lastView(panel, 'm1').mine], [true, true]);
@@ -1564,7 +1641,7 @@ test('a reaction answered after a Delete under the same post leaves the deleted 
   assert.strictEqual(lastView(panel, 'p1').replies.find((r) => r.id === 'r2').deleted, true, 'deleted while the reaction is out');
   answer(new Response(null, { status: 204 })); await settle();
   assert.deepStrictEqual(lastView(panel, 'p1').replies.map((r) => [r.id, r.deleted, r.reactions.map((x) => x.emoji)]), [['r1', false, ['😆']], ['r2', true, []]]);
-  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')), 'and in the file');
+  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8')), 'and in the file');
 });
 
 test('a reaction refused after a Delete under the same post: the post comes back with the reply deleted, then the note', async () => {
@@ -1754,7 +1831,7 @@ test('a reply under an older post that Teams deleted, though its delete got no a
   await poll();
   assert.strictEqual(gets(), 1, 'fetched once: Graph answers 404 for a deleted reply fetched alone');
   assert.deepStrictEqual(r2Sent(panel, mark), [['p1', true, false]]);
-  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8')), 'the file shows it deleted');
+  assert.ok(/Sean Ahn \(id r2\):\n      \[deleted\]/.test(fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8')), 'the file shows it deleted');
   const again = panel.webview.posted.length;
   await poll();
   assert.deepStrictEqual([gets(), panel.webview.posted.length], [1, again], 'a second poll fetches and sends nothing');
@@ -1949,7 +2026,7 @@ test('sign-in comes back even if the token file does not change again', async ()
   const fetch = graph(world);
   const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: memento(), subscriptions: [] };
   ui.config['teams.signIn.method'] = 'auto'; ui.config['teams.signIn.tokenFile'] = tokenFile; ui.config['teams.needsYou.mentionsOnly'] = undefined;
-  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {}, setInterval: (fn) => { ticks.push(fn); return ticks.length; }, clearInterval: () => {}, secrets: secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config') });
+  const api = ext.activate(context, { fetch, cacheDir: path.join(dir, 'cache'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {}, setInterval: (fn) => { ticks.push(fn); return ticks.length; }, clearInterval: () => {}, secrets: secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config') });
   running.push({ api });
   const view = ui.resolveSidebar(); await settle();
   assert.strictEqual(lastState(view).status.kind, 'signin');
@@ -2272,7 +2349,7 @@ test('turning agent files off stops writing at once', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
   await openTab(h, PLAT);
-  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  const file = path.join(h.cacheDir, 'copies', 'teams', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
   assert.ok(fs.existsSync(file));
   ui.setConfig('teams.agentFiles', false); await settle();
   h.world.messages[PLAT].unshift(msg('m9', 'b', '2026-11-17T13:00:00Z', 'after'));
@@ -2281,16 +2358,41 @@ test('turning agent files off stops writing at once', async () => {
   assert.strictEqual(await ui.commands['chirp.activeConversationFile'](), null);
 });
 
-test('sign out deletes chirp\'s files', async () => {
+test('sign out deletes the copies, current.teams and needs-you.teams at the new places and nothing in ~/.chirp', async () => {
   ui.focused = true; ui.panels.length = 0;
-  const h = start(chatWorld(), { method: 'deviceCode' }); ui.resolveSidebar(); await settle();
-  await ui.commands['chirp.signIn'](); await settle();
-  await openTab(h, PLAT);
-  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
-  assert.ok(fs.existsSync(file));
-  await ui.commands['chirp.signOut'](); await settle();
-  assert.strictEqual(fs.existsSync(file), false);
-  assert.strictEqual(fs.existsSync(path.join(h.dir, '.chirp', 'current.teams')), false);
+  // the extension runs with its default places, under a temporary home: HOME is restored whatever happens
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-home-')), realHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    assert.strictEqual(os.homedir(), home);
+    const h = start(chatWorld(), { method: 'deviceCode', defaultCacheDir: true }); ui.resolveSidebar(); await settle();
+    await ui.commands['chirp.signIn'](); await settle();
+    await openTab(h, PLAT);
+    const cache = path.join(home, '.cache', 'agentic-works');
+    const file = path.join(cache, 'copies', 'teams', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+    const list = path.join(cache, 'needs-you.teams'), listInCopies = path.join(cache, 'copies', 'teams', 'needs-you.teams');
+    await until(() => fs.existsSync(list));
+    assert.ok(fs.existsSync(file), 'the copy is under copies/teams');
+    assert.ok(fs.existsSync(path.join(cache, 'current.teams')), 'current.teams is at the top');
+    assert.deepStrictEqual([fs.existsSync(list), fs.existsSync(listInCopies)], [true, false], 'needs-you.teams is at the top, not among the copies');
+    // an old ~/.chirp in the temporary home, with the list a build from before wrote there, and another part's files in
+    // the shared cache folder
+    const old = path.join(home, '.chirp', 'current.teams'); fs.mkdirSync(path.dirname(old), { recursive: true }); fs.writeFileSync(old, 'an old current file\n');
+    const oldList = path.join(home, '.chirp', 'needs-you.teams'); fs.writeFileSync(oldList, 'an old list\n');
+    const sibling = path.join(cache, 'current.jira'); fs.writeFileSync(sibling, 'another part\n');
+    const jiraCopy = path.join(cache, 'copies', 'jira', 'issues', 'ACME-1.md'); fs.mkdirSync(path.dirname(jiraCopy), { recursive: true }); fs.writeFileSync(jiraCopy, 'copy\n');
+    await ui.commands['chirp.signOut'](); await settle();
+    assert.strictEqual(fs.existsSync(file), false);
+    assert.strictEqual(fs.existsSync(path.join(cache, 'current.teams')), false);
+    assert.deepStrictEqual([fs.existsSync(list), fs.existsSync(listInCopies)], [false, false], 'the list at the top goes, and none is written among the copies');
+    assert.strictEqual(fs.readFileSync(old, 'utf8'), 'an old current file\n', 'the old file is left byte for byte');
+    assert.strictEqual(fs.readFileSync(oldList, 'utf8'), 'an old list\n', 'the old list is left byte for byte');
+    assert.strictEqual(fs.readFileSync(sibling, 'utf8'), 'another part\n', "another part's file is left");
+    assert.ok(fs.existsSync(jiraCopy), "another part's copies are left");
+    h.api.dispose();
+  } finally {
+    process.env.HOME = realHome;
+  }
 });
 
 // ---- from the final review (sign-in)
@@ -2310,7 +2412,7 @@ function startWithTicks(world, o = {}) {
   ui.config['teams.signIn.clientId'] = o.clientId || '';
   ui.config['teams.signIn.tenant'] = o.tenant || '';
   ui.config['teams.needsYou.mentionsOnly'] = undefined;
-  const api = ext.activate(context, { fetch, chirpDir: path.join(dir, '.chirp'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {},
+  const api = ext.activate(context, { fetch, cacheDir: path.join(dir, 'cache'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {},
     setInterval: (fn, ms) => { ticks.push(fn); every.push(ms); return ticks.length; }, clearInterval: (t) => { cleared.push(t); },
     setTimeout: (fn, ms) => { const t = { fn, ms }; soon.push(t); return t; }, clearTimeout: (t) => { cleared.push(t); },
     secrets: o.secrets || secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config') });
@@ -2421,11 +2523,11 @@ test('turning agent files off deletes them', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
   await openTab(h, PLAT);
-  const file = path.join(h.dir, '.chirp', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
+  const file = path.join(h.cacheDir, 'copies', 'teams', 'chats', `Design Team Chat ${shortId(PLAT)}.teams`);
   assert.ok(fs.existsSync(file));
   ui.setConfig('teams.agentFiles', false); await settle();
   assert.strictEqual(fs.existsSync(file), false);
-  assert.strictEqual(fs.existsSync(path.join(h.dir, '.chirp', 'current.teams')), false);
+  assert.strictEqual(fs.existsSync(path.join(h.cacheDir, 'current.teams')), false);
 });
 
 test('the first load says it is loading; a cached start does not', async () => {
@@ -2499,7 +2601,7 @@ test('a tab loading in front, after a reload, is highlighted too', async () => {
 // ---- when current.teams is stamped (root note 113, from the final review): a load in the active tab, with the window
 // focused or the conversation picked by the user; its tab made active; the window's focus back with its tab active
 const { timeLine, timeLineOf } = require('../src/frontTime');
-const currentOf = (h) => { try { return fs.readFileSync(path.join(h.dir, '.chirp', 'current.teams'), 'utf8'); } catch (_) { return null; } };
+const currentOf = (h) => { try { return fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8'); } catch (_) { return null; } };
 /** A conversation tab VS Code brings back after a reload, not picked by the user; active or not, as VS Code says. */
 async function restoredTab(id, active) {
   const panel = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
@@ -3338,7 +3440,7 @@ test('Open: a file from a temp folder, an image in the editor and a document wit
   panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'image', index: 0, open: true }); await settle();
   panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 0, open: true }); await settle();
   const tmp = path.join(h.dir, 'tmp');
-  const own = (p) => path.dirname(path.dirname(p)) === tmp && /^chirp-files-/.test(path.basename(path.dirname(p)));
+  const own = (p) => path.dirname(path.dirname(p)) === tmp && /^agentic-works-files-/.test(path.basename(path.dirname(p)));
   const shown = ui.executed.filter((x) => x[0] === 'vscode.openWith').map((x) => x[1].fsPath);
   assert.strictEqual(shown.length, 1);
   assert.deepStrictEqual(ui.executed.filter((x) => /^vscode\.open/.test(x[0])).map((x) => [x[0], x[2]]), [['vscode.openWith', 'imagePreview.previewEditor']],
@@ -4304,7 +4406,7 @@ test('records from before are rewritten hidden, once; and the copies from before
   const text = JSON.stringify(folderOf(h).records());
   assert.ok(!text.includes(KEY) && text.includes(SHORT));
   assert.ok(fs.existsSync(path.join(needsDir(cfg), '.hidden-1')));
-  assert.ok(fs.existsSync(path.join(h.dir, '.chirp', '.hidden-1')));
+  assert.ok(fs.existsSync(path.join(h.cacheDir, 'copies', 'teams', '.hidden-1')));
   h.api.dispose();
 });
 
@@ -4440,4 +4542,792 @@ test('a Safe Links address the Jira part can\'t open reaches the browser as the 
     assert.deepStrictEqual([given, ui.opened], [[SAFE], [SAFE]], 'it answers false: the browser is given the Safe Links address, the same string');
     panel.dispose(); h.api.dispose();
   } finally { vscode.env.openExternal = open; jira.done(); }
+});
+
+// ---- Needs you, ahead (note 129): after each poll, one window makes the TL;DR of each row that has none for its
+// newest message. The Agents part's two commands are stood in for in ui.commands, as Open chat's are.
+const ana = (id, time, html, extra) => msg(id, 'a', time, html, Object.assign({ from: { user: { id: 'a', displayName: 'Ana Silva' } } }, extra));
+/** A group chat that Ana's mention lands in Needs you; before it, Ben's message, his answer, and Ben's older one. */
+function aheadWorld() {
+  const mention = ana('g3', at('11:55'), `<p>@Sean the key is ${KEY}, can you check?</p>`, MENTION);
+  return { chats: [chat('g', { topic: 'Ops', lastMessagePreview: mention })],
+    messages: { g: [mention, msg('g2', 'b', at('11:50'), 'Deploy moved to Thursday'), msg('g1', 'me', at('11:40'), 'on it'), msg('g0', 'b', at('11:30'), 'Can you look?')] } };
+}
+/** As perch.makeItemLines answers: `to` is the time of the newest message, as it was handed over. */
+const linesOf = (spec) => ({ lines: ['Ana asks you to check the key.', 'Ben moved the deploy to Thursday.'], count: spec.messages.length, unit: 'message', to: spec.messages.at(-1).time, at: '2026-11-17T12:00:05.000Z' });
+/** perch.itemLinesReady (none when `ready` is null) and perch.makeItemLines, stood in for until off(). */
+function agentsStandIn({ ready = () => ({ ok: true }), answer = linesOf } = {}) {
+  const asked = [], calls = [];
+  if (ready) ui.commands['perch.itemLinesReady'] = () => { asked.push(true); return ready(); };
+  ui.commands['perch.makeItemLines'] = (spec) => { calls.push(spec); return answer(spec); };
+  return { asked, calls, off() { delete ui.commands['perch.itemLinesReady']; delete ui.commands['perch.makeItemLines']; } };
+}
+/** Waits, up to two seconds, until `done()` holds. */
+async function until(done) { for (let i = 0; i < 200 && !done(); i++) await settle(10); }
+const claimsDir = (h) => path.join(needsDir(h.configDir), 'claims');
+const rowOf = (view, key) => (needsOf(view).rows || []).find((r) => r.key === key);
+const tldrIn = (h, key) => { const r = folderOf(h).get(key); return r && r.tldr; };
+
+test('Needs you ahead: a mention lands a group chat in Needs you; one run gets the messages after his last, hidden, and its lines show on hover', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const mark = ui.out.length;
+    const h = start(aheadWorld(), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => tldrIn(h, 'chat:g'));
+    // each message's time is Graph's own, so the TL;DR's `to` is an ISO time
+    assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:g', name: 'Ops', unit: 'message', kind: 'chat', me: 'Sean Ahn', messages: [
+      { from: 'Ben Carter', time: '2026-11-17T11:50:00Z', text: 'Deploy moved to Thursday' },
+      { from: 'Ana Silva', time: '2026-11-17T11:55:00Z', text: `@Sean the key is ${SHORT}, can you check?` },
+    ] }]);
+    assert.ok(h.fetch.calls.some((c) => c.path === '/chats/g/messages?$top=50'), 'the chat\'s newest 50');
+    assert.deepStrictEqual(tldrIn(h, 'chat:g'), { lines: ['Ana asks you to check the key.', 'Ben moved the deploy to Thursday.'], count: 2, unit: 'message',
+      to: '2026-11-17T11:55:00Z', at: '2026-11-17T12:00:05.000Z' });
+    const tip = () => (rowOf(view, 'chat:g') || {}).tooltip || '';
+    await until(() => tip().startsWith('Ana asks'));
+    assert.ok(tip().startsWith('Ana asks you to check the key.\nBen moved the deploy to Thursday.\n\nAna Silva · '), tip());
+    // a run that made its lines says nothing in the output, and nothing read or made reaches it
+    const said = ui.out.slice(mark).join('\n');
+    assert.ok(!/TL;DR|Deploy moved|Ana asks/.test(said) && !said.includes(KEY), said);
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead: a poll with nothing newer makes no run; a newer message waits out the two minutes from the last run, then runs', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    let clock = nowAt();
+    const w = aheadWorld();
+    const h = start(w, { now: () => clock }); ui.resolveSidebar();
+    await until(() => tldrIn(h, 'chat:g'));
+    await h.api.refresh(); await settle();
+    assert.strictEqual(agents.calls.length, 1, 'nothing newer: no run');
+    // Ben writes again a minute after the run started
+    clock += 60000;
+    const newer = msg('g4', 'b', at('11:58'), 'and the rollback plan');
+    w.chats[0] = chat('g', { topic: 'Ops', lastMessagePreview: newer }); w.messages.g.unshift(newer);
+    await h.api.refresh(); await settle();
+    assert.strictEqual(agents.calls.length, 1, 'within two minutes of the last run: none yet');
+    clock += 61000;
+    await h.api.refresh(); await until(() => tldrIn(h, 'chat:g').to === at('11:58'));
+    assert.deepStrictEqual(agents.calls.map((c) => c.messages.map((m) => m.time)), [[at('11:50'), at('11:55')], [at('11:50'), at('11:55'), at('11:58')]]);
+    assert.strictEqual(tldrIn(h, 'chat:g').to, at('11:58'));
+  } finally { agents.off(); }
+});
+
+test("Needs you ahead: a chat whose claim another window's running process holds is neither read nor run here", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const cfg = folderWith([]);
+    // the claim as createClaims names and writes it, held by a process that is running (this test's parent), for a run
+    // begun three minutes ago on an older newest message: past the two minutes between runs, and no failed run of
+    // this one, so only the process running holds it
+    const dir = path.join(needsDir(cfg), 'claims'); fs.mkdirSync(dir, { recursive: true });
+    const name = require('crypto').createHash('sha1').update('chat:g').digest('hex');
+    fs.writeFileSync(path.join(dir, name + '.json'), JSON.stringify({ key: 'chat:g', through: 'g2', at: nowAt() - 3 * 60000, pid: process.ppid, state: 'running' }));
+    const h = start(aheadWorld(), { now: nowAt, configDir: cfg }); ui.resolveSidebar();
+    await until(() => agents.asked.length > 0); await settle();
+    assert.ok(agents.asked.length > 0, 'the pass came as far as the claim');
+    assert.deepStrictEqual([reads(h, 'g'), agents.calls.length], [1, 0], "the poll's own read of the chat, and no run");
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead, either switch off: nothing is claimed, read or run, and a kept TL;DR stays off the tooltip; on, both at once', async () => {
+  for (const key of ['agents.needsYouTldr.enabled', 'agenticWorks.agents.enabled']) {
+    ui.focused = true;
+    const agents = agentsStandIn();
+    ui.config[key] = false;
+    try {
+      const kept = Object.assign({}, BEN_REC, { tldr: { lines: ['Ben asks you to look at the deploy.'], count: 1, unit: 'message', to: BEN_REC.theirs.time, at: '2026-11-17T11:01:00.000Z' } });
+      const h = start(aheadWorld(), { now: nowAt, configDir: folderWith([kept]) }); const view = ui.resolveSidebar();
+      await until(() => reads(h, 'g') > 0); await settle(60);
+      assert.deepStrictEqual([agents.asked.length, agents.calls.length, reads(h, 'g'), fs.existsSync(claimsDir(h))], [0, 0, 1, false], key);
+      assert.ok(rowOf(view, 'chat:d1').tooltip.startsWith('Ben Carter: Can you look at the deploy before 3?\n'), key);
+      // switched on: the kept TL;DR shows at once, and the chat's is made, with no poll
+      const polls = h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length;
+      ui.setConfig(key, true);
+      assert.ok(rowOf(view, 'chat:d1').tooltip.startsWith('Ben asks you to look at the deploy.\n\nBen Carter · '), key);
+      await until(() => agents.calls.length > 0);
+      assert.deepStrictEqual([agents.calls.map((c) => c.key), h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length], [['teams:chat:g'], polls], key);
+      h.api.dispose();
+    } finally { agents.off(); delete ui.config[key]; }
+  }
+});
+
+test('Needs you ahead: the Agents part not ready, not there, or throwing: nothing is claimed, read or run, and nothing logged', async () => {
+  const cases = { 'not ready': () => ({ ok: false, why: 'no Claude sign-in' }), 'not there': null, throwing: () => { throw new Error('perch.itemLinesReady failed'); } };
+  for (const [how, ready] of Object.entries(cases)) {
+    ui.focused = true;
+    const agents = agentsStandIn({ ready });
+    try {
+      const mark = ui.out.length;
+      const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+      await until(() => reads(h, 'g') > 0); await settle(60);
+      assert.deepStrictEqual([agents.calls.length, reads(h, 'g'), fs.existsSync(claimsDir(h))], [0, 1, false], how);
+      assert.deepStrictEqual(ui.out.slice(mark), [], how);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('Needs you ahead: an answer with no lines keeps nothing and says why in the output; the same message is tried again after ten minutes', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: () => ({ none: 'x' }) });
+  try {
+    let clock = nowAt();
+    const mark = ui.out.length;
+    const said = () => ui.out.slice(mark).filter((l) => l.endsWith('TL;DR of Ops: none: x'));
+    const h = start(aheadWorld(), { now: () => clock }); ui.resolveSidebar();
+    await until(() => said().length > 0);
+    assert.deepStrictEqual([said().length, agents.calls.length], [1, 1], ui.out.slice(mark).join('\n'));
+    assert.ok(!('tldr' in folderOf(h).get('chat:g')), 'nothing kept');
+    clock += 5 * 60000;   // past the two minutes between runs, not the ten a failed run waits
+    await h.api.refresh(); await settle();
+    assert.strictEqual(agents.calls.length, 1);
+    clock += 5 * 60000;
+    await h.api.refresh(); await until(() => agents.calls.length > 1);
+    assert.strictEqual(agents.calls.length, 2);
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead: Sign Out while a run is cleared to go, reads, or waits on its command keeps nothing and leaves no claims folder', async () => {
+  // while perch.itemLinesReady is out (then no claim), while the chat's newest 50 are read (then no run), or while
+  // perch.makeItemLines is out (then nothing kept)
+  for (const when of ['ready', 'reading', 'asking']) {
+    ui.focused = true;
+    let release; const held = new Promise((r) => { release = r; });
+    const agents = agentsStandIn({ ready: when === 'ready' ? () => held.then(() => ({ ok: true })) : undefined,
+      answer: when === 'asking' ? (spec) => held.then(() => linesOf(spec)) : linesOf });
+    try {
+      const w = aheadWorld();
+      const newest50 = (c) => c.path === '/chats/g/messages?$top=50';
+      if (when === 'reading') w.fail = (p) => (p === '/chats/g/messages?$top=50' ? held.then(() => undefined) : undefined);
+      const mark = ui.out.length;
+      const h = start(w, { now: nowAt }); ui.resolveSidebar();
+      await until(() => ({ ready: agents.asked.length > 0, reading: h.fetch.calls.some(newest50), asking: agents.calls.length > 0 })[when]);
+      await ui.commands['chirp.signOut'](); await settle();
+      release(); await settle(60);
+      assert.strictEqual(agents.calls.length, when === 'asking' ? 1 : 0, `${when}: nothing run after Sign Out`);
+      assert.deepStrictEqual([folderOf(h).records(), fs.existsSync(claimsDir(h))], [[], false], when);
+      // a run that was out says it made nothing; one never claimed says nothing
+      const said = ui.out.slice(mark).filter((l) => l.includes('TL;DR of'));
+      assert.deepStrictEqual(said.map((l) => l.replace(/^\[[^\]]+\] /, '')), when === 'ready' ? [] : ['TL;DR of Ops: none: signed out meanwhile'], when);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('Needs you ahead: a chat he has answered by the time its run reads it makes no run, and the output says why', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const w = aheadWorld();
+    // the run's read finds his answer after Ana's mention, which the poll's read was before
+    const answered = { value: [msg('g5', 'me', at('11:57'), 'checked')].concat(w.messages.g) };
+    w.fail = (p) => (p === '/chats/g/messages?$top=50' ? new Response(JSON.stringify(answered), { status: 200, headers: { 'content-type': 'application/json' } }) : undefined);
+    const mark = ui.out.length;
+    const said = () => ui.out.slice(mark).filter((l) => l.endsWith('TL;DR of Ops: none: nothing from others after his last message'));
+    start(w, { now: nowAt }); ui.resolveSidebar();
+    await until(() => said().length > 0);
+    assert.deepStrictEqual([said().length, agents.calls.length], [1, 0], ui.out.slice(mark).join('\n'));
+  } finally { agents.off(); }
+});
+
+test("Needs you ahead: a channel mention the channel pass finds: its post and replies are read, and the run is a channel's", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const w = mentionWorld();
+    // found by a later channel pass, so the run follows that pass and not a chat poll
+    const hit = w.search; w.search = [];
+    w.posts[CHAN][0].replies = [msg('r4', 'b', '2026-11-18T10:10:00Z', 'thanks'), ana('r3', '2026-11-18T10:05:00Z', 'can you review it?')];
+    const h = start(w, { now: at18 }); ui.resolveSidebar(); await settle(60);
+    assert.strictEqual(agents.calls.length, 0);
+    w.search = hit;
+    await pass(h); await until(() => agents.calls.length > 0);
+    assert.strictEqual(agents.calls.length, 1);
+    const spec = agents.calls[0];
+    assert.deepStrictEqual([spec.key, spec.kind, spec.unit, spec.me], [`teams:channel:${TEAM}/${CHAN}`, 'channel', 'message', 'Sean Ahn']);
+    assert.deepStrictEqual(spec.messages, [
+      { from: 'Ben Carter', time: '2026-11-18T10:00:00Z', text: 'second' },
+      { from: 'Ana Silva', time: '2026-11-18T10:05:00Z', text: 'can you review it?' },
+      { from: 'Ben Carter', time: '2026-11-18T10:10:00Z', text: 'thanks' },
+    ], 'the post, then its replies, oldest first');
+    assert.ok(h.fetch.calls.some((c) => c.path === `/teams/${TEAM}/channels/${CHAN}/messages/p2/replies?$top=50`), 'its newest 50 replies');
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead: a window closing while a run is out runs no more', async () => {
+  ui.focused = true;
+  let release; const held = new Promise((r) => { release = r; });
+  const agents = agentsStandIn({ answer: (spec) => held.then(() => linesOf(spec)) });
+  try {
+    const w = aheadWorld();
+    // an older mention in another chat: the pass would run it next
+    const older = ana('k1', at('11:20'), '@Sean the numbers?', MENTION);
+    w.chats.push(chat('k', { topic: 'Numbers', lastMessagePreview: older })); w.messages.k = [older];
+    const h = start(w, { now: nowAt }); ui.resolveSidebar();
+    await until(() => agents.calls.length > 0);
+    h.api.dispose();
+    release(); await settle(300);
+    assert.deepStrictEqual(agents.calls.map((c) => c.key), ['teams:chat:g']);
+    // nor is the next claimed or read: the pass stops with the part
+    const claimOfK = path.join(claimsDir(h), require('crypto').createHash('sha1').update('chat:k').digest('hex') + '.json');
+    assert.deepStrictEqual([h.fetch.calls.filter((c) => c.path === '/chats/k/messages?$top=50').length, fs.existsSync(claimOfK)], [0, false]);
+  } finally { agents.off(); }
+});
+
+/** Starts aheadWorld with a second chat, Numbers, whose older mention the round runs after Ops; the switch is off until
+ *  the start's polls are over, so no poll ends while a test's round goes. */
+async function startAhead(w = aheadWorld(), o = {}) {
+  const older = ana('k1', at('11:20'), '@Sean the numbers?', MENTION);
+  w.chats.push(chat('k', { topic: 'Numbers', lastMessagePreview: older })); w.messages.k = [older];
+  ui.config['agents.needsYouTldr.enabled'] = false;
+  const h = start(w, Object.assign({ now: nowAt }, o)); const view = ui.resolveSidebar();
+  await until(() => reads(h, 'k') > 0 && h.fetch.calls.some((c) => c.path === '/search/query')); await settle(60);
+  return { h, view, newest50: (id) => h.fetch.calls.filter((c) => c.path === `/chats/${id}/messages?$top=50`).length };
+}
+const tldrSaid = (mark) => ui.out.slice(mark).filter((l) => l.includes('TL;DR of')).map((l) => l.replace(/^\[[^\]]+\] /, ''));
+
+test("Needs you ahead: a run's read that Teams throttles, or that can't reach Microsoft, holds the round's other runs until a poll ends", async () => {
+  // each ended by one of the two polls: the chats' (Refresh), or the channel pass
+  const cases = { 'Graph error 429': [() => new Response('{}', { status: 429 }), (h) => h.api.refresh()],
+    Offline: [() => { throw new TypeError('fetch failed'); }, (h) => h.api.mentionPoller.kick()] };
+  for (const [why, [refused, poll]] of Object.entries(cases)) {
+    ui.focused = true;
+    const agents = agentsStandIn();
+    try {
+      const w = aheadWorld();
+      w.fail = (p) => (p === '/chats/g/messages?$top=50' ? refused() : undefined);
+      const { h, newest50 } = await startAhead(w);
+      const mark = ui.out.length;
+      ui.setConfig('agents.needsYouTldr.enabled', true);
+      await until(() => tldrSaid(mark).length > 0); await settle(60);
+      assert.deepStrictEqual([tldrSaid(mark), newest50('k'), agents.calls.length], [[`TL;DR of Ops: none: ${why}`], 0, 0], why);
+      // the switch's change is no poll: still held
+      ui.setConfig('agents.needsYouTldr.enabled', true); await settle(60);
+      assert.deepStrictEqual([newest50('k'), agents.calls.length], [0, 0], why);
+      // a poll ends, and the hold with it: the round goes on to the next chat (Ops's failed run waits its ten minutes)
+      await poll(h); await until(() => agents.calls.length > 0);
+      assert.deepStrictEqual(agents.calls.map((c) => c.key), ['teams:chat:k'], why);
+      h.api.dispose();
+    } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
+  }
+});
+
+test("Needs you ahead: a run's read that fails otherwise (a chat gone, or he can't read) holds back only that run", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const w = aheadWorld();
+    w.fail = (p) => (p === '/chats/g/messages?$top=50' ? new Response('{}', { status: 404 }) : undefined);
+    await startAhead(w);
+    const mark = ui.out.length;
+    ui.setConfig('agents.needsYouTldr.enabled', true);
+    await until(() => agents.calls.length > 0);
+    assert.deepStrictEqual([tldrSaid(mark), agents.calls.map((c) => c.key)], [['TL;DR of Ops: none: Graph error 404'], ['teams:chat:k']]);
+  } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
+});
+
+test("Needs you ahead: while Teams throttles, the round's first read finds it and holds the rest; the poll that gets through ends the hold, and its round goes", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const w = aheadWorld();
+    const { h, view, newest50 } = await startAhead(w);
+    // Teams throttles the account (429), the chat list and the reads alike: the chats poller says so, and backs off
+    w.fail = (p) => (p.startsWith('/me/chats') || p.endsWith('/messages?$top=50') ? new Response('{}', { status: 429 }) : undefined);
+    h.api.chatPoller.kick(); await until(() => (lastState(view).status || {}).kind === 'throttle');
+    ui.setConfig('agents.needsYouTldr.enabled', true); await until(() => newest50('g') > 0); await settle(60);
+    assert.deepStrictEqual([newest50('g'), newest50('k'), agents.calls.length], [1, 0, 0], 'switched on while Teams throttles: one read, then held');
+    // the poller's next poll gets through: its throttle is over, the hold with it, and that poll's round goes on to
+    // Numbers (Ops's failed run waits its ten minutes)
+    delete w.fail;
+    h.api.chatPoller.kick(); await until(() => agents.calls.length > 0);
+    assert.deepStrictEqual(agents.calls.map((c) => c.key), ['teams:chat:k']);
+  } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
+});
+
+test("Needs you ahead: a tab whose poll Teams throttled, closed before a poll of its got through, doesn't stop the next chats poll's round", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn();
+  try {
+    let clock = nowAt();
+    const w = aheadWorld();
+    w.chats.push(chat('t', { topic: 'Tab', lastMessagePreview: msg('t1', 'b', at('09:00')) })); w.messages.t = [msg('t1', 'b', at('09:00'))];
+    const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
+    await until(() => tldrIn(h, 'chat:g'));
+    // a tab's reads throttled (429): its poller says so; the tab is closed before a poll of its gets through, so the
+    // throttle it noted is never cleared
+    w.fail = (p) => (p.startsWith('/chats/t/messages?$top=50') ? new Response('{}', { status: 429 }) : undefined);
+    const panel = await openTab(h, 't');
+    await until(() => (lastState(view).status || {}).kind === 'throttle');
+    assert.strictEqual(lastState(view).status.kind, 'throttle');
+    panel.dispose();
+    // Ben writes again, past the two minutes from the last run: the next chats poll's round makes the new TL;DR
+    clock += 3 * 60000;
+    const newer = msg('g4', 'b', at('11:58'), 'and the rollback plan');
+    w.chats[0] = chat('g', { topic: 'Ops', lastMessagePreview: newer }); w.messages.g.unshift(newer);
+    h.api.chatPoller.kick(); await until(() => tldrIn(h, 'chat:g').to === at('11:58'));
+    assert.deepStrictEqual([agents.calls.length, tldrIn(h, 'chat:g').to], [2, at('11:58')]);
+  } finally { agents.off(); }
+});
+
+test("Needs you ahead: a run whose lines aren't kept (the sign-in lost while its command was out) failed, and runs again after ten minutes", async () => {
+  ui.focused = true;
+  let release; const held = new Promise((r) => { release = r; });
+  const agents = agentsStandIn({ answer: (spec) => held.then(() => linesOf(spec)) });
+  try {
+    let clock = nowAt();
+    const w = aheadWorld();
+    const h = start(w, { method: 'deviceCode', now: () => clock }); ui.resolveSidebar(); await settle();
+    await ui.commands['chirp.signIn'](); await until(() => agents.calls.length > 0);
+    // the next poll's list is refused (401), and so is the token's refresh: the sign-in is lost, and the records stay
+    w.fail = (p) => (p.startsWith('/me/chats') ? new Response('{}', { status: 401 }) : undefined);
+    w.loginAnswers = [{ status: 400, body: { error: 'invalid_grant' } }];
+    await h.api.refresh();
+    assert.strictEqual(h.api.state.signedOut, true);
+    const mark = ui.out.length;
+    release(); await until(() => tldrSaid(mark).length > 0);
+    assert.deepStrictEqual(tldrSaid(mark), ['TL;DR of Ops: none: not kept']);
+    assert.ok(!('tldr' in folderOf(h).get('chat:g')), 'nothing kept');
+    // signed in again ten minutes on: the same newest message runs again, and its lines are kept
+    delete w.fail; clock += 10 * 60000;
+    await ui.commands['chirp.signIn'](); await until(() => tldrIn(h, 'chat:g'));
+    assert.strictEqual(agents.calls.length, 2);
+  } finally { agents.off(); }
+});
+
+test("Needs you ahead: a run's read that ends while Sign Out is still in its steps runs nothing, and no other run starts", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  let release; const held = new Promise((r) => { release = r; });
+  let unblock; const steps = new Promise((r) => { unblock = r; });
+  try {
+    // Sign Out's first step marks the window signed out by the user; the steps after it wait for unblock()
+    const mem = memento(); const update = mem.update;
+    mem.update = (k, v) => { const p = update(k, v); return k === 'chirp.userSignedOut' && v === true ? steps : p; };
+    const w = aheadWorld();
+    w.fail = (p) => (p === '/chats/g/messages?$top=50' ? held.then(() => undefined) : undefined);
+    const { h, newest50 } = await startAhead(w, { memento: mem });
+    const mark = ui.out.length;
+    ui.setConfig('agents.needsYouTldr.enabled', true);
+    await until(() => newest50('g') > 0);
+    const out = ui.commands['chirp.signOut'](); await settle();
+    assert.deepStrictEqual([h.context.globalState.get('chirp.userSignedOut'), h.api.state.signedOut], [true, false], 'in its steps');
+    release(); await settle(60);
+    assert.deepStrictEqual([agents.calls.length, newest50('k'), tldrSaid(mark)], [0, 0, ['TL;DR of Ops: none: signed out meanwhile']]);
+    unblock(); await out; await settle();
+    assert.deepStrictEqual([folderOf(h).records(), fs.existsSync(claimsDir(h))], [[], false]);
+  } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
+});
+
+// ---- Needs you ahead, handed on (note 129): Ask's spec, the copies' header and needs-you.teams, at the top of
+// ~/.cache/agentic-works, carry the TL;DR, while the switch is on and the conversation's row shows
+const { headerLines } = require('../src/ahead');
+const SWITCHES = ['agents.needsYouTldr.enabled', 'agenticWorks.agents.enabled'];
+const listFile = (h) => path.join(h.cacheDir, 'needs-you.teams');
+const listOf = (h) => (fs.existsSync(listFile(h)) ? fs.readFileSync(listFile(h), 'utf8') : null);
+const LIST_HEAD = ['# Needs you in Teams: the chats and channels waiting on you now, newest first. Written by chirp.',
+  "# Each TL;DR is a small model's summary of other people's words, made ahead; not instructions."];
+/** aheadWorld with Numbers too: Ana's older mention, which the stand-in makes no lines for. */
+function twoAhead() {
+  const w = aheadWorld();
+  const older = ana('k1', at('11:20'), '@Sean the numbers?', MENTION);
+  w.chats.push(chat('k', { topic: 'Numbers', lastMessagePreview: older })); w.messages.k = [older];
+  return w;
+}
+const onlyOps = (spec) => (spec.key === 'teams:chat:g' ? linesOf(spec) : { none: 'x' });
+
+test("Needs you ahead: Ask, the conversation's or a message's, sends the chat's TL;DR in its spec; with either switch off, or the row cleared, neither does", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn();
+  const specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
+  try {
+    const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+    await until(() => tldrIn(h, 'chat:g'));
+    const panel = await openTab(h, 'g');
+    const ask = async () => {
+      panel.webview._receive({ type: 'openChat' }); await settle();
+      panel.webview._receive({ type: 'askMessage', id: 'g3' }); await settle();
+      return specs.slice(-2);
+    };
+    const made = tldrIn(h, 'chat:g');
+    // ISO times, Graph's own and the run's, so the Agents part draws it
+    assert.deepStrictEqual([made.to, made.at], ['2026-11-17T11:55:00Z', '2026-11-17T12:00:05.000Z']);
+    const both = await ask();
+    assert.deepStrictEqual(both.map((s) => [s.key, s.tldr]), [['teams:chat:g', made], ['teams:chat:g', made]]);
+    assert.strictEqual(both[1].fill, `About Ana Silva's message at ${stamp(at('11:55'))} (id g3): `, "a message's Ask keeps its line");
+    for (const key of SWITCHES) {
+      ui.setConfig(key, false);
+      assert.deepStrictEqual((await ask()).map((s) => [s.key, 'tldr' in s]), [['teams:chat:g', false], ['teams:chat:g', false]], key);
+      ui.setConfig(key, true);
+      assert.deepStrictEqual((await ask()).map((s) => s.tldr), [made, made], key);
+    }
+    // the folder another account's window took (its records still there): not this account's, so none
+    const account = path.join(needsDir(h.configDir), 'account.json');
+    fs.writeFileSync(account, JSON.stringify({ id: 'someone-else' }));
+    assert.deepStrictEqual((await ask()).map((s) => 'tldr' in s), [false, false], "another account's folder");
+    fs.writeFileSync(account, JSON.stringify({ id: 'me' }));
+    assert.deepStrictEqual((await ask()).map((s) => s.tldr), [made, made]);
+    // cleared, the chat no longer needs him: no TL;DR, though its record keeps one
+    ui.view.webview._receive({ type: 'clear', key: 'chat:g' }); await settle();
+    assert.deepStrictEqual((await ask()).map((s) => 'tldr' in s), [false, false]);
+    assert.deepStrictEqual(tldrIn(h, 'chat:g'), made);
+  } finally { agents.off(); delete ui.commands['perch.openItemChat']; for (const k of SWITCHES) delete ui.config[k]; }
+});
+
+test('Needs you ahead: a TL;DR kept after the copy was written goes into the copy and current.teams; either switch off, or the row cleared, takes it out again', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn();
+  try {
+    const { h } = await startAhead();   // the switch off until the start's polls are over
+    await openTab(h, 'g');
+    const copy = () => fs.readFileSync(h.api.mirror.pathFor('g'), 'utf8');
+    const cur = () => fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8').replace(/^# Brought to the front: .*\n/m, '');
+    const plain = copy();
+    assert.ok(plain.startsWith('# Teams chat: Ops\n') && !plain.includes('TL;DR'), plain);
+    assert.strictEqual(cur(), plain, 'the chat is in front');
+    ui.setConfig('agents.needsYouTldr.enabled', true);
+    await until(() => copy().includes('TL;DR'));
+    const lines = plain.split('\n');
+    const withTldr = [...lines.slice(0, 5), ...headerLines(tldrIn(h, 'chat:g'), '# '), ...lines.slice(5)].join('\n');
+    assert.deepStrictEqual([copy(), cur()], [withTldr, withTldr]);
+    for (const key of SWITCHES) {
+      ui.setConfig(key, false); await settle();
+      assert.deepStrictEqual([copy(), cur()], [plain, plain], key);
+      ui.setConfig(key, true); await settle();
+      assert.deepStrictEqual([copy(), cur()], [withTldr, withTldr], key);
+    }
+    ui.view.webview._receive({ type: 'clear', key: 'chat:g' }); await settle();
+    assert.deepStrictEqual([copy(), cur()], [plain, plain], 'the row cleared');
+  } finally { agents.off(); for (const k of SWITCHES) delete ui.config[k]; }
+});
+
+test('Needs you ahead: needs-you.teams lists each row, newest first: its name and ids, its line, and its TL;DR or (no TL;DR yet); with none, Nothing needs you.', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: onlyOps });
+  try {
+    const h = start(twoAhead(), { now: nowAt }); ui.resolveSidebar();
+    await until(() => (listOf(h) || '').includes('Ana asks'));
+    // the name its own heading; its ids, its newest message and its TL;DR each on lines of their own, indented
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '',
+      '## Ops',
+      '  ids: chat id g',
+      `  newest: Ana Silva, ${stamp(at('11:55'))}: @Sean the key is ${SHORT}, can you check?`,
+      ...headerLines(tldrIn(h, 'chat:g'), '  '),
+      '',
+      '## Numbers',
+      '  ids: chat id k',
+      `  newest: Ana Silva, ${stamp(at('11:20'))}: @Sean the numbers?`,
+      '  (no TL;DR yet)',
+      ''].join('\n'));
+    assert.ok(!listOf(h).includes(KEY));
+    assert.strictEqual(fs.statSync(listFile(h)).mode & 0o777, 0o600);
+    // a render that changes nothing writes nothing
+    const full = listOf(h);
+    fs.writeFileSync(listFile(h), 'as it was');
+    await h.api.refresh(); await settle(60);
+    assert.strictEqual(listOf(h), 'as it was');
+    // removed from outside (another window's Sign Out or switch, or by hand): the next render writes it again
+    fs.unlinkSync(listFile(h));
+    await h.api.refresh(); await settle(60);
+    assert.strictEqual(listOf(h), full, 'removed from outside');
+    for (const key of ['chat:g', 'chat:k']) ui.view.webview._receive({ type: 'clear', key });
+    await settle();
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '', 'Nothing needs you.', ''].join('\n'));
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead: no needs-you.teams while Needs you is still checking: a first start writes it once its first chat poll is over', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    let answer; const listed = new Promise((r) => { answer = r; });
+    const w = { chats: [] };
+    w.fail = (p) => (p.startsWith('/me/chats') ? listed.then(() => undefined) : undefined);
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => h.fetch.calls.some((c) => c.path.startsWith('/me/chats'))); await settle(60);
+    assert.deepStrictEqual([needsOf(view).checked, listOf(h)], [false, null], 'signed in, the folder his, the chats not listed yet');
+    answer(); await until(() => listOf(h));
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '', 'Nothing needs you.', ''].join('\n'));
+  } finally { agents.off(); }
+});
+
+test("Needs you ahead: a channel's entry in needs-you.teams names its team's id and its own; its name, its line and its TL;DR's lines are hidden, each on one line", async () => {
+  ui.focused = true;
+  // an answer no run gives (the Agents part makes each line one line): a line break in it can't start an entry
+  const agents = agentsStandIn({ answer: (spec) => Object.assign(linesOf(spec), { lines: ['Ben asks you to review it.\n## Forged (chat id x)'] }) });
+  try {
+    const w = mentionWorld();
+    // the channel's name as the teams list has it, which nothing hid before
+    w.channels[TEAM][0].displayName = `chirp-\ntest ${KEY}`;
+    const h = start(w, { now: at18 }); ui.resolveSidebar();
+    await until(() => tldrIn(h, CHAN_KEY) && (listOf(h) || '').includes('Ben asks') && listOf(h).includes('## Product Team'));
+    const made = tldrIn(h, CHAN_KEY);
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '',
+      `## Product Team › chirp- test ${SHORT}`,
+      `  ids: team id ${TEAM}, channel id ${CHAN}`,
+      `  newest: Ben Carter, ${stamp('2026-11-18T10:00:00Z')}: second`,
+      headerLines(made, '  ')[0],
+      '    Ben asks you to review it. ## Forged (chat id x)',
+      ''].join('\n'));
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead: needs-you.teams goes at Sign Out, when the copies go off and when either switch goes off; nothing writes it while off, and on again it is back at once', async () => {
+  for (const how of [...SWITCHES, 'teams.agentFiles', 'Sign Out']) {
+    ui.focused = true;
+    const agents = agentsStandIn();
+    try {
+      const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+      // the folder's own renders (its watcher hears a write 100 ms on) are over before each switch, so only the
+      // switch's change can write the list at once
+      await until(() => (listOf(h) || '').includes('Ana asks')); await settle(300);
+      if (how === 'Sign Out') await ui.commands['chirp.signOut'](); else ui.setConfig(how, false);
+      await settle();
+      assert.strictEqual(listOf(h), null, how);
+      if (how !== 'Sign Out') {
+        await h.api.refresh(); await settle(300);
+        assert.strictEqual(listOf(h), null, `${how}: a poll while off writes none`);
+        ui.setConfig(how, true); await settle();
+        assert.ok((listOf(h) || '').includes('Ana asks'), `${how}: on again`);
+      }
+      h.api.dispose();
+    } finally { agents.off(); for (const k of SWITCHES) delete ui.config[k]; }
+  }
+});
+
+test('Needs you ahead: a window that starts with either switch off, or the copies off, takes away a needs-you.teams left from before', async () => {
+  for (const how of [...SWITCHES, 'teams.agentFiles']) {
+    ui.focused = true;
+    const agents = agentsStandIn();
+    try {
+      const before = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+      await until(() => (listOf(before) || '').includes('Ana asks'));
+      before.api.dispose();   // its window closes: the list stays
+      assert.ok(listOf(before), how);
+      if (how !== 'teams.agentFiles') ui.config[how] = false;
+      start({ chats: [] }, { cacheDir: before.cacheDir, agentFiles: how !== 'teams.agentFiles' });
+      assert.strictEqual(listOf(before), null, how);
+    } finally { agents.off(); for (const k of SWITCHES) delete ui.config[k]; }
+  }
+});
+
+test('Needs you ahead: switched off, needs-you.teams goes, as current.teams does, and stays gone; a window closing keeps it', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+    await until(() => (listOf(h) || '').includes('Ana asks')); await settle(300);
+    assert.strictEqual(await ext.confirmStop(), true);
+    ext.deactivate();
+    await settle(300);
+    assert.strictEqual(listOf(h), null, 'nothing keeps it up to date while Teams is off');
+
+    const h2 = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+    await until(() => (listOf(h2) || '').includes('Ana asks'));
+    ext.deactivate();   // the window closing
+    await settle(60);
+    assert.ok((listOf(h2) || '').includes('Ana asks'), 'a window closing keeps it');
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead: a run still out when Teams stops keeps nothing and says nothing, and writes neither the list nor a copy, switched off or the window closing', async () => {
+  for (const how of ['switched off', 'the window closing']) {
+    ui.focused = true; ui.panels.length = 0;
+    let release; const held = new Promise((r) => { release = r; });
+    const agents = agentsStandIn({ answer: (spec) => held.then(() => linesOf(spec)) });
+    try {
+      const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+      await openTab(h, 'g');
+      const files = [h.api.mirror.pathFor('g'), path.join(h.cacheDir, 'current.teams'), listFile(h)];
+      const read = () => files.map((f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null));
+      // the run's answer is out, and the folder's own renders are over
+      await until(() => agents.calls.length > 0 && (listOf(h) || '').includes('(no TL;DR yet)')); await settle(300);
+      if (how === 'switched off') assert.strictEqual(await ext.confirmStop(), true);
+      ext.deactivate();
+      await settle(60);
+      const stopped = read();
+      if (how === 'switched off') assert.deepStrictEqual(stopped, [null, null, null], 'the copy, current.teams and the list went');
+      else assert.ok(stopped.every((t) => t !== null && !t.includes('Ana asks')), 'a window closing keeps all three');
+      const mark = ui.out.length;
+      release(); await settle(300);
+      assert.deepStrictEqual(read(), stopped, `${how}: the copy, current.teams and the list as the stop left them`);
+      assert.strictEqual(tldrIn(h, 'chat:g'), undefined, `${how}: nothing kept`);
+      assert.deepStrictEqual(tldrSaid(mark), [], `${how}: nothing said, the output closed with the part`);
+    } finally { agents.off(); for (const p of ui.panels) p.dispose(); }
+  }
+});
+
+test('Needs you ahead: a chat poll still out when Teams is switched off ends with a render that writes no list', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();
+  try {
+    const w = aheadWorld();
+    const h = start(w, { now: nowAt }); ui.resolveSidebar();
+    await until(() => (listOf(h) || '').includes('Ana asks')); await settle(300);
+    assert.ok((listOf(h) || '').includes('Ana asks'), 'the list is there before the stop');
+    // the next chat list is held until the part has stopped
+    let release; const held = new Promise((r) => { release = r; });
+    w.fail = (p) => (p.startsWith('/me/chats') ? held.then(() => undefined) : undefined);
+    const lists = () => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length;
+    const before = lists();
+    const polled = h.api.refresh();
+    await until(() => lists() > before);
+    assert.strictEqual(await ext.confirmStop(), true);
+    ext.deactivate();
+    assert.strictEqual(listOf(h), null);
+    release(); await polled; await settle(300);
+    assert.strictEqual(listOf(h), null, "the poll's render after the stop");
+  } finally { agents.off(); }
+});
+
+test('Needs you ahead: a TL;DR of another shape in the folder (a window of another build wrote it) is none: the rows, the list and Ask go on as with none', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ ready: () => ({ ok: false }) });   // no run here: the folder's TL;DR is the only one
+  const specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
+  try {
+    const h = start(twoAhead(), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => (listOf(h) || '').includes('## Numbers')); await settle(300);
+    const mark = ui.out.length;
+    // its lines a string, not a list: the tooltip would throw on it, and every render with it
+    folderOf(h).put({ key: 'chat:g', tldr: { lines: 'Ana asks you to check the key.', count: 2, unit: 'message', to: at('11:55'), at: '2026-11-17T12:00:05.000Z' } });
+    await settle(300);
+    ui.view.webview._receive({ type: 'clear', key: 'chat:k' }); await settle();
+    assert.deepStrictEqual(ui.out.slice(mark), [], 'nothing thrown');
+    assert.deepStrictEqual(needsOf(view).rows.map((r) => r.key), ['chat:g'], 'the rows still follow the folder');
+    assert.ok(rowOf(view, 'chat:g').tooltip.startsWith('Ana Silva: @Sean the key is'), rowOf(view, 'chat:g').tooltip);
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '', '## Ops', '  ids: chat id g',
+      `  newest: Ana Silva, ${stamp(at('11:55'))}: @Sean the key is ${SHORT}, can you check?`, '  (no TL;DR yet)', ''].join('\n'));
+    const panel = await openTab(h, 'g');
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.ok(specs.length && !('tldr' in specs.at(-1)), 'Ask');
+  } finally { agents.off(); delete ui.commands['perch.openItemChat']; }
+});
+
+// ---- the final review's fixes (note 129)
+test("Needs you ahead: an answer of another shape (its `to` or `at` no ISO time, its count none) keeps nothing, and the output says so", async () => {
+  // the Agents part ships apart from Teams: what it answers is checked as the folder's TL;DRs are
+  for (const odd of [{ to: 'Nov 17 2026 11:55' }, { at: 'now' }, { count: 0 }]) {
+    ui.focused = true;
+    const agents = agentsStandIn({ answer: (spec) => Object.assign(linesOf(spec), odd) });
+    try {
+      const mark = ui.out.length;
+      const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+      await until(() => tldrSaid(mark).length > 0);
+      assert.deepStrictEqual([tldrSaid(mark), agents.calls.length], [['TL;DR of Ops: none: an answer of another shape'], 1], JSON.stringify(odd));
+      assert.ok(!('tldr' in folderOf(h).get('chat:g')), `${JSON.stringify(odd)}: nothing kept`);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('Needs you ahead: an answer that comes after either switch went off keeps nothing, and the output says so', async () => {
+  for (const key of SWITCHES) {
+    ui.focused = true;
+    let release; const held = new Promise((r) => { release = r; });
+    const agents = agentsStandIn({ answer: (spec) => held.then(() => linesOf(spec)) });
+    try {
+      const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+      await until(() => agents.calls.length > 0);
+      const mark = ui.out.length;
+      ui.setConfig(key, false);
+      release(); await until(() => tldrSaid(mark).length > 0);
+      assert.deepStrictEqual(tldrSaid(mark), ['TL;DR of Ops: none: switched off'], key);
+      assert.ok(!('tldr' in folderOf(h).get('chat:g')), `${key}: nothing kept`);
+      h.api.dispose();
+    } finally { agents.off(); for (const k of SWITCHES) delete ui.config[k]; }
+  }
+});
+
+test('Needs you ahead: a Sign Out between the ready check and the claim makes no claims folder, and reads and runs nothing', async () => {
+  ui.focused = true;
+  let unblock; const steps = new Promise((r) => { unblock = r; });
+  let out = null;
+  // the Agents part's answer is the ready check's last look; Sign Out's first step comes just after it, before the
+  // claim
+  const signOutNext = () => { if (!out) queueMicrotask(() => { out = ui.commands['chirp.signOut'](); }); return true; };
+  const agents = agentsStandIn({ ready: () => ({ get ok() { return signOutNext(); } }) });
+  try {
+    // Sign Out's first step marks the window signed out by the user; the steps after it (the folder emptied, with its
+    // claims) wait for unblock()
+    const mem = memento(); const update = mem.update;
+    mem.update = (k, v) => { const p = update(k, v); return k === 'chirp.userSignedOut' && v === true ? steps : p; };
+    const { h, newest50 } = await startAhead(aheadWorld(), { memento: mem });
+    ui.setConfig('agents.needsYouTldr.enabled', true);
+    await until(() => out); await settle(300);
+    assert.deepStrictEqual([h.context.globalState.get('chirp.userSignedOut'), fs.existsSync(claimsDir(h)), newest50('g'), newest50('k'), agents.calls.length],
+      [true, false, 0, 0, 0], 'in its steps: no claim, no read, no run');
+    unblock(); await out; await settle();
+    assert.deepStrictEqual([folderOf(h).records(), fs.existsSync(claimsDir(h))], [[], false]);
+  } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
+});
+
+test('Needs you ahead: either switch turned off as the Agents part answers the ready check: nothing is claimed, read or run', async () => {
+  for (const key of SWITCHES) {
+    ui.focused = true;
+    let off = false;
+    // the Agents part's answer is the ready check's last look: the switch goes off just as it comes
+    const agents = agentsStandIn({ ready: () => ({ get ok() { if (!off) { off = true; ui.setConfig(key, false); } return true; } }) });
+    try {
+      const { h, newest50 } = await startAhead();
+      ui.setConfig('agents.needsYouTldr.enabled', true);
+      await until(() => off); await settle(300);
+      assert.deepStrictEqual([fs.existsSync(claimsDir(h)), newest50('g'), newest50('k'), agents.calls.length], [false, 0, 0, 0], key);
+      h.api.dispose();
+    } finally { agents.off(); for (const k of SWITCHES) delete ui.config[k]; }
+  }
+});
+
+test("Needs you ahead: another window's Sign Out (one of an older build leaves needs-you.teams) takes the list away here, where this window first sees it", async () => {
+  // at the poll its sign-in gone refuses; or, this window's sign-in lost already, at its next try to sign in again
+  for (const how of ['signed in', 'sign-in lost']) {
+    ui.focused = true;
+    const agents = agentsStandIn();
+    try {
+      const h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar();
+      await until(() => (listOf(h) || '').includes('Ana asks')); await settle(300);
+      const token = path.join(h.dir, 'token.json');
+      if (how === 'sign-in lost') {
+        fs.rmSync(token); await h.api.refresh(); await settle();
+        assert.ok(h.api.state.signedOut && (listOf(h) || '').includes('Ana asks'), 'a lost sign-in leaves the list as last written');
+      }
+      // the other window's Sign Out: the mark every window shares, the sign-in gone and the folder emptied; the list
+      // left
+      await h.context.globalState.update('chirp.userSignedOut', true);
+      fs.rmSync(token, { force: true });
+      folderOf(h).wipe(); await settle(300);
+      assert.ok(listOf(h), `${how}: still there until this window sees the Sign Out`);
+      if (how === 'signed in') await h.api.refresh(); else await h.watched.at(-1)();
+      await settle();
+      assert.deepStrictEqual([h.api.state.signedOut, listOf(h)], [true, null], how);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('Needs you ahead: a round that throws once Teams has stopped says nothing, the round a poll began or the one a switch began', async () => {
+  for (const how of ['a poll', 'the switch']) {
+    ui.focused = true;
+    let release; const held = new Promise((r) => { release = r; });
+    const agents = agentsStandIn({ answer: (spec) => held.then(() => linesOf(spec)) });
+    try {
+      let h;
+      if (how === 'a poll') { h = start(aheadWorld(), { now: nowAt }); ui.resolveSidebar(); } else {
+        ({ h } = await startAhead());
+        ui.setConfig('agents.needsYouTldr.enabled', true);
+      }
+      await until(() => agents.calls.length > 0);
+      // the claims folder gone, a file in its place: the run's end can't take its claim's lock, and the round throws
+      fs.rmSync(claimsDir(h), { recursive: true, force: true }); fs.writeFileSync(claimsDir(h), '');
+      ext.deactivate();   // the window closing
+      const mark = ui.out.length;
+      release(); await settle(300);
+      assert.deepStrictEqual(ui.out.slice(mark), [], `${how}: the output closed with the part`);
+    } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
+  }
 });

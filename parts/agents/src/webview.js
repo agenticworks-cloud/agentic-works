@@ -120,6 +120,12 @@ ${glyphCss}
   .sa { cursor: pointer; text-decoration: underline dotted; }
   .subs { font-size: 11px; color: var(--vscode-descriptionForeground); overflow-x: auto; }
   .work + .subs { flex: none; padding: 0 12px 6px; }
+  /* The tasks in the background, opened from where the working line names them: each with how long it has run and a Stop
+     of its own (taskList) */
+  .bgs { flex: none; padding: 0 12px 6px; }
+  .bgs td.task { white-space: normal; color: var(--vscode-foreground); }
+  .bgs button { font-size: 11px; padding: 0 8px; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+  .bgs button:disabled { opacity: .6; cursor: default; }
   .subs table { border-collapse: collapse; }
   .subs th, .subs td { padding: 1px 10px 1px 0; text-align: left; white-space: nowrap; vertical-align: baseline; }
   .subs th { font-weight: 600; }
@@ -919,13 +925,19 @@ ${glyphCss}
       t.addEventListener('mousedown', (e) => { if (p.editing && t.contains(p.editing.box) && e.target !== p.editing.box) e.preventDefault(); });
     }
     const subs = el('div', 'subs'); subs.hidden = true;   // the running turn's sub-agents as a table, opened from the count at the foot
+    // the tasks in the background, each with a Stop of its own (taskList), opened from where the working line names them:
+    // there, words to click, made once, so the line drawn again each second leaves them under the pointer and the keyboard
+    const bgs = el('div', 'subs bgs'); bgs.hidden = true;
+    const tasks = el('span', 'sa tasks'); tasks.tabIndex = 0; tasks.setAttribute('role', 'button');
+    tasks.addEventListener('click', () => { p.bgsOpen = !p.bgsOpen; syncWork(p.sid); });
+    tasks.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tasks.click(); } });
     const mx = el('div', 'subs mx'); mx.hidden = true;    // the whole session's usage, thread by thread, opened from the footer
     const ix = el('div', 'subs mx ix'); ix.hidden = true;  // the codebase search index, folder by folder, opened from the footer
     const pu = el('div', 'subs mx pu'); pu.hidden = true;  // the vendor's usage: the plan's windows or the cost, opened from the footer
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
-    root.append(pinned, log, jump, dock, work, subs, mx, ix, pu); $panes.append(root);
+    root.append(pinned, log, jump, dock, work, subs, bgs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, tldr: null, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = atEnd(log); syncJump(p); repin(p); });
@@ -957,25 +969,30 @@ ${glyphCss}
     else { p.topic.textContent = topic; p.topic.title = topicTip(topic); p.topic.hidden = !topic; }
     placeTopic(p, !busy && t && typeof t.topic === 'string' ? t.topic : '');   // between turns, at the transcript's end
     if (ed) keepBox(ed, keep);
+    // where the line names what runs in the background, the words open their list, each task with a Stop of its own; their
+    // tooltip is the line's, each task by name, and says so
+    const named = (words) => { if (p.tasks.textContent !== words) p.tasks.textContent = words; return p.tasks; };
+    p.tasks.title = bg.length ? p.work.title + '\\nClick for each, with a Stop of its own' : '';
     if (!busy && (bg.length || compacting)) {     // between turns, what runs on in the background (Claude Code's tasks, its compacting): quieter than a turn
       p.doing = ''; p.asking = 0; p.subs.hidden = true;
       p.work.className = 'work bg';
       // Claude Code compacting a tab left idle is said first, the tasks counted beside it (Sean, 2026-12-11)
       if (compacting) {
-        p.what.textContent = 'Compacting…';
-        p.took.textContent = span(Date.now() - t.compacting) + (bg.length ? ' · ' + bg.length + ' in the background' : '');
+        const time = span(Date.now() - t.compacting);
+        setParts(p.what, ['Compacting…']);
+        setParts(p.took, bg.length ? [time + ' · ', named(bg.length + ' in the background')] : [time]);
       } else {
-        p.what.textContent = 'In the background: ' + (bg.length > 1 ? bg.length + ' tasks' : bg[0].description || 'a task');
-        p.took.textContent = span(Date.now() - Math.min(...bg.map((x) => x.since || Date.now())));
+        setParts(p.what, ['In the background: ', named(bg.length > 1 ? bg.length + ' tasks' : bg[0].description || 'a task')]);
+        setParts(p.took, [span(Date.now() - Math.min(...bg.map((x) => x.since || Date.now())))]);
       }
       p.took.title = '';
     } else if (busy) {
       p.work.className = 'work' + (p.asking ? ' ask' : '');
       // compacting in a turn is said in place of what it does, which goes on once it is done (Sean, 2026-12-11)
       if (!still) p.what.textContent = p.asking ? 'Waiting for your answer' : compacting ? 'Compacting…' : (p.doing || 'Working') + '…';
-      p.took.textContent = t.busySince ? span(Date.now() - t.busySince) : '';
-      if (t.queued) p.took.textContent += (p.took.textContent ? ' · ' : '') + t.queued + ' queued';
-      if (bg.length) p.took.textContent += (p.took.textContent ? ' · ' : '') + bg.length + ' in the background';
+      let words = t.busySince ? span(Date.now() - t.busySince) : '';
+      if (t.queued) words += (words ? ' · ' : '') + t.queued + ' queued';
+      setParts(p.took, bg.length ? [words + (words ? ' · ' : ''), named(bg.length + ' in the background')] : [words]);
       // Codex: the sub-agents the turn has started, which its SDK does not report; each by name in the tooltip, and the
       // count opens a table of them, each with its model and what its turns cost, read from its own thread file
       const sa = t.subagents;
@@ -990,6 +1007,10 @@ ${glyphCss}
         if (p.subsOpen) subsTable(p.subs, sa.list);
       } else { p.took.title = ''; p.subs.hidden = true; }
     } else { p.doing = ''; p.asking = 0; p.subs.hidden = true; }
+    // the list of the tasks in the background, as opened from the line: closed once none runs, so the next start closed
+    if (!bg.length) p.bgsOpen = false;
+    p.bgs.hidden = !p.bgsOpen; p.tasks.setAttribute('aria-expanded', String(p.bgsOpen));
+    if (p.bgsOpen) taskList(p, bg);
     // the head of the line: while a turn runs and asks nothing, the tab's icon moving (workIcon: what its editor tab shows
     // while it works, the company's mark being drawn or Claude's splash breathing), in the theme's light or dark; the
     // spinner otherwise, or when the file can't be shown
@@ -1108,6 +1129,48 @@ ${glyphCss}
   function subModel(x) { return x.models && x.models.length > 1 ? x.models.map((m) => m.model + ' ×' + m.turns).join(' → ') : x.model ? x.model + (x.effort ? ' · ' + x.effort : '') : ''; }
   function subTokens(x) { const k = x.tokens || {}; return 'in ' + fmtTok(k.input) + (k.cached ? ' (cached ' + fmtTok(k.cached) + ')' : '') + ' · out ' + fmtTok(k.output); }
   function subWords(x) { return x.name + ': ' + subState(x.state) + (x.reports ? ', ' + x.reports + (x.reports > 1 ? ' reports' : ' report') : '') + (x.model ? ' · ' + subModel(x) + ' · ' + subTokens(x) : ''); }
+  /**
+   * A line's words, some of them things to click, put in place over what is there: a text changed where it is, a thing
+   * to click left where it is. The working line is drawn again each second, and a press on a thing taken out from under
+   * the pointer is lost, as is the keyboard on it.
+   */
+  function setParts(node, parts) {
+    parts.forEach((x, i) => {
+      const at = node.childNodes[i] || null;
+      if (typeof x !== 'string') { if (at !== x) node.insertBefore(x, at); }
+      else if (at && at.nodeType === 3) { if (at.nodeValue !== x) at.nodeValue = x; }
+      else node.insertBefore(document.createTextNode(x), at);
+    });
+    while (node.childNodes.length > parts.length) node.lastChild.remove();
+  }
+  /**
+   * The tasks in the background, each with how long it has run and a Stop of its own (Sean, 2026-12-18: "do we have no
+   * way to stop background work?"), which asks the host to stop that one: the turn and the other tasks go on. Stopping
+   * while the host says so (stopping, till Claude Code lists it no more). Row by row, each kept while its task is
+   * listed, so the time ticking each second leaves a Stop being pressed where it is.
+   */
+  function taskList(p, list) {
+    let table = p.bgs.firstChild; if (!table) p.bgs.append(table = el('table'));
+    const rows = p.taskRows, ids = new Set(list.map((x) => x.id));
+    for (const [id, r] of rows) if (!ids.has(id)) { r.tr.remove(); rows.delete(id); }
+    for (const x of list) {
+      let r = rows.get(x.id);
+      if (!r) {
+        const stop = el('button', null, 'Stop'), cell = el('td');
+        stop.type = 'button'; stop.title = 'Stop this task; the conversation and any other task go on';
+        stop.addEventListener('click', () => { if (stop.disabled) return; stop.disabled = true; stop.textContent = 'Stopping…'; vscode.postMessage({ type: 'stopTask', sid: p.sid, task: x.id }); });
+        r = { tr: el('tr'), task: el('td', 'task'), time: el('td', 'n'), stop };
+        cell.append(stop); r.tr.append(r.task, r.time, cell); rows.set(x.id, r);
+      }
+      const words = x.description || 'a task', time = x.since ? span(Date.now() - x.since) : '', label = x.stopping ? 'Stopping…' : 'Stop';
+      if (r.task.textContent !== words) r.task.textContent = words;
+      if (r.time.textContent !== time) r.time.textContent = time;
+      if (r.stop.textContent !== label) r.stop.textContent = label;
+      r.stop.disabled = !!x.stopping;
+    }
+    const order = list.map((x) => rows.get(x.id).tr);
+    if (order.some((tr, i) => table.children[i] !== tr)) for (const tr of order) table.append(tr);
+  }
   /** The table of a turn's sub-agents, built again each time it is shown. */
   function subsTable(box, list) {
     box.textContent = '';
@@ -2145,7 +2208,8 @@ ${glyphCss}
       case 'user': {
         // a new turn's message: its answer is still to come. Not a queued one, nor one taken up from the queue since (a
         // replay has it, marked, where it was queued: before the line of the turn it waited on)
-        endLive(p); if (!m.queued && !m.dequeued) p.answer = ''; if (m.text) p.sent.push(m.text); const d = add(p, 'user' + (m.queued ? ' queued' : ''), '');
+        endLive(p); p.tldr = null;   // a TL;DR drawn before a message of his stays (note 129)
+        if (!m.queued && !m.dequeued) p.answer = ''; if (m.text) p.sent.push(m.text); const d = add(p, 'user' + (m.queued ? ' queued' : ''), '');
         const thumbs = Array.isArray(m.thumbs) ? m.thumbs.filter((t) => typeof t === 'string' && /^data:image\\/(png|jpeg|webp);base64,/.test(t)) : [];
         const unseen = (m.images || 0) - thumbs.length;    // images with no thumbnail are counted instead
         const tags = [m.queued ? 'queued' : '', unseen > 0 ? unseen + (unseen > 1 ? ' images' : ' image') : '', m.tag || ''].filter(Boolean);
@@ -2163,6 +2227,14 @@ ${glyphCss}
         }
         if (thumbs.length) { const row = el('div', 'pics'); for (const t of thumbs) { const i = document.createElement('img'); i.src = t; i.alt = 'pasted image'; i.title = 'Click to see it larger'; i.addEventListener('click', () => { i.classList.toggle('big'); i.title = i.classList.contains('big') ? 'Click to shrink it' : 'Click to see it larger'; }); row.append(i); } d.append(row); }
         d.promptText = m.text || ''; d.append(linkified(m.text)); ticketed(d); break; }
+      // a TL;DR made ahead, which Ask drew (note 129): his message "TL;DR", with what was read as its tag (as
+      // attached files are named), and the lines as its answer, as plain text. One drawn and not sent yet (p.tldr)
+      // gives way to it. It is no message of his: nothing for the box's history, no turn's work, no answer to copy
+      case 'tldr': {
+        if (p.tldr) for (const n of p.tldr) n.remove();
+        const u = add(p, 'user', ''); if (m.label) u.append(el('span', 'tag', String(m.label))); u.append('TL;DR'); u.promptText = 'TL;DR';
+        const a = add(p, 'assistant', ''); for (const l of Array.isArray(m.lines) ? m.lines : []) a.append(el('div', null, String(l)));
+        p.tldr = [u, a]; break; }
       case 'delta': if (!p.live) p.live = add(p, 'assistant md live', ''); news(p); p.liveText += m.text; p.live.textContent = ''; p.live.append(drawn(p.liveText)); copyable(p.live); ticketed(p.live); break;
       case 'text': { endLive(p); if (!m.sub) p.answer = m.text; const d = add(p, 'assistant md', ''); d.append(drawn(m.text)); copyable(d); ticketed(d); break; }
       case 'thinking': endLive(p); add(p, 'thinking', m.text.length > 400 ? m.text.slice(0, 400) + '…' : m.text); break;
@@ -2285,7 +2357,7 @@ ${glyphCss}
         break;
       case 'session': p.work.title = 'session ' + m.id; break;
       case 'error': endLive(p); addLinked(p, 'error', m.text); break;
-      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.cards.clear(); p.log.textContent = ''; p.answer = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.stick = true; p.sent.length = 0; p.hist = null; break;
+      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.cards.clear(); p.log.textContent = ''; p.answer = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.tldr = null; p.stick = true; p.sent.length = 0; p.hist = null; break;
       case 'fill': if (sid === active) { $input.value = m.text; grow(); focusInput(); } else p.draft = m.text; break;
       case 'insert': if (sid === active) insert(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'append': if (sid === active) append(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;

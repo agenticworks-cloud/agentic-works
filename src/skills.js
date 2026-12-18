@@ -12,10 +12,15 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { oldPlaces } = require('./places');
 
 const TARGETS = ['.claude/skills', '.agents/skills'];
 const RECORD = '.config/agentic-works/skills.json';
-const OWN_RECORD = '.config/agentic-works/own-skills.json';
+const OWN_RECORD = '.config/agentic-works/own-skills-2.json';
+// The own skills' record of an older Agentic Works, which may still run beside this one (in another kind of VS Code),
+// by its path from the home folder, as src/places.js names it with every old place. This version's record begins from
+// it and never writes it.
+const OLD_OWN_RECORD = oldPlaces('').ownSkillsRecord;
 const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;   // as company.js checks it
 const MAX_ENTRIES = 200;
 const MAX_BYTES = 1024 * 1024;
@@ -134,16 +139,21 @@ function ownSkills(root) {
  * removed. Returns { installed, updated, removed, kept } (lines "<id> in ~/<folder>"), or { busy: true } while another
  * window's pass runs; logs each change and each copy left alone. `record` (from `home`) is this kind's record, and
  * `gone` reads after "is" for a skill no longer listed; `off`, the ids among those the user turned off, read so instead.
+ * `beginFrom` (from `home`) is an older version's record: while `record`'s file is missing and that one is there, `record`
+ * begins as a copy of it (made whole, under the lock) and the older one is left exactly as it was.
  */
-function syncSkills(skills, { home = os.homedir(), log = () => {}, record: recordPath = RECORD, gone = 'no longer in the company file', off = [] } = {}) {
+function syncSkills(skills, { home = os.homedir(), log = () => {}, record: recordPath = RECORD, gone = 'no longer in the company file', off = [], beginFrom } = {}) {
   const why = (id) => (off.includes(id) ? 'turned off in the Skills list' : gone);   // off: the ids the user turned off (src/skillChoices.js)
   const recordFile = path.join(home, recordPath);
+  const olderFile = beginFrom ? path.join(home, beginFrom) : null;
   const out = { installed: [], updated: [], removed: [], kept: [] };
-  if (!skills.length && !exists(recordFile)) return out;   // nothing to do, and nothing written
+  if (!skills.length && !exists(recordFile) && !(olderFile && exists(olderFile))) return out;   // nothing to do, and nothing written
   fs.mkdirSync(path.dirname(recordFile), { recursive: true, mode: 0o700 });
   const lockFile = `${recordFile}.lock`;
   if (!lock(lockFile)) { log('Skills: another window is setting them up; left to it'); return { ...out, busy: true }; }
   try {
+    // only while still missing, now that no other pass runs; an unreadable older record begins an empty one
+    if (olderFile && !exists(recordFile) && exists(olderFile)) writeRecord(recordFile, readRecord(olderFile));
     const record = readRecord(recordFile);
     const save = () => writeRecord(recordFile, record);   // after each change, so a pass cut short loses none
     const wanted = new Set(skills.map((s) => s.id));
@@ -219,4 +229,4 @@ function syncSkills(skills, { home = os.homedir(), log = () => {}, record: recor
   }
 }
 
-module.exports = { syncSkills, ownSkills, TARGETS, RECORD, OWN_RECORD };
+module.exports = { syncSkills, ownSkills, TARGETS, RECORD, OWN_RECORD, OLD_OWN_RECORD };

@@ -250,7 +250,7 @@
     const line = el('div', 'line');
     line.append(el('span', 'time', m.allDay ? 'All day' : clock(m.start)), el('span', 'name', m.title));
     if (m.place) line.append(el('span', 'place', '· ' + m.place));
-    if (m.joinable) line.append(el('button', 'join', 'Join'));
+    if (m.joinable && m.end > now) line.append(el('button', 'join', 'Join'));   // none once it has ended
     row.append(line);
     return row;
   }
@@ -267,7 +267,7 @@
     const c = state.calendar;
     const show = !!c && !!c.show && !(!state.account && !!state.signIn);
     todayHead.hidden = !show;
-    const closed = !!saved.todayClosed;
+    const closed = todayFolded(c);
     todayList.hidden = !show || closed;
     todayHead.setAttribute('aria-expanded', String(!closed));
     todayTwisty.textContent = closed ? '›' : '⌄';
@@ -298,7 +298,23 @@
     todayList.replaceChildren(...out);
     mark();
   }
-  function toggleToday() { saved.todayClosed = !saved.todayClosed; vscode.setState(saved); render(); }
+  // Folded by him (todayClosed, kept across days), or by itself once nothing is left today, unless he opened it again
+  // that day (todayOpenedOn, the day's date). Before calendar access it never folds by itself.
+  const dayKey = (ms) => { const t = new Date(ms); return [t.getFullYear(), t.getMonth() + 1, t.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+  const nothingLeft = (c) => !!c && c.access === 'allowed' && !meetingsNow().left.length;
+  function todayFolded(c) {
+    if (saved.todayClosed) return true;
+    return nothingLeft(c) && saved.todayOpenedOn !== dayKey(Date.now());
+  }
+  function toggleToday() {
+    const c = state.calendar, today = dayKey(Date.now());
+    if (todayFolded(c)) {
+      if (saved.todayClosed) saved.todayClosed = false;
+      if (todayFolded(c)) saved.todayOpenedOn = today;   // folded by itself: open for the rest of the day
+    } else if (nothingLeft(c) && saved.todayOpenedOn === today) delete saved.todayOpenedOn;   // back to folded by itself
+    else saved.todayClosed = true;
+    vscode.setState(saved); render();
+  }
   // the minute: the now line, the faded past and the next move without asking the host
   setInterval(() => { if (state.calendar) renderToday(); }, 60000);
 
@@ -431,6 +447,18 @@
   // the view switched to, which is VS Code giving the page the focus: the filter takes it, while the lists show and nothing
   // else in the page has it (Sean, 2026-12-05: "for sessions and teams explorers, the search entry, can we give it focus when
   // the tab is select and switched to?")
-  window.addEventListener('focus', () => { if (!chats.hidden && (!d.activeElement || d.activeElement === d.body)) filter.focus(); });
+  // A press in the page is not the view switched to (Sean, 2026-12-18: "when i scroll down on the sidebar and click a chat, the
+  // sidebar just scrolls back to the top doing nothing"): a page without the focus gets it between the press and the release,
+  // and the filter taking it scrolled the list to the top, so the release landed on another row and no click came. The press
+  // is forgotten at its release, as the focus arrives, or as the page loses the focus (a release outside it). Taking the
+  // focus, the filter leaves the list where it is.
+  let pressed = false;
+  d.addEventListener('mousedown', () => { pressed = true; }, true);
+  d.addEventListener('mouseup', () => { pressed = false; }, true);
+  window.addEventListener('blur', () => { pressed = false; });
+  window.addEventListener('focus', () => {
+    if (pressed) { pressed = false; return; }
+    if (!chats.hidden && (!d.activeElement || d.activeElement === d.body)) filter.focus({ preventScroll: true });
+  });
   vscode.postMessage({ type: 'ready' });
 })();

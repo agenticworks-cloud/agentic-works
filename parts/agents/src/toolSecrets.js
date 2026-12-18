@@ -104,9 +104,18 @@ function mcpKind(tool) {
 /** An MCP tool as an ask names it, its server then its own name: "ms365: send-chat-message". */
 const mcpLabel = (tool) => { const m = MCP_NAME.exec(tool); return m ? `${m[1]}: ${m[2]}` : tool; };
 
-/** Agentic Works' copies of chats, tickets, pages, emails and PR pages, under home (permissions.js's COPY_FOLDERS). */
-const COPY_DIRS = ['.chirp', '.jay', '.cache/agentic-works/repo-pages', '.cache/agentic-works/email'];
+/**
+ * Agentic Works' copies of chats, tickets, pages, emails and PR pages, under home (permissions.js's COPY_FOLDERS): now
+ * ~/.cache/agentic-works/copies, then an older version's places, which it keeps writing until its windows are reloaded
+ * (~/.chirp, ~/.jay, ~/.cache/agentic-works/repo-pages and ~/.cache/agentic-works/email).
+ */
+const COPY_DIRS = ['.cache/agentic-works/copies', '.chirp', '.jay', '.cache/agentic-works/repo-pages', '.cache/agentic-works/email'];
 const COPY_SEGS = COPY_DIRS.map((d) => d.split('/'));
+/** The current item of each part and the lists of what needs him (note 129), now at the top of ~/.cache/agentic-works:
+ *  a Read of one counts as someone else's text. */
+const COPY_FILES = ['current.teams', 'current.jira', 'current.confluence', 'current.email', 'current-pr.md', 'current-commit.md',
+  'needs-you.teams', 'needs-you.email'].map((f) => '.cache/agentic-works/' + f);
+const COPY_FILE_SEGS = COPY_FILES.map((f) => f.split('/'));
 // MCP servers whose answers come from the user's own machine: the codebase search reads the repositories, as Read does,
 // and the editor's (ide) gives its diagnostics and its kernel's output, as a command's
 const OWN_SERVERS = new Set(['codebase', 'ide']);
@@ -117,7 +126,7 @@ const within = (rel) => rel !== '..' && !rel.startsWith('..' + path.sep) && !pat
  * Where a tool that ran brought someone else's text into the session, in a few words for the ask, or null: any MCP tool's
  * answer but those of OWN_SERVERS (a change's too: it often answers with the whole item), a resource read from one of the
  * others (ReadMcpResourceTool), a WebFetch (by its host) or a WebSearch, and a Read of Agentic Works' copies (COPY_DIRS
- * under home) or a Grep of them that answers with lines (output_mode content; by default it gives file names, as Glob
+ * and COPY_FILES under home) or a Grep of them that answers with lines (output_mode content; by default it gives file names, as Glob
  * does). A Grep searches hidden folders, so one of a folder holding a copy counts too: home, a parent of home, ~/.cache,
  * ~/.cache/agentic-works; one naming no path searches the working folder. A path is compared as written, after `~` and
  * the working folder; with no home, no copy is named.
@@ -150,7 +159,8 @@ function outsideSource(tool, input, at) {
   const rel = path.relative(home, p);
   if (!within(rel)) return tool === 'Grep' && path.relative(p, home) && within(path.relative(p, home)) ? `Grep ${p}` : null;
   const segs = rel ? rel.split(path.sep) : [];
-  const inside = COPY_SEGS.some((ds) => ds.length <= segs.length && ds.every((x, i) => x === segs[i]));
+  const inside = COPY_SEGS.some((ds) => ds.length <= segs.length && ds.every((x, i) => x === segs[i]))
+    || COPY_FILE_SEGS.some((fs) => fs.length === segs.length && fs.every((x, i) => x === segs[i]));
   const holds = tool === 'Grep' && COPY_SEGS.some((ds) => segs.length < ds.length && segs.every((x, i) => x === ds[i]));
   return inside || holds ? `${tool} ${segs.length ? '~/' + segs.join('/') : '~'}` : null;
 }
@@ -687,6 +697,6 @@ const text = {
 
 module.exports = {
   askFor, placeholderRefusal, checkOutput, outputStrings, checkText, named, allowMarks, foundValues, maskText, whereOf, phrases, canHide,
-  text, holdsAnyOf, mcpKind, outsideSource, mcpAnswer, walk, MCP_NAME, COPY_DIRS, ASK_MATCHER,
+  text, holdsAnyOf, mcpKind, outsideSource, mcpAnswer, walk, MCP_NAME, COPY_DIRS, COPY_FILES, ASK_MATCHER,
   MIN_HIDE_VERSION, MAX_CHECK_CHARS, MAX_WHERE, MAX_ALLOW, MAX_SHOW, SKIP_TOOLS, KEEP_KEYS, PLACEHOLDER_RE,
 };

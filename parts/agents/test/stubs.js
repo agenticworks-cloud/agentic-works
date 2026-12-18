@@ -128,6 +128,8 @@ class FakeAgent {
     const i = this.waitingIds.indexOf(qid); if (i < 0) return { ok: false, why: 'taken' };
     this.waitingIds.splice(i, 1); this.waiting.splice(i, 1); return { ok: true };
   }
+  /** Claude: stop one task in the background, as Claude Code would; `knobs.stopTask(id)`, when set, answers in its place */
+  async stopTask(id) { (this.stops = this.stops || []).push(id); return knobs.stopTask ? knobs.stopTask(id) : { ok: true }; }
   setPermissionMode(m) { this.modes.push(m); }
   setSandboxMode(m) { this.modes.push(m); }
   setEffort(e) { this.efforts.push(e); }
@@ -195,14 +197,14 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     writeScope(id, value) { if (ibox.failScope) throw new Error(ibox.failScope); ibox.scopes.push([id, value]); }
     removeScope(id) { ibox.scopes.push([id, null]); }
     isInstalled() { return !!ibox.installed; }
-    mcpServer(here) { return { command: ibox.installed ? '/home/u/.local/share/perch/codeindex/venv/bin/python' : this.python, args: ['/ext/fennets.perch/codeindex/server.py'], env: Object.assign({ CODEINDEX_MODELS: '/home/u/.local/share/perch/codeindex/models' }, typeof here === 'string' ? { CODEINDEX_HERE: here } : {}) }; }
+    mcpServer(here) { return { command: ibox.installed ? '/home/u/.local/share/agentic-works/codeindex/venv/bin/python' : this.python, args: ['/ext/fennets.perch/codeindex/server.py'], env: Object.assign({ CODEINDEX_MODELS: '/home/u/.local/share/agentic-works/codeindex/models' }, typeof here === 'string' ? { CODEINDEX_HERE: here } : {}) }; }
     async files(here, query) { const f = ibox.files; return typeof f === 'function' ? f(here, query) : f === undefined ? null : f; }
     async check(roots) { (ibox.checks = ibox.checks || []).push(roots); return ibox.checkAnswer === undefined ? null : ibox.checkAnswer; }
     progress() { return ibox.progress || null; }
     paused() { return !!ibox.userPaused; }
     setPaused(on) { ibox.userPaused = !!on; }
     async status(roots) { const list = Array.isArray(roots) ? roots : [roots]; (ibox.statusAsked = ibox.statusAsked || []).push(list); if (ibox.failStatus) throw new Error(ibox.failStatus); return ibox.status || { meaning: !!ibox.installed, folders: list.map((r) => ({ name: require('path').basename(r), root: r, off: false, built: true, files: 10, sections: 40, vectors: ibox.installed ? 40 : 0, updated: 1, updating: false, embedding: false, ignore: [] })) }; }
-    async install(onStep) { ibox.installs++; onStep('Creating a private Python environment', 5); if (ibox.failInstall) throw new Error(ibox.failInstall); onStep('Ready', 100); ibox.installed = true; return { ready: true }; }
+    async install(onStep) { ibox.installs++; (ibox.installedFor = ibox.installedFor || []).push(this.o.oldModels || null); onStep('Creating a private Python environment', 5); if (ibox.hold) await ibox.hold; if (ibox.busyInstall) throw Object.assign(new Error('another window is setting up code search'), { busy: true }); if (ibox.failInstall) throw new Error(ibox.failInstall); onStep('Ready', 100); ibox.installed = true; return { ready: true }; }
   }                 // mutable, so a test can change a setting and fire the change event
   const cats = Object.assign({}, CATALOGS, catalogs);     // pass { claude: null } to simulate an agent that cannot list models
   const loads = { claude: 0, codex: 0 };
@@ -214,9 +216,11 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   // the speech-to-text engine on the workspace machine, and the recorder on the machine the user sits at
   const vbox = Object.assign({ installed: true, text: 'hello world', installs: [], starts: 0, stops: 0, requests: [], failInstall: null, failTranscribe: null, failStart: null }, voice);
   class FakeEngine {
-    constructor(o) { this.o = o; this.model = o.model; this.home = '/home/u/.local/share/perch/voice'; engines.push(this); }
+    constructor(o) { this.o = o; this.model = o.model; this.home = '/home/u/.local/share/agentic-works/voice'; engines.push(this); }
     isInstalled() { return vbox.installed; }
-    async install(onStep) { vbox.installs.push(this.o.model); onStep('Creating a private Python environment', 5); onStep('Installing the speech-to-text runtime', 15); if (vbox.failInstall) throw new Error(vbox.failInstall); onStep('Ready', 100); vbox.installed = true; return { ready: true, device: 'cuda' }; }
+    // one at a time, as the real engine's: a second ask gets the run in progress
+    install(onStep) { if (!this.installing) this.installing = this._install(onStep).finally(() => { this.installing = null; }); return this.installing; }
+    async _install(onStep) { vbox.installs.push(this.o.model); onStep('Creating a private Python environment', 5); onStep('Installing the speech-to-text runtime', 15); if (vbox.hold) await vbox.hold; if (vbox.busyInstall) throw Object.assign(new Error('another window is setting up voice input'), { busy: true }); if (vbox.failInstall) throw new Error(vbox.failInstall); onStep('Ready', 100); vbox.installed = true; return { ready: true, device: 'cuda' }; }
     start() { vbox.starts++; return vbox.failStart ? Promise.reject(new Error(vbox.failStart)) : Promise.resolve({ device: 'cuda' }); }
     async transcribe(a) { vbox.requests.push(a); if (vbox.failTranscribe) throw new Error(vbox.failTranscribe); return { text: typeof vbox.text === 'function' ? vbox.text(a) : vbox.text, language: 'en', seconds: 2, took_ms: 9 }; }
     stop() { vbox.stops++; }
@@ -224,7 +228,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const abox = Object.assign({ missing: false, installed: ['new'], calls: [], prefixes: [], available: { ok: true, api: 1, devices: ['Headset Microphone'], device: 'Headset Microphone', busy: false }, start: { ok: true, id: 'rec-1', device: 'Headset Microphone', sampleRate: 16000, maxSeconds: 180, picked: 'first-input' },
     levels: [], level: { ok: true, level: 0.4, seconds: 1.2, ended: null, silent: false }, stop: { ok: true, pcm: Buffer.alloc(64000).toString('base64'), sampleRate: 16000, seconds: 2, silent: false, device: 'Headset Microphone', ended: null },
     // an Agentic Works Audio that can transcribe on the user's own machine (api 2)
-    engine: { ok: true, installed: true, gpu: true, home: '/home/me/.local/share/perch/voice', host: 'laptop' }, setup: { ok: true }, warm: { ok: true }, unload: { ok: true },
+    engine: { ok: true, installed: true, gpu: true, home: '/home/me/.local/share/agentic-works/voice', host: 'laptop' }, setup: { ok: true }, warm: { ok: true }, unload: { ok: true },
     transcribe: { ok: true, text: 'local words', language: 'en', seconds: 2, silent: false, device: 'Headset Microphone', ended: null } }, audio);
   // abox.installed: Agentic Works Audio ('new') answers _agenticWorks.audio.*, and _perch.audio.* while Perch Audio
   // ('old') isn't installed; Perch Audio answers _perch.audio.*. abox.missing: neither. Every call, found or not, is
@@ -350,7 +354,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     // getCommands lists the part's own commands and the other extensions' in commandAnswers
     commands: { registerCommand: (id, fn) => { commands[id] = fn; return { dispose() {} }; }, getCommands: async () => [...Object.keys(commands), ...Object.keys(ui.commandAnswers || {})], executeCommand: async (id, ...args) => { if (ui.commandAnswers && id in ui.commandAnswers) { ui.executedWith.push([id, ...args]); return ui.commandAnswers[id](...args); } if (ui.answers && id in ui.answers) return ui.answers[id](...args); if (id.startsWith('_agenticWorks.audio.') || id.startsWith('_perch.audio.')) return companion(id, ...args); if (id === 'setContext') { ui.contexts.push(args); return; } if (id === 'gannet.workspaces' || id === 'jay.linkRules' || id === 'jay.openTicket' || id === 'jay.openPage') throw new Error("command '" + id + "' not found"); ui.executed.push(id); ui.executedWith.push([id, ...args]); } },
     env: { clipboard: { writeText: async (t) => { ui.copied.push(t); } }, remoteName: remote, asExternalUri: async (u) => { ui.forwarded.push(u.path); return u; }, openExternal: async (u) => { ui.external.push(typeof u === 'string' ? u : u.path); return true; } },   // a string as given, as VS Code opens one
-    ProgressLocation: { Notification: 15 },
+    ProgressLocation: { Notification: 15, Window: 10 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     extensions: {
       getExtension: (id) => { const e = installed[String(id).toLowerCase()]; const root = e && e.__root ? e.__root : '/ext/' + id; return e ? { extensionUri: { path: root, fsPath: root }, extensionPath: root, packageJSON: e } : undefined; },
@@ -374,7 +378,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     if (req === './codexAgent') return Object.assign({}, realCodexAgent, { CodexAgent: FakeAgent });   // the pure helpers are real
     // real formatting and summary; ~/.claude's meter a fake machine, a folder's (and every one on the Keychain) the real one, faked at its edges
     if (req === './meter') return Object.assign({}, realMeter, { createMeter: (o) => (box.keychain || (o && o.claudeDir) ? realMeterOf(o || {}) : fakeMeter) });
-    if (req === './voice') return { VoiceEngine: FakeEngine, DEFAULT_HOME: '/home/u/.local/share/perch/voice' };
+    if (req === './voice') return { VoiceEngine: FakeEngine, DEFAULT_HOME: '/home/u/.local/share/agentic-works/voice' };
     // the pure helpers are real
     if (req === './codeIndex') return Object.assign({}, realCodeIndex, { CodeIndex: FakeCodeIndex });
     if (req === './sessionStore') return fakeStore;

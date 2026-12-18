@@ -1,5 +1,5 @@
 'use strict';
-// Teams message bodies are HTML. The ~/.chirp files and the sidebar previews want plain text; sending wants the reverse.
+// Teams message bodies are HTML. The copies in ~/.cache/agentic-works/copies/teams and the sidebar previews want plain text; sending wants the reverse.
 
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", nbsp: ' ' };
 

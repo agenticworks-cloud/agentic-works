@@ -1593,9 +1593,10 @@ When git is slow, stuck or fails, the failures that matter most:
   just remembered and added; anything else picks the `<owner>-<repo>` name, and if that is taken too, asks for a
   location.
 - Progress shows in a notification with **Cancel**; cancelling stops git and removes the partial folder.
-- One clone at a time; a second **Check out** waits in a queue. Git clones into `<target>.gannet-partial-<pid>`
-  (the window's process) and is renamed when it succeeds. On start Gannet removes the partial folders in the
-  checkout folder whose window is gone, never one another window is still filling. *(builder's call)*
+- One clone at a time; a second **Check out** waits in a queue. Git clones into `<target>.agentic-works-partial-<pid>`
+  (the window's process; an older version's was `.gannet-partial-<pid>`) and is renamed when it succeeds. On start
+  Gannet removes the partial folders in the checkout folder whose window is gone, never one another window is still
+  filling. *(builder's call)*
 - A checkout is kept in `machine.json` (with the process of the window doing it) until it is in its workspace, so one cut off by an extension restart is
   started again on the next start. *(builder's call, after review)*
 - After a successful clone, the folder is appended to the current workspace with
@@ -1639,9 +1640,10 @@ Rulings settled while planning the build, all builder's calls:
   git's environment; git's error line is shown with the token masked. Needs git ≥ 2.31.
 - A gh account's push helper, in the repo's `.git/config`:
   `!f() { test "$1" = get || exit 0; echo username=<login>; echo password=$(gh auth token --hostname github.com --user <login>); }; f`.
-- A VS Code account's push helper is `!"<shim>" <login>`. The shim, `gannet-credential` in Gannet's global
-  storage folder (a path that survives updates), is rewritten on every start to run the current VS Code's own
-  Node (`ELECTRON_RUN_AS_NODE=1 <execPath>`) on `bin/gannet-credential.js`. Every VS Code window serves its own
+- A VS Code account's push helper is `!"<shim>" <login>`. The shim, `agentic-works-credential` in the part's
+  global storage folder (a path that survives updates; the old `gannet-credential` stays while a checkout may still
+  run it), is rewritten on every start to run the current VS Code's own Node (`ELECTRON_RUN_AS_NODE=1 <execPath>`) on
+  `bin/gannet-credential.js`. Every VS Code window serves its own
   socket, `token-<pid>.sock` (0600, in `<global storage>/sockets`, 0700; under the temp folder if the path would
   be too long); the helper tries each, moving past a window that does not hold the account, and removes dead
   ones. The line protocol is `<login>` in, `ok <token>` or `err <message>` out.
@@ -1728,7 +1730,7 @@ Checking out, with the failures that matter most:
   |                |<-- token --------|               |                 |                  |
   |                |-- pick target in the workspace's repo folder ------>|                  |
   |                | [same repo already there]  remember + add, no clone|                  |
-  |                |-- clone into <target>.gannet-partial-<pid> (auth in env) ->|            |
+  |                |-- clone into <target>.agentic-works-partial-<pid> (auth in env) ->|     |
   |<-- progress notification with Cancel             |                 |                  |
   |                | [success]        |               |                 |                  |
   |                |<-- exit 0 -------------------------|               |                  |
@@ -1741,7 +1743,7 @@ Checking out, with the failures that matter most:
   |                | [refused]  note with Add to workspace             |                  |
   |                | [failure / Cancel]               |                 |                  |
   |                |<-- error line / killed -----------|               |                  |
-  |                |-- remove <target>.gannet-partial-<pid> ------------>|                  |
+  |                |-- remove <target>.agentic-works-partial-<pid> ----->|                  |
   |<-- notification with git's error                |                 |                  |
   |                | [cut off by a restart]  next start: dead window's partial removed, checkout resumed
 ```

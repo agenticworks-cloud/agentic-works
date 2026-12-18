@@ -111,7 +111,8 @@ Paths start at `parts/jira/`.
     `src/parts.js`:30-43).
   - **OAuth token file**, named by `jira.signIn.tokenFile` (read from user settings only, extension.js:84-88): Bearer
     auth to `api.atlassian.com/ex/jira/<cloud_id>`. jay never writes the file. It runs `jira.signIn.refreshCommand`
-    when 240 s or less remain, or on a 401, under `~/.jay/refresh.lock`, and kills it after 60 s (src/auth.js:7-8,
+    when 240 s or less remain, or on a 401, under `~/.local/share/agentic-works/jira/refresh.lock` (and under
+    `~/.jay/refresh.lock` too, while an older version's `~/.jay` is a folder), and kills it after 60 s (src/auth.js:7-8,
     98-135).
   - **jira-mcp env file:** Basic auth (auth.js:155-178).
 - Confluence uses the same sign-in, at `<site>/wiki` or `api.atlassian.com/ex/confluence/<cloud_id>/wiki`
@@ -144,7 +145,8 @@ Paths start at `parts/jira/`.
   - "API token rejected: Jira: Sign In again", with the form;
   - "Sign in again with the tool that writes the token file", or "Update the Jira API token in <file>", with a Sign In
     button.
-- What was read stays, in memory and in `~/.jay/cache`; only Sign Out clears it (extension.js:421-440).
+- What was read stays, in memory and in `~/.cache/agentic-works/copies/jira/cache`; only Sign Out clears it
+  (extension.js:421-440).
 - A token-file sign-in starts again by itself when the file changes, through a file watcher and a check every 30 s
   (extension.js:319-355).
 - Tests in test/host.test.js: "SignInNeeded stops polling and a token file change resumes", "expired token file, no
@@ -236,7 +238,7 @@ Microsoft's sign-in (`login.microsoftonline.com`), by `teams.signIn.method` (src
 - Graph requests raise Offline (graph.js:23). The polls back off from 5 s, doubling to 5 min, and never stop
   (poller.js:5-6, 26-29).
 - The Teams view's status line says "Offline, retrying" (extension.js:189). The lists, the `chirp.lists` cache, the
-  `~/.chirp` files and the tabs are kept, stale.
+  `~/.cache/agentic-works/copies/teams` files and the tabs are kept, stale.
 - The next good chat poll clears the note (extension.js:178); focusing the window starts every poll again at once
   (extension.js:414).
 - A request that hangs (a half-open socket after sleep, or a VPN dropping) ends as GraphTimeout after 30 s, which goes
@@ -309,8 +311,9 @@ Paths start at `parts/repos/`.
 - GitHub's REST API over `fetch` (src/github.js:60-71), and `git clone` (src/checkout.js:54-79).
 - Accounts: gh's own (`gh auth status`, `gh auth token --user`; src/accounts.js:33-63), and VS Code's GitHub accounts
   (accounts.js:64-68). Tokens are kept in memory only (accounts.js:24); nothing is in secret storage.
-  - A repo that pushes as a VS Code account uses the credential helper `<globalStorage>/gannet-credential`, which asks
-    the window's socket `<globalStorage>/sockets/token-<pid>.sock` (src/tokenServer.js:14-62).
+  - A repo that pushes as a VS Code account uses the credential helper `<globalStorage>/agentic-works-credential` (an
+    older version's is `gannet-credential`), which asks the window's socket `<globalStorage>/sockets/token-<pid>.sock`
+    (src/tokenServer.js:14-62).
   - A repo that pushes as a gh account runs `gh auth token` on every git call (checkout.js:31-34).
 
 ### The network down
@@ -683,9 +686,9 @@ Paths start at `parts/jira/`.
 15. **Timeouts and 5xx other than 503 are silent**: they are only logged, though the part's design
     (docs/notes/101-design.md, lines 248-249) promises "Offline, retrying" for any failed refresh.
 16. A tab whose first load failed is never tried again by itself; it needs Reload (src/ticket.js:72; src/page.js:77).
-17. **Signing out for a sign-in error tells no open tab.** The files an agent reads (`~/.jay/issues/*.jira`,
-    `current.jira` and the page files) stay, with no time of reading, so an agent can read stale data
-    (src/mirror.js:42-46).
+17. **Signing out for a sign-in error tells no open tab.** The files an agent reads
+    (`~/.cache/agentic-works/copies/jira/issues/*.jira`, `current.jira` and the page files) stay, with no time of
+    reading, so an agent can read stale data (src/mirror.js:42-46).
 18. "Confluence isn't available" stays until Refresh, even when it came from a passing 403 or 404 on the probe.
 19. The sign-in message points to Sign In; Refresh, which signs in again with what is stored in one click, isn't
     offered there.

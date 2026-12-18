@@ -351,7 +351,7 @@ test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown 
   const when = Object.fromEntries(w.steps.map((s) => [s.id, s.when]));
   assert.deepStrictEqual(when, {
     githubFirst: 'agenticWorks.company && config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed',
-    connectClaude: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', agents: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', skillPack: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', tools: 'agenticWorks.companyTools', codebaseSearch: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', teams: 'config.agenticWorks.teams.enabled && !agenticWorks.teams.failed',
+    connectClaude: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', skillPack: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', tools: 'agenticWorks.companyTools', codebaseSearch: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', teams: 'config.agenticWorks.teams.enabled && !agenticWorks.teams.failed',
     jira: 'config.agenticWorks.jira.enabled && !agenticWorks.jira.failed', github: 'config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.company',
     parts: undefined,
   });
@@ -359,18 +359,21 @@ test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown 
   const contexts = Object.fromEntries(w.steps.map((s) => [s.id, s.completionEvents.filter((e) => e.startsWith('onContext:'))]));
   assert.deepStrictEqual(contexts, {
     githubFirst: ['onContext:kestrel.signedIn'],
-    connectClaude: ['onContext:perch.claudeConnected'], agents: ['onContext:perch.messageSent'], skillPack: ['onContext:perch.skillPackChosen'], tools: ['onContext:agenticWorks.toolsConnected'], codebaseSearch: [], teams: ['onContext:chirp.signedIn'], jira: ['onContext:jay.signedIn'], github: ['onContext:kestrel.signedIn'], parts: [],
+    connectClaude: ['onContext:perch.claudeConnected'], skillPack: ['onContext:perch.skillPackChosen'], tools: ['onContext:agenticWorks.toolsConnected'], codebaseSearch: [], teams: ['onContext:chirp.signedIn'], jira: ['onContext:jay.signedIn'], github: ['onContext:kestrel.signedIn'], parts: [],
   });
   const buttonsOf = (id) => [...w.steps.find((st) => st.id === id).description.matchAll(/\(command:([\w.]+)\)/g)].map((x) => x[1]);
   // with a company file, GitHub comes first (its tools download through gh); without one, it keeps its place
-  assert.deepStrictEqual(w.steps.map((st) => st.id).slice(0, 3), ['githubFirst', 'connectClaude', 'agents'], 'GitHub (company), Connect Claude, then the agents step');
-  assert.deepStrictEqual(w.steps.map((st) => st.id), ['githubFirst', 'connectClaude', 'agents', 'skillPack', 'tools', 'codebaseSearch', 'teams', 'jira', 'github', 'parts']);
+  assert.deepStrictEqual(w.steps.map((st) => st.id).slice(0, 3), ['githubFirst', 'connectClaude', 'skillPack'], 'GitHub (company), Connect Claude, then the skill pack');
+  assert.deepStrictEqual(w.steps.map((st) => st.id), ['githubFirst', 'connectClaude', 'skillPack', 'tools', 'codebaseSearch', 'teams', 'jira', 'github', 'parts']);
+  // no talk step, with its New Claude Tab and New Codex Tab (Sean, 2026-12-18: "during walk through, we let the user say
+  // hello, let's get rid of this step"); one page per step, and no other
+  assert(!w.steps.some((st) => st.id === 'agents'), 'no talk step');
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'media', 'walkthrough')).sort(), [...new Set(w.steps.map((st) => path.basename(st.media.markdown)))].sort());
   const [ghFirst, ghLater] = ['githubFirst', 'github'].map((id) => w.steps.find((st) => st.id === id));
   assert.deepStrictEqual([ghFirst.title, ghFirst.media.markdown, ghFirst.completionEvents], [ghLater.title, ghLater.media.markdown, ghLater.completionEvents], 'two copies of one step');
   assert.deepStrictEqual(buttonsOf('githubFirst'), ['agenticWorks.githubSignIn']);
   assert.deepStrictEqual(buttonsOf('github'), ['agenticWorks.githubSignIn']);
   assert(!w.steps.some((st) => st.id === 'gateway'), 'no gateway step: Connect Claude replaces it');
-  assert.deepStrictEqual(buttonsOf('agents'), ['agenticWorks.newClaudeTab', 'agenticWorks.newCodexTab'], 'either agent, opened from here');
   assert.strictEqual(w.steps.find((st) => st.id === 'codebaseSearch').description, 'Give Claude and Codex tabs a tool that searches your repositories, the one they work in first, by keywords and, once installed, by meaning. Off unless you turn it on.\n[Turn On Codebase Search](command:agenticWorks.codebaseSearchOn)\n[Not Now](command:agenticWorks.codebaseSearchNotNow)');
   const sp = w.steps.find((st) => st.id === 'skillPack');
   assert.deepStrictEqual([sp.title, sp.media.markdown, buttonsOf('skillPack')], ['Agentic Development Skill Pack', 'media/walkthrough/skill-pack.md', ['perch.chooseSkillPack']]);

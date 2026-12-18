@@ -9,12 +9,13 @@
 // clicked in them is opened in the browser when it is https, and ignored otherwise. (Design: docs/notes/101-agentic-works.md,
 // "Settled while planning 0.5", and the 0.5.2 bullet.)
 //
-// With the company file's gateway.openTabOnTalk (0.5.4), the talk step has no New Claude Tab / New Codex Tab: once
-// the gateway is ready (perch.gatewayReady now, not a Not Now), while this page is open, the step not done and the
-// Agents part running, a Claude tab on the gateway opens by itself beside the page (agenticWorks.newClaudeGatewayTab), unless
-// a Perch tab is already open (perch.sessionCount, which counts the tabs a reload brings back). One open at a time,
-// at most once per window, and never again once one has opened (AUTO_TAB_KEY); a failed open is tried again a few
-// times while the page is open. With no Perch tab open, the step offers Open Claude Tab.
+// With the company file's gateway.openTabOnTalk, a company installer's first run (its request file: firstRun) opens a
+// Claude tab on the gateway by itself, empty, beside the page (agenticWorks.newClaudeGatewayTab): once the gateway is
+// ready (perch.gatewayReady now, not a Not Now), while this page is open and the Agents part running, alongside any
+// other Perch tab. One open at a time, one tab a first run; a failed open is tried again a few times while the page is
+// open. The talk step it was named for is gone, and with it the tab outside a first run, Open Claude Tab, New Claude
+// Tab and New Codex Tab, and the "Hello" typed in (Sean, 2026-12-18: "during walk through, we let the user say hello,
+// let's get rid of this step"; the first run's tab: "open by itself just empty").
 // The Teams step's own sign-in is started in place ({ inPlace: true }): the device code (chirp.signInCode, read
 // while chirp.signInCodeWaiting) shows in the step with Copy code & open (chirp.copyCode) and Cancel
 // (chirp.cancelSignIn), and is never logged.
@@ -43,9 +44,7 @@ const { gitAddressLine } = require('./gitIdentity');
 
 const VIEW_TYPE = 'agenticWorks.getStarted';
 const DONE_KEY = 'agenticWorks.getStarted.done';
-// a Claude tab was opened by itself for the talk step (gateway.openTabOnTalk): never again, after a reload too
-const AUTO_TAB_KEY = 'agenticWorks.getStarted.autoTabOpened';
-// a failed open is tried again after these waits, while the page stays open
+// a first run's tab that failed to open is tried again after these waits, while the page stays open
 const AUTO_TAB_RETRIES_MS = [1000, 3000, 10000];
 // The walkthrough finished on this machine: every step the user's choices call for (leftForUser) done or Not Now'd
 // once, in any app or profile here (a VS Code of its own, the user's own VS Code, VS Code for the web, whose
@@ -68,21 +67,19 @@ const OPEN_GATEWAY_TAB = 'agenticWorks.newClaudeGatewayTab';
 const TAB_OPEN = ['opened', 'revealed'];   // perch.openGatewayTab's answers when a tab is there
 // the pack new chats get, as the details name it (a test holds these to PACKS in parts/agents/src/skillPacks.js)
 const SKILL_PACK_LABELS = { tstack: 'tstack', pstack: 'pstack', superpowers: 'Superpowers', trivialpowers: 'Trivialpowers', none: 'no skill pack' };
-const ORDER_COMPANY = ['github', 'email', 'claude', 'agents', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
-const ORDER_AGENTIC_WORKS = ['claude', 'agents', 'skillPack', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts'];
+const ORDER_COMPANY = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+const ORDER_AGENTIC_WORKS = ['claude', 'skillPack', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts'];
 const STEP_IDS = [...new Set([...ORDER_COMPANY, ...ORDER_AGENTIC_WORKS])];
 const NAMES = {
-  github: 'Sign in to GitHub', agents: 'Talk to Claude or Codex', skillPack: 'Agentic Development Skill Pack', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence',
+  github: 'Sign in to GitHub', skillPack: 'Agentic Development Skill Pack', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence',
   secrets: 'Check messages for secrets', codebase: 'Search your code by meaning', parts: 'Choose your parts',
 };
 // the part a step belongs to: shown while that part is on and not failed
-const PART_OF = { github: 'pullRequests', claude: 'agents', agents: 'agents', skillPack: 'agents', secrets: 'agents', codebase: 'agents', teams: 'teams', jira: 'jira' };
+const PART_OF = { github: 'pullRequests', claude: 'agents', skillPack: 'agents', secrets: 'agents', codebase: 'agents', teams: 'teams', jira: 'jira' };
 // a step done on the page shows its part's view in the side bar: [part, view container]; the walkthrough done, Repos
-const VIEW_OF = { github: ['repos', 'gannet'], claude: ['agents', 'perch'], agents: ['agents', 'perch'], skillPack: ['agents', 'perch'], teams: ['teams', 'chirp'], jira: ['jira', 'jay'] };
+const VIEW_OF = { github: ['repos', 'gannet'], claude: ['agents', 'perch'], skillPack: ['agents', 'perch'], teams: ['teams', 'chirp'], jira: ['jira', 'jay'] };
 const FINISHED_VIEW = ['repos', 'gannet'];
 const NOT_NOW = { claude: 'agenticWorks.connectClaudeNotNow', tools: 'agenticWorks.toolsNotNow', codebase: 'agenticWorks.codebaseSearchNotNow' };
-const NEW_TAB = { claude: 'agenticWorks.newClaudeTab', codex: 'agenticWorks.newCodexTab' };
-const GREETING = { fill: 'Hello' };   // typed in the talk step's new tab, whose box takes the focus: Enter sends it
 // GitHub's sign-in, by its phase (src/githubSignIn.js)
 const WAIT_GITHUB = { starting: "Starting GitHub's sign-in…", code: 'Copy the code, then enter it on GitHub in your browser.',
   // gh waits on a code this page has none of to show (a wording of gh's not known here): gh from 2.101 copies the
@@ -118,7 +115,8 @@ class GetStarted {
     this.finishedTried = false;
     // part switches on the page whose setting is still being written (partsChosen)
     this.switching = 0;
-    // the talk step's tab (gateway.openTabOnTalk): an open out, a retry's timer, how many tried, done for this window
+    // a first run's tab (gateway.openTabOnTalk): an open out, a retry's timer, how many tried, done for this window,
+    // and whether a first run asks for one
     this.autoTab = { inFlight: false, timer: null, tries: 0, settled: false, firstRun: false };
     this.autoTabRetriesMs = AUTO_TAB_RETRIES_MS;   // a test makes them short
     // the GitHub, Claude, Teams and Jira controls' host half (src/signInActions.js)
@@ -184,7 +182,7 @@ class GetStarted {
 
   ctx(k) { return !!(this.agenticWorks.contexts && this.agenticWorks.contexts.get(k) === true); }
 
-  // the company file's gateway.openTabOnTalk: the talk step's tab opens by itself
+  // the company file's gateway.openTabOnTalk: a first run's Claude tab on the gateway opens by itself
   autoTabOn() { const c = this.company(); return !!(c && c.gateway && c.gateway.openTabOnTalk); }
 
   // Each step's signal now
@@ -195,8 +193,6 @@ class GetStarted {
     return {
       github: ctx('kestrel.signedIn'),
       claude: c && c.gateway ? ctx('perch.gatewayReady') : ctx('perch.claudeConnected'),
-      // a company gateway's talk step: the gateway answered a tab (a message sent may have been refused)
-      agents: c && c.gateway ? ctx('perch.gatewayAnswered') : ctx('perch.messageSent'),
       skillPack: ctx('perch.skillPackChosen'),
       tools: !!(tools && tools.allConnected()),
       teams: ctx('chirp.signedIn'),
@@ -242,22 +238,13 @@ class GetStarted {
   // The Agents part's word that the gateway refuses the saved key (src/signInActions.js)
   refusal() { return this.signIn.refusal(); }
 
-  // A refused key undoes the Connect step and the record that the talk step's tab opened, so that a working key takes the
-  // user through Connect again, and someone who has not talked to the gateway yet gets the tab opening by itself as for
-  // someone new (Sean, 2026-11-27). Talk stays done once done: it is there to help people on board, and whether the
-  // gateway answers now is the Connections page's to show (Sean, 2026-12-12: "if we lose connection to the gateway or not
-  // should not un-check it")
+  // A refused key undoes the Connect step, so that a working key takes the user through it again (Sean, 2026-11-27)
   forgetGatewaySteps() {
     if (!this.refusal()) return;
     const done = this.done();
-    if (done.claude) {
-      delete done.claude;
-      Promise.resolve(this.store.update(DONE_KEY, done)).catch((err) => this.log(`Get started: could not record a step: ${errorMessage(err)}`));
-    }
-    if (this.store.get(AUTO_TAB_KEY)) {
-      Promise.resolve(this.store.update(AUTO_TAB_KEY, undefined)).catch((err) => this.log(`Get started: could not record the Claude tab: ${errorMessage(err)}`));
-    }
-    Object.assign(this.autoTab, { settled: false, tries: 0 });
+    if (!done.claude) return;
+    delete done.claude;
+    Promise.resolve(this.store.update(DONE_KEY, done)).catch((err) => this.log(`Get started: could not record a step: ${errorMessage(err)}`));
   }
 
   // Every step whose signal is true is recorded done; done is cleared only for Connect's gateway step, by a refused key
@@ -323,15 +310,15 @@ class GetStarted {
   }
 
   // An earlier build's record, at its first start on this build (CARRIED_KEY): every step the user's parts call for
-  // (leftForUser) done or Not Now'd but Connect Claude and Talk, the two marks a refused gateway key erased (Talk's
-  // until 1.1.40), is a walkthrough finished (Sean's VS Code of its own, 2026-12-13: Get started at every reload, its
-  // Talk mark gone). Looked at once, so a record this build started is finished only by finishing: at its own first
-  // start, Choose your parts is never done (only the page marks it). Once means once it has an answer, finished or a
-  // record that doesn't count: one that counts but couldn't be recorded (a company file not valid, the file refused)
-  // is looked at again at the next start.
+  // (leftForUser) done or Not Now'd but Connect Claude, the mark a refused gateway key erases, is a walkthrough finished
+  // (Sean's VS Code of its own, 2026-12-13: Get started at every reload, its Talk mark gone, which a refused key erased
+  // until 1.1.40; the talk step itself is gone since 2026-12-18). Looked at once, so a record this build started is
+  // finished only by finishing: at its own first start, Choose your parts is never done (only the page marks it). Once
+  // means once it has an answer, finished or a record that doesn't count: one that counts but couldn't be recorded (a
+  // company file not valid, the file refused) is looked at again at the next start.
   carryOver() {
     if (this.store.get(CARRIED_KEY)) return;
-    const counts = !this.leftForUser({ ...this.noteDone(), claude: true, agents: true }).length;
+    const counts = !this.leftForUser({ ...this.noteDone(), claude: true }).length;
     if (counts) this.recordFinished();
     if (counts && !this.finished()) return;
     Promise.resolve(this.store.update(CARRIED_KEY, true))
@@ -398,10 +385,8 @@ class GetStarted {
       email: (c && c.steps.email) || 'Your email',
       claude: (c && c.steps.gateway) || 'Connect Claude',
       tools: (c && c.steps.tools) || 'Connect your tools',
-      agents: (c && c.steps.talk) || NAMES.agents,
     };
     const gwName = (c && c.gateway && c.gateway.name) || '';
-    const autoTab = this.autoTabOn();
     const gh = this.agenticWorks.github ? this.agenticWorks.github.flow.state : null;
     const waiting = { github: gh ? WAIT_GITHUB[gh.phase] || '' : '', teams: this.signIn.waiting('teams') ? WAIT_BROWSER : '',
       claude: this.signIn.waiting('claude') ? WAIT_CLAUDE : this.signIn.waiting('key') && gwName ? [waitKey(gwName), asSentence(this.signIn.keyProgress)].filter(Boolean).join(' ') : '' };
@@ -409,13 +394,12 @@ class GetStarted {
     const words = { gateway: gwName, title: str(c && c.title), skillPack: (c && c.skillPack && SKILL_PACK_LABELS[c.skillPack.default]) || '' };
     const steps = (c ? ORDER_COMPANY : ORDER_AGENTIC_WORKS).filter((id) => this.shown(id))
       .map((id) => ({ id, name: names[id], done: !!done[id], waiting: waiting[id] || '',
-        details: stepDetails(id, { companyGateway: !!gwName, autoTab, words, note: c && c.notes ? c.notes[id] : '' }) }));
+        details: stepDetails(id, { companyGateway: !!gwName, words, note: c && c.notes ? c.notes[id] : '' }) }));
     return {
       title: `Get started with ${(c && c.title) || 'Agentic Works'}`,
       steps,
       email: c && c.email ? { domain: c.email.domain, example: c.email.example, value: this.email() } : null,
       ...signIn,
-      agents: { autoTab, openTab: autoTab && this.offerTab() },
       secretCheck: this.secretCheck(),
       parts: [...this.agenticWorks.parts.values()].map((e) => ({ id: e.part.id, title: e.part.title, on: this.agenticWorks.isEnabled(e.part.id) })),
     };
@@ -457,9 +441,7 @@ class GetStarted {
           if (panel === this.panel) this.watching = true;
           if (this.agenticWorks.hasTools()) this.post({ type: 'rows', rows: this.agenticWorks.toolsNow().rows() }, panel);
           break;
-        case 'newTab': if (NEW_TAB[m.kind]) await run(NEW_TAB[m.kind], GREETING); break;
         case 'chooseSkillPack': await run('perch.chooseSkillPack'); break;   // the list of packs; a pick ticks the step by its context
-        case 'openTab': if (this.autoTabOn() && this.running('agents')) await this.openTabNow(); break;
         case 'emailSave': {
           const c = this.company();
           if (!c || !c.email) break;
@@ -548,30 +530,23 @@ class GetStarted {
   set keyPollMs(ms) { this.signIn.keyPollMs = ms; }
   pollKey() { return this.signIn.pollKey(); }
 
-  // ---- the talk step's tab (gateway.openTabOnTalk)
+  // ---- a company installer's first run's tab (gateway.openTabOnTalk)
 
-  // Open Claude Tab is offered while no Perch tab is open, the gateway is ready and no open is out or waiting
-  offerTab() {
-    const a = this.autoTab;
-    return this.running('agents') && this.ctx('perch.gatewayReady') && !this.ctx('perch.sessionOpen') && !a.inFlight && !a.timer;
-  }
-
-  // A company installer's first run (the request file): the tab opens once the gateway is ready, whether or not Talk is
-  // done or a tab opened before, and alongside other Perch tabs (Sean, 2026-11-27: "if it's first time, and if the ai
-  // gateway's connection is already there, it should open a chat tab"). A refused key or no gateway: none.
+  // A company installer's first run (the request file): a Claude tab on the gateway opens by itself once the gateway is
+  // ready, alongside other Perch tabs, empty (Sean, 2026-11-27: "if it's first time, and if the ai gateway's connection
+  // is already there, it should open a chat tab"; 2026-12-18: "open by itself just empty"). A refused key or no
+  // gateway: none, until a key the gateway takes.
   firstRun() {
     Object.assign(this.autoTab, { firstRun: true, settled: false, tries: 0 });
     this.refresh();
   }
 
-  // Called with each refresh while the page is open: opens the tab when every condition holds (the header above)
+  // Called with each refresh while the page is open: opens the first run's tab when every condition holds (the header above)
   maybeOpenTab() {
     const a = this.autoTab;
-    if (!this.autoTabOn() || !this.panel || a.inFlight || a.timer || a.settled) return;
-    if (!a.firstRun && this.store.get(AUTO_TAB_KEY)) { a.settled = true; return; }
+    if (!a.firstRun || !this.autoTabOn() || !this.panel || a.inFlight || a.timer || a.settled) return;
     // the gateway ready now: the claude step done by Not Now alone is not it
     if (!this.ctx('perch.gatewayReady') || !this.running('agents')) return;
-    if (!a.firstRun && (this.done().agents || this.signals().agents)) return;
     a.inFlight = true;
     const panel = this.panel;
     this.autoOpen(panel).catch((err) => this.log(`Get started: the Claude tab could not be opened: ${errorMessage(err)}`));
@@ -579,16 +554,9 @@ class GetStarted {
 
   async autoOpen(panel) {
     const a = this.autoTab;
-    const run = (id, ...args) => this.vscode.commands.executeCommand(id, ...args);
     let result = 'failed';
     try {
-      // a Perch tab open already (one the window brought back, one first start opened, one in the side bar): none opened
-      const count = a.firstRun ? 0 : await run('perch.sessionCount');
-      if (this.disposed || this.panel !== panel) return;
-      if (typeof count === 'number' && count > 0) { a.settled = true; return; }
-      // a first run with Talk already done opens the tab empty: "Hello" is for someone who hasn't talked to it yet
-      const talked = this.done().agents || this.signals().agents;
-      result = await (a.firstRun && talked ? run(OPEN_GATEWAY_TAB) : run(OPEN_GATEWAY_TAB, GREETING));
+      result = await this.vscode.commands.executeCommand(OPEN_GATEWAY_TAB);
     } catch (err) {
       this.log(`Get started: the Claude tab could not be opened: ${errorMessage(err)}`);
       result = 'failed';
@@ -600,14 +568,7 @@ class GetStarted {
     else if (this.panel === panel && a.tries < this.autoTabRetriesMs.length) {
       a.timer = setTimeout(() => { a.timer = null; this.refresh(); }, this.autoTabRetriesMs[a.tries++]);
       if (a.timer.unref) a.timer.unref();
-    } else a.settled = true;   // tried enough for this window: Open Claude Tab stays
-    this.refresh();
-  }
-
-  // Open Claude Tab: the same command, which shows a tab already open rather than opening another
-  async openTabNow() {
-    const result = await this.vscode.commands.executeCommand(OPEN_GATEWAY_TAB, GREETING);
-    if (TAB_OPEN.includes(result)) this.tabOpened();
+    } else a.settled = true;   // tried enough for this window
     this.refresh();
   }
 
@@ -615,7 +576,6 @@ class GetStarted {
     this.autoTab.settled = true;
     this.autoTab.firstRun = false;
     this.stopAutoTabRetry();
-    Promise.resolve(this.store.update(AUTO_TAB_KEY, true)).catch((err) => this.log(`Get started: could not record the Claude tab: ${errorMessage(err)}`));
   }
 
   stopAutoTabRetry() {

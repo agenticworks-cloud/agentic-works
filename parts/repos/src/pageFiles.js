@@ -1,12 +1,12 @@
 'use strict';
 // The page a repo's tab shows, a commit's or a PR's, as a Markdown file a chat is told of (note 109, "What the chat is
-// told"; calls 24 and 25): one per page under ~/.cache/agentic-works/repo-pages/<owner>/<name>/, written again each
+// told"; calls 24 and 25): one per page under ~/.cache/agentic-works/copies/repos/<owner>/<name>/, written again each
 // time the page is read, the folders 0700 and the files 0600. An agent reads it, so a commit's author is named by
 // login, else by the commit's own name: never "you", never ghost. write never throws.
 const os = require('os');
 const path = require('path');
 
-const DEFAULT_DIR = path.join(os.homedir(), '.cache', 'agentic-works', 'repo-pages');
+const DEFAULT_DIR = path.join(os.homedir(), '.cache', 'agentic-works', 'copies', 'repos');
 // a review as the page says it (media/repo.js)
 const DID = { APPROVED: 'approved', CHANGES_REQUESTED: 'requested changes', COMMENTED: 'reviewed', DISMISSED: 'reviewed' };
 
@@ -28,16 +28,25 @@ function pageName(repo, want) {
   return want.kind === 'pull' ? `${base}/pr-${want.number}.md` : null;
 }
 
-// the copies of the page in front, one per label (note 113), beside the page files
+// the copies of the page in front, one per label (note 113), at the top of ~/.cache/agentic-works
 const CURRENT = { PR: 'current-pr.md', commit: 'current-commit.md' };
 
-function createPageFiles({ dir = DEFAULT_DIR, fs = require('fs') } = {}) {
+/**
+ * `dir` holds the pages; `currentDir`, which is `dir` unless given, holds the two current files (CURRENT), which are
+ * written at the top of ~/.cache/agentic-works, beside the other parts' current.* files, and not under the pages.
+ */
+function createPageFiles({ dir = DEFAULT_DIR, currentDir = dir, fs = require('fs') } = {}) {
   const root = path.resolve(dir);
-  /** The file `name` names under the folder; null for a name that would land outside it. */
+  const currentRoot = path.resolve(currentDir);
+  const isCurrent = (name) => Object.values(CURRENT).includes(name);
+  /** The folder `name` is under: the current files' folder for one of them, else the pages'. */
+  const baseOf = (name) => (isCurrent(name) ? currentRoot : root);
+  /** The file `name` names under its folder; null for a name that would land outside it. */
   const inside = (name) => {
+    const base = baseOf(name);
     let file;
-    try { file = path.resolve(root, name); } catch { return null; }
-    return file.startsWith(root + path.sep) ? file : null;
+    try { file = path.resolve(base, name); } catch { return null; }
+    return file.startsWith(base + path.sep) ? file : null;
   };
   return {
     /**
@@ -50,7 +59,7 @@ function createPageFiles({ dir = DEFAULT_DIR, fs = require('fs') } = {}) {
       const tmp = `${file}.${process.pid}.tmp`;
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-        fs.chmodSync(root, 0o700);   // mkdir's mode is only for the folders it makes; this one may be older
+        fs.chmodSync(baseOf(name), 0o700);   // mkdir's mode is only for the folders it makes; this one may be older
         fs.rmSync(tmp, { force: true });   // a stale one from a crashed process keeps its old mode otherwise
         fs.writeFileSync(tmp, text, { mode: 0o600 });
         fs.renameSync(tmp, file);

@@ -10,7 +10,8 @@ agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him to chec
 [its note 101](../../parts/teams/docs/notes/101-design.md), and its README is [here](../../parts/teams/README.md).
 Email's Needs you, which this follows where it can, is [note 117](117-email.md). The calls made while planning the
 build are in [Settled while planning](#settled-while-planning-2026-12-11), and those made while building it in
-[Settled while building](#settled-while-building-2026-12-11).
+[Settled while building](#settled-while-building-2026-12-11). Each row's TL;DR, made ahead by a small model, came on
+2026-12-17 with [note 129](129-needs-you-ready-ahead.md): [A TL;DR ahead](#a-tldr-ahead-2026-12-17), below.
 
 **Built.** The plan was `docs/superpowers/plans/2026-12-11-teams-needs-you.md`; the last commit that has it is
 `adec478f`. There is no PR: works7 was merged locally into main in `4fc66b24` and included in 1.1.39.
@@ -197,7 +198,8 @@ Also *(my calls)*:
 - **A row looks like a chat row** *(my call)*: the photo for a one-to-one, the chat's name (a channel as "Team ›
   Channel"), and a red @ when a mention keeps it there. Under it is the start of the message that keeps it there,
   with the sender's first name in a group chat or channel. Hovering shows the sender's name, that message's first
-  lines, and its date and time. It doesn't pulse: the pulse stays in Chats.
+  lines, and its date and time; once the row's TL;DR is made, its lines first (*A TL;DR ahead*, below). It doesn't
+  pulse: the pulse stays in Chats.
 - **Clicking a row** opens the chat or channel in its tab, as from Chats.
 - **Clear** is a button on the row, on hover, as in Email *(my call)*. Its tooltip is Email's: "Clear: done, or not
   for me". The row goes at once, and within seconds in his other windows and editors.
@@ -510,6 +512,25 @@ Made in the review of the whole branch *(my calls)*. Those that change a section
     send shows as sent before Needs you hears of it. This widens Settled 13. After Sign Out or a lost sign-in,
     "Checking…" shows again until the next sign-in's first chat poll that isn't stopped ends, and only while the
     folder holds no record (with 2 above, *What it looks like*).
+
+## A TL;DR ahead (2026-12-17)
+
+Built on works3 with [note 129](129-needs-you-ready-ahead.md), which says how and why. While the Agents part is on,
+and its switch `agents.needsYouTldr.enabled` too (on at first):
+
+- **A row's hover shows its TL;DR** once it is made: one or two lines, what waits on him first, a blank line, then the
+  sender and the date and time of the message that keeps the row there. Until then, and from a newer message until
+  its own is made, the hover is as above.
+- **The records keep it,** as `tldr` beside the facts: the lines, how many messages were read, the newest read's time
+  and when the lines were made. Of two, the one that reads further wins. It shows while it reads up to the
+  conversation's newest message: the later of the others' newest and the newest mention of him. A channel follows its
+  mention, so a reply that doesn't mention him makes no new one.
+- **One window makes each,** after a poll: it claims the conversation in `needs/claims/`, beside the records, which
+  Sign Out empties with them, then reads a chat's newest 50 messages, or a channel's post and its newest 50 replies.
+- **`~/.cache/agentic-works/needs-you.teams`** lists the rows in Needs you now, newest first: each one's name and ids,
+  the message that keeps it there, and its TL;DR or "(no TL;DR yet)"; "Nothing needs you." when none do. It is written
+  while this account's rows show and the copies (`teams.agentFiles`) and the switch are on, and goes at Sign Out, when
+  either is turned off, and when Teams is switched off. A conversation's copy has its TL;DR in its header too.
 
 ## Later
 

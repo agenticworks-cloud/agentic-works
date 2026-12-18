@@ -125,7 +125,7 @@ async function saveTo(dir, name, body, { fresh = false } = {}) {
   let made = null, part = null;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    if (fresh) dir = made = fs.mkdtempSync(path.join(dir, 'chirp-files-'));
+    if (fresh) dir = made = fs.mkdtempSync(path.join(dir, 'agentic-works-files-'));
     // at most 40 characters of the name, so the .part name fits wherever the final one does
     const p = path.join(dir, `.${Array.from(name).slice(0, 40).join('')}.${crypto.randomBytes(6).toString('hex')}.part`);
     const fd = fs.openSync(p, 'wx');

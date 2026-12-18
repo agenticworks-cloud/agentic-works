@@ -1,6 +1,6 @@
 'use strict';
 // Ticket tabs: each open Jira ticket as a webview panel ('jay.ticket'), editable through writes.js, mirrored to
-// ~/.jay/issues/<KEY>.jira, and copied to current.jira while it is in front in a focused window (design 101, "The ticket
+// ~/.cache/agentic-works/copies/jira/issues/<KEY>.jira, and copied to ~/.cache/agentic-works/current.jira while it is in front in a focused window (design 101, "The ticket
 // tab" and "How the agent knows the ticket in front"). The shell is a webview panel (Task 2 decision); everything else goes
 // through one TicketTab, given { webview, onDidDispose, onDidChangeViewState, reveal } and the panel's view state.
 const crypto = require('crypto');
@@ -102,7 +102,7 @@ class TicketTab {
     // opening counts as seen; new content later only while Sean can see it: the tab visible in the focused window
     if (first || (this.shell.isVisible() && this.owner.isFocused())) this.owner.markSeen(this.key);
     // The user's own opening proves this window has the focus, which a remote window has reported false. Only that first
-    // load skips the check: a later reload in a window behind another one must not take current.jira back (~/.jay is shared).
+    // load skips the check: a later reload in a window behind another one must not take current.jira back (~/.cache/agentic-works is shared).
     const picked = this.picked; this.picked = false;
     if (this.inFront(picked)) { this.owner.mirror.setCurrent(file); this.toldUnfocused = false; }
     else if (file && this.owner.front === this && this.shell.isActive() && !this.toldUnfocused) {
@@ -154,7 +154,7 @@ class TicketTab {
     const key = this.key;
     switch (m.type) {
       case 'ready': case 'reload': return this.show();
-      case 'editing': this.editing = !!m.on; return;
+      case 'editing': this.editing = !!m.on; this.owner.editingChanged(key, this.editing); return;
       case 'openChat': if (this.issue) await this.openChat(openChat.ticketSpec(this.issue, { hide: this.owner.hide })); return;
       case 'open': if (KEY_RE.test(String(m.key))) this.owner.open(String(m.key)); return;
       case 'openExternal': {
@@ -243,6 +243,8 @@ function createTickets(o) {
     chatEveryMs: o.chatEveryMs || 5000,
     open,
     frontChanged: o.frontChanged || createFrontSignal(vscode),
+    // kept with the tab's saved entry, so a tab brought back with no page is known to have had an editor open
+    editingChanged(key, on) { saved.dirtied(key, on); },
     markSeen(key) { o.events.seen(key); o.events.save(); },
     priorities() {
       if (!prioritiesP) prioritiesP = o.api.priorities().catch((e) => { owner.log(e); prioritiesP = null; return []; });
@@ -320,7 +322,7 @@ function createTickets(o) {
       }
       return found.map((f) => ({ url: f.url, title: f.title || f.url }));
     },
-    /** Writes what fetchTicket returned to ~/.jay/issues/<KEY>.jira; the file, or null with agent files off. */
+    /** Writes what fetchTicket returned to ~/.cache/agentic-works/copies/jira/issues/<KEY>.jira; the file, or null with agent files off. */
     mirrorTicket(got) { return o.mirror.write(got.issue, got.comments, got.total, got.chain, got.pages); },
     viewChanged(tab) {
       const active = tab.shell.isActive(), became = active && !tab.active;
@@ -370,6 +372,7 @@ function createTickets(o) {
     const tab = new TicketTab(owner, key, {
       webview: panel.webview, onDidDispose: panel.onDidDispose, onDidChangeViewState: panel.onDidChangeViewState,
       reveal: () => panel.reveal(), isActive: () => !!panel.active, isVisible: () => !!panel.visible, dispose: () => panel.dispose(),
+      column: () => panel.viewColumn,
     });
     tabs.set(key, tab);
     saved.opened(key, key, TAB_LABEL);
@@ -381,8 +384,16 @@ function createTickets(o) {
 
   // One ticket tab at a time: opening another closes the ones with no editor open, so tabs don't pile up. A tab whose
   // user has an editor open (this.editing, from the page) stays, so a half-written edit or comment is never thrown away.
+  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
+  // unless a tab with an editor open stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 117).
   function closeOthers(keep) {
-    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) tab.shell.dispose();
+    const gone = new Set();
+    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) { gone.add(tab); tab.shell.dispose(); }
+    if ([...tabs.values()].some((t) => t.key !== keep && !gone.has(t) && !t.disposed)) return;
+    setTimeout(() => {
+      const kept = tabs.get(keep);
+      if (kept && !kept.disposed) saved.closeWaiting((id) => tabs.has(id), kept.shell.column && kept.shell.column());
+    }, 0);
   }
 
   /** `preserveFocus`: a tab opened again from the saved list, not by the user. */

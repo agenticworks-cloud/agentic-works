@@ -277,4 +277,5 @@ make package        # gannet-<version>.vsix
 ```
 
 The design, and why it is the way it is: [docs/notes/101-gannet.md](docs/notes/101-gannet.md); a repo's tab and its
-PRs: [note 106](../../docs/notes/106-repo-panel.md).
+PRs: [note 106](../../docs/notes/106-repo-panel.md). The folders and files it writes (the PR and commit pages, the git
+helper's shim) are named for Agentic Works: [note 131](../../docs/notes/131-folders-under-one-name.md).

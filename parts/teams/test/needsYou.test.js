@@ -181,3 +181,89 @@ test('an old record is rebuilt from its hidden tip: a key its 80-character text 
   assert.strictEqual(r.theirs.text, N.factOf(m('1', 'b', at('11:00'), whole), undefined, hide).text);
   assert.strictEqual(r.mention.text, 'plain  words', 'a fact with no tip keeps its hidden text');
 });
+
+const TL = (to, o) => Object.assign({ lines: ['L1', 'L2'], count: 2, unit: 'message', to, at: to }, o);
+
+test('merge keeps a tldr: the later `to` wins from either side, a tie gives the incoming, none adds no key', () => {
+  const stored = Object.assign({ snoozed: at('13:00') }, rec({ theirs: fact('3', at('11:00')) }));
+  const gained = N.merge(stored, { key: 'chat:g', tldr: TL(at('11:00')) });
+  assert.deepStrictEqual([gained.snoozed, gained.tldr.to], [at('13:00'), at('11:00')]);
+  assert.strictEqual(N.merge(gained, { key: 'chat:g', tldr: TL(at('10:00'), { lines: ['old'] }) }).tldr.lines[0], 'L1');
+  assert.strictEqual(N.merge(gained, { key: 'chat:g', tldr: TL(at('12:00'), { lines: ['new'] }) }).tldr.lines[0], 'new');
+  assert.strictEqual(N.merge(gained, { key: 'chat:g', tldr: TL(at('11:00'), { lines: ['tie'] }) }).tldr.lines[0], 'tie');
+  assert.strictEqual(N.merge(gained, { key: 'chat:g' }).tldr.to, at('11:00'));
+  assert.ok(!('tldr' in N.merge(stored, { key: 'chat:g' })));
+});
+
+test("merge: a TL;DR of another shape, or whose `to` isn't an ISO time, loses to one of this build's shape from either side", () => {
+  // one whose `to` Date.parse can't read won every later merge (nothing is later than NaN), and one Date.parse reads
+  // loosely could outrank a newer one
+  const stored = rec({ theirs: fact('3', at('11:00')) });
+  const good = TL(at('10:00'), { lines: ['good'] });
+  const other = TL(at('09:00'), { lines: 'not a list' });
+  for (const bad of [TL('Dec 17 2026 11:00'), TL('not a time'), TL(undefined), TL(at('12:00'), { lines: 'not a list' }),
+    TL(at('12:00'), { at: 'yesterday' }), TL(at('12:00'), { count: 0 }), { lines: ['odd'] }]) {
+    const name = JSON.stringify(bad);
+    assert.strictEqual(N.merge(Object.assign({}, stored, { tldr: bad }), { key: 'chat:g', tldr: good }).tldr, good, 'stored: ' + name);
+    assert.strictEqual(N.merge(Object.assign({}, stored, { tldr: good }), { key: 'chat:g', tldr: bad }).tldr, good, 'incoming: ' + name);
+    // neither of this build's shape: the incoming, as on a tie; one alone stays (a later build may have written it)
+    assert.strictEqual(N.merge(Object.assign({}, stored, { tldr: bad }), { key: 'chat:g', tldr: other }).tldr, other, name);
+    assert.strictEqual(N.merge(Object.assign({}, stored, { tldr: bad }), { key: 'chat:g' }).tldr, bad, name);
+  }
+});
+
+test('newestOf: the later of theirs and the mention, a tie giving the mention; tldrOf holds while it covers it', () => {
+  const men = fact('m', at('10:00')), th = fact('t', at('10:05'));
+  const r = rec({ mention: men, theirs: th });
+  assert.strictEqual(N.newestOf(r).id, 't');
+  assert.strictEqual(N.newestOf(rec({ mention: fact('m', at('10:05')), theirs: th })).id, 'm');
+  assert.strictEqual(N.newestOf(rec({})), null);
+  assert.strictEqual(N.tldrOf(Object.assign({}, r, { tldr: TL(at('10:04')) })), null);
+  assert.strictEqual(N.tldrOf(Object.assign({}, r, { tldr: TL(at('10:05')) })).lines[0], 'L1');
+  assert.strictEqual(N.tldrOf(r), null);
+  assert.strictEqual(N.tldrOf(Object.assign({}, rec({}), { tldr: TL(at('10:05')) })), null);
+});
+
+test("tldrOf: a stored TL;DR of another shape (a window of another build wrote it) is none, and its row shows today's tooltip", () => {
+  const r = rec({ mention: fact('m', at('10:00'), { from: 'Ana Silva' }) });
+  const good = TL(at('10:00'));
+  assert.strictEqual(N.tldrOf(Object.assign({}, r, { tldr: good })), good);
+  assert.strictEqual(N.tldrOf(Object.assign({}, r, { tldr: TL(at('10:00'), { count: 1, unit: 'email' }) })).count, 1);
+  const today = 'Ana Silva: x\n' + new Date(at('10:00')).toLocaleString();
+  const odd = [{ lines: 'L1' }, { lines: [] }, { lines: ['L1', 2] }, { lines: null }, { count: 0 }, { count: 1.5 }, { count: '2' },
+    { count: null }, { unit: 'chat' }, { unit: null }, { at: Date.parse(at('10:00')) }, { at: null }, { to: Date.parse(at('10:00')) },
+    // `to` and `at` ISO times, not only text: one Date.parse reads loosely, or not at all, is none
+    { to: 'Dec 17 2026 11:00' }, { to: '2026-11-17' }, { to: 'not a time' }, { at: 'yesterday' }, { at: '2026-13-45T25:61:00Z' }];
+  for (const o of odd) {
+    const stored = Object.assign({}, r, { tldr: Object.assign({}, good, o) });
+    assert.strictEqual(N.tldrOf(stored), null, JSON.stringify(o));
+    const row = N.rowsOf([stored], Object.assign({ tldr: true }, ON))[0];
+    assert.strictEqual(N.pageRow(row).tooltip, today, JSON.stringify(o));
+  }
+  for (const t of ['L1', 3, ['L1'], null]) assert.strictEqual(N.tldrOf(Object.assign({}, r, { tldr: t })), null, JSON.stringify(t));
+});
+
+test('rowsOf gives each row its newest fact and, only when asked, a fresh tldr; pageRow shows it on hover', () => {
+  const r = rec({ mention: fact('m', at('10:00'), { from: 'Ana Silva' }), tldr: TL(at('10:00')) });
+  const off = N.rowsOf([r], ON);
+  assert.deepStrictEqual([off[0].tldr, off[0].newest.id], [null, 'm']);
+  const on = N.rowsOf([r], Object.assign({ tldr: true }, ON));
+  assert.strictEqual(on[0].tldr.lines.length, 2);
+  assert.strictEqual(N.pageRow(on[0]).tooltip, 'L1\nL2\n\nAna Silva \u00b7 ' + new Date(at('10:00')).toLocaleString());
+  assert.strictEqual(N.pageRow(off[0]).tooltip.split('\n')[0], 'Ana Silva: x');
+});
+
+test('tldrMessages: his newest among the people ends what a run reads; oldest first, hidden, never throws', () => {
+  const list = [m('1', 'b', at('10:05'), '<p>Ben</p>'), m('2', ME, at('10:03')), m('3', 'a', at('10:01')),
+    m('4', 'app', at('10:00')), m('5', 'a', at('09:59'), 'x', { deletedDateTime: at('10:30') })];
+  const got = N.tldrMessages(list, ME, (t) => t);
+  assert.deepStrictEqual(got, [{ from: 'Ben Carter', time: at('10:05'), text: 'Ben' }]);
+  const none = N.tldrMessages([list[0], list[2], list[3]], ME, (t) => t);
+  assert.deepStrictEqual(none.map((x) => x.from + x.time), ['Ana Lima' + at('10:01'), 'Ben Carter' + at('10:05')]);
+  const key = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+  const hid = N.tldrMessages([m('6', 'a', at('10:06'), 'key ' + key)], ME, require('../src/secretHide').hideText);
+  assert.strictEqual(hid[0].text, 'key [secret hidden: AWS access key]');
+  const odd = N.tldrMessages([{ id: 'x', from: { user: { id: 'a' } }, createdDateTime: at('10:07') }], ME, (t) => t);
+  assert.strictEqual(odd[0].text, '(no text)');
+  assert.deepStrictEqual(N.tldrMessages([{ id: 'y' }, null], ME, (t) => t), []);
+});

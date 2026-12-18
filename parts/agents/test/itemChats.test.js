@@ -129,6 +129,55 @@ const DEAD = 999999999;
   assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }), 'recent', 'two minutes old: still there');
   C.unpublish(open, process.ppid);
 
+  // an older version's open-tabs folder, read with `keep`: a dead window's file, or one not rewritten for long, is skipped and left
+  const older = path.join(d, 'older-open');
+  C.publishOpen(older, { pid: DEAD, window: 'gone', sessions: ['s5'] });
+  C.publishOpen(older, { pid: process.ppid, window: 'stale', sessions: ['s6'], now: Date.now() - 4 * 60000 });
+  C.publishOpen(older, { pid: process.pid, window: 'older', sessions: ['s7'] });
+  const olderBefore = fs.readdirSync(older).sort().map((f) => [f, fs.readFileSync(path.join(older, f), 'utf8')]);
+  assert.strictEqual(C.openElsewhere(older, 's5', { pid: 1, keep: true }), null, 'a dead window\'s file does not count');
+  assert.strictEqual(C.openElsewhere(older, 's6', { pid: 1, keep: true }), null, 'nor a stale one');
+  assert.strictEqual(C.openElsewhere(older, 's7', { pid: 1, keep: true }), 'older', 'a live one does');
+  assert.deepStrictEqual(fs.readdirSync(older).sort().map((f) => [f, fs.readFileSync(path.join(older, f), 'utf8')]), olderBefore, 'every file is as it was');
+
+  // ---- heldIn: an older version's claims, judged as `claim` does, and never written or removed
+  const olderClaims = path.join(d, 'older-claims');
+  const oc = C.claim(olderClaims, 'k-live', { pid: process.ppid, window: 'older', now: t0 });
+  C.claim(olderClaims, 'k-gone', { pid: DEAD, window: 'gone', now: t0 });
+  const settled = C.claim(olderClaims, 'k-settled', { pid: DEAD, window: 'maker', now: t0 });
+  C.settleClaim(settled.file, { key: 'k-settled', pid: DEAD, window: 'maker', session: 'sess-old', now: t0 });
+  const snapshot = () => fs.readdirSync(olderClaims).sort().map((f) => [f, fs.readFileSync(path.join(olderClaims, f), 'utf8')]);
+  const claimsBefore = snapshot();
+  assert.deepStrictEqual(C.heldIn(olderClaims, 'k-live', { now: t0 + 60000 }), { held: { pid: process.ppid, window: 'older' } }, 'a live window\'s claim holds');
+  assert.strictEqual(C.heldIn(olderClaims, 'k-gone', { now: t0 + 60000 }), null, 'a dead one\'s does not');
+  assert.strictEqual(C.heldIn(olderClaims, 'k-live', { now: t0 + 11 * 60000 }), null, 'nor one past 10 minutes');
+  assert.strictEqual(C.heldIn(olderClaims, 'k-none', { now: t0 }), null, 'an item with no claim');
+  assert.strictEqual(C.heldIn(path.join(d, 'no-such-folder'), 'k-live', {}), null, 'no folder');
+  assert.deepStrictEqual(snapshot(), claimsBefore, 'every claim is as it was');
+  // a settled claim's session is found, the window gone or not, for as long as the claim is recent
+  assert.deepStrictEqual(C.heldIn(olderClaims, 'k-settled', { now: t0 + 60000 }), { found: { session: 'sess-old', window: 'maker' } });
+  assert.strictEqual(C.heldIn(olderClaims, 'k-settled', { now: t0 + 11 * 60000 }), null, 'a settled claim past 10 minutes is no more');
+  // one being written is held by nobody known; once it has lain 2 s it is nothing
+  fs.writeFileSync(oc.file, 'half');
+  assert.deepStrictEqual(C.heldIn(olderClaims, 'k-live', {}), { held: { pid: 0, window: '' } });
+  const long = (Date.now() - 3000) / 1000; fs.utimesSync(oc.file, long, long);
+  assert.strictEqual(C.heldIn(olderClaims, 'k-live', {}), null);
+  assert.ok(fs.existsSync(oc.file), 'left, though nothing');
+  // heldIn and claim judge one file alike: what heldIn answers, claim answers; where heldIn says none, claim makes its own
+  for (const [why, make] of [
+    ['live', (dir) => C.claim(dir, 'k-same', { pid: process.ppid, window: 'w', now: t0 })],
+    ['dead', (dir) => C.claim(dir, 'k-same', { pid: DEAD, window: 'w', now: t0 })],
+    ['settled', (dir) => { const x = C.claim(dir, 'k-same', { pid: DEAD, window: 'w', now: t0 }); C.settleClaim(x.file, { key: 'k-same', pid: DEAD, window: 'w', session: 's', now: t0 }); }],
+    ['unreadable', (dir) => { fs.writeFileSync(C.claim(dir, 'k-same', { pid: 1, window: 'w' }).file, 'not json'); }],
+  ]) {
+    for (const now of [t0 + 60000, t0 + 11 * 60000, Date.now() + 60000]) {
+      const dir = path.join(d, 'same-' + why + '-' + now); make(dir);
+      const seen = C.heldIn(dir, 'k-same', { now }), got = C.claim(dir, 'k-same', { pid: process.pid, window: 'me', now });
+      assert.deepStrictEqual(seen ? got : Object.keys(got), seen || ['file'], why + ' at ' + now);
+    }
+  }
+  assert.deepStrictEqual(C.OLD_RECORD_NAMES, { claims: 'perch-item-claims', openTabs: 'perch-open-tabs', notedMerges: 'perch-noted-merges' });
+
   // ---- claims that can't be written: go on without
   const plain = path.join(d, 'plain'); fs.writeFileSync(plain, 'x');
   assert.deepStrictEqual(C.claim(path.join(plain, 'sub'), 'k', { pid: process.pid, window: 'w' }), { file: '' });

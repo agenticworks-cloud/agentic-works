@@ -153,7 +153,8 @@ browser, Cancel is the way out.
     account** *(builder's call, for shared machines)*:
     - the cached lists and profile;
     - the mention state;
-    - every file chirp wrote under `~/.chirp`.
+    - every copy chirp wrote under `~/.cache/agentic-works/copies/teams`, and `~/.cache/agentic-works/current.teams`
+      (nothing else in `~/.cache/agentic-works`: other parts' files live there too).
   - **A different account:** signing in as a different user id than last
     time clears the same things first.
   - **Other windows:** they notice the signed-out state at their next poll
@@ -310,10 +311,10 @@ No company is named.
 - The version bumps to 0.2.0, and `make publish` publishes. That needs
   Sean's explicit go.
 
-## The ~/.chirp files for everyone
+## The copies and current.teams for everyone
 
 - **On by default (Sean's decision):** open conversations are still
-  written to `~/.chirp` (mode 700/600), as in 101, so an agent beside
+  written to `~/.cache/agentic-works/copies/teams`, and `current.teams` to `~/.cache/agentic-works` (mode 700/600), as in 101, so an agent beside
   chirp knows the open chat out of the box.
 - **A setting turns it off:** `chirp.agentFiles` (default `true`). When
   `false`, chirp writes no files and `chirp.activeConversationFile`

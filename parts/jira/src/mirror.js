@@ -1,6 +1,7 @@
 'use strict';
-// Each open ticket as a plain-text file under ~/.jay, and current.jira as a copy of the one in front, so the agent beside jay
-// can read it (design 101, "How the agent knows the ticket in front").
+// Each open ticket as a plain-text file under ~/.cache/agentic-works/copies/jira, and current.jira as a copy of the one in
+// front, at the top of ~/.cache/agentic-works, so the agent beside jay can read it (design 101, "How the agent knows the
+// ticket in front").
 const fs = require('fs'); const path = require('path');
 const { toText } = require('./adf');
 const { timeLine, timeLineOf, withTime } = require('./frontTime');
@@ -71,7 +72,7 @@ function formatIssue(issue, comments, total, chain, browseUrl, pages, hide = (t)
 }
 
 function ensureDir(d) { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); fs.chmodSync(d, 0o700); }
-/** Writes text to file (inside dir) through a temp file and a rename, directories 700, file 600. */
+/** Writes text to file through a temp file beside it and a rename, directories 700 (dir's and file's own), file 600. */
 function atomicWrite(dir, file, text) {
   ensureDir(dir); ensureDir(path.dirname(file));
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.tmp`);
@@ -79,12 +80,15 @@ function atomicWrite(dir, file, text) {
   fs.renameSync(tmp, file);
 }
 
-/** @param enabled() whether files are written at all (setting jira.agentFiles)
+/** @param dir the copies' folder (issues/ and cache/ under it)
+ *  @param currentFile where current.jira goes (none: current.jira in dir)
+ *  @param seenFile where seen.json is, for sign-out to delete (none: seen.json in dir)
+ *  @param enabled() whether files are written at all (setting jira.agentFiles)
  *  @param now() the time for current.jira's time line (when its ticket was brought to the front)
  *  @param holder secretHide's holderFor(): what is hidden, and what the copies hold (none: the short placeholder)
  *  @param open copiesOpen's list of the copies this window shows (none: this window is the only one)
  *  @param log told what the list could not do */
-function createMirror({ dir, enabled = () => true, browseUrl, now = Date.now, holder = holderFor(undefined), open = null, log = () => {} }) {
+function createMirror({ dir, currentFile = path.join(dir, 'current.jira'), seenFile = path.join(dir, 'seen.json'), enabled = () => true, browseUrl, now = Date.now, holder = holderFor(undefined), open = null, log = () => {} }) {
   const entries = new Map();   // ticket key -> { file, open }
   const trace = (fn) => { try { return fn(); } catch (e) { log(e); return undefined; } };
   // whether no other window shows the file any more; a list that can't be read or written counts as another window's
@@ -113,8 +117,8 @@ function createMirror({ dir, enabled = () => true, browseUrl, now = Date.now, ho
     if (current === file) {
       // rewritten only while current.jira still shows this ticket, and keeping the time line it has: the ticket was
       // brought to the front then, not now
-      let was = null; try { was = fs.readFileSync(path.join(dir, 'current.jira'), 'utf8'); } catch (_) { /* none */ }
-      if (stillOurs(issue.key, was)) atomic(path.join(dir, 'current.jira'), withTime(text, timeLineOf(was || '')));
+      let was = null; try { was = fs.readFileSync(currentFile, 'utf8'); } catch (_) { /* none */ }
+      if (stillOurs(issue.key, was)) atomic(currentFile, withTime(text, timeLineOf(was || '')));
     }
     return file;
   }
@@ -124,7 +128,7 @@ function createMirror({ dir, enabled = () => true, browseUrl, now = Date.now, ho
     let text;
     try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return; }   // closed or signed out since
     current = file;
-    atomic(path.join(dir, 'current.jira'), withTime(text, timeLine(now())));
+    atomic(currentFile, withTime(text, timeLine(now())));
   }
 
   /** Removes the agent files only (jira.agentFiles turned off): issue files and current.jira. */
@@ -132,14 +136,14 @@ function createMirror({ dir, enabled = () => true, browseUrl, now = Date.now, ho
     let names = []; try { names = fs.readdirSync(issuesDir); } catch (_) { /* none */ }
     for (const n of names) if (n.endsWith('.jira') || n.endsWith('.tmp')) { try { fs.unlinkSync(path.join(issuesDir, n)); } catch (_) { /* gone */ } }
     try { fs.rmdirSync(issuesDir); } catch (_) { /* not empty or gone */ }
-    try { fs.unlinkSync(path.join(dir, 'current.jira')); } catch (_) { /* none */ }
+    try { fs.unlinkSync(currentFile); } catch (_) { /* none */ }
     current = null;
   }
 
   return {
     write, setCurrent,
     /** Deletes current.jira (jay switched off) and forgets which ticket was in front. Never throws. */
-    dropCurrent() { current = null; try { fs.unlinkSync(path.join(dir, 'current.jira')); } catch (_) { /* none */ } },
+    dropCurrent() { current = null; try { fs.unlinkSync(currentFile); } catch (_) { /* none */ } },
     /** This tab is closed: its values are released, and the copy goes unless another window's tab shows it. */
     closed(key) {
       const e = entries.get(key); if (e) e.open = false;
@@ -148,13 +152,13 @@ function createMirror({ dir, enabled = () => true, browseUrl, now = Date.now, ho
     },
     pathFor(key) { const f = fileFor(key); return enabled() && fs.existsSync(f) ? f : null; },
     clearFiles,
-    /** Removes everything jay wrote under dir (signing out): issue files, current.jira, the cache and seen.json. */
+    /** Removes everything jay wrote for tickets (signing out): issue files, current.jira, the cache and seen.json. Nothing else beside them. */
     clearAll() {
       clearFiles();
       entries.clear();
       holder.releaseAll();
       if (open) trace(() => open.dispose());
-      try { fs.unlinkSync(path.join(dir, 'seen.json')); } catch (_) { /* none */ }
+      try { fs.unlinkSync(seenFile); } catch (_) { /* none */ }
       try { fs.rmSync(path.join(dir, 'cache'), { recursive: true, force: true }); } catch (_) { /* none */ }
     },
   };

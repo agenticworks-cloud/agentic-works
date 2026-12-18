@@ -1,5 +1,5 @@
 'use strict';
-// The extension host against a fake vscode, a fake Jira, fake timers and a throwaway home (~/.jay). No network.
+// The extension host against a fake vscode, a fake Jira, fake timers and a throwaway home (its .cache/agentic-works and .local/share/agentic-works/jira). No network.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
@@ -134,7 +134,7 @@ const fireWatch = (h) => { for (const [id, t] of [...h.timers.pending]) if (t.ms
 const RESTART = 'workbench.action.restartExtensionHost';
 const LOST = (key) => `The Atlassian extension lost its Jira sign-in, so ${key} opened in jay's view.`;
 const atlCalls = () => ui.executed.filter((c) => c[0] === ATL_COMMAND);
-const seenAt = (h, key) => { try { const t = JSON.parse(fs.readFileSync(path.join(h.jayDir, 'seen.json'), 'utf8')).tickets[key]; return t ? t.seen : null; } catch (_) { return null; } };
+const seenAt = (h, key) => { try { const t = JSON.parse(fs.readFileSync(path.join(h.dataDir, 'seen.json'), 'utf8')).tickets[key]; return t ? t.seen : null; } catch (_) { return null; } };
 
 const running = [];
 function start(o = {}) {
@@ -167,10 +167,10 @@ function start(o = {}) {
   const configDir = o.configDir || fs.mkdtempSync(path.join(os.tmpdir(), 'jay-config-'));
   // the folder's watcher never keeps the test process alive: a test may leave an earlier window running
   const watch = (dir, fn) => fs.watch(dir, { persistent: false }, fn);
-  const api = ext.activate(context, { fetch, home, configDir, watch, now: () => clock.t, run: o.run || (async () => ({ code: 1, timedOut: false, stderr: '' })), timers, restoreGraceMs: o.restoreGraceMs });
+  const api = ext.activate(context, { fetch, home: o.defaultHome ? undefined : home, configDir, watch, now: () => clock.t, run: o.run || (async () => ({ code: 1, timedOut: false, stderr: '' })), timers, restoreGraceMs: o.restoreGraceMs });
   // o.noSidebar: the sidebar not opened yet
   const view = o.noSidebar ? null : ui.resolveSidebar();
-  const h = { api, fetch, home, world, secrets: sec, gs, clock, timers, view, jayDir: path.join(home, '.jay'), configDir, needsDir: path.join(configDir, 'jira', 'needs') };
+  const h = { api, fetch, home, world, secrets: sec, gs, clock, timers, view, cacheDir: path.join(home, '.cache', 'agentic-works'), copiesDir: path.join(home, '.cache', 'agentic-works', 'copies', 'jira'), dataDir: path.join(home, '.local', 'share', 'agentic-works', 'jira'), configDir, needsDir: path.join(configDir, 'jira', 'needs') };
   running.push(h);
   return h;
 }
@@ -537,24 +537,26 @@ test('page messages are validated', async () => {
   assert.strictEqual(keyOf(ui.panels.at(-1)), 'DEMO-2');
 });
 
-test('jay.itemChatOfFile: a ticket\'s copy (its file or current.jira) gives its Ask\'s spec; a file outside ~/.jay, none', async () => {
+test('jay.itemChatOfFile: a ticket\'s copy (its file or current.jira) gives its Ask\'s spec; a file outside the copies and the current files, none', async () => {
   const h = start();
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
   ui.panels.at(-1).webview._receive({ type: 'ready' });
   await settle();
-  const file = path.join(h.jayDir, 'issues', 'DEMO-1.jira');
+  const file = path.join(h.copiesDir, 'issues', 'DEMO-1.jira');
   const spec = await ui.commands['jay.itemChatOfFile'](file);
   assert.deepStrictEqual([spec.key, spec.name], ['jira:DEMO-1', 'DEMO-1']);
   assert.match(spec.about, /^This chat is about DEMO-1 /);
-  assert.strictEqual((await ui.commands['jay.itemChatOfFile'](path.join(h.jayDir, 'current.jira'))).key, 'jira:DEMO-1');
+  assert.strictEqual((await ui.commands['jay.itemChatOfFile'](path.join(h.cacheDir, 'current.jira'))).key, 'jira:DEMO-1');
+  const sibling = path.join(h.cacheDir, 'current.teams'); fs.copyFileSync(file, sibling);   // another part's current file, with a ticket's head
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](sibling), null);
   const outside = path.join(h.home, 'forged.jira'); fs.copyFileSync(file, outside);
   assert.strictEqual(await ui.commands['jay.itemChatOfFile'](outside), null);
-  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](path.join(h.jayDir, 'seen.json')), null);
-  // only a .jira or .confluence file: one under ~/.jay with a ticket's head but another name is no ticket's copy
-  const renamed = path.join(h.jayDir, 'issues', 'DEMO-1.txt'); fs.copyFileSync(file, renamed);
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](path.join(h.dataDir, 'seen.json')), null);
+  // only a .jira or .confluence file: one under copies/jira with a ticket's head but another name is no ticket's copy
+  const renamed = path.join(h.copiesDir, 'issues', 'DEMO-1.txt'); fs.copyFileSync(file, renamed);
   assert.strictEqual(await ui.commands['jay.itemChatOfFile'](renamed), null);
-  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](path.join(h.jayDir, 'issues', 'GONE-1.jira')), null);
+  assert.strictEqual(await ui.commands['jay.itemChatOfFile'](path.join(h.copiesDir, 'issues', 'GONE-1.jira')), null);
   assert.strictEqual(await ui.commands['jay.itemChatOfFile'](null), null);
 });
 
@@ -566,15 +568,15 @@ test('activeIssueFile returns the front tab\'s file; null with agentFiles false'
   const panel = ui.panels.at(-1);
   panel.webview._receive({ type: 'ready' });
   await settle();
-  const file = path.join(h.jayDir, 'issues', 'DEMO-1.jira');
+  const file = path.join(h.copiesDir, 'issues', 'DEMO-1.jira');
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), file);
-  assert.ok(fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8').includes('DEMO-1'));
+  assert.ok(fs.readFileSync(path.join(h.cacheDir, 'current.jira'), 'utf8').includes('DEMO-1'));
   ui.setConfig('jira.agentFiles', false);
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), null);
   assert.strictEqual(ui.out.filter((l) => /jay\.activeIssueFile: .*agent files off/.test(l)).length, 1, 'why there is no file, in jay\'s output');
   assert.ok(!fs.existsSync(file), 'agent files removed');
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')));
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'seen.json')), 'seen state is not an agent file');
+  assert.ok(!fs.existsSync(path.join(h.cacheDir, 'current.jira')));
+  assert.ok(fs.existsSync(path.join(h.dataDir, 'seen.json')), 'seen state is not an agent file');
 });
 
 test('Sign Out in one window signs out the others: secrets removed, or the flag seen at the next poll', async () => {
@@ -586,7 +588,7 @@ test('Sign Out in one window signs out the others: secrets removed, or the flag 
   b.view.webview._receive({ type: 'open', key: 'DEMO-1' });
   const panel = ui.panels.at(-1);
   panel.webview._receive({ type: 'ready' }); await settle();
-  assert.ok(fs.existsSync(path.join(b.jayDir, 'issues', 'DEMO-1.jira')));
+  assert.ok(fs.existsSync(path.join(b.copiesDir, 'issues', 'DEMO-1.jira')));
   await signOutA(); await settle();
   assert.strictEqual(b.api.state.running, false, 'the other window stopped');
   assert.strictEqual(lastState(b.view).signedIn, false);
@@ -596,7 +598,7 @@ test('Sign Out in one window signs out the others: secrets removed, or the flag 
   const n = b.fetch.calls.length;
   b.timers.fire(); await settle();
   assert.strictEqual(b.fetch.calls.length, n);
-  assert.ok(!fs.existsSync(path.join(b.jayDir, 'issues', 'DEMO-1.jira')), 'nothing re-created under ~/.jay');
+  assert.ok(!fs.existsSync(path.join(b.copiesDir, 'issues', 'DEMO-1.jira')), 'nothing re-created under copies/jira');
   a.api.dispose();
 
   // a token-file sign-in has no secrets to remove: the signed-out flag is checked at the start of each poll
@@ -612,25 +614,87 @@ test('Sign Out in one window signs out the others: secrets removed, or the flag 
   assert.strictEqual(lastState(c.view).signedIn, false);
 });
 
-test('signOut deletes secrets and ~/.jay files, not the token file', async () => {
+test('signOut deletes secrets and Jira\'s files in ~/.cache/agentic-works and seen.json, not the token file', async () => {
   const h = start();
   const file = tokenFile(h.home);
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
   ui.panels.at(-1).webview._receive({ type: 'ready' });
   await settle();
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'seen.json')));
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'cache')));
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')));
+  assert.ok(fs.existsSync(path.join(h.dataDir, 'seen.json')));
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'cache')));
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-1.jira')));
   await ui.commands['jay.signOut']();
   assert.strictEqual(h.secrets.m.size, 0);
   assert.ok(ui.panels.every((p) => p.disposed), 'ticket tabs closed');
-  for (const f of ['seen.json', 'cache', 'issues', 'current.jira']) assert.ok(!fs.existsSync(path.join(h.jayDir, f)), f);
+  for (const f of ['cache', 'issues']) assert.ok(!fs.existsSync(path.join(h.copiesDir, f)), f);
+  for (const f of [path.join(h.dataDir, 'seen.json'), path.join(h.cacheDir, 'current.jira')]) assert.ok(!fs.existsSync(f), f);
   assert.ok(fs.existsSync(file), 'the token file is never touched');
   assert.strictEqual(lastState(h.view).signedIn, false);
   h.timers.fire(); await ui.commands['jay.refresh'](); await settle();
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'seen.json')), 'nothing re-creates ~/.jay files after sign out');
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'cache')));
+  assert.ok(!fs.existsSync(path.join(h.dataDir, 'seen.json')), 'nothing re-creates the seen file after sign out');
+  assert.ok(!fs.existsSync(path.join(h.copiesDir, 'cache')));
+});
+
+test('a token file\'s refresh holds the lock under ~/.local/share/agentic-works/jira and the old version\'s lock in the old folder, and releases both', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-host-'));
+  const oldDir = path.join(home, '.jay'); fs.mkdirSync(oldDir);   // the older version's folder is there
+  const file = tokenFile(home, JWT({ sub: 'x', exp: 1 }));
+  const seen = [];
+  let h;
+  h = start({ home, config: { 'jira.signIn.tokenFile': file, 'jira.signIn.refreshCommand': 'my-login --refresh' },
+    run: async () => { seen.push([fs.existsSync(path.join(h.dataDir, 'refresh.lock')), fs.existsSync(path.join(oldDir, 'refresh.lock'))]); return { code: 1, timedOut: false, stderr: '' }; } });
+  await settle();
+  assert.ok(seen.length >= 1, 'the refresh command ran');
+  for (const s of seen) assert.deepStrictEqual(s, [true, true], 'both locks held while the command runs');
+  assert.ok(!fs.existsSync(path.join(h.dataDir, 'refresh.lock')) && !fs.existsSync(path.join(oldDir, 'refresh.lock')), 'both released');
+});
+
+test('the copies, the current files and seen.json are at the new places', async () => {
+  const h = start({ confluence: true });
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  ui.panels.at(-1).webview._receive({ type: 'ready' });
+  await settle();
+  assert.strictEqual(h.copiesDir, path.join(h.home, '.cache', 'agentic-works', 'copies', 'jira'));
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-1.jira')));
+  assert.ok(fs.existsSync(path.join(h.copiesDir, '.hidden-1')), 'the once-only clear leaves its marker in the copies folder');
+  assert.ok(fs.existsSync(path.join(h.cacheDir, 'current.jira')));
+  assert.ok(fs.existsSync(path.join(h.dataDir, 'seen.json')));
+  assert.deepStrictEqual(fs.readdirSync(h.cacheDir).sort(), ['copies', 'current.jira']);
+  assert.ok(!fs.existsSync(path.join(h.home, '.jay')), 'nothing in the old folder');
+});
+
+test('signOut deletes the copies, seen.json and cache at the new places, and nothing in ~/.jay', async () => {
+  const realHome = process.env.HOME, home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-host-'));
+  process.env.HOME = home;
+  try {
+    assert.strictEqual(os.homedir(), home);
+    const oldFile = path.join(os.homedir(), '.jay', 'current.jira');
+    fs.mkdirSync(path.dirname(oldFile), { recursive: true }); fs.writeFileSync(oldFile, 'an older version\'s ticket\n');
+    const oldBytes = fs.readFileSync(oldFile);
+    // Jira's own files, and what the other parts keep in the shared folder: the made-up siblings must stay
+    const cacheDir = path.join(home, '.cache', 'agentic-works');
+    const teams = path.join(cacheDir, 'current.teams'), chat = path.join(cacheDir, 'copies', 'teams', 'chats', 'a.teams');
+    fs.mkdirSync(path.dirname(chat), { recursive: true }); fs.writeFileSync(teams, 'a chat'); fs.writeFileSync(chat, 'a chat');
+    const h = start({ home, defaultHome: true, confluence: true });   // the part takes os.homedir() as its home
+    await settle();
+    h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+    ui.panels.at(-1).webview._receive({ type: 'ready' });
+    await settle();
+    fs.mkdirSync(path.join(h.copiesDir, 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(h.copiesDir, 'pages', 'DEMO-1101.confluence'), 'x');
+    fs.writeFileSync(path.join(h.cacheDir, 'current.confluence'), 'x'); fs.writeFileSync(path.join(h.cacheDir, 'current.jira'), 'x');
+    assert.ok(fs.existsSync(path.join(h.dataDir, 'seen.json')) && fs.existsSync(path.join(h.copiesDir, 'cache')));
+    await ui.commands['jay.signOut']();
+    for (const f of ['issues', 'pages', 'cache']) assert.ok(!fs.existsSync(path.join(h.copiesDir, f)), f);
+    for (const f of [path.join(h.dataDir, 'seen.json'), path.join(h.cacheDir, 'current.jira'), path.join(h.cacheDir, 'current.confluence')]) assert.ok(!fs.existsSync(f), f);
+    assert.strictEqual(fs.readFileSync(teams, 'utf8'), 'a chat', 'current.teams is left');
+    assert.strictEqual(fs.readFileSync(chat, 'utf8'), 'a chat', 'a copies/teams file is left');
+    assert.ok(fs.existsSync(cacheDir), 'the shared folder stays');
+    assert.ok(fs.readFileSync(oldFile).equals(oldBytes), 'the old file is left byte for byte');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(oldFile)), ['current.jira'], 'nothing else made in the old folder');
+  } finally { process.env.HOME = realHome; }
 });
 
 const signedInKey = () => ui.executed.filter((c) => c[0] === 'setContext' && c[1] === 'jay.signedIn').map((c) => c[2]);
@@ -1135,7 +1199,7 @@ const remembered = (o = {}) => ({
 });
 function gate() { let release; const p = new Promise((r) => { release = r; }); return { p, release }; }
 const statesOf = (view) => view.webview.posted.filter((m) => m.type === 'state');
-/** A first window that loads DEMO|any into ~/.jay/cache, then closes: its home is the next window's. */
+/** A first window that loads DEMO|any into copies/jira/cache, then closes: its home is the next window's. */
 async function cachedHome(o) { const first = start(o); await settle(); ext.deactivate(); running.splice(running.indexOf(first), 1); return first.home; }
 const OLD = { accountId: 'acc-old', displayName: 'Old Name', emailAddress: 'old@example.com' };
 
@@ -1346,7 +1410,7 @@ test('deactivate leaves the ticket tabs and their files for the editor to restor
   panel.webview._receive({ type: 'ready' }); await settle();
   ext.deactivate(); running.length = 0;
   assert.strictEqual(panel.disposed, false, 'VS Code disposes the panels itself and the serializer restores them');
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')));
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-1.jira')));
 });
 
 // Agentic Works switches jay off (confirmStop, then deactivate) and on again (activate) in the same window
@@ -1387,7 +1451,7 @@ test('switched off, current.jira and current.confluence go and stay gone; a wind
   assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
   for (const p of ui.panels) p.webview._receive({ type: 'ready' });
   await settle(150);
-  const jira = path.join(h.jayDir, 'current.jira'), conf = path.join(h.jayDir, 'current.confluence');
+  const jira = path.join(h.cacheDir, 'current.jira'), conf = path.join(h.cacheDir, 'current.confluence');
   assert.deepStrictEqual([fs.existsSync(jira), fs.existsSync(conf)], [true, true], 'both copies exist before switching off');
   assert.match(fs.readFileSync(jira, 'utf8'), /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
   assert.match(fs.readFileSync(conf, 'utf8'), /^# Brought to the front: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
@@ -1406,8 +1470,8 @@ test('switched off, current.jira and current.confluence go and stay gone; a wind
   ext.deactivate(); running.length = 0;                       // the window closing
   for (const p of ui.panels) p.dispose();
   await settle(80);
-  assert.ok(fs.existsSync(path.join(h2.jayDir, 'current.jira')), 'a window closing keeps current.jira');
-  assert.ok(fs.existsSync(path.join(h2.jayDir, 'current.confluence')), 'and current.confluence');
+  assert.ok(fs.existsSync(path.join(h2.cacheDir, 'current.jira')), 'a window closing keeps current.jira');
+  assert.ok(fs.existsSync(path.join(h2.cacheDir, 'current.confluence')), 'and current.confluence');
 });
 
 // Sean, 2026-12-01: "let's fix the icon for jira editor tab. show the 2 arrow icon that we built, leave confluence
@@ -1480,6 +1544,113 @@ test('a reload with a tab not yet shown: no second tab; closed unshown, it is go
   assert.deepStrictEqual(openTabs(), [], 'not opened again');
 });
 
+// Sean, 2026-12-17: "why do we have 2 teams tabs in the main window? didn't we say we want only one per kind?" The same
+// for a ticket and a page tab (as Email's, note 117): opening one closes the tab of its kind VS Code brought back after a
+// reload but hasn't shown, and forgets it; not while one may have an editor open
+test('after a reload, opening a ticket or a page closes the tab of its kind VS Code brought back but has not shown', async () => {
+  const ws = memento();
+  const h = start({ confluence: true, ws, restoreGraceMs: 20 }); await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  ext.deactivate(); running.length = 0;
+  for (const p of ui.panels) p.dispose();              // the window closes, its two tabs kept
+
+  const h2 = start({ confluence: true, ws, restoreGraceMs: 20, home: h.home });   // (start clears the tab groups)
+  const jira = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });
+  const page = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
+  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  await settle();
+  assert.deepStrictEqual(openTabs(), [], 'both waiting to be shown');
+  h2.view.webview._receive({ type: 'open', key: 'DEMO-2' });
+  const ticketTab = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });   // VS Code's tab for it, in front
+  await settle();
+  const tabs = () => vscode.window.tabGroups.all[0].tabs;
+  assert.deepStrictEqual(tabs(), [page, other, ticketTab],
+    "the waiting Jira tab is closed; the page tab, of the other kind, is not, nor the new ticket's own");
+  const opening = ui.commands['jay.openPage'](SITE + '/wiki/spaces/DEMO/pages/1002');
+  const pageTab = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
+  assert.strictEqual(await opening, true); await settle();
+  assert.deepStrictEqual(tabs(), [other, ticketTab, pageTab], "and a page opening closes the waiting page tab, not its own");
+  assert.deepStrictEqual(ws.get('jay.openTickets.v1').map((e) => e.id), ['DEMO-2'], 'the waiting ticket is forgotten');
+  assert.deepStrictEqual(ws.get('jay.openPages.v1').map((e) => e.id), ['1002'], 'and the waiting page');
+  await settle(80);
+  assert.deepStrictEqual(openTabs(), [['jay.ticket', 'DEMO-2'], ['jay.page', 'page']], 'nothing reopens them after the wait');
+  void jira;
+});
+
+test("a ticket opened within the restore's wait: a saved one VS Code didn't bring back isn't opened again beside it", async () => {
+  const ws = memento();
+  const h = start({ ws, restoreGraceMs: 200 }); await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  ext.deactivate(); running.length = 0;
+  for (const p of ui.panels) p.dispose();              // the window closes, its tab kept
+
+  const h2 = start({ ws, restoreGraceMs: 200, home: h.home }); await settle();   // and VS Code brings no tab back for it
+  h2.view.webview._receive({ type: 'open', key: 'DEMO-2' });
+  await settle(300);
+  assert.deepStrictEqual(openTabs(), [['jay.ticket', 'DEMO-2']], 'one ticket tab after the wait: the saved one is forgotten');
+});
+
+test('a page tab with an editor open is kept so in its saved entry, and its waiting tab is kept after a reload', async () => {
+  const ws = memento();
+  const h = start({ confluence: true, ws, restoreGraceMs: 20 }); await settle();
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true); await settle();
+  const pg = ui.panels.find((p) => p.viewType === 'jay.page' && !p.disposed);
+  pg.webview._receive({ type: 'editing', on: true });
+  assert.strictEqual(ws.get('jay.openPages.v1').find((e) => e.id === '1001').dirty, true, 'kept with the entry');
+  ext.deactivate(); running.length = 0;
+  for (const p of ui.panels) p.dispose();              // the window closes
+
+  const h2 = start({ confluence: true, ws, restoreGraceMs: 20, home: h.home });
+  const waiting = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
+  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  await settle();
+  assert.strictEqual(await ui.commands['jay.openPage'](SITE + '/wiki/spaces/DEMO/pages/1002'), true); await settle();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting, other], 'it may hold an edit: kept');
+});
+
+test('an open page tab with an editor keeps the waiting page tabs', async () => {
+  start({ confluence: true, restoreGraceMs: 20 }); await settle();
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true); await settle();
+  ui.panels.find((p) => p.viewType === 'jay.page' && !p.disposed).webview._receive({ type: 'editing', on: true });
+  const waiting = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
+  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  assert.strictEqual(await ui.commands['jay.openPage'](SITE + '/wiki/spaces/DEMO/pages/1002'), true); await settle();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting, other],
+    "which waiting tab is which can't be told, so none is closed (as for a ticket)");
+});
+
+test('a waiting ticket tab that had an editor open, or an open one with an editor, keeps the waiting tabs', async () => {
+  const ws = memento();
+  const h = start({ ws, restoreGraceMs: 20 }); await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  const p1 = ui.panels.find((p) => keyOf(p) === 'DEMO-1');
+  p1.webview._receive({ type: 'editing', on: true });
+  assert.strictEqual(ws.get('jay.openTickets.v1').find((e) => e.id === 'DEMO-1').dirty, true, 'kept with the entry');
+  p1.webview._receive({ type: 'editing', on: false });
+  assert.strictEqual(ws.get('jay.openTickets.v1').find((e) => e.id === 'DEMO-1').dirty, false);
+  p1.webview._receive({ type: 'editing', on: true });
+  ext.deactivate(); running.length = 0;
+  for (const p of ui.panels) p.dispose();              // the window closes
+
+  const h2 = start({ ws, restoreGraceMs: 20, home: h.home });
+  const waiting = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });
+  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  await settle();
+  h2.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting, other], 'it may hold an edit: kept');
+  ext.deactivate(); running.length = 0; for (const p of ui.panels) p.dispose();
+
+  // an open tab with an editor: which waiting tab is which can't be told, so none is closed
+  const h3 = start({ ws: memento(), restoreGraceMs: 20, home: h.home }); await settle();
+  h3.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  ui.panels.find((p) => keyOf(p) === 'DEMO-1' && !p.disposed).webview._receive({ type: 'editing', on: true });
+  const waiting2 = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });
+  const other2 = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  h3.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting2, other2]);
+});
+
 test('a tab restored before sign-in says it is waiting, then loads once the session is there', async () => {
   const who = gate();
   const h = start({ world: { hold: { '/rest/api/3/myself': who.p } } });
@@ -1491,7 +1662,7 @@ test('a tab restored before sign-in says it is waiting, then loads once the sess
   assert.deepStrictEqual(panel.webview.posted.find((m) => m.type === 'waiting'), { type: 'waiting', message: 'Waiting for sign-in…' });
   who.release(); await settle();
   assert.strictEqual(types().filter((t) => t === 'render').length, 1, 'rendered once signed in');
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')));
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-1.jira')));
 });
 
 test('sidebar search: an assignee listed in jira.placeholderAssignees has owner none', async () => {
@@ -1514,11 +1685,11 @@ test('ticketView "atlassian": a click opens the Atlassian page, writes the file,
   assert.deepStrictEqual(atlCalls(), [[ATL_COMMAND, 'DEMO-1']]);
   assert.strictEqual(ui.panels.length, 0, "jay's own tab isn't opened");
   assert.strictEqual(ui.infos.length, 0);
-  const file = path.join(h.jayDir, 'issues', 'DEMO-1.jira');
+  const file = path.join(h.copiesDir, 'issues', 'DEMO-1.jira');
   assert.ok(fs.readFileSync(file, 'utf8').includes('DEMO-1 title'));
   assert.ok(fs.readFileSync(file, 'utf8').includes('## Tree'), 'with the chain, as in jay\'s tab');
   assert.ok(seenAt(h, 'DEMO-1') != null, 'marked seen and saved');
-  assert.ok(fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8').includes('DEMO-1'));
+  assert.ok(fs.readFileSync(path.join(h.cacheDir, 'current.jira'), 'utf8').includes('DEMO-1'));
   assert.ok(tabs['DEMO-1'], 'the Atlassian tab opened');
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), file);
   const lastTold = ui.executed.map((c) => c[0]).lastIndexOf('perch.frontChanged');
@@ -1534,8 +1705,8 @@ test('ticketView "atlassian", unfocused window: the file and seen, but no curren
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
   await settle();
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')));
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')));
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-1.jira')));
+  assert.ok(!fs.existsSync(path.join(h.cacheDir, 'current.jira')));
 });
 
 test('ticketView: no Atlassian extension opens jay\'s tab, with one info message per window session', async () => {
@@ -1584,9 +1755,9 @@ test('ticketView: a failed fetch writes no file and marks nothing seen', async (
   h.view.webview._receive({ type: 'open', key: 'DEMO-404' });
   await settle();
   assert.deepStrictEqual(atlCalls(), [[ATL_COMMAND, 'DEMO-404']]);
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-404.jira')));
+  assert.ok(!fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-404.jira')));
   assert.strictEqual(seenAt(h, 'DEMO-404'), null);
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')));
+  assert.ok(!fs.existsSync(path.join(h.cacheDir, 'current.jira')));
   assert.strictEqual(ui.panels.length, 0, 'the Atlassian page shows its own "not found"');
 });
 
@@ -1596,8 +1767,8 @@ test('ticketView: the active Atlassian tab of a tracked key is the ticket in fro
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
-  const f1 = path.join(h.jayDir, 'issues', 'DEMO-1.jira'); const f2 = path.join(h.jayDir, 'issues', 'DEMO-2.jira');
-  const current = () => fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8');
+  const f1 = path.join(h.copiesDir, 'issues', 'DEMO-1.jira'); const f2 = path.join(h.copiesDir, 'issues', 'DEMO-2.jira');
+  const current = () => fs.readFileSync(path.join(h.cacheDir, 'current.jira'), 'utf8');
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), f2);
   ui.activateTab(tabs['DEMO-1']); await settle();
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), f1);
@@ -1640,7 +1811,7 @@ test('ticketView: closing the tracked Atlassian tab removes its file', async () 
   const tabs = atlassian();
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
-  const f1 = path.join(h.jayDir, 'issues', 'DEMO-1.jira');
+  const f1 = path.join(h.copiesDir, 'issues', 'DEMO-1.jira');
   assert.ok(fs.existsSync(f1));
   const other = ui.openTab({ label: 'DEMO-1', viewType: 'mainThreadWebview-somethingElse' });
   ui.closeTab(tabs['DEMO-1']); await settle();
@@ -1663,7 +1834,7 @@ test('ticketView: a ticket on screen in another group, a code file the active ed
   const tabs = atlassian();
   await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
-  const current = () => fs.readFileSync(path.join(h.jayDir, 'current.jira'), 'utf8');
+  const current = () => fs.readFileSync(path.join(h.cacheDir, 'current.jira'), 'utf8');
   const first = current();
   assert.strictEqual(timeLineOf(first), timeLine(at.t));
   // a second group, made the active one with a code file: DEMO-1's page stays on screen in the first
@@ -1672,7 +1843,7 @@ test('ticketView: a ticket on screen in another group, a code file the active ed
   tg.all.push(side); main.isActive = false; tg.activeTabGroup = side;
   tt.after(() => { tg.all.splice(tg.all.indexOf(side), 1); tg.activeTabGroup = main; main.isActive = true; });
   ui.setActiveTab({ uri: vscode.Uri.file('/work/a.js') }); await settle();
-  assert.strictEqual(await ui.commands['jay.activeIssueFile'](), path.join(h.jayDir, 'issues', 'DEMO-1.jira'), 'still the ticket on screen');
+  assert.strictEqual(await ui.commands['jay.activeIssueFile'](), path.join(h.copiesDir, 'issues', 'DEMO-1.jira'), 'still the ticket on screen');
   const gets = () => h.fetch.calls.filter((c) => /\/issue\/DEMO-1(\?|$)/.test(c.url)).length;
   const before = gets();
   h.clock.t += 31000; at.t += 31000;
@@ -1699,8 +1870,8 @@ test('ticketView: a load still running when jay is switched off writes no curren
   ext.deactivate();   // switched off: current.jira deleted, the Atlassian view disposed
   const told = ui.executed.filter((c) => c[0] === 'perch.frontChanged').length;
   held.release(); await settle();
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')), 'the ticket\'s own file may stay (Decided 3)');
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'current.jira')), 'no current.jira');
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-1.jira')), 'the ticket\'s own file may stay (Decided 3)');
+  assert.ok(!fs.existsSync(path.join(h.cacheDir, 'current.jira')), 'no current.jira');
   assert.strictEqual(seenAt(h, 'DEMO-1'), null, 'nothing marked seen');
   assert.strictEqual(ui.executed.filter((c) => c[0] === 'perch.frontChanged').length, told, 'Perch not told');
 });
@@ -1741,7 +1912,7 @@ test('ticketView: Atlassian stuck on "Jira Issue" while jay loads the ticket: it
   assert.deepStrictEqual(ui.infos, [LOST('DEMO-1')]);
   assert.deepStrictEqual(ui.infoItems[0], ['Restart extensions', 'Not now']);
   assert.deepStrictEqual(ui.executed.filter((c) => c[0] === RESTART), [[RESTART]], 'only because the user pressed it');
-  assert.ok(fs.existsSync(path.join(h.jayDir, 'issues', 'DEMO-1.jira')), "jay's tab keeps the file");
+  assert.ok(fs.existsSync(path.join(h.copiesDir, 'issues', 'DEMO-1.jira')), "jay's tab keeps the file");
 });
 
 test('ticketView: after a detected failure, later clicks go straight to jay\'s view, with no second notice; jay.useAtlassianView routes to Atlassian again', async () => {
@@ -1971,7 +2142,7 @@ test('mentions: the first poll is the baseline; a new mention by someone else li
   assert.strictEqual(panel.viewType, 'jay.page');
   assert.strictEqual(h.view.shownBadge, 0);
   assert.deepStrictEqual(lastState(h.view).conf.mentions, []);
-  const saved = JSON.parse(fs.readFileSync(path.join(h.jayDir, 'seen.json'), 'utf8')).confluence;
+  const saved = JSON.parse(fs.readFileSync(path.join(h.dataDir, 'seen.json'), 'utf8')).confluence;
   assert.ok(saved.seen['5001'] >= saved.lit['5001']);
 });
 
@@ -2030,7 +2201,7 @@ test('the tree: setSpace loads it and remembers the space; expandPage loads chil
   assert.deepStrictEqual(conf.items['1001'], { id: '1001', kind: 'page', title: 'Overview', parentId: null, children: [], childrenLoaded: true, hasMore: false });
   assert.strictEqual(conf.items['1101'].title, 'Child A');
   assert.strictEqual(conf.items['1102'].kind, 'whiteboard');
-  const cache = path.join(h.jayDir, 'cache', 'confluence-2001.json');
+  const cache = path.join(h.copiesDir, 'cache', 'confluence-2001.json');
   assert.strictEqual(JSON.parse(fs.readFileSync(cache, 'utf8')).owner, ME.accountId);
   r({ type: 'openPage', id: '1102' }); await settle();
   assert.deepStrictEqual(ui.opened.slice(-1), [SITE + '/wiki/spaces/DEMO/whiteboard/1102'], 'non-page content opens in the browser');
@@ -2040,11 +2211,11 @@ test('the tree: setSpace loads it and remembers the space; expandPage loads chil
   assert.strictEqual(ui.panels.filter((p) => p.viewType === 'jay.page').length, 2);
 
   // the files page tabs write
-  fs.mkdirSync(path.join(h.jayDir, 'pages'), { recursive: true });
-  fs.writeFileSync(path.join(h.jayDir, 'pages', 'DEMO-1101.confluence'), 'x');
-  fs.writeFileSync(path.join(h.jayDir, 'current.confluence'), 'x');
+  fs.mkdirSync(path.join(h.copiesDir, 'pages'), { recursive: true });
+  fs.writeFileSync(path.join(h.copiesDir, 'pages', 'DEMO-1101.confluence'), 'x');
+  fs.writeFileSync(path.join(h.cacheDir, 'current.confluence'), 'x');
   await ui.commands['jay.signOut']();
-  for (const f of ['pages', 'current.confluence', 'cache']) assert.ok(!fs.existsSync(path.join(h.jayDir, f)), f);
+  for (const f of [path.join(h.copiesDir, 'pages'), path.join(h.cacheDir, 'current.confluence'), path.join(h.copiesDir, 'cache')]) assert.ok(!fs.existsSync(f), f);
   assert.ok(ui.panels.filter((p) => p.viewType === 'jay.page').every((p) => p.disposed), 'page tabs closed');
   assert.deepStrictEqual(lastState(h.view).conf.roots, []);
 
@@ -2135,7 +2306,7 @@ test('a probe in flight when Jira asks for sign-in starts nothing once it answer
   assert.strictEqual(n, 1, 'no spaces or tree load after the probe');
   h.timers.fire(); await settle();
   assert.strictEqual(wikiCalls(h).length, n);
-  assert.ok(!fs.existsSync(path.join(h.jayDir, 'cache')), 'no tree cache written');
+  assert.ok(!fs.existsSync(path.join(h.copiesDir, 'cache')), 'no tree cache written');
   // and the sidebar's Confluence actions send nothing while signed out
   const r = (m) => h.view.webview._receive(m);
   r({ type: 'setSpace', key: 'DEMO' }); r({ type: 'expandPage', id: '1001' }); r({ type: 'morePages', id: null }); r({ type: 'openMention', id: '1' });
@@ -2154,7 +2325,7 @@ test('a ticket tab lists the Confluence pages its remote links point to; clickin
   assert.ok(tab, 'a jay ticket tab');
   tab.webview._receive({ type: 'ready' }); await settle(80);
   assert.deepStrictEqual(tab.webview.posted.filter((m) => m.type === 'render').at(-1).pages, [{ url: PAGE_URL, title: 'Demo Home' }]);
-  assert.match(fs.readFileSync(path.join(h.jayDir, 'issues', 'DEMO-2.jira'), 'utf8'), /## Confluence pages\n- Demo Home — /);
+  assert.match(fs.readFileSync(path.join(h.copiesDir, 'issues', 'DEMO-2.jira'), 'utf8'), /## Confluence pages\n- Demo Home — /);
   tab.webview._receive({ type: 'openPage', url: PAGE_URL }); await settle(80);
   assert.strictEqual(ui.panels.at(-1).viewType, 'jay.page');
 });

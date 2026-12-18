@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 
 const KEY = 'gannet.local';
-const PARTIAL = '.gannet-partial';
+const PARTIAL = '.agentic-works-partial';
 
 /** owner/name of a github.com remote URL (https, scp-style or ssh), or null. */
 function parseOrigin(url) {
@@ -70,7 +70,8 @@ function headLabelOf(dir) {
 const keyOf = (fullName) => String(fullName).toLowerCase();   // GitHub names ignore case
 /** A partial clone's folder: tied to this window's process, so another window never removes one still in progress. */
 const partialOf = (target) => `${target}${PARTIAL}-${process.pid}`;
-const PARTIAL_RE = /\.gannet-partial(?:-(\d+))?$/;
+// both names: an older version's half-made clone (.gannet-partial) is cleaned up and never scanned as a repo too
+const PARTIAL_RE = /\.(?:agentic-works|gannet)-partial(?:-(\d+))?$/;
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }

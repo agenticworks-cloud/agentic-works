@@ -491,8 +491,9 @@ Where no Python here can, the tabs get no tool until the pack lands, and then ea
 as when the setting changes today. *(my call: a tool that cannot run is worse than none, as note 201 has it)*
 
 **What goes.** The "Install Codebase Search by Meaning" command and the offer to install, the get-pip fallback, the pip
-install and its marker. The old environment and model (`~/.local/share/perch/codeindex`, 310 MB on this machine) are
-deleted once the pack is in place. *(my call)*
+install and its marker. The old environment and model (`~/.local/share/agentic-works/codeindex` now; an older
+version's was `~/.local/share/perch/codeindex`, 310 MB on this machine) are deleted once the pack is in place. *(my
+call)*
 
 ## Step 3: one indexer for the machine, search across repositories
 

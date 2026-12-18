@@ -1516,6 +1516,17 @@ class TestOwnVSCode(_Served):
                 self.assertEqual(rc, 2, out)
                 self.assertNotIn("unknown option", out)
 
+    def test_a_kept_folders_name_is_refused(self) -> None:
+        # the flavor's folder is ~/.local/share/agentic-works/<slug>, beside the folders Agentic Works keeps there (note 131)
+        for name in ("Jira", "codeindex", "Voice", "secret check", "Secret-Windows", "copies open"):
+            with self.subTest(name=name):
+                rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", name)
+                self.assertEqual(rc, 2, out)
+                self.assertIn(f"agentic-works-install: --name {name} would share a folder Agentic Works keeps in "
+                              "~/.local/share/agentic-works; choose another name\n", out)
+        rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+
 
 class TestProfile(_Served):
     """--profile NAME (2026-11-27, for a company's setup beside the user's own VS Code): the extensions, settings and

@@ -1,18 +1,21 @@
 'use strict';
-// Each open email thread as a plain-text file under ~/.cache/agentic-works/email, so an agent can read it, and
-// current.email as a copy of the one most recently in front (note 117, "What agents read"). The Teams part's mirror,
-// adapted: folders mode 700, files mode 600, each written to a temp file and renamed.
+// Each open email thread as a plain-text file under ~/.cache/agentic-works/copies/email, so an agent can read it; and
+// at the top of ~/.cache/agentic-works, current.email as a copy of the one most recently in front (note 117, "What
+// agents read"), and needs-you.email, the list of what needs him, with each thread's TL;DR (note 129). The Teams
+// part's mirror, adapted: folders mode 700, files mode 600, each written to a temp file and renamed.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { copyTime } = require('./time');
 const { timeLine, timeLineOf, withTime } = require('./frontTime');
 const { hideCopy, hideText, holderFor } = require('./secretHide');
+const { headerLines } = require('./ahead');
 
 const HISTORY_CAP = 300;
 const SHORT_ID_LEN = 6;
 const NAME_MAX = 80;
 const CURRENT = 'current.email';
+const LIST = 'needs-you.email';
 
 /** A few hex characters of a hash of the whole id: a conversation id is long and its start is the same for many. */
 function shortId(id) {
@@ -49,29 +52,46 @@ function block(m, hide = (t) => t) {
   return lines.join('\n');
 }
 
-/** The thread as text: `{ conversationId, subject, messages }`, messages oldest first. */
-function formatThread(thread, hide = (t) => t) {
+/**
+ * The header lines of the thread's TL;DR (note 129), after the three that name it: its lines are hidden already, and
+ * each is kept to one line, as the names above are. None without one, or with lines that are no list (a record another
+ * build wrote).
+ */
+function tldrHead(tldr) {
+  if (!tldr || !Array.isArray(tldr.lines)) return [];
+  return headerLines(Object.assign({}, tldr, { lines: tldr.lines.map(oneLine) }), '# ');
+}
+
+/** The thread as text: `{ conversationId, subject, messages }`, messages oldest first; `tldr` its TL;DR (note 129). */
+function formatThread(thread, hide = (t) => t, tldr = null) {
   const messages = (thread.messages || []).slice(-HISTORY_CAP);
   const people = [];
   for (const m of thread.messages || []) {
     for (const p of [personOf(m.from), ...listOf(m.toRecipients), ...listOf(m.ccRecipients)]) if (p && !people.includes(p)) people.push(p);
   }
-  const head = [`# Email thread: ${oneLine(hide(String(thread.subject == null ? '' : thread.subject)))}`, `# conversation id: ${oneLine(thread.conversationId)}`, `# people: ${people.join(', ')}`];
+  const head = [`# Email thread: ${oneLine(hide(String(thread.subject == null ? '' : thread.subject)))}`, `# conversation id: ${oneLine(thread.conversationId)}`, `# people: ${people.join(', ')}`,
+    ...tldrHead(tldr)];
   return head.join('\n') + '\n' + (messages.length ? '\n' + messages.map((m) => block(m, hide)).join('\n\n') + '\n' : '');
 }
 
-/** @param enabled() whether files are written at all (setting email.agentFiles)
+/** @param dir the copies' folder (~/.cache/agentic-works/copies/email)
+ *  @param currentFile where current.email goes (~/.cache/agentic-works/current.email; none: in `dir`)
+ *  @param listFile where needs-you.email goes (~/.cache/agentic-works/needs-you.email; none: beside currentFile)
+ *  @param enabled() whether files are written at all (setting email.agentFiles)
  *  @param now() the time for current.email's time line (when its thread was brought to the front)
  *  @param holder secretHide's holderFor(): what is hidden, and what the copies hold (none: the short placeholder)
  *  @param open copiesOpen's list of the copies this window shows (none: this window is the only one)
- *  @param log told what the list could not do */
-function createCopies({ dir, enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {} }) {
-  const entries = new Map();   // conversation id -> { path, key }
+ *  @param log told what the list could not do, and a needs-you.email that could not be written
+ *  @param tldrOf(conversationId) the thread's TL;DR (note 129), or null: a copy's header carries it */
+function createCopies({ dir, currentFile = path.join(dir, CURRENT), listFile = path.join(path.dirname(currentFile), LIST), enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {}, tldrOf = () => null }) {
+  // conversation id -> { path, key, tldrAt: the `at` of the TL;DR the copy was last written with, or null }
+  const entries = new Map();
   const trace = (fn) => { try { return fn(); } catch (e) { log(e); return undefined; } };
   // whether no other window shows the file any more; a list that can't be read or written counts as another window's
   const lastToClose = (file) => (open ? trace(() => open.closed(file)) === true : true);
   let current = null;
-  const currentFile = path.join(dir, CURRENT);
+  let listed = null;   // the text of needs-you.email as this window last wrote it
+  let listFailing = false;   // its last write failed, and was logged: the next failures aren't, till one works
 
   function ensureDir(d) { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); fs.chmodSync(d, 0o700); }
   function atomic(file, text) {
@@ -94,8 +114,12 @@ function createCopies({ dir, enabled = () => true, now = Date.now, holder = hold
       e = null;
     }
     const fresh = !e;
-    if (!e) { e = { path: desired, key: 'email:' + thread.conversationId }; entries.set(thread.conversationId, e); }
-    const { text, held } = hideCopy((hide) => formatThread(thread, hide), hiding);
+    if (!e) { e = { path: desired, key: 'email:' + thread.conversationId, tldrAt: null }; entries.set(thread.conversationId, e); }
+    // the TL;DR as it is now (note 129); one that can't be had is none, and the copy is written all the same. Its `at`
+    // is kept before the write: a copy that can't be written is tried again at its tab's next read, not at each refresh
+    const tldr = trace(() => tldrOf(thread.conversationId)) || null;
+    e.tldrAt = tldr ? tldr.at : null;
+    const { text, held } = hideCopy((hide) => formatThread(thread, hide, tldr), hiding);
     atomic(desired, text);
     holder.hold(e.key, hideText(oneLine(thread.subject), hiding), held);
     if (fresh && open) trace(() => open.opened(desired));
@@ -110,13 +134,47 @@ function createCopies({ dir, enabled = () => true, now = Date.now, holder = hold
     return desired;
   }
 
+  /** Deletes needs-you.email, and forgets its text, so the next list is written whatever it says, and a write of it
+   *  that fails is logged again. Never throws. */
+  function dropList() {
+    listed = null;
+    listFailing = false;
+    drop(listFile);
+  }
+
   return {
-    write,
+    write, dropList,
     /** The thread's file becomes current.email, with the time line of now: it was just brought to the front. */
     setCurrent(file) {
       if (!file || !enabled()) return;
       current = file;
       atomic(currentFile, withTime(fs.readFileSync(file, 'utf8'), timeLine(now())));
+    },
+    /** Whether an open copy's TL;DR is no longer the one it was last written with (another `at`), or came, or went. It
+     *  goes over the copies Threads.recopy() writes again, so once they are, it says no till a TL;DR changes again;
+     *  while copies are off, none is written, and it says no. `lookup(conversationId)`: the TL;DRs as one refresh has
+     *  them, so the folder isn't read again for each copy; tldrOf without one. */
+    tldrChanged(lookup = tldrOf) {
+      if (!enabled()) return false;
+      for (const [conversationId, e] of entries) {
+        const tldr = trace(() => lookup(conversationId)) || null;
+        if ((tldr ? tldr.at : null) !== e.tldrAt) return true;
+      }
+      return false;
+    },
+    /** Writes needs-you.email, the list of what needs him (note 129), unless its text is the one last written and the
+     *  file is still there: one removed from outside (another window's Sign Out or switch, or by hand) comes back. A
+     *  write that fails is tried again at the next call, and logged once: again only after one has worked, or the list
+     *  was dropped. Never throws. */
+    writeList(text) {
+      if (!enabled() || (text === listed && fs.existsSync(listFile))) return;
+      try { atomic(listFile, text); } catch (e) {
+        if (!listFailing) log(`Writing needs-you.email failed: ${(e && e.name) || 'Error'}: ${(e && e.message) || e}`);
+        listFailing = true;
+        return;
+      }
+      listed = text;
+      listFailing = false;
     },
     /** This tab is closed: its values are released, and the copy goes unless another window's tab shows it. */
     closed(conversationId) {
@@ -127,12 +185,14 @@ function createCopies({ dir, enabled = () => true, now = Date.now, holder = hold
       if (lastToClose(e.path)) drop(e.path);
     },
     pathFor(conversationId) { const e = enabled() && entries.get(conversationId); return e ? e.path : null; },
-    /** Deletes every copy, this window's and those of earlier sessions or other windows, and current.email. */
+    /** Deletes every copy, this window's and those of earlier sessions or other windows, current.email and
+     *  needs-you.email. */
     clearAll() {
       for (const e of entries.values()) drop(e.path);
       let names = []; try { names = fs.readdirSync(path.join(dir, 'threads')); } catch (_) { /* none */ }
       for (const n of names) if (n.endsWith('.email')) drop(path.join(dir, 'threads', n));
       drop(currentFile);
+      dropList();
       entries.clear(); current = null;
       holder.releaseAll();
       if (open) trace(() => open.dispose());
@@ -140,4 +200,4 @@ function createCopies({ dir, enabled = () => true, now = Date.now, holder = hold
   };
 }
 
-module.exports = { createCopies, shortId, safe, formatThread, HISTORY_CAP };
+module.exports = { createCopies, shortId, safe, formatThread, oneLine, HISTORY_CAP };

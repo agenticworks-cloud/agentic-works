@@ -249,7 +249,7 @@ const until = async (f, ms = 2000) => { const t0 = Date.now(); while (!f()) { if
   // ---- the manifest
   {
     const pkg = require('../package.json');
-    assert.deepStrictEqual([pkg.name, pkg.displayName, pkg.publisher, pkg.version], ['agentic-works-audio', 'Agentic Works Audio', 'agenticworks', '1.0.0']);
+    assert.deepStrictEqual([pkg.name, pkg.displayName, pkg.publisher, pkg.version], ['agentic-works-audio', 'Agentic Works Audio', 'agenticworks', '1.0.1']);
     assert.deepStrictEqual([pkg.repository.url, pkg.homepage], ['https://github.com/agenticworks-cloud/agentic-works', 'https://github.com/agenticworks-cloud/agentic-works/tree/main/parts/agents/audio']);
     assert.deepStrictEqual(pkg.contributes.commands, [{ command: 'agenticWorks.audio.chooseMicrophone', title: 'Agentic Works Audio: Choose Microphone\u2026' }]);
     assert.deepStrictEqual([pkg.contributes.configuration.title, Object.keys(pkg.contributes.configuration.properties)], ['Agentic Works Audio', ['perchAudio.device', 'perchAudio.maxSeconds', 'perchAudio.saveRecordings']]);

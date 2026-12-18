@@ -240,16 +240,16 @@ function createRelay({ name, toServer, toClient, hide, log }) {
  * ids kept, no handles, nothing held, and the notice saying the values can't be used. That hiding failing rejects, and
  * the relay withholds.
  * @param {{ env: object, holder: { pid: number, start: string }|null, request: Function, listSockets: Function,
- *   socketDir: Function, timeoutMs?: number }} opts  holder: the filter's own process, or null when it couldn't be
- *   read; env, timeoutMs (for all the windows), request, listSockets and socketDir as hideInWindows takes them
+ *   socketDirs: Function, timeoutMs?: number }} opts  holder: the filter's own process, or null when it couldn't be
+ *   read; env, timeoutMs (for all the windows), request, listSockets and socketDirs as hideInWindows takes them
  * @returns {(texts: string[], opts: { fields: Array<string|null>, where: { item: string } }) =>
  *   Promise<{ texts: string[], notice: string|null }>}
  */
-function windowHider({ env, holder, request, listSockets, socketDir, timeoutMs = 5000 }) {
+function windowHider({ env, holder, request, listSockets, socketDirs, timeoutMs = 5000 }) {
   return async (texts, { fields, where } = {}) => {
     const size = texts.reduce((n, t) => n + t.length, 0);
     const got = holder && size <= MAX_HIDE_CHARS
-      ? await hideInWindows(texts, { fields, holder, where }, { env, timeoutMs, request, listSockets, socketDir }) : null;
+      ? await hideInWindows(texts, { fields, holder, where }, { env, timeoutMs, request, listSockets, socketDirs }) : null;
     if (got) return got;
     const out = hideHere(texts, { fields });
     return { texts: out.texts, notice: out.notice };

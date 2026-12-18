@@ -247,7 +247,7 @@ async function searchFiles({ roots: folders, query, matchCase = false, wholeWord
   const rules = ignoreRules(checkouts, homeDir, base);
   let ignoreFile = null;
   if (rules.length) {
-    ignoreFile = path.join(os.tmpdir(), `gannet-search-${process.pid}-${++ignoreFileCount}.ignore`);
+    ignoreFile = path.join(os.tmpdir(), `agentic-works-search-${process.pid}-${++ignoreFileCount}.ignore`);
     // without it, no hidden file is searched
     try { await fs.promises.writeFile(ignoreFile, `${rules.join('\n')}\n`, { mode: 0o600 }); } catch { ignoreFile = null; }
   }

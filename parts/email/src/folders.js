@@ -12,7 +12,7 @@ const PAGE_THREADS = 25;
 
 const statusOf = (e) => (e && e.name === 'GraphError' ? e.status : undefined);
 /** Microsoft busy, offline, no answer in time, or a sign-in that needs him: the round's other reads would fail the same
- *  way, and wait for the next round. */
+ *  way, and wait for the next round. The TL;DR runs' reads (extension.js) hold theirs on it too. */
 const endsRound = (e) => !!e && (['Offline', 'GraphTimeout', 'TokenTimeout', 'SignInNeeded'].includes(e.name)
   || statusOf(e) === 429 || statusOf(e) >= 500);
 const byName = (a, b) => String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase());
@@ -391,4 +391,4 @@ function createFolders({ sign, serial, now = Date.now, onChange = () => {} }) {
   };
 }
 
-module.exports = { createFolders, PAGE_THREADS };
+module.exports = { createFolders, PAGE_THREADS, endsRound };

@@ -58,7 +58,8 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     assert.ok(rec.serializers['gannet.repo'], 'a serializer for gannet.repo');
     assert.ok(manifest.activationEvents.includes('onWebviewPanel:gannet.repo'));
     assert.ok(!fs.existsSync(path.join(folder, 'left.gannet-partial')), 'a partial clone left by a restart is removed');
-    assert.ok(fs.existsSync(path.join(tmp, 'store', 'gannet-credential')), 'the helper shim is written');
+    assert.ok(fs.existsSync(path.join(tmp, 'store', 'agentic-works-credential')), 'the helper shim is written');
+    assert.ok(!fs.existsSync(path.join(tmp, 'store', 'gannet-credential')), 'and none under the old name');
 
     const account = { login: 'seanahn', source: 'gh' };
     const repo = { fullName: 'seanahn/perch', owner: 'seanahn', name: 'perch', cloneUrl: bare, htmlUrl: 'https://github.com/seanahn/perch', defaultBranch: 'main' };
@@ -93,7 +94,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     // a failing clone: git's line, nothing left behind
     await vscode.commands.executeCommand('gannet.checkout', { kind: 'repo', account, repo: { ...repo, fullName: 'seanahn/nope', name: 'nope', cloneUrl: path.join(tmp, 'missing.git') } });
     assert.strictEqual(rec.messages.at(-1).level, 'error');
-    assert.ok(!fs.existsSync(path.join(folder, 'nope.gannet-partial')));
+    assert.ok(!fs.readdirSync(folder).some((n) => n.startsWith('nope') && n.includes('-partial')));
 
     // Push as: a repo found on disk gets the account's settings
     const byHand = path.join(folder, 'byhand');
@@ -380,11 +381,31 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.ok(machine(c)['gannet.workspaces'].includes(F2), 'the standalone\'s directories carried over');
       await new Promise((r) => setImmediate(r));
       assert.deepStrictEqual(vscode._config['repos.hiddenOwners'], ['legacy'], 'gannet.hiddenOwners carried over to repos.hiddenOwners');
-      assert.strictEqual(git('config', '--local', '--get-all', 'credential.https://github.com.helper').trim(), `!"${path.join(store, 'gannet-credential')}" contoso-sean`, 'its checkout pushes through this part');
+      assert.strictEqual(git('config', '--local', '--get-all', 'credential.https://github.com.helper').trim(), `!"${path.join(store, 'agentic-works-credential')}" contoso-sean`, 'its checkout pushes through this part');
       assert.ok(!fs.existsSync(oldShim), 'no shim made in the standalone\'s folder');
       await ext.deactivate();
       for (const k of Object.keys(vscode._config)) delete vscode._config[k];
       Object.assign(vscode._config, before);
+    }
+
+    // this store's own old shim (note 131), from a version before the new names: at the start its checkouts move to
+    // agentic-works-credential, and it goes once none names it and the program it ran is gone
+    {
+      const store = path.join(t, 'store-o');
+      const oldShim = path.join(store, 'gannet-credential');
+      const co = path.join(t, 'FO', 'rookery');
+      fs.mkdirSync(co, { recursive: true });
+      const git = (...a) => require('child_process').execFileSync('git', ['-C', co, ...a], { encoding: 'utf8' });
+      git('init', '-q'); git('config', '--local', 'credential.https://github.com.helper', `!"${oldShim}" contoso-sean`);
+      fs.mkdirSync(store, { recursive: true });
+      // as an older version wrote it, naming its script, gone since that version left
+      fs.writeFileSync(oldShim, `#!/bin/sh\nGANNET_SOCKET_DIR="${path.join(t, 'gone')}" ELECTRON_RUN_AS_NODE=1 exec "${process.execPath}" "${path.join(t, 'gone', 'bin', 'gannet-credential.js')}" "$@"\n`);
+      const c = seed({ globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(store), extensionPath: path.join(__dirname, '..') },
+        'gannet.local', { 'contoso/rookery': [{ path: co, login: 'contoso-sean', byGannet: true }] });
+      await ext.activateWith(c, { run, fetch, home: path.join(t, 'hO') });
+      assert.strictEqual(git('config', '--local', '--get-all', 'credential.https://github.com.helper').trim(), `!"${path.join(store, 'agentic-works-credential')}" contoso-sean`, 'its checkout pushes through the new shim');
+      assert.ok(!fs.existsSync(oldShim), 'the old shim is gone: no checkout names it, and its program is gone');
+      await ext.deactivate();
     }
 
     // a machine without directories starts with the folders of repos: /git on Linux (here gitD), then under home
@@ -1219,15 +1240,27 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.activeRepoPageFile'), 'not in the manifest');
       assert.strictEqual(await vscode.commands.executeCommand('gannet.activeRepoPageFile'), null, 'a list: no page');
       await tab.webview._send({ type: 'commit', sha: SHA });
-      const file = path.join(hR, '.cache', 'agentic-works', 'repo-pages', 'acme', 'widgets', 'commit-4e2f9a1b2c3d.md');
+      const shared = path.join(hR, '.cache', 'agentic-works');
+      const file = path.join(shared, 'copies', 'repos', 'acme', 'widgets', `commit-${SHA.slice(0, 12)}.md`);
       assert.deepStrictEqual(await vscode.commands.executeCommand('gannet.activeRepoPageFile'), { path: file, label: 'commit' });
       assert.ok(fs.readFileSync(file, 'utf8').startsWith('# Commit 4e2f9a1 in acme/widgets: Cache the token per account\n'));
-      // and which commit a page's file holds, as its Ask names it (note 111): only a file under repo-pages
+      // and which commit a page's file holds, as its Ask names it (note 111): only a file under copies/repos, or one of
+      // the two current files at the top of the shared folder
       assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.itemChatOfFile'), 'not in the manifest');
       const spec = await vscode.commands.executeCommand('gannet.itemChatOfFile', file);
       assert.deepStrictEqual([spec.key, spec.name], ['commit:acme/widgets@' + SHA, '4e2f9a1']);
       const forged = path.join(hR, 'forged.md'); fs.copyFileSync(file, forged);
-      assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', forged), null, 'outside repo-pages');
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', forged), null, 'outside the pages');
+      // the current file (written whole at the top of the shared folder, with the time line over the page)
+      const current = path.join(shared, 'current-commit.md');
+      assert.ok(fs.existsSync(current), 'current-commit.md is at the top of the shared folder');
+      assert.ok(!fs.existsSync(path.join(shared, 'copies', 'repos', 'current-commit.md')), 'and not beside the pages');
+      assert.strictEqual((await vscode.commands.executeCommand('gannet.itemChatOfFile', current)).key, 'commit:acme/widgets@' + SHA);
+      // nothing else at the top counts, whatever its head: a sibling of another part, a page's copy under another name
+      for (const other of ['current.teams', 'current-other.md', 'current-pr.md.1.tmp', 'copy.md']) {
+        const f = path.join(shared, other); fs.copyFileSync(file, f);
+        assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', f), null, other + ' is refused');
+      }
       assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', path.join(path.dirname(file), 'pr-1.md')), null, 'no such file');
       assert.strictEqual(await vscode.commands.executeCommand('gannet.itemChatOfFile', 7), null);
       for (const d of c.subscriptions.splice(0)) d.dispose();
@@ -1367,27 +1400,69 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       for (const d of c.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
     }
-    // note 123: pages written before they were hidden go once, current-*.md with them; then the pages no window shows go
+    // note 123: pages written before they were hidden go once, the two current files with them; then the pages no window
+    // shows go. The pages are under copies/repos, the current files at the top of the shared folder, whose other files
+    // (the other parts') are never touched
     {
       const hP = path.join(t, 'hPages');
-      const dirP = path.join(hP, '.cache', 'agentic-works', 'repo-pages');
-      const put = (rel) => { const f = path.join(dirP, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'old'); return f; };
-      const old = ['acme/widgets/pr-4.md', 'acme/widgets/commit-4e2f9a1b2c3d.md', 'current-pr.md', 'current-commit.md'].map(put);
+      const shared = path.join(hP, '.cache', 'agentic-works');
+      const dirP = path.join(shared, 'copies', 'repos');
+      const putAt = (base, rel) => { const f = path.join(base, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'old'); return f; };
+      const put = (rel) => putAt(dirP, rel);
+      const current = (name) => putAt(shared, name);
+      const old = [put('acme/widgets/pr-4.md'), put('acme/widgets/commit-aaaaaaaaaaaa.md'), current('current-pr.md'), current('current-commit.md')];
+      // the other parts' files in the same folders
+      const others = [putAt(shared, 'current.teams'), putAt(shared, 'copies/teams/chats/chat-1.md'), putAt(shared, 'copies/jira/issues/ACME-1.md'), putAt(shared, 'current-other.md')];
       const c = ctx('storeP');
       await ext.activateWith(c, { run, fetch, home: hP, startServer: async () => { throw new Error('no sockets here'); } });
       assert.deepStrictEqual(old.map((f) => fs.existsSync(f)), [false, false, false, false], 'the first start clears them');
       assert.ok(fs.existsSync(path.join(dirP, '.hidden-1')), 'once: the marker');
+      assert.deepStrictEqual(others.map((f) => fs.readFileSync(f, 'utf8')), ['old', 'old', 'old', 'old'], 'the other parts\' files are left');
       for (const d of c.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
       // later starts: a page no window shows goes (the sweep), the marker is not cleared again
       const stray = put('acme/widgets/pr-9.md');
-      const current = put('current-pr.md');
+      const cur = current('current-pr.md');
       const c2 = ctx('storeP2');
       await ext.activateWith(c2, { run, fetch, home: hP, startServer: async () => { throw new Error('no sockets here'); } });
       assert.strictEqual(fs.existsSync(stray), false, 'swept');
-      assert.strictEqual(fs.existsSync(current), true, 'current-pr.md stays after the once-clear');
+      assert.strictEqual(fs.existsSync(cur), true, 'current-pr.md stays after the once-clear');
+      assert.deepStrictEqual(others.map((f) => fs.readFileSync(f, 'utf8')), ['old', 'old', 'old', 'old'], 'and the sweep leaves the other parts\' files');
       for (const d of c2.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
+    }
+
+    // the start's once-clear and sweep at the new places leave repo-pages alone: the old pages and current files of an older
+    // version are not this version's to remove. HOME is a fresh temp folder and the part starts with `home` left to its
+    // default, which is os.homedir(), so a clear or sweep that looked at the old place would find these
+    {
+      const hOld = path.join(t, 'hOld');
+      fs.mkdirSync(hOld);
+      const sharedOld = path.join(hOld, '.cache', 'agentic-works');
+      const oldPages = path.join(sharedOld, 'repo-pages');
+      const putOld = (base, rel) => { const f = path.join(base, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `old ${rel}\n`); return f; };
+      const files = [
+        putOld(oldPages, 'acme/widgets/pr-4.md'), putOld(oldPages, 'acme/widgets/commit-aaaaaaaaaaaa.md'),
+        putOld(oldPages, 'current-pr.md'), putOld(oldPages, 'current-commit.md'), putOld(oldPages, 'acme/widgets/pr-9.md'),
+        // the shared folder's other files, made up here
+        putOld(sharedOld, 'current.teams'), putOld(sharedOld, 'copies/teams/chats/chat-1.md'),
+      ];
+      const before = files.map((f) => fs.readFileSync(f, 'utf8'));
+      const hadHome = Object.prototype.hasOwnProperty.call(process.env, 'HOME');
+      const homeWas = process.env.HOME;
+      process.env.HOME = hOld;
+      try {
+        assert.strictEqual(os.homedir(), hOld, 'the default home is the temp folder');
+        const c = ctx('storeOld');
+        await ext.activateWith(c, { run, fetch, startServer: async () => { throw new Error('no sockets here'); } });
+        for (const d of c.subscriptions.splice(0)) d.dispose();
+        await ext.deactivate();
+      } finally {
+        if (hadHome) process.env.HOME = homeWas; else delete process.env.HOME;
+      }
+      assert.ok(fs.existsSync(path.join(sharedOld, 'copies', 'repos', '.hidden-1')), 'the new place was the one cleared (the marker)');
+      assert.deepStrictEqual(files.map((f) => fs.readFileSync(f, 'utf8')), before, 'the old place and the other parts\' files are left byte for byte');
+      assert.ok(!fs.existsSync(path.join(oldPages, '.hidden-1')), 'no marker in the old place');
     }
     console.log('HOST OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

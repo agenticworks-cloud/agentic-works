@@ -8,7 +8,8 @@ computer you sit at, records when Agentic Works asks it to, and either hands
 the recording over for Agentic Works to turn into text, or turns it into text
 itself and hands over the words. It does the latter when this computer has an
 NVIDIA GPU (or `agents.voice.runOn` is `local`), with the same Whisper
-engine Agentic Works has, set up once into `~/.local/share/perch/voice` here.
+engine Agentic Works has, set up once into `~/.local/share/agentic-works/voice` here
+([note 131](../../../docs/notes/131-folders-under-one-name.md) says where it and the other folders are).
 
 It is installed with Agentic Works. On its own it does nothing.
 

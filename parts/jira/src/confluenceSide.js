@@ -72,8 +72,8 @@ function createConfluenceSide(o) {
   }
   const pageLog = (e) => { if (!(e instanceof SignInNeeded && e.reason === WAIT)) log(e); };
 
-  const pageMirror = createPageMirror({ dir: o.jayDir, enabled: () => cfg('agentFiles', true) !== false, holder: o.holder, open: o.copiesOpen, log: o.log });
-  const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.jayDir, 'cache'), now });
+  const pageMirror = createPageMirror({ dir: o.copiesDir, currentFile: o.currentConfluence, enabled: () => cfg('agentFiles', true) !== false, holder: o.holder, open: o.copiesOpen, log: o.log });
+  const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.copiesDir, 'cache'), now });
   const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
     isFocused: o.isFocused, frontChanged: o.frontChanged, hide: o.hide, siteUrl, linkRules: () => o.linkRules(), searchUsers: (q) => o.searchUsers(q),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),

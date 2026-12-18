@@ -15,6 +15,8 @@ merged locally into main in `19d97a6` (2026-12-09), included in 1.1.38). Its Inb
 Outlook splits it, followed on 2026-12-09, merged locally into main in `349af22` and included in 1.1.38 (*Focused and
 Other (2026-12-09)*, there). Each email shown as it's written, with its pictures, followed on 2026-12-14, merged locally
 into main in `e791e154` and included in 1.1.45 ([As it's written (2026-12-14)](#as-its-written-2026-12-14), at the end).
+A TL;DR of each thread in Needs you, made ahead by a small model, followed on 2026-12-17, built on works3
+([note 129](129-needs-you-ready-ahead.md); [A TL;DR ahead (2026-12-17)](#a-tldr-ahead-2026-12-17), below).
 
 A Gmail beside Outlook, in the same part, is designed in [note 125](125-gmail.md) (2026-12-13, not yet approved).
 
@@ -316,7 +318,10 @@ Opening a thread now closes those waiting Email tabs too, all but the new one in
 back after the restore's wait. A draft must not go: each tab's saved entry keeps whether its page has a typed, unsent
 draft, and while an entry with no page may hold one, or an open tab with a draft stays, no waiting tab is closed, since
 all are labelled **Email** and which is which can't be told *(my call)*. A tab opened again from the saved list closes
-nothing, as before. Built on works6 and merged locally into main in `ae202e86` and included in 1.1.44.
+nothing, as before. Built on works6 and merged locally into main in `ae202e86` and included in 1.1.44. Teams' chat tab,
+and Jira's ticket and Confluence's page tabs, had kept the bug: the same fix followed there on 2026-12-17 *(Sean: "why
+do we have 2 teams tabs in the main window? didn't we say we want only one per kind?")*, built on works7 (Teams' note
+101, "A chat tab"; Jira's note 101, "The ticket tab").
 
 - **The messages** *(Sean)*, each with its sender, time, To and CC, and body. Oldest at the top and newest at the
   bottom, scrolled to the bottom, as the Teams tab is *(my call)*. They come from every folder but Drafts, so his own
@@ -479,9 +484,9 @@ As in the Teams tab ([note 111](111-open-chat.md)) *(Sean)*.
 ### What agents read
 
 *(my calls)*, made as the Teams part's copies are, in a folder of their own as the Repos part's pages are (Teams'
-are in `~/.chirp`):
+are in `~/.cache/agentic-works/copies/teams`, Repos' in `copies/repos`):
 
-- **A copy of each thread** opened in a tab, in `~/.cache/agentic-works/email/threads/<subject> <shortId>.email`.
+- **A copy of each thread** opened in a tab, in `~/.cache/agentic-works/copies/email/threads/<subject> <shortId>.email`.
   `shortId` is 6 hex characters of a hash of the conversation id. The subject is cut at 80 characters, counted as
   they show, so an emoji at the cut is never halved *(my call, in the build)*. The copy is rewritten when the thread
   changes and keeps the newest 300 messages, as Teams' copies do. Its header:
@@ -496,8 +501,11 @@ are in `~/.chirp`):
   email in Deleted Items or Junk Email (or a folder inside either) *(my call, in the second version)*, then `id:`, `To:`
   and `CC:` lines, then its text, each line indented two spaces, as Teams' copies do, so no line of a message can pass
   for a header *(my call, in the build)*.
-- **`current.email`**, in `~/.cache/agentic-works/email/`: the copy of the thread last brought to the front, with a
+- **`current.email`**, at the top of `~/.cache/agentic-works/`: the copy of the thread last brought to the front, with a
   `# Brought to the front:` line, as `current.teams` has.
+- **`needs-you.email`**, in the same folder *(2026-12-17, [note 129](129-needs-you-ready-ahead.md))*: the threads in
+  Needs you now, each with its TL;DR made ahead, which a copy's header carries too (*A TL;DR ahead (2026-12-17)*, in
+  the third version).
 - **The files** are mode 600, in folders of mode 700.
 - **The setting `email.agentFiles`** (on by default) turns them off, which deletes them, as `teams.agentFiles` does.
   Turned on again, the open threads are copied at once *(my call, in the build)*.
@@ -509,7 +517,8 @@ are in `~/.chirp`):
   a command of the Email part's, `pigeon.activeThreadFile`, that names the tab's copy. The tab tells the Agents part
   when its copy changes (`perch.frontChanged`), as Jira's and Repos' tabs do.
 - **Read without asking:** the Agents part's list of the copies a Claude tab may read without asking
-  (`parts/agents/src/permissions.js`) gains `~/.cache/agentic-works/email`.
+  (`parts/agents/src/permissions.js`) gains `~/.cache/agentic-works/copies/email`, and `current.email` at the top
+  of `~/.cache/agentic-works` (an older version's place is `~/.cache/agentic-works/email`).
 - **The items skill** (`skills/agentic-works-items`) gets a row for an email thread, `current.email`, and Email in
   its list of parts to open. Its words are "this email", "the email" and "this mail". Not "the thread": Sean's own
   instructions give that to Teams.
@@ -859,7 +868,7 @@ found what the code did then and settled these *(my calls)*:
   company's own app, from Teams' sign-in. Teams changes its app only while signed out, so the Email view has no
   button for it.
 - **The reply's HTML** is Teams' `textToHtml`: the text escaped, with its line breaks.
-- **The copies** are in `~/.cache/agentic-works/email/`, and the Agents part reads them without asking (*What
+- **The copies** are in `~/.cache/agentic-works/copies/email/`, and the Agents part reads them without asking (*What
   agents read*). The thread tab calls `perch.frontChanged` when its copy changes.
 - **Email is on by default**, as every part's switch is.
 - **Its icon** goes after Teams where the installer writes the layout. Elsewhere VS Code places it: in the
@@ -1977,6 +1986,26 @@ Palette, Escape and the ✕ taking him back, and the results under a long Needs 
 `pigeon.list` is registered through `toldSideBar` (`parts/email/src/sideBarTell.js`, Agentic Works' own copied byte
 for byte), so it tells Agentic Works when it shows or hides, and a start that opens the Explorer opens Email again
 (note 101, *The side bar's view at a start*). On its own, without that service, the provider is registered as it is.
+
+### A TL;DR ahead (2026-12-17)
+
+Built on works3 with [note 129](129-needs-you-ready-ahead.md), which says how and why. While the Agents part is on,
+and its switch `agents.needsYouTldr.enabled` too (on at first):
+
+- **A Needs you row's hover shows its thread's TL;DR** once it is made: one or two lines, what waits on him first, a
+  blank line, then the sender and the date and time of the thread's newest email in Needs you. Until then a row has no
+  tooltip, as before.
+- **It is kept on that email's record** (`tldr`), and a check's write of the record keeps it. A newer email in Needs
+  you is a record of its own, so the thread has none until that email's run.
+- **One window makes each,** after a check: it claims the thread in `claims/`, beside the records, which Sign Out
+  empties with them, then reads the thread as its tab does and hands on the emails after his last reply, less junk
+  and deleted ones.
+- **`needs-you.email`**, at the top of `~/.cache/agentic-works/` beside `current.email`, lists the threads in Needs
+  you now, newest first: each one's subject and conversation id, its newest email's sender, time and first words, and
+  its TL;DR or "(no TL;DR yet)"; "Nothing needs you." when none do. It is written once a check has worked, while the
+  copies (`email.agentFiles`) and the switch are on. It goes with the copies (at Sign Out, at a sign-in as another
+  account, with the copies off, and with Email switched off) and when the switch goes off. A thread's copy has its
+  TL;DR in its header too.
 
 ## As it's written (2026-12-14)
 

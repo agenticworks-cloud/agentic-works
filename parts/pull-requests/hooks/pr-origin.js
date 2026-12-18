@@ -9,7 +9,7 @@
 //     { "type": "command", "command": "KESTREL_MACHINE=desktop node /path/to/kestrel/hooks/pr-origin.js" } ] } ] }
 //
 // It never blocks or fails Claude: it answers at once, does the GitHub edit in a detached process, and logs
-// problems to ~/.cache/kestrel/pr-origin.log. No dependencies; needs `gh` signed in to an account that can edit the PR.
+// problems to ~/.cache/agentic-works/pr-origin.log. No dependencies; needs `gh` signed in to an account that can edit the PR.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -17,10 +17,11 @@ const { spawn, execFileSync } = require('child_process');
 
 const PR_URL = /https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/pull\/[1-9][0-9]*/g;
 const MARK = /<!--\s*pr-origin:\s*[A-Za-z0-9+/=]+\s*-->/;
-const LOG = path.join(os.homedir(), '.cache', 'kestrel', 'pr-origin.log');
+const LOG = path.join(os.homedir(), '.cache', 'agentic-works', 'pr-origin.log');
 
+// The log's folder is the parts' shared one, with their copies in it: made 0700 and the log 0600, as theirs are
 function log(line) {
-  try { fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${line}\n`); } catch (_) { /* never fail the hook */ }
+  try { fs.mkdirSync(path.dirname(LOG), { recursive: true, mode: 0o700 }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); } catch (_) { /* never fail the hook */ }
 }
 
 /** The PR URL a `gh pr create` printed, or null when this call wasn't one. */
@@ -81,4 +82,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { createdPrUrl, originMarker, withMarker, MARK };
+module.exports = { createdPrUrl, originMarker, withMarker, MARK, LOG };

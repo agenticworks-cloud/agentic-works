@@ -15,7 +15,7 @@ const path = require('path');
 const BUDGET = 40000;             // tokens inline
 const CHARS_PER_TOKEN = 4;        // an estimate, as the meters make it for text with no tokenizer to hand
 const MAX_LINE = 140;             // a tool call's line
-const DIR = path.join(os.homedir(), '.cache', 'perch', 'handoff');
+const DIR = path.join(os.homedir(), '.cache', 'agentic-works', 'handoff');
 
 const SUMMARY = /^This session is being continued from a previous conversation/;   // Claude Code's compaction, in the user's name
 const PREFIX = 'Earlier in this tab the user worked with ';

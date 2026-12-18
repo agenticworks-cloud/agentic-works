@@ -374,7 +374,7 @@ const namesZ = shell(naming('zzzzzz'));
 
     // elsewhere: the shim, the handle under the user's key, the values held and served on this window's socket
     const home = tmp('aw-home-');
-    const wdir = path.join(home, '.local', 'share', 'perch', 'secret-windows');
+    const wdir = path.join(home, '.local', 'share', 'agentic-works', 'secret-windows');
     const ws = path.join(wdir, `window-${process.pid}.sock`);
     const sv = startSecretValues({ ...base, globalStorage: g, platform: 'linux', home });
     services.push(sv);
@@ -393,6 +393,19 @@ const namesZ = shell(naming('zzzzzz'));
     ].join('\n'));
     assert.strictEqual(sv.service.exceptions, ex);
     assert.strictEqual(sv.service.handleOf(S), handleOf(loadKey(wdir), S), "the handle under the user's key");
+    assert.strictEqual(fs.readFileSync(path.join(wdir, 'handles.key')).length, 32, "the handles' key is in the sockets' own folder under agentic-works");
+    // a key carried over is used, not replaced (note 131): the carry-over puts handles.key there before the part starts
+    {
+      const h2 = tmp('aw-home-'), carried = Buffer.alloc(32, 7), kdir = path.join(h2, '.local', 'share', 'agentic-works', 'secret-windows');
+      fs.mkdirSync(kdir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(kdir, 'handles.key'), carried, { mode: 0o600 });
+      const cv = startSecretValues({ ...base, globalStorage: tmp('aw-gs-'), platform: 'linux', home: h2 });
+      services.push(cv);
+      await cv.ready;
+      assert.ok(fs.readFileSync(path.join(kdir, 'handles.key')).equals(carried), 'the key stands');
+      assert.strictEqual(cv.service.handleOf(S), handleOf(carried, S), 'handles under the carried key');
+      cv.dispose();
+    }
     assert.deepStrictEqual(await request(ws, { op: 'any' }), { any: false });
     sv.service.hold('teams:x', [entry(S, 'k7q2xm')]);
     assert.deepStrictEqual(await request(ws, { op: 'holds', handle: 'k7q2xm' }), { holds: true });
@@ -424,7 +437,7 @@ const namesZ = shell(naming('zzzzzz'));
       [undefined, (v) => ({ texts: [`key [secret hidden: AWS access key, handle ${v.service.handleOf(K)}]`], notice: answerNotice({ shim: v.service.shim }) })],
     ]) {
       const h = tmp('aw-home-');
-      const at = path.join(h, '.local', 'share', 'perch', 'secret-windows', `window-${process.pid}.sock`);
+      const at = path.join(h, '.local', 'share', 'agentic-works', 'secret-windows', `window-${process.pid}.sock`);
       const v = startSecretValues({ ...base, exceptions, extensionPath: path.join(__dirname, '..'), execPath: process.execPath, globalStorage: tmp('aw-gs-'), platform: 'linux', home: h });
       services.push(v);
       await v.ready;
@@ -444,7 +457,7 @@ const namesZ = shell(naming('zzzzzz'));
       const lv2 = startSecretValues({ ...base, globalStorage: g, platform: 'linux', home: longHome });
       services.push(lv2);
       await lv2.ready;
-      assert.ok(fs.existsSync(path.join(longHome, '.local', 'share', 'perch', 'secret-windows', 'handles.key')));
+      assert.ok(fs.existsSync(path.join(longHome, '.local', 'share', 'agentic-works', 'secret-windows', 'handles.key')));
       assert.ok(fs.readFileSync(lv2.service.shim, 'utf8').includes(`AW_SECRET_SOCKET_DIR='${fallback}' `));
       assert.ok(fs.readFileSync(lv2.filterShim, 'utf8').includes(`AW_SECRET_SOCKET_DIR='${fallback}' `));
       assert.ok(fs.existsSync(path.join(fallback, `window-${process.pid}.sock`)));

@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const defaultDir = () => path.join(os.homedir(), '.local', 'share', 'perch', 'copies-open');
+const defaultDir = () => path.join(os.homedir(), '.local', 'share', 'agentic-works', 'copies-open');
 
 function defaultAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return !!e && e.code === 'EPERM'; }
@@ -98,4 +98,4 @@ function clearOnce(dir, clear) {
   }
 }
 
-module.exports = { createCopiesOpen, clearOnce };
+module.exports = { createCopiesOpen, clearOnce, defaultDir };

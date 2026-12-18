@@ -58,12 +58,22 @@ company's own app or a token file, Email has mail if that login does (the Teams 
 
 What Email keeps is in `~/.config/agentic-works/email/`, shared by every window and editor on the machine: the emails
 that count, your clears, where the checks got to, and the replies being sent. The copies agents read are in
-`~/.cache/agentic-works/email/`: one for each open thread, deleted when the last tab showing it closes in any window,
-and `current.email`, the thread last in front. All of it is readable only by you, and Teams' **Sign Out**, or a
+`~/.cache/agentic-works/copies/email/`: one for each open thread, deleted when the last tab showing it closes in any
+window, and `~/.cache/agentic-works/current.email`, the thread last in front. All of it is readable only by you, and Teams' **Sign Out**, or a
 sign-in as another account, deletes it. What the secret check's rules find (a key, a token, a password) is hidden in
 the copies and in the list's subjects and previews, while the thread's tab shows the real text; an agent can use a
 hidden value only through `aw-secret`, once you allow its command
-([note 123](../../docs/notes/123-secrets-in-copies.md)).
+([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these folders are, and what happens to an older
+version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
+
+Each Needs you thread can have a TL;DR made ahead: one or two short lines, what waits on you first, which show when you
+hover the row, at the end of the chat **Ask** opens, and in the thread's copy. Email reads the thread and hands the
+emails after your last reply, their secrets hidden, to the Agents part, which runs a small model; it does so while the
+Agents part is on, and its setting `agents.needsYouTldr.enabled` too (on by default). One window makes each TL;DR,
+after claiming the thread in `~/.config/agentic-works/email/claims/`, which Sign Out empties with the rest.
+`~/.cache/agentic-works/needs-you.email` lists the threads in Needs you now, each with its TL;DR, for an agent asked
+"what needs me?"; it goes with the copies, and when that setting is turned off
+([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
 
 ## Settings
 

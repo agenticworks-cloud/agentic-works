@@ -1,5 +1,5 @@
 'use strict';
-// What catches Sean's eye: mentions, comments on his tickets and new epics, remembered in ~/.jay/seen.json (design 101).
+// What catches Sean's eye: mentions, comments on his tickets and new epics, remembered in ~/.local/share/agentic-works/jira/seen.json (design 101).
 const fs = require('fs'); const path = require('path');
 const { mentionsOf } = require('./adf');
 

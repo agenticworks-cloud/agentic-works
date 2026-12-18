@@ -92,7 +92,8 @@ kestrel looks in two places, in this order:
    in `~/.claude/settings.json`, with the file copied to
    `~/.claude/hooks/pr-origin.js`. `KESTREL_MACHINE` names the machine; the
    hostname is used without it. The hook never blocks Claude, and logs to
-   `~/.cache/kestrel/pr-origin.log`.
+   `~/.cache/agentic-works/pr-origin.log` (where it is and why:
+   [note 131](../../docs/notes/131-folders-under-one-name.md)).
 2. **This machine's transcripts.** For a PR with no record, perch searches
    the last 30 days of Claude Code transcripts here, in the background as the
    PR first appears, for the session that printed the PR's URL from

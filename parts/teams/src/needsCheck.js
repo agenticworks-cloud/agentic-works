@@ -10,11 +10,14 @@ const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, cle
  * @param o.mentionsOnly () → whether only mentions count in group chats, asked at each render
  * @param o.channelsOn   () → whether channels are on, asked at each render
  * @param o.channelName  (teamId, channelId) → "Team › Channel" from the teams list, or null
- * @param o.onView       told { rows, count, mentionsOnly, checked, badge } at each render
+ * @param o.onView       told { rows, count, mentionsOnly, checked, badge, drawn } at each render. `drawn` is the rows
+ *                       as made, before the page's shape, for the list of what needs him (note 129); null while the
+ *                       rows can't show (no account shown, or the folder another account's)
  * @param o.hideSecrets (text) → the text with its secrets hidden: every text and name a record keeps goes through it
+ * @param o.tldrOn       () → whether the rows show their TL;DRs (note 129), asked at each render
  * @param o.log          told what a write to the folder, or any other step of Needs you, threw
  */
-function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log, hideSecrets = (t) => t }) {
+function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log, hideSecrets = (t) => t, tldrOn = () => false }) {
   let shown = null;        // the account whose rows show; null while none do (signed out, or not known yet)
   let pollOver = false;    // this window's first chat poll is over
 
@@ -38,8 +41,10 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
     safely(() => {
       const records = store.records();
       const only = mentionsOnly();
-      const rows = ours() ? rowsOf(records, { mentionsOnly: only, channelsOn: channelsOn(), channelName }) : [];
-      onView({ rows: rows.map(pageRow), count: rows.length, mentionsOnly: only, checked: pollOver || records.length > 0, badge: badgeOf(rows) });
+      const shows = ours();
+      const rows = shows ? rowsOf(records, { mentionsOnly: only, channelsOn: channelsOn(), channelName, tldr: tldrOn() }) : [];
+      onView({ rows: rows.map(pageRow), count: rows.length, mentionsOnly: only, checked: pollOver || records.length > 0, badge: badgeOf(rows),
+        drawn: shows ? rows : null });
     });
   }
 
@@ -175,10 +180,45 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
     render();
   }
 
+  /**
+   * The rows a TL;DR is wanted for (note 129): this account's, with none that reaches their newest message, newest
+   * message first. Each has that message's id (`through`), its name hidden (a channel's comes from the teams list), its
+   * kind as the run names it, and its record. Read as if the switch were on, so a fresh TL;DR is never wanted: whether
+   * a run may go is the pass's to ask, before each claim.
+   */
+  function tldrWanted() {
+    return safely(() => {
+      if (!ours()) return [];
+      const records = store.records();
+      const byKey = new Map(records.map((r) => [r.key, r]));
+      return rowsOf(records, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn(), channelName, tldr: true })
+        .filter((row) => !row.tldr)
+        .sort((a, b) => Date.parse(b.newest.time) - Date.parse(a.newest.time))
+        .map((row) => ({ key: row.key, through: row.newest.id, name: hideSecrets(row.name || ''),
+          kind: row.kind === 'channel' ? 'channel' : 'chat', record: byKey.get(row.key) }));
+    }) || [];
+  }
+
+  /**
+   * A run's TL;DR (note 129), kept while `alive()` (the run is still the window's, and the folder still its account's)
+   * and the folder is the account shown: its lines hidden as every text a record keeps is, and the row drawn at once.
+   * Returns whether it was kept: a write the folder refuses keeps nothing either.
+   */
+  function keepTldr(key, tldr, alive) {
+    if (!alive() || !ours()) return false;
+    const { lines, count, unit, to, at } = tldr;
+    const kept = write(() => {
+      store.put({ key, tldr: { lines: lines.map((l) => hideSecrets(l)), count, unit, to, at } });
+      return true;
+    }) === true;
+    render();
+    return kept;
+  }
+
   // another window's writes, and this one's, show within a second
   const listening = store.onDidChange(() => render());
 
-  return { show, signedIn, hide, signedOut, claim, fromList, judge, polled, mention, channelsToCheck, channelAnswered, gone, read, answered, clear, render, dispose: () => listening.dispose() };
+  return { show, signedIn, hide, signedOut, claim, fromList, judge, polled, mention, channelsToCheck, channelAnswered, gone, read, answered, clear, tldrWanted, keepTldr, render, dispose: () => listening.dispose() };
 }
 
 module.exports = { createNeedsCheck };

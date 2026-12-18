@@ -68,10 +68,10 @@ Sean, 2026-12-12, in a chat in the works folder:
 
 Read on the desktop, with nothing changed: `~/.claude/` (`CLAUDE.md`, skills, hooks, settings and every project's
 memory folder), `~/.codex/` (config, skills and its memory database), `~/.agents/skills/`, `~/.config/agentic-works/`,
-the works folder, `/etc` for a managed policy, and the files the parts write for agents (`~/.jay/`, `~/.chirp/`). Each
-one was traced to what wrote it: this repo at 24a2b9e (the parts' READMEs and notes, `src/skills.js`), or the company's
-own repo (its installer, company file and skill). Settings, environment variables and permissions are configuration,
-not instructions, and are left out.
+the works folder, `/etc` for a managed policy, and the files the parts write for agents (`~/.cache/agentic-works/`; an
+older version's `~/.jay/` and `~/.chirp/`). Each one was traced to what wrote it: this repo at 24a2b9e (the parts'
+READMEs and notes, `src/skills.js`), or the company's own repo (its installer, company file and skill). Settings,
+environment variables and permissions are configuration, not instructions, and are left out.
 
 <a id="layers"></a>
 
@@ -98,9 +98,9 @@ the IDE context and the Ask chats' sentence naming the item. Everything else in 
 
 | # | What | Where | Put there by | Should come from |
 | --- | --- | --- | --- | --- |
-| 1 | Jira: "this ticket", "this issue" or "the epic" without a key means `~/.jay/current.jira` | `~/.claude/CLAUDE.md` | Sean, by hand, as the Jira part asks ([its note 101](../../parts/jira/docs/notes/101-design.md): "Sean adds one line to `~/.claude/CLAUDE.md` himself. jay never writes it.") | Agentic Works |
-| 2 | Confluence: "this page" without a link means `~/.jay/current.confluence` | `~/.claude/CLAUDE.md` | Sean, by hand ([the Jira part's note 102](../../parts/jira/docs/notes/102-confluence.md)) | Agentic Works |
-| 3 | Teams: "the chat", "this conversation" or "the thread" without a name means `~/.chirp/current.teams` | **nowhere** at the survey; in `~/.claude/CLAUDE.md` since, by hand ([recommendation](#recommendation) 5) | [The Teams part's note 901](../../parts/teams/docs/notes/901-setup.md), step 3, gives the line; the Teams part still writes the file | Agentic Works |
+| 1 | Jira: "this ticket", "this issue" or "the epic" without a key means `~/.cache/agentic-works/current.jira` (an older version's line named `~/.jay/current.jira`; the items skill lists both) | `~/.claude/CLAUDE.md` | Sean, by hand, as the Jira part asks ([its note 101](../../parts/jira/docs/notes/101-design.md): "Sean adds one line to `~/.claude/CLAUDE.md` himself. jay never writes it.") | Agentic Works |
+| 2 | Confluence: "this page" without a link means `~/.cache/agentic-works/current.confluence` (an older version's line named `~/.jay/current.confluence`; the items skill lists both) | `~/.claude/CLAUDE.md` | Sean, by hand ([the Jira part's note 102](../../parts/jira/docs/notes/102-confluence.md)) | Agentic Works |
+| 3 | Teams: "the chat", "this conversation" or "the thread" without a name means `~/.cache/agentic-works/current.teams` (an older version's line named `~/.chirp/current.teams`; the items skill lists both) | **nowhere** at the survey; in `~/.claude/CLAUDE.md` since, by hand ([recommendation](#recommendation) 5) | [The Teams part's note 901](../../parts/teams/docs/notes/901-setup.md), step 3, gives the line; the Teams part still writes the file | Agentic Works |
 | 4 | A naming rule for one of the company's repos: call the company's build by its own name there | `~/.claude/CLAUDE.md` | Sean | The company: that repo's own `CLAUDE.md` (and an `AGENTS.md`) |
 | 5 | The company's Teams skill, `ms365-teams`: how to send with its Microsoft 365 MCP server, and a bug in that server to work around | `~/.claude/skills/` and `~/.agents/skills/` | Agentic Works' skills pass, from the company file's `skills`, recorded in `~/.config/agentic-works/skills.json`; the same bytes as the company repo's copy | The company ✔ |
 | 6 | The works folder's starter `CLAUDE.md`: "This folder is yours to try … in" | `~/works/CLAUDE.md` | The company's installer, once, into an empty folder, never again | The company ✔, with two catches ([gaps](#gaps) 3 and 4) |
@@ -131,9 +131,10 @@ this repo or in the company's repo read none of it: their memory folders are emp
 
 ## Gaps
 
-1. **The Teams line is missing.** "The chat" in the Claude Code panel or its CLI doesn't find `~/.chirp/current.teams`.
-   Agentic Works' tabs still get the conversation in front through their IDE context, but not the last one once
-   another file is in front. Added to Sean's file by hand the same day, until recommendation 1 ships.
+1. **The Teams line is missing.** "The chat" in the Claude Code panel or its CLI doesn't find
+   `~/.cache/agentic-works/current.teams`. Agentic Works' tabs still get the conversation in front through their IDE
+   context, but not the last one once another file is in front. Added to Sean's file by hand the same day, until
+   recommendation 1 ships.
 2. **Codex reads none of the lines added by hand.** They are in `~/.claude/CLAUDE.md` only, and there is no
    `~/.codex/AGENTS.md`. The Jira part's note names the Claude Code panel, its CLI and Cursor's own rules, not Codex.
    Codex does get the company's skill: the skills pass copies it to both folders.
@@ -292,14 +293,15 @@ is someone in it. So any way of pointing at the item must work, not only the phr
 
 | Item | In front: the IDE context's label | The last one looked at | Kept by |
 | --- | --- | --- | --- |
-| A Teams chat or channel | Teams conversation | `~/.chirp/current.teams` | the Teams part, as today |
-| A Jira ticket | Jira ticket | `~/.jay/current.jira` | the Jira part, as today |
-| A Confluence page | Confluence page | `~/.jay/current.confluence` | the Jira part, as today |
-| A PR, on a repo tab | PR | `~/.cache/agentic-works/repo-pages/current-pr.md` | the Repos part, **new** |
-| A commit, on a repo tab | commit | `~/.cache/agentic-works/repo-pages/current-commit.md` | the Repos part, **new** |
+| A Teams chat or channel | Teams conversation | `~/.cache/agentic-works/current.teams` | the Teams part, as today |
+| A Jira ticket | Jira ticket | `~/.cache/agentic-works/current.jira` | the Jira part, as today |
+| A Confluence page | Confluence page | `~/.cache/agentic-works/current.confluence` | the Jira part, as today |
+| A PR, on a repo tab | PR | `~/.cache/agentic-works/current-pr.md` | the Repos part, **new** |
+| A commit, on a repo tab | commit | `~/.cache/agentic-works/current-commit.md` | the Repos part, **new** |
 
 A PR opened from the Pull Requests part shows on a repo tab too, so it is covered the same way. The two new files'
-names and folder are *(my call)*.
+names and folder are *(my call)*. An older version keeps the first three in `~/.chirp` and `~/.jay`, and the last two
+in `~/.cache/agentic-works/repo-pages/`; the items skill lists those too (note [131](131-folders-under-one-name.md)).
 
 **New for all five:** each copy's header also carries the time its item was last brought to the front (behaviour 2).
 A copy is rewritten whenever its item changes, too (a chat's new message, even behind another tab; a ticket's reload;
@@ -354,9 +356,10 @@ at, it asks which *(both my calls, from the builder check)*. Then:
   rules hold for both: a copy the user edited, or one Agentic Works never wrote, is left, with a line in the output;
   and a missing or invalid company file removes none of the company's skills.
   - *Its own record.* Agentic Works' own skills are recorded in a file of their own,
-    `~/.config/agentic-works/own-skills.json`, beside the company's `skills.json`. So the pass tells the two apart,
-    and an older Agentic Works on the same home (another editor, a rollback), which knows only `skills.json`, never
-    removes the own skill or drops its record.
+    `~/.config/agentic-works/own-skills-2.json`, beside the company's `skills.json`; it begins as a copy of an older
+    version's `own-skills.json`, which is left as it was. So the pass tells the two apart, and an older Agentic Works on
+    the same home (another editor, a rollback), which knows only `skills.json` and `own-skills.json`, never removes the
+    own skill or drops its record.
   - *An own skill a later release drops or renames* is removed as a dropped company skill is: only while unedited.
   - *A company skill with the id of one of Agentic Works' own* is dropped with a note, as the company file's other
     dropped values are, and the file stays valid: in `src/company.js` and its copy in the Agents part, where today
@@ -437,13 +440,13 @@ At each start, Agentic Works' own skill and the company's:
         |                                |-- an own skill no longer shipped: removed [unedited] ->|
         |                                |-- a company skill no longer listed: removed [unedited]>|
         |                                |   [no valid company file: the company's left as they are]
-        |                                |-- own-skills.json and skills.json saved |
+        |                                |-- own-skills-2.json and skills.json saved |
 ```
 
 A PR looked at, then a code file, then a question in the Claude Code panel:
 
 ```
- user              repo tab (Repos part)        repo-pages folder         Claude Code panel          the skill
+ user              repo tab (Repos part)        agentic-works cache      Claude Code panel          the skill
   |-- open PR #12 ---->|                              |                           |                        |
   |                    |-- pr-12.md ----------------->|                           |                        |
   |                    |-- current-pr.md + the time ->| [in front: focused, made active, or picked]        |
@@ -533,13 +536,13 @@ Made while planning the build; the build follows them. The plan itself is delete
    focus coming back didn't count)*. A rewrite of the same item's copy because the item changed or was read again (a
    chat's new message, a ticket's reload behind another tab, a PR page read each minute) keeps its time. A copy written
    by an older Agentic Works has no time and keeps none, and the skill counts a copy with no time as the oldest.
-3. **What switching off deletes:** the five copies only. The items' own files (`~/.chirp/chats/`, `~/.jay/issues/`,
-   the repo pages) stay, as today: an agent is pointed at them only by a part's tab in front, which a part switched
-   off doesn't have.
+3. **What switching off deletes:** the five copies only. The items' own files
+   (`~/.cache/agentic-works/copies/teams/chats/`, `copies/jira/issues/`, `copies/repos/`) stay, as today: an agent is
+   pointed at them only by a part's tab in front, which a part switched off doesn't have.
 4. **A repo page the user picked:** one reached by a click in the repo tab (its PR or commit links), or opened on a
    PR by a command, is copied even when the window reports no focus, as a ticket the user opened is.
 5. **The pass's two records:** `syncSkills` takes its record as an option. Agentic Works' own skills are recorded in
-   `own-skills.json`, with a lock of its own, and their pass runs before the company's at each start.
+   `own-skills-2.json`, with a lock of its own, and their pass runs before the company's at each start.
 6. **The own skills' ids** are listed in `src/company.js` (and its copy in the Agents part), where a company skill with
    one is dropped; a test keeps the list the same as the folders under `skills/`.
 7. **The uninstall hook** runs `src/uninstall.js`: the secret check's uninstall, then the own skills' pass with none
@@ -568,7 +571,7 @@ below. What the docs say is in the notes this build changed, so it is linked her
   the table of where each item is, behaviours 1 to 5, and how to read more.
 - **The pass for Agentic Works' own skills** (410221a, `src/skills.js`): copies each folder of `skills/` named with a
   valid id (call 9) to `~/.claude/skills/` and `~/.agents/skills/` at every start, with a company file or without one,
-  recorded in `~/.config/agentic-works/own-skills.json`. It runs before the company's pass, in its own `try`, and a
+  recorded in `~/.config/agentic-works/own-skills-2.json`. It runs before the company's pass, in its own `try`, and a
   failure is logged as `Skills: the pass for Agentic Works' own failed: <error>`. Docs: the README, under the company
   file's `skills`, and [note 101](101-agentic-works.md), *Skills from the company file*.
 - **The company file** (eace59c, `src/company.js` and its copy in `parts/agents/src/company.js`): `OWN_SKILL_IDS` lists

@@ -255,3 +255,11 @@ test('XSS: message data is text, not markup', () => {
   assert.strictEqual(p.d.querySelector('.searchbox input').value, evil, "the search's words too");
   assert.strictEqual(p.d.querySelectorAll('img').length, 1);
 });
+
+test('a row with a tip has it as its title; one without has none', () => {
+  const p = page();
+  p.send(state({ needs: { count: 2, line: 'x', rows: [row({ id: 'n1', tip: 'Line one\n\nBen · now' }), row({ id: 'n2' })], note: null } }));
+  const rows = [...p.d.querySelectorAll('.row')];
+  assert.strictEqual(rows[0].title, 'Line one\n\nBen · now');
+  assert.ok(!rows[1].hasAttribute('title'));
+});

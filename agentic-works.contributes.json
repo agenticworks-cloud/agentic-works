@@ -171,18 +171,6 @@
           ]
         },
         {
-          "id": "agents",
-          "title": "Talk to Claude or Codex",
-          "description": "Open a tab and type a message. Claude and Codex tabs work the same way; use whichever you are signed in to.\n[New Claude Tab](command:agenticWorks.newClaudeTab)\n[New Codex Tab](command:agenticWorks.newCodexTab)",
-          "media": {
-            "markdown": "media/walkthrough/agents.md"
-          },
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed",
-          "completionEvents": [
-            "onContext:perch.messageSent"
-          ]
-        },
-        {
           "id": "skillPack",
           "title": "Agentic Development Skill Pack",
           "description": "How an agent goes about a task: a playbook picked for each request, without or with a spec and a test first; or design first, then plan, build and finish; or none. Pick the one new chats start with; each chat's pill changes it for that chat.\n[Choose a skill pack](command:perch.chooseSkillPack)",
