@@ -20,6 +20,13 @@ merged locally into main in `bd6e117e` and included in 1.1.42:
 - The secret windows' tests made their sockets under TMPDIR, and failed where it is long, as on macOS (about 50
   characters): a home's socket folder passed 100 characters and moved to the temp folder. They make them in a short
   folder now (`parts/agents/test/shortTmp.js`), and the move is pinned at its edge, a socket path of 100 characters.
+  - *Its room* (2026-12-18): the folder was made in the temp folder when that was 20 characters or fewer, which
+    assumed the deepest socket sat about 70 characters below. Note 131's longer folder
+    (`.local/share/agentic-works/secret-windows`) and a test's `file/` home put it at about 89, so with a temp folder
+    of 12-20 characters `secretWindows.test.js` failed (found on works7, whose suite runs under `/tmp/aw7h.XXXXXX`).
+    `shortTmp` now measures the deepest socket's path from the temp folder and uses `/tmp` when it doesn't fit; a check
+    in that test runs it under temp folders of 6-32 characters. Tests only; built on works7. Merged locally into main in
+    `64f6340d` and included in 1.1.48.
 - A test in each part checks that a hidden copy's head still gives note 111's spec, with the notice at its longest. The
   margin is thin: a Confluence page's `Space:` and a commit's `- Hash:` come 9th of the 12 lines read, so a notice four
   lines longer fails those tests.

@@ -194,6 +194,17 @@ assert.strictEqual(c.querySelector('.waiting').textContent, 'Signing in to Claud
 assert.ok(shown(c.querySelector('.waiting')));
 host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
 assert.ok(!shown(c.querySelector('.waiting')));
+// its login refused, where a private window can be opened (Agents' note 205): Log In in a Private Window, beside Log In
+const sub = c.querySelector('.way[data-way="subscription"]');
+assert.ok(!button(sub, 'Log In in a Private Window'), 'not until Agents offers it');
+host({ type: 'agents', replies: [{ type: 'verdict', way: 'subscription', text: 'The sign-in landed on ops@acme.example, not me@example.com, so claude (personal) stays signed out.', ok: false, canForce: false, privateRetry: true }] });
+assert.ok(sub.textContent.includes('The sign-in landed on ops@acme.example'));
+button(sub, 'Log In in a Private Window').click();
+assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'subscription', privateWindow: true } });
+assert.ok(!button(sub, 'Log In in a Private Window') && !sub.textContent.includes('landed on'), 'pressed: it goes, with the refusal');
+host({ type: 'agents', replies: [{ type: 'verdict', way: 'subscription', text: 'The sign-in landed on ops@acme.example, not me@example.com, so claude (personal) stays signed out.', ok: false, canForce: false, privateRetry: true }] });
+host({ type: 'agents', replies: [{ type: 'verdict', way: 'subscription', text: 'The sign-in didn\'t finish. Press Log In to try again.', ok: false, canForce: false }] });
+assert.ok(!button(sub, 'Log In in a Private Window'), 'a verdict without it hides it');
 // API key
 const apiKey = c.querySelector('input[name=apiKey]');
 assert.strictEqual(apiKey.type, 'password');
@@ -648,6 +659,16 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   // a step without details: none shown
   send({ type: 'state', state: st({ steps: [D('parts', 'Choose your parts', false, '')] }) });
   assert.ok(!shown(aside));
+}
+
+// ---- a fresh page, before Agents answers anything: Log In, and Log In in a Private Window not until Agents offers it
+// (Agents' note 205)
+{
+  const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: () => {} }); } });
+  const pw = page.window;
+  pw.dispatchEvent(new pw.MessageEvent('message', { data: { type: 'state', state: st({ steps: [S('claude', 'Connect Claude')] }) } }));
+  const sub = pw.document.querySelector('.step[data-id="claude"] .way[data-way="subscription"]');
+  assert.ok(button(sub, 'Log In') && !button(sub, 'Log In in a Private Window'), 'Log In alone');
 }
 
 console.log('getStartedPage.test.js passed');

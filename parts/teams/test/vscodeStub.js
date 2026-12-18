@@ -20,7 +20,7 @@ function fakeWebview() {
 }
 
 function install() {
-  const ui = { providers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [], extraCommands: [] };
+  const ui = { providers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], picks: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [], extraCommands: [] };
   ui.treeViews = {};   // by id, the last made: the tests read a view's badge
   ui.serializers = {};
   const configChange = new Emitter();
@@ -68,12 +68,21 @@ function install() {
       showWarningMessage: (m) => { ui.out.push('warning: ' + m); },
       // ui.answerInfo(message, buttons): the button picked (undefined: dismissed)
       showInformationMessage: async (m, ...items) => { ui.infos.push(m); return ui.answerInfo ? ui.answerInfo(m, items) : undefined; },
+      // ui.picks: the lists offered; ui.answerPick(items): the one picked (undefined: cancelled)
+      showQuickPick: async (items) => { ui.picks.push(items); return ui.answerPick ? ui.answerPick(items) : undefined; },
       // ui.inputs: the answers, in order (undefined: Escape); each box's options are kept, and its check must pass
       showInputBox: async (o) => { ui.inputBoxes.push(o); const a = ui.inputs.shift(); if (a !== undefined && o.validateInput && o.validateInput(a)) throw new Error('the box would refuse ' + a); return a; },
     },
     commands: {
       registerCommand: (id, fn) => { ui.commands[id] = fn; return { dispose() {} }; },
-      executeCommand: async (id, ...a) => { ui.executed.push([id, ...a]); return ui.commands[id] ? ui.commands[id](...a) : undefined; },
+      // ui.lazyCommands: another extension's, registered (and listed) only once one of them is run, as an extension
+      // activated onCommand is; the companion's commands, unknown, fail as VS Code's do
+      executeCommand: async (id, ...a) => {
+        ui.executed.push([id, ...a]);
+        if (ui.lazyCommands && ui.lazyCommands[id]) { Object.assign(ui.commands, ui.lazyCommands); ui.lazyCommands = null; }
+        if (!ui.commands[id] && id.startsWith('_agenticWorks.notify.')) throw new Error(`command '${id}' not found`);
+        return ui.commands[id] ? ui.commands[id](...a) : undefined;
+      },
       // ui.extraCommands: commands of other extensions (the root's agenticWorks.*), listed but not run here
       getCommands: async () => [...ui.extraCommands, ...Object.keys(ui.commands)],
     },

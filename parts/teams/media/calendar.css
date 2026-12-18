@@ -48,6 +48,8 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .card .card-line { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 .card .card-line.head { font-weight: 600; color: inherit; margin-bottom: 2px; }
 .card .actions { display: flex; gap: 6px; margin-top: 8px; }
+.card .bell { display: inline-flex; align-items: center; padding: 0 6px; background: transparent; color: var(--vscode-descriptionForeground); }
+.card .bell:hover { color: var(--vscode-foreground); }
 .card .join { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .card .join:hover { background: var(--vscode-button-hoverBackground); }
 .now-line { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--vscode-editorError-foreground, var(--vscode-errorForeground)); pointer-events: none; z-index: 1; }

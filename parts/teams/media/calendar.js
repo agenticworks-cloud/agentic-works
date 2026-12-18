@@ -114,6 +114,8 @@
     cardId = m.id;
     const lines = details(m).split('\n').map((text, i) => el('div', 'card-line' + (i === 0 ? ' head' : ''), text));
     const actions = el('div', 'actions');
+    const bell = window.reminderBell(d, el, m, Date.now());
+    if (bell) actions.append(bell);
     if (m.joinable && m.end > Date.now()) actions.append(el('button', 'join', 'Join'));
     actions.append(el('button', 'open', m.online ? 'Open chat' : 'Open in Outlook'));
     card.setAttribute('aria-label', m.title);
@@ -234,6 +236,7 @@
     if (t.closest('.card')) {   // its buttons post; the rest of it opens nothing
       const b = t.closest('button'), id = cardId;
       if (!b || !id) return;
+      if (b.classList.contains('bell')) return vscode.postMessage({ type: 'bell', id });   // the card stays; the redraw brings the new bell
       hideCard();
       return vscode.postMessage({ type: b.classList.contains('join') ? 'joinMeeting' : 'openMeeting', id });
     }

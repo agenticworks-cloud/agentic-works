@@ -16,7 +16,8 @@ of its rules untested, and their tests were added on main the same day: a list o
 the old places, each extension it came from counts as older, a dot-folder that is a link is looked in, `aw-secret`, the
 MCP filter and the secret hook ask an older version's windows, the Repos part moves the checkouts on its own old shim, a
 thing on the record as none is done, no carry-over runs under the test harness, and a code index made for another Python
-takes the old models.
+takes the old models. Its record of what waited on Sean was brought up to date on 2026-12-18, on the branch
+`note-131-installs`, merged in `03573d5e`.
 
 ## Why
 
@@ -116,10 +117,10 @@ as last written until the clean-up deletes their folders, so the skill sends no 
 ## Side by side with an older Agentic Works
 
 An older Agentic Works may run beside the new one: in another kind of VS Code on the same machine (Sean's tablet
-reaches a `code serve-web` on his machine that runs 1.1.41), or in a window not yet reloaded after the update ("Reload
-any open VS Code windows", note 102). Each writes only its own folders: the older one the old places, the new one the
-new. While an older one may use them, the new version writes, moves and deletes nothing in the old places, but for
-Jira's lock (below).
+reaches a `code serve-web` on his machine, which neither `make install` nor the installer updates), or in a window not
+yet reloaded after the update ("Reload any open VS Code windows", note 102). Each writes only its own folders: the
+older one the old places, the new one the new. While an older one may use them, the new version writes, moves and
+deletes nothing in the old places, but for Jira's lock (below).
 
 What the two share is not a folder but something there is one of on the machine. An older version can't be taught to
 keep out of the new one's way, so for each, the new version keeps out of the older one's, or keeps one for both:
@@ -346,28 +347,36 @@ The old file is `~/.jay/current.jira`; the new file is `~/.cache/agentic-works/c
   101 and 102, the pull requests part's 101, and the Teams and agents parts' notes. What they tell of the past stays as
   it was.
 
-## What waits on Sean
+## What waited on Sean
 
 - **His `~/.claude/CLAUDE.md`.** Its lines naming `~/.jay/current.jira`, `~/.jay/current.confluence` and
-  `~/.chirp/current.teams`, with "written by jay" and "written by chirp", are his, added by hand (note 113, rows 1 to
-  3). The new paths in their place would send an agent on the tablet to the other version's item; the items skill,
-  which reads both, does what they do. They become one line naming the skill ("When I say 'this ticket', 'this page'
-  or 'the chat' without naming one, use the agentic-works-items skill"), or go.
-- **His copy of the PR-origin hook** (`~/.claude/hooks/pr-origin.js`, put there by hand; note 113, row 7). It writes
-  `~/.cache/kestrel` until he copies the new file over it, and would make that folder again after the clean-up.
-- **What is installed on his machine.** The tablet's `code serve-web` runs Agentic Works 1.1.41 and Agentic Works Audio
-  1.0.0. The old folders stay until it is updated, which `make install` doesn't do. The plain VS Code, unused since
-  November, had the standalone `seanahn.perch` 0.7.51, `seanahn.perch-audio` 0.3.5, `seanahn.kestrel` 0.1.0 and
-  `seanahn.jay-spike` 0.0.1; they were uninstalled on 17 December, at his word. One more kind of VS Code, in a
-  dot-folder of his home, still has `seanahn.perch-audio` 0.3.5: the old folders stay until it is uninstalled there,
-  after a look at its `extensionPack` (below).
-- **A release of Agentic Works Audio.** Audio 1.0.0 counts as older: it has no `agenticWorksFolders`, and runs voice
-  from the old folder. The old folders stay until an Audio with the new `voice.js` and the marker is installed in each
-  kind of VS Code that has Audio: the code serve-web, and Agentic Works' own VS Code. `make test` doesn't hold back a
-  change to `voice.js` made without a release of Audio; the release check (`scripts/audio-release.js`) does.
+  `~/.chirp/current.teams`, with "written by jay" and "written by chirp", were his, added by hand (note 113, rows 1 to
+  3). The new paths in their place would have sent an agent on the tablet to the other version's item; the items
+  skill, which reads both, does what they did. On 18 December they became one line naming the skill, at his word.
+- **His copy of the PR-origin hook** (`~/.claude/hooks/pr-origin.js`, put there by hand; note 113, row 7). It wrote
+  `~/.cache/kestrel`, and would have made that folder again after the clean-up. On 18 December the new file was copied
+  over it, at his word: it writes `~/.cache/agentic-works/pr-origin.log`.
+- **What is installed on his machine.** The tablet's `code serve-web` keeps its extensions in
+  `~/.local/share/code-serve-web`. On 18 December it had Agentic Works 1.1.46 and Audio 1.0.0; it was updated that
+  day to 1.1.47 and Audio 1.0.1, at his word. A 1.1.41 in `~/.vscode-server` that its list doesn't name doesn't count.
+  The plain VS Code, unused since November, had the standalone `seanahn.perch` 0.7.51, `seanahn.perch-audio` 0.3.5,
+  `seanahn.kestrel` 0.1.0 and `seanahn.jay-spike` 0.0.1; they were uninstalled on 17 December, at his word. The
+  folder of a profile it no longer has still listed Agentic Works 1.1.17 and `seanahn.perch-audio` 0.3.5 (Known
+  limits): on 18 December the two entries were taken out of its list by hand, VS Code having marked their folders
+  obsolete already. One more kind of VS Code, in a dot-folder of his home, had `seanahn.perch-audio` 0.3.5, which
+  an extension of his own there packs: on 18 December it was uninstalled alone, after a look at the packs (a pack's
+  member goes without the pack).
+- **A release of Agentic Works Audio.** Audio 1.0.0 counted as older: it has no `agenticWorksFolders`, and runs voice
+  from the old folder. Audio 1.0.1, with the new `voice.js` and the marker, was released with Agentic Works 1.1.47 on
+  18 December, and installed that day in both kinds of VS Code that have Audio: the code serve-web, and Agentic Works'
+  own VS Code. `make test` doesn't hold back a change to `voice.js` made without a release of Audio; the release check
+  (`scripts/audio-release.js`) does.
 - **Update an older Agentic Works; don't uninstall it.** Agentic Works brings Claude Code and ChatGPT as a pack
   (`extensionPack`), as `seanahn.perch` did, and VS Code uninstalls a pack's extensions with it. Uninstalling
   `seanahn.perch` took Claude Code, ChatGPT and Codex Audio out of the plain VS Code, and they were installed again.
+
+With these done, a look like the clean-up's found nothing older installed on his machine on 18 December. The clean-up
+now waits only while a window runs an older version: one not reloaded since its update.
 
 ## Known limits
 
@@ -389,6 +398,9 @@ The old file is `~/.jay/current.jira`; the new file is `~/.cache/agentic-works/c
   it, and it makes them again as it needs them, empty: its settings, its Not a secret list and its voice install are
   lost to it. The look doesn't read the profiles' own lists on Windows (`%APPDATA%`), or where `XDG_CONFIG_HOME` moves
   VS Code's user data, so an older version installed only in a profile there counts as gone too.
+- The look reads every folder in a kind's `profiles/`, whether or not VS Code still has that profile. A folder left by
+  a profile VS Code no longer has, whose list names something older, holds the clean-up until its entries are taken
+  out by hand: VS Code can't reach that profile to uninstall them. Sean's plain VS Code had one on 18 December.
 - A chat from before may name an old path; an agent that follows it after the clean-up finds nothing there.
 - Agentic Works Audio takes no old models: on a remote workspace, where it runs voice itself, it downloads the model
   again.

@@ -51,8 +51,8 @@ jay works with Jira Cloud only. There are three ways to sign in:
 ## The sidebar
 
 - **The tree** shows one level at a time, without indentation. The
-  epics come first; the › before a ticket with children goes down into
-  it, and a row above them shows the way back:
+  epics come first; the › at the end of a ticket with children goes
+  down into it, and a blue row above them shows the way back:
   `All › 12 › 14 Build the widget` (or `Mine › …`). Click
   All or Mine for the epics again, a key for that level, or the last
   title to open that ticket. Clicking any row opens its ticket. The

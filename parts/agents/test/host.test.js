@@ -10176,7 +10176,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const m = open(undefined, { profiles: [], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       const p = await addPanel(m, { vendor: 'claude' });
-      assert.deepStrictEqual(addState(p), { names: [], chatgpt: true, codexLogin: true, claudeLogin: '', claudeDirFree: true, ownFolders: process.platform !== 'win32' });
+      assert.deepStrictEqual(addState(p), { names: [], chatgpt: true, codexLogin: true, claudeLogin: '', claudeDirFree: true, ownFolders: process.platform !== 'win32', privateRetry: '' });
       assert.strictEqual(p.title, 'Add a Profile');
       p.fire({ type: 'addProfile', name: 'Mine', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' }); await flush(); await flush();
       assert.deepStrictEqual(m.profiles().profiles.map((x) => [x.name, x.vendor, x.way, x.folder, x.made]), [['Mine', 'claude', 'signIn', '~/.claude', undefined]], 'saved as Sign In is pressed, on ~/.claude');
@@ -10507,6 +10507,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const oauth = (email, accountUuid, organizationUuid) => JSON.stringify({ oauthAccount: { emailAddress: email, accountUuid, organizationUuid } });
     const keepAccounts = (m, entries) => { fs.mkdirSync(path.dirname(m.perch.accountsFile()), { recursive: true }); fs.writeFileSync(m.perch.accountsFile(), JSON.stringify(entries)); };
     const keptAccounts = (m) => JSON.parse(fs.readFileSync(m.perch.accountsFile(), 'utf8'));
+    /** What a sign-in for `email` says as it opens as before, with no browser steered (note 205, "Where a sign-in opens"). */
+    const AS_BEFORE = (email) => `Perch: sign in as ${email}. If claude.ai in your browser is signed in as another account, log out there first, or open the link the terminal shows in a private window.`;
     /** Claude Code's order: the login, then a moment later the account in .claude.json. */
     const lands = async (dir, account, gap = 50) => { logIn(dir, 'new-login'); await wait(gap); fs.writeFileSync(path.join(dir, '.claude.json'), account); };
     /** A file system clock's tick, which can be some milliseconds: what was written before it reads as older than what follows. */
@@ -10584,7 +10586,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
       assert.strictEqual(await within(w), false);
       const text = 'The sign-in landed on ops@acme.example, not dev@acme.example, so Work stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as dev@acme.example, then press Sign In again. If dev@acme.example isn\'t this profile\'s account, remove the profile and add it again.';
-      assert.deepStrictEqual([m.perch.signInVerdict('p-1'), runs.length, m.ui.infos.filter((x) => /signed in/.test(x))], [text, 1, []], 'refused, signed out, and no "signed in" said');
+      assert.deepStrictEqual([m.perch.signInVerdict('p-1'), runs.length, m.ui.infos], [text, 1, [AS_BEFORE('dev@acme.example')]], 'refused, signed out, and no "signed in" said: only the account to sign in as, as it opened');
       assert.deepStrictEqual(m.ui.warnings, ['Perch: ' + text], 'said where it started (final review 2)');
       // signed out: a tab's message held says what the sign-in found (final review 2)
       wrongHolds(m, view(m), 'w', 'Work', text);
@@ -10868,6 +10870,573 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.match(text, /^The sign-in landed on ops@acme\.example, not dev@acme\.example/);
     });
 
+    // ---- where a sign-in opens (note 205, "Where a sign-in opens"): the machine's browser faked (m.box.browser, its plan;
+    // m.box.launches, its starts), the script and its folder the real ones, run as Claude Code runs the program BROWSER names
+    const PAGE = 'https://claude.com/cai/oauth/authorize?code=true&client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A4545%2Fcallback&login_hint=dev%40acme.example';
+    const ACME_PROFILE = { argv: ['/opt/chrome', '--profile-directory=Profile 3'], where: 'Chrome\'s Acme profile', private: false };
+    const INCOGNITO = { argv: ['/opt/chrome', '--incognito'], where: 'a Chrome incognito window', private: true };
+    const PRIVATE = 'Sign In in a Private Window';
+    /** The script BROWSER names on terminal `t`'s typed line, or '' for none. */
+    const browserOf = (t) => { const x = /'BROWSER=([^']+)'/.exec(t.sent[0] || ''); return x ? x[1] : ''; };
+    /** Claude Code opening its sign-in page: the program BROWSER names, run with the page. */
+    const handOver = (t, page = PAGE) => require('child_process').execFileSync(browserOf(t), [page]);
+    /** Work, signed in from its tab, on the account kept for it; `browser` the machine's. */
+    const workSignIn = async (open, browser, o = {}) => {
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), Object.assign({ profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }, o)); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = browser;
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
+      const w = m.perch.profileSignIn('p-1'); await until(() => m.ui.terminals.length);
+      return { m, w, t: m.ui.terminals[0], folder: folderIn(m, WORK) };
+    };
+
+    await it('a sign-in for an account opens its page in the browser profile signed in to it, and says where (note 205)', async (open) => {
+      const { m, w, t, folder } = await workSignIn(open, ACME_PROFILE);
+      const helper = browserOf(t), dir = path.dirname(helper);
+      // BROWSER names a script in a folder of the sign-in's own, the user's alone, in the extension's storage; on the
+      // typed line only, as the terminal's shell outlives the sign-in
+      assert.deepStrictEqual([path.dirname(dir), /^sign-in-/.test(path.basename(dir)), fs.statSync(dir).mode & 0o777], [m.context.globalStorageUri.fsPath, true, 0o700]);
+      assert.deepStrictEqual(t.sent, [claudeLogin(folder).replace("'CLAUDE_CODE_USE_VERTEX=0'", `'CLAUDE_CODE_USE_VERTEX=0' 'BROWSER=${helper}'`) + ' --email dev@acme.example']);
+      assert.deepStrictEqual([t.o.env, m.box.browserAsks], [signInEnv(folder), [{ email: 'dev@acme.example', privateWindow: false }]]);
+      assert.deepStrictEqual([m.box.launches, m.ui.infos], [[], []], 'nothing opened or said before the page is handed over');
+      handOver(t);
+      await until(() => m.ui.infos.length);
+      await wait(40);   // the page stays in its folder while the sign-in waits: opened once, all the same
+      assert.deepStrictEqual([m.box.launches, m.ui.infos, m.ui.external], [[[...ACME_PROFILE.argv, PAGE]], ['Perch: the sign-in opened in Chrome\'s Acme profile. Sign in there as dev@acme.example.'], []], 'opened once');
+      await lands(folder, oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      assert.strictEqual(await within(w), true);
+      assert.strictEqual(fs.existsSync(dir), false, 'its folder, gone with the sign-in');
+    });
+
+    await it('with no browser profile on the account, a private window, said so; a sign-in closed unfinished drops its folder too (note 205)', async (open) => {
+      const { m, w, t } = await workSignIn(open, INCOGNITO);
+      const dir = path.dirname(browserOf(t));
+      handOver(t);
+      await until(() => m.ui.infos.length);
+      assert.deepStrictEqual([m.box.launches, m.ui.infos], [[[...INCOGNITO.argv, PAGE]], ['Perch: the sign-in opened in a Chrome incognito window, where no account is signed in. Sign in there as dev@acme.example.']]);
+      t.dispose();
+      assert.strictEqual(await within(w), false);
+      assert.strictEqual(fs.existsSync(dir), false);
+    });
+
+    await it('a browser that doesn\'t start leaves the page to the system\'s browser, with the notice of a sign-in opened as before (note 205)', async (open) => {
+      const { m, t } = await workSignIn(open, ACME_PROFILE, { meter: { launchFails: true } });
+      // the address given to VS Code as a string, which it opens as it is: a Uri's query it decodes and encodes again
+      // (ruling 7, note 130)
+      const given = [], openExternal = m.vscode.env.openExternal;
+      m.vscode.env.openExternal = (u) => { given.push(u); return openExternal(u); };
+      handOver(t);
+      await until(() => m.ui.infos.length);
+      assert.deepStrictEqual([m.box.launches, given, m.ui.external, m.ui.infos], [[[...ACME_PROFILE.argv, PAGE]], [PAGE], [PAGE], [AS_BEFORE('dev@acme.example')]]);
+      t.dispose();
+    });
+
+    await it('a page that isn\'t Anthropic\'s is not opened: the terminal shows its link, and the account is named as for a sign-in opened as before (note 205)', async (open) => {
+      const { m, t } = await workSignIn(open, ACME_PROFILE);
+      handOver(t, 'https://claude.ai.example.com/oauth/authorize?x=1');
+      await until(() => m.ui.traces.some((x) => /isn't Anthropic's/.test(x)));
+      await wait(30);
+      assert.deepStrictEqual([m.box.launches, m.ui.external, m.ui.infos], [[], [], [AS_BEFORE('dev@acme.example')]]);
+      t.dispose();
+    });
+
+    await it('a steered sign-in whose page doesn\'t come in time names the account as one opened as before, once; a page that comes later still opens (note 205)', async (open) => {
+      const { m, t } = await workSignIn(open, ACME_PROFILE);
+      m.perch.meter.pageWaitMs = 30;   // Claude Code not using BROWSER, say, or its script unable to run
+      await until(() => m.ui.infos.length); await wait(40);
+      assert.deepStrictEqual([m.ui.infos, m.box.launches], [[AS_BEFORE('dev@acme.example')], []], 'said once');
+      assert.ok(m.ui.traces.some((x) => /no page was handed over/.test(x)), 'the output says why');
+      handOver(t); await until(() => m.ui.infos.length === 2);
+      assert.deepStrictEqual([m.box.launches, m.ui.infos.pop()], [[[...ACME_PROFILE.argv, PAGE]], 'Perch: the sign-in opened in Chrome\'s Acme profile. Sign in there as dev@acme.example.']);
+      t.dispose();
+    });
+
+    await it('a steered sign-in waits 15 s for its page; closed before then, it looks for it no more and says nothing after (note 205)', async (open) => {
+      const { m, w, t } = await workSignIn(open, ACME_PROFILE);
+      assert.strictEqual(m.perch.meter.pageWaitMs, 15000, 'no page in 15 s: the notice of a sign-in opened as before');
+      t.dispose();
+      assert.strictEqual(await within(w), false);
+      m.perch.meter.pageWaitMs = 0;   // the wait run out once the sign-in is over
+      await wait(40);
+      assert.deepStrictEqual([m.ui.infos, m.box.launches], [[], []], 'nothing said or opened after');
+    });
+
+    await it('a browser it can\'t steer: the sign-in opens as before, and a notice names the account (note 205)', async (open) => {
+      const { m, w, t, folder } = await workSignIn(open, null);
+      assert.deepStrictEqual([t.sent, t.o.env, m.box.browserAsks, m.ui.infos], [[claudeLogin(folder) + ' --email dev@acme.example'], signInEnv(folder), [{ email: 'dev@acme.example', privateWindow: false }], [AS_BEFORE('dev@acme.example')]]);
+      // refused: no private window to offer, so the warning offers nothing
+      await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
+      assert.strictEqual(await within(w), false);
+      await until(() => m.ui.warnings.length);
+      assert.deepStrictEqual([m.ui.warnings.length, m.ui.buttons], [1, []]);
+    });
+
+    await it('a remote window, VS Code on the web, or Windows: the sign-in opens as before, the browser not asked (note 205)', async (open) => {
+      // a remote window: the browser is on the machine VS Code's window is on
+      const r = await workSignIn(open, ACME_PROFILE, { remote: 'ssh-remote' });
+      assert.deepStrictEqual([r.t.sent, r.m.box.browserAsks, r.m.ui.infos], [[claudeLogin(r.folder) + ' --email dev@acme.example'], [], [AS_BEFORE('dev@acme.example')]], 'remote');
+      r.t.dispose();
+      // the web: VS Code's UI in a browser, this extension on another machine
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.vscode.UIKind = { Desktop: 1, Web: 2 }; m.vscode.env.uiKind = 2;
+      m.box.browser = ACME_PROFILE;
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
+      m.perch.profileSignIn('p-1'); await until(() => m.ui.terminals.length);
+      assert.deepStrictEqual([m.ui.terminals[0].sent, m.box.browserAsks, m.ui.infos], [[claudeLogin(folderIn(m, WORK)) + ' --email dev@acme.example'], [], [AS_BEFORE('dev@acme.example')]], 'the web');
+      m.ui.terminals[0].dispose();
+      // Windows: the program run directly, as before, given no BROWSER
+      const mw = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      mw.box.browser = ACME_PROFILE;
+      keepAccounts(mw, { 'p-0': { email: 'me@example.com' } });
+      onPlatform('win32', () => { mw.perch.profileSignIn('p-0'); });
+      await until(() => mw.ui.terminals.length);
+      const tw = mw.ui.terminals[0];
+      assert.deepStrictEqual([tw.o.shellPath, tw.o.shellArgs, tw.o.env, mw.box.browserAsks, mw.ui.infos], ['/opt/claude', ['--settings', SIGN_IN_SETTINGS, 'auth', 'login', '--email', 'me@example.com'], signInEnv(), [], [AS_BEFORE('me@example.com')]], 'Windows');
+      tw.dispose();
+    });
+
+    await it('a sign-in that names no account opens as before, saying nothing more (note 205)', async (open) => {
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.box.browser = ACME_PROFILE;
+      m.perch.profileSignIn('p-1'); await until(() => m.ui.terminals.length);
+      assert.deepStrictEqual([m.ui.terminals[0].sent, m.box.browserAsks, m.ui.infos], [[claudeLogin(folderIn(m, WORK))], [], []]);
+      m.ui.terminals[0].dispose();
+    });
+
+    await it('a refusal where a private window can be opened offers Sign In in a Private Window, which signs in again in one (note 205)', async (open) => {
+      const { m, w, t, folder } = await workSignIn(open, (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE));
+      handOver(t); await until(() => m.ui.infos.length);
+      m.ui.answers.push(PRIVATE);   // the warning's button, pressed
+      await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
+      assert.strictEqual(await within(w), false);
+      await until(() => m.ui.terminals.length === 2);
+      const said = m.ui.warnings[0] || '';
+      assert.match(said, /^Perch: The sign-in landed on ops@acme\.example, not dev@acme\.example, so Work stays signed out\./);
+      // the refusal's warning, with its button; the sign-in again clears what the last one found
+      assert.deepStrictEqual([m.ui.warnings, m.ui.buttons, m.perch.signInVerdict('p-1')], [[said], [[said, [PRIVATE]]], '']);
+      // the same sign-in again, its page in a private window whichever profile matches
+      const t2 = m.ui.terminals[1];
+      assert.deepStrictEqual([m.box.browserAsks.pop(), /--email dev@acme\.example$/.test(t2.sent[0]), !!browserOf(t2)], [{ email: 'dev@acme.example', privateWindow: true }, true, true]);
+      handOver(t2); await until(() => m.ui.infos.length === 2);
+      assert.deepStrictEqual([m.box.launches.pop(), m.ui.infos.pop()], [[...INCOGNITO.argv, PAGE], 'Perch: the sign-in opened in a Chrome incognito window, where no account is signed in. Sign in there as dev@acme.example.']);
+      t2.dispose();
+    });
+
+    await it('a refused Log In for the profile Connect Claude would make, not made yet, offers a private window that signs in again (note 205)', async (open) => {
+      const m = open(tabs({ id: 'b', profile: 'p-2' }), { profiles: [WORK, BEDROCK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
+      m.ui.answers.push(PRIVATE);   // the warning's button, pressed
+      m.perch.meterLogin(m.perch.get('b')); await until(() => m.ui.terminals.length);   // the footer's Log In on a Bedrock tab: ~/.claude
+      m.box.login = true; await wait(50);   // ~/.claude's login lands, then its account: Work's (rule 2)
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      await until(() => m.ui.terminals.length === 2);
+      assert.deepStrictEqual([m.ui.buttons.length, !!browserOf(m.ui.terminals[1]), m.profiles().profiles.map((x) => x.name)], [1, true, ['Work', 'Bedrock']], 'signed in again; nothing made');
+      m.ui.terminals[1].dispose(); await flush();
+    });
+
+    await it('Sign In in a Private Window pressed once its profile is removed says so, and opens none (note 205)', async (open) => {
+      const { m, folder } = await workSignIn(open, (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE));
+      let press = null;
+      m.ui.answers.push(new Promise((r) => { press = r; }));   // the warning's button, pressed later
+      await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
+      await until(() => m.ui.buttons.length);
+      m.perch.updateProfiles((l) => require('../src/profiles').removeProfile(l, 'p-1').list, 'a test\'s');   // removed, in another window say
+      press(PRIVATE); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.terminals.length, m.ui.warnings.pop()], [1, 'Perch: Work is no longer listed.']);
+    });
+
+    await it('Sign In in a Private Window that fails is said, and nothing rejects unhandled (note 205)', async (open) => {
+      const lost = [], keep = (e) => lost.push(String((e && e.message) || e));
+      process.on('unhandledRejection', keep);
+      try {
+        const { m, folder } = await workSignIn(open, (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE));
+        m.perch.profileSignIn = async () => { throw new Error('the folder could not be made'); };   // the sign-in again, failing
+        m.ui.answers.push(PRIVATE);
+        await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
+        await until(() => m.ui.errors.length); await wait(20);
+        assert.deepStrictEqual([m.ui.errors, lost], [['Perch: the folder could not be made'], []]);
+        assert.ok(m.ui.traces.some((x) => /sign-in again in a private window: the folder could not be made/.test(x)), 'the output says it too');
+      } finally { process.off('unhandledRejection', keep); }
+    });
+
+    await it('a refusal from a sign-in that named no account offers a private window too, and that one isn\'t steered otherwise (note 205)', async (open) => {
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('ops@acme.example', 'a-ops', 'o-acme'));   // claude (personal)'s
+      const folder = folderIn(m, WORK);
+      const w = m.perch.profileSignIn('p-1'); await until(() => m.ui.terminals.length);
+      assert.deepStrictEqual([browserOf(m.ui.terminals[0]), m.box.browserAsks], ['', []], 'no account: as before');
+      m.ui.answers.push(PRIVATE);
+      await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));   // claude (personal)'s account: rule 2
+      assert.strictEqual(await within(w), false);
+      await until(() => m.ui.terminals.length === 2);
+      // asked with no account, twice: whether a private window can be offered, then for the sign-in again
+      const ask = { email: undefined, privateWindow: true };
+      assert.deepStrictEqual([m.ui.buttons.length, m.box.browserAsks, !!browserOf(m.ui.terminals[1])], [1, [ask, ask], true]);
+      handOver(m.ui.terminals[1]); await until(() => m.ui.infos.length);
+      assert.deepStrictEqual(m.ui.infos, ['Perch: the sign-in opened in a Chrome incognito window, where no account is signed in.'], 'no account to name');
+      m.ui.terminals[1].dispose();
+    });
+
+    await it('the Add panel\'s refused sign-in offers Sign In in a Private Window there, which signs the profile in again in one (note 205)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      logoutRuns(m);
+      const v = view(m); await flush();
+      v.fire({ type: 'addProfile', sid: 'h' });
+      const p = await addPanel(m);
+      p.fire({ type: 'addProfile', name: 'Work', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
+      await until(() => m.ui.terminals.length);
+      const work = m.profiles().profiles.find((x) => x.name === 'Work'), folder = folderFor(work.id, m.home);
+      await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));   // rule 1: refused, signed out
+      await until(() => panelSaid(p).some((x) => /landed on/.test(x.text)));
+      const refusal = panelSaid(p).pop();
+      assert.deepStrictEqual([refusal.privateRetry, m.ui.warnings, m.ui.buttons], [work.id, [], []], 'offered in the panel, which says the refusal, alone');
+      // only the profile it was offered for: another's id signs nothing in
+      p.fire({ type: 'privateSignIn', id: HOME_P.id }); await flush(); await flush();
+      assert.strictEqual(m.ui.terminals.length, 1, 'not offered for claude (personal)');
+      // another sign-in still asking where its page opens, or waiting in its terminal: said, and offered again for once
+      // it is over
+      const busy = { type: 'verdict', way: 'signIn', text: 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In in a Private Window again.', ok: false, canForce: false, privateRetry: work.id };
+      let release = null;
+      m.box.browser = () => new Promise((r) => { release = r; });   // the browser, slow to be told
+      m.perch.profileSignIn(work.id); await until(() => release);
+      p.fire({ type: 'privateSignIn', id: work.id }); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.terminals.length, panelSaid(p).pop()], [1, busy], 'still asking');
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      release(null); await until(() => m.ui.terminals.length === 2);   // it opens, as before
+      m.ui.terminals[1].dispose(); await until(() => !m.perch.meter.signIn);
+      m.perch.profileSignIn(HOME_P.id); await until(() => m.ui.terminals.length === 3);
+      p.fire({ type: 'privateSignIn', id: work.id }); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.terminals.length, panelSaid(p).pop()], [3, busy], 'waiting in its terminal');
+      m.ui.terminals[2].dispose(); await until(() => !m.perch.meter.signIn);
+      const pressed = async () => {
+        const n = m.ui.terminals.length;
+        p.fire({ type: 'privateSignIn', id: work.id });
+        await until(() => m.ui.terminals.length === n + 1);
+        const t = m.ui.terminals[n];
+        assert.deepStrictEqual([m.box.browserAsks.pop(), /--email dev@acme\.example$/.test(t.sent[0]), !!browserOf(t), panelSaid(p).pop()],
+          [{ email: 'dev@acme.example', privateWindow: true }, true, true, { type: 'verdict', way: 'signIn', text: 'Sign in in the terminal that opened; this panel notes it when you are done.', ok: true, canForce: false }]);
+      };
+      await pressed();
+      // refused again: said in the panel alone, and offered again
+      const said = panelSaid(p).length;
+      await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
+      await until(() => panelSaid(p).length > said);
+      assert.deepStrictEqual([panelSaid(p).pop().privateRetry, m.ui.warnings, m.ui.buttons], [work.id, [], []], 'refused again: offered again, in the panel alone');
+      await pressed();
+      await lands(folder, oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      await until(() => panelSaid(p).some((x) => x.type === 'added'));
+      assert.deepStrictEqual(panelSaid(p).pop(), { type: 'added', way: 'signIn', text: 'Work is signed in as dev@acme.example.' });
+      assert.strictEqual(m.perch.get('h').profile, work.id, 'the tab it was added from moves to it');
+      const n = m.ui.terminals.length;
+      p.fire({ type: 'privateSignIn', id: work.id }); await flush(); await flush();
+      assert.strictEqual(m.ui.terminals.length, n, 'offered once: pressed, it is used up');
+    });
+
+    await it('the Add panel\'s sign-in in ~/.claude, refused, signs in again there in a private window (note 205)', async (open) => {
+      const m = open(undefined, { profiles: [], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      const p = await addPanel(m, { vendor: 'claude' });
+      p.fire({ type: 'addProfile', name: 'Mine', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
+      await until(() => m.ui.terminals.length);
+      m.box.login = true; await wait(20);   // the login, then its account: another one
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('ops@acme.example', 'a-ops', 'o-acme'));
+      await until(() => panelSaid(p).some((x) => /landed on/.test(x.text)));
+      const mine = m.profiles().profiles.find((x) => x.name === 'Mine');
+      assert.deepStrictEqual([mine.folder, panelSaid(p).pop().privateRetry], ['~/.claude', mine.id]);
+      p.fire({ type: 'privateSignIn', id: mine.id });
+      await until(() => m.ui.terminals.length === 2);
+      assert.deepStrictEqual([m.box.browserAsks.pop(), m.ui.terminals[1].sent[0].endsWith(' --email dev@acme.example'), !!browserOf(m.ui.terminals[1])], [{ email: 'dev@acme.example', privateWindow: true }, true, true]);
+      m.ui.terminals[1].dispose();
+    });
+
+    await it('the Add panel\'s private window is offered in the form it was offered in, for a profile still listed (note 205)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      logoutRuns(m);
+      const v = view(m); await flush();
+      const refusedIn = async (name, turn) => {
+        v.fire({ type: 'addProfile', sid: 'h' });
+        const p = await addPanel(m);
+        const n = m.ui.terminals.length;
+        p.fire({ type: 'addProfile', name, vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
+        await until(() => m.ui.terminals.length === n + 1);
+        const pr = m.profiles().profiles.find((x) => x.name === name);
+        if (turn) turn(pr);
+        const said = panelSaid(p).length;
+        await lands(folderFor(pr.id, m.home), oauth('ops@acme.example', 'a-ops', 'o-acme'));
+        await until(() => !m.perch.meter.signIn); await wait(50);
+        return { p, pr, said };
+      };
+      // the panel turned to Change… after the refusal: its button is gone with the form
+      const a = await refusedIn('Work');
+      await until(() => panelSaid(a.p).length > a.said);
+      a.p.fire({ type: 'bedrockPick' }); await flush();
+      assert.strictEqual(addState(a.p).privateRetry, a.pr.id, 'the panel\'s state says it stands, in the form it was offered in');
+      // another Add pressed in that form: the offer goes with the refusal it came with
+      a.p.fire({ type: 'addProfile', name: 'Keyed', vendor: 'claude', way: 'apiKey', key: '' }); await flush(); await flush();
+      a.p.fire({ type: 'bedrockPick' }); await flush();
+      assert.strictEqual(addState(a.p).privateRetry, '', 'another Add pressed: no longer offered');
+      a.p.fire({ type: 'privateSignIn', id: a.pr.id }); await flush(); await flush();
+      assert.strictEqual(m.ui.terminals.length, 1, 'nor signed in again from the page');
+      m.perch.addProfile({ edit: a.pr.id });
+      assert.strictEqual(addState(a.p).privateRetry, '', 'and that it is gone once the panel turns');
+      let n = m.ui.terminals.length;
+      a.p.fire({ type: 'privateSignIn', id: a.pr.id }); await flush(); await flush();
+      assert.strictEqual(m.ui.terminals.length, n, 'turned after: dropped');
+      // turned while the offer stands, with nothing pressed in between: it goes with the form it was offered in
+      const e = await refusedIn('Work 5');
+      await until(() => panelSaid(e.p).length > e.said);
+      assert.strictEqual(panelSaid(e.p).pop().privateRetry, e.pr.id, 'offered, with the refusal');
+      m.perch.addProfile({ edit: e.pr.id });
+      assert.strictEqual(addState(e.p).privateRetry, '', 'turned to Change…: no longer offered');
+      n = m.ui.terminals.length;
+      e.p.fire({ type: 'privateSignIn', id: e.pr.id }); await flush(); await flush();
+      assert.strictEqual(m.ui.terminals.length, n, 'nor signed in again from the page');
+      // turned before the refusal: none offered, none to press
+      const b = await refusedIn('Work 2', (pr) => m.perch.addProfile({ edit: pr.id }));
+      n = m.ui.terminals.length;
+      b.p.fire({ type: 'privateSignIn', id: b.pr.id }); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.terminals.length, panelSaid(b.p).length], [n, b.said], 'turned before: nothing said or offered');
+      // a profile removed meanwhile, in another window say: said, and nothing signed in
+      const c = await refusedIn('Work 3');
+      await until(() => panelSaid(c.p).length > c.said);
+      m.perch.updateProfiles((l) => require('../src/profiles').removeProfile(l, c.pr.id).list, 'a test\'s');
+      n = m.ui.terminals.length;
+      c.p.fire({ type: 'privateSignIn', id: c.pr.id }); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.terminals.length, panelSaid(c.p).pop().text], [n, 'This profile is no longer listed: it was removed, in another window say.']);
+      // its sign-in again failing: said under Sign In…, where the page shows it
+      const d = await refusedIn('Work 4');
+      await until(() => panelSaid(d.p).length > d.said);
+      m.perch.profileSignIn = async () => { throw new Error('no terminal'); };
+      d.p.fire({ type: 'privateSignIn', id: d.pr.id });
+      await until(() => panelSaid(d.p).pop().text === 'Something went wrong there. Try again.');
+      assert.deepStrictEqual(panelSaid(d.p).pop(), { type: 'verdict', way: 'signIn', text: 'Something went wrong there. Try again.', ok: false, canForce: false });
+    });
+
+    await it('claude (personal)\'s Sign In, refused, offers the private window too, which signs ~/.claude in again in one (note 205)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      keepAccounts(m, { 'p-0': { email: 'me@example.com' }, 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
+      logoutRuns(m);
+      m.ui.answers.push(PRIVATE);   // the warning's button, pressed
+      const w = m.perch.profileSignIn('p-0'); await until(() => m.ui.terminals.length);
+      m.box.login = true; await wait(50);   // ~/.claude's login lands, then its account: Work's
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      assert.strictEqual(await within(w), false);
+      await until(() => m.ui.terminals.length === 2);
+      const t2 = m.ui.terminals[1];
+      assert.deepStrictEqual([m.ui.buttons.length, m.box.browserAsks.pop(), /--email me@example\.com$/.test(t2.sent[0]), !!browserOf(t2)], [1, { email: 'me@example.com', privateWindow: true }, true, true]);
+      t2.dispose();
+    });
+
+    await it('a sign-in pressed again while the first asks where its page opens is told one waits; a window closing meanwhile opens none (note 205)', async (open) => {
+      let release = null;
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.box.browser = () => new Promise((r) => { release = r; });   // the browser, slow to be told
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
+      m.perch.profileSignIn('p-1'); await until(() => release);
+      m.perch.profileSignIn('p-1'); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.terminals.length, m.ui.infos, m.box.browserAsks.length], [0, ['Perch: a Claude login is already waiting for you, in the Claude login terminal.'], 1], 'one at a time');
+      release(ACME_PROFILE); await until(() => m.ui.terminals.length); await wait(20);
+      assert.strictEqual(m.ui.terminals.length, 1, 'one sign-in');
+      m.ui.terminals[0].dispose(); await flush();
+      release = null;
+      m.perch.profileSignIn('p-1'); await until(() => release);
+      m.perch.meter.dispose();   // the window closes while it asks
+      release(ACME_PROFILE); await wait(30);
+      assert.strictEqual(m.ui.terminals.length, 1, 'none opened after');
+    });
+
+    await it('while a sign-in asks where its page opens, the panels\' sign-ins are told one waits, and a Remove of its profile opens none after (note 205)', async (open) => {
+      let release = null;
+      const MADE = Object.assign({}, WORK, { made: { folder: true } });
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, MADE], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.box.browser = () => new Promise((r) => { release = r; });   // the browser, slow to be told
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
+      logoutRuns(m);
+      m.perch.profileSignIn('p-1'); await until(() => release);
+      // the Add panel's Sign In…: told, and nothing saved
+      const v = view(m); await flush();
+      v.fire({ type: 'addProfile', sid: 'w' });
+      const p = await addPanel(m);
+      p.fire({ type: 'addProfile', name: 'Other', vendor: 'claude', way: 'signIn', account: 'other@example.com' }); await flush(); await flush();
+      assert.deepStrictEqual([panelSaid(p).pop().text, m.profiles().profiles.map((x) => x.name)],
+        ['Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In… again.', ['claude (personal)', 'Work']]);
+      // Connect Claude's Log In: told too
+      m.commands['perch.connectClaude'](); await flush();
+      p.fire({ type: 'subscription' }); await flush(); await flush();
+      assert.deepStrictEqual([panelSaid(p).pop().text, m.ui.terminals.length], ['Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Log In again.', 0]);
+      // Work removed meanwhile: once the browser answers, no terminal opens on its folder
+      m.ui.answers = ['Remove']; await m.commands['perch.profileAction']({ action: 'remove', id: 'p-1' });
+      assert.deepStrictEqual(m.profiles().profiles.map((x) => x.name), ['claude (personal)'], 'removed');
+      release(ACME_PROFILE); await wait(30);
+      assert.strictEqual(m.ui.terminals.length, 0, 'none opened after');
+    });
+
+    await it('a Remove of another profile while a sign-in asks where its page opens leaves that sign-in be (note 205)', async (open) => {
+      let release = null;
+      const MADE = Object.assign({}, WORK, { made: { folder: true } });
+      const SPARE = { id: 'p-3', name: 'Spare', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-3/claude', made: { folder: true } };
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, MADE, SPARE], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.box.browser = () => new Promise((r) => { release = r; });   // the browser, slow to be told
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
+      logoutRuns(m);
+      fs.mkdirSync(folderIn(m, SPARE), { recursive: true });
+      m.perch.profileSignIn('p-1'); await until(() => release);
+      m.ui.answers = ['Remove']; await m.commands['perch.profileAction']({ action: 'remove', id: 'p-3' });
+      assert.deepStrictEqual(m.profiles().profiles.map((x) => x.name), ['claude (personal)', 'Work'], 'Spare removed');
+      release(ACME_PROFILE); await until(() => m.ui.terminals.length);
+      assert.strictEqual(m.ui.terminals[0].o.env.CLAUDE_CONFIG_DIR, folderIn(m, WORK), 'Work\'s sign-in opens');
+      m.ui.terminals[0].dispose(); await flush();
+    });
+
+    await it('a browser that can\'t be told, or no folder for its page: the sign-in opens as before, and the output says why (note 205)', async (open) => {
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.box.browser = () => { throw new Error('Local State unreadable'); };
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
+      m.perch.profileSignIn('p-1'); await until(() => m.ui.terminals.length);
+      assert.deepStrictEqual([browserOf(m.ui.terminals[0]), m.ui.infos], ['', [AS_BEFORE('dev@acme.example')]]);
+      assert.ok(m.ui.traces.some((x) => /where its page opens couldn't be told, so it opens as before: Local State unreadable/.test(x)), 'the output says why');
+      m.ui.terminals[0].dispose(); await flush();
+      // the extension's storage can't take the sign-in's folder
+      m.box.browser = ACME_PROFILE;
+      const file = path.join(m.home, 'not-a-folder'); fs.writeFileSync(file, '');
+      m.context.globalStorageUri = { fsPath: path.join(file, 'storage') };
+      m.perch.profileSignIn('p-1'); await until(() => m.ui.terminals.length === 2);
+      assert.deepStrictEqual([browserOf(m.ui.terminals[1]), m.ui.infos.slice(1)], ['', [AS_BEFORE('dev@acme.example')]]);
+      assert.ok(m.ui.traces.some((x) => /no folder for its page, so it opens as before/.test(x)), 'the output says why');
+      m.ui.terminals[1].dispose();
+    });
+
+    await it('Connect Claude\'s refused Log In offers Log In in a Private Window, which logs in again in one (note 205)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      keepAccounts(m, { 'p-0': { email: 'me@example.com' }, 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
+      logoutRuns(m);
+      m.globalState.update('perch.claude.connection', 'apiKey');
+      m.commands['perch.connectClaude']();
+      const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+      p.fire({ type: 'ready' }); await flush();
+      const verdicts = () => p.got.filter((x) => x.type === 'verdict');
+      p.fire({ type: 'subscription' }); await until(() => m.ui.terminals.length);
+      m.box.login = true; await wait(50);   // ~/.claude's login lands, then its account: Work's (rule 2)
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      await until(() => verdicts().some((x) => /landed on/.test(x.text)));
+      assert.deepStrictEqual([verdicts().pop().privateRetry, m.ui.warnings, m.ui.buttons], [true, [], []], 'offered in the panel alone');
+      p.fire({ type: 'subscription', privateWindow: true });
+      await until(() => m.ui.terminals.length === 2);
+      assert.deepStrictEqual([m.box.browserAsks.pop(), /--email me@example\.com$/.test(m.ui.terminals[1].sent[0]), !!browserOf(m.ui.terminals[1])], [{ email: 'me@example.com', privateWindow: true }, true, true]);
+      m.box.token = 'me'; await wait(50);   // the right account this time
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('me@example.com', 'a-me', 'o-me'));
+      await until(() => p.got.some((x) => x.type === 'saved'));
+      assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'subscription', 'connected');
+    });
+
+    await it('Connect Claude\'s Log In after a refusal by its own account signs in again rather than connect the refused login, in a private window or not (note 205)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      keepAccounts(m, { 'p-0': { email: 'me@example.com' }, 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
+      logoutRuns(m);
+      m.globalState.update('perch.claude.connection', 'apiKey');
+      m.commands['perch.connectClaude']();
+      const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+      p.fire({ type: 'ready' }); await flush();
+      const verdicts = () => p.got.filter((x) => x.type === 'verdict');
+      const connected = () => [p.got.some((x) => x.type === 'saved'), m.globalState._dump()['perch.claude.connection']];
+      p.fire({ type: 'subscription' }); await until(() => m.ui.terminals.length);
+      m.box.login = true; await wait(50);   // ~/.claude's login lands, then its account: no profile's, and not me@example.com (rule 1)
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('other@example.com', 'a-other', 'o-other'));
+      await until(() => verdicts().some((x) => /landed on other@example\.com, not me@example\.com/.test(x.text)));
+      assert.strictEqual(verdicts().pop().privateRetry, true);
+      // the refused login stays in ~/.claude, which is never signed out: Log In in a Private Window signs in again, in one
+      p.fire({ type: 'subscription', privateWindow: true });
+      await until(() => m.ui.terminals.length === 2);
+      assert.deepStrictEqual([m.box.browserAsks.pop(), /--email me@example\.com$/.test(m.ui.terminals[1].sent[0]), !!browserOf(m.ui.terminals[1])], [{ email: 'me@example.com', privateWindow: true }, true, true]);
+      assert.deepStrictEqual(connected(), [false, 'apiKey'], 'not connected on the refused login');
+      m.ui.terminals[1].dispose(); await flush();
+      // plain Log In, the press the refusal asks for: a sign-in too, and the panel says why
+      p.fire({ type: 'subscription' });
+      await until(() => m.ui.terminals.length === 3);
+      assert.deepStrictEqual([verdicts().pop().text, ...connected()],
+        ['~/.claude is signed in as other@example.com, not me@example.com. Sign in as me@example.com in the terminal that opened; this panel notes it when you are done.', false, 'apiKey']);
+      m.ui.terminals[2].dispose(); await flush();
+    });
+
+    await it('a refusal\'s private window isn\'t offered where none can be opened, nor for a login that couldn\'t be confirmed (note 205)', async (open) => {
+      // the Add panel, its browser one that can't be steered: no button
+      const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      logoutRuns(m);
+      const v = view(m); await flush();
+      v.fire({ type: 'addProfile', sid: 'h' });
+      const p = await addPanel(m);
+      p.fire({ type: 'addProfile', name: 'Work', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
+      await until(() => m.ui.terminals.length);
+      const work = m.profiles().profiles.find((x) => x.name === 'Work');
+      await lands(folderFor(work.id, m.home), oauth('ops@acme.example', 'a-ops', 'o-acme'));
+      await until(() => panelSaid(p).some((x) => /landed on/.test(x.text)));
+      assert.strictEqual('privateRetry' in panelSaid(p).pop(), false, 'no private window here');
+      p.fire({ type: 'privateSignIn', id: work.id }); await flush(); await flush();
+      assert.strictEqual(m.ui.terminals.length, 1, 'and none signed in again from the page');
+      // a tab's sign-in whose account couldn't be confirmed, where a private window could open: its warning offers nothing
+      const realNow = Date.now;
+      try {
+        const mt = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
+        mt.perch.meter.loginPollMs = 5;
+        mt.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+        keepAccounts(mt, { 'p-1': { email: 'dev@acme.example' } });
+        logoutRuns(mt);
+        const w = mt.perch.profileSignIn('p-1'); await until(() => mt.ui.terminals.length);
+        logIn(folderIn(mt, WORK), 'new-login');
+        await until(() => !mt.perch.meter.signIn); await wait(20);   // the login landed; its account never comes
+        Date.now = () => realNow() + 31000;
+        assert.strictEqual(await within(w), false);
+        assert.deepStrictEqual([mt.ui.warnings, mt.ui.buttons], [['Perch: Signed in, but the account couldn\'t be confirmed, so Work stays signed out. Press Sign In again.'], []], 'unconfirmed: nothing offered');
+        Date.now = realNow;
+        // the Add panel's, the same
+        const ma = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
+        ma.perch.meter.loginPollMs = 5;
+        ma.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+        logoutRuns(ma);
+        const va = view(ma); await flush();
+        va.fire({ type: 'addProfile', sid: 'h' });
+        const pa = await addPanel(ma);
+        pa.fire({ type: 'addProfile', name: 'Work', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
+        await until(() => ma.ui.terminals.length);
+        logIn(folderFor(ma.profiles().profiles.find((x) => x.name === 'Work').id, ma.home), 'new-login');
+        await until(() => !ma.perch.meter.signIn); await wait(20);
+        Date.now = () => realNow() + 31000;
+        await until(() => panelSaid(pa).some((x) => /couldn't be confirmed/.test(x.text)));
+        assert.strictEqual('privateRetry' in panelSaid(pa).pop(), false, 'the Add panel\'s, unconfirmed: nothing offered');
+        Date.now = realNow;
+        // Connect Claude's, the same
+        const mc = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+        mc.perch.meter.loginPollMs = 5;
+        mc.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+        keepAccounts(mc, { 'p-0': { email: 'me@example.com' } });
+        mc.globalState.update('perch.claude.connection', 'apiKey');
+        mc.commands['perch.connectClaude']();
+        const pc = mc.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+        pc.fire({ type: 'ready' }); await flush();
+        pc.fire({ type: 'subscription' }); await until(() => mc.ui.terminals.length);
+        mc.box.login = true; await until(() => !mc.perch.meter.signIn); await wait(20);   // the login; its account never comes
+        Date.now = () => realNow() + 31000;
+        await until(() => pc.got.some((x) => x.type === 'verdict' && /couldn't be confirmed/.test(x.text)));
+        assert.strictEqual('privateRetry' in pc.got.filter((x) => x.type === 'verdict').pop(), false, 'Connect Claude\'s, unconfirmed: nothing offered');
+      } finally { Date.now = realNow; }
+    });
+
     await it('Connect Claude\'s Log In is given claude (personal)\'s account, and a login on another profile\'s is refused: nothing connected or kept (final review 1)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
@@ -10955,6 +11524,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       p.fire({ type: 'ready' }); await flush();
       p.fire({ type: 'subscription' }); await until(() => p.got.some((x) => x.type === 'verdict' || x.type === 'saved'));
       assert.deepStrictEqual([m.globalState._dump()['perch.claude.connection'], p.got.filter((x) => x.type === 'saved')], ['apiKey', []], 'not connected on Work\'s account');
+      await until(() => m.ui.terminals.length);   // a sign-in for an account asks where its page opens first
       assert.deepStrictEqual([m.ui.terminals.map((t) => t.sent), p.got.filter((x) => x.type === 'verdict').pop().text], [[[claudeLogin() + ' --email me@example.com']], '~/.claude is signed in as dev@acme.example, which Work already uses. Sign in as me@example.com in the terminal that opened; this panel notes it when you are done.']);
     });
 

@@ -22,6 +22,25 @@ assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/' + 'd'.repeat(95)
 // the edge: a socket path of 100 characters (the folder's 80, then /window-9999999.sock) stays; one of 101 falls back
 assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/' + 'd'.repeat(79) }, uid: 7 }), '/' + 'd'.repeat(79));
 assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/' + 'd'.repeat(80) }, uid: 7 }), path.join(os.tmpdir(), 'aw-secret-7'));
+// shortTmp leaves room for the deepest socket these tests make (a home's file/, then the windows' folder), whatever the
+// temp folder's length: with one of 12-20 characters, the room it left was too little, and the windows' folder fell
+// back to the temp folder under the tests that expect it in the home (2026-12-18)
+{
+  const before = process.env.TMPDIR;
+  for (const n of [1, 9, 14, 19, 27]) {
+    const t = path.join('/tmp', 'q'.repeat(n));
+    fs.mkdirSync(t, { recursive: true });
+    process.env.TMPDIR = t;
+    const home = shortTmp('secret-windows-');
+    try {
+      assert.ok(path.join(windowsDir(path.join(home, 'file')), 'window-9999999.sock').length <= 100, `a temp folder of ${t.length} characters`);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+      try { fs.rmdirSync(t); } catch { /* not empty: another run's, left as it is */ }
+    }
+  }
+  if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
+}
 
 const servers = [];
 /** A fake window: answers reply(msg) (a string is sent as is, undefined says nothing) and records the ops it got. */

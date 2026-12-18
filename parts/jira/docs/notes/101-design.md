@@ -197,7 +197,7 @@ The tree shows one level at a time:
 - **At the top:** the epics, under their group headings, as before.
 - **Going down:** the › at the end of a ticket's row, where it has
   children (an epic, or a task with sub-tasks), shows its children
-  instead, indented under a path row:
+  instead, under a path row, not indented:
   `All › 12 › 14 Build the widget`. It starts with
   the view's name, All or Mine *(builder's call: in Mine it reads
   Mine)*, then each key above, the last one with its title (the shared
@@ -207,9 +207,9 @@ The tree shows one level at a time:
   The last title opens its ticket, as the row did. Clicking any row
   still opens its ticket; only the › goes down.
 - **The path row** stays at the top of the list as it scrolls, and its
-  title is cut short to fit *(builder's call)*. It has its own
-  background, VS Code's selection tint over the sidebar's colour, so it
-  reads as the heading of the rows under it.
+  title is cut short to fit *(builder's call)*. It is blue, so it reads
+  as the heading of the rows under it, and they start where it starts
+  (see "The path row in blue", below).
 - **Kept:** the path is saved in the view's state, so it survives
   refreshes, Mine | All and reloads. When a ticket on it is gone, or
   has no children left, the view goes to the nearest level still there.
@@ -238,13 +238,51 @@ key and nothing was indented. Now:
   empty, so the columns before it line up. The whole 18 px slot is the
   target and lights up on hover *(my call, over a › shown only on
   hover: it says which tickets have children at a glance, and a touch
-  screen can't hover)*. The box before the key stays, empty.
-- **The rows under the path row** are indented 12 px past it, so they
-  read as its children. The top level and search results aren't.
-- **The path row** has its own background (above).
+  screen can't hover)*. The box before the key stayed, empty, until
+  2026-12-18 (below).
+- **The rows under the path row** were indented 12 px past it, so they
+  read as its children; the top level and search results weren't. They
+  aren't since 2026-12-18 (below).
+- **The path row** got its own background, VS Code's selection tint
+  over the sidebar's colour (blue since 2026-12-18, below).
 
 Built on works2, from local main at `4367cb00`, merged locally into main
 in `f274fb58` and included in 1.1.46.
+
+**The path row in blue, the rows under it not indented (2026-12-18).**
+*("a reason that we want to refactor how tickets are navigated and
+listed was to use the space the best. but now i see that children
+tickets are still indentated and even the navigate header has space to
+the left. "Mine > 12 > 14" maybe we want to use different background
+like blue? then have the children on the same indentation level?"; the
+keys are made up)* As built on works2 the rows under the path row were
+indented 12 px past it, and every Jira row kept an empty box before its
+key, so the keys and the path row started 11 px in, and the rows under
+it 23 px in. Now:
+
+- **The path row** is blue: VS Code's buttons' blue
+  (`button.background`, #0078D4 in Dark Modern) over the sidebar's
+  colour, so a see-through blue still hides the rows scrolling under
+  it. Its words, its links too, are in the buttons' own colour
+  (`button.foreground`, white), since a link's blue, a quiet grey or
+  the focus blue can't be read on it. A link is underlined on hover,
+  and the focus ring is in the words' colour *(builder's calls: the
+  buttons' blue is the one blue every default theme has, light or dark;
+  a theme with none, High Contrast, keeps the sidebar's colour)*.
+- **The rows under it** start where it starts, as the top level's and
+  search's do.
+- **Nothing stands before a key:** the empty box went, so a row starts
+  with its key (in search, with its path) at the sidebar's 8 px, where
+  the search box starts. The path row starts there too.
+- **The list's headings and notes** (the group headings, "Jira
+  results", "Open KEY", "No matches") start there as well *(builder's
+  call: they were at 12 px, beside keys at 11)*. The Confluence side
+  is as it was.
+- **A Jira result** lost its empty box too. Clicking that box left the
+  search and showed the top of the tree, instead of opening the ticket.
+
+Built on works4, from local main at `9d5d96c3`, merged locally into main
+in `0632ab71` and included in 1.1.48.
 
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and
@@ -262,8 +300,9 @@ ignored, and `summary` is always shown.
   `charts.green`), in the tree and in the Jira results (Sean, 2026-11-19).
 - Status shows only when it isn't To Do *(builder's call)*.
 - **Width matters** (Sean, 2026-11-19, during the live check). The tree
-  is indented one step at most, under the path row (see "One path at a
-  time"; it was 8 px a level). A
+  isn't indented: the rows under the path row start where it starts,
+  and nothing stands before a row's key (see "The path row in blue"; it
+  was 8 px a level, then 12 px under the path row). A
   ticket in the selected project shows only its number in the key
   column (`14`). Tickets from other projects
   (for example in Jira results) keep their full key.

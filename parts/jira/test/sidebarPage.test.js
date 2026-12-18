@@ -136,7 +136,7 @@ test('one path at a time: a row above the children names it, Mine or All first, 
   drill(p, 'DEMO-2');
   assert.strictEqual(crumbText(p), 'All › 1 › 2 Build the widget');
   assert.deepStrictEqual(keys(p), ['DEMO-3']);
-  assert.ok(rows(p).every((r) => r.classList.contains('under')), 'the rows read as the path row\'s children');
+  assert.ok(rows(p).every((r) => r.firstElementChild.classList.contains('col-key')), 'each row starts with its key');
   assert.strictEqual(p.d.querySelector('.tree').firstChild, crumbs(p), 'the path row comes first');
   p.send(state({ columns: ['key', 'summary'] }));
   assert.strictEqual(crumbText(p), 'Mine › 1 › 2 Build the widget', 'it starts with the view it is in');
@@ -211,7 +211,7 @@ test('search lists every match flat, each after its path, and the path goes ther
   search(p, 'i');   // all but Other work, in tree order
   assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-2', 'DEMO-3', 'DEMO-4', 'DEMO-5']);
   assert.strictEqual(pathOf('DEMO-1'), null, 'an epic has no path');
-  assert.ok(rows(p).every((r) => r.classList.contains('depth0')));
+  assert.ok(rows(p).every((r) => r.firstElementChild.classList.contains(pathOf(r.dataset.key) ? 'path' : 'col-key')), 'flat: a match starts with its path, or its key');
   search(p, '');
   assert.deepStrictEqual(keys(p), ['DEMO-6'], 'cleared: back on the path');
   search(p, 'flange');
@@ -404,6 +404,15 @@ test('results show under a heading as flat rows, text only, minus keys already i
   assert.strictEqual(rs[0].querySelector('.col-status').textContent, 'In Progress');
   assert.strictEqual(rs[1].querySelector('.col-assignee').textContent, '-');
   assert.strictEqual(rs[1].querySelector('.col-status').textContent, '', 'no status: the cell stays empty');
+});
+
+test('a Jira result opens its ticket wherever it is clicked: nothing in its row goes into the tree', () => {
+  const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary'] }));
+  search(p, 'widget'); p.advance(400); results(p, 1, [item('OTH-7', 'Widget thing')]);
+  const [r] = jiraRows(p), n = p.posted.length;
+  r.firstElementChild.click();
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'OTH-7' }]);
+  assert.strictEqual(p.d.querySelector('input.search').value, 'widget', 'the search stays');
 });
 
 test('an answer to an older request is ignored', () => {
@@ -691,7 +700,7 @@ test('the › goes at the end of the row, in one slot every row has; a ticket wi
     const row = p.d.querySelector(`.row[data-key="${k}"]`);
     assert.strictEqual(row.lastElementChild, slot(k), `${k}: the › is the row's last thing, after status`);
     assert.strictEqual(slot(k).textContent, '›');
-    assert.strictEqual(row.querySelector('.twisty').textContent, '', 'nothing before the key');
+    assert.strictEqual(row.firstElementChild, row.querySelector('.col-key'), 'nothing before the key');
   }
   drill(p, 'DEMO-1');
   assert.strictEqual(slot('DEMO-2').textContent, '›');
@@ -700,36 +709,41 @@ test('the › goes at the end of the row, in one slot every row has; a ticket wi
   slot('DEMO-4').click();
   assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-4' }], 'an empty slot is the row: it opens the ticket');
   assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4']);
-  p.d.querySelector('.row[data-key="DEMO-2"] .twisty').click();
-  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4'], 'the empty box before the key goes nowhere');
+  assert.strictEqual(p.d.querySelector('.tree .twisty'), null, 'no empty box before the key');
   search(p, 'flange');
   assert.strictEqual(slot('DEMO-3').textContent, '', 'a search match has the slot too');
   assert.strictEqual(p.d.querySelector('.row[data-key="DEMO-3"]').lastElementChild, slot('DEMO-3'));
 });
 
-test('the rows under the path row are indented beneath it; the top level and search are not', () => {
-  const p = page(); p.send(state({ mode: 'all' }));
-  assert.ok(rows(p).every((r) => !r.classList.contains('under')), 'the top level');
-  drill(p, 'DEMO-1');
-  assert.ok(rows(p).every((r) => r.classList.contains('under')));
-  search(p, 'i');
-  assert.ok(rows(p).every((r) => !r.classList.contains('under')), 'search');
-  const rule = (sel) => (CSS.match(new RegExp('^' + sel.replace(/\./g, '\\.') + ' \\{([^}]*)\\}', 'm')) || [])[1] || '';
-  const pad = (sel) => Number((rule(sel).match(/padding-left: (\d+)px/) || [])[1]);
-  assert.ok(pad('.row.under') >= 12, `indented a step past the path row's start, not ${pad('.row.under')}px`);
-});
-
-// .row.under and .row.depth0 are as specific as each other, so the later of the two wins: the rows are indented only
-// while .row.under comes after .row.depth0. So this reads the padding each row gets from the whole style sheet.
-test('with the style sheet, the rows under the path row get the indent; the top level and search get none', () => {
+// Sean, 2026-12-18, quoted in jay note 101 ("The path row in blue, the rows under it not indented"): "a reason that we
+// want to refactor how tickets are navigated and listed was to use the space the best. but now i see that children
+// tickets are still indentated and even the navigate header has space to the left. … maybe we want to use different
+// background like blue? then have the children on the same indentation level?"
+// This reads the padding each row gets from the whole style sheet. With nothing before a row's key, the keys and the
+// path row's first word start at the same place, the sidebar's own 8 px.
+test('with the style sheet, the rows start where the path row starts: at the top, under it and in search', () => {
   const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
   p.send(state({ mode: 'all' }));
-  const pads = () => [...new Set(rows(p).map((r) => p.w.getComputedStyle(r).paddingLeft))];
-  assert.deepStrictEqual(pads(), ['0px'], 'the top level');
+  const left = (e) => p.w.getComputedStyle(e).paddingLeft;
+  const pads = () => [...new Set(rows(p).map(left))];
+  assert.deepStrictEqual(pads(), ['8px'], 'the top level');
   drill(p, 'DEMO-1');
-  assert.deepStrictEqual(pads(), ['12px'], 'under the path row');
+  assert.deepStrictEqual(pads(), ['8px'], 'under the path row: not indented');
+  assert.strictEqual(left(crumbs(p)), '8px', 'the path row starts there too');
+  assert.ok(rows(p).every((r) => r.firstElementChild.classList.contains('col-key')), 'a row starts with its key');
   search(p, 'i');
-  assert.deepStrictEqual(pads(), ['0px'], 'search');
+  assert.deepStrictEqual(pads(), ['8px'], 'search');
+});
+
+test('with the style sheet, the headings and notes in the ticket list start where its rows do', () => {
+  const two = [{ id: 'u', title: 'Unclaimed', nodes: [tree()[0].nodes[0]] }, { id: 'c', title: 'Claimed', nodes: [tree()[0].nodes[1]] }];
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  p.send(state({ mode: 'all', groups: two }));
+  const left = (e) => p.w.getComputedStyle(e).paddingLeft;
+  assert.deepStrictEqual([...p.d.querySelectorAll('.tree .section')].map(left), ['8px', '8px'], 'the group headings');
+  search(p, 'DEMO-99');
+  assert.strictEqual(left(p.d.querySelector('.tree .row.open-key')), '8px', 'Open DEMO-99');
+  assert.strictEqual(left(p.d.querySelector('.tree .empty')), '8px', 'No matches');
 });
 
 test('the › says which tickets it shows; an empty slot says nothing', () => {
@@ -741,12 +755,22 @@ test('the › says which tickets it shows; an empty slot says nothing', () => {
   assert.strictEqual(slot('DEMO-4').title, '', 'no children: no tooltip');
 });
 
-test('the CSS: the › has a fixed slot at the right that lights up; the path row has its own background', () => {
+test('the CSS: the › has a fixed slot at the right that lights up; the path row is blue', () => {
   assert.match(CSS, /^\.row \.drill \{[^}]*flex: none;[^}]*width: 18px;[^}]*text-align: center;/m);
   assert.match(CSS, /^\.row \.drill:not\(:empty\):hover \{[^}]*background: var\(--vscode-toolbar-hoverBackground\)/m);
-  // the selection tint over the sidebar's own colour: a see-through tint still hides the rows scrolling under it
-  const tint = 'var\\(--vscode-list-inactiveSelectionBackground\\)';
-  assert.match(CSS, new RegExp(`\\.crumbs \\{[^}]*background: linear-gradient\\(${tint}, ${tint}\\), var\\(--vscode-sideBar-background\\)`));
+  // VS Code's own blue, its buttons', over the sidebar's colour: a see-through blue still hides the rows scrolling
+  // under it, and a theme with no button colour (High Contrast) leaves the sidebar's own
+  const blue = 'var\\(--vscode-button-background, transparent\\)';
+  assert.match(CSS, new RegExp(`^\\.crumbs \\{[^}]*background: linear-gradient\\(${blue}, ${blue}\\), var\\(--vscode-sideBar-background\\)`, 'm'));
+  // its words in the buttons' own colour, its links too: a link's blue, a quiet grey or the focus blue can't be read on it
+  assert.match(CSS, /^\.crumbs \{[^}]* color: var\(--vscode-button-foreground\)/m);
+  assert.match(CSS, /^\.crumbs button \{[^}]*color: inherit/m);
+  assert.doesNotMatch(CSS, /^\.crumbs[^{]*\{[^}]*(textLink|descriptionForeground|focusBorder)/m);
+  // every colour a rule of the path row sets is that one, the open ticket's own key and title too: in the theme's text
+  // colour they would be dark grey on the blue in a light theme
+  const set = [...CSS.matchAll(/^\.crumbs[^{]*\{([^}]*)\}/gm)].flatMap((r) => [...r[1].matchAll(/(?:^|[;\s])color: ([^;]+)/g)].map((c) => c[1].trim()));
+  assert.ok(set.length && set.every((c) => c === 'inherit' || c === 'var(--vscode-button-foreground)'), set.join(', '));
+  assert.match(CSS, /^\.crumbs \.sep \{[^}]*opacity: \.7;/m, 'its separators at 70% of it');
 });
 
 test('the CSS: the path row stays at the top of the list as it scrolls, its title cut short; a path reads quieter', () => {
@@ -1060,6 +1084,17 @@ test('the CSS styles the switch, the space list and the Confluence rows like the
   assert.ok(/\.row \.col-title/.test(CSS) && /\.section\.toggle/.test(CSS));
 });
 
+// the ticket list's 8 px (Jira note 101, "The path row in blue, the rows under it not indented") is its own: the
+// Confluence side is as it was
+test('with the style sheet, the Confluence side\'s headings and notes keep their 12 px', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  p.send(cstate({ mentions: [{ id: 'm1', pageId: '1001', title: 'Handbook', byName: 'Bo Sample', at: null, lit: true }], open: { mine: true, tree: true } }));
+  const left = (e) => p.w.getComputedStyle(e).paddingLeft;
+  const heading = ctree(p).querySelector('.section:not(.toggle)'), quiet = ctree(p).querySelector('.empty');
+  assert.deepStrictEqual([heading.textContent, quiet.textContent], ['Mentions', 'Nothing here']);
+  assert.deepStrictEqual([left(heading), left(quiet)], ['12px', '12px']);
+});
+
 test('signed out on the Confluence side shows Sign In and no Confluence controls', () => {
   const p = page(); p.send(cstate({}, { signedIn: false }));
   assert.ok(!p.d.querySelector('button.signin').hidden);
@@ -1093,9 +1128,9 @@ test('while the space tree or My pages loads, its section header says so, even w
 });
 
 test('twisties share one fixed-width box: open is a class, the glyph is the same, a leaf is an empty box', () => {
-  // a page with children has the glyph; a Jira row's box, before its key, is always the empty one (the › is at its end)
-  const c = page(); c.send(cstate()); const p = page(); p.send(state({ columns: ['key', 'summary'] })); drill(p, 'DEMO-1');
-  const shut = crow(c, '1001').querySelector('.twisty'), leaf = p.d.querySelector('.row[data-key="DEMO-2"] .twisty');
+  // a page with children has the glyph, a page without the empty box (a Jira row has none: its › is at its end)
+  const c = page(); c.send(cstate({ items: Object.assign({}, confData().items, { 1003: citem('1003', 'page', 'Roadmap') }) }));
+  const shut = crow(c, '1001').querySelector('.twisty'), leaf = crow(c, '1003').querySelector('.twisty');
   assert.ok(!shut.classList.contains('open')); assert.ok(!leaf.classList.contains('open'));
   assert.strictEqual(shut.textContent, '›'); assert.strictEqual(leaf.textContent, '');
   for (const t of [shut, leaf]) assert.strictEqual(t.className.split(' ')[0], 'twisty');

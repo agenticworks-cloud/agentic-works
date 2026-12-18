@@ -88,6 +88,8 @@ function addState(view, ctx) {
     claudeLogin: accountEmail('~/.claude', home) || (login ? 'a Claude account' : ''),
     claudeDirFree: !list.profiles.some((p) => p.vendor === 'claude' && p.way === 'signIn' && isDefaultFolder(p.folder || '~/.claude', home)),
     ownFolders: process.platform !== 'win32',
+    // the profile a refusal's Sign In in a Private Window is offered for, while it stands in this form (signInOver)
+    privateRetry: (ctx && ctx.privateRetry) || '',
   };
   if (editing) {
     state.edit = editState(view, editing);
@@ -131,6 +133,8 @@ function editState(view, id) {
  */
 async function addFromPanel(view, msg, ctx, post) {
   if (String(msg.edit || '') !== String(ctx.add.edit || '')) return;
+  // another Add pressed in the form: a refusal's Sign In in a Private Window goes with that refusal (signInOver)
+  ctx.privateRetry = null;
   if (ctx.add.edit) { await editFromPanel(view, msg, ctx, post); return; }
   const vendor = msg.vendor === 'codex' ? 'codex' : 'claude', way = String(msg.way || ''), at = addSection(msg);
   if (!P.WAYS[vendor].includes(way)) return;
@@ -167,11 +171,7 @@ async function addFromPanel(view, msg, ctx, post) {
       return false;
     }
   };
-  // said in the panel, and the tab asked from moved to it; saved unchecked, it stays, and the panel says so (R50)
-  const added = (p, text, checked = true) => {
-    say({ type: 'added', way: at, text: checked || !from ? text : `${text} The tab it was added from stays where it is until ${name} is picked in its footer.` });
-    if (checked) { if (open) openAdded(view, p); else moveToAdded(view, from, p); }
-  };
+  const added = announce(view, say, at, { from, open }, name);
   switch (`${vendor}:${way}`) {
     case 'claude:apiKey': case 'codex:openaiKey': {
       const key = String(msg.key || '').trim();   // a key pasted with spaces or a newline: trimmed before the check and the save
@@ -254,8 +254,9 @@ async function addFromPanel(view, msg, ctx, post) {
       const account = String(msg.account == null ? '' : msg.account).trim();
       if (!account) { verdict('An account email is needed.'); return; }
       if (!isEmail(account)) { verdict('That doesn\'t look like an email.'); return; }
-      // one sign-in waits at a time: another meanwhile is said, and nothing is saved
-      if (view.meter.signIn) { view.meter.signIn.terminal.show(); verdict('Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In… again.'); return; }
+      // one sign-in waits at a time, in its terminal or still asking where its page opens: another meanwhile is said,
+      // and nothing is saved
+      if (view.meter.busy()) { if (view.meter.signIn) view.meter.signIn.terminal.show(); verdict('Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In… again.'); return; }
       // ~/.claude while no profile has it and it holds no login; else a folder of its own, so that ~/.claude's login is
       // never replaced
       const inHome = st.claudeDirFree && !st.claudeLogin;
@@ -269,14 +270,65 @@ async function addFromPanel(view, msg, ctx, post) {
       if (!p || !keepAccount(p, { email: account })) return;   // kept before its sign-in opens, which is given it
       verdict(`Added ${name}. Sign in in the terminal that opened; this panel notes it when you are done.`, true);
       const landed = await view.profileSignIn(p.id, { quiet: true });   // its folder made, then Claude Code's sign-in there (R13); a refusal said here, not as a warning too
-      if (landed) { const who = accountEmail(folder, home); added(p, who ? `${name} is signed in as ${who}.` : `${name} is signed in.`); return; }
-      const refused = landed === false && view.signInVerdict(p.id);   // its account refused, or not read in time (note 205)
-      verdict(refused ? refused : landed === false ? `The sign-in didn't finish, so ${name} stays signed out. Sign it in from a tab on it, or from the Connections page.`
-        : `${name} is saved, signed out: no sign-in could be opened here. Sign it in from a tab on it, or from the Connections page.`);
+      await signInOver(view, p, landed, ctx, { gone, say, verdict, added });
       return;
     }
     default:
   }
+}
+
+/**
+ * How the panel says profile `p` is added (`added(p, text, checked)`), under section `at`: the tab Add was asked from
+ * (`from`) moved to it, or, Add asked from the "+" list (`open`), a tab opened on it. Saved unchecked (`checked` false),
+ * no tab moves, and the panel says so (R50), by the name it was added as (`name`).
+ */
+function announce(view, say, at, { from, open }, name) {
+  return (p, text, checked = true) => {
+    say({ type: 'added', way: at, text: checked || !from ? text : `${text} The tab it was added from stays where it is until ${name} is picked in its footer.` });
+    if (checked) { if (open) openAdded(view, p); else moveToAdded(view, from, p); }
+  };
+}
+
+/**
+ * What the panel says once its sign-in of profile `p` is over, `landed` as profileSignIn resolved: signed in, it is
+ * added (`added`); refused, the sentence, with Sign In in a Private Window where a private window can be opened here
+ * (note 205, "Where a sign-in opens"), for this profile alone (ctx.privateRetry); else why it stays signed out.
+ */
+async function signInOver(view, p, landed, ctx, { gone, say, verdict, added }) {
+  if (landed) { const who = accountEmail(p.folder, require('os').homedir()); added(p, who ? `${p.name} is signed in as ${who}.` : `${p.name} is signed in.`); return; }
+  const refused = landed === false && view.signInVerdict(p.id);   // its account refused, or not read in time (note 205)
+  if (refused && !view.signInUnconfirmed(p.id) && await view.meter.privateOffered()) {
+    if (gone()) return;   // offered only where it is shown: a panel turned to another form meanwhile shows none
+    ctx.privateRetry = p.id;
+    say({ type: 'verdict', way: 'signIn', text: refused, ok: false, canForce: false, privateRetry: p.id });
+    return;
+  }
+  verdict(refused ? refused : landed === false ? `The sign-in didn't finish, so ${p.name} stays signed out. Sign it in from a tab on it, or from the Connections page.`
+    : `${p.name} is saved, signed out: no sign-in could be opened here. Sign it in from a tab on it, or from the Connections page.`);
+}
+
+/**
+ * The Add panel's Sign In in a Private Window, pressed under a refusal that offered it (signInOver): that profile's
+ * sign-in again, its page in a private window, said as Sign In…'s is. For the profile it was offered for, once, in the
+ * form it was offered in (the panel turned to another drops it).
+ */
+async function privateSignIn(view, msg, ctx, post) {
+  const id = String(msg.id || '');
+  if (!id || id !== ctx.privateRetry) return;
+  const { gone, say, verdict } = talk(ctx, post, 'signIn');
+  const p = view.profileOf(id);
+  if (!p) { ctx.privateRetry = null; verdict('This profile is no longer listed: it was removed, in another window say.'); return; }
+  // one sign-in waits at a time (MeterHost.busy): said, and offered again for when that one is over
+  if (view.meter.busy()) {
+    if (view.meter.signIn) view.meter.signIn.terminal.show();
+    say({ type: 'verdict', way: 'signIn', text: 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In in a Private Window again.', ok: false, canForce: false, privateRetry: id });
+    return;
+  }
+  ctx.privateRetry = null;
+  const added = announce(view, say, 'signIn', ctx.add, p.name);
+  verdict('Sign in in the terminal that opened; this panel notes it when you are done.', true);
+  const landed = await view.profileSignIn(id, { quiet: true, privateWindow: true });
+  await signInOver(view, p, landed, ctx, { gone, say, verdict, added });
 }
 
 /**
@@ -452,4 +504,4 @@ function removeAddedFile(file) {
   try { fs.rmSync(file, { force: true }); fs.rmdirSync(require('path').dirname(file)); } catch (_) { /* left: a folder with something else in it */ }
 }
 
-module.exports = { addSection, editable, lineForm, editSection, addState, editState, addFromPanel, editFromPanel, settingsChange, tabsFollow, removeAddedFile, moveToAdded, openAdded };
+module.exports = { addSection, editable, lineForm, editSection, addState, editState, addFromPanel, privateSignIn, editFromPanel, settingsChange, tabsFollow, removeAddedFile, moveToAdded, openAdded };

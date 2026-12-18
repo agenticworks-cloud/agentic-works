@@ -3,10 +3,11 @@
 Proposal, 2026-12-03. Status: design approved by Sean the same day; built, 2026-12-04, on branch `feat/profiles`
 ([Built](#built)). [A profile's icon](#a-profiles-icon), proposed 2026-12-05, is built, 2026-12-06, on branch `works6`
 from `main` at `1a9191d`, merged locally into main in `760da70` (2026-12-06)
-and included in 1.1.38. The plan's decisions and the build's are
-under [Build rulings](#build-rulings). Written against Agentic Works 1.1.33: "today" below, and the line numbers before
-[Build rulings](#build-rulings), are that code's. How a user works with profiles: the README's
-[Profiles, in the footer](../../README.md#profiles-in-the-footer).
+and included in 1.1.38. [Where a sign-in opens](#where-a-sign-in-opens), added 2026-12-18, is built the same day on
+branch `works2` from `main` at `48ab0d3c`, merged locally into main in `b313fe08` and included in 1.1.48
+([Built](#built)). The plan's decisions and the build's are under [Build rulings](#build-rulings). Written against
+Agentic Works 1.1.33: "today" below, and the line numbers before [Build rulings](#build-rulings), are that code's. How a
+user works with profiles: the README's [Profiles, in the footer](../../README.md#profiles-in-the-footer).
 
 ## Why
 
@@ -79,6 +80,13 @@ or api, there will be profiles. a profile contains how to connect")*.
   *(Sean: "fixes #1 and #2"; then, to the description in [The account a sign-in lands
   on](#the-account-a-sign-in-lands-on): "let's do what you suggest")*. The third, a line on the panel only, he left
   out. Agentic Works can't choose the account the browser approves; it can only check the login once it lands.
+- **A sign-in opens where its account is** *(Sean, 2026-12-18)*. Signing a profile in landed on his company account
+  again: Chrome opened the sign-in in its profile used last, his company's, where claude.ai was signed in as that
+  account, and the check refused it, as built. To "i see, that was gap last time, how can we handle this better?" I
+  suggested opening the sign-in in the browser profile signed in to the profile's account, else in a private window,
+  else as before with a notice naming the account; saying where it opened; offering a private window's sign-in when one
+  still lands on the wrong account; and keeping the check behind it all. Sean: "yes". See [Where a sign-in
+  opens](#where-a-sign-in-opens).
 - **A profile's icon** *(Sean, 2026-12-05: "atm the icon for an LLM profile is determined by the target, claude or
   codex, except for the one configured from company profile: [the company's] icon. for user defined profiles, can we
   allow using [the company's] icon as well? i want to change [his Enterprise profile's] cursor to [the company's] icon.
@@ -577,7 +585,9 @@ and effort. The ⋯ menu's and the Command Palette's New Claude Tab and New Code
 
 Added 2026-12-05 (What Sean decided). Claude Code's sign-in opens claude.ai in the browser profile used last, and
 claude.ai approves the account already signed in there; it shows a login page only when none is. So the login that
-comes back can be any account that browser profile holds. These rules catch it after it lands. The README tells it
+comes back can be any account that browser profile holds. These rules catch it after it lands. Since 2026-12-18 a
+sign-in opens, where it can, in the browser profile of the account it is for, or where no account is signed in
+([Where a sign-in opens](#where-a-sign-in-opens)); these rules still check every login that lands. The README tells it
 under [Profiles, in the footer](../../README.md#profiles-in-the-footer). The rulings made while it was built
 (2026-12-05) are in place below, each marked *(build ruling)*.
 
@@ -618,6 +628,11 @@ under [Profiles, in the footer](../../README.md#profiles-in-the-footer). The rul
     another account to land in its place, and the panel says why: "~/.claude is signed in as ops@acme.example, which
     Acme Enterprise already uses. Sign in as another account in the terminal that opened; this panel notes it when you
     are done." It is the press a refusal there asks for, after logging out in the browser *(merge ruling)*.
+  - Since 2026-12-18 that login is also checked against the account kept for the profile set up (rule 1), as a landed
+    login is: a login refused there stays in `~/.claude`, which is never signed out, so Log In, and Log In in a
+    Private Window, would otherwise connect the refused account. A sign-in opens instead: "~/.claude is signed in as
+    other@example.com, not me@example.com. Sign in as me@example.com in the terminal that opened; this panel notes it
+    when you are done." *(my call, from the final review of Where a sign-in opens)*
 - **The landed login is checked.** Once a sign-in's login lands (a login there that wasn't there before, as today),
   Agentic Works reads `.claude.json`'s `oauthAccount`, once that file has been written at or after the login: Claude
   Code writes the login first and the account a moment later. It waits up to 30 seconds *(my call)*.
@@ -723,6 +738,87 @@ under [Profiles, in the footer](../../README.md#profiles-in-the-footer). The rul
     while the sign-in waits, nothing says it. A warning then would *(final review, minor)*.
   - A rule-2 refusal, and any in `~/.claude`, says the profile "stays signed out", though its login is left in place:
     "won't use it" would be truer *(final review, minor)*.
+
+### Where a sign-in opens
+
+Added 2026-12-18 (What Sean decided). The rules above catch a wrong login once it lands. This keeps most of them from
+landing: where it can, Agentic Works opens Claude Code's sign-in page itself, in the browser profile signed in to the
+account the sign-in is for, else in a private window, where no account is signed in to claude.ai. The rules still check
+every login that lands.
+
+- **Which sign-ins.** Every sign-in that names an account: Sign In… in the Add panel, Sign In on a Connections row, a
+  tab's Sign In, the footer's Log In, and Connect Claude's Log In for a profile with an account. One that names none
+  opens as before, unless it is a private window's sign-in (below).
+- **The page, handed over.** Claude Code opens its sign-in page with the program `BROWSER` names, when that is set,
+  passing the page's address as its one argument. A path with a space in it works; a program with words after it
+  doesn't (checked with Claude Code 2.1.352). A sign-in that is steered runs with `BROWSER` set to a script made for
+  that sign-in, in a folder of its own that only the user can read, under the extension's storage folder rather than the
+  system's temporary folder, which may not allow running programs *(my call)*. The script writes the address there and
+  ends. The window that started the sign-in reads it, opens it, and deletes the folder when the sign-in is over; a
+  folder left by a window that closed meanwhile goes at a later sign-in, once it is a day old.
+  - `BROWSER` is on the typed line only. The terminal's own environment doesn't get it, since its shell outlives the
+    sign-in and a later program run there would hand its page to a script no one reads *(my call)*.
+  - An address that isn't an https page of claude.ai, claude.com or anthropic.com isn't opened. The terminal still
+    shows its link, and the notice of a sign-in opened as before names the account *(my call)*.
+  - No page handed over within 15 seconds (a Claude Code that doesn't use `BROWSER`, say, or a script that couldn't
+    run): the notice of a sign-in opened as before, once, and the output says why. A page that comes later is still
+    opened *(my call)*.
+  - A browser that can't be told, or no folder to be had for the script, and the sign-in opens as before, with that
+    notice; the output says why *(my call)*.
+  - One sign-in at a time still: any sign-in pressed while the first asks which browser to open is told one is
+    waiting, as while its terminal is open: a tab's or a row's Sign In, the footer's Log In, the Add panel's Sign In…
+    (nothing is saved) and its Sign In in a Private Window, and Connect Claude's Log In. A Remove of that profile
+    meanwhile, or a window closed meanwhile, opens no terminal after *(my call)*.
+- **Which browser.** The one the system opens https pages with.
+  - On Linux, the handler of `x-scheme-handler/https` (`xdg-mime`, else `xdg-settings`), run as its desktop file's
+    `Exec` says.
+  - On macOS, LaunchServices' https handler (Safari when none is set), run with `open -n -b <bundle id> --args`.
+  - Steered: Chrome, Chromium, Edge and Brave, on Linux as a package, a snap or a Flatpak, and on macOS. Firefox is
+    steered on Linux only, and only to a private window, since its profiles have no account to match. Other release
+    channels (Beta, Dev, Canary) and other browsers open as before *(my call)*.
+- **Which window.**
+  1. The browser profile signed in to the account's email, compared ignoring case. That is the profile whose account in
+     the browser's `Local State` (`profile.info_cache`, its `user_name`) is that email, opened with
+     `--profile-directory`. claude.ai there is most likely signed in as that account, or shows its login page with that
+     account's Google sign-in at hand.
+  2. Else a private window: incognito in Chrome and Chromium and a private window in Brave (`--incognito`), InPrivate in
+     Edge (`--inprivate`), a private window in Firefox (`--private-window`). No account is signed in to claude.ai there,
+     so its login page shows, the email filled in.
+- **Where it isn't steered, it opens as before:** Claude Code opens it. That is so on Windows *(my call)*; in VS Code on
+  the web (`code serve-web` on a tablet, say) or in a remote window, where the browser isn't on the machine the sign-in
+  runs on; on Linux with no display; in Safari or any other browser; and when the browser can't be told.
+- **It says where it opened** *(my wording)*.
+  - Steered to a profile: "Perch: the sign-in opened in Chrome's Personal profile. Sign in there as me@example.com."
+  - Steered to a private window: "Perch: the sign-in opened in a Chrome incognito window, where no account is signed
+    in. Sign in there as me@example.com."
+  - Opened as before: "Perch: sign in as me@example.com. If claude.ai in your browser is signed in as another account,
+    log out there first, or open the link the terminal shows in a private window."
+- **A browser that doesn't start** (its program isn't there, or it ends with an error within a moment) leaves the page
+  to the system, opened as VS Code opens a link, with the opened-as-before notice *(my call)*.
+- **Still on the wrong account.** A refused sign-in, where a private window can be opened, offers **Sign In in a
+  Private Window**. It is a button on the warning that says the refusal, beside the verdict in the Add panel, and, as
+  **Log In in a Private Window**, beside the verdict in Connect Claude's panel and in Agentic Works' own Connect Claude
+  controls (Get started, the Connections page). It runs that sign-in again, in a private window whichever profile
+  matches. It is offered for every refusal, of a sign-in that named an account or not, but not for an account that
+  couldn't be read *(my call)*.
+  - In the Add panel it is for the profile that was refused, once, and in the form it was offered in: a panel turned to
+    another Add or a Change… drops it, the button with it, as does another Add pressed in that form (Sign In… again, Use
+    This Login, another way). Pressed while another sign-in waits, the panel says so and offers it again; for a
+    profile removed meanwhile, the panel says it is no longer listed; one that fails is said under Sign In…
+    *(my calls)*.
+  - The warning's button, pressed once its profile is removed, says the profile is no longer listed and opens nothing.
+    Pressed after the profile has had another sign-in, it opens one all the same, which can be closed: a sign-in
+    opened and closed unfinished since ends the refusal too, and the retry is still wanted then *(my calls)*.
+- **Left to check live:** a steered sign-in in Chrome on Linux, both to a matching profile and to incognito; Firefox's
+  private window; every macOS path; Edge and Brave. And these, which the build can't tell:
+  - Incognito or InPrivate turned off by policy (a company's, often): Chrome then ignores `--incognito` and opens the
+    page in the profile used last, the first failure again, under a notice that says no account is signed in there.
+    No policy is read: neither the machine's, in its policy files, nor a profile's own, pushed with its account.
+  - A private window already open and signed in to claude.ai: private windows share one session while any is open,
+    so the private window's sign-in lands on that account, until those windows are closed or logged out.
+  - A page handed to a browser already running: the program ends at once, as it passes the page on. An older Chromium
+    that ends with an error then would have the page opened a second time, by VS Code.
+  - An older `claude` set in `agents.claude.executable`, which may not use `BROWSER` (covered by the 15-second notice).
 
 ### The Connections page
 
@@ -884,6 +980,32 @@ A sign-in that lands on the wrong account (2026-12-05; [The account a sign-in la
    |                     | [terminal closed or the wait ran out: as in the first flow]               |
 ```
 
+A sign-in that opens where its account is (2026-12-18; [Where a sign-in opens](#where-a-sign-in-opens)), and the
+browser that doesn't start:
+
+```
+ Panel, row or tab  Agents part                  Its folder              Terminal                 Browser (the
+   |                     |                        (extension storage)    (claude auth login       account's profile,
+   |                     |                              |                 --email <account>)      else private)
+   |-- Sign In --------->|                              |                       |                       |
+   |                     |-- which browser and profile: xdg-mime or LaunchServices, Local State's accounts
+   |                     | [not steered: Windows, remote, the web, Safari, others]                      |
+   |<-- opened as before: "sign in as <account>; another account there: log out, or a private window"
+   |                     |-- make it: sign-in-*/open-page ->|                   |                       |
+   |                     |-- open, BROWSER=<open-page> on the typed line only ->|                       |
+   |                     |                              |<-- open-page <page> --|                       |
+   |                     |<-- <page>, looked for -------|                       |                       |
+   |                     | [not an https page of claude.ai, claude.com or anthropic.com: not opened;   |
+   |                     |  that, or no page in 15 s: the opened-as-before notice]                     |
+   |                     |-- <browser> --profile-directory=<dir> (or --incognito, ...) <page> --------->|
+   |<-- "the sign-in opened in Chrome's <name> profile (or a private window). Sign in there as <account>."
+   |                     | [the browser doesn't start: VS Code opens <page>; the opened-as-before notice]
+   |                     |                              |                       |<-- login -------------|
+   |                     |-- the account checked, as in the flow above; its folder dropped              |
+   |                     | [refused, and a private window can be opened]       |                       |
+   |<-- the refusal, with Sign In in a Private Window: the same sign-in, its page in a private window      |
+```
+
 Moving a tab between two Claude sign-ins, and the org that refuses another account's session:
 
 ```
@@ -1020,6 +1142,16 @@ Changing a profile's icon (2026-12-05; [A profile's icon](#a-profiles-icon)), an
     not `Cube` *(Sean, of
     the Change a Profile panel: "the cube is for bedrock"; the tiles are named for what each icon stands for, as
     Claude's and Codex's are)*. Any icon still fits any profile (23).
+31. (2026-12-18) [Where a sign-in opens](#where-a-sign-in-opens): steered on Linux and macOS only, Windows opening as
+    before. Steered: Chrome, Chromium, Edge and Brave in their stable channels, and Firefox on Linux to a private
+    window only. The script that hands the page over lives in the extension's storage folder, and `BROWSER` is on the
+    sign-in's typed line only. A page that isn't Anthropic's isn't opened. A browser that doesn't start leaves the page
+    to the system. The three notices are in my words. **Sign In in a Private Window** is offered for every refusal
+    where a private window can be opened, of a sign-in that named an account or not; in the Add panel once, for the
+    refused profile, in the form it was offered in. A browser that can't be told, or no folder for the script, opens as
+    before; a second press while the browser is asked is told one waits. From the final review: Connect Claude's held
+    login judged by rule 1 too; no page in 15 seconds, or one that isn't Anthropic's, named as opened as before; a
+    warning's button for a removed profile says so; the button on Agentic Works' own Connect Claude controls.
 
 ## Left to the builder
 
@@ -1720,3 +1852,9 @@ A profile's icon (What Sean decided; A profile's icon; my calls 22-29; A profile
 built on `works6` on 2026-12-06, from `main` at `1a9191d`; merged locally into main in `760da70` (2026-12-06) and
 included in 1.1.38. The plan,
 `docs/superpowers/plans/2026-12-06-profile-icons.md`, was deleted after commit `819c6dc`, the last that has it.
+
+A sign-in opens where its account is (What Sean decided; Where a sign-in opens; my call 31) was built on `works2` on
+2026-12-18, from `main` at `48ab0d3c`, merged locally into main in `b313fe08` and included in 1.1.48, from this
+note, test first, without a plan. Its final review's one Important item, Connect Claude's held login judged by rule
+1 as well (Every sign-in is given it, above), and its Minor items were fixed on the branch before the merge; what it
+raised that the build can't tell is under Left to check live.

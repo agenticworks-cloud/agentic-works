@@ -3,6 +3,8 @@
 // are faked as in recorder.test.js. No microphone.
 // a run that stops before it prints 'AUDIO REPLACE OK' fails: with 0 unless this says otherwise
 process.exitCode = 1;
+// a temp home: activating the extension makes the reminders' desk, which prunes ~/.config/agentic-works/notify
+process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'aw-audio-home-'));
 const assert = require('assert');
 const Module = require('module');
 
@@ -26,7 +28,7 @@ function load({ installed = [], running = [], engineLoads = false, library, unin
   const have = new Set(installed);
   const vscode = {
     workspace: { getConfiguration: () => ({ get: () => '', update: async () => {} }) },
-    window: { showErrorMessage() {}, showInformationMessage: (m) => { infos.push(m); }, showQuickPick: async () => undefined },
+    window: { showErrorMessage() {}, showInformationMessage: (m) => { infos.push(m); }, showQuickPick: async () => undefined, state: { focused: false }, onDidChangeWindowState: () => ({ dispose() {} }) },
     commands: {
       registerCommand: (id, f) => { if (commands[id]) throw new Error(`command '${id}' already exists`); commands[id] = f; return { dispose() { delete commands[id]; } }; },
       executeCommand: async (...a) => {
@@ -97,6 +99,17 @@ function load({ installed = [], running = [], engineLoads = false, library, unin
 { const x = load({ installed: [], engineLoads: true });
   assert.deepStrictEqual([await x.ext._replacing(), x.executed], ['none', []]); }
 
+// the reminders' desk keeps its claims and answers in <HOME>/.config/agentic-works/notify (the Teams part reads there)
+{ const x = load({ installed: [] });
+  const fs = require('fs'), path = require('path');
+  delete x.commands['_agenticWorks.notify.remind']; delete x.commands['_agenticWorks.notify.answers'];
+  const notifier = { available: true, shown: [], show: async (o) => { notifier.shown.push(o); return 'dismiss'; } };
+  x.ext.registerDesk({ subscriptions: [] }, { notifier });   // no dir: the default
+  const r = await x.commands['_agenticWorks.notify.remind']({ key: 'm1@100:now:0', id: 'm1', kind: 'now', title: 'Acme sync', place: '', start: 100, end: 200, joinable: true, text: 'Acme sync starts now' });
+  assert.strictEqual(r.answer, 'dismiss');
+  const notify = path.join(process.env.HOME, '.config', 'agentic-works', 'notify');
+  const files = (d) => (fs.existsSync(d) ? fs.readdirSync(d).length : 0);
+  assert.deepStrictEqual([files(path.join(notify, 'claims')) > 0, files(path.join(notify, 'answers')) > 0], [true, true], 'the desk state is under HOME/.config/agentic-works/notify'); }
 
 Module._load = origLoad; console.warn = origWarn;
 process.exitCode = 0;

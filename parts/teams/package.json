@@ -213,6 +213,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show today's meetings in the Teams sidebar and the Calendar tab. Off, Teams never asks for calendar access."
+        },
+        "teams.calendar.remind": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Remind me of meetings: a desktop notification 5 minutes before and at the start, and a dialog at the start. Needs `#teams.calendar.show#`."
         }
       }
     }

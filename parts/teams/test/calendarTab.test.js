@@ -53,7 +53,7 @@ test('open twice gives one panel; Week ↗ reveals it', async () => {
   assert.deepStrictEqual([panel.viewType, panel.title], ['chirp.calendar', 'Calendar']);
   assert.deepStrictEqual([panel.options.enableScripts, panel.options.retainContextWhenHidden], [true, true]);
   assert.match(panel.webview.html, /Content-Security-Policy[^>]*script-src 'nonce-[^']+'/);
-  assert.match(panel.webview.html, /calendar\.js/); assert.match(panel.webview.html, /calendar\.css/);
+  assert.match(panel.webview.html, /calendar\.js/); assert.match(panel.webview.html, /calendar\.css/); assert.match(panel.webview.html, /bell\.js[^]*calendar\.js/);
   tab.open();
   assert.strictEqual(calendarPanels().length, 1, 'one Calendar tab');
   assert.strictEqual(panel.revealed, 1, 'the second open brings it forward');
@@ -79,7 +79,7 @@ test('show reads its range: a week Mon–Sun, a month its Sunday-started weeks',
   assert.deepStrictEqual(h.reads.at(-1), [local(14).getTime(), local(21).getTime()], 'Monday to the next Monday');
   assert.deepStrictEqual(lastMeetings(panel), { type: 'meetings', view: 'week', start: '2026-12-14', now: NOW, error: null, signedIn: true,
     meetings: [{ id: 'okr', title: 'OKR weekly review', start: local(17, 10).getTime(), end: local(17, 10, 30).getTime(), allDay: false, day: null,
-      place: 'Room 4B', online: true, organizer: 'Bo Example', response: 'accepted', joinable: true }] }, 'no joinUrl or webLink: the host keeps them');
+      place: 'Room 4B', online: true, organizer: 'Bo Example', response: 'accepted', joinable: true, bell: null }] }, 'no joinUrl or webLink: the host keeps them');
   await show(panel, 'week', '2026-12-20');
   assert.deepStrictEqual(h.reads.at(-1), [local(14).getTime(), local(21).getTime()], "a Sunday's week is the Monday before");
   await show(panel, 'month', '2026-12-01');

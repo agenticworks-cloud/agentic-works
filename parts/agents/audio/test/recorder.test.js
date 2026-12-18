@@ -3,6 +3,8 @@
 // a run that stops before it prints 'AUDIO OK' fails: on a wait that never ends, with nothing left to keep it running,
 // node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+// a temp home: activating the extension makes the reminders' desk, which prunes ~/.config/agentic-works/notify
+process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'aw-audio-home-'));
 const assert = require('assert');
 const Module = require('module');
 const { Recorder, pickDevice, probeInputs, bluetoothHeadsets, isMonitor, FRAME } = require('../src/recorder');
@@ -131,10 +133,14 @@ const until = async (f, ms = 2000) => { const t0 = Date.now(); while (!f()) { if
   // ---- the commands Perch calls
   const origLoad = Module._load;
   function load({ library, config = {}, sources, cards, onProfile }) {
-    const commands = {}; const ui = { errors: [], picks: [], updates: [], profiles: [] };
+    const commands = {}; const ui = { errors: [], picks: [], updates: [], profiles: [], focused: false, stateFns: [], modals: [] };
     const vscode = {
       workspace: { getConfiguration: () => ({ get: (k) => config[k], update: async (k, v, t) => { ui.updates.push([k, v, t]); config[k] = v; } }) },
-      window: { showErrorMessage: (m) => ui.errors.push(m), showQuickPick: async (items) => { ui.items = items; return ui.picks.length ? items.find(ui.picks.shift()) : undefined; } },
+      window: { showErrorMessage: (m) => ui.errors.push(m), showQuickPick: async (items) => { ui.items = items; return ui.picks.length ? items.find(ui.picks.shift()) : undefined; },
+        // the window in front, and its modal: ui.modal(items) picks one (undefined: Escape)
+        get state() { return { focused: ui.focused }; },
+        onDidChangeWindowState: (f) => { ui.stateFns.push(f); return { dispose() { ui.stateFns = ui.stateFns.filter((x) => x !== f); } }; },
+        showInformationMessage: async (text, opts, ...items) => { ui.modals.push({ text, opts, items }); return ui.modal ? ui.modal(items) : undefined; } },
       commands: { registerCommand: (id, f) => { if (commands[id]) throw new Error(`command '${id}' already exists`); commands[id] = f; return { dispose() { delete commands[id]; } }; } },
       ConfigurationTarget: { Global: 1 },
       extensions: { getExtension: () => undefined, onDidChange: () => ({ dispose() {} }) },
@@ -246,16 +252,47 @@ const until = async (f, ms = 2000) => { const t0 = Date.now(); while (!f()) { if
     x.ext.register({ subscriptions: x.subs }, '_other.audio.');
     assert(Object.keys(x.ext.HANDLERS).every((n) => typeof x.commands['_other.audio.' + n] === 'function' && typeof x.commands['_agenticWorks.audio.' + n] === 'function'));
   }
+  // ---- the reminders' desk in the window (final review, findings 2, 6 and 8)
+  {
+    const fs = require('fs'); const os = require('os'); const path = require('path');
+    const x = load({ library: fakeLibrary({}).Fake });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-desk-'));
+    // a claim and an answer left three days ago, as by a window long closed: pruned when the desk is made
+    for (const sub of ['claims', 'answers']) { fs.mkdirSync(path.join(dir, sub), { recursive: true }); fs.writeFileSync(path.join(dir, sub, 'stale'), 'x'); const old = Date.now() / 1000 - 3 * 86400; fs.utimesSync(path.join(dir, sub, 'stale'), old, old); }
+    let answerNotification;
+    const notifier = { available: true, show: (o) => new Promise((res) => { answerNotification = res; if (o.signal) o.signal.addEventListener('abort', () => res(null)); }) };
+    for (const d of x.subs) d.dispose();   // the desk activate made: this one is on the test's folder
+    const subs = [];
+    x.ext.registerDesk({ subscriptions: subs }, { dir, notifier });
+    assert.deepStrictEqual([fs.readdirSync(path.join(dir, 'claims')), fs.readdirSync(path.join(dir, 'answers'))], [[], []], 'old claims and answers pruned');
+    const p = x.commands['_agenticWorks.notify.remind']({ key: 'm1@100:now:0', id: 'm1', kind: 'now', title: 'Acme sync', text: 'Acme sync starts now', start: 100, end: Date.now() + 60000, joinable: true });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(x.ui.modals.length, 0, 'not in front: the notification only');
+    // the window comes forward: the dialog, its buttons as items, Snooze 5m the close affordance, so VS Code adds no Cancel
+    x.ui.modal = (items) => items.find((i) => i.title === 'Join');
+    x.ui.focused = true; for (const f of x.ui.stateFns) f({ focused: true });
+    assert.deepStrictEqual(await p, { answer: 'join' });
+    assert.deepStrictEqual(x.ui.modals[0].items, [{ title: 'Join' }, { title: 'Snooze 5m', isCloseAffordance: true }, { title: 'Dismiss' }]);
+    assert.deepStrictEqual(x.ui.modals[0].opts, { modal: true });
+    // Escape (or the close affordance) is Snooze 5m
+    x.ui.modal = () => undefined;
+    assert.deepStrictEqual(await x.commands['_agenticWorks.notify.remind']({ key: 'm2@100:now:0', id: 'm2', kind: 'now', title: 'Acme review', text: 'Acme review starts now', start: 100, end: Date.now() + 60000, joinable: true }), { answer: 'snooze' });
+    assert.ok(answerNotification);
+    for (const d of subs) d.dispose();
+    assert.deepStrictEqual(x.ui.stateFns, [], 'the focus listener goes with the window');
+  }
   // ---- the manifest
   {
     const pkg = require('../package.json');
-    assert.deepStrictEqual([pkg.name, pkg.displayName, pkg.publisher, pkg.version], ['agentic-works-audio', 'Agentic Works Audio', 'agenticworks', '1.0.1']);
+    assert.deepStrictEqual([pkg.name, pkg.displayName, pkg.publisher, pkg.version], ['agentic-works-audio', 'Agentic Works Audio', 'agenticworks', '1.1.0']);
     assert.deepStrictEqual([pkg.repository.url, pkg.homepage], ['https://github.com/agenticworks-cloud/agentic-works', 'https://github.com/agenticworks-cloud/agentic-works/tree/main/parts/agents/audio']);
     assert.deepStrictEqual(pkg.contributes.commands, [{ command: 'agenticWorks.audio.chooseMicrophone', title: 'Agentic Works Audio: Choose Microphone\u2026' }]);
     assert.deepStrictEqual([pkg.contributes.configuration.title, Object.keys(pkg.contributes.configuration.properties)], ['Agentic Works Audio', ['perchAudio.device', 'perchAudio.maxSeconds', 'perchAudio.saveRecordings']]);
-    assert.deepStrictEqual(pkg.activationEvents, ['_agenticWorks.audio.available', '_agenticWorks.audio.start', '_agenticWorks.audio.engine', '_agenticWorks.audio.unload',
+    assert.deepStrictEqual(pkg.activationEvents, ['_agenticWorks.audio.available', '_agenticWorks.audio.start', '_agenticWorks.audio.engine', '_agenticWorks.audio.unload', '_agenticWorks.notify.remind', '_agenticWorks.notify.answers',
       '_perch.audio.available', '_perch.audio.start', '_perch.audio.engine', '_perch.audio.unload', 'perchAudio.listDevices'].map((c) => 'onCommand:' + c));
     assert(!/Perch/.test(pkg.description) && /Agentic Works' dictation/.test(pkg.description));
+    assert(/desktop notifications for Agentic Works' meeting reminders/.test(pkg.description));
+    assert(/Agentic Works' dictation, and desktop notifications/.test(pkg.description), 'one sentence, no stray period');
   }
   Module._load = origLoad;
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared

@@ -168,7 +168,7 @@
   const searchWrap = el('div', 'search-wrap'); searchWrap.append(searchBox);   // the Recent drop-down hangs under the box
   controls.append(searchWrap, projectBox.el, quarterSel, periodNote);
 
-  const tree = el('div', 'tree'); tree.setAttribute('role', 'tree');
+  const tree = el('div', 'tree jira-tree'); tree.setAttribute('role', 'tree');
   d.body.append(account, error, signin, form, note, connLink, controls, tree);
 
   // site-wide search (Jira's and Confluence's): asked after 3+ chars and a 400 ms pause; only the answer to the latest request is shown
@@ -257,17 +257,17 @@
   }
   const OWNERS = ['me', 'other', 'none'];
 
-  function rowFor(n, depth, parentTitle) {
+  // A ticket's row: its columns, from the row's start, with nothing before them (Sean, 2026-12-18: "use the space the
+  // best"), in the tree and in Jira's results alike.
+  function rowFor(n, parentTitle) {
     const ev = (state.events || {})[n.key] || {};
-    const row = el('div', 'row depth' + Math.min(depth, 2));
+    const row = el('div', 'row');
     row.classList.add(n.mine ? 'mine' : 'other');
     if (n.done) row.classList.add('done');
     if (ev.bold) row.classList.add('bold');
     if (ev.mention) row.classList.add('pulse');
     if (ev.newEpic) row.classList.add('new');
     row.dataset.key = n.key; row.setAttribute('role', 'treeitem'); row.setAttribute('title', tooltip(n));
-    const twisty = el('span', 'twisty', ''); twisty.dataset.toggle = n.key;
-    row.append(twisty);
     for (const c of columnList()) row.append(el('span', 'col-' + c + (c === 'assignee' && n.mine ? ' me' : '') + (c === 'key' ? ' owner-' + (OWNERS.includes(n.owner) ? n.owner : 'none') : ''), cellText(n, c, parentTitle)));
     if (ev.newEpic) row.append(el('span', 'newmark', 'new'));
     return row;
@@ -278,20 +278,17 @@
   function twistyEl(has, open) { const tw = el('span', 'twisty', ''); setTwisty(tw, has, open); return tw; }
 
   const shortKey = (k) => (state.project && k.startsWith(state.project + '-') ? k.slice(state.project.length + 1) : k);
-  // A ticket's row. The › at its end, where it has children, goes down into it (Sean, 2026-12-16: "original design i
-  // think was to have > at the end of the line"); a ticket without children leaves that slot empty, so the columns
-  // before it line up, and the box before the key stays empty. Ancestors are the tickets above it; under the path row
-  // (under) the row is indented beneath it. In search the row also shows them, quietly, before its key, and they go
-  // there too.
-  function treeRow(n, parentTitle, ancestors, showPath, under) {
-    const row = rowFor(n, 0, parentTitle);
-    if (under) row.classList.add('under');
-    const tw = row.querySelector('.twisty'), up = ancestors.map((a) => a.key);
-    delete tw.dataset.toggle;
+  // A ticket's row in the tree. The › at its end, where it has children, goes down into it (Sean, 2026-12-16:
+  // "original design i think was to have > at the end of the line"); a ticket without children leaves that slot empty,
+  // so the columns before it line up. Ancestors are the tickets above it. Under the path row the row isn't indented:
+  // it starts where the path row starts (Sean, 2026-12-18). In search the row also shows them, quietly, before its
+  // key, and they go there too.
+  function treeRow(n, parentTitle, ancestors, showPath) {
+    const row = rowFor(n, parentTitle), up = ancestors.map((a) => a.key);
     const go = el('span', 'drill', n.children.length ? '›' : '');
     if (n.children.length) { go.dataset.toggle = [...up, n.key].join(','); go.title = 'Show the tickets under ' + n.key; }
     row.append(go);
-    if (showPath && up.length) { const p = el('span', 'path', up.map(shortKey).join(' › ') + ' ›'); p.dataset.path = up.join(','); tw.after(p); }
+    if (showPath && up.length) { const p = el('span', 'path', up.map(shortKey).join(' › ') + ' ›'); p.dataset.path = up.join(','); row.prepend(p); }
     return row;
   }
   // every match anywhere in the tree, in tree order
@@ -350,7 +347,7 @@
       const path = q ? [] : pathNodes();
       if (path.length) {
         const last = path[path.length - 1];
-        items.push(crumbRow(path), ...last.children.map((c) => treeRow(c, last.summary, path, false, true)));
+        items.push(crumbRow(path), ...last.children.map((c) => treeRow(c, last.summary, path, false)));
       } else {
         for (const g of state.groups || []) {
           const sub = [];
@@ -375,7 +372,7 @@
         const shown = new Set(rows.filter((r) => r.dataset && r.dataset.key).map((r) => r.dataset.key));
         const extra = found.items.filter((i) => !shown.has(i.key));
         if (!extra.length) rows.push(el('div', 'empty', 'No other matches'));
-        for (const i of extra) rows.push(rowFor({ ...i, mine: !!i.mine, done: false, children: [] }, 0));
+        for (const i of extra) rows.push(rowFor({ ...i, mine: !!i.mine, done: false, children: [] }));
       }
     }
     tree.replaceChildren(...rows);
@@ -384,7 +381,7 @@
   tree.addEventListener('click', (e) => {
     const t = e.target;
     const at = (sel) => (t.closest ? t.closest(sel) : null);
-    // going down a twisty or a search row's path leaves the search, to show where it went
+    // going down a row's › or a search row's path leaves the search, to show where it went
     const leaveSearch = () => { if (searchBox.value) { searchBox.value = ''; jiraSearch.input(); } };
     if (t.dataset && t.dataset.toggle) { leaveSearch(); goTo(t.dataset.toggle.split(',')); return; }
     const path = at('.row .path');

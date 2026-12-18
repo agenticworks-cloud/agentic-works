@@ -6,8 +6,9 @@
 // Bedrock's form, and anything about AWS, shows only once Bedrock is picked (state.bedrockOpen). The host does each
 // way's work (the gateway form, the login, the checks, the saves) and answers; the page never holds a saved key, only
 // whether there is one. The terminal box asks for terminal claude's settings too.
-// Messages, page to host: ready; gateway; subscription; apiKey {key}; bedrockPick; bedrock {profile, region, force};
-// terminal {on}; replace {keys}; keep; newTab. Host to page: state {state}; verdict {way, text, ok, canForce};
+// Messages, page to host: ready; gateway; subscription {privateWindow?}; apiKey {key}; bedrockPick; bedrock {profile,
+// region, force}; terminal {on}; replace {keys}; keep; newTab. Host to page: state {state}; verdict {way, text, ok,
+// canForce, privateRetry?}: a refused Log In's offers Log In in a Private Window (note 205, "Where a sign-in opens");
 // conflicts {way, list: [{key, from, to}]} (masked); saved {way, terminalNote}. No VS Code dependency. (Sean, 2026-11-24)
 // Add a Profile (note 205) is the same panel in add mode (state.add): a name first, then Claude's ways, then Codex's,
 // each with its form (a gateway's with today's optional model names); the host checks and saves. The page checks the
@@ -20,7 +21,8 @@
 // left empty); every post carries `edit`, the profile's id. A Bedrock profile's form comes open, with its own AWS
 // profile and region (state.bedrock).
 // Page to host: addProfile {name, vendor, way, edit?, icon?, key?, baseUrl?, models?, force?, profile?, region?, useLogin?, account?};
-// bedrockPick. Host to page: state; verdict {way, ...}, `way` a section's (codexBedrock for Codex's Bedrock) or 'name';
+// bedrockPick; privateSignIn {id}, Sign In in a Private Window under a refused sign-in whose verdict named the profile
+// (privateRetry). Host to page: state; verdict {way, ...}, `way` a section's (codexBedrock for Codex's Bedrock) or 'name';
 // added {way, text}, which clears the form (Change…: its keys, and the icon picked). Change… also gets state.add.icons
 // ({id, name, light, dark, own}) and .icon, and a line form (edit.section 'line', edit.line) in place of a form.
 
@@ -85,7 +87,7 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
   <section class="way" data-way="subscription">
     <h2><span class="name">Claude subscription</span><span class="inuse" hidden>in use</span></h2>
     <p class="muted">Your Claude plan, with Claude Code's own sign-in in a terminal.</p>
-    <div class="row"><button type="button" id="subscriptionBtn">Log In</button></div>
+    <div class="row"><button type="button" id="subscriptionBtn">Log In</button><button type="button" class="secondary" id="subscriptionPrivate" hidden>Log In in a Private Window</button></div>
     <div class="verdict" id="verdict-subscription"></div>
   </section>
 
@@ -151,7 +153,7 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
       <label for="addAccount">Account email</label>
       <input id="addAccount" type="email" maxlength="320" placeholder="you@example.com" spellcheck="false" autocomplete="off">
       </div>
-      <div class="row"><button type="button" id="addUseLogin" hidden>Use This Login</button><button type="button" id="addSignIn">Sign In…</button></div>
+      <div class="row"><button type="button" id="addUseLogin" hidden>Use This Login</button><button type="button" id="addSignIn">Sign In…</button><button type="button" class="secondary" id="addPrivateSignIn" hidden>Sign In in a Private Window</button></div>
       <div class="verdict" id="verdict-add-signIn"></div>
     </section>
     <section class="way" data-way="gateway">
@@ -238,9 +240,11 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
   const KEY_SET = { gateway: 'addGatewayKeySet', apiKey: 'addApiKeySet', openaiKey: 'addOpenaiKeySet' };
   const ADD_ABOUT = 'A profile is one way to run Claude or Codex, under a name of yours. A tab is put on a profile in its footer.';
   let adding = false, editing = null, filledFor = '', picked = '', shownIcon = '', taken = [], addAws = [], addRegion = 'us-east-1';
+  // the profile whose refused sign-in Sign In in a Private Window would sign in again, as the host named it (note 205)
+  let privateFor = '';
   const post = (m) => vscode.postMessage(m);
-  function clearVerdicts() { for (const w of WAYS) { $('verdict-' + w).textContent = ''; $('verdict-' + w).className = 'verdict'; } $('bedrockForce').hidden = true; }
-  function clearAddVerdicts() { for (const w of ADD_WAYS) { $('verdict-add-' + w).textContent = ''; $('verdict-add-' + w).className = 'verdict'; } for (const id of Object.values(FORCE)) $(id).hidden = true; }
+  function clearVerdicts() { for (const w of WAYS) { $('verdict-' + w).textContent = ''; $('verdict-' + w).className = 'verdict'; } $('bedrockForce').hidden = true; $('subscriptionPrivate').hidden = true; }
+  function clearAddVerdicts() { for (const w of ADD_WAYS) { $('verdict-add-' + w).textContent = ''; $('verdict-add-' + w).className = 'verdict'; } for (const id of Object.values(FORCE)) $(id).hidden = true; $('addPrivateSignIn').hidden = true; }
   function show(st) {
     adding = !!(st.add && typeof st.add === 'object');
     editing = adding && st.add.edit && typeof st.add.edit === 'object' ? st.add.edit : null;
@@ -274,6 +278,9 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
     // ChatGPT's sign-in, while no profile has it: ~/.codex's login, or Log In
     $('addChatgptBtn').textContent = a.codexLogin ? 'Use This Login' : 'Log In…';
     $('addChatgptAbout').textContent = a.codexLogin ? 'Codex is logged in to ChatGPT on this machine (~/.codex): the profile uses that login.' : 'Your ChatGPT plan: Log In opens ChatGPT\\'s sign-in page in your browser.';
+    // Sign In in a Private Window, while the host still offers it: a panel turned to another form drops it (note 205)
+    privateFor = a.privateRetry ? String(a.privateRetry) : '';
+    $('addPrivateSignIn').hidden = !privateFor;
     $('addBedrockForm').hidden = !st.bedrockOpen;
     $('addBedrockPickRow').hidden = !!st.bedrockOpen;
     addAws = Array.isArray(st.profiles) ? st.profiles : [];
@@ -380,6 +387,7 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
   // add mode's buttons: each posts the name with its way's fields, trimmed; a key is never kept on the page
   $('addSignIn').addEventListener('click', () => add('claude', 'signIn', { account: $('addAccount').value.trim() }));
   $('addUseLogin').addEventListener('click', () => add('claude', 'signIn', { useLogin: true }));
+  $('addPrivateSignIn').addEventListener('click', () => { clearAddVerdicts(); post({ type: 'privateSignIn', id: privateFor }); });
   const addModels = () => { const o = {}; for (const k of MODELS) o[k] = $('add-' + k).value.trim(); return o; };
   const gatewayAdd = (force) => add('claude', 'gateway', { baseUrl: $('addBaseUrl').value.trim(), key: $('addGatewayKey').value.trim(), models: addModels(), force: !!force });
   $('addGatewayBtn').addEventListener('click', () => gatewayAdd(false));
@@ -401,6 +409,7 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
   $('terminal').addEventListener('change', () => post({ type: 'terminal', on: $('terminal').checked }));
   $('gatewayBtn').addEventListener('click', () => { clearVerdicts(); post({ type: 'gateway' }); });
   $('subscriptionBtn').addEventListener('click', () => { clearVerdicts(); post({ type: 'subscription' }); });
+  $('subscriptionPrivate').addEventListener('click', () => { clearVerdicts(); post({ type: 'subscription', privateWindow: true }); });
   $('bedrockPick').addEventListener('click', () => { clearVerdicts(); post({ type: 'bedrockPick' }); });
   $('apiKeyBtn').addEventListener('click', () => { clearVerdicts(); $('saved').hidden = true; post({ type: 'apiKey', key: $('apiKey').value.trim() }); });
   const bedrock = (force) => { clearVerdicts(); $('saved').hidden = true; post({ type: 'bedrock', profile: $('profile').value, region: $('region').value.trim(), force: !!force }); };
@@ -417,6 +426,8 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
       const v = $('verdict-add-' + m.way);
       if (v) { v.textContent = m.text || ''; v.className = 'verdict' + (m.ok ? ' ok' : ''); }
       if (FORCE[m.way]) $(FORCE[m.way]).hidden = !m.canForce;
+      privateFor = m.privateRetry ? String(m.privateRetry) : '';
+      $('addPrivateSignIn').hidden = !privateFor;
     } else if (m.type === 'added') {
       if (!adding) return;
       clearAddVerdicts();
@@ -429,6 +440,7 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
       const v = $('verdict-' + m.way);
       if (v) { v.textContent = m.text || ''; v.className = 'verdict' + (m.ok ? ' ok' : ''); }
       $('bedrockForce').hidden = !(m.way === 'bedrock' && m.canForce);
+      $('subscriptionPrivate').hidden = !m.privateRetry;
       $('saved').hidden = true;
     } else if (m.type === 'conflicts') {
       const list = Array.isArray(m.list) ? m.list : [];

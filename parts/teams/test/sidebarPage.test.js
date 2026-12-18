@@ -4,6 +4,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
+const BELL = fs.readFileSync(path.join(__dirname, '..', 'media', 'bell.js'), 'utf8');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'sidebar.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'sidebar.css'), 'utf8');
 
@@ -16,7 +17,7 @@ function page(opts = {}) {
   const clock = { now: opts.now }, timers = [];
   if (opts.now != null) w.Date.now = () => clock.now;
   w.setInterval = (fn, ms) => timers.push({ fn, ms });
-  w.eval(SCRIPT);
+  w.eval(BELL); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const key = (k, target) => (target || w.document).dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
   const at = (ms) => { clock.now = ms; };
@@ -937,4 +938,41 @@ test('the fold is kept across reloads', () => {
   assert.deepStrictEqual([q.d.querySelector('.list.today').hidden, q.d.querySelector('.today-head').getAttribute('aria-expanded')], [true, 'false']);
   fold(q);
   assert.strictEqual(q.saved().todayClosed, false);
+});
+
+test('a row draws a bell for on and a crossed bell for off, none when bell is null', () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar({ meetings: [
+    meeting({ id: 'a', title: 'A', joinable: true, bell: 'on' }),
+    meeting({ id: 'b', title: 'B', joinable: true, bell: 'off' }),
+    meeting({ id: 'c', title: 'C', bell: 'seriesOff' }),
+    meeting({ id: 'd', title: 'D', joinable: true, bell: null }),
+    meeting({ id: 'e', title: 'E', joinable: true }),
+  ] })));
+  const rows = todayRows(p);
+  const bell = (r) => r.querySelector('button.bell');
+  assert.deepStrictEqual([bell(rows[0]).classList.contains('codicon-bell'), bell(rows[0]).getAttribute('aria-label')], [true, 'Remind me']);
+  assert.deepStrictEqual([bell(rows[1]).classList.contains('codicon-bell-slash'), bell(rows[1]).getAttribute('aria-label')], [true, 'No reminders']);
+  assert.deepStrictEqual([bell(rows[2]).classList.contains('codicon-bell-slash'), bell(rows[2]).getAttribute('aria-label')], [true, 'No reminders']);
+  assert.deepStrictEqual([bell(rows[3]), bell(rows[4])], [null, null]);
+  assert.strictEqual(bell(rows[0]).nextElementSibling, rows[0].querySelector('button.join'), 'the bell is right before Join');
+  assert.ok(bell(rows[2]) && !rows[2].querySelector('button.join'), 'no Join: the bell still shows');
+});
+
+test('clicking the bell posts {type:bell, id} and not openMeeting', () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar({ meetings: [meeting({ id: 'a', title: 'A', joinable: true, bell: 'on' })] })));
+  p.posted.length = 0;
+  click(p, todayRows(p)[0].querySelector('button.bell'));
+  assert.deepStrictEqual(p.posted.filter((m) => /Meeting|bell/.test(m.type)), [{ type: 'bell', id: 'a' }]);
+});
+
+test('an ended or all-day meeting draws no bell even when told on', () => {
+  const p = page({ now: T(8, 0) });
+  p.send(signedInWith(calendar({ meetings: [
+    meeting({ id: 'gone', title: 'Gone', start: T(6, 0), end: T(7, 0), bell: 'on' }),
+    meeting({ id: 'all', title: 'All', start: T(0, 0), end: T(24, 0), allDay: true, day: '2026-12-17', bell: 'on' }),
+    meeting({ id: 'next', title: 'Next', start: T(9, 0), end: T(9, 30), bell: 'on' }),
+  ] })));
+  assert.deepStrictEqual(todayRows(p).map((r) => !!r.querySelector('button.bell')), [false, false, true]);
 });

@@ -11,7 +11,8 @@ The Teams part's own design is [its note 101](../../parts/teams/docs/notes/101-d
 [here](../../parts/teams/README.md#the-calendar); Email's mail permission, which the calendar's follows, is in
 [note 117](117-email.md), *Signing in*. The calls made while planning the build are in
 [Settled while planning](#settled-while-planning-2026-12-17), and those made while building it in
-[Settled while building](#settled-while-building-2026-12-17).
+[Settled while building](#settled-while-building-2026-12-17). Meeting reminders, designed and built on 2026-12-18 (and the
+READMEs of [Teams](../../parts/teams/README.md#reminders) and [Agentic Works Audio](../../parts/agents/audio/README.md)), are in [Reminders](#reminders-designed-2026-12-18).
 
 **Built.** The plan was `docs/superpowers/plans/2026-12-17-teams-calendar.md`; the last commit that has it is
 `30941c71` (`git show 30941c71:docs/superpowers/plans/2026-12-17-teams-calendar.md`). There is no PR: works2 was merged
@@ -45,7 +46,7 @@ meetings are Teams meetings, so joining one and its chat are already Teams thing
 - **Non-goals (v1):**
   - Creating, moving, deleting, accepting or declining meetings: it only reads *(my call)*.
   - Other calendars: shared ones, other people's, extra calendars of his own. Only his main calendar.
-  - Reminders or notices before a meeting starts.
+  - Reminders or notices before a meeting starts. *Taken up on 2026-12-18:* [Reminders](#reminders-designed-2026-12-18).
   - A pointer file for agents (like `~/.cache/agentic-works/current.teams`): agents already read the calendar
     through the ms365 MCP server.
 - **Anti-goals:** slowing or breaking the chats, or Teams' sign-in, which Email and the other parts share; changing
@@ -270,11 +271,218 @@ Sean, with a screenshot of the week in a narrow tab, where each block read `10:0
   of its rules untested, and its test was added on main the same day: a meeting under 20 minutes shows its title
   only too.
 
+## Reminders (designed 2026-12-18)
+
+A design, 2026-12-18, from a conversation with Sean on works6b; he approved it the same day, my calls included
+("approve"). Built the same day. Marked as above: *(Sean)* for what
+he said or agreed, *(my call)* for what I decided.
+
+Built on branch works6b; the plan's last commit is `e09ff5ef`
+(`git show e09ff5ef:docs/superpowers/plans/2026-12-18-meeting-reminders.md`). Merged locally into main in `2ed81d86`
+and included in 1.1.48.
+
+### Why
+
+Sean, with the Today section on screen: "do we have an alert for due meetings? like 5m before and right now? and do
+we have a way to dismiss or snooze?" There was none (a v1 non-goal), and a meeting only shows as due in the Today
+list, which is out of sight whenever another sidebar is open: "shouldn't be something on the activity bar? as you
+may are looking at a different sidebar?". VS Code's own notifications (the toast in the corner, then the bell's list)
+were his first answer's and are rejected: "it's hardly noticeable".
+
+### Goals, non-goals
+
+- **Goals:** a meeting doesn't slip by while he works in VS Code, on any sidebar; joining from the reminder is one
+  click; any meeting can be silenced, from hours ahead to while it runs.
+- **Non-goals:** choosing the lead time (5 minutes, fixed) *(my call)*; a sound of Agentic Works' own (the
+  desktop's notification sound is enough) *(my call)*; reminders while VS Code isn't running: Agentic Works reads
+  the calendar, so with VS Code closed nobody is watching *(my call, Sean didn't object)*; changing Outlook's or
+  Teams' own reminders.
+- **Anti-goals:** a reminder per VS Code window (three windows, three dialogs); a reminder for a meeting he declined,
+  silenced or already joined from here; a dialog that interrupts him for anything but a meeting starting now.
+
+### What Sean sees
+
+- **5 minutes before** a meeting starts:
+  - a **desktop notification** from the operating system, the one Teams and Slack show, seen whichever app is in
+    front: "OKR weekly review in 5 min · Room 4B", with **Join · Snooze 5m · Dismiss** where the desktop allows
+    buttons *(Sean: "centre dialog sounds good" to the whole of the proposal, this included)*;
+  - a **badge on the Teams icon** in the activity bar, counted with Needs you's (VS Code adds up a container's badges;
+    a badge is only a number with a tooltip, VS Code's limit), its tooltip naming the meeting and when. It stays up
+    until he joins or dismisses, or the meeting ends *(Sean: "shouldn't be something on the activity bar?")*.
+- **At the start time:**
+  - the desktop notification again: "OKR weekly review starts now · Room 4B";
+  - and, when a VS Code window is in front, a **dialog in the middle of that window** (VS Code's modal), which greys
+    out the rest until it's answered: **Join · Snooze 5m · Dismiss** *(Sean: "centre dialog sounds good")*. Closing it
+    with Escape counts as Snooze 5m *(my call: a dialog pushed away by habit shouldn't lose the meeting)*.
+- **Join** opens the meeting's join link outside VS Code, as Today's Join does; it ends the reminders for that
+  meeting and takes its badge off. A Join from the Today list or the Calendar tab's card does the same *(my call)*.
+  A meeting he joins from Teams itself isn't known here; his Dismiss or the meeting's end clears it.
+- **Snooze 5m** brings the reminder back 5 minutes later, as the start-time reminder (notification, and the dialog
+  if VS Code is in front); from the 5-minute one it means "remind me when it starts", which is 5 minutes later
+  anyway. Snoozes can repeat until the meeting ends *(my call)*.
+- **A dialog left open** *(my call, after the builder check)*: VS Code can't close a modal from code, so a dialog
+  stays up after its meeting was joined or dismissed elsewhere, or ended; its answer then does nothing but close it.
+  While a dialog is open, a snooze coming due doesn't open a second one.
+- **Dismiss** ends the reminders for that meeting, badge included *(Sean)*.
+- **Silencing ahead of time** *(Sean: "and we can dismiss hours before a meeting?")*: a **bell** on each meeting,
+  on its Today row (beside Join) and in the Calendar tab's card. Clicked, it becomes a crossed bell, "No reminders";
+  clicked again, reminders are back. On a recurring meeting it asks **This one** or **The whole series** *(Sean: "can
+  we support both?")*: the series silences every occurrence, past this one and future ones, until the bell of any of
+  them turns the series back on. A silenced occurrence of a silenced series stays silenced when the series is turned
+  back on *(my call)*. While the series is silenced, an occurrence's bell offers only **Turn the series back on**:
+  no single occurrence can be turned back on inside a silenced series *(my call, after the builder check)*.
+- **Which meetings remind:** the ones Today shows, so not cancelled or declined ones; not all-day events; not ones
+  he silenced *(my call)*. Tentative and unanswered ones remind like accepted ones *(my call)*.
+- **A late start** *(my call)*: VS Code opened, the machine woken, or calendar access granted inside the 5 minutes
+  before a meeting gives the 5-minute reminder at once; after the start and before the meeting ends, the start-time
+  reminder once (a meeting already half over still gets it: he may be late for it). Two meetings due together give
+  one reminder each.
+- **A setting**, `teams.calendar.remind` (default on) *(my call)*: off, no notification, dialog, badge or bell.
+  With `teams.calendar.show` off there are no reminders either: nothing is read.
+
+### How it works
+
+- **What it reads:** the same Today read as the sidebar (Graph's `calendarView`, every 5 minutes, on Refresh, window
+  forward, midnight), plus `type` and `seriesMasterId` in its `$select`, so an occurrence knows its series; the
+  Calendar tab's read gets the same two, for its card's bell. After 11:50 PM the reminders also read the first 10
+  minutes of tomorrow, so a meeting at 12:00 AM gets its 5-minute reminder *(my call)*. A meeting moved or cancelled
+  is caught at the next read; a reminder due before then follows the last read, and a failed read keeps the last
+  one's reminders *(my call)*.
+- **Timing** *(my call, after the builder check)*: a check each minute compares the clock with the meetings held,
+  so a machine waking from sleep catches up at once (the late-start rule) instead of trusting a timer set before it
+  slept. It reads nothing; it only compares.
+- **One reminder across windows, by claims, not an owner** *(my calls, after the builder check; changed while
+  planning: no owner window or lease)*: every signed-in window's Teams works out the same due reminders each minute
+  and hands each to its own window's side. A reminder's desktop notification is sent by whichever window claims it
+  first (a file made once, as Needs you's TL;DR claims are); its dialog by the first window found in front while it
+  is due and unanswered, which claims it the same way. VS Code shows a modal only in the window that asks for it, so
+  no window shows another's dialog. With no window in front at the start, the dialog comes when he next brings a
+  VS Code window forward during the meeting *(my call, while planning)*. A Join, Snooze or Dismiss in any window is
+  written where every window reads it, so their bells and badges follow. One Teams account per machine: the windows
+  share Teams' sign-in.
+- **What's kept, on this machine** *(my call)*: the meetings and series silenced, and the joined, dismissed and
+  snoozed state of today's reminders, in Agentic Works' own storage shared by its windows. Not synced: silencing on
+  his laptop doesn't silence on a pod. Entries for meetings that have ended are dropped; series entries stay until
+  turned back on.
+- **The desktop notification** is the operating system's own (libnotify on Linux, the macOS notification centre),
+  sent by Agentic Works, not by VS Code, which has no API for it. On Linux (GNOME) its buttons work; where the
+  desktop gives no buttons (macOS without a helper app), the notification says the meeting and when, and the dialog
+  comes when he next brings VS Code forward. A click on the notification itself does nothing of ours: an extension
+  can't bring its window forward *(my call, while planning)*. If no notifier is available, the
+  badge and the dialog still work, and the Teams output log says so once; a notifier that dies or never answers
+  loses only its buttons, never the reminder's other parts *(my call)*.
+- **Remote windows (a pod over SSH, a dev container): full reminders** *(Sean picked "3" of: none there, laptop
+  windows only, full there too)*. Agentic Works runs where the window's workspace is, so in a remote window it runs
+  on the pod, which has no screen. A **companion that runs on the laptop's side** does what needs the laptop: it
+  sends the desktop notification and brings back its button presses, shows the dialog, and keeps the claims and the
+  answers in the laptop's own storage. The companion is **Agentic Works Audio**, which already is one (VS Code's `ui`
+  extension kind, in Agentic Works' extension pack, installed by the installer, released on its own tag): it gets
+  the reminder commands, its description says so, and its version goes to 1.1.0 *(my call, while planning: a new
+  companion would need its own Marketplace listing, installer step and release flow for two commands)*. So the
+  claims above happen on the laptop, across its local and remote windows alike: a laptop window and a pod window due
+  the same meeting remind once *(my call)*. The meetings, the silenced list and the timing stay with Teams, wherever it runs; it hands each
+  due reminder to the companion. Without the companion (not installed, or VS Code in a browser through code-server,
+  where nothing runs on a laptop), a window gets the badge and the dialog only, and its Teams log says so once
+  *(my call)*. Two machines whose Teams each remind (a pod and the laptop, both with windows open) are kept to one
+  reminder by the companion, as both show on the same laptop; the silenced lists stay per machine, as above.
+- **Signed out of Teams, or another account:** reminders stop and pending ones are dropped; the silenced list stays
+  with the account it was made for *(my call)*.
+
+### Diagrams
+
+**4. A meeting's reminders: 5 minutes before, at the start, snooze, dismiss**
+
+```
+ Teams host (each window,        Companion (laptop side,          Desktop notifier      Teams' shared state
+ laptop or pod)                  Agentic Works Audio)                                   (Teams' machine)
+   |                                   |                                |                     |
+   | [each minute: today's meetings held, the clock compared; late start or wake: catch up]  |
+   | [cancelled, declined, all-day, silenced, joined, dismissed, snoozed: none]               |
+   |-- badge +1 (Teams icon, this window) while due and unanswered                            |
+   |-- remind {key, "in 5 min" | "starts now", focused?} ->|                |                     |
+   |                                   |-- claim notify:key (laptop files) |                     |
+   |                                   | [first claim]                    |                     |
+   |                                   |-- notification + Join·Snooze·Dismiss ->|               |
+   |                                   | [no notifier: none; logged once] |                     |
+   |                                   | ["starts now", this window in front, claim dialog:key] |
+   |                                   |-- dialog: Join · Snooze 5m · Dismiss (Escape = Snooze) |
+   |<-- answer (dialog, or the notification's buttons) ---|               |                     |
+   | [no companion (code-server, not installed): the dialog from Teams itself, claimed in Teams' shared state]
+   |-- Join: open joinUrl outside VS Code; joined --------------------------------------------->|
+   |-- Snooze 5m: "starts now" again in 5 min, a new key, until the meeting ends -------------->|
+   |-- Dismiss: no more reminders for this meeting -------------------------------------------->|
+   |<-- answers given in other windows or on the other machine (each minute: the companion's record, Teams' shared state)
+   | [answered: badge −1; a dialog still open answers nothing]                               |
+   | [next read: meeting moved or cancelled: its reminders follow]                           |
+   | [the meeting ends, the setting off, or Teams signed out: badge −1, nothing more]        |
+```
+
+**5. Silencing ahead**
+
+```
+ Today row / tab card     Teams host (this window)         Teams' shared state            Other windows' Teams
+   |                            |                                |                              |
+   |-- bell ------------------->|                                |                              |
+   |                            | [recurring: This one / The whole series; a silenced series: Turn the series back on]
+   |                            |-- silence {id} or {seriesMasterId} ->|                        |
+   |                            |                                |-- changed (folder watch) --->|
+   |<-- crossed bell -----------|                                |   crossed bells; no reminder |
+   |-- bell again ------------->|-- turn back on {id} or {seriesMasterId} ->|-- changed ------->|
+   |                            | [joined, dismissed, snoozed: kept here too, so every window agrees]
+```
+
+### Settled while building
+
+- Snooze on the 5-minute reminder brings the start reminder at the start, not 5 minutes after the snooze
+  *(my call, while building)*.
+- Only the window whose own notification or dialog got the Join opens the meeting; other windows only record it. Two
+  windows applying one snooze agree *(my call, while building)*.
+- A start reminder nobody answered is offered again each minute, so the dialog comes when a window is brought
+  forward; with a notification still in the GNOME tray, the companion opens the dialog itself when its window gains
+  focus *(my call, while building)*.
+- One dialog at a time per laptop window set, the companion's included *(my call, while building)*.
+- The bell sits just before Join, in the Today row and in the card *(my call, while building)*.
+- The dialog has no separate Cancel: Escape or closing it is Snooze 5m *(my call, while building)*.
+- A later Join or Dismiss counts even after a Snooze on the other surface while the meeting is live; a dialog answer
+  takes the notification down *(my call, while building)*.
+- The badge stays through a snooze, until joined, dismissed or ended *(my call, while building)*.
+- The companion is found by calling it (which starts Agentic Works Audio), not by listing commands *(my call, while
+  building)*.
+- Pruning happens only after a successful calendar read; the companion's own folder
+  (`~/.config/agentic-works/notify`) drops entries older than 2 days when it starts *(my call, while building)*.
+- No reminders folder is opened for an account until Microsoft confirms it at sign-in *(my call, while building)*.
+
+### Known limits
+
+- A dialog Join can, in a narrow race between two windows, be recorded without opening the meeting; Join in Today
+  still works.
+- If the window that claimed a notification closes before it's answered, no other window shows that notification
+  (the dialog still comes).
+- Old libnotify without action buttons shows no notification; macOS notifications have no buttons.
+- A midnight meeting can miss its 5-minute reminder when no window is focused (unfocused windows read less often).
+- A desktop notification still in the tray isn't taken down when the meeting ends.
+
+### Left to the builder (reminders)
+
+Settled by the build:
+
+- How a window learns it is in front: VS Code's window state; the claims are files in Teams' shared state and, on the
+  laptop, in `~/.config/agentic-works/notify`.
+- The notifier: `notify-send` on Linux with its buttons, the macOS notification centre without; the companion brings
+  the button presses back.
+- The bell's look: a bell, crossed when silenced, just before Join (`media/bell.js`). The dialog's wording: the
+  meeting and when, with **Join · Snooze 5m · Dismiss**.
+- Tests: the notifier and the clock faked, made-up meetings (Acme, example.com), two hosts sharing one state.
+
 ### Where it lives
 
-In the Teams part (`parts/teams`): the calendar reads in `src/` beside the chats', the Today section in the sidebar's
-webview, and the Calendar tab as a webview panel of its own. The Teams part's README and its note 101 get a short
-section pointing here.
+In the Teams part (`parts/teams`, its [README](../../parts/teams/README.md#reminders)): `src/reminders.js` (what is
+due), `src/reminderStore.js` (silenced, joined, dismissed, snoozed, claims), `src/reminderHost.js` (the minute check,
+badge, dialog, hand-off to the companion) and `media/bell.js` (the bell in the Today row and the card); the calendar
+reads in `src/` beside the chats', the Today section in the sidebar's webview, and the Calendar tab as a webview
+panel of its own. In Agentic Works Audio (`parts/agents/audio`, its
+[README](../../parts/agents/audio/README.md)): `src/remind.js` (the reminder commands and the dialog) and
+`src/notifier.js` (the desktop notification and its buttons).
 
 ## Diagrams
 

@@ -1,7 +1,7 @@
 'use strict';
 // chirp: Microsoft Teams in VS Code. Wires sign-in (design 201), Graph, the pollers, the sidebar and the conversation tabs.
 const vscode = require('vscode');
-const fs = require('fs'); const os = require('os'); const path = require('path');
+const fs = require('fs'); const os = require('os'); const path = require('path'); const crypto = require('crypto');
 const { createAuth, createTokenFileAuth, CHIRP_CLIENT_ID, claims, calendarIn, signInApp, adminConsentLink, clientIdProblem, tenantProblem, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
 const { createEditorAuth } = require('./editorAuth');
 const { createDeviceCodeAuth } = require('./deviceCode');
@@ -26,8 +26,11 @@ const { ASK_EVERY_MS, ASK_SOON_MS } = require('./jiraLinks');
 const { createSavedTabs } = require('./savedTabs');
 const { createSignInService } = require('./signInService');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
-const { readMeetings, dayBounds, onDay, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('./calendar');
+const { readMeetings, dayBounds, remindBounds, onDay, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('./calendar');
 const { createCalendarTab, VIEW_TYPE: CALENDAR_VIEW } = require('./calendarTab');
+const { createReminderStore } = require('./reminderStore');
+const { createReminderHost } = require('./reminderHost');
+const { bellOf } = require('./reminders');
 
 const CHAT_LIST_MS = 30000;
 const CHECK_PARALLEL = 4;
@@ -224,6 +227,12 @@ function activate(context, deps = {}) {
   // opened; VS Code adds up the badges of a container's views, so the sidebar's own view carries none.
   const badgeView = vscode.window.createTreeView('chirp.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
   context.subscriptions.push(badgeView);
+  // its badge adds Needs you's share and the meeting reminders' (note 128), their tooltips one under the other
+  let needsBadge = { value: 0, tooltip: '' }, remindBadge = { value: 0, tooltip: '' };
+  const showBadge = () => {
+    badgeView.badge = { value: needsBadge.value + remindBadge.value, tooltip: [needsBadge.tooltip, remindBadge.tooltip].filter(Boolean).join('\n') };
+  };
+  let reminders = null;   // the signed-in account's: { id, dir, store, host } (startReminders, below the Today section)
   const needsStore = createNeedsStore({ dir: path.join(configDir, 'teams', 'needs'), watch: deps.watch });
   // the records written before their texts were hidden are rewritten, once, before any row is drawn from them
   clearOnce(path.join(configDir, 'teams', 'needs'), () => {
@@ -247,7 +256,7 @@ function activate(context, deps = {}) {
       return c ? `${t.name} › ${c.name}` : null;
     },
     onView: (v) => {
-      badgeView.badge = v.badge; sidebar.update({ needs: { rows: v.rows, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } });
+      needsBadge = v.badge; showBadge(); sidebar.update({ needs: { rows: v.rows, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } });
       tldrFiles(v);
     },
   });
@@ -290,7 +299,7 @@ function activate(context, deps = {}) {
   // fetched once per sign-in: a profile from the cache only draws the rows until then, in case the login changed
   let meFetched = false;
   // signed in, Needs you shows the account once it is known: a start offline learns it here, not in authenticated()
-  async function ensureMe() { if (!meFetched) { s.me = await api.me(g); meFetched = true; if (faces) faces.setMe(s.me && s.me.id); if (!s.signedOut && s.me) needs.show(s.me.id); } return s.me; }
+  async function ensureMe() { if (!meFetched) { s.me = await api.me(g); meFetched = true; if (faces) faces.setMe(s.me && s.me.id); if (!s.signedOut && s.me) { needs.show(s.me.id); if (!signingIn) startReminders(); } } return s.me; }   // in a sign-in, signedIn() starts them, after authenticated() has dropped another account's
 
   function chatRows() {
     const meId = s.me ? s.me.id : null;
@@ -425,6 +434,7 @@ function activate(context, deps = {}) {
     s.signedOut = true;
     setSignedIn(false);
     sendCalendar();   // no Today section while signed out
+    stopReminders();   // the pending ones dropped; the account's folder (its silenced list) kept
     for (const p of pollers) p.stop();
     needs.hide();   // a lost sign-in keeps the records, for when it is back; Sign Out empties them (signOut)
     setSignIn({ stage: 'signedOut' });
@@ -502,6 +512,7 @@ function activate(context, deps = {}) {
     signingIn++; try { calendarChanged(); } finally { signingIn--; }   // the tab is read once, below, when signed in
     setSignedIn(true);
     sendCalendar();
+    startReminders();   // the account known: its own state; a sign-in that stays on it keeps the host running
     calendarTab.refresh();   // a tab brought back while signed out reads now
     stopWatching();
     setSignIn(null);
@@ -522,7 +533,8 @@ function activate(context, deps = {}) {
     mentions.reset();
     if (faces) { faces.clear(); faces.setMe(null); }
     s.me = null; meFetched = false; s.chats = []; s.teams = []; s.counts.clear(); s.lastPreview.clear(); s.unwritten.clear(); s.chatPages = 1; s.moreChats = false;
-    Object.assign(cal, { meetings: [], day: null, error: null, forbidden: false }); noChat.clear();
+    stopReminders();   // the next account gets a host and a folder of its own
+    Object.assign(cal, { meetings: [], remind: null, day: null, error: null, forbidden: false }); noChat.clear();
     calendarTab.close();   // it holds this account's meetings: closed, so a reload doesn't bring it back
     mirror.clearAll();
     conversations.closeAll();
@@ -684,7 +696,9 @@ function activate(context, deps = {}) {
   // meetings: as read, with their links, which the clicks need and the page doesn't get. forbidden: a 403 said this
   // sign-in can't read the calendar, whatever its token claims, until Refresh, a sign-in or a change in the token.
   // asking, refused: the sidebar's Allow calendar is running, or failed
-  const cal = { meetings: [], day: null, error: null, forbidden: false, asking: false, refused: false };
+  // remind: the meetings the reminders compare with the clock (the same read, to 10 past midnight after 11:50 PM), null
+  // until a read succeeds, so a loading or failed read never prunes the reminders' state
+  const cal = { meetings: [], remind: null, day: null, error: null, forbidden: false, asking: false, refused: false };
   const noChat = new Set();   // meetings whose chat Graph refused or doesn't have: their click opens Outlook until a reload
   const ownApp = () => methodNow() !== 'tokenFile' && !app.company;
   const signedInNow = () => signedInKey === true && !s.signedOut;
@@ -698,11 +712,11 @@ function activate(context, deps = {}) {
       try { return await readMeetings(g, { from, to }); } catch (e) {
         if (!(e && e.status === 403) || g0 !== gen) throw e;
         // as Today's own 403: reading stops until Refresh, a sign-in or the token changes, and the sidebar says why
-        Object.assign(cal, { forbidden: true, meetings: [], error: null }); calendarPoller.stop(); sendCalendar();
+        Object.assign(cal, { forbidden: true, meetings: [], remind: null, error: null }); calendarPoller.stop(); sendCalendar(); remindTick();
         return null;
       }
     },
-    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinMeeting(id) });
+    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinClicked(id), bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
   /** 'allowed' | 'notAsked' | 'asking' | 'refused' | 'noAccess'. A 403 with Agentic Works' own app means the grant was
    *  taken back: Allow calendar again; with a company app or the token file, that way's no-access line. */
   function calendarAccess() {
@@ -716,24 +730,26 @@ function activate(context, deps = {}) {
     sidebar.update({ calendar: {
       show: signedInNow() && calendarShown(), access,
       noAccess: access === 'noAccess' ? NO_ACCESS[methodNow() === 'tokenFile' ? 'tokenFile' : 'company'] : null,
-      meetings: cal.meetings.map(meetingView), error: cal.error, day: cal.day || localDay(new Date(now())),
+      meetings: meetingViews(cal.meetings), error: cal.error, day: cal.day || localDay(new Date(now())),
     } });
   }
   async function pollCalendar() {
     if (!signedInNow() || calendarNow() !== 'allowed' || cal.forbidden) return;
     const g0 = gen, at = new Date(now());
-    let meetings;
-    try { meetings = onDay(await readMeetings(g, dayBounds(at)), at); } catch (e) {
+    let all;
+    try { all = await readMeetings(g, remindBounds(at)); } catch (e) {
       if (g0 !== gen) return;
-      if (e && e.status === 403) { Object.assign(cal, { forbidden: true, meetings: [], error: null }); calendarPoller.stop(); sendCalendar(); return; }
+      if (e && e.status === 403) { Object.assign(cal, { forbidden: true, meetings: [], remind: null, error: null }); calendarPoller.stop(); sendCalendar(); remindTick(); return; }
       // throttled, offline or the sign-in lost: the poller's backoff, or the sign-out, as for chats
       if (stopsReads(e) && !(e instanceof GraphTimeout)) throw e;
       log(e);
       cal.error = COULDNT_REFRESH; sendCalendar(); return;
     }
     if (g0 !== gen) return;
-    Object.assign(cal, { meetings, day: localDay(at), error: null });
+    // Today shows the day's; the reminders get the whole read (note 128)
+    Object.assign(cal, { meetings: onDay(all, at), remind: all, day: localDay(at), error: null });
     sendCalendar();
+    remindTick();
   }
   const calendarPoller = addPoller(pollCalendar, CALENDAR_MS);
   /** Reading again: after Refresh, a sign-in, a grant, or the setting turned on. */
@@ -747,6 +763,7 @@ function activate(context, deps = {}) {
   function calendarMoved(c) {
     if (c === 'allowed') cal.refused = false;
     if (c === 'off') { calendarPoller.stop(); sendCalendar(); } else resumeCalendar();
+    remindTick();
   }
   /** The sidebar's Allow calendar (and Try again). Access follows calendarNow() after it, not its answer: a company
    *  app or the token file answers 'allowed' and may still have none. */
@@ -768,8 +785,10 @@ function activate(context, deps = {}) {
   armMidnight();
   sendCalendar();   // none until signed in
 
-  // a meeting clicked in Today or in the Calendar tab: each keeps the meetings it last read, whole
-  const meetingOf = (id) => cal.meetings.find((m) => m.id === id) || calendarTab.meetings().find((m) => m.id === id);
+  // a meeting clicked in Today or in the Calendar tab, or a reminder's: each keeps the meetings it last read, whole; the
+  // reminders' read reaches 10 minutes past midnight after 11:50 PM, past Today's
+  const meetingOf = (id) => cal.meetings.find((m) => m.id === id) || calendarTab.meetings().find((m) => m.id === id)
+    || (cal.remind || []).find((m) => m.id === id);
   const openOutside = async (url) => { if (url) await vscode.env.openExternal(vscode.Uri.parse(url)); };
   /** The meeting chat of a join link: the id in it, else a meeting chat with the same link, loaded or in up to 5 pages of his. */
   async function meetingChatId(joinUrl) {
@@ -807,10 +826,103 @@ function activate(context, deps = {}) {
     return openOutside(m.webLink);
   }
   async function joinMeeting(id) { const m = meetingOf(id); if (m) await openOutside(m.joinUrl); }
+  /** Join clicked in Today or the Calendar tab's card: the meeting's reminders end too (note 128). */
+  async function joinClicked(id) {
+    if (reminders) reminders.host.joined(id).catch(log);
+    await joinMeeting(id);
+  }
+
+  // ---- meeting reminders (note 128): a host per account, its state in that account's own folder. On while signed in
+  // with the calendar shown and allowed and teams.calendar.remind on; the companion (Agentic Works Audio) is asked for
+  // by its commands, wherever it runs
+  const REMIND = '_agenticWorks.notify.remind', ANSWERS = '_agenticWorks.notify.answers';
+  // Found by running one of its commands, as the Agents part's voice host does: that activates Agentic Works Audio
+  // (onCommand), which getCommands wouldn't list until something else had. Found stays found until a call says the
+  // command is gone; not found is asked again after COMPANION_RETRY_MS.
+  const COMPANION_RETRY_MS = 5 * 60000;
+  const notFound = (e) => /not found/i.test(String((e && e.message) || e));
+  let companionFound = false, companionAsked = null;
+  const companionCall = async (cmd, ...args) => {
+    try { return await vscode.commands.executeCommand(cmd, ...args); }
+    catch (e) { if (notFound(e)) { companionFound = false; companionAsked = null; } throw e; }
+  };
+  const companion = {
+    has: async () => {
+      if (companionFound) return true;
+      if (companionAsked !== null && now() - companionAsked < COMPANION_RETRY_MS) return false;
+      companionAsked = now();
+      try { await vscode.commands.executeCommand(ANSWERS, []); companionFound = true; }
+      catch (e) { companionFound = !notFound(e); }   // another failure: it is there, it failed
+      return companionFound;
+    },
+    remind: (r) => companionCall(REMIND, r),
+    answers: async (keys) => (await companionCall(ANSWERS, keys)) || {},
+  };
+  const DIALOG = { Join: 'join', 'Snooze 5m': 'snooze', Dismiss: 'dismiss' };
+  /** The start-time dialog without the companion: Snooze 5m is its close affordance, so VS Code adds no Cancel, and
+   *  Escape counts as Snooze 5m. */
+  async function remindDialog(r) {
+    const items = [...(r.joinable ? [{ title: 'Join' }] : []), { title: 'Snooze 5m', isCloseAffordance: true }, { title: 'Dismiss' }];
+    const pick = await vscode.window.showInformationMessage(r.text, { modal: true }, ...items);
+    return DIALOG[pick && pick.title] || 'snooze';
+  }
+  const remindOn = () => signedInNow() && calendarAccess() === 'allowed' && cfg('calendar.remind') !== false;
+  const remindersDir = (id) => path.join(configDir, 'teams', 'reminders', crypto.createHash('sha1').update(String(id)).digest('hex'));
+  /** The signed-in account's host, made when Microsoft has said who it is (meFetched: never on the account cached from
+   *  the last run, which a start offline still holds); one already running for it is kept. */
+  function startReminders() {
+    const id = meFetched && s.me && s.me.id;
+    if (!id || disposed || (reminders && reminders.id === id)) return;
+    stopReminders();
+    const dir = remindersDir(id);
+    const store = createReminderStore({ dir, watch: deps.watch, now });
+    const host = createReminderHost({
+      store, meetings: () => cal.remind, on: remindOn, now, focused: isFocused, companion, modal: remindDialog, log,
+      timers: { setInterval: setIntervalFn, clearInterval: clearIntervalFn },
+      join: (mid) => joinMeeting(mid),
+      onBadge: (value, tooltip) => { remindBadge = { value, tooltip }; showBadge(); },
+    });
+    reminders = { id, dir, store, host, offBells: store.onChange(redrawBells) };   // another window's change redraws this one's bells
+    host.tick();
+  }
+  /** Sign-out, another account, the window closing: the host stops and its badge share goes; the folder stays. */
+  function stopReminders() {
+    if (!reminders) return;
+    const r = reminders; reminders = null;
+    r.host.stop(); r.store.dispose();
+    remindBadge = { value: 0, tooltip: '' }; showBadge();
+  }
+  function remindTick() { if (reminders) reminders.host.tick(); }
+
+  /** The meetings as the pages get them, each with its bell: null with reminders off, no store, or a meeting that has
+   *  ended (or lasts all day), else on, off or seriesOff by the account's silenced lists (read once for the lot). */
+  function meetingViews(list) {
+    const st = reminders && remindOn() ? reminders.store.state() : null, at = now();
+    return list.map((m) => meetingView(m, st && !m.allDay && m.end > at ? bellOf(m, st) : null));
+  }
+  /** The bell clicked in Today or the card: on silences (this one, or the series when asked), off or seriesOff turns back on. */
+  async function bellClicked(id) {
+    if (!reminders || !remindOn()) return;
+    const m = meetingOf(id);
+    if (!m) return;
+    const store = reminders.store, bell = bellOf(m, store.state());
+    if (bell === 'seriesOff') {
+      if ((await vscode.window.showQuickPick(['Turn the series back on'])) !== 'Turn the series back on') return;
+      store.unsilenceSeries(m.seriesId);
+    } else if (bell === 'off') store.unsilence(id);
+    else if (m.seriesId) {
+      const pick = await vscode.window.showQuickPick(['This one', 'The whole series']);
+      if (pick === 'The whole series') store.silenceSeries(m.seriesId); else if (pick === 'This one') store.silence(id); else return;
+    } else store.silence(id);
+    redrawBells();
+    remindTick();
+  }
+  function redrawBells() { sendCalendar(); calendarTab.redraw(); }
+
   /** Week ↗ and Teams: Open Calendar; with teams.calendar.show off there is no tab. */
   function openCalendar() { if (calendarShown()) calendarTab.open(); }
   sidebar.onCalendar(({ type, id }) => {
-    const run = { allowCalendar: sidebarAllowCalendar, openMeeting: () => openMeeting(id), joinMeeting: () => joinMeeting(id), openCalendar }[type];
+    const run = { allowCalendar: sidebarAllowCalendar, openMeeting: () => openMeeting(id), joinMeeting: () => joinClicked(id), bell: () => bellClicked(id), openCalendar }[type];
     Promise.resolve().then(run).catch(log);
   });
   // the sidebar coming into sight reads Today; the poller is stopped while signed out or after a 403, and the read
@@ -1093,7 +1205,8 @@ function activate(context, deps = {}) {
   if (context.services) context.subscriptions.push(context.services.offer('microsoftSignIn', signInService));
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('chirp.sidebar', toldSideBar(context, 'chirp.sidebar', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
-    vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conversations.onFocus(); } }),
+    // a window coming forward also checks the reminders: the start-time dialog shows in the window in front (note 128)
+    vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conversations.onFocus(); remindTick(); } }),
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel, state) => conversations.restore(panel, state) }),
     // the Calendar tab, as it was at the reload; with teams.calendar.show off it isn't brought back
     vscode.window.registerWebviewPanelSerializer(CALENDAR_VIEW, { deserializeWebviewPanel: async (panel, state) => (calendarShown() ? calendarTab.restore(panel, state) : panel.dispose()) }),
@@ -1104,7 +1217,7 @@ function activate(context, deps = {}) {
       // off means the plain-text chats go too, and the list of what needs him; on again, the render writes the list
       if (e.affectsConfiguration('teams.agentFiles')) { if (cfg('agentFiles') === false) mirror.clearAll(); else needs.render(); }
       if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
-      if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); }
+      if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); redrawBells(); remindTick(); }
       // the TL;DR switch (note 129), at once too: on, the tooltips show the TL;DRs kept, and the missing ones are made;
       // off, the list goes, and the render writes the open copies again without their TL;DRs
       if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agenticWorks.agents')) {
@@ -1261,7 +1374,7 @@ function activate(context, deps = {}) {
     sidebar.dispose();
     for (const p of pollers) p.stop(); stopWatching();
     if (midnight !== null) { clearTimeoutFn(midnight); midnight = null; }
-    tldrPass.dispose(); needs.dispose(); needsStore.dispose();
+    tldrPass.dispose(); needs.dispose(); needsStore.dispose(); stopReminders();
     setSignedIn(false);
   }
 
@@ -1287,7 +1400,9 @@ function activate(context, deps = {}) {
   });
   current = { switchOff: () => { switchingOff = true; }, mentionPoller, teamsPoller, teamRows, pollers, refresh, dispose, g, api, get auth() { return auth; }, mentions, sidebar, mirror, conversations, log, state: s, addPoller, chatPoller, isFocused, onPollError, chatRows, needs, needsStore,
     // the calendar permission, for tests
-    calendar: { now: calendarNow, allow: allowCalendar, shown: calendarShown } };
+    calendar: { now: calendarNow, allow: allowCalendar, shown: calendarShown },
+    // the meeting reminders (note 128), for tests: the account's folder (null while none runs) and a tick now
+    reminders: { dir: () => (reminders ? reminders.dir : null), tick: () => (reminders ? reminders.host.tick() : Promise.resolve()) } };
   return current;
 }
 

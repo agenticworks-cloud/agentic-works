@@ -78,6 +78,7 @@ const { isDefaultFolder, prepareFolder, syncAccountFile, accountEmail, folderKin
 const { ACCOUNTS_FILE, readAccounts, landedAccount, judge, setAccount, accountEntry, refusalText, wrongAccount, sameAccount } = require('./profileAccounts');
 const PI = require('./profileIcons');   // the icons a profile can show, and the picks kept beside the list
 const LANDED_WAIT_MS = 30000;   // how long the account a sign-in landed on is waited for, after its login (note 205)
+const PRIVATE_SIGN_IN = 'Sign In in a Private Window';   // a refusal's button: the same sign-in again, its page in a private window (note 205)
 const ProfilePanel = require('./profilePanel');   // the host side of the profile panel's modes: Add a Profile
 const { addSection } = ProfilePanel;
 const ProfileActions = require('./profileActions');   // a profile row's actions: Rename, Remove and the rest
@@ -2794,7 +2795,7 @@ class PerchView {
     this.now = () => Date.now();     // the clock of the connection rows' times; a test puts its own in place
     // the answer of perch.connectionState: when the files and settings were last read, the number last raised and the answer it was raised for
     this.conn = { filesAt: this.now(), seen: {}, number: 0, raisedFor: '', queued: false, freshMs: CONNECTION_FRESH_MS };
-    this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now() });
+    this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now(), trace: (line) => this.trace(line) });
     // the gateway budget (note 204): one reader for the window's tabs on the company's gateway; every page hears it change
     this.budget = new BudgetReader({ run: (mode, o) => this.runBudget(mode, o), store: context.globalState,
       onChange: () => this.raw({ type: 'budget', budget: this.budgetView() }), now: () => this.now(), log: (l) => this.trace(l) });
@@ -3221,17 +3222,19 @@ class PerchView {
    * the login lands, however often Log In is pressed meanwhile. Resolves true once the login lands (for sign-in profile
    * `p`, once its account passes too: checkLanded), false when the wait is over without one or that account doesn't
    * pass; undefined, at once, when there is no wait of this press's (none could open, or a press before this one waits
-   * for it already). `o` as landedSaid takes it: `quiet` (said by the caller), `unlisted` (`p` not made yet).
+   * for it already). `o` as landedSaid takes it: `quiet` (said by the caller), `unlisted` (`p` not made yet); and
+   * `privateWindow`, its page opened in a private window (meter.login).
    */
   async claudeSignIn(email, p, o = {}) {
-    const opened = await this.meter.login({ email });
+    const opened = await this.meter.login({ email, privateWindow: !!o.privateWindow });
     if (opened && p) this.signInStarted(p);
     if (!opened && !this.meter.signingIn()) return undefined;   // no way in was found, or the sign-in waiting is a profile folder's: the user has been told
     if (this.claudeSignInWatched) return undefined;             // a press before this one waits for it already, and will say
     this.claudeSignInWatched = true;
     try {
       let ok = await this.meter.waitForLogin();
-      if (ok && p) ok = (await this.landedSaid(p, o)).ok;   // a sign-in profile's: the account it landed on, checked
+      // a sign-in profile's: the account it landed on, checked; refused, the same sign-in again in a private window, offered
+      if (ok && p) ok = (await this.landedSaid(p, o, () => this.claudeSignIn(email, p, Object.assign({}, o, { privateWindow: true })))).ok;
       if (ok) vscode.window.showInformationMessage('Perch: Claude is logged in. Send your message again.');
       return ok;
     } finally { this.claudeSignInWatched = false; }
@@ -3240,11 +3243,29 @@ class PerchView {
   /**
    * The account a sign-in of `p` landed on, checked (checkLanded), and a verdict that doesn't pass said where the sign-in
    * started, as a warning (a tab, the footer, a row), unless `quiet` (the Add panel says it itself) or the profile was
-   * removed meanwhile. `unlisted`: `p` is not made yet (checkLanded).
+   * removed meanwhile. `unlisted`: `p` is not made yet (checkLanded). A refusal offers `retry`, the same sign-in with its
+   * page in a private window, where one can be opened here (note 205, "Where a sign-in opens"); a login that couldn't be
+   * confirmed doesn't.
    */
-  async landedSaid(p, { quiet = false, unlisted = false } = {}) {
+  async landedSaid(p, { quiet = false, unlisted = false } = {}, retry = null) {
     const v = await this.checkLanded(p, this.loginSince(p), { unlisted });
-    if (!v.ok && v.text && !v.gone && !quiet) vscode.window.showWarningMessage('Perch: ' + v.text);
+    if (!v.ok && v.text && !v.gone && !quiet) {
+      if (retry && v.rule && await this.meter.privateOffered()) {
+        // not waited for: the warning stays until it is answered or dismissed. The sign-in again says its own outcome;
+        // one that fails is said here, as is a profile removed before the press, for which none opens
+        Promise.resolve(vscode.window.showWarningMessage('Perch: ' + v.text, PRIVATE_SIGN_IN))
+          .then((pick) => {
+            if (pick !== PRIVATE_SIGN_IN) return undefined;
+            if (!unlisted && !this.profileOf(p.id)) { vscode.window.showWarningMessage(`Perch: ${p.name} is no longer listed.`); return undefined; }
+            return retry();
+          })
+          .catch((e) => {
+            const why = (e && e.message) || String(e);
+            this.trace(`profiles: ${p.id}: its sign-in again in a private window: ${why}`);
+            vscode.window.showErrorMessage('Perch: ' + why);
+          });
+      } else vscode.window.showWarningMessage('Perch: ' + v.text);
+    }
     return v;
   }
 
@@ -3391,25 +3412,27 @@ class PerchView {
    * meanwhile brings that one back. Never ~/.claude's sign-in for a folder of its own, which would sign the wrong one in.
    * Resolves as claudeSignIn does: true once the login lands and its account passes (checkLanded), false when the wait
    * is over without one or its account is refused or can't be read, else undefined. A verdict that doesn't pass is said
-   * as a warning, unless `quiet` (landedSaid: the Add panel says it).
+   * as a warning, unless `quiet` (landedSaid: the Add panel says it); a refusal's offers Sign In in a Private Window.
+   * `privateWindow`: its page opened in a private window (meter.login).
    */
-  async profileSignIn(id, { quiet = false } = {}) {
+  async profileSignIn(id, { quiet = false, privateWindow = false } = {}) {
     const p = this.profileOf(id);
     if (!p || p.vendor !== 'claude' || p.way !== 'signIn') return undefined;
     const home = require('os').homedir(), folder = p.folder || '~/.claude';
     const email = (this.accountOf(p.id) || {}).email;
-    if (isDefaultFolder(folder, home)) return this.claudeSignIn(email, p, { quiet });
+    if (isDefaultFolder(folder, home)) return this.claudeSignIn(email, p, { quiet, privateWindow });
     const why = this.prepareProfile(p);
     if (why) { vscode.window.showErrorMessage('Perch: ' + why); return undefined; }
     const claudeDir = Gateway.expandHome(folder, home);
-    const opened = await this.meter.login({ claudeDir, email });
+    const opened = await this.meter.login({ claudeDir, email, privateWindow });
     if (opened) this.signInStarted(p);
     if (!opened && !this.meter.signingIn(claudeDir)) return undefined;   // none opened, and the one waiting is another folder's: the user has been told
     if (this.claudeSignInWatched) return undefined;                      // a press before this one waits for it already, and will say
     this.claudeSignInWatched = true;
     try {
       let ok = await this.meter.waitForLogin({ claudeDir });
-      if (ok) ok = (await this.landedSaid(p, { quiet })).ok;   // the account it landed on, checked (note 205)
+      // the account it landed on, checked (note 205); refused, the same sign-in again in a private window, offered
+      if (ok) ok = (await this.landedSaid(p, { quiet }, () => this.profileSignIn(p.id, { quiet, privateWindow: true }))).ok;
       if (ok) vscode.window.showInformationMessage(`Perch: ${p.name} is signed in. Send your message again.`);
       return ok;
     } finally { this.claudeSignInWatched = false; }
@@ -5282,7 +5305,8 @@ class PerchView {
     if (this.connectPanel) {
       const ctx = this.connect;
       if (JSON.stringify(mode) !== JSON.stringify(ctx.add)) {
-        Object.assign(ctx, { add: mode, bedrockOpen: false });
+        // a refused sign-in's Sign In in a Private Window was the form's it was offered in (ProfilePanel.privateSignIn)
+        Object.assign(ctx, { add: mode, bedrockOpen: false, privateRetry: null });
         this.connectPanel.title = title;
         ctx.post({ type: 'state', state: this.connectState(ctx) });
       }
@@ -5309,7 +5333,9 @@ class PerchView {
     this.onGatewaySaved.add(onSaved);
     panel.webview.onDidReceiveMessage((msg) => {
       if (!msg || typeof msg !== 'object') return;
-      this.connectMessage(msg, ctx).catch((e) => post({ type: 'verdict', way: msg.type === 'addProfile' ? addSection(msg) : String(msg.type || ''), text: connectErrorText(e), ok: false, canForce: false }));
+      // said under the way it came from: Add's under its form's section, Sign In in a Private Window's under Sign In…
+      const way = msg.type === 'addProfile' ? addSection(msg) : msg.type === 'privateSignIn' ? 'signIn' : String(msg.type || '');
+      this.connectMessage(msg, ctx).catch((e) => post({ type: 'verdict', way, text: connectErrorText(e), ok: false, canForce: false }));
     });
     panel.onDidDispose(() => { ctx.closed = true; this.onGatewaySaved.delete(onSaved); if (this.connectPanel === panel) { this.connectPanel = null; this.connect = null; } });
     return panel;
@@ -5322,6 +5348,7 @@ class PerchView {
       if (msg.type === 'ready') post({ type: 'state', state: this.connectState(ctx) });
       else if (msg.type === 'bedrockPick') { ctx.bedrockOpen = true; post({ type: 'state', state: this.connectState(ctx) }); }
       else if (msg.type === 'addProfile') await ProfilePanel.addFromPanel(this, msg, ctx, post);
+      else if (msg.type === 'privateSignIn') await ProfilePanel.privateSignIn(this, msg, ctx, post);
       return;
     }
     // what is said once a check or a sign-in has answered: nothing, when the panel has turned to a profile's form since,
@@ -5342,26 +5369,35 @@ class PerchView {
       case 'gateway': if (!ctx.page) this.setUpGateway(vscode.ViewColumn.Beside); return;   // beside: this panel stays in view; a page has its own form
       case 'subscription': {
         // ~/.claude is signed in for the sign-in profile connectSaved sets up: given its account, and the account the
-        // login lands on checked as that profile's (note 205)
-        const w = this.walkthroughSignIn();
+        // login lands on checked as that profile's (note 205). Log In in a Private Window, offered with a refusal where
+        // one can be opened here (`privateRetry`), is this again with its page in a private window (msg.privateWindow)
+        const w = this.walkthroughSignIn(), privateWindow = msg.privateWindow === true;
         // signed in already: connected at once, unless that login's account is another profile's (rule 2, as Use This
-        // Login checks it), which the profile set up would otherwise be connected on. Then a sign-in opens, as when
-        // signed out, for another account to land in its place
+        // Login checks it), or not the account kept for the profile set up (rule 1: a refused login stays in ~/.claude),
+        // which that profile would otherwise be connected on. Then a sign-in opens, as when signed out, for another
+        // account to land in its place. Judged as checkLanded judges a landed login, so a login just refused is refused
+        // here too, and Log In, or Log In in a Private Window, signs in again
         let taken = '';
         if (this.meter.meter.readCredentials()) {
           const held = landedAccount('~/.claude', require('os').homedir());
-          const v = held ? judge({ want: null, landed: held, others: this.otherAccounts(w.p.id) }) : { ok: true };
+          const want = w.listed ? this.accountOf(w.p.id) : null;
+          const v = held ? judge({ want, landed: held, others: this.otherAccounts(w.p.id) }) : { ok: true };
           if (v.ok) { await this.connectSaved('subscription', {}, ctx, post); return; }
-          taken = `~/.claude is signed in as ${held.email}, which ${v.other} already uses. Sign in as ${w.email || 'another account'} in the terminal that opened; this panel notes it when you are done.`;
+          const why = v.other ? `which ${v.other} already uses` : `not ${want.email}`;
+          taken = `~/.claude is signed in as ${held.email}, ${why}. Sign in as ${w.email || 'another account'} in the terminal that opened; this panel notes it when you are done.`;
         }
         verdict('subscription', taken || 'Sign in in the terminal that opened; this panel notes it when you are done.', true);
-        const opened = await this.meter.login({ email: w.email });
+        const opened = await this.meter.login({ email: w.email, privateWindow });
         if (opened && w.listed) this.signInStarted(w.p);
         // none opened: none could be, or the one waiting is a profile folder's, which would never sign ~/.claude in
-        if (!opened && !this.meter.signingIn()) { verdict('subscription', this.meter.signIn ? 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Log In again.' : 'No sign-in could be opened here.'); return; }
+        if (!opened && !this.meter.signingIn()) { verdict('subscription', this.meter.busy() ? 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Log In again.' : 'No sign-in could be opened here.'); return; }
         if (!(await this.meter.waitForLogin())) { verdict('subscription', "The sign-in didn't finish. Press Log In to try again."); return; }
         // refused, or not confirmed: said in the panel, and neither connected nor saved
         const landed = await this.checkLanded(w.p, this.loginSince(w.p), { unlisted: !w.listed });
+        if (!landed.ok && landed.rule && landed.text && await this.meter.privateOffered()) {
+          mine({ type: 'verdict', way: 'subscription', text: landed.text, ok: false, canForce: false, privateRetry: true });
+          return;
+        }
         if (!landed.ok) { verdict('subscription', landed.text || "The sign-in didn't finish. Press Log In to try again."); return; }
         await this.connectSaved('subscription', {}, ctx, mine);   // signed in: so recorded, whatever the panel shows now
         return;

@@ -1,7 +1,7 @@
 'use strict';
 process.env.TZ = 'America/Los_Angeles'; // fixed before any Date use, so local midnights are the same everywhere
 const test = require('node:test'); const assert = require('node:assert');
-const { readMeetings, toMeeting, dayBounds, onDay, stillToCome, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('../src/calendar');
+const { readMeetings, toMeeting, dayBounds, remindBounds, onDay, stillToCome, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('../src/calendar');
 
 let seq = 0;
 /** A Graph calendar event, as calendarView answers it (UTC, no Prefer header). */
@@ -131,7 +131,7 @@ test('readMeetings: asks calendarView for the range with the $select, at most 10
   const from = new Date(Date.UTC(2026, 11, 17, 8)); const to = new Date(Date.UTC(2026, 11, 18, 8));
   const out = await readMeetings(g, { from, to });
   assert.deepStrictEqual(calls, [{
-    path: '/me/calendarView?startDateTime=2026-12-17T08:00:00.000Z&endDateTime=2026-12-18T08:00:00.000Z&$select=subject,start,end,isAllDay,isCancelled,isOnlineMeeting,onlineMeeting,location,organizer,responseStatus,showAs,webLink&$orderby=start/dateTime&$top=100',
+    path: '/me/calendarView?startDateTime=2026-12-17T08:00:00.000Z&endDateTime=2026-12-18T08:00:00.000Z&$select=subject,start,end,isAllDay,isCancelled,isOnlineMeeting,onlineMeeting,location,organizer,responseStatus,showAs,webLink,type,seriesMasterId&$orderby=start/dateTime&$top=100',
     max: 1000,
   }]);
   assert.deepStrictEqual(out.map((m) => m.title), ['Acme sync', 'Bo 1:1']);
@@ -140,4 +140,17 @@ test('readMeetings: asks calendarView for the range with the $select, at most 10
 
 test('CALENDAR_MS: five minutes', () => {
   assert.strictEqual(CALENDAR_MS, 300000);
+});
+
+test('an occurrence carries its series id; a single meeting null', () => {
+  assert.strictEqual(toMeeting(ev({ seriesMasterId: 'S1', type: 'occurrence' })).seriesId, 'S1');
+  assert.strictEqual(toMeeting(ev()).seriesId, null);
+});
+test('the read selects type and seriesMasterId', async () => {
+  let path; await readMeetings({ getAll: async (p) => { path = p; return []; } }, dayBounds(new Date(2026, 11, 18)));
+  assert.match(path, /\$select=[^&]*type/); assert.match(path, /\$select=[^&]*seriesMasterId/);
+});
+test('remindBounds reaches 10 minutes into tomorrow from 11:50 PM', () => {
+  assert.deepStrictEqual(remindBounds(new Date(2026, 11, 18, 23, 49)), dayBounds(new Date(2026, 11, 18, 23, 49)));
+  assert.strictEqual(remindBounds(new Date(2026, 11, 18, 23, 50)).to.getTime(), new Date(2026, 11, 19, 0, 10).getTime());
 });

@@ -78,6 +78,16 @@ chirp shows your Microsoft 365 calendar, read only.
 - The setting `teams.calendar.show` (on by default) turns it off: no
   Today section, no tab, no reads, and calendar access never asked for.
 
+## Reminders
+
+A meeting gets a desktop notification 5 minutes before and at its start, a
+badge on the Teams icon, and a dialog at the start, each with Join, Snooze
+5m and Dismiss; a bell on each meeting silences it ahead of time. The
+setting `teams.calendar.remind` (on by default) turns them off. On a remote
+window the desktop notification comes through Agentic Works Audio on the
+laptop. What it does, and its limits:
+[note 128, Reminders](../../docs/notes/128-teams-calendar.md#reminders-designed-2026-12-18).
+
 The design: [note 128](../../docs/notes/128-teams-calendar.md).
 
 ## Signing in

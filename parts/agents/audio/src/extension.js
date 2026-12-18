@@ -11,6 +11,8 @@ const vscode = require('vscode');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { createNotifier } = require('./notifier');
+const { createDesk } = require('./remind');
 const { Recorder, pickDevice, probeInputs, bluetoothHeadsets, isMonitor } = require('./recorder');
 
 const API = 2;                       // 2: can transcribe here (engine, setup, warm, transcribe, unload)
@@ -229,8 +231,38 @@ async function replaceOld(context) {
 }
 let replacing = null;
 
+/**
+ * The companion's desk: the meeting reminders Agentic Works' Teams part sends (it may run on another machine) are shown
+ * here, on the computer you sit at, once across every window.
+ */
+function registerDesk(context, o) {
+  o = o || {};
+  const notifier = o.notifier || createNotifier();
+  const desk = createDesk({
+    dir: o.dir || path.join(os.homedir(), '.config', 'agentic-works', 'notify'),
+    notifier,
+    focused: () => vscode.window.state.focused,
+    // Snooze 5m is the close affordance: VS Code adds no Cancel of its own, and Escape gives it back
+    modal: async (text, labels) => {
+      const pick = await vscode.window.showInformationMessage(text, { modal: true }, ...labels.map((title) => (title === 'Snooze 5m' ? { title, isCloseAffordance: true } : { title })));
+      return pick && pick.title;
+    },
+    log: (m) => console.warn(`Agentic Works Audio: ${m}`),
+  });
+  desk.prune();   // claims and answers older than two days
+  if (!notifier.available) console.warn('Agentic Works Audio: no desktop notifier on this machine');
+  context.subscriptions.push(
+    vscode.commands.registerCommand('_agenticWorks.notify.remind', (r) => desk.remind(r)),
+    vscode.commands.registerCommand('_agenticWorks.notify.answers', (keys) => desk.answers(keys)),
+    // the window brought forward: a start reminder whose notification is still out gets its dialog here
+    vscode.window.onDidChangeWindowState((w) => { if (w && w.focused) desk.focus(); }),
+  );
+  return desk;
+}
+
 function activate(context) {
   register(context, '_agenticWorks.audio.');
+  registerDesk(context);
   registerOld(context);
   context.subscriptions.push(
     vscode.extensions.onDidChange(() => registerOld(context)),
@@ -241,4 +273,4 @@ function activate(context) {
 }
 function deactivate() { unload(); if (active) { const a = active; active = null; return a.rec.cancel().then(() => restoreProfile(a.restore), () => restoreProfile(a.restore)); } }
 
-module.exports = { activate, deactivate, register, registerOld, replaceOld, REPLACED_KEY, OLD_ID, HANDLERS, _replacing: () => replacing, _reset: (o) => { oldTaken = false; replacing = null; lib = null; libError = null; active = null; engine = null; engineKey = ''; gpu = null; Engine = null; engineError = null; if (o && o.exec) exec = o.exec; if (o && o.engine) Engine = o.engine; } };
+module.exports = { activate, registerDesk, deactivate, register, registerOld, replaceOld, REPLACED_KEY, OLD_ID, HANDLERS, _replacing: () => replacing, _reset: (o) => { oldTaken = false; replacing = null; lib = null; libError = null; active = null; engine = null; engineKey = ''; gpu = null; Engine = null; engineError = null; if (o && o.exec) exec = o.exec; if (o && o.engine) Engine = o.engine; } };

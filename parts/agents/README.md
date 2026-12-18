@@ -582,6 +582,16 @@ log out of claude.ai in the browser, or sign in there as the profile's account, 
 [note 205](docs/notes/205-profiles.md#the-account-a-sign-in-lands-on). One whose account couldn't be read doesn't run
 either, until a sign-in passes. Profiles added before this take the account their login is for, once.
 
+**Where a sign-in opens.** On Linux and macOS, a sign-in for an account opens its page itself: in the browser profile
+signed in to that account (Chrome, Chromium, Edge or Brave, matched by the account each browser profile is signed in
+to), else in a private window, where no account is signed in to claude.ai (Firefox too, on Linux). A notice says
+where it opened and which account to sign in as. Claude Code hands the page over through `BROWSER`, set on the
+sign-in's typed line to a script in a folder of its own under the extension's storage, gone with the sign-in. Elsewhere
+(Windows, a remote window, VS Code on the web, Safari and other browsers) the sign-in opens as before, and the notice
+names the account. A refused sign-in, where a private window can be opened, offers **Sign In in a Private Window**
+(**Log In in a Private Window** in Connect Claude), which runs it again there. See
+[note 205](docs/notes/205-profiles.md#where-a-sign-in-opens).
+
 **The Connections page** shows the profiles where Claude's row was, in the list's order, each with its state
 (`Signed in as <email>`, `Connected with …`) and its controls: **Sign In** for a Claude sign-in, **Log In** and
 **Device Code** for ChatGPT, then **Change…**, and **Rename** and **Remove** on those you added. The profile Connect

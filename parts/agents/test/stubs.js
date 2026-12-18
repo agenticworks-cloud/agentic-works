@@ -54,6 +54,7 @@ const realCodexAgent = origLoad.call(Module, require.resolve('../src/codexAgent.
 const realModels = origLoad.call(Module, require.resolve('../src/models.js'), module, false);   // the loaders are faked; the pure helpers are real
 const realStore = origLoad.call(Module, require.resolve('../src/sessionStore.js'), module, false);   // the records are faked; names and times are real
 const realCodeIndex = origLoad.call(Module, require.resolve('../src/codeIndex.js'), module, false);   // the search is faked; the version check is real
+const realSignInBrowser = origLoad.call(Module, require.resolve('../src/signInBrowser.js'), module, false);   // the machine's browser is faked; the script and its folder are real
 const HOUR = 3600000;
 const LIMITS = () => [{ kind: 'session', percent: 9, resetsAt: new Date(Date.now() + HOUR + 60000).toISOString(), model: null }, { kind: 'weekly_all', percent: 5, resetsAt: new Date(Date.now() + 150 * HOUR).toISOString(), model: null }];
 
@@ -244,7 +245,8 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   };
   // the machine the meter looks at: which backend is configured, what credentials exist, what the usage endpoint says
   const box = Object.assign({ bedrock: false, awsCreds: true, login: true, usage: { limits: LIMITS(), error: null }, cost: null, fetches: 0,
-    codex: { limits: CODEX_LIMITS(4, 1), error: null, plan: 'plus', at: Date.now() - 60000 }, codexReads: 0, securityRuns: [], usageAsked: [] }, meter);
+    codex: { limits: CODEX_LIMITS(4, 1), error: null, plan: 'plus', at: Date.now() - 60000 }, codexReads: 0, securityRuns: [], usageAsked: [],
+    browser: null, browserAsks: [], launches: [], launchFails: false }, meter);
   // the meter of a folder of its own (a sign-in profile's, `claudeDir`), and with box.keychain every meter, ~/.claude's
   // too: the real one, on this machine's HOME and files, with its usage endpoint and `security` faked, so neither the
   // network nor the Keychain is reached. box.keychain ((item, options) => a login's token, or none) makes it macOS: a
@@ -273,7 +275,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     computeCostStats: () => { if (box.cost instanceof Error) throw box.cost; return box.cost; },
     promptCacheMinutes: (backend) => (box.cacheMinutes || ((backend || (box.bedrock ? 'api' : 'subscription')) === 'subscription' ? 60 : 5)),
   };
-  const ui = { traces: [], statusMessages: [], pendingInputs: [], quickPicks: [], bars: [], warnings: [], infos: [], errors: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [], windowState: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [], providers: {} };
+  const ui = { traces: [], statusMessages: [], pendingInputs: [], quickPicks: [], bars: [], warnings: [], infos: [], errors: [], buttons: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [], windowState: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [], providers: {} };
   for (const [k, v] of Object.entries(folderConfig || {})) ui.folderConfig[k] = Object.assign({}, v);   // a folder's own settings, from before activation
   // a list with a search box: the test chooses a row, or presses the button on one
   const makeList = () => {
@@ -314,7 +316,8 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     return panel;
   };
   const focus = (p) => { for (const x of ui.panels) x.active = false; p.active = true; };
-  const say = (list) => (msg, ...rest) => { list.push(msg); if (rest[0] && typeof rest[0] === 'object' && rest[0].detail) ui.details.push(rest[0].detail); const a = ui.answers.shift(); return Promise.resolve(a); };
+  // a message, its detail, and the buttons it offers (ui.buttons: [message, labels]); the next of ui.answers is what is picked
+  const say = (list) => (msg, ...rest) => { list.push(msg); if (rest[0] && typeof rest[0] === 'object' && rest[0].detail) ui.details.push(rest[0].detail); const labels = rest.filter((x) => typeof x === 'string'); if (labels.length) ui.buttons.push([msg, labels]); const a = ui.answers.shift(); return Promise.resolve(a); };
   const vscodeStub = {
     workspace: { registerTextDocumentContentProvider: (scheme, provider) => { ui.providers[scheme] = provider; return { dispose() {} }; }, openTextDocument: async (uri) => { if (uri === undefined) { const doc = { uri: { scheme: 'untitled', fsPath: 'Untitled-1' }, isUntitled: true, getText: () => '' }; ui.untitled.push(doc); return doc; } return { uri }; }, workspaceFolders: (workspaceFolders || [process.cwd()]).map((fsPath) => ({ uri: { fsPath } })), getConfiguration: (section, uri) => section === 'workbench.editor' ? { get: (k) => ui.editorSettings[k] } : ({ get: (k) => { const fc = uri && uri.fsPath && ui.folderConfig[uri.fsPath]; if (fc && k in fc) return fc[k]; const all = Object.assign({ 'newTabs': 'sidebar', 'claude.permissionMode': 'default', 'codex.sandboxMode': 'workspace-write', 'codex.approvalPolicy': 'never', 'ideContext': false, 'claude.gatewayEnv': '/nonexistent/perch-test/gateway-env' /* the developer's own gateway file must not reach the tests */ }, cfgBox); return k in all ? all[k] : ''; }, inspect: (k) => ({ globalValue: cfgBox[k], workspaceValue: (ui.workspaceConfig || {})[k], workspaceFolderValue: uri && uri.fsPath ? (ui.folderConfig[uri.fsPath] || {})[k] : undefined }), update: async (k, v, target) => { if (ui.failConfigUpdate) throw new Error(ui.failConfigUpdate); ui.configUpdates.push(uri && uri.fsPath ? [k, v, target, uri.fsPath] : [k, v, target]); if (target === 3 && uri && uri.fsPath) (ui.folderConfig[uri.fsPath] = ui.folderConfig[uri.fsPath] || {})[k] = v; else Object.assign(cfgBox, { [k]: v }); for (const f of ui.listeners.config) f({ affectsConfiguration: (sec) => ('agents.' + k).startsWith(sec) }); } }), onDidChangeConfiguration: (f) => { ui.listeners.config.push(f); return { dispose() {} }; }, onDidChangeWorkspaceFolders: (f) => { ui.listeners.folders.push(f); return { dispose() {} }; } },
     window: {
@@ -381,6 +384,13 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     if (req === './voice') return { VoiceEngine: FakeEngine, DEFAULT_HOME: '/home/u/.local/share/agentic-works/voice' };
     // the pure helpers are real
     if (req === './codeIndex') return Object.assign({}, realCodeIndex, { CodeIndex: FakeCodeIndex });
+    // where a sign-in's page opens (note 205): the machine's browser as box.browser says, a plan or a function of what
+    // was asked (none by default, so that a sign-in opens as before), each ask kept in box.browserAsks; a browser's
+    // start kept in box.launches, starting unless box.launchFails. No browser is ever started
+    if (req === './signInBrowser') return Object.assign({}, realSignInBrowser, {
+      planOpening: async (o) => { box.browserAsks.push({ email: o.email, privateWindow: !!o.privateWindow }); return (typeof box.browser === 'function' ? box.browser(o) : box.browser) || null; },
+      launch: async (argv) => { box.launches.push(argv); return !box.launchFails; },
+    });
     if (req === './sessionStore') return fakeStore;
     if (req === './codexMeter') return { readCodexUsage: () => { box.codexReads++; if (box.codex instanceof Error) throw box.codex; return box.codex; } };
     // the machine's Codex login: box.codexLoggedIn (true unless said otherwise); a wait for it logs in at once, or when

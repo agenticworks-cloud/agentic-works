@@ -161,6 +161,8 @@ function start(world, o = {}) {
   ui.config['teams.signIn.clientId'] = o.clientId || '';
   ui.config['teams.signIn.tenant'] = o.tenant || '';
   ui.config['teams.needsYou.mentionsOnly'] = o.mentionsOnly;
+  // meeting reminders (note 128) only in the tests that ask: elsewhere a running meeting would open the fallback dialog
+  ui.config['teams.calendar.remind'] = o.remind === true;
   const sec = o.secrets || secrets();
   const configDir = o.configDir || path.join(dir, 'config');
   // the shared cache folder (~/.cache/agentic-works): one of the test's own; o.cacheDir, another window's, shared as
@@ -4008,7 +4010,7 @@ test("Today: the sidebar gets today's meetings, cancelled and declined left out"
   assert.deepStrictEqual([c.show, c.access, c.noAccess, c.error, c.day], [true, 'allowed', null, null, '2026-12-17']);
   assert.deepStrictEqual(c.meetings.map((m) => m.id), ['offsite', 'okr', 'lunch', 'sync'], "all-day first, then by start; tomorrow's left out too");
   assert.deepStrictEqual(c.meetings[1], { id: 'okr', title: 'OKR weekly review', start: local(10).getTime(), end: local(10, 30).getTime(), allDay: false, day: null,
-    place: 'Room 4B', online: true, organizer: 'Ann Sample', response: 'accepted', joinable: true }, 'no joinUrl or webLink: the host keeps them for the clicks');
+    place: 'Room 4B', online: true, organizer: 'Ann Sample', response: 'accepted', seriesId: null, joinable: true, bell: null }, 'no joinUrl or webLink: the host keeps them for the clicks');
   assert.strictEqual(c.meetings[2].joinable, false);
   const asked = new URLSearchParams(calReads(h)[0].path.split('?')[1]);
   assert.deepStrictEqual([asked.get('startDateTime'), asked.get('endDateTime')], [local(0).toISOString(), local(0, 0, 18).toISOString()], "today's local day");
@@ -4275,6 +4277,124 @@ test('at midnight Today reads the new day', async () => {
   assert.deepStrictEqual([today(view).day, today(view).meetings.map((m) => m.id)], ['2026-12-18', ['tomorrow']]);
   assert.strictEqual(new URLSearchParams(calReads(h).at(-1).path.split('?')[1]).get('startDateTime'), local(0, 0, 18).toISOString());
   assert.ok(timers.find(midnightAfter(t)), 'armed again for the next midnight');
+});
+
+// ---- Reminders (note 128): the badge's share, Join from Today, the account's state
+const { createReminderStore } = require('../src/reminderStore');
+const COMPANION = ['_agenticWorks.notify.remind', '_agenticWorks.notify.answers'];
+/** Agentic Works Audio's commands, as another extension's: the reminders handed to it, never answered. */
+function fakeCompanion() {
+  const asked = [];
+  ui.commands[COMPANION[0]] = (r) => { asked.push(r); return new Promise(() => {}); };
+  ui.commands[COMPANION[1]] = async () => ({});
+  return asked;
+}
+const dropCompanion = () => { for (const c of COMPANION) delete ui.commands[c]; };
+
+test('the badge adds needs and reminders and joins their tooltips', async () => {
+  ui.focused = true; ui.opened.length = 0;
+  const asked = fakeCompanion();
+  try {
+    start(calWorld(), { now: () => CAL_NOW, configDir: folderWith([BEN_REC]), memento: await cachedMe(), remind: true }); const view = ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(badge(), { value: 2, tooltip: '1 chat needs you: Ben Carter\nOKR weekly review now' });
+    assert.deepStrictEqual(asked.map((r) => [r.key, r.text]), [[`okr@${local(10).getTime()}:now:0`, 'OKR weekly review starts now · Room 4B']]);
+    // the setting off: Needs you's share only
+    ui.setConfig('teams.calendar.remind', false); await settle();
+    assert.deepStrictEqual(badge(), { value: 1, tooltip: '1 chat needs you: Ben Carter' });
+    ui.setConfig('teams.calendar.remind', true); await settle();
+    assert.strictEqual(badge().value, 2);
+    // Join from Today ends its reminders
+    await clickMeeting(view, 'okr', 'joinMeeting');
+    assert.deepStrictEqual([ui.opened, badge()], [[THREAD_JOIN], { value: 1, tooltip: '1 chat needs you: Ben Carter' }]);
+  } finally { dropCompanion(); delete ui.config['teams.calendar.remind']; }
+});
+
+test('sign-out stops reminders and keeps the silenced list for that account', async () => {
+  ui.focused = true;
+  const asked = fakeCompanion();
+  try {
+    const h = start(calWorld(), { now: () => CAL_NOW, remind: true }); ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual([badge().value, asked.length], [1, 1]);
+    const dir = h.api.reminders.dir();
+    assert.ok(dir.startsWith(path.join(h.configDir, 'teams', 'reminders') + path.sep), "the account's own folder");
+    createReminderStore({ dir, watch: () => null }).silence('sync');
+    await ui.commands['chirp.signOut'](); await settle();
+    assert.deepStrictEqual([badge(), h.api.reminders.dir()], [{ value: 0, tooltip: '' }, null]);
+    await h.api.reminders.tick();
+    assert.deepStrictEqual([badge().value, asked.length], [0, 1], 'nothing after the sign-out');
+    assert.deepStrictEqual([...createReminderStore({ dir, watch: () => null }).state().silenced], ['sync'], 'kept for that account');
+  } finally { dropCompanion(); }
+});
+
+test('a start offline, the last account cached: no reminders folder is opened until Microsoft says who it is', async () => {
+  ui.focused = true;
+  fakeCompanion();
+  try {
+    const mem = memento(); await mem.update('chirp.lists', { hidden: 1, me: { id: 'someone-else', displayName: 'Bo Example' }, chats: [], teams: [] });
+    const w = calWorld(); w.fail = () => { throw new TypeError('fetch failed'); };
+    const h = start(w, { now: () => CAL_NOW, memento: mem, remind: true }); ui.resolveSidebar(); await settle();
+    const root = path.join(h.configDir, 'teams', 'reminders');
+    const folders = () => (fs.existsSync(root) ? fs.readdirSync(root) : []);
+    assert.deepStrictEqual([h.api.reminders.dir(), folders()], [null, []], "not the cached account's");
+    delete w.fail; await h.api.refresh(); await settle();
+    const mine = require('crypto').createHash('sha1').update('me').digest('hex');
+    assert.deepStrictEqual([h.api.reminders.dir() && path.basename(h.api.reminders.dir()), folders()], [mine, [mine]]);
+  } finally { dropCompanion(); }
+});
+
+// final review, finding 3
+test('the companion is found by running its command, which activates Agentic Works Audio, not by listing commands', async () => {
+  ui.focused = true; ui.infos.length = 0;
+  const asked = [];
+  // Audio activates onCommand: until one of its commands is run, VS Code lists none of them
+  ui.lazyCommands = { [COMPANION[0]]: (r) => { asked.push(r); return new Promise(() => {}); }, [COMPANION[1]]: async () => ({}) };
+  try {
+    start(calWorld(), { now: () => CAL_NOW, remind: true }); ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(asked.map((r) => r.key), [`okr@${local(10).getTime()}:now:0`], 'handed to the companion');
+    assert.deepStrictEqual(ui.infos, [], 'not the dialog of a window without it');
+  } finally { ui.lazyCommands = null; dropCompanion(); }
+});
+
+// final review, finding 6 (and 3: no companion at all, the command not found)
+test('without the companion: the start dialog offers Join, Snooze 5m as its close affordance (no Cancel), and Dismiss', async () => {
+  ui.focused = true; ui.opened.length = 0; ui.infos.length = 0;
+  let items = null;
+  ui.answerInfo = (m, it) => { if (/starts now/.test(m)) { items = it; return it.find((i) => i && i.title === 'Join'); } return undefined; };
+  try {
+    start(calWorld(), { now: () => CAL_NOW, remind: true }); ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(ui.infos, ['OKR weekly review starts now · Room 4B']);
+    assert.deepStrictEqual(items, [{ modal: true }, { title: 'Join' }, { title: 'Snooze 5m', isCloseAffordance: true }, { title: 'Dismiss' }]);
+    assert.deepStrictEqual(ui.opened, [THREAD_JOIN], 'Join opens the meeting');
+  } finally { ui.answerInfo = null; }
+});
+
+test('without the companion, a meeting with no join link: the start dialog offers only Snooze 5m and Dismiss', async () => {
+  ui.focused = true; ui.opened.length = 0; ui.infos.length = 0;
+  let items = null;
+  ui.answerInfo = (m, it) => { if (/starts now/.test(m)) { items = it; return it.find((i) => i && i.title === 'Dismiss'); } return undefined; };
+  try {
+    const w = calWorld();
+    w.events = [event('okr', local(10), 30, { subject: 'OKR weekly review' })];
+    start(w, { now: () => CAL_NOW, remind: true }); ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(ui.infos, ['OKR weekly review starts now']);
+    assert.deepStrictEqual(items, [{ modal: true }, { title: 'Snooze 5m', isCloseAffordance: true }, { title: 'Dismiss' }]);
+  } finally { ui.answerInfo = null; }
+});
+
+// final review, finding 5
+test("at 11:55 PM a reminder's Join opens a meeting at midnight, which only the reminders' read holds", async () => {
+  ui.focused = true; ui.opened.length = 0;
+  const OPS_JOIN = 'https://example.com/join/ops';
+  const w = calWorld();
+  w.events.push(event('ops', local(0, 0, 18), 30, online(OPS_JOIN, { subject: 'Ops handover' })));
+  const asked = [];
+  ui.commands[COMPANION[0]] = async (r) => { asked.push(r); return { answer: r.kind === 'soon' ? 'join' : null }; };
+  ui.commands[COMPANION[1]] = async () => ({});
+  try {
+    start(w, { now: () => local(23, 55), remind: true }); ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(asked.map((r) => r.text), ['Ops handover in 5 min']);
+    assert.deepStrictEqual(ui.opened, [OPS_JOIN]);
+  } finally { dropCompanion(); }
 });
 
 test('viewMessage carries the sender id and the face src of the sender, replies and quote', () => {
@@ -5330,4 +5450,113 @@ test('Needs you ahead: a round that throws once Teams has stopped says nothing, 
       assert.deepStrictEqual(ui.out.slice(mark), [], `${how}: the output closed with the part`);
     } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
   }
+});
+
+// ---- the bell (note 128): a click in Today or the card silences or restores a meeting's reminders
+const bellOfRow = (view, id) => today(view).meetings.find((m) => m.id === id).bell;
+async function bellWorld() {
+  ui.focused = true; ui.picks.length = 0; ui.answerPick = null;
+  const fake = fakeCompanion();
+  const w = calWorld();
+  w.events.find((e) => e.id === 'sync').seriesMasterId = 'ser1';
+  start(w, { now: () => CAL_NOW, memento: await cachedMe(), remind: true });
+  const view = ui.resolveSidebar(); await settle();
+  return { view, fake };
+}
+
+test('bell on a series asks This one or The whole series and silences what is picked', async () => {
+  const { view } = await bellWorld();
+  try {
+    assert.deepStrictEqual([bellOfRow(view, 'sync'), bellOfRow(view, 'lunch')], ['on', 'on']);
+    ui.answerPick = () => undefined;
+    await clickMeeting(view, 'sync', 'bell');
+    assert.deepStrictEqual([ui.picks, bellOfRow(view, 'sync')], [[['This one', 'The whole series']], 'on'], 'cancelling does nothing');
+    ui.answerPick = () => 'This one';
+    await clickMeeting(view, 'sync', 'bell');
+    assert.strictEqual(bellOfRow(view, 'sync'), 'off');
+    await clickMeeting(view, 'sync', 'bell');   // off: back on, no question
+    assert.deepStrictEqual([bellOfRow(view, 'sync'), ui.picks.length], ['on', 2]);
+    ui.answerPick = () => 'The whole series';
+    await clickMeeting(view, 'sync', 'bell');
+    assert.strictEqual(bellOfRow(view, 'sync'), 'seriesOff');
+    // no series: silenced at once, no question
+    const n = ui.picks.length;
+    await clickMeeting(view, 'lunch', 'bell');
+    assert.deepStrictEqual([bellOfRow(view, 'lunch'), ui.picks.length], ['off', n]);
+  } finally { dropCompanion(); }
+});
+
+test('bell on a silenced series offers only Turn the series back on', async () => {
+  const { view } = await bellWorld();
+  try {
+    ui.answerPick = () => 'The whole series';
+    await clickMeeting(view, 'sync', 'bell');
+    assert.strictEqual(bellOfRow(view, 'sync'), 'seriesOff');
+    ui.picks.length = 0; ui.answerPick = () => undefined;
+    await clickMeeting(view, 'sync', 'bell');
+    assert.deepStrictEqual([ui.picks, bellOfRow(view, 'sync')], [[['Turn the series back on']], 'seriesOff']);
+    ui.answerPick = () => 'Turn the series back on';
+    await clickMeeting(view, 'sync', 'bell');
+    assert.strictEqual(bellOfRow(view, 'sync'), 'on');
+  } finally { dropCompanion(); }
+});
+
+test('bell off turns it back on, and a meeting that has ended or reminders off draw no bell', async () => {
+  const { view } = await bellWorld();
+  try {
+    await clickMeeting(view, 'lunch', 'bell');
+    assert.strictEqual(bellOfRow(view, 'lunch'), 'off');
+    await clickMeeting(view, 'lunch', 'bell');
+    assert.deepStrictEqual([bellOfRow(view, 'lunch'), ui.picks.length], ['on', 0]);
+    ui.setConfig('teams.calendar.remind', false); await settle();
+    assert.strictEqual(bellOfRow(view, 'lunch'), null);
+    ui.setConfig('teams.calendar.remind', true); await settle();
+    assert.strictEqual(bellOfRow(view, 'lunch'), 'on');
+  } finally { dropCompanion(); delete ui.config['teams.calendar.remind']; }
+});
+
+const h0 = () => running.at(-1);
+async function bellTab(view) {
+  await clickMeeting(view, undefined, 'openCalendar');
+  const panel = ui.panels.filter((p) => p.viewType === 'chirp.calendar').at(-1);
+  panel.webview._receive({ type: 'ready' }); panel.webview._receive({ type: 'show', view: 'week', start: '2026-12-14' }); await settle();
+  return panel;
+}
+const tabBell = (panel, id) => panel.webview.posted.filter((m) => m.type === 'meetings').at(-1).meetings.find((m) => m.id === id).bell;
+
+test('an ended meeting and an all-day one get bell null; the Calendar tab gets the same', async () => {
+  ui.focused = true; ui.picks.length = 0;
+  const fake = fakeCompanion();
+  try {
+    const w = calWorld();
+    w.events.push(event('early', local(8), 30, { subject: 'Early one' }));
+    start(w, { now: () => CAL_NOW, memento: await cachedMe(), remind: true });
+    const view = ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual([bellOfRow(view, 'early'), bellOfRow(view, 'offsite'), bellOfRow(view, 'lunch')], [null, null, 'on']);
+    const panel = await bellTab(view);
+    assert.deepStrictEqual([tabBell(panel, 'early'), tabBell(panel, 'offsite'), tabBell(panel, 'lunch')], [null, null, 'on']);
+  } finally { dropCompanion(); }
+});
+
+test("the Calendar tab's bell message reaches the handler, and both pages are redrawn without a read", async () => {
+  const { view } = await bellWorld();
+  try {
+    const panel = await bellTab(view);
+    const reads = calReads(h0()).length;
+    panel.webview._receive({ type: 'bell', id: 'lunch' }); await settle();
+    assert.deepStrictEqual([bellOfRow(view, 'lunch'), tabBell(panel, 'lunch')], ['off', 'off']);
+    assert.strictEqual(calReads(h0()).length, reads, 'redraw reads nothing');
+  } finally { dropCompanion(); }
+});
+
+test("a change made by another window's store redraws Today and the Calendar tab", async () => {
+  const { view } = await bellWorld();
+  try {
+    const panel = await bellTab(view);
+    const other = createReminderStore({ dir: h0().api.reminders.dir() });
+    other.silence('lunch');
+    for (let i = 0; i < 40 && bellOfRow(view, 'lunch') !== 'off'; i++) await settle(50);
+    other.dispose();
+    assert.deepStrictEqual([bellOfRow(view, 'lunch'), tabBell(panel, 'lunch')], ['off', 'off']);
+  } finally { dropCompanion(); }
 });

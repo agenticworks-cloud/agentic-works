@@ -46,22 +46,21 @@ button.signin { margin: 8px; }
 .row.done .col-summary, .row.done .col-key { text-decoration: line-through; opacity: .6; }
 .row.bold { font-weight: 700; color: var(--vscode-foreground); }
 .row .newmark { flex: none; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
-.row.open-key { padding-left: 12px; color: var(--vscode-textLink-foreground); }
+.row.open-key { color: var(--vscode-textLink-foreground); }
 /* a Jira row's ›, at its end, goes down into the ticket (Sean, 2026-12-16); every row has the slot, so the columns
    before it line up, and a ticket without children leaves it empty. The whole slot is the target and lights up. */
 .row .drill { flex: none; box-sizing: border-box; width: 18px; margin-right: -4px; text-align: center; border-radius: 3px; color: var(--vscode-foreground); }
 .row .drill:not(:empty):hover { background: var(--vscode-toolbar-hoverBackground); }
-/* the rows under the path row, indented beneath it, read as its children */
-.row.under { padding-left: 12px; }
 /* the Jira tree's path row, "All › 12 › 14 title", over the children it shows; it stays in view as they scroll */
-/* it starts where the top level's keys start: after a row's twisty box (8px, less 3px) and its gap (6px) */
-/* its own background, the selection tint over the sidebar's colour, sets it apart; a see-through tint stays opaque */
-.crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px 11px; font-size: 11px; background: linear-gradient(var(--vscode-list-inactiveSelectionBackground), var(--vscode-list-inactiveSelectionBackground)), var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
-.crumbs button { flex: none; padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
+/* it is blue, VS Code's buttons' blue over the sidebar's colour: a see-through blue stays opaque, and a theme with no
+   button colour (High Contrast) keeps the sidebar's. Its words, its links too, are in the buttons' own colour, which
+   reads on that blue: a link's blue, a quiet grey or the focus blue would not */
+.crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px; font-size: 11px; color: var(--vscode-button-foreground); background: linear-gradient(var(--vscode-button-background, transparent), var(--vscode-button-background, transparent)), var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
+.crumbs button { flex: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .crumbs button:hover { text-decoration: underline; }
-.crumbs button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
-.crumbs .sep { flex: none; color: var(--vscode-descriptionForeground); white-space: pre; }
-.crumbs .here { flex: 1 1 0; min-width: 0; display: flex; gap: 6px; color: var(--vscode-foreground); text-align: left; }
+.crumbs button:focus-visible { outline: 1px solid currentColor; }
+.crumbs .sep { flex: none; opacity: .7; white-space: pre; }
+.crumbs .here { flex: 1 1 0; min-width: 0; display: flex; gap: 6px; color: inherit; text-align: left; }
 .crumbs .here .key { flex: none; }
 .crumbs .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
 .row .path { flex: none; font-size: 11px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
@@ -72,6 +71,10 @@ button.signin { margin: 8px; }
   .row.pulse { animation: none; background: var(--vscode-list-inactiveSelectionBackground); }
 }
 .empty { padding: 6px 12px; font-size: 12px; font-style: italic; color: var(--vscode-descriptionForeground); }
+/* the ticket list uses the sidebar's width (Sean, 2026-12-18): its rows, its path row, its headings and its notes all
+   start at the sidebar's 8px, and the rows under the path row aren't indented. After .section and .empty, which it
+   narrows */
+.jira-tree > .section, .jira-tree > .empty { padding-left: 8px; }
 .picker { position: relative; }
 .project-list, .space-list { box-sizing: border-box; width: 100%; max-height: 260px; overflow-y: auto; margin-top: 2px; color: var(--vscode-quickInput-foreground, var(--vscode-foreground)); background: var(--vscode-quickInput-background, var(--vscode-dropdown-background)); border: 1px solid var(--vscode-focusBorder); }
 .project-list[hidden], .space-list[hidden] { display: none; }

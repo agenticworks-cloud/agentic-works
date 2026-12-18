@@ -250,6 +250,8 @@
     const line = el('div', 'line');
     line.append(el('span', 'time', m.allDay ? 'All day' : clock(m.start)), el('span', 'name', m.title));
     if (m.place) line.append(el('span', 'place', '· ' + m.place));
+    const bell = window.reminderBell(d, el, m, now);
+    if (bell) line.append(bell);
     if (m.joinable && m.end > now) line.append(el('button', 'join', 'Join'));   // none once it has ended
     row.append(line);
     return row;
@@ -409,6 +411,7 @@
     if (e.target.closest && e.target.closest('.needs-head')) { toggleNeeds(); return; }
     const row = e.target.closest && e.target.closest('.row');
     if (!row) return;
+    if (e.target.closest('button.bell')) { vscode.postMessage({ type: 'bell', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs }); return; }
     selectedKey = keyOf(row); mark(); activate(row);

@@ -6,7 +6,7 @@
 /** How often the calendar is read while Teams polls or the tab is visible. */
 const CALENDAR_MS = 300000;
 
-const SELECT = 'subject,start,end,isAllDay,isCancelled,isOnlineMeeting,onlineMeeting,location,organizer,responseStatus,showAs,webLink';
+const SELECT = 'subject,start,end,isAllDay,isCancelled,isOnlineMeeting,onlineMeeting,location,organizer,responseStatus,showAs,webLink,type,seriesMasterId';
 
 const RESPONSES = { accepted: 'accepted', tentativelyAccepted: 'tentative', organizer: 'organizer' };
 
@@ -19,7 +19,7 @@ function localMidnight(dateTime) {
 /**
  * A Graph event as a Meeting, or null for a cancelled or declined one.
  * @returns {{ id, title, start: number, end: number, allDay: boolean, day: string|null, place: string, online: boolean,
- *   joinUrl: string|null, webLink: string|null, organizer: string, response: 'accepted'|'tentative'|'none'|'organizer' }|null}
+ *   joinUrl: string|null, webLink: string|null, organizer: string, response: 'accepted'|'tentative'|'none'|'organizer', seriesId: string|null }|null}
  */
 function toMeeting(event) {
   const response = (event.responseStatus && event.responseStatus.response) || 'none';
@@ -40,6 +40,7 @@ function toMeeting(event) {
     webLink: event.webLink || null,
     organizer: who.name || who.address || '',
     response: RESPONSES[response] || 'none',
+    seriesId: event.seriesMasterId || null,
   };
 }
 
@@ -53,6 +54,13 @@ async function readMeetings(g, { from, to }) {
 /** Local midnight of `now`'s day to the next local midnight. */
 function dayBounds(now) {
   return { from: new Date(now.getFullYear(), now.getMonth(), now.getDate()), to: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) };
+}
+
+/** dayBounds, its end moved to 10 minutes past next midnight from 11:50 PM, so a just-after-midnight meeting is read in time. */
+function remindBounds(now) {
+  const b = dayBounds(now);
+  if (now.getHours() === 23 && now.getMinutes() >= 50) b.to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 10);
+  return b;
 }
 
 const byStart = (a, b) => a.start - b.start;
@@ -69,9 +77,10 @@ function stillToCome(meetings, now) {
   return meetings.filter((m) => !m.allDay && m.end > now).sort(byStart);
 }
 
-/** A meeting as a page gets it: without its links, which only the host's clicks use, and whether it can be joined. */
-function meetingView(m) {
-  const v = Object.assign({}, m, { joinable: !!m.joinUrl });
+/** A meeting as a page gets it: without its links, which only the host's clicks use, whether it can be joined, and its
+ *  bell ('on' | 'off' | 'seriesOff', null: none drawn). */
+function meetingView(m, bell = null) {
+  const v = Object.assign({}, m, { joinable: !!m.joinUrl, bell });
   delete v.joinUrl; delete v.webLink;
   return v;
 }
@@ -85,4 +94,4 @@ function chatIdFromJoinUrl(url) {
   return /^19:meeting_[^@]+@thread\.v2$/.test(id) ? id : null;
 }
 
-module.exports = { readMeetings, toMeeting, dayBounds, onDay, stillToCome, chatIdFromJoinUrl, meetingView, CALENDAR_MS };
+module.exports = { readMeetings, toMeeting, dayBounds, remindBounds, onDay, stillToCome, chatIdFromJoinUrl, meetingView, CALENDAR_MS };

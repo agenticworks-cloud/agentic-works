@@ -2,8 +2,8 @@
   "name": "agentic-works-audio",
   "displayName": "Agentic Works Audio",
   "icon": "media/icon.png",
-  "description": "Microphone capture and, on a machine with a GPU, speech-to-text for Agentic Works' dictation. Runs on your local machine, so it works when the workspace is remote.",
-  "version": "1.0.1",
+  "description": "Microphone capture and, on a machine with a GPU, speech-to-text for Agentic Works' dictation, and desktop notifications for Agentic Works' meeting reminders. Runs on your local machine, so it works when the workspace is remote.",
+  "version": "1.1.0",
   "agenticWorksFolders": 2,
   "publisher": "agenticworks",
   "license": "MIT",
@@ -26,6 +26,8 @@
     "onCommand:_agenticWorks.audio.start",
     "onCommand:_agenticWorks.audio.engine",
     "onCommand:_agenticWorks.audio.unload",
+    "onCommand:_agenticWorks.notify.remind",
+    "onCommand:_agenticWorks.notify.answers",
     "onCommand:_perch.audio.available",
     "onCommand:_perch.audio.start",
     "onCommand:_perch.audio.engine",
@@ -67,6 +69,6 @@
     "@picovoice/pvrecorder-node": "^1.2.9"
   },
   "scripts": {
-    "test": "node test/recorder.test.js && node test/engine.test.js && node test/replace.test.js"
+    "test": "node test/recorder.test.js && node test/engine.test.js && node test/replace.test.js && node --test test/remind.test.js test/notifier.test.js"
   }
 }

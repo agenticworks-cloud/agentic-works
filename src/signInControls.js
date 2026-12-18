@@ -208,7 +208,7 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = tru
     const verdicts = [];
     const verdict = (way) => { const d = el('div', 'verdict'); d.dataset.way = way; verdicts.push(d); return d; };
     // every reply clears the verdicts, and with them Save anyway and the token it would send
-    const clearVerdicts = () => { for (const d of verdicts) { d.textContent = ''; d.className = 'verdict'; } v.gwForce.hidden = true; v.bdForce.hidden = true; held = ''; };
+    const clearVerdicts = () => { for (const d of verdicts) { d.textContent = ''; d.className = 'verdict'; } v.gwForce.hidden = true; v.bdForce.hidden = true; v.logInPrivate.hidden = true; held = ''; };
     const way = (id, name, about) => {
       const s = el('section', 'way'); s.dataset.way = id;
       const h = el('h3'); const n = el('span', 'wayName', name); const inUse = el('span', 'inuse', 'in use'); inUse.hidden = true;
@@ -281,7 +281,11 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = tru
 
     const sub = way('subscription', 'Claude subscription', 'Your Claude plan, with Claude Code\'s own sign-in in a terminal.');
     v.logIn = button('Log In', '', () => { clearVerdicts(); v.saved.hidden = true; agents({ type: 'subscription' }); });
-    sub.append(row(v.logIn), verdict('subscription'));
+    // offered by Agents with a refused login, where a private window can be opened (its note 205): that sign-in again, its
+    // page in a private window
+    v.logInPrivate = button('Log In in a Private Window', 'secondary', () => { clearVerdicts(); v.saved.hidden = true; agents({ type: 'subscription', privateWindow: true }); });
+    v.logInPrivate.hidden = true;
+    sub.append(row(v.logIn, v.logInPrivate), verdict('subscription'));
 
     const ak = way('apiKey', 'Anthropic API key', 'Billed per token. The key is checked with Anthropic before it is saved.');
     v.apiKeySet = el('p', '', 'A key is saved. Paste another to replace it.'); v.apiKeySet.hidden = true;
@@ -387,6 +391,7 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = tru
         if (m.way === 'gateway') gatewayText(m.text, m.ok);   // the company's form and the gateway way both
         else if (d) { d.textContent = m.text || ''; d.className = 'verdict' + (m.ok ? ' ok' : ''); }
         v.bdForce.hidden = !(m.way === 'bedrock' && m.canForce);
+        v.logInPrivate.hidden = !(m.way === 'subscription' && m.privateRetry);
         v.saved.hidden = true;
       } else if (m.type === 'conflicts') {
         const list = Array.isArray(m.list) ? m.list : [];

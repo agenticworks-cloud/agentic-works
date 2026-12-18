@@ -3,6 +3,8 @@
 // a run that stops before it prints 'AUDIO ENGINE OK' fails: on a wait that never ends, with nothing left to keep it
 // running, node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+// a temp home: activating the extension makes the reminders' desk, which prunes ~/.config/agentic-works/notify
+process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'aw-audio-home-'));
 const assert = require('assert');
 const Module = require('module');
 
@@ -10,7 +12,7 @@ const FRAME = 512;
 const ui = { progress: [] };
 const fakeVscode = {
   workspace: { getConfiguration: () => ({ get: (k) => (k in cfgBox ? cfgBox[k] : k === 'maxSeconds' ? 180 : ''), update: async () => {} }) },
-  window: { withProgress: async (o, task) => { ui.progress.push(o.title); return task({ report: (r) => ui.progress.push(r.message) }); }, showErrorMessage: () => {}, showQuickPick: async () => undefined },
+  window: { withProgress: async (o, task) => { ui.progress.push(o.title); return task({ report: (r) => ui.progress.push(r.message) }); }, showErrorMessage: () => {}, showQuickPick: async () => undefined, state: { focused: false }, onDidChangeWindowState: () => ({ dispose() {} }) },
   ProgressLocation: { Notification: 15 },
   ConfigurationTarget: { Global: 1 },
   extensions: { getExtension: () => undefined, onDidChange: () => ({ dispose() {} }) },

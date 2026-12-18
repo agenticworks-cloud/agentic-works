@@ -30,25 +30,26 @@ function rangeOf(view, start) {
 /**
  * `read` answers null when there is no calendar access: nothing read, nothing shown, no error.
  * @param {{ vscode, context, read: (from: Date, to: Date) => Promise<object[]|null>, openMeeting: (id: string) => Promise<void>,
- *   joinMeeting: (id: string) => Promise<void>, now?: () => number, signedIn: () => boolean,
+ *   joinMeeting: (id: string) => Promise<void>, bell?: (id: string) => Promise<void>, views?: (meetings: object[]) => object[], now?: () => number, signedIn: () => boolean,
  *   timers?: { set: Function, clear: Function }, log?: (e) => void }} o
  */
-function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, now = Date.now, signedIn, timers = { set: setTimeout, clear: clearTimeout }, log = () => {} }) {
+function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, bell, views = (list) => list.map((m) => meetingView(m)), now = Date.now, signedIn, timers = { set: setTimeout, clear: clearTimeout }, log = () => {} }) {
   let tab = null;   // the one tab: { panel, view, start, meetings (whole), error, signedIn, seq, timer, missed }
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
 
   function html(webview) {
     const nonce = crypto.randomBytes(16).toString('base64');
     const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'calendar.css'));
+    const bell = webview.asWebviewUri(vscode.Uri.joinPath(media, 'bell.js'));
     const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'calendar.js'));
     const csp = webview.cspSource;
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${bell}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
   }
 
   function post(t) {
-    t.panel.webview.postMessage({ type: 'meetings', view: t.view, start: t.start, meetings: t.meetings.map(meetingView), now: now(), error: t.error, signedIn: t.signedIn });
+    t.panel.webview.postMessage({ type: 'meetings', view: t.view, start: t.start, meetings: views(t.meetings), now: now(), error: t.error, signedIn: t.signedIn });
   }
 
   /** Reads the range the page shows; an answer overtaken by a newer read is dropped. Signed out: reads nothing. */
@@ -85,6 +86,7 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, no
     if (m.type === 'refresh') return load(t);
     if (m.type === 'openMeeting' && m.id != null) return openMeeting(String(m.id));
     if (m.type === 'joinMeeting' && m.id != null) return joinMeeting(String(m.id));
+    if (m.type === 'bell' && m.id != null && bell) return bell(String(m.id));
     // 'ready': the page's show follows it, with the range it keeps
   }
 
@@ -115,6 +117,8 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, no
     close() { if (tab) tab.panel.dispose(); },
     /** The range shown, read again (a sign-in, a grant). */
     refresh() { return tab ? load(tab).catch(log) : Promise.resolve(); },
+    /** The meetings drawn again as they are (a bell changed), without a read. */
+    redraw() { if (tab && tab.start) post(tab); },
     /** The meetings last read, whole: the clicks look a meeting up here too. */
     meetings() { return tab ? tab.meetings : []; },
     /** The extension stopping: its timer goes; the tab stays, for VS Code to bring back. */

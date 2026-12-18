@@ -5,6 +5,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
+const BELL = fs.readFileSync(path.join(__dirname, '..', 'media', 'bell.js'), 'utf8');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.css'), 'utf8');
 
@@ -22,7 +23,7 @@ function page(opts = {}) {
   const later = [], delays = [];
   w.setTimeout = (fn, ms) => { later.push(fn); delays.push(ms); return later.length; };
   w.clearTimeout = (id) => { if (id) later[id - 1] = null; };
-  w.eval(SCRIPT);
+  w.eval(BELL); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const at = (ms) => { clock.now = ms; };
   const tick = () => { for (const t of timers) if (t.ms === 60000) t.fn(); };
@@ -397,4 +398,34 @@ test('signed out: Sign in to Teams to see the calendar.', () => {
   assert.deepStrictEqual([q(p, '.signed-out').hidden, q(p, '.bar').hidden, q(p, '.week-view').hidden, q(p, '.month-view').hidden], [false, true, true, true]);
   p.send(meetings(WEEK));
   assert.deepStrictEqual([q(p, '.signed-out').hidden, q(p, '.bar').hidden, q(p, '.week-view').hidden], [true, false, false], 'signed in again');
+});
+
+test('the card has the bell before Join and posts bell', () => {
+  const p = page({ now: T(16, 8) });
+  p.send(meetings([
+    meeting({ id: 'okr', title: 'OKR weekly review', start: T(16, 10), end: T(16, 10, 30), online: true, joinable: true, bell: 'on' }),
+    meeting({ id: 'off', title: 'Acme visit', start: T(16, 13), end: T(16, 14), joinable: true, bell: 'off' }),
+    meeting({ id: 'past', title: 'Early', start: T(16, 6), end: T(16, 7), joinable: true, bell: null }),
+  ]));
+  const block = (id) => q(p, `.week-view .block[data-meeting="${id}"]`);
+  hover(p, block('okr').querySelector('.title'));
+  const kinds = [...card(p).querySelectorAll('button')].map((b) => b.className.split(' ')[0]);
+  assert.deepStrictEqual(kinds, ['bell', 'join', 'open']);
+  const bell = card(p).querySelector('button.bell');
+  assert.deepStrictEqual([bell.classList.contains('codicon-bell'), bell.getAttribute('aria-label')], [true, 'Remind me']);
+  p.posted.length = 0;
+  click(p, bell);
+  assert.deepStrictEqual(p.posted, [{ type: 'bell', id: 'okr' }]);
+  hover(p, block('off').querySelector('.title'));
+  assert.deepStrictEqual([card(p).querySelector('button.bell').classList.contains('codicon-bell-slash'), card(p).querySelector('button.bell').getAttribute('aria-label')], [true, 'No reminders']);
+  hover(p, block('past').querySelector('.title'));
+  assert.strictEqual(card(p).querySelector('button.bell'), null);
+});
+
+test('the card of an ended meeting has no bell even when told on', () => {
+  const p = page({ now: T(16, 12) });
+  p.send(meetings([meeting({ id: 'past', title: 'Early', start: T(16, 6), end: T(16, 7), joinable: true, bell: 'on' })]));
+  hover(p, q(p, '.week-view .block[data-meeting="past"] .title'));
+  assert.strictEqual(card(p).hidden, false);
+  assert.strictEqual(card(p).querySelector('button.bell'), null);
 });
