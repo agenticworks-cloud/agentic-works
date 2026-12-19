@@ -249,7 +249,8 @@ def files_across(here, query, k, world, index):
         rows = [row(own, h) for h in hits if not h.get('unvectored')][:k]
         return {'files': rows, 'why': None if rows else 'nothing'}
     # outside a repository: none. Ranking every repository's vectors took 77 s to 155 s on a machine of 158 copies
-    # (2026-12-13): the message has long gone without it, and the service would go on working for nothing
+    # (2026-12-13), and 11 s, or 1.7 s once read, after each copy's read stopped going through the whole store
+    # (2026-12-18): the message has long gone without it, and the service would go on working for nothing
     return {'files': [], 'why': 'outside a repository'}
 
 

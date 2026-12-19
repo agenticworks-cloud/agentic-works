@@ -168,6 +168,11 @@ STORE = '''
     CREATE TABLE IF NOT EXISTS {s}.meta(key TEXT PRIMARY KEY, value TEXT);
 '''
 
+# a copy's sections with their vectors: the sections first, each one's vector then found by the store's key. The store
+# holds every copy's vectors, and SQLite, with no statistics to go by, read all of them for each copy (2.3 s for one of
+# 79 sections; 173 s for a search across 97 repositories, 2026-12-18): CROSS JOIN keeps the order as written
+WITH_VECTORS = 'sections s CROSS JOIN v.vectors x ON x.hash = s.hash AND x.model = ?'
+
 
 def _wal(db, schema):
     """A database in WAL mode, which is set once, as its file is made. Processes making it at the same moment (tabs
@@ -778,7 +783,7 @@ class Index:
                 return dict(c['value'])
             files = db.execute('SELECT COUNT(*) FROM files').fetchone()[0]
             sections = db.execute('SELECT COUNT(*) FROM sections').fetchone()[0]
-            vectors = db.execute('SELECT COUNT(*) FROM sections s JOIN v.vectors x ON x.hash = s.hash AND x.model = ?', (model,)).fetchone()[0]
+            vectors = db.execute('SELECT COUNT(*) FROM ' + WITH_VECTORS, (model,)).fetchone()[0]
         finally:
             db.close()
         value = {'files': files, 'sections': sections, 'vectors': vectors, 'updated': updated}
@@ -823,8 +828,8 @@ class Index:
             c = self._matrix
             if c and c['model'] == model and c['gen'] == gen and (c['store_gen'] == store_gen or time.time() - c['at'] < REREAD_S):
                 return c['m'], c['scales'], c['rows']
-            got = db.execute('''SELECT s.path, s.start, s.end, s.name, x.vec, x.scale FROM sections s
-                                JOIN v.vectors x ON x.hash = s.hash AND x.model = ?''', (model,)).fetchall()
+            got = db.execute('SELECT s.path, s.start, s.end, s.name, x.vec, x.scale FROM ' + WITH_VECTORS,
+                             (model,)).fetchall()
         finally:
             db.close()
         rows = [g[:4] for g in got]
@@ -907,8 +912,7 @@ def counts(root, model=MODEL):
             try:
                 store = os.path.join(base_dir(create=False), 'vectors.db')
                 db.execute('ATTACH DATABASE ? AS v', (pathlib.Path(os.path.abspath(store)).as_uri() + '?mode=ro',))
-                vectors = db.execute('SELECT COUNT(*) FROM sections s JOIN v.vectors x ON x.hash = s.hash AND '
-                                     'x.model = ?', (model,)).fetchone()[0]
+                vectors = db.execute('SELECT COUNT(*) FROM ' + WITH_VECTORS, (model,)).fetchone()[0]
             except sqlite3.Error:
                 vectors = 0                       # no store yet, or one that cannot be read
         finally:

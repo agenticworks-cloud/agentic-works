@@ -203,6 +203,42 @@ try:
         write(wr2, 'walrus0.md', '# Walrus 0\n\nThe walrus tusk ledger, part zero.\n')
         iw2.update()
         assert len(iw2._vectors()[2]) == 32, 'its own change: at once'
+        # a copy's vectors, and its count of them, are read through its own sections, each vector by the store's key.
+        # The store holds every copy's vectors, and SQLite, with no statistics to go by, read all of them for each copy:
+        # 2.3 s for a copy of 79 sections, 173 s for a search across 97 repositories (2026-12-18). The panel's count too
+        cache, os.environ['CODEINDEX_CACHE'] = os.environ['CODEINDEX_CACHE'], os.path.join(TMP, 'crowded')
+        try:
+            small = many(TMP, 'small', 3)
+            ixs = indexer.Index(small, embedder=Fake())
+            ixs.update()
+            ixs.embed_missing()
+
+            def work():
+                """SQLite's steps, in hundreds, to read the copy's count and vectors afresh, and the panel's count."""
+                steps, connect = [0], sqlite3.connect
+
+                def counted(*a, **k):
+                    db = connect(*a, **k)
+                    db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 100)
+                    return db
+                sqlite3.connect = counted
+                try:
+                    ixs._matrix = ixs._counts = None
+                    assert (ixs.counts()['vectors'], len(ixs._vectors()[2]), indexer.counts(small, 'fake')['vectors']) == (3, 3, 3)
+                finally:
+                    sqlite3.connect = connect
+                return steps[0]
+            alone = work()
+            db = sqlite3.connect(indexer.store_path())
+            db.executemany('INSERT INTO vectors VALUES (?,?,?,?,?,?)',
+                           [('other%05d' % i, 'fake', bytes(64), 1.0, 0, indexer.RULES) for i in range(20000)])
+            db.commit()
+            db.close()
+            crowded = work()
+            # alone, no read takes a hundred steps (SQLite 3.51): 0, and the bound 20, where the old join took 3,600
+            assert crowded < 2 * alone + 20, ('the work grew with the vectors other copies keep', alone, crowded)
+        finally:
+            os.environ['CODEINDEX_CACHE'] = cache
         # today's index of a copy: its vectors move into the store, only those screened under the current rules
         v1 = os.path.join(TMP, 'v1')
         write(v1, 'a.md', '# A\n\nalpha\n')

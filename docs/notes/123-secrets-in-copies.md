@@ -26,7 +26,10 @@ merged locally into main in `bd6e117e` and included in 1.1.42:
     of 12-20 characters `secretWindows.test.js` failed (found on works7, whose suite runs under `/tmp/aw7h.XXXXXX`).
     `shortTmp` now measures the deepest socket's path from the temp folder and uses `/tmp` when it doesn't fit; a check
     in that test runs it under temp folders of 6-32 characters. Tests only; built on works7. Merged locally into main in
-    `64f6340d` and included in 1.1.48.
+    `64f6340d` and included in 1.1.48. Its temp folders were fixed names in `/tmp` (`/tmp/q`, `/tmp/qqqqqqqqq`…), so
+    runs at the same moment could take one's from under another, and a `/tmp/q` that was a file failed it *(works'
+    pre-check, which runs four jobs at once)*: they are new names now (`mkdtemp`) of 11, 14, 19, 24 and 32 characters,
+    each removed whole when done. Built on works7. Merged locally into main in `33eba368` and included in 1.1.49.
 - A test in each part checks that a hidden copy's head still gives note 111's spec, with the notice at its longest. The
   margin is thin: a Confluence page's `Space:` and a commit's `- Hash:` come 9th of the 12 lines read, so a notice four
   lines longer fails those tests.

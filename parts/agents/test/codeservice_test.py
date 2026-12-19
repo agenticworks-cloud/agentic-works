@@ -1001,8 +1001,9 @@ try:
     os.environ.update(CODEINDEX_CACHE=os.path.join(TMP, 'nobody'), CODEINDEX_HERE=os.path.join(a, 'src'))
     try:
         text = said(tabserver.handle(tool(1, 'codebase_search', {'query': 'gateway setup'}), [b]))
-        assert ('by keywords from the index on disk; the search service is starting; other repositories once it '
-                'answers') in text and 'src/gateway.py' in text, text
+        assert text.startswith('Files by relevance, by keywords from the index on disk; the search service is '
+                               'starting (') and 'src/gateway.py' in text and text.endswith(
+            '\nOther repositories were not searched: they wait for the search service.'), text
         assert os.path.basename(b) not in text.replace(os.path.basename(a), ''), 'its own copy only: ' + text
     finally:
         tabserver.start_service = start_h
@@ -1280,6 +1281,18 @@ try:
     assert len(text.split('\n')) == 3 and len(tabserver.fallback([qy], 'note', None, None, 'slow').split('\n')) == 4
     assert tabserver.fallback([qy, qx], 'note', None, 'nowhere', 'slow') == (
         "No workspace folder is called 'nowhere'. The folders: qy, qx.")
+    # nothing matched: still said how, and over what, the search went, or the agent takes it for every repository
+    # (2026-12-18: a tab outside any repository was told only "Nothing matched", its own folder alone searched). The
+    # other repositories, not searched, are said to be so after the answer, whatever it is: after the count of files,
+    # which is the tab's own copy's, and after an answer that searched nothing
+    others = '\nOther repositories were not searched: they wait for the search service.'
+    text = tabserver.fallback([qy], 'zebra quagga', None, None, 'slow', True)
+    assert text == ('Nothing matched, by keywords from the index on disk; the search service is not answering (3 files '
+                    'indexed). Try other words, or grep for a name.' + others), text
+    text = tabserver.fallback([qy], 'note', None, None, 'slow', True)
+    assert text.startswith('Files by relevance, by keywords from the index on disk; the search service is not '
+                           'answering (3 files indexed):\n') and text.endswith(others), text
+    assert tabserver.fallback([qx], 'note', None, None, 'starting', True) == building + others
     text = tabserver.fallback_status([qy], 'slow')
     assert text.startswith('Search: by keywords. 3 files, ') and text.endswith(
         ' Search is by keywords from the indexes on disk while the search service is not answering. Indexes under '

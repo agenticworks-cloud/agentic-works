@@ -18,6 +18,9 @@ step 3, replaces the skip list and note [106](../../../../docs/notes/106-repo-pa
 owner chose to build step 3 before step 2, on the search the machine already has; it is built in two stages
 ([Building it](#building-it)), both now built on `works4` from `main` at `cb5c9773`, merged locally into main in
 `cdf0183` and included in 1.1.38. Step 4 (the file list) merged locally into main in `3616dc60` and included in 1.1.42.
+On 2026-12-18 a search across repositories was found to read the whole vector store for each copy, and fixed ("Found on
+2026-12-18", under [Building it](#building-it)), built on `works2` from `main` at `24642c20`, merged locally into main
+in `c480e993` and included in 1.1.49.
 
 ## Why
 
@@ -955,9 +958,39 @@ marked)*
   live VS Code run. The offline suites assume a Python without fastembed, so they search by keywords only.
 - **Known limits** of the second stage, as built:
   - The first search across every repository reads every repository's vectors into memory: about 380 MB for 980,000
-    sections, taking seconds. They are let go after 10 minutes unused.
+    sections. They are let go after 10 minutes unused. Planned to take seconds, it took minutes until 2026-12-18
+    (below).
   - The Agents part knows only its own window's loose folders as holders, the service every window's: a copy inside
     another window's loose folder can show a different "from" in the footer than the service goes by.
+- **Found on 2026-12-18** *(Sean asked whether a question about a project in another repository, named nowhere in the
+  session and with no IDE context, would use the index; then "yes" to finding out why it did not)*:
+  - **What happened.** From a tab in `~/works`, two searches with no `repo` named each waited out the tab's 20 s and
+    were answered from disk: by keywords, from the tab's own folder of 14 files. The one that matched nothing there said
+    only "Nothing matched. Try other words, or grep for a name.", as if every repository had been searched. Named with
+    `repo`, the same search answered by meaning in seconds.
+  - **Why.** A copy's vectors, and its count of them, were read by joining its sections with the store, which holds
+    every copy's vectors (1.2 million here). With no statistics to go by, SQLite read the whole store for each copy,
+    looking each vector's section up by its hash: 2.3 s for a copy of 79 sections, about as long as for one of
+    274,000. A search across 97 repositories with no copy's vectors in memory took 173 s, 155 s of it reading vectors
+    and 17 s counting them; with them in memory, 1.7 s. So it was slow when cold: the first search after 10 minutes
+    unused or a restart and, while the indexer adds vectors, any search a minute after the last.
+  - **The fix.** The join takes the copy's sections first and keeps that order (`CROSS JOIN`, `WITH_VECTORS` in
+    `indexer.py`), each vector then found by the store's key: in the copy's count, its vectors and the panel's count.
+    The same search, there: 11 s cold, 1.7 s warm, by meaning across 93 repositories; 16 s with every index read from
+    disk, as after the machine starts (measured on a copy of the indexes, dropped from memory first). No time limit on
+    the other repositories' share of a search: the join was slow, not their number. A search that outruns the tab's
+    20 s is answered from disk and says so, and the service, which finishes it, has the next one warm. *(my call)*
+  - **Nothing matched, from disk,** now says how and over what the search went: "Nothing matched, by keywords from the
+    index on disk; the search service is not answering (14 files indexed). Try other words, or grep for a name." In a
+    tab inside Agentic Works a last line follows every answer from disk, whatever it is: "Other repositories were not
+    searched: they wait for the search service." Last, so the count of files stays with the folder searched, and an
+    answer that searched nothing (the tab's copy being built, set aside or off) says it too. *(my call)*
+  - **Reviewed** by a fresh reviewer: ready to merge. It asked for the time read from disk (above) and the last line.
+    Not taken: "or name one with `repo`" in place of "grep for a name", since with the service not answering a search
+    naming a repository is answered from the tab's own copy too (`_call` in `server.py`); the new check running
+    without numpy, since without it no vector is stored. Left as it was: each hour's idle upkeep reads the whole store
+    once (`finish_rescreen()`; `rules` has no index), off the search path. *(my call)*
+  - Built on `works2` from `main` at `24642c20`, merged locally into main in `c480e993` and included in 1.1.49.
 
 ## Step 4: the file list with each message
 
@@ -995,7 +1028,9 @@ automatically instead of relying on Claude to call the search tool")*:
   repository together. Measured here on 2026-12-13, with 158 copies indexed: ranking them all took 155 s the first
   time and 77 s after, against 30 ms inside a repository once the model is loaded (1.9 s for the first). The message
   would long have gone without the list, and the service would go on working for nothing. *(my call, from that
-  measurement)*
+  measurement)* Most of those seconds were the whole store read for each copy, fixed on 2026-12-18 ("Found on
+  2026-12-18", under [Building it](#building-it)): ranking them all now takes 11 s (16 s read from disk), and 1.7 s
+  once read, still far past the 300 ms a message waits, so the call stands.
 - **No threshold yet:** the top five, uncut, as step 1's B. Each message that asked for a list writes one line to
   Perch's output, `file list: 5 files, top score 0.62` or `file list: none (why)`, so a threshold can be set from real
   messages. *(my call)*

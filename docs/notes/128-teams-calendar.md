@@ -47,6 +47,8 @@ meetings are Teams meetings, so joining one and its chat are already Teams thing
   - Creating, moving, deleting, accepting or declining meetings: it only reads *(my call)*.
   - Other calendars: shared ones, other people's, extra calendars of his own. Only his main calendar.
   - Reminders or notices before a meeting starts. *Taken up on 2026-12-18:* [Reminders](#reminders-designed-2026-12-18).
+  - The meeting itself, its video and screen sharing, in the main window. *Asked about and parked on 2026-12-18:*
+    [Parked: a meeting in the main window](#parked-a-meeting-in-the-main-window-2026-12-18).
   - A pointer file for agents (like `~/.cache/agentic-works/current.teams`): agents already read the calendar
     through the ms365 MCP server.
 - **Anti-goals:** slowing or breaking the chats, or Teams' sign-in, which Email and the other parts share; changing
@@ -561,3 +563,42 @@ panel of its own. In Agentic Works Audio (`parts/agents/audio`, its
 - How meetings at the same time split a week column.
 - How the Calendar tab's state is saved, and its code layout.
 - Tests: Graph faked, made-up meetings (Acme, example.com); the time zone and "now" injected.
+
+## Parked: a meeting in the main window (2026-12-18)
+
+Sean asked "can we support ms teams meeting screen sharing and the video in the main window of agentic works?" Told
+what it would take, he parked it *(Sean: "let's docuemnt this somewhere for now, we will not do that any soon")*.
+Nothing is built: Join still opens the meeting outside VS Code, in the Teams app or the browser. What was found that
+day, for whoever takes it up:
+
+- **Teams itself can't go in a tab.** teams.microsoft.com answers `X-Frame-Options: SAMEORIGIN` (checked with
+  `curl -I`), so it won't load inside another site's page, and a webview is one.
+- **Graph gives no live video.** It gives the meeting's join link and chat, and transcripts and recordings
+  afterwards. Live media through Graph takes a meeting bot with application-hosted media: a .NET service on Windows
+  servers in Azure, each with a public IP, and Graph permissions for raw media
+  ([requirements](https://learn.microsoft.com/microsoftteams/platform/bots/calls-and-meetings/requirements-considerations-application-hosted-media-bots)).
+  Not something an extension can be.
+- **Watching can be done, through Azure Communication Services (ACS).** Its web calling SDK joins a Teams meeting by
+  its join link, which the calendar already reads (`onlineMeeting.joinUrl`), and receives each person's video and the
+  shared screen. As a Teams user, it receives sharing in Teams' "content-only" layout; standout, side-by-side and
+  reporter aren't received
+  ([capabilities](https://learn.microsoft.com/azure/communication-services/concepts/interop/teams-user/meeting-capabilities)).
+  The SDK runs in a web page, so it could run in a webview, in the main window (not tried).
+- **What ACS needs:**
+  - an ACS resource in the company's Azure;
+  - to join as Sean, not as a guest: an Entra app with ACS's delegated permissions `Teams.ManageCalls` and
+    `Teams.ManageChats`, which a tenant can require an admin to consent to, and his Entra token exchanged for an ACS
+    one through ACS's Identity SDK
+    ([permissions](https://learn.microsoft.com/azure/communication-services/concepts/interop/teams-user/azure-ad-api-permissions)).
+    Where that exchange runs, and with which of the ACS resource's credentials, is open;
+  - or, as a guest: he joins as an anonymous outside user, usually through the lobby, as the Teams web app's
+    anonymous join does, where the tenant allows that
+    ([joining](https://learn.microsoft.com/azure/communication-services/concepts/join-teams-meeting));
+  - Azure's charge: ACS's usual per-minute rates, with no fee for the Teams interop itself. Microsoft's pricing page
+    listed $0.004 a participant-minute; check it then
+    ([pricing](https://learn.microsoft.com/azure/communication-services/concepts/pricing/teams-interop-pricing)).
+- **The camera, the microphone and his own screen can't be used from a webview.** VS Code 1.148 gives a webview's
+  iframe only `cross-origin-isolated` and `autoplay` in its `allow` list, plus `fullscreen`, `local-network-access`
+  and the clipboard in some cases: no `camera`, `microphone` or `display-capture` (read from the installed VS Code's
+  workbench). A tab can play the meeting's sound and video. Talking or sharing from it would mean capturing them
+  outside VS Code and feeding them in, a far bigger job, not looked into.

@@ -38,6 +38,7 @@ SERVICE = os.path.join(HERE, 'service.py')
 # it, as it runs in the root folder
 PATHS = ('CODEINDEX_CACHE', 'CODEINDEX_MODELS', 'CODEINDEX_PYTHON', 'CODEINDEX_MARKER', 'XDG_CACHE_HOME', 'HOME')
 MEANWHILE = {'starting': 'the search service is starting', 'slow': 'the search service is not answering'}
+OTHERS = 'Other repositories were not searched: they wait for the search service.'
 
 SEARCH = {
     'name': 'codebase_search',
@@ -147,10 +148,12 @@ def fallback(roots, query, k, folder, why, others=False):
     """codebase_search's answer while the service is starting or not answering (`why`, 'starting' or 'slow'): by
     keywords from the indexes on disk, a copy only once it counts as indexed, merged by rank, a copy at a time (BM25
     scores do not compare across copies), the copies set aside said to be so, in the service's words. Nothing is
-    checked or brought up to date. With `others`, it says the other repositories wait for the service."""
-    return service.search_text(roots, query, k, folder, _on_disk, lambda live: _state(),
-                               f'by keywords from the index on disk; {MEANWHILE[why]}'
-                               + ('; other repositories once it answers' if others else ''))
+    checked or brought up to date. With `others`, a last line says the other repositories were not searched: after the
+    answer, whatever it is, so the count of files indexed stays with the copy that was, and an answer that searched
+    nothing (a copy being built, set aside, or off) says it too."""
+    said = service.search_text(roots, query, k, folder, _on_disk, lambda live: _state(),
+                               f'by keywords from the index on disk; {MEANWHILE[why]}')
+    return said + '\n' + OTHERS if others else said
 
 
 def fallback_status(roots, why):

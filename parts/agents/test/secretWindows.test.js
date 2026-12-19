@@ -24,22 +24,25 @@ assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/' + 'd'.repeat(79)
 assert.strictEqual(socketDir({ env: { AW_SECRET_SOCKET_DIR: '/' + 'd'.repeat(80) }, uid: 7 }), path.join(os.tmpdir(), 'aw-secret-7'));
 // shortTmp leaves room for the deepest socket these tests make (a home's file/, then the windows' folder), whatever the
 // temp folder's length: with one of 12-20 characters, the room it left was too little, and the windows' folder fell
-// back to the temp folder under the tests that expect it in the home (2026-12-18)
+// back to the temp folder under the tests that expect it in the home (2026-12-18). Each temp folder is this run's own,
+// a new name of that length under /tmp (mkdtemp's six characters after a prefix), so runs at the same moment don't
+// meet in it, and it goes whole when done.
 {
   const before = process.env.TMPDIR;
-  for (const n of [1, 9, 14, 19, 27]) {
-    const t = path.join('/tmp', 'q'.repeat(n));
-    fs.mkdirSync(t, { recursive: true });
-    process.env.TMPDIR = t;
-    const home = shortTmp('secret-windows-');
+  for (const length of [11, 14, 19, 24, 32]) {   // /tmp/ and a name: under 12, the band 12-20 that failed, and over 20
+    const t = fs.mkdtempSync('/tmp/' + 'q'.repeat(length - '/tmp/'.length - 6));   // not path.join: an empty name drops the /
+    let home = null;
     try {
+      assert.strictEqual(t.length, length);
+      process.env.TMPDIR = t;
+      home = shortTmp('secret-windows-');
       assert.ok(path.join(windowsDir(path.join(home, 'file')), 'window-9999999.sock').length <= 100, `a temp folder of ${t.length} characters`);
     } finally {
-      fs.rmSync(home, { recursive: true, force: true });
-      try { fs.rmdirSync(t); } catch { /* not empty: another run's, left as it is */ }
+      if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
+      if (home) fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(t, { recursive: true, force: true });
     }
   }
-  if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
 }
 
 const servers = [];

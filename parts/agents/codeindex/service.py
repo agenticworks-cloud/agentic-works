@@ -660,8 +660,6 @@ def search_text(roots, query, k, folder, index, ready, keywords):
         rows = [l[i] for i in range(k) for l in best if i < len(l)][:k]
     # then up to two keyword hits from sections still without vectors, which search by meaning cannot see
     rows += [l[i] for i in range(2) for l in late if i < len(l)][:2]
-    if not rows:
-        return 'Nothing matched. Try other words, or grep for a name.'
     files = sum(ix.counts()['files'] for _, ix, _, _ in found)
     how = 'by meaning' if meaning else keywords
     where = (f', in {found[0][0].name}' if folder else
@@ -670,10 +668,12 @@ def search_text(roots, query, k, folder, index, ready, keywords):
     broken = f"; no index for {', '.join(broken)}" if broken else ''
     building = ''.join(f'; {f.name} being built' for f in lacking if not f.error and f not in aside)
     set_aside = ''.join(f'; {f.name} {SET_ASIDE}' for f in on if not f.error and f.real in state['failed'])
+    went = f"{how} ({files} files indexed{where}{broken}{building}{set_aside}{PAUSED.get(state['paused'], '')})"
+    if not rows:                    # how, and over what, it went: said even when nothing matched
+        return f'Nothing matched, {went}. Try other words, or grep for a name.'
     lines = [f"{os.path.join(f.root, h['path']) if many else h['path']}:{h['start']}-{h['end']}  {h['name'][:60]}  "
              f"({'by keywords, no vector yet' if h.get('unvectored') else h['score']})" for f, h in rows]
-    return (f"Files by relevance, {how} ({files} files indexed{where}{broken}{building}{set_aside}"
-            f"{PAUSED.get(state['paused'], '')}):\n" + '\n'.join(lines))
+    return f'Files by relevance, {went}:\n' + '\n'.join(lines)
 
 
 def _place(f, state):
